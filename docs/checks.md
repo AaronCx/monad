@@ -23,8 +23,11 @@ monad checks [--staged | --base <ref>] [--only a,b] [--full] [--json]
   `fast` profile keeps a run under a minute on most repos.
 - `--json` prints the whole `CheckRunResults` object instead of the table.
 - `--untrusted` treats the checkout as somebody else's code, the way a review of an outside PR
-  is treated (decision record 0009): the config's `command` fields, its custom secret patterns,
-  and `review.prompt` are dropped with a warning naming them, and `build` and `test` never run.
+  is treated (decision record 0009, and [Untrusted reviews](#untrusted-reviews) below): the config
+  and the baseline are read at the base instead of the checkout, the config's `command` fields, its
+  custom secret patterns, and `review.prompt` are dropped with a warning naming them, and `build`
+  and `test` never run. With `--staged` there is no base: the config is the checkout's, with the
+  same fields dropped, and no baseline counts.
   Use it on a branch someone else pushed, and with the compiled `monad`: run from source
   (`bun apps/cli/src/main.ts`), bun itself loads the checkout's `bunfig.toml`, whose `preload` is
   code, and its `.env`, before monad starts.
@@ -33,6 +36,20 @@ monad checks [--staged | --base <ref>] [--only a,b] [--full] [--json]
 Configuration comes from `.monad.yml` in the current directory, else `.lastgate.yml` with a
 one-line rename notice, else the built-in defaults. Unknown and removed keys warn on stderr
 naming the key; they are never silently dropped.
+
+How your git config has diffs printed (`diff.noprefix`, `diff.context`, `color.ui` and the like)
+makes no difference here: monad asks git for its default format.
+
+## Silencing a secret finding
+
+- A path: `allow` at the top of `.monad.yml`, or `checks.secrets.allow`, each a list of globs.
+- A line: `// monad-ignore` on it, or `// monad-ignore-next-line` above it (`#` and `--` start such
+  a comment too, and the old `lastgate-ignore` still works).
+- One finding: its fingerprint in `.monad-baseline.json`, or in the file `baseline` names.
+
+None of these is the pull request's to use in an untrusted run: the config and the baseline count as
+the base commit has them, and no comment in a file counts. The last line of the result says
+`inline-ignore off` there.
 
 ## The pre-commit hook
 
@@ -65,8 +82,8 @@ Every repo, whatever the language, gets the checks that read the diff itself:
 
 | check | what it needs |
 |---|---|
-| `secrets` | nothing; scans added lines with real file line numbers |
-| `file_patterns` | nothing; blocks paths like `.env` by pattern |
+| `secrets` | nothing; scans added lines with real file line numbers, also where git calls a file binary. A file with a known binary extension (`.png`, `.lock` and so on) is skipped. At most 100 findings are listed per file, then the most severe of the others with their number |
+| `file_patterns` | nothing; blocks paths like `.env` by pattern, in any letter case, and a symlink or submodule named like a blocked directory. An `allow` pattern matches only as it is spelled |
 | `dependencies` | a manifest it recognizes in the diff |
 | `agent_patterns` | the commit range only |
 
@@ -116,24 +133,28 @@ of an untrusted PR the config comes from the PR base and every `command` is stri
 and `typecheck` fall back to detection and `build` and `test` do not run at all.
 
 Detection reads the worktree too, so it is bounded the same way. An untrusted run uses only
-detections whose command line monad chose and whose configuration format cannot carry code: it
-will not run `bun run typecheck` (the PR writes `scripts.typecheck`), it will not run `mypy`
-(the PR writes its `plugins`), and it will not run `eslint` (every eslint config format loads
-its parser and plugins out of the tree being linted, and a flat config IS JavaScript). What is
-left for an untrusted PR is `tsc`, `pyright`, `biome`, `ruff`, and `swiftlint`. When nothing
-qualifies the check reports a skip whose reason says which lever was refused.
+detections whose command line monad chose and whose configuration can neither carry code nor name
+a file to write: it will not run `bun run typecheck` (the PR writes `scripts.typecheck`), it will
+not run `mypy` (the PR writes its `plugins`), it will not run `eslint` (every eslint config format
+loads its parser and plugins out of the tree being linted, and a flat config IS JavaScript), and it
+will not run `swiftlint` (its `write_baseline` overwrites any file). What is left for an untrusted
+PR is `tsc`, `pyright`, `biome`, and `ruff`. `tsc` runs with its build info and its trace switched
+off, and `ruff` with its fixes and its cache switched off, since the PR's config could aim each at a
+file outside the worktree. No linter gets a file that is, or lies behind, a symlink. When nothing
+qualifies the check reports a skip that says what was refused.
 
 ## Untrusted reviews
 
 | | trusted | untrusted |
 |---|---|---|
-| config read from | the worktree | the PR base commit |
+| config and baseline read from | the worktree | the PR base commit |
+| `monad-ignore` comments | count | do not count |
 | `command`, `custom_patterns`, `review.prompt`, `extends` | honored | dropped, each named in a warning |
 | files checked out | through your git filters, Git LFS included | as git stores them, so a Git LFS file is its pointer |
 | dependency install | as configured | skipped unless `--install` |
 | `secrets`, `file_patterns`, `agent_patterns` | run | run |
-| `dependencies` | run; the audit runs in the worktree | run; the audit sees a copy of the root manifest and lockfile, never the PR's `.npmrc`, `bunfig.toml` or `.env`, which could send your credentials to a registry of its own |
-| `lint`, `typecheck` | run, detected or configured | run, detected only, and only detections that cannot execute PR-authored code; honest about a missing install |
+| `dependencies` | run; the audit runs in the worktree | run; the audit sees a copy of the lockfile and of every `package.json`, never the PR's `.npmrc`, `bunfig.toml` or `.env`, which could send your credentials to a registry of its own |
+| `lint`, `typecheck` | run, detected or configured | run, detected only, and only detections that cannot execute PR-authored code or write where the PR's config says; honest about a missing install |
 | `build`, `test` | run in the full profile | never; reported as a pass whose reason names the trust level |
 | agent `run_checks` profile | as asked | forced to fast, with the reason in the result |
 | the PR's `.claude/settings*.json` (hooks, permission rules) and `.mcp.json` | not loaded | not loaded |

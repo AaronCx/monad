@@ -38,14 +38,21 @@ outside the repo.
 fields is not sufficient on its own, because `lint` and `typecheck` also detect their tool by
 reading the worktree, and a detected `bun run typecheck` runs whatever the PR put in
 `scripts.typecheck`. An untrusted run therefore uses only detections where monad wrote the
-command line and the tool's configuration format cannot carry code. Decision record 0009 has
-the table.
+command line and the tool's configuration format cannot carry code. That configuration can still
+name files for the tool to write, outside the worktree too, so the command line also switches off
+everything of that kind (tsc's build info and trace, ruff's fixes and cache), and a tool without
+such a switch is not run. Decision record 0009 has the table.
 
 It also includes monad's own binaries, which can be started inside a pull request's tree. A
 standalone executable made by Bun loads the `bunfig.toml` (whose `preload` is code) and the `.env`
 of the directory it starts in unless the build turns that off, so both apps' `build` scripts do.
 monad run from source with `bun` still loads them: do not run it that way in a tree you do not
 trust.
+
+Nor may the worktree decide what monad keeps quiet about. An untrusted run reads its check config
+and its baseline of accepted findings at the base commit, and an ignore comment in a file does not
+count. A run with no base commit, such as `monad checks --untrusted --staged`, has no baseline, and
+its config is the checkout's without every field that names a command.
 
 Every session therefore carries a trust level, `trusted` or `untrusted`, stored on the session
 record. The caller resolves it (the review playbook does, from the pull request's origin or the
