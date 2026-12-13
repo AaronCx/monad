@@ -58,14 +58,18 @@ function assertRefName(name: string, what: string): string {
 export const MONAD_BUN_BIN_ENV = "MONAD_BUN_BIN";
 
 /**
- * The installer's command line: MONAD_BUN_BIN if set, else `bun`. Split on
- * whitespace like MONAD_BACKEND_CMD, so it takes a single path or a command
- * such as `<bun> <fake-bun.ts>`, which runs on every OS where a shell script
- * does not.
+ * The installer's command line: MONAD_BUN_BIN if set, else `bun`. A value
+ * naming an existing file is that one path, spaces and all. Anything else is
+ * split on whitespace like MONAD_BACKEND_CMD, so it can be a command such as
+ * `<bun> <fake-bun.ts>`, which runs on every OS where a shell script does
+ * not.
  */
 export function bunCommand(env: Record<string, string | undefined> = process.env): string[] {
   const override = env[MONAD_BUN_BIN_ENV]?.trim();
-  return override ? override.split(/\s+/) : ["bun"];
+  if (!override) {
+    return ["bun"];
+  }
+  return existsSync(override) ? [override] : override.split(/\s+/);
 }
 
 export type InstallStrategy = "auto" | "symlink" | "install" | "none";

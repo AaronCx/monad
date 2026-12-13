@@ -141,9 +141,11 @@ vendor agent command (integration tests run a fake ACP agent) and with it skips 
 the adapter is the pinned version, `MONAD_DAEMON_BIN` tells the CLI what to spawn for `monad
 daemon start`, `MONAD_GH_BIN` swaps the `gh` the CLI runs for `monad review`, and
 `MONAD_BUN_BIN` swaps the `bun` a review worktree installs with (tests point both at recording
-scripts). The four command overrides are split on whitespace: each takes a single path or a
-whole command line such as `bun fake-gh.ts`, so none of them can name a path that contains a
-space.
+scripts). The four command overrides are split on whitespace, so each takes a single path or a
+whole command line such as `bun fake-gh.ts`. `MONAD_GH_BIN` and `MONAD_BUN_BIN` first take a
+value that names an existing file as that one path, so theirs can contain a space;
+`MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can hold
+a path that contains a space.
 
 ## Windows
 

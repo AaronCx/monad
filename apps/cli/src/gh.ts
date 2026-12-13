@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { ReviewPrInputSchema } from "@aaroncx/protocol";
 import type { ReviewPrInput, TrustLevel } from "@aaroncx/protocol";
 
@@ -11,14 +12,18 @@ import type { ReviewPrInput, TrustLevel } from "@aaroncx/protocol";
 export const MONAD_GH_BIN_ENV = "MONAD_GH_BIN";
 
 /**
- * The gh command line: MONAD_GH_BIN if set, else `gh`. Split on whitespace
- * like MONAD_BACKEND_CMD, so it takes a single path or a command such as
- * `<bun> <fake-gh.ts>`, which runs on every OS where a shebang script does
- * not.
+ * The gh command line: MONAD_GH_BIN if set, else `gh`. A value naming an
+ * existing file is that one path, spaces and all (C:\Program Files\...).
+ * Anything else is split on whitespace like MONAD_BACKEND_CMD, so it can be
+ * a command such as `<bun> <fake-gh.ts>`, which runs on every OS where a
+ * shebang script does not.
  */
 export function ghBin(env: Record<string, string | undefined> = process.env): string[] {
   const override = env[MONAD_GH_BIN_ENV]?.trim();
-  return override ? override.split(/\s+/) : ["gh"];
+  if (!override) {
+    return ["gh"];
+  }
+  return existsSync(override) ? [override] : override.split(/\s+/);
 }
 
 export interface GhRunOptions {

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReviewReport } from "@aaroncx/protocol";
@@ -176,6 +176,16 @@ describe("ghBin", () => {
       "/usr/local/bin/bun",
       "fixtures/fake-gh.ts",
     ]);
+  });
+
+  test("a path to an existing file is taken whole, spaces and all", () => {
+    // Like C:\Program Files\GitHub CLI\gh.exe.
+    const dir = mkdtempSync(join(tmpdir(), "monad gh bin "));
+    ghDirs.push(dir);
+    const gh = join(dir, "GitHub CLI", "gh.exe");
+    mkdirSync(join(dir, "GitHub CLI"));
+    writeFileSync(gh, "");
+    expect(ghBin({ MONAD_GH_BIN: ` ${gh} ` })).toEqual([gh]);
   });
 });
 

@@ -208,6 +208,18 @@ describe("bunCommand", () => {
       "fake-bun.ts",
     ]);
   });
+
+  test("a path to an existing file is taken whole, spaces and all", () => {
+    // Like /Users/Aaron Character/.bun/bin/bun.
+    const dir = mkdtempSync(join(tmpdir(), "monad bun bin "));
+    try {
+      const bun = join(dir, "bun");
+      writeFileSync(bun, "");
+      expect(bunCommand({ [MONAD_BUN_BIN_ENV]: ` ${bun} ` })).toEqual([bun]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("install strategy (decision 0008)", () => {
