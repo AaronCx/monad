@@ -58,7 +58,7 @@ const Reply = z.object({
  * Throws when Bun would hand a request to this machine to a proxy, in the clear. It reads these variables once,
  * when the process starts, and a request cannot opt out. Bun matches NO_PROXY more loosely than this does.
  */
-export function refuseProxy(url: string, env: Record<string, string | undefined>): void {
+export function refuseProxy(url: string, env: Record<string, string | undefined> = process.env): void {
   const { hostname, protocol } = new URL(url);
   const direct = (env.no_proxy ?? env.NO_PROXY ?? "").split(",").map((host) => host.trim());
   const proxied = protocol === "http:" && isLoopbackUrl(url) && (env.http_proxy ?? env.HTTP_PROXY);
@@ -79,7 +79,7 @@ export function httpChecksCaller(
     const fail = (why: string) => ({ ok: false, text: `${name} ${why}` });
     const url = `http://127.0.0.1:${mount.port}/mcp/${mount.sessionId}`;
     try {
-      refuseProxy(url, process.env);
+      refuseProxy(url);
       const response = await fetch(url, {
         method: "POST",
         headers: {

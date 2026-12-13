@@ -12,6 +12,7 @@ import {
   providerErrorText,
   type ProvidersConfig,
 } from "../../src/native/provider.ts";
+import { refuseProxy } from "../../src/native/tools/checks.ts";
 import { SECRET, WINDOWS } from "./helpers.ts";
 import { cleanUpDaemons, errors, results, session, shape } from "./scripted.ts";
 
@@ -321,9 +322,6 @@ describe("what a failed turn says", () => {
 describe("a proxy in the environment", () => {
   const proxy = "http://proxy.example:3128";
   const LOCAL = "http://127.0.0.1:9/v1";
-  const build = (url: string, variables: Record<string, string>) => () =>
-    buildNativeModel(spec(`openai-compatible/m@${url}`), {}, { ...env, ...variables }, { idBaseUrl: "any" });
-
   test.each([
     [LOCAL, { HTTP_PROXY: proxy }, "127.0.0.1"],
     [LOCAL, { http_proxy: proxy, NO_PROXY: "localhost,example.com" }, "127.0.0.1"],
@@ -338,9 +336,9 @@ describe("a proxy in the environment", () => {
     ["http://models.example/v1", { HTTP_PROXY: proxy }, undefined], // What a proxy is for; never with a key.
   ])("%s with %p: refused for %p", (url, variables, host) => {
     if (host === undefined) {
-      expect(build(url, variables)).not.toThrow();
+      expect(() => refuseProxy(url, variables)).not.toThrow();
     } else {
-      expect(thrown(build(url, variables))).toBe(
+      expect(thrown(() => refuseProxy(url, variables))).toBe(
         `HTTP_PROXY is set, so a proxy would get the requests to ${url}, keys included; add ${host} to NO_PROXY in the environment monad starts from`,
       );
     }
@@ -366,9 +364,12 @@ describe("a proxy in the environment", () => {
       const config = { providers: { "openai-compatible": { baseURL: "${baseURL}", apiKey: "KEY" } } };
       const id = { kind: "native", provider: "openai-compatible", model: "m" };
       try {
-        const { model } = buildNativeModel(id, config, process.env, { idBaseUrl: "any" });
+        // What counts is the environment the process has, not the one it is told to use.
+        const { model } = buildNativeModel(id, config, { MONAD_HOME: "none" }, { idBaseUrl: "any" });
         await model.doStream({ prompt: [] });
-      } catch {}
+      } catch (error) {
+        console.log(error.message);
+      }
       const mount = { port: ${target.port}, mountToken: "TOKEN", sessionId: "s" };
       console.log((await httpChecksCaller(mount)("list_checks", {}, new AbortController().signal)).text);`;
     const run = async (variables: Record<string, string>) => {
@@ -381,9 +382,9 @@ describe("a proxy in the environment", () => {
     };
     const HTTP_PROXY = `http://127.0.0.1:${forwarder.port}`;
     try {
-      expect(await run({ HTTP_PROXY })).toContain("list_checks failed: Error: HTTP_PROXY is set");
+      expect(await run({ HTTP_PROXY })).toMatch(/^HTTP_PROXY is set.*\nlist_checks failed: Error: HTTP_PROXY is set/);
       expect(reached).toEqual([]);
-      expect(await run({ HTTP_PROXY, NO_PROXY: "127.0.0.1" })).toBe("list_checks failed: HTTP 400\n");
+      expect(await run({ HTTP_PROXY, NO_PROXY: "127.0.0.1" })).toEndWith("list_checks failed: HTTP 400\n");
       expect(reached).toEqual(["target /v1/chat/completions Bearer KEY", "target /mcp/s Bearer TOKEN"]);
     } finally {
       target.stop(true);

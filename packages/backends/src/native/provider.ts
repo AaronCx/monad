@@ -145,7 +145,7 @@ export function buildNativeModel(
       `native:${provider} needs a base URL: append @http://host:port/v1 to the backend id or set providers["${provider}"].baseURL in ${path}`,
     );
   }
-  refuseProxy(baseURL, env);
+  refuseProxy(baseURL);
   if (apiKey === undefined && !compatible) {
     throw new Error(
       `native:${provider} needs an API key: set ${PROVIDER_KEY_VARIABLES[provider]} in the environment monadd was started from, or add providers.${provider}.apiKey to ${path} (chmod 600). The native loop never uses a Claude or ChatGPT subscription.`,
