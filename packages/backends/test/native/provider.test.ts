@@ -316,6 +316,80 @@ describe("what a failed turn says", () => {
   });
 });
 
+describe("a proxy in the environment", () => {
+  const proxy = "http://proxy.example:3128";
+  const LOCAL = "http://127.0.0.1:9/v1";
+  const build = (url: string, variables: Record<string, string>) => () =>
+    buildNativeModel(spec(`openai-compatible/m@${url}`), {}, { ...env, ...variables }, { idBaseUrl: "any" });
+
+  test.each([
+    [LOCAL, { HTTP_PROXY: proxy }, "127.0.0.1"],
+    [LOCAL, { http_proxy: proxy, NO_PROXY: "localhost,example.com" }, "127.0.0.1"],
+    [LOCAL, { HTTP_PROXY: proxy, no_proxy: "", NO_PROXY: "127.0.0.1" }, "127.0.0.1"], // Bun reads the first only.
+    ["http://localhost:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1" }, "localhost"],
+    ["http://[::1]:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "::1" }, "[::1]"],
+    [LOCAL, { HTTP_PROXY: proxy, NO_PROXY: "example.com, 127.0.0.1" }, undefined],
+    ["http://[::1]:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "[::1]" }, undefined],
+    [LOCAL, { HTTP_PROXY: proxy, NO_PROXY: "*" }, undefined],
+    [LOCAL, { HTTPS_PROXY: proxy, HTTP_PROXY: "" }, undefined],
+    ["https://127.0.0.1:9/v1", { HTTP_PROXY: proxy }, undefined],
+    ["http://models.example/v1", { HTTP_PROXY: proxy }, undefined], // What a proxy is for; never with a key.
+  ])("%s with %p: refused for %p", (url, variables, host) => {
+    if (host === undefined) {
+      expect(build(url, variables)).not.toThrow();
+    } else {
+      expect(thrown(build(url, variables))).toBe(
+        `HTTP_PROXY is set, so a proxy would get the requests to ${url}, keys included; add ${host} to NO_PROXY in the environment monad starts from`,
+      );
+    }
+  });
+
+  test("never gets a request for this machine, in a real process: refused, or sent straight there", async () => {
+    const reached: string[] = [];
+    const listen = (name: string) =>
+      Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: (request) => {
+          reached.push(`${name} ${new URL(request.url).pathname} ${request.headers.get("authorization")}`);
+          return new Response("{}", { status: 400 });
+        },
+      });
+    const [target, forwarder] = [listen("target"), listen("proxy")];
+    const baseURL = `http://127.0.0.1:${target.port}/v1`;
+    const source = (path: string) => JSON.stringify(import.meta.resolve(`../../src/native/${path}`));
+    const code = `
+      import { buildNativeModel } from ${source("provider.ts")};
+      import { httpChecksCaller } from ${source("tools/checks.ts")};
+      const config = { providers: { "openai-compatible": { baseURL: "${baseURL}", apiKey: "KEY" } } };
+      const id = { kind: "native", provider: "openai-compatible", model: "m" };
+      try {
+        const { model } = buildNativeModel(id, config, process.env, { idBaseUrl: "any" });
+        await model.doStream({ prompt: [] });
+      } catch {}
+      const mount = { port: ${target.port}, mountToken: "TOKEN", sessionId: "s" };
+      console.log((await httpChecksCaller(mount)("list_checks", {}, new AbortController().signal)).text);`;
+    const run = async (variables: Record<string, string>) => {
+      const child = Bun.spawn([process.execPath, "-e", code], {
+        env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, SystemRoot: process.env.SystemRoot, ...variables },
+        stdout: "pipe",
+        stderr: "inherit",
+      });
+      return await new Response(child.stdout).text();
+    };
+    const HTTP_PROXY = `http://127.0.0.1:${forwarder.port}`;
+    try {
+      expect(await run({ HTTP_PROXY })).toContain("list_checks failed: Error: HTTP_PROXY is set");
+      expect(reached).toEqual([]);
+      expect(await run({ HTTP_PROXY, NO_PROXY: "127.0.0.1" })).toBe("list_checks failed: HTTP 400\n");
+      expect(reached).toEqual(["target /v1/chat/completions Bearer KEY", "target /mcp/s Bearer TOKEN"]);
+    } finally {
+      target.stop(true);
+      forwarder.stop(true);
+    }
+  });
+});
+
 describe("over HTTP, against a local server", () => {
   const chunk = (delta: object | undefined, rest: object = {}) =>
     `data: ${JSON.stringify({ id: "c", choices: delta ? [{ index: 0, delta, ...rest }] : [], ...(delta ? {} : rest) })}\n\n`;
