@@ -50,9 +50,14 @@ function git(dir: string, ...args: string[]): string {
   }).trim();
 }
 
-/** Resolve the tsc JS entry from this monorepo's typescript install. */
+/**
+ * Resolve the tsc JS entry from this monorepo's typescript install, with
+ * forward slashes: it goes into a package.json script, which bun runs through
+ * Bun Shell on Windows, where a backslash is an escape. The same path works
+ * on every OS.
+ */
 export function resolveTsc(): string {
-  return require.resolve("typescript/bin/tsc");
+  return require.resolve("typescript/bin/tsc").replaceAll("\\", "/");
 }
 
 /** Resolve a runnable biome binary from this monorepo's install. */
@@ -61,7 +66,9 @@ export function resolveBiome(): string {
     const pkg = require.resolve(
       `@biomejs/cli-${process.platform}-${process.arch}/package.json`,
     );
-    return join(dirname(pkg), "biome");
+    // The Windows package ships biome.exe; name it rather than rely on the
+    // spawn appending .exe to an absolute path.
+    return join(dirname(pkg), process.platform === "win32" ? "biome.exe" : "biome");
   } catch {
     // Fall back to the node wrapper script.
     return join(dirname(require.resolve("@biomejs/biome/package.json")), "bin", "biome");
