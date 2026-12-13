@@ -273,7 +273,7 @@ describe("default trust on win32 for a directory spelled another way", () => {
   });
 
   test("a pull request session's directory spelled another way is untrusted", () => {
-    const fs = volume().dir("D:\\reviews\\pr-7");
+    const fs = volume().dir("D:\\reviews\\pr-7").dir("D:\\reviews\\pr-8").dir("D:\\reviews\\pr-70");
     const { manager, close } = managerOn(fs, `${HOME}\\.monad`);
     manager.createRecord({
       cwd: "D:\\reviews\\pr-7",
@@ -292,6 +292,12 @@ describe("default trust on win32 for a directory spelled another way", () => {
     for (const cwd of ["d:\\reviews\\pr-7", "D:\\REVIEWS\\PR-7\\src", "D:/reviews/pr-7"]) {
       expect([cwd, manager.createRecord({ cwd }).trust]).toEqual([cwd, "untrusted"]);
     }
+    // Trusted controls, so the rule above is what makes the difference: on
+    // POSIX node:path reads every win32 spelling as relative, which
+    // 085e590's rule distrusted whatever it named (verify pass F5).
+    for (const cwd of ["D:\\reviews\\pr-8", "d:\\reviews", "D:\\reviews\\pr-70", `${HOME}\\repo`]) {
+      expect([cwd, manager.createRecord({ cwd }).trust]).toEqual([cwd, "trusted"]);
+    }
     close();
   });
 
@@ -302,6 +308,10 @@ describe("default trust on win32 for a directory spelled another way", () => {
     // is unsure, and unsure is untrusted.
     const cwd = `${HOME}\\.monad\\WORKTREES\\repo\\sess`;
     expect(manager.createRecord({ cwd }).trust).toBe("untrusted");
+    // Trusted controls (verify pass F5): beside the root, not inside it.
+    for (const control of [`${HOME}\\.monad`, `${HOME}\\.monad\\worktrees-x\\repo`, `${HOME}\\repo`]) {
+      expect([control, manager.createRecord({ cwd: control }).trust]).toEqual([control, "trusted"]);
+    }
     close();
   });
 });
