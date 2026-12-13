@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -388,6 +389,44 @@ describe("the trust level of a session created without one", () => {
     const link = join(scratchDir("monad-trust-link-"), "alias");
     symlinkSync(untrustedTree, link);
     expect((await manager.create({ cwd: link })).trust).toBe("untrusted");
+  });
+
+  test("a pre-trust interactive row does not make its directory untrusted", async () => {
+    // Verify finding FX-3: every M1 and M2 row has no trust value, which
+    // reads back untrusted. Counted, one old `monad run` in a repository (or
+    // one closed session in a home directory) made it, and everything under
+    // it, untrusted for good.
+    const home = scratchDir("monad-trust-home-");
+    const dbPath = join(home, "monad.db");
+    const store = new SessionStore({ dbPath });
+    stores.push(store);
+    const manager = new SessionManager({
+      store,
+      createBackend: (_record, hooks) => new FakeBackend(hooks),
+      env: { MONAD_HOME: home },
+    });
+    const userHome = scratchDir("monad-trust-user-");
+    const repo = join(userHome, "Developer", "repo");
+    mkdirSync(repo, { recursive: true });
+    const inRepo = manager.createRecord({ cwd: repo, mode: "interactive", trust: "trusted" });
+    const inHome = manager.createRecord({ cwd: userHome, mode: "interactive", trust: "trusted" });
+    store.setStatus(inHome.id, "closed");
+    const db = new Database(dbPath, { strict: true });
+    db.query("UPDATE sessions SET trust = NULL").run();
+    db.close();
+    expect(store.get(inRepo.id)?.trust).toBe("untrusted");
+
+    expect((await manager.create({ cwd: repo })).trust).toBe("trusted");
+    expect((await manager.create({ cwd: join(repo, "packages", "x") })).trust).toBe("trusted");
+  });
+
+  test("a `monad run` switched to fix keeps its repository trusted", async () => {
+    const { manager } = managerWithHome();
+    const repo = scratchDir("monad-trust-own-");
+    const run = await manager.create({ cwd: repo });
+    expect(run.trust).toBe("trusted");
+    await manager.setMode(run.id, "fix");
+    expect((await manager.create({ cwd: repo })).trust).toBe("trusted");
   });
 
   test("a trusted session's directory, a parent, and a name-prefix sibling stay trusted", async () => {
