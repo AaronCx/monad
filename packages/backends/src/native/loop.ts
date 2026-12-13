@@ -66,7 +66,7 @@ interface Call {
   id: string;
   /** Providers repeat theirs, also within one step. */
   providerId: string;
-  name: string;
+  toolName: string;
   /** Set once the model has finished the call. */
   made?: { toolName: string; input: unknown; invalid?: boolean; error?: unknown };
 }
@@ -208,8 +208,9 @@ export class Turn {
       this.count(usage, usage.inputTokens);
     }
     const finished: HistoryCall[] = [];
-    for (const { id, name, made } of calls) {
+    for (const { id, toolName, made } of calls) {
       const { input, ...result } = await this.finish(id, made, finishReason === "length");
+      const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
       finished.push({ id, name, input, result });
     }
     messages.push(...stepMessages(text, finished));
@@ -263,12 +264,11 @@ export class Turn {
     const thoughts = outlet.chunks("agent_thought_chunk", messageId);
     const calls: Call[] = [];
     const callFor = (providerId: string, toolName: string): Call => {
-      let call = calls.find((each) => each.providerId === providerId && !each.made);
+      let call = calls.find((each) => each.providerId === providerId && each.toolName === toolName && !each.made);
       if (!call) {
         text.pause();
         thoughts.pause();
-        const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
-        call = { id: outlet.announce(toolName), providerId, name };
+        call = { id: outlet.announce(toolName), providerId, toolName };
         calls.push(call);
       }
       return call;

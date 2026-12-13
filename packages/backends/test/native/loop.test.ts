@@ -308,6 +308,21 @@ describe("two calls with the provider's same id", () => {
     expect(new Set(ids(assistant)).size).toBe(2);
     expect(ids(answers)).toEqual(ids(assistant));
   });
+
+  test("to different tools, the second whole before the first: each keeps its own name", async () => {
+    const [read, other] = [call("read_file", { path: "b.txt" }, "same"), write("a.txt", "a", "same")];
+    const parts = [read[0] as never, other[0] as never, ...other.slice(1), ...read.slice(1)];
+    const run = await session([[...parts, finish("tool-calls")], [...say("ok"), finish()]]);
+    writeFileSync(join(run.cwd, "b.txt"), "b\n");
+    await run.prompt("go");
+    const announced = run.log().map(updateOf).filter((update) => update?.sessionUpdate === "tool_call");
+    expect(announced).toMatchObject([{ name: "read_file", kind: "read" }, { name: "write_file", kind: "edit" }]);
+    expect(results(run.log())).toEqual(["1\tb\n", "wrote 1 bytes to a.txt (created)"]);
+    expect(sent(run.model.doStreamCalls[1])[1]?.content).toMatchObject([
+      { toolName: "read_file", input: { path: "b.txt" } },
+      { toolName: "write_file", input: { path: "a.txt", content: "a" } },
+    ]);
+  });
 });
 
 describe("limits", () => {
