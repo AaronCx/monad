@@ -184,5 +184,9 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
 - **Console windows.** monadd runs detached with no console, so every process it starts (the
   vendor agent, git, check commands) is spawned with `windowsHide`, or each would open a
   console window of its own.
+- **The login hint.** When the vendor asks for a login, the CLI prints the command that runs
+  the adapter monadd runs. On macOS and Linux that is the adapter's entry as one shell word
+  (its shebang finds node). A `.js` file does not run by itself on Windows, so there it is
+  `node '<entry>'`, quoted for PowerShell, the Windows terminal's default shell.
 
 This document grows as code lands. Decision records live in `docs/decisions/`.

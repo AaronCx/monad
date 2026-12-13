@@ -66,20 +66,37 @@ function isRequestError(error: unknown): error is RequestError {
  * (resolveClaudeAgentBin over claudeAgentSearchRoots: the checkout's
  * backends package and the provisioned vendor tree, never the working
  * directory, whose node_modules can be a cloned repo's or a pull request's).
- * Shell-quoted, because the user pastes it into a terminal. When no pinned
- * adapter is found, the bare command name. `roots` is injectable for tests.
+ * Written as commandForEntry, because the user pastes it into a terminal.
+ * When no pinned adapter is found, the bare command name. `roots` and
+ * `platform` are injectable for tests.
  */
-export function claudeAgentBinHint(roots: string[] = claudeAgentSearchRoots()): string {
+export function claudeAgentBinHint(
+  roots: string[] = claudeAgentSearchRoots(),
+  platform: NodeJS.Platform = process.platform,
+): string {
   try {
-    return shellQuoted(resolveClaudeAgentBin(process.env, roots));
+    return commandForEntry(resolveClaudeAgentBin(process.env, roots), platform);
   } catch {
     return "claude-agent-acp";
   }
 }
 
-/** `word` as one POSIX shell word: unchanged when it holds nothing a shell reads specially. */
-function shellQuoted(word: string): string {
-  return /^[\w@%+:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+/**
+ * The command that runs the script `entry` when pasted into the platform's
+ * terminal, and passes it exactly that path.
+ *
+ * - macOS and Linux: the entry alone (its shebang finds node) as one POSIX
+ *   shell word, unchanged when it holds nothing a shell reads specially.
+ * - Windows: a .js file does not run by itself there, so `node` and the entry
+ *   as a PowerShell literal string (PowerShell is the Windows terminal's
+ *   default shell). Nothing expands inside single quotes; a quote is written
+ *   twice, and PowerShell takes the typographic single quotes for quotes too.
+ */
+export function commandForEntry(entry: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    return `node '${entry.replace(/['‘’‚‛]/g, "$&$&")}'`;
+  }
+  return /^[\w@%+:,./-]+$/.test(entry) ? entry : `'${entry.replaceAll("'", `'\\''`)}'`;
 }
 
 /**

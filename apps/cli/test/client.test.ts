@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,7 +8,7 @@ import {
   resolveClaudeAgentBin,
 } from "@aaroncx/backends";
 import { RequestError } from "@agentclientprotocol/sdk";
-import { claudeAgentBinHint, describePromptError } from "../src/client.ts";
+import { claudeAgentBinHint, commandForEntry, describePromptError } from "../src/client.ts";
 
 describe("describePromptError", () => {
   test("maps the vendor's auth_required to the login command", () => {
@@ -60,9 +60,10 @@ describe("claudeAgentBinHint", () => {
       }),
     );
     writeFileSync(join(pkgDir, "dist", "index.js"), "// test stub\n");
-    // Realpaths on both sides: tmpdir() is behind the /var symlink on macOS.
-    expect(realpathSync(claudeAgentBinHint([emptyRoot(), root]))).toBe(
-      realpathSync(join(pkgDir, "dist", "index.js")),
+    // The hint is the entry written the way this OS's terminal runs it;
+    // how that is written is tested on its own below.
+    expect(claudeAgentBinHint([emptyRoot(), root])).toBe(
+      commandForEntry(join(pkgDir, "dist", "index.js")),
     );
   });
 
@@ -121,27 +122,94 @@ describe("claudeAgentBinHint", () => {
       daemon: resolveClaudeAgentBin(process.env),
     }));
     expect(hint).not.toContain("HINT-CANARY");
-    expect(hint).toBe(daemon);
+    expect(hint).toBe(commandForEntry(daemon));
   });
 
-  test("a path the shell would split or expand is quoted so pasting it runs only that file", () => {
-    for (const name of ["monad home $(touch HINT-CANARY)", "it's here"]) {
-      const scratchRoot = emptyRoot();
-      const home = join(scratchRoot, name);
-      const pkgDir = join(home, "vendor", "node_modules", "@agentclientprotocol", "claude-agent-acp");
-      mkdirSync(join(pkgDir, "dist"), { recursive: true });
-      writeFileSync(
-        join(pkgDir, "package.json"),
-        JSON.stringify({ name: "@agentclientprotocol/claude-agent-acp", version: CLAUDE_AGENT_ACP_VERSION, bin: "dist/index.js" }),
-      );
-      writeFileSync(join(pkgDir, "dist", "index.js"), "// test stub\n");
-      const entry = join(pkgDir, "dist", "index.js");
-      const hint = claudeAgentBinHint(claudeAgentSearchRoots({ MONAD_HOME: home }, "/$bunfs/root"));
-      expect([name, hint]).not.toEqual([name, entry]);
-      // The shell reads the hint back as exactly the one path, and runs nothing.
-      const echoed = Bun.spawnSync(["/bin/sh", "-c", `printf '%s' ${hint}`], { cwd: scratchRoot });
-      expect([name, echoed.stdout.toString()]).toEqual([name, entry]);
-      expect([name, existsSync(join(scratchRoot, "HINT-CANARY"))]).toEqual([name, false]);
-    }
+  /** A vendor tree under `<scratch>/<name>` holding the pinned adapter; returns its roots and entry. */
+  function vendorTreeNamed(name: string): { scratchRoot: string; roots: string[]; entry: string } {
+    const scratchRoot = emptyRoot();
+    const home = join(scratchRoot, name);
+    const pkgDir = join(home, "vendor", "node_modules", "@agentclientprotocol", "claude-agent-acp");
+    mkdirSync(join(pkgDir, "dist"), { recursive: true });
+    writeFileSync(
+      join(pkgDir, "package.json"),
+      JSON.stringify({ name: "@agentclientprotocol/claude-agent-acp", version: CLAUDE_AGENT_ACP_VERSION, bin: "dist/index.js" }),
+    );
+    writeFileSync(join(pkgDir, "dist", "index.js"), "// test stub\n");
+    const roots = claudeAgentSearchRoots({ MONAD_HOME: home }, "/$bunfs/root");
+    return { scratchRoot, roots, entry: join(pkgDir, "dist", "index.js") };
+  }
+
+  // /bin/sh is not there on Windows, and the hint there is PowerShell text.
+  // The POSIX quoting is also asserted as text on every OS below.
+  test.skipIf(process.platform === "win32")(
+    "a path the shell would split or expand is quoted so pasting it runs only that file",
+    () => {
+      for (const name of ["monad home $(touch HINT-CANARY)", "it's here"]) {
+        const { scratchRoot, roots, entry } = vendorTreeNamed(name);
+        const hint = claudeAgentBinHint(roots);
+        expect([name, hint]).not.toEqual([name, entry]);
+        // The shell reads the hint back as exactly the one path, and runs nothing.
+        const echoed = Bun.spawnSync(["/bin/sh", "-c", `printf '%s' ${hint}`], { cwd: scratchRoot });
+        expect([name, echoed.stdout.toString()]).toEqual([name, entry]);
+        expect([name, existsSync(join(scratchRoot, "HINT-CANARY"))]).toEqual([name, false]);
+      }
+    },
+  );
+
+  test("on Windows the hint runs the entry with node, as a PowerShell literal string", () => {
+    const { roots, entry } = vendorTreeNamed("vendor home");
+    expect(claudeAgentBinHint(roots, "win32")).toBe(`node '${entry}'`);
+    expect(commandForEntry("C:\\Users\\a\\.monad\\vendor\\dist\\index.js", "win32")).toBe(
+      "node 'C:\\Users\\a\\.monad\\vendor\\dist\\index.js'",
+    );
+    // Nothing expands inside the quotes, and every kind of single quote
+    // PowerShell ends a string on is written twice.
+    expect(commandForEntry("C:\\it's $(x)\\it\u2018s\u2019 \u201a\u201b.js", "win32")).toBe(
+      "node 'C:\\it''s $(x)\\it\u2018\u2018s\u2019\u2019 \u201a\u201a\u201b\u201b.js'",
+    );
   });
+
+  test("on macOS and Linux the hint is the entry as one shell word", () => {
+    expect(commandForEntry("/home/a/.monad/vendor/dist/index.js", "linux")).toBe(
+      "/home/a/.monad/vendor/dist/index.js",
+    );
+    expect(commandForEntry("/Users/a b/it's $(x)/index.js", "darwin")).toBe(
+      `'/Users/a b/it'\\''s $(x)/index.js'`,
+    );
+  });
+
+  /** PowerShell where it is installed: always on Windows, and on many macOS and Linux machines. */
+  const powershell =
+    process.platform === "win32" ? (Bun.which("pwsh") ?? "powershell.exe") : Bun.which("pwsh");
+
+  test.skipIf(powershell === null)(
+    "PowerShell reads the Windows hint back as exactly the one path, and runs nothing",
+    () => {
+      for (const name of ["monad home $(New-Item HINT-CANARY)", "it's here", "it\u2019s typographic"]) {
+        const { scratchRoot, roots, entry } = vendorTreeNamed(name);
+        const hint = claudeAgentBinHint(roots, "win32");
+        const out = join(scratchRoot, "argument.txt");
+        // A function named node stands in for node.exe (PowerShell runs a
+        // function before a program of the same name) and records the path
+        // it was given, as UTF-8. The script travels as UTF-16 base64, so no
+        // other quoting sits between it and PowerShell.
+        const script = `function node { [IO.File]::WriteAllText($env:HINT_OUT, $args[0]) }\n${hint}\n`;
+        const ran = Bun.spawnSync(
+          [
+            powershell as string,
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            Buffer.from(script, "utf16le").toString("base64"),
+          ],
+          { cwd: scratchRoot, env: { ...process.env, HINT_OUT: out } },
+        );
+        const failure = ran.exitCode === 0 ? "" : ran.stderr.toString();
+        expect([name, ran.exitCode, failure]).toEqual([name, 0, ""]);
+        expect([name, readFileSync(out, "utf8")]).toEqual([name, entry]);
+        expect([name, existsSync(join(scratchRoot, "HINT-CANARY"))]).toEqual([name, false]);
+      }
+    },
+  );
 });
