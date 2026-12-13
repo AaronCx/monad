@@ -22,6 +22,7 @@
  */
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
+import { join } from "node:path";
 import { BENCH_DIR } from "./suites.ts";
 
 type Env = Record<string, string | undefined>;
@@ -86,6 +87,35 @@ export interface HarborJob {
 }
 
 const STOP_GRACE_MS = 60_000;
+
+/**
+ * Ends every Harbor that an earlier runner started for a job in `workDir`. Harbor
+ * has its own process group and outlives a runner that was killed. It would start
+ * its container next to the next trial, or write to a directory that is being
+ * cleaned up. Found by its command line, which names the job file: a process id
+ * that was written down could belong to anyone by now.
+ */
+export async function endOrphans(workDir: string, graceMs = STOP_GRACE_MS): Promise<void> {
+  const { stdout } = Bun.spawnSync(["ps", "-axww", "-o", "pgid=,command="], { stdio: ["ignore", "pipe", "ignore"] });
+  const ours = ` -c ${join(workDir, "/")}`;
+  const lines = stdout.toString().split("\n").filter((line) => line.includes(ours) && line.includes(".config.json"));
+  /** Says whether the group was still there to get the signal. 0 only asks. */
+  const send = (group: number, signal: NodeJS.Signals | 0): boolean => {
+    try {
+      return process.kill(-group, signal);
+    } catch {
+      return false;
+    }
+  };
+  const alive = (group: number): boolean => send(group, 0);
+  let groups = [...new Set(lines.map((line) => Number.parseInt(line, 10)))].filter((group) => group > 1);
+  for (const [name, waitMs] of [["SIGTERM", graceMs], ["SIGKILL", 10_000]] as const) {
+    for (const group of groups) send(group, name);
+    for (const giveUp = Date.now() + waitMs; groups.some(alive) && Date.now() < giveUp; ) await Bun.sleep(100);
+    groups = groups.filter(alive);
+  }
+  if (groups.length > 0) throw new Error(`a Harbor of an earlier run does not end (process group ${groups.join(", ")})`);
+}
 
 /** Starts `harbor run` for one job. Its output goes to `logPath`, never to a terminal: it can name tasks. */
 export function startHarborJob(configPath: string, logPath: string): HarborJob {
