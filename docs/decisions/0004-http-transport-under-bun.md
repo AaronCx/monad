@@ -203,9 +203,10 @@ Each was read in the SDK source; none of the size or parsing limits was exercise
   with invalid params and monad's policy never sees it. monad's policies read a
   missing tool kind as the least trusted kind (RULE packages/engine/src/policy.ts:
   decideReviewPermission rejects it, decideFixPermission forwards it to a human,
-  isMonadChecksTool refuses it, editedExecAllowlistInputs counts a granted one). MEASURED: all 15
-  captured 0.117.1 permission requests and 651 updates parse with no failure and no stripped key
-  (probe S3).
+  isMonadChecksTool refuses it, editedExecAllowlistInputs counts a granted one). MEASURED: the 15
+  permission requests and 651 updates in the 29 captures replayed by probe S3 parse with no
+  failure and no stripped key; the later S11 to S13 captures (4 more requests and 115 more
+  updates) were not replayed.
 - Notifications nobody registered for are dropped. The vendor's `_auth/status_update`,
   `auth/status_update` and `quota/status_update` reached the SDK client and were dropped with
   nothing logged (MEASURED, probe S3). monad registers only session/update and
