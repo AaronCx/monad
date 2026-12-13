@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -60,18 +61,23 @@ export function resolveTsc(): string {
   return require.resolve("typescript/bin/tsc").replaceAll("\\", "/");
 }
 
-/** Resolve a runnable biome binary from this monorepo's install. */
+/**
+ * Resolve a runnable biome binary from this monorepo's install: the platform
+ * package's own executable. Only @biomejs/biome depends on that package, and
+ * bun's isolated installs link it where @biomejs/biome alone can see it, so
+ * it is resolved from there and not from this file.
+ */
 export function resolveBiome(): string {
+  const biome = realpathSync(require.resolve("@biomejs/biome/package.json"));
+  const name = process.platform === "win32" ? "biome.exe" : "biome";
   try {
-    const pkg = require.resolve(
-      `@biomejs/cli-${process.platform}-${process.arch}/package.json`,
+    return createRequire(biome).resolve(
+      `@biomejs/cli-${process.platform}-${process.arch}/${name}`,
     );
-    // The Windows package ships biome.exe; name it rather than rely on the
-    // spawn appending .exe to an absolute path.
-    return join(dirname(pkg), process.platform === "win32" ? "biome.exe" : "biome");
   } catch {
-    // Fall back to the node wrapper script.
-    return join(dirname(require.resolve("@biomejs/biome/package.json")), "bin", "biome");
+    // No package under that name (on musl, say): the wrapper script, which
+    // its `#!/usr/bin/env node` line makes runnable everywhere but Windows.
+    return join(dirname(biome), "bin", "biome");
   }
 }
 
