@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import type { SessionRecord } from "@aaroncx/protocol";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
  * Decision record 0009 through the real monadd with the fake ACP agent as the
@@ -147,8 +148,8 @@ afterAll(async () => {
   connection?.close();
   daemon.proc.kill();
   await daemon.proc.exited;
-  rmSync(home, { recursive: true, force: true });
-  rmSync(elsewhere, { recursive: true, force: true });
+  await removeDir(home);
+  await removeDir(elsewhere);
 });
 
 describe("session/new from an ACP client", () => {

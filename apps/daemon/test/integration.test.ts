@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import { REPLAY_COUNT_META_KEY, SESSION_STATUS_META_KEY } from "@aaroncx/protocol";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
  * Boots the real monadd (src/main.ts under bun) on a random port with the
@@ -125,7 +126,7 @@ afterAll(async () => {
     daemon.kill("SIGKILL");
     await daemon.exited;
   }
-  rmSync(home, { recursive: true, force: true });
+  await removeDir(home);
 });
 
 describe("monadd over the HTTP transport", () => {

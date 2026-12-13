@@ -12,6 +12,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { deriveMountToken } from "@aaroncx/engine";
 import { createHttpStream } from "@aaroncx/engine/transport";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
  * The M2 daemon MCP surface, end to end against the real monadd with the
@@ -179,9 +180,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await stopDaemon(daemon).catch(() => {});
-  rmSync(home, { recursive: true, force: true });
-  rmSync(sessionCwd, { recursive: true, force: true });
-  rmSync(otherCwd, { recursive: true, force: true });
+  await removeDir(home);
+  await removeDir(sessionCwd);
+  await removeDir(otherCwd);
 });
 
 describe("monad-checks injection on session/new", () => {
@@ -331,8 +332,8 @@ describe("vendors without mcpCapabilities.http", () => {
       expect(records[0]?.mcpServers).toEqual([]);
     } finally {
       await stopDaemon(daemon2).catch(() => {});
-      rmSync(home2, { recursive: true, force: true });
-      rmSync(cwd2, { recursive: true, force: true });
+      await removeDir(home2);
+      await removeDir(cwd2);
     }
   }, 20_000);
 });

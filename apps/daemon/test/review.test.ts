@@ -12,6 +12,7 @@ import {
   makeMaliciousRepo,
   type MaliciousRepo,
 } from "../../../packages/checks/test/fixtures/make-repo.ts";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
  * The review playbook end to end against the real monadd with the fake ACP
@@ -272,10 +273,10 @@ beforeAll(async () => {
 afterAll(async () => {
   daemon.proc.kill();
   await daemon.proc.exited;
-  rmSync(home, { recursive: true, force: true });
-  rmSync(binDir, { recursive: true, force: true });
+  await removeDir(home);
+  await removeDir(binDir);
   for (const dir of [...fixture.tempDirs, ...trustDirs]) {
-    rmSync(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
 

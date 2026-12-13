@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Subprocess } from "bun";
 import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { HTTP_CLIENT_MODULE } from "@aaroncx/engine/transport";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
  * Decision record 0004's cross-runtime check, kept as a test: an ACP client
@@ -91,7 +92,7 @@ afterAll(async () => {
   }
   for (const dir of [home, cwd]) {
     if (dir) {
-      rmSync(dir, { recursive: true, force: true });
+      await removeDir(dir);
     }
   }
 });
