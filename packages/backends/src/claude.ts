@@ -279,8 +279,9 @@ function claudeAgentAt(
  * whatever directory the shell is in, which can be a cloned repo or a pull
  * request's worktree, and an adapter installed there would answer every
  * Claude session. A compiled monadd has no checkout: its import.meta.dir is
- * inside the binary (`/$bunfs/root`), where resolving goes through the
- * working directory as well, so it searches the vendor tree alone.
+ * inside the binary (`/$bunfs/root`, and on Windows `B:\~BUN\root`, a drive
+ * letter a user can map to a real directory), where resolving goes through
+ * the working directory as well, so it searches the vendor tree alone.
  * `moduleDir` is injectable for tests.
  */
 export function claudeAgentSearchRoots(
@@ -288,7 +289,8 @@ export function claudeAgentSearchRoots(
   moduleDir: string = import.meta.dir,
 ): string[] {
   const vendor = join(monadStateDir(env), "vendor");
-  return moduleDir.startsWith("/$bunfs/") ? [vendor] : [dirname(moduleDir), vendor];
+  const compiled = moduleDir.startsWith("/$bunfs/") || /^B:[\\/]~BUN[\\/]/i.test(moduleDir);
+  return compiled ? [vendor] : [dirname(moduleDir), vendor];
 }
 
 /**

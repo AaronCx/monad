@@ -616,6 +616,19 @@ describe("resolveClaudeAgentBin", () => {
     expect(claudeAgentSearchRoots({ MONAD_HOME: home }, "/$bunfs/root")).toEqual([join(home, "vendor")]);
   });
 
+  test("a compiled monadd.exe on Windows searches only the vendor tree", () => {
+    // Bun's standalone root on Windows is B:\~BUN\ (StandaloneModuleGraph
+    // base_path), with B:/~BUN/ as its public spelling. A B: drive is
+    // something a user can map, so it is never a search root.
+    const home = "/tmp/monad-vendor-roots-test";
+    for (const moduleDir of ["B:\\~BUN\\root", "B:/~BUN/root", "b:\\~bun\\root"]) {
+      expect([moduleDir, claudeAgentSearchRoots({ MONAD_HOME: home }, moduleDir)]).toEqual([
+        moduleDir,
+        [join(home, "vendor")],
+      ]);
+    }
+  });
+
   test("a pinned adapter outside a root's own node_modules is never used", () => {
     // Verify finding V2-2: module resolution walked up from a root into any
     // ancestor's node_modules, so a directory monad does not control could
