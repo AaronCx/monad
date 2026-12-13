@@ -66,6 +66,15 @@ export interface SessionBackend {
    * vendor modes simply do not implement it.
    */
   setSessionMode?(mode: SessionMode): Promise<void>;
+  /**
+   * True when this backend cannot take `mode` in place because its vendor
+   * session has to be opened again with different options (packages/backends
+   * opens a plain interactive session with the user's project config and
+   * every other session without it). The manager then restarts the backend
+   * through the factory, which reads the stored mode. Optional: absent means
+   * every mode is taken in place.
+   */
+  needsReopenFor?(mode: SessionMode): boolean;
 }
 
 /**
@@ -313,6 +322,12 @@ export class SessionManager {
    * is the same session and the same worktree, so it keeps the same level
    * (decision record 0009).
    *
+   * When the backend says the new mode needs its vendor session opened
+   * again (needsReopenFor), it is restarted here, through the same factory
+   * path a daemon restart takes, so the next prompt already reaches a vendor
+   * session opened for the new mode. That restart kills a running turn, so
+   * it is refused while one runs.
+   *
    * Fails closed: when the live backend cannot take the new vendor mode, it
    * is stopped (an error event says so) rather than left running in the old
    * one, and the next prompt starts a backend that sets the stored mode or
@@ -320,21 +335,41 @@ export class SessionManager {
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
     this.mustGet(id);
-    this.store.setMode(id, mode);
-    if (mode === "fix") {
-      await this.freezeExecAllowlist(id);
+    const session = this.live.get(id);
+    // A backend still starting read the record before this switch, so wait
+    // for it and switch it too rather than let it finish in the old mode.
+    const backend = session?.backendStarting
+      ? await session.backendStarting.catch(() => undefined)
+      : undefined;
+    const lock = session && backend?.needsReopenFor?.(mode) === true ? session.promptLock : undefined;
+    if (lock && !lock.tryAcquire()) {
+      throw new Error(
+        `cannot switch session ${id} to ${mode} while a turn is running: the vendor session has to be opened again for that mode`,
+      );
     }
-    const backend = this.live.get(id)?.backend;
-    if (backend?.setSessionMode) {
-      try {
-        await backend.setSessionMode(mode);
-      } catch (error) {
-        await this.dropBackend(id);
-        this.appendAndPublish(id, "error", {
-          message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
-        });
-        throw error;
+    try {
+      this.store.setMode(id, mode);
+      if (mode === "fix") {
+        await this.freezeExecAllowlist(id);
       }
+      if (backend) {
+        try {
+          if (lock) {
+            await this.dropBackend(id);
+            await this.ensureBackend(id);
+          } else if (backend.setSessionMode) {
+            await backend.setSessionMode(mode);
+          }
+        } catch (error) {
+          await this.dropBackend(id);
+          this.appendAndPublish(id, "error", {
+            message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+          });
+          throw error;
+        }
+      }
+    } finally {
+      lock?.release();
     }
     return this.mustGet(id);
   }

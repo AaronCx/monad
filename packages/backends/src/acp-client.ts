@@ -77,6 +77,12 @@ export interface AcpClientBackendOptions {
    * without it; packages/backends/src/claude.ts builds it (vendorSessionMeta).
    */
   sessionMeta: Record<string, unknown>;
+  /**
+   * Whether switching to `mode` needs the vendor session opened again,
+   * because that mode's `_meta` differs from `sessionMeta`. Absent means
+   * never. claude.ts derives it from the same vendorSessionMeta.
+   */
+  needsReopenFor?: (mode: SessionMode) => boolean;
 }
 
 const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
@@ -233,6 +239,13 @@ export class AcpClientBackend implements SessionBackend {
    */
   async setSessionMode(mode: SessionMode): Promise<void> {
     const sessionId = this.requireVendorSessionId();
+    if (this.needsReopenFor(mode)) {
+      // The options this vendor session was opened with are not the ones
+      // that mode gets; set_mode cannot change them (the engine reopens).
+      throw new Error(
+        `monad's ${mode} mode needs the vendor session opened again with other options; it cannot be switched in place`,
+      );
+    }
     const modeId = VENDOR_MODE_FOR[mode];
     if (!this.offeredModes?.includes(modeId)) {
       const offered = this.offeredModes?.length ? this.offeredModes.join(", ") : "none";
@@ -253,6 +266,11 @@ export class AcpClientBackend implements SessionBackend {
         `vendor reports mode "${this.reportedModeId}" after session/set_mode "${modeId}" for monad's ${mode} mode`,
       );
     }
+  }
+
+  /** See AcpClientBackendOptions.needsReopenFor. */
+  needsReopenFor(mode: SessionMode): boolean {
+    return this.options.needsReopenFor?.(mode) ?? false;
   }
 
   /** Forwards one prompt turn, rewriting monad id -> vendor id. */

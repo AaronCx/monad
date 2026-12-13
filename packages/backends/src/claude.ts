@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
 import { monadStateDir } from "@aaroncx/engine";
@@ -254,6 +255,9 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
   return async (record, hooks: BackendHooks) => {
     const command =
       options.command ?? resolveBackendCommand(process.env, options.nodeDir ?? DEFAULT_NODE_DIR);
+    // Read off the record this start was handed, the same one the fresh and
+    // restore paths below open with, so both carry identical options.
+    const sessionMeta = vendorSessionMeta(record);
     const backend = await AcpClientBackend.start({
       command,
       cwd: record.cwd,
@@ -261,9 +265,13 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,
-      // Read off the record this start was handed, the same one the fresh
-      // and restore paths below open with, so both carry identical options.
-      sessionMeta: vendorSessionMeta(record),
+      sessionMeta,
+      // A session's trust and PR never change, but its mode can. A switch
+      // whose mode gets other options (a plain interactive session moved to
+      // review or fix, or back) cannot be applied with set_mode, so the
+      // engine reopens the vendor session through this factory instead.
+      needsReopenFor: (mode) =>
+        !isDeepStrictEqual(vendorSessionMeta({ ...record, mode }), sessionMeta),
     });
     try {
       // monad-checks injection is gated on the vendor advertising HTTP MCP

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionManager, SessionStore } from "@aaroncx/engine";
+import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import {
   createClaudeBackend,
@@ -53,6 +53,21 @@ const USER_TIER_ONLY_META = {
 interface RecordedOpen {
   method: string;
   _meta: unknown;
+}
+
+/** The modeId of every session/set_mode the vendor received, in order. */
+function recordedModes(cwd: string): string[] {
+  const file = join(cwd, "fake-agent-modes.jsonl");
+  if (!existsSync(file)) {
+    return [];
+  }
+  return readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { method: string; modeId?: string })
+    .filter((call) => call.method === "session/set_mode")
+    .map((call) => call.modeId as string);
 }
 
 function recordedOpens(cwd: string): RecordedOpen[] {
@@ -228,5 +243,103 @@ describe("a restored session never comes back with the vendor's default sources"
     await restore(store, record.id);
     const load = recordedOpens(cwd).find((open) => open.method === "session/load");
     expect(load?._meta).toEqual(USER_TIER_ONLY_META);
+  });
+});
+
+describe("a mode switch that changes the options reopens the vendor session", () => {
+  const reopening: Array<{
+    from: SessionMode;
+    to: SessionMode;
+    before: unknown;
+    after: unknown;
+    modes: string[];
+  }> = [
+    {
+      from: "interactive",
+      to: "fix",
+      before: USER_CONFIG_META,
+      after: USER_TIER_ONLY_META,
+      modes: ["default", "default"],
+    },
+    {
+      from: "interactive",
+      to: "review",
+      before: USER_CONFIG_META,
+      after: USER_TIER_ONLY_META,
+      modes: ["default", "plan"],
+    },
+    {
+      from: "fix",
+      to: "interactive",
+      before: USER_TIER_ONLY_META,
+      after: USER_CONFIG_META,
+      modes: ["default", "default"],
+    },
+  ];
+
+  for (const { from, to, before, after, modes } of reopening) {
+    test(`a trusted session with no PR, ${from} to ${to}: session/load with the new options`, async () => {
+      const cwd = tempDir("monad-vendor-options-");
+      const store = memoryStore();
+      const manager = managerOver(store);
+      const record = await manager.create({ cwd, mode: from, trust: "trusted" });
+      const vendorId = manager.get(record.id)?.agentSessionId;
+
+      await manager.setMode(record.id, to);
+      const opens = recordedOpens(cwd);
+      expect(opens.map((open) => open.method)).toEqual(["session/new", "session/load"]);
+      expect(opens[0]?._meta).toEqual(before);
+      expect(opens[1]?._meta).toEqual(after);
+      expect(recordedModes(cwd)).toEqual(modes);
+      // The same vendor session, reopened, and live for the next prompt.
+      expect(manager.get(record.id)?.agentSessionId).toBe(vendorId as string);
+      expect(manager.activeBackends()).toHaveLength(1);
+      const response = await manager.prompt(record.id, {
+        sessionId: record.id,
+        prompt: [{ type: "text", text: "after the switch" }],
+      });
+      expect(response.stopReason).toBe("end_turn");
+      expect(recordedOpens(cwd)).toHaveLength(2);
+    });
+  }
+
+  test("a switch that keeps the options is applied in place", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const store = memoryStore();
+    const manager = managerOver(store);
+    const record = await manager.create({ cwd, mode: "review", trust: "untrusted", pr: PR });
+    await manager.setMode(record.id, "fix");
+    expect(recordedOpens(cwd).map((open) => open.method)).toEqual(["session/new"]);
+    expect(recordedModes(cwd)).toEqual(["plan", "default"]);
+  });
+
+  test("a reopening switch is refused while a turn is running", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const store = memoryStore();
+    const manager = managerOver(store);
+    const record = await manager.create({ cwd });
+    // A client that vanishes when asked, so the policy holds the request and
+    // the turn stays open on it.
+    const silent: SessionClient = {
+      onEvent() {},
+      requestPermission: () => Promise.reject(new Error("client gone")),
+    };
+    manager.attach(record.id, silent);
+    const turn = manager.prompt(
+      record.id,
+      { sessionId: record.id, prompt: [{ type: "text", text: "perm please" }] },
+      silent,
+    );
+    for (let i = 0; i < 200 && manager.get(record.id)?.status !== "waiting_for_permission"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(manager.get(record.id)?.status).toBe("waiting_for_permission");
+
+    await expect(manager.setMode(record.id, "fix")).rejects.toThrow("while a turn is running");
+    expect(manager.get(record.id)?.mode).toBe("interactive");
+    expect(recordedOpens(cwd)).toHaveLength(1);
+
+    await manager.cancel(record.id);
+    expect((await turn).stopReason).toBe("end_turn");
   });
 });
