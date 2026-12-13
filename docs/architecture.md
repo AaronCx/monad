@@ -133,6 +133,10 @@ clients, so non-monad editors are unaffected.
 Environment overrides: `MONAD_HOME` moves the state directory, `MONAD_BACKEND_CMD` swaps the
 vendor agent command (integration tests run a fake ACP agent) and with it skips the check that
 the adapter is the pinned version, `MONAD_DAEMON_BIN` tells the CLI what to spawn for `monad
-daemon start`.
+daemon start`, `MONAD_GH_BIN` swaps the `gh` the CLI runs for `monad review`, and
+`MONAD_BUN_BIN` swaps the `bun` a review worktree installs with (tests point both at recording
+scripts). The four command overrides are split on whitespace: each takes a single path or a
+whole command line such as `bun fake-gh.ts`, so none of them can name a path that contains a
+space.
 
 This document grows as code lands. Decision records live in `docs/decisions/`.

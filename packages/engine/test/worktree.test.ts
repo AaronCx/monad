@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  bunCommand,
   createWorktree,
   ensureFixBranch,
   fetchPullRequestHead,
@@ -171,6 +172,21 @@ describe("PR head and base resolution", () => {
         /not a PR number/,
       );
     }
+  });
+});
+
+describe("bunCommand", () => {
+  test("MONAD_BUN_BIN overrides the installer binary", () => {
+    expect(bunCommand({})).toEqual(["bun"]);
+    expect(bunCommand({ [MONAD_BUN_BIN_ENV]: "  " })).toEqual(["bun"]);
+    expect(bunCommand({ [MONAD_BUN_BIN_ENV]: "/opt/bun/bin/bun" })).toEqual(["/opt/bun/bin/bun"]);
+  });
+
+  test("a command line in MONAD_BUN_BIN is split on whitespace, like MONAD_BACKEND_CMD", () => {
+    expect(bunCommand({ [MONAD_BUN_BIN_ENV]: " /opt/bun/bin/bun   fake-bun.ts " })).toEqual([
+      "/opt/bun/bin/bun",
+      "fake-bun.ts",
+    ]);
   });
 });
 

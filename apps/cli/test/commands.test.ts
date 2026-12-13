@@ -94,14 +94,14 @@ describe("resolveTrust", () => {
    * Decision record 0009. The gh stand-in prints whatever permission the test
    * asked for, so the decision itself is what is under test, not gh.
    */
-  function fakeGh(permission: string, exitCode = 0): string {
+  function fakeGh(permission: string, exitCode = 0): string[] {
     const dir = mkdtempSync(join(tmpdir(), "monad-trust-gh-"));
     ghDirs.push(dir);
     const path = join(dir, "gh");
     writeFileSync(path, ["#!/bin/sh", `echo '${permission}'`, `exit ${exitCode}`, ""].join("\n"), {
       mode: 0o755,
     });
-    return path;
+    return [path];
   }
 
   const sameRepoPr = {
@@ -163,9 +163,16 @@ describe("resolveTrust", () => {
 
 describe("ghBin", () => {
   test("MONAD_GH_BIN overrides the binary", () => {
-    expect(ghBin({})).toBe("gh");
-    expect(ghBin({ MONAD_GH_BIN: "  " })).toBe("gh");
-    expect(ghBin({ MONAD_GH_BIN: "/tmp/fake-gh" })).toBe("/tmp/fake-gh");
+    expect(ghBin({})).toEqual(["gh"]);
+    expect(ghBin({ MONAD_GH_BIN: "  " })).toEqual(["gh"]);
+    expect(ghBin({ MONAD_GH_BIN: "/tmp/fake-gh" })).toEqual(["/tmp/fake-gh"]);
+  });
+
+  test("a command line in MONAD_GH_BIN is split on whitespace, like MONAD_BACKEND_CMD", () => {
+    expect(ghBin({ MONAD_GH_BIN: " /usr/local/bin/bun   fixtures/fake-gh.ts " })).toEqual([
+      "/usr/local/bin/bun",
+      "fixtures/fake-gh.ts",
+    ]);
   });
 });
 

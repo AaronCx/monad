@@ -170,7 +170,7 @@ describe("postReview through MONAD_GH_BIN", () => {
     get env() {
       return { ...process.env, FAKE_GH_DIR: dir };
     },
-    bin: FAKE_GH,
+    bin: [FAKE_GH],
     repo: "example/fixture",
     number: 7,
     headSha: HEAD_SHA,

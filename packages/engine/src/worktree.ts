@@ -57,6 +57,17 @@ function assertRefName(name: string, what: string): string {
 /** Overrides the bun binary the installer runs; tests point it at a script. */
 export const MONAD_BUN_BIN_ENV = "MONAD_BUN_BIN";
 
+/**
+ * The installer's command line: MONAD_BUN_BIN if set, else `bun`. Split on
+ * whitespace like MONAD_BACKEND_CMD, so it takes a single path or a command
+ * such as `<bun> <fake-bun.ts>`, which runs on every OS where a shell script
+ * does not.
+ */
+export function bunCommand(env: Record<string, string | undefined> = process.env): string[] {
+  const override = env[MONAD_BUN_BIN_ENV]?.trim();
+  return override ? override.split(/\s+/) : ["bun"];
+}
+
 export type InstallStrategy = "auto" | "symlink" | "install" | "none";
 
 /** What actually happened; "symlink" is never performed (decision 0008). */
@@ -284,12 +295,12 @@ export async function installWorktreeDeps(input: InstallWorktreeDepsInput): Prom
     );
   }
 
-  const bunBin = env[MONAD_BUN_BIN_ENV]?.trim() || "bun";
+  const [bunBin = "bun", ...bunArgs] = bunCommand(env);
   const startedAt = performance.now();
   await new Promise<void>((resolvePromise, rejectPromise) => {
     execFile(
       bunBin,
-      ["install", "--frozen-lockfile"],
+      [...bunArgs, "install", "--frozen-lockfile"],
       { cwd: input.path, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {

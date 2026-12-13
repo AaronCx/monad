@@ -200,7 +200,8 @@ interface ExistingReview {
  * mistaken for one (they would have to reproduce the comment verbatim).
  */
 export async function hasMonadReviewForHead(input: {
-  bin: string;
+  /** The gh command line (ghBin). */
+  bin: string[];
   repo: string;
   number: number;
   headSha: string;
@@ -226,7 +227,8 @@ export async function hasMonadReviewForHead(input: {
 }
 
 export interface PostReviewInput {
-  bin: string;
+  /** The gh command line (ghBin). */
+  bin: string[];
   repo: string;
   number: number;
   headSha: string;
