@@ -519,6 +519,28 @@ describe("a model that fails", () => {
     ]);
   });
 
+  test("an error right after a call's name: nothing runs, also when the tool needs no arguments", async () => {
+    let ran = 0;
+    const checks = () => async () => {
+      ran += 1;
+      return { ok: true, text: "pass" };
+    };
+    const failed = [broken, finish("error")];
+    const named = call("run_checks", "").filter(({ type }) => type !== "tool-input-delta");
+    const run = await session([[...named, ...failed]], { options: { checks } });
+    expect(await run.prompt("go").catch(String)).toContain("no such model");
+    expect(results(run.log())).toEqual(["The model's tool call was cut off."]);
+    expect(ran).toBe(0);
+    // Arguments that did arrive make it whole, with deltas or without, and so the turn goes on.
+    const whole = call("run_checks", { only: ["lint"] }).filter(({ type }) => type === "tool-call");
+    for (const arrived of [call("run_checks", {}), whole]) {
+      const next = await session([[...arrived, ...failed], [...say("ok"), finish()]], { options: { checks } });
+      expect((await next.prompt("go")).stopReason).toBe("end_turn");
+      expect(results(next.log())).toEqual(["pass"]);
+    }
+    expect(ran).toBe(2);
+  });
+
   test("an answer the provider cut short is an error, not the end of the turn", async () => {
     const run = await session([[...say("The answer is"), finish("interrupted")]]);
     expect(run.prompt("go")).rejects.toThrow("cut off before it was complete");

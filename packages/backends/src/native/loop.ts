@@ -273,6 +273,8 @@ export class Turn {
       }
       return call;
     };
+    /** The provider ids of calls whose arguments have begun to arrive. */
+    const argued = new Set<string>();
     const step: Partial<Step> = {};
     const stop = new AbortController();
     const fail = (message: string) => {
@@ -320,6 +322,8 @@ export class Turn {
           thoughts.push(delta);
         } else if (part.type === "tool-input-start") {
           callFor(part.id, part.toolName);
+        } else if (part.type === "tool-input-delta" && delta !== "") {
+          argued.add(part.id);
         } else if (part.type === "tool-call") {
           callFor(part.toolCallId, part.toolName).made = part;
         } else if (part.type === "finish-step") {
@@ -336,6 +340,11 @@ export class Turn {
       step.failure ??= error;
     }
     clearTimeout(silence);
+    if (step.failure !== undefined) {
+      // The SDK makes {} of no arguments, and a failure right after a call's name leaves none: it was cut off.
+      const isBare = (call: Call) => !argued.has(call.providerId) && Object.keys(call.made?.input ?? {}).length === 0;
+      calls.filter(isBare).forEach((call) => Object.assign(call, { made: undefined }));
+    }
     text.end();
     thoughts.end();
     return { ...step, text: text.text, calls };
