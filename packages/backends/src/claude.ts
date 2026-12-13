@@ -78,7 +78,7 @@ export const BACKEND_CMD_ENV = "MONAD_BACKEND_CMD";
 export interface ClaudeBackendOptions {
   /** Full argv override. Wins over MONAD_BACKEND_CMD and bin resolution. */
   command?: string[];
-  /** Child environment override. Default: minimal HOME + PATH (plus logDir). */
+  /** Child environment override. Default: defaultChildEnv (no tokens on any OS). */
   env?: Record<string, string | undefined>;
   /**
    * Directory prepended to PATH searches for node >= 22. Default:
@@ -336,16 +336,76 @@ export function resolveBackendCommand(
 }
 
 /**
- * The deliberate minimal child environment proven in decision record 0005:
- * HOME (the vendor finds its own login under ~/.claude) plus a PATH that
- * contains node >= 22. monad passes no tokens, ever.
+ * The system variables the vendor agent gets on Windows, by these names and
+ * no others, besides PATH and CLAUDE_AGENT_LOGS. A Windows process with only
+ * HOME and PATH cannot run Claude Code: without SystemRoot networking and
+ * crypto fail, without TEMP there is no temp directory, without USERPROFILE
+ * no home (where the vendor keeps its login), without APPDATA no per-user
+ * settings. CLAUDE_CODE_GIT_BASH_PATH is where Claude Code finds Git Bash
+ * when it is not on PATH. None of these is a credential.
  */
-function defaultChildEnv(options: ClaudeBackendOptions): Record<string, string | undefined> {
-  const nodeDir = options.nodeDir ?? DEFAULT_NODE_DIR;
-  const env: Record<string, string | undefined> = {
-    HOME: process.env.HOME,
-    PATH: `${nodeDir}:/usr/bin:/bin`,
-  };
+export const WINDOWS_CHILD_ENV_NAMES = [
+  "SystemRoot",
+  "windir",
+  "ComSpec",
+  "PATHEXT",
+  "TEMP",
+  "TMP",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "ProgramData",
+  "ProgramFiles",
+  "ProgramFiles(x86)",
+  "CommonProgramFiles",
+  "USERNAME",
+  "USERDOMAIN",
+  "COMPUTERNAME",
+  "NUMBER_OF_PROCESSORS",
+  "PROCESSOR_ARCHITECTURE",
+  "OS",
+  "CLAUDE_CODE_GIT_BASH_PATH",
+] as const;
+
+/**
+ * The vendor agent's environment unless the caller passes one. monad passes
+ * no tokens, ever, on any OS: the vendor authenticates from its own login.
+ *
+ * - macOS and Linux: the deliberate minimal environment proven in decision
+ *   record 0005, HOME (the vendor finds its login under ~/.claude) plus a
+ *   PATH that contains node >= 22.
+ * - Windows: each of WINDOWS_CHILD_ENV_NAMES the parent has, looked up by
+ *   any capitalization, plus the parent's PATH (behind `nodeDir` when one is
+ *   given), so the vendor finds node, git and Git Bash where the user
+ *   installed them.
+ *
+ * Both add CLAUDE_AGENT_LOGS when `logDir` is set. The platform and the
+ * parent environment are parameters for tests.
+ */
+export function defaultChildEnv(
+  options: Pick<ClaudeBackendOptions, "nodeDir" | "logDir">,
+  platform: NodeJS.Platform = process.platform,
+  parentEnv: Record<string, string | undefined> = process.env,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  if (platform === "win32") {
+    for (const name of WINDOWS_CHILD_ENV_NAMES) {
+      const value = envValue(parentEnv, name, platform);
+      if (value !== undefined) {
+        env[name] = value;
+      }
+    }
+    const path = nodeSearchPath(parentEnv, options.nodeDir ?? defaultNodeDir(platform), platform);
+    if (path.length > 0) {
+      env.PATH = path;
+    }
+  } else {
+    const nodeDir = options.nodeDir ?? DEFAULT_NODE_DIR;
+    env.HOME = parentEnv.HOME;
+    env.PATH = `${nodeDir}:/usr/bin:/bin`;
+  }
   if (options.logDir) {
     env.CLAUDE_AGENT_LOGS = options.logDir;
   }

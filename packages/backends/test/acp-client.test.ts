@@ -25,10 +25,12 @@ import {
   claudeAgentSearchRoots,
   createClaudeBackend,
   DEFAULT_NODE_DIR,
+  defaultChildEnv,
   defaultNodeDir,
   nodeSearchPath,
   resolveBackendCommand,
   resolveClaudeAgentBin,
+  WINDOWS_CHILD_ENV_NAMES,
 } from "../src/index.ts";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
@@ -359,6 +361,75 @@ describe("resolveBackendCommand", () => {
       expect(realpathSync.native(command[0] as string)).toBe(realpathSync.native(shim));
     } finally {
       rmSync(scratchDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("defaultChildEnv", () => {
+  // What a developer's shell can hold. None of it may reach the vendor.
+  const secrets: Record<string, string> = {
+    ANTHROPIC_API_KEY: "value-of-anthropic-api-key",
+    ANTHROPIC_AUTH_TOKEN: "value-of-anthropic-auth-token",
+    CLAUDE_CODE_OAUTH_TOKEN: "value-of-claude-code-oauth-token",
+    GH_TOKEN: "value-of-gh-token",
+    GITHUB_TOKEN: "value-of-github-token",
+    OPENAI_API_KEY: "value-of-openai-api-key",
+    AWS_SECRET_ACCESS_KEY: "value-of-aws-secret-access-key",
+    NPM_TOKEN: "value-of-npm-token",
+    MONAD_TOKEN: "value-of-monad-token",
+  };
+
+  test("Windows: the system allowlist and PATH, and nothing else", () => {
+    const parent = {
+      ...secrets,
+      SYSTEMROOT: "C:\\Windows",
+      windir: "C:\\Windows",
+      USERPROFILE: "C:\\Users\\aaron",
+      TEMP: "C:\\Users\\aaron\\AppData\\Local\\Temp",
+      APPDATA: "C:\\Users\\aaron\\AppData\\Roaming",
+      "ProgramFiles(x86)": "C:\\Program Files (x86)",
+      Path: "C:\\Windows\\system32;C:\\Program Files\\Git\\cmd;C:\\Program Files\\nodejs",
+      HOME: "C:\\Users\\aaron",
+      MONAD_HOME: "C:\\Users\\aaron\\.monad",
+      SomeOtherTool: "x",
+    };
+    const env = defaultChildEnv({ logDir: "C:\\logs" }, "win32", parent);
+    // Looked up by any capitalization, passed on under the listed name.
+    expect(env.SystemRoot).toBe("C:\\Windows");
+    expect(env.USERPROFILE).toBe("C:\\Users\\aaron");
+    expect(env.TEMP).toBe("C:\\Users\\aaron\\AppData\\Local\\Temp");
+    expect(env["ProgramFiles(x86)"]).toBe("C:\\Program Files (x86)");
+    expect(env.PATH).toBe(parent.Path);
+    expect(env.CLAUDE_AGENT_LOGS).toBe("C:\\logs");
+    const allowed = new Set<string>([...WINDOWS_CHILD_ENV_NAMES, "PATH", "CLAUDE_AGENT_LOGS"]);
+    for (const key of Object.keys(env)) {
+      expect(allowed.has(key)).toBe(true);
+    }
+    for (const value of Object.values(secrets)) {
+      expect(Object.values(env)).not.toContain(value);
+    }
+    // A name the parent does not have is left out, not set to undefined.
+    expect(Object.keys(env)).not.toContain("COMPUTERNAME");
+  });
+
+  test("Windows: a node dir given explicitly goes ahead of PATH", () => {
+    const env = defaultChildEnv({ nodeDir: "C:\\node" }, "win32", { PATH: "C:\\bin" });
+    expect(env).toEqual({ PATH: "C:\\node;C:\\bin" });
+  });
+
+  test("macOS and Linux: exactly HOME and the node PATH, as before", () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const env = defaultChildEnv({ logDir: "/logs" }, platform, {
+        ...secrets,
+        HOME: "/Users/aaron",
+        PATH: "/somewhere/else",
+        TMPDIR: "/tmp/x",
+      });
+      expect(env).toEqual({
+        HOME: "/Users/aaron",
+        PATH: `${DEFAULT_NODE_DIR}:/usr/bin:/bin`,
+        CLAUDE_AGENT_LOGS: "/logs",
+      });
     }
   });
 });
