@@ -14,6 +14,8 @@ import type { ContainmentHost } from "../../src/containment.ts";
  * a volume mount point, a cloud placeholder). Names match case-insensitively
  * unless the parent directory has per-directory case sensitivity
  * (`caseSensitive`), which WSL turns on for the directories it creates.
+ * Case-insensitive here means equal after ntfsUpcase, an approximation of
+ * the volume's $UpCase table.
  *
  * posix models a case-sensitive filesystem (Linux): exact names, symlinks
  * followed by realpath.
@@ -33,6 +35,27 @@ interface Entry {
   /** Both calls fail with this code here and below (an unreadable directory). */
   lstatError?: string;
   children: Map<string, Entry>;
+}
+
+/**
+ * A name as NTFS compares it, approximately. NTFS upcases each UTF-16 unit
+ * through the volume's $UpCase table, which maps every unit to exactly one
+ * unit, and compares the results. This uses the runtime's uppercase of each
+ * unit where that is one unit, and keeps the unit otherwise: ß stays ß,
+ * where String.prototype.toUpperCase gives SS (so seß is not sess). The
+ * table is written when the volume is formatted, from that Windows
+ * version's Unicode data, so the two may still differ for some letters
+ * (U+017F long s and U+0131 dotless i upcase to S and I here). No test
+ * should rest on how a non-ASCII letter folds on a real volume.
+ */
+function ntfsUpcase(name: string): string {
+  let upcased = "";
+  for (let index = 0; index < name.length; index += 1) {
+    const unit = name.charAt(index);
+    const upper = unit.toUpperCase();
+    upcased += upper.length === 1 ? upper : unit;
+  }
+  return upcased;
 }
 
 function fsError(code: string, path: string): Error {
@@ -160,10 +183,10 @@ export class FakeFs {
       return exact;
     }
     for (const [childName, child] of dir.children) {
-      if (!dir.caseSensitive && childName.toUpperCase() === name.toUpperCase()) {
+      if (!dir.caseSensitive && ntfsUpcase(childName) === ntfsUpcase(name)) {
         return child;
       }
-      if (child.short !== undefined && child.short === name.toUpperCase()) {
+      if (child.short !== undefined && child.short === ntfsUpcase(name)) {
         return child;
       }
     }
