@@ -9,7 +9,14 @@ import {
   resolveBaseSha,
   SAFE_GIT_ARGS,
 } from "../src/worktree.ts";
-import { git, type HostileRepo, makeHostileRepo, PLANTED } from "./fixtures/hostile-repo.ts";
+import {
+  defineConfigHooks,
+  git,
+  type HostileRepo,
+  makeHostileRepo,
+  PLANTED,
+  RUNS_CONFIG_HOOKS,
+} from "./fixtures/hostile-repo.ts";
 
 /**
  * monad's own git commands run no hook, no fsmonitor, and never take a
@@ -40,8 +47,12 @@ function quietWorktree(name: string): string {
   return path;
 }
 
-describe("a pull request's hooks under a relative core.hooksPath", () => {
-  test("createWorktree runs none of them", async () => {
+describe.each([
+  { where: "under a relative core.hooksPath", arm: () => {}, supported: true },
+  { where: "named in the user's config", arm: defineConfigHooks, supported: RUNS_CONFIG_HOOKS },
+])("a pull request's hooks $where", ({ arm, supported }) => {
+  test.skipIf(!supported)("createWorktree runs none of them", async () => {
+    arm(repo);
     git(repo.main, "worktree", "add", "-q", "--detach", join(repo.root, "raw"), repo.prSha);
     expect(repo.ran()).toEqual(
       expect.arrayContaining(["post-index-change", "reference-transaction"]),
@@ -60,14 +71,15 @@ describe("a pull request's hooks under a relative core.hooksPath", () => {
     expect(repo.ran()).toEqual([]);
   });
 
-  test("ensureFixBranch runs none of them", async () => {
+  test.skipIf(!supported)("ensureFixBranch runs none of them", async () => {
     const raw = quietWorktree("raw");
+    const worktreePath = quietWorktree("wt");
+    arm(repo);
     git(raw, "checkout", "-b", "raw-branch");
     // post-index-change fires too when git also rewrites the index, which
     // depends on file times.
     expect(repo.ran()).toEqual(expect.arrayContaining(["post-checkout", "reference-transaction"]));
 
-    const worktreePath = quietWorktree("wt");
     const branchName = "monad/fix/pr-7-0000000";
     expect(await ensureFixBranch({ worktreePath, branchName })).toEqual({ created: true });
     expect(repo.ran()).toEqual([]);

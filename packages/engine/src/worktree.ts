@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import nodePath, { dirname, join, resolve } from "node:path";
-import { SAFE_GIT_ARGS, SAFE_GIT_CONFIG } from "@aaroncx/checks";
+import { SAFE_GIT_ARGS, safeGitEnv } from "@aaroncx/checks";
 import type { TrustLevel } from "@aaroncx/protocol";
 import type { PathFlavor } from "./containment.ts";
 import { monadStateDir } from "./paths.ts";
@@ -101,9 +101,9 @@ export interface WorktreeReadyPayload {
   warnings?: string[];
 }
 
-// The settings every git command of monad's own carries (decision record
-// 0009). Defined in packages/checks, the lowest package that runs git.
-export { SAFE_GIT_ARGS, SAFE_GIT_CONFIG };
+// What every git command of monad's own carries (decision record 0009).
+// Defined in packages/checks, the lowest package that runs git.
+export { SAFE_GIT_ARGS, safeGitEnv };
 
 /**
  * Runs one of monad's own git commands, for a trusted and an untrusted
@@ -111,10 +111,11 @@ export { SAFE_GIT_ARGS, SAFE_GIT_CONFIG };
  * must run none of a pull request's (`git worktree add` and `git checkout -b`
  * both fire hooks).
  */
-function git(args: string[], cwd: string): Promise<string> {
+async function git(args: string[], cwd: string): Promise<string> {
   const argv = [...SAFE_GIT_ARGS, ...args];
-  return new Promise((resolvePromise, rejectPromise) => {
-    execFile("git", argv, { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+  const env = { ...process.env, ...(await safeGitEnv(cwd)) };
+  return await new Promise((resolvePromise, rejectPromise) => {
+    execFile("git", argv, { cwd, env, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) {
         rejectPromise(new Error(`git ${args.join(" ")} failed: ${String(stderr).trim()}`));
       } else {

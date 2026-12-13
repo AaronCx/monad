@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseAddedLines } from "../diff/parse";
 import type { ChangedFile, CommitInfo } from "../types";
-import { readBlob, runGit, tryRunGit } from "./run";
+import { readBlob, runGit, safeGitEnv, tryRunGit } from "./run";
 
 interface DiffEntry {
   status: string;
@@ -178,12 +178,13 @@ async function buildChangedFiles(
   readUnmerged: (path: string) => Promise<string> = async () => "",
 ): Promise<ChangedFile[]> {
   const out: ChangedFile[] = [];
+  const safeEnv = await safeGitEnv(cwd);
   for (const { path, status: code, blob } of entries) {
     const status = statusFromCode(code);
     let patch = patches.get(path) ?? "";
     let content = "";
     if (blob !== undefined) {
-      const { stdout, error } = await readBlob(blob, cwd);
+      const { stdout, error } = await readBlob(blob, cwd, safeEnv);
       const binary = isBinaryContent(stdout);
       if (!binary && saysBinary(patch)) {
         patch = "";

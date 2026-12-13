@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  defineConfigHooks,
   git,
   type HostileRepo,
   makeHostileRepo,
   PLANTED,
+  RUNS_CONFIG_HOOKS,
 } from "../../engine/test/fixtures/hostile-repo.ts";
 import { runGit } from "../src/git/run";
 import { commitsBetween, diffBetween, getStagedDiff, loadConfigAtRef } from "../src/index";
@@ -78,16 +80,22 @@ test("a directory of the pull request built like a bare repository is not taken 
 
 // None of the commands this package runs was seen to fire a hook, so this
 // runs one that does through the helper all of them go through.
-test("no hook under a relative core.hooksPath runs", async () => {
-  const wt = stagedWorktree();
-  const addEntry = ["update-index", "--add", "--cacheinfo"];
-  const blob = git(wt, "rev-parse", "HEAD:package.json");
-  git(wt, ...addEntry, `100644,${blob},one.json`);
-  expect(repo.ran()).toContain("post-index-change");
+describe.each([
+  { where: "under a relative core.hooksPath", arm: () => {}, supported: true },
+  { where: "named in the user's config", arm: defineConfigHooks, supported: RUNS_CONFIG_HOOKS },
+])("a hook $where", ({ arm, supported }) => {
+  test.skipIf(!supported)("does not run", async () => {
+    const wt = stagedWorktree();
+    arm(repo);
+    const addEntry = ["update-index", "--add", "--cacheinfo"];
+    const blob = git(wt, "rev-parse", "HEAD:package.json");
+    git(wt, ...addEntry, `100644,${blob},one.json`);
+    expect(repo.ran()).toContain("post-index-change");
 
-  await runGit([...addEntry, `100644,${blob},two.json`], wt);
-  expect(repo.ran()).toEqual([]);
-  expect(git(wt, "ls-files", "two.json")).toBe("two.json");
+    await runGit([...addEntry, `100644,${blob},two.json`], wt);
+    expect(repo.ran()).toEqual([]);
+    expect(git(wt, "ls-files", "two.json")).toBe("two.json");
+  });
 });
 
 describe("a diff driver", () => {

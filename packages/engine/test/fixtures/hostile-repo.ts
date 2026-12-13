@@ -60,6 +60,29 @@ export function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
+/**
+ * Whether this git runs hooks its config defines (hook.<name>.command), which
+ * it does from 2.54 on and core.hooksPath does not touch.
+ */
+export const RUNS_CONFIG_HOOKS = (() => {
+  const [, major, minor] = /(\d+)\.(\d+)/.exec(git(tmpdir(), "--version")) ?? [];
+  return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 54);
+})();
+
+/**
+ * Defines HOOKS in the user's config instead of under core.hooksPath. Each
+ * command is a path git resolves where it runs, so in a worktree of the pull
+ * request it is the pull request's file. A hook's name can hold "=" and ".".
+ */
+export function defineConfigHooks(repo: HostileRepo): void {
+  git(repo.main, "config", "--unset", "core.hooksPath");
+  for (const [index, name] of ["team", "a=b", "Lint.staged"].entries()) {
+    const hook = HOOKS[index] as string;
+    git(repo.main, "config", `hook.${name}.event`, hook);
+    git(repo.main, "config", `hook.${name}.command`, `sh .husky/_/${hook} || true`);
+  }
+}
+
 export function makeHostileRepo(): HostileRepo {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-hostile-")));
   const main = join(root, "main");

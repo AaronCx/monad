@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, posix, win32 } from "node:path";
+import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { monadStateDir, SAFE_GIT_CONFIG } from "@aaroncx/engine";
+import { monadStateDir, safeGitEnv } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend } from "./acp-client.ts";
 
@@ -439,12 +439,15 @@ export function defaultChildEnv(
 }
 
 /**
- * What a session's vendor child gets on top of its environment, on every OS,
- * so that git started anywhere below it runs nothing the worktree supplies
- * (decision record 0009): engine's SAFE_GIT_CONFIG, which monad's own git
- * commands use too, as GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n and
- * GIT_CONFIG_VALUE_n. git reads those at the level of its command line, over
- * every config file, from version 2.31 on; an older git ignores them.
+ * What a session's vendor child gets on top of `env`, its environment, on
+ * every OS, so that git started anywhere below it runs nothing the worktree
+ * (`cwd`) supplies (decision record 0009): engine's safeGitEnv, which monad's
+ * own git commands use too.
+ *
+ * The hooks to disable are those the child's git will read, so the child's
+ * environment (its HOME above all) says where the config files are. Its PATH
+ * comes first as well, then monadd's own: the child's may hold no git where the
+ * user's shell, which the vendor starts, has one.
  *
  * Only the environment can do this. Claude Code runs the git it classifies
  * as read-only (`git status`) with no permission request, so monad's policy
@@ -459,16 +462,16 @@ export function defaultChildEnv(
  * trust level but "trusted" counts as untrusted. Trust never changes during
  * a session, so what a child started with stays right for as long as it runs.
  */
-export function vendorGitEnv(trust: TrustLevel): Record<string, string> {
+export async function vendorGitEnv(
+  trust: TrustLevel,
+  cwd: string,
+  env: Record<string, string | undefined>,
+): Promise<Record<string, string>> {
   if (trust === "trusted") {
     return {};
   }
-  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(SAFE_GIT_CONFIG.length) };
-  for (const [index, [key, value]] of SAFE_GIT_CONFIG.entries()) {
-    env[`GIT_CONFIG_KEY_${index}`] = key;
-    env[`GIT_CONFIG_VALUE_${index}`] = value;
-  }
-  return env;
+  const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
+  return await safeGitEnv(cwd, { ...env, PATH: paths.join(delimiter) });
 }
 
 function errorMessage(error: unknown): string {
@@ -493,10 +496,11 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
     const sessionMeta = vendorSessionMeta(record);
+    const env = options.env ?? defaultChildEnv(options);
     const backend = await AcpClientBackend.start({
       command,
       cwd: record.cwd,
-      env: { ...(options.env ?? defaultChildEnv(options)), ...vendorGitEnv(record.trust) },
+      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env)) },
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,

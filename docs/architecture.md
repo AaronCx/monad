@@ -65,13 +65,16 @@ to `package.json` or a lockfile every execute forwards to a human whatever the f
 Decision record 0009 has the reasoning.
 
 git executes code too, and takes part of it from the directory it runs in: hooks under a relative
-`core.hooksPath` (husky v9 sets one), a `core.fsmonitor` command, the config of a directory built
-like a bare repository. The git commands monad runs for itself (fetching, `worktree add`, the fix
+`core.hooksPath` (husky v9 sets one), hooks the user's config defines with a command that reads the
+checkout (git 2.54 on), a `core.fsmonitor` command, the config of a directory built like a bare
+repository. The git commands monad runs for itself (fetching, `worktree add`, the fix
 branch, the diffs the checks read) therefore run no hook and no fsmonitor, the user's own included,
 and refuse such a directory, in every session; the checks' diffs also use no external diff and no
 textconv driver, which the pull request's `.gitattributes` could pick. The vendor of an untrusted
-session gets the same three settings in its environment, because it runs read-only git such as
+session gets the same settings in its environment, because it runs read-only git such as
 `git status` without asking monad; a commit a human approves in such a session runs no hook either.
+git has no switch for all config-defined hooks, so monad turns each off by the name it reads from
+the config at that moment: for the vendor, when it starts.
 A trusted session gets none of them. Its worktree already runs code with no human (the install, the
 checks, `bun run test`), so there code the agent or the pull request wrote can also run through
 git, and the user's own hooks run on its commits.

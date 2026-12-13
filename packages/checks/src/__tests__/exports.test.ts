@@ -82,7 +82,7 @@ describe("Engine public exports", () => {
       "detectDefaultBranch",
       // The engine's git commands and an untrusted vendor's carry them too.
       "SAFE_GIT_ARGS",
-      "SAFE_GIT_CONFIG",
+      "safeGitEnv",
       "createChecksMcpServer",
       "formatChecksTable",
       "formatChecksMarkdown",

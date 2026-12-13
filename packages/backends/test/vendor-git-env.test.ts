@@ -5,9 +5,11 @@ import { fileURLToPath } from "node:url";
 import { createWorktree, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import {
+  defineConfigHooks,
   git,
   type HostileRepo,
   makeHostileRepo,
+  RUNS_CONFIG_HOOKS,
 } from "../../engine/test/fixtures/hostile-repo.ts";
 import { createClaudeBackend, vendorGitEnv } from "../src/index.ts";
 
@@ -107,6 +109,26 @@ describe("git status run by the vendor of an untrusted session", () => {
   });
 });
 
+describe.skipIf(!RUNS_CONFIG_HOOKS)("git status, with hooks the user's config names", () => {
+  // With this process's environment, so that the vendor's git is the one
+  // RUNS_CONFIG_HOOKS is about.
+  test("runs none of them in an untrusted session", async () => {
+    defineConfigHooks(repo);
+    const { answers, ran } = await open(
+      { mode: "fix", trust: "untrusted", withPr: true },
+      process.env,
+    );
+    expect(ran).toEqual([]);
+    expect(answers.root.code).toBe(0);
+  });
+
+  test("runs them in a trusted session", async () => {
+    defineConfigHooks(repo);
+    const { ran } = await open({ mode: "fix", trust: "trusted", withPr: true }, process.env);
+    expect(ran).toContain("post-index-change");
+  });
+});
+
 test("a trusted session's vendor gets no git settings: hooks and config apply as the user set them", async () => {
   const { answers, ran } = await open({ mode: "fix", trust: "trusted", withPr: true });
   expect(ran).toEqual(["planted-fsmonitor", "post-checkout", "post-index-change"]);
@@ -114,9 +136,15 @@ test("a trusted session's vendor gets no git settings: hooks and config apply as
   expect(answers.planted.code).toBe(0);
 });
 
-test("vendorGitEnv: three settings by number for an untrusted session, nothing for a trusted one", () => {
-  expect(vendorGitEnv("trusted")).toEqual({});
-  const { GIT_CONFIG_VALUE_0: hooksPath = "", ...rest } = vendorGitEnv("untrusted");
+test("vendorGitEnv: numbered settings for an untrusted session, nothing for a trusted one", async () => {
+  // This machine's own git config, system and user, stays out of it.
+  const env = { ...process.env, HOME: repo.root, XDG_CONFIG_HOME: repo.root, GIT_CONFIG_NOSYSTEM: "1" };
+  expect(await vendorGitEnv("trusted", repo.main, env)).toEqual({});
+  const { GIT_CONFIG_VALUE_0: hooksPath = "", ...rest } = await vendorGitEnv(
+    "untrusted",
+    repo.main,
+    env,
+  );
   expect(rest).toEqual({
     GIT_CONFIG_COUNT: "3",
     GIT_CONFIG_KEY_0: "core.hooksPath",
