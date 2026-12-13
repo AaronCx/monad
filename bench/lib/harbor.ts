@@ -1,0 +1,77 @@
+/**
+ * The only way this repo starts Harbor. Harbor phones home unless told not to,
+ * and its agents read API keys and login files from the environment, so the
+ * environment is built here from nothing instead of being inherited.
+ *
+ * Switches, with the place in Harbor 0.28.0 (src/harbor/) that reads them:
+ * - Telemetry is ON by default: telemetry.py posts every command and job to
+ *   PostHog. HARBOR_TELEMETRY=0 stops it (telemetry.py, `_telemetry_disabled`).
+ * - Uploads are off unless asked for: `--upload` and `--launch` (cli/jobs.py),
+ *   and the `upload`, `publish`, `hub` and `auth` commands (cli/main.py).
+ *   ALLOWED_COMMANDS and FORBIDDEN_FLAGS below refuse them. Leaderboard entries
+ *   are made from uploaded jobs (hub/), so they need an upload first.
+ * - Login: nothing here needs one, the dataset downloads without. A key would
+ *   come from HARBOR_API_KEY, which is not passed on, or from a file that only
+ *   `harbor auth login` writes (auth/credentials.py).
+ * - Prompts: `harbor run` asks before it reads host variables that a task names
+ *   (cli/jobs.py, `_confirm_host_env_access`). The runner passes `--yes`, which
+ *   is safe because this environment holds nothing to leak.
+ * - LiteLLM, which Harbor imports, fetches a price map and header lists from
+ *   GitHub at import. LITELLM_OFFLINE_MODE keeps it on the bundled copies
+ *   (litellm/litellm_core_utils/get_model_cost_map.py).
+ */
+import { BENCH_DIR } from "./suites.ts";
+
+type Env = Record<string, string | undefined>;
+
+/**
+ * Every harness is told to take its API key from this variable. The endpoint is
+ * local and checks no key, but several clients refuse to start without one.
+ */
+export const API_KEY_ENV = "MONAD_BENCH_LOCAL_KEY";
+// Harbor replaces this text wherever it appears in trial output, so it has to
+// be something no transcript contains by chance.
+const DUMMY_KEY = "monad-bench-dummy-key";
+
+/** What Harbor, uv and the docker client need from the host, and nothing more. */
+const INHERITED = [
+  "PATH",
+  "HOME",
+  "USER",
+  "TMPDIR",
+  "LANG",
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
+  "DOCKER_CONFIG",
+  "UV_CACHE_DIR",
+];
+
+export function harborEnv(host: Env = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of INHERITED) {
+    const value = host[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return {
+    ...env,
+    HARBOR_TELEMETRY: "0",
+    LITELLM_OFFLINE_MODE: "True",
+    // Harbor imports harness adapters by module name; this is where ours is.
+    PYTHONPATH: BENCH_DIR,
+    PYTHONWARNINGS: "ignore::SyntaxWarning",
+    [API_KEY_ENV]: DUMMY_KEY,
+  };
+}
+
+const ALLOWED_COMMANDS = ["run", "download", "agent", "--version"];
+const FORBIDDEN_FLAGS = ["--upload", "--launch", "--public", "--private", "--share", "--org", "--server", "--env-file"];
+
+/** The full argv for a Harbor command, or an error for one that could publish something. */
+export function harborCommand(args: string[]): string[] {
+  if (!ALLOWED_COMMANDS.includes(args[0] ?? "")) {
+    throw new Error(`harbor ${args[0] ?? ""}: only ${ALLOWED_COMMANDS.join(", ")} may run from bench/`);
+  }
+  const bad = args.find((arg) => FORBIDDEN_FLAGS.some((flag) => arg.startsWith(flag)));
+  if (bad) throw new Error(`harbor ${bad}: bench/ never uploads, shares or forwards host secrets`);
+  return ["uv", "run", "--project", BENCH_DIR, "--frozen", "harbor", ...args];
+}
