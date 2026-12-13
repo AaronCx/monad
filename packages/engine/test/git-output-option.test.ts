@@ -126,7 +126,8 @@ describe("an allowlisted git command that may write a file with --output is forw
     git(["commit", "-q", "--allow-empty", "-m", "init"]);
     git(["log", "-1", "--format=tformat:gitdir: evil", `--output=${join(root, "a")}`]);
     git(["show", "-s", "--format=tformat:written", "--output", join(root, "b")]);
-    expect(readFileSync(join(root, "a"), "utf8")).toBe("gitdir: evil\n");
-    expect(readFileSync(join(root, "b"), "utf8")).toBe("written\n");
+    // trimEnd: the line ending is the platform's business, the content is not.
+    expect(readFileSync(join(root, "a"), "utf8").trimEnd()).toBe("gitdir: evil");
+    expect(readFileSync(join(root, "b"), "utf8").trimEnd()).toBe("written");
   });
 });
