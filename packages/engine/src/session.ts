@@ -66,9 +66,12 @@ export interface SessionBackend {
    * and interactive => default; decision 0007). Throws when the vendor
    * cannot be put in that mode; the manager then stops the backend rather
    * than let it run on in its previous mode. Optional: backends without
-   * vendor modes simply do not implement it.
+   * vendor modes simply do not implement it. Resolves to a vendor mode id
+   * only when monad is putting the session back
+   * (SetSessionModeOptions.leavingVendorModeId) and the vendor's last report
+   * still names a mode the session does not allow; otherwise undefined.
    */
-  setSessionMode?(mode: SessionMode, options?: SetSessionModeOptions): Promise<void>;
+  setSessionMode?(mode: SessionMode, options?: SetSessionModeOptions): Promise<string | undefined>;
   /**
    * True when this backend cannot take `mode` in place because its vendor
    * session has to be opened again with different options (packages/backends
@@ -89,8 +92,9 @@ export interface SetSessionModeOptions {
    * while the set_mode runs is not a failure, because the vendor can report
    * a change late, after a newer one. If the vendor's last report still
    * names a mode the session does not allow once the set_mode succeeds, the
-   * backend reports it through onVendorModeChange again, and the manager's
-   * bound on setting the mode again applies.
+   * backend returns that mode instead of raising it through
+   * onVendorModeChange, so the manager logs this set_mode before it answers
+   * the report, and its bound on setting the mode again applies.
    */
   leavingVendorModeId?: string;
 }
@@ -116,10 +120,11 @@ export interface BackendHooks {
    * The vendor switched the session, on its own, to a mode the session's
    * monad mode does not allow (`reportedModeId` is the vendor's id), for
    * example after a human approved a plan with an option that moves to auto.
-   * Also called after monad's own set_mode for that, when the vendor's last
-   * report still names such a mode (SetSessionModeOptions). The manager sets
-   * the session's mode again on the live backend and says so in the log, or
-   * stops the backend when that fails or the vendor keeps leaving the mode.
+   * Not called from inside monad's own set_mode for that: a report still
+   * naming such a mode then is setSessionMode's return value
+   * (SetSessionModeOptions). The manager sets the session's mode again on the
+   * live backend and says so in the log, or stops the backend when that
+   * fails or the vendor keeps leaving the mode.
    */
   onVendorModeChange(reportedModeId: string): void;
 }
@@ -677,10 +682,13 @@ export class SessionManager {
       return;
     }
     restores.count += 1;
+    let stillReported: string | undefined;
     try {
       // A late report of the mode being left must not stop the backend in
       // the middle of a turn a human just approved (SetSessionModeOptions).
-      await backend.setSessionMode(record.mode, { leavingVendorModeId: reportedModeId });
+      stillReported = await backend.setSessionMode(record.mode, {
+        leavingVendorModeId: reportedModeId,
+      });
       this.appendAndPublish(id, "error", {
         message: `${left}; monad set the session's mode again`,
         reportedModeId,
@@ -699,6 +707,14 @@ export class SessionManager {
           await this.dropBackend(id);
         }
       }
+      return;
+    }
+    // The vendor's last report during that set_mode still named a mode the
+    // session does not allow. It is answered here, after the event above,
+    // so the log keeps the order things happened in, and under the same
+    // bound; a backend a mode switch has replaced meanwhile is not this one.
+    if (stillReported !== undefined && this.live.get(id)?.backend === backend) {
+      await this.restoreVendorMode(id, stillReported);
     }
   }
 

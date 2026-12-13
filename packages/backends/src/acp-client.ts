@@ -267,10 +267,15 @@ export class AcpClientBackend implements SessionBackend {
    * be stale, and failing closed would stop the vendor process in the middle
    * of the turn a human just approved. Any other mode still fails. Once the
    * set_mode succeeds, if the last report still names a mode the session may
-   * not run in, it goes to the engine through onVendorModeChange once more,
-   * which sets the mode again within its per-turn bound.
+   * not run in, that mode is returned rather than raised through
+   * onVendorModeChange from inside this call: the engine first logs that it
+   * set the mode again, then sets it again for that report within its
+   * per-turn bound.
    */
-  async setSessionMode(mode: SessionMode, options: SetSessionModeOptions = {}): Promise<void> {
+  async setSessionMode(
+    mode: SessionMode,
+    options: SetSessionModeOptions = {},
+  ): Promise<string | undefined> {
     const sessionId = this.requireVendorSessionId();
     if (this.needsReopenFor(mode)) {
       // The options this vendor session was opened with are not the ones
@@ -304,9 +309,9 @@ export class AcpClientBackend implements SessionBackend {
       );
     }
     this.appliedMode = mode;
-    if (reported !== undefined && !vendorModeAllowed(mode, reported)) {
-      this.options.hooks.onVendorModeChange(reported);
-    }
+    // Only a report of the mode being left can still be disallowed here:
+    // any other report but modeId threw above.
+    return reported !== undefined && !vendorModeAllowed(mode, reported) ? reported : undefined;
   }
 
   /** See AcpClientBackendOptions.needsReopenFor. */

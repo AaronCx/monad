@@ -441,6 +441,19 @@ describe("a mode the vendor switches to on its own", () => {
           "ACP connection closed",
         ],
       },
+      {
+        // Verify finding F3-2: the vendor reports auto again inside every
+        // set_mode monad sends to put the session back. Raised from inside
+        // that set_mode, the report's answer logged the stop before the
+        // event saying the set_mode it came from had set the mode again.
+        flags: ["--stale-mode-reports=5", "--turn-continues-ms=400"],
+        expected: [
+          `${left}; monad set the session's mode again`,
+          `${left}; monad set the session's mode again`,
+          `${left}, after monad had already set the session's mode again 2 times in this turn, so the session's vendor process was stopped`,
+          "ACP connection closed",
+        ],
+      },
     ];
     for (const { flags, expected } of cases) {
       const { manager, store, cwd } = makeHarness(...flags);

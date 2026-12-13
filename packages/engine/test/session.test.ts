@@ -12,6 +12,7 @@ import {
   type SessionBackend,
   type SessionClient,
   SessionManager,
+  type SetSessionModeOptions,
 } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 
@@ -221,11 +222,12 @@ describe("a vendor mode the session does not allow", () => {
     modesSet: string[] = [];
     refuse = false;
 
-    async setSessionMode(mode: string): Promise<void> {
+    async setSessionMode(mode: string): Promise<string | undefined> {
       this.modesSet.push(mode);
       if (this.refuse) {
         throw new Error("vendor refused");
       }
+      return undefined;
     }
   }
 
@@ -321,6 +323,44 @@ describe("a vendor mode the session does not allow", () => {
     expect(backends[1]!.modesSet).toEqual(["interactive"]);
     backends[1]!.pendingTurns[0]!.resolve({ stopReason: "end_turn" });
     expect((await turn).stopReason).toBe("end_turn");
+  });
+
+  test("a mode the vendor still reports when monad sets it again is answered after that event", async () => {
+    // Verify finding F3-2: the backend raised that report through
+    // onVendorModeChange from inside its own set_mode, so the nested answer
+    // logged the stop before the outer one logged that it set the mode
+    // again: set again, stopped, set again.
+    class StillReportingBackend extends ModalBackend {
+      override async setSessionMode(mode: string, options?: SetSessionModeOptions): Promise<string | undefined> {
+        await super.setSessionMode(mode);
+        // The vendor's last report, during every set_mode monad sends to put
+        // the session back, still names the mode being left.
+        return options?.leavingVendorModeId;
+      }
+    }
+    const store = openStore();
+    const backends: StillReportingBackend[] = [];
+    const manager = new SessionManager({
+      store,
+      createBackend: (_record, hooks) => {
+        const backend = new StillReportingBackend(hooks);
+        backends.push(backend);
+        return backend;
+      },
+    });
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const backend = backends[0]!;
+
+    backend.hooks.onVendorModeChange("auto");
+    await Bun.sleep(5);
+    expect(backend.modesSet).toEqual(["interactive", "interactive"]);
+    expect(backend.closed).toBe(true);
+    expect(manager.activeBackends()).toEqual([]);
+    expect(errorPayloads(store.replay(record.id))).toEqual([
+      { message: SET_AGAIN, reportedModeId: "auto" },
+      { message: SET_AGAIN, reportedModeId: "auto" },
+      { message: STOPPED, reportedModeId: "auto" },
+    ]);
   });
 
   test("the count starts again with every turn", async () => {
