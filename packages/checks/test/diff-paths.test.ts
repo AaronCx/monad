@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkSecrets } from "../src/checks/secrets";
-import { diffBetween, getStagedDiff } from "../src/index";
+import { commitsBetween, diffBetween, getStagedDiff, loadConfigAtRef } from "../src/index";
 import type { SecretCheckConfig } from "../src/types";
 
 /**
@@ -279,6 +279,35 @@ test("a removed file and a submodule have no content to read", async () => {
   // git's own diff has a summary where the patch is, with this setting.
   git(dir, "config", "diff.submodule", "log");
   expect(await getStagedDiff(dir)).toEqual(staged);
+});
+
+// git asks which one is meant, unless it is told, and refuses to guess. A pull
+// request knows its merge base and every blob in it.
+describe("a file of the worktree named like a revision", () => {
+  test("is not taken for the revision", async () => {
+    const named = { ".monad.yml": "review:\n  max_findings: 7\n", "a.ts": "export const a = 1;\n" };
+    const { dir, baseSha, headSha } = repo(named, (d) => {
+      const sha = git(d, "rev-parse", "HEAD");
+      write(d, {
+        [sha]: "x\n",
+        [git(d, "rev-parse", "HEAD:a.ts")]: "x\n",
+        [`${sha}..HEAD`]: "x\n",
+        HEAD: "x\n",
+        // Which hides the patch, so a.ts is compared by its two blobs.
+        ".gitattributes": "*.ts -diff\n",
+        "a.ts": `export const a = 1;\n${SECRET_LINE}\n`,
+      });
+      if (process.platform !== "win32") {
+        write(d, { [`${sha}:.monad.yml`]: "x\n" });
+      }
+    });
+    for (const head of [headSha, "HEAD"]) {
+      const files = await diffBetween(baseSha, head, dir);
+      expect(files.find((f) => f.path === "a.ts")?.addedLines).toEqual([{ lineNo: 2, text: SECRET_LINE }]);
+      expect((await commitsBetween(baseSha, head, dir)).map((c) => c.sha)).toEqual([headSha]);
+    }
+    expect((await loadConfigAtRef(dir, baseSha)).config.review?.max_findings).toBe(7);
+  });
 });
 
 describe("the staged diff", () => {

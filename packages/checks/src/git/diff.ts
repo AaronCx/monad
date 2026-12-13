@@ -79,6 +79,9 @@ function parseRaw(output: string): DiffEntry[] {
  * Names come as the -z entries have them. git still quotes a name holding a
  * double quote, a backslash or a control character, and splitPatchByFile
  * leaves those unkeyed.
+ *
+ * What is compared is followed by "--": without it git fails when a file of
+ * the working directory is named like one of the two.
  */
 const DIFF = [
   "-c",
@@ -211,7 +214,7 @@ async function linesAddedTo(
   if (oldBlob === undefined) {
     return undefined;
   }
-  const patch = await tryRunGit([...DIFF, ...PATCH, "--text", oldBlob, blob], cwd);
+  const patch = await tryRunGit([...DIFF, ...PATCH, "--text", oldBlob, blob, "--"], cwd);
   return patch === undefined ? undefined : parseAddedLines(patch);
 }
 
@@ -294,8 +297,8 @@ export async function diffBetween(
   cwd: string,
 ): Promise<ChangedFile[]> {
   const [rawOutput, diffOutput] = await Promise.all([
-    runGit([...DIFF, ...RAW, baseSha, headSha], cwd),
-    runGit([...DIFF, ...PATCH, baseSha, headSha], cwd),
+    runGit([...DIFF, ...RAW, baseSha, headSha, "--"], cwd),
+    runGit([...DIFF, ...PATCH, baseSha, headSha, "--"], cwd),
   ]);
 
   const entries = parseRaw(rawOutput);
@@ -323,7 +326,7 @@ export async function commitsBetween(
 ): Promise<CommitInfo[]> {
   const format = "--format=%H%x00%s%x00%an%x00%cI";
   const output = await runGit(
-    ["log", "--no-show-signature", "--reverse", format, `${baseSha}..${headSha}`],
+    ["log", "--no-show-signature", "--reverse", format, `${baseSha}..${headSha}`, "--"],
     cwd,
   );
   return output

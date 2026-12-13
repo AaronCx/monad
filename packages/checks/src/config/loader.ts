@@ -65,7 +65,7 @@ const CONFIG_FILES = [".monad.yml", ".lastgate.yml"] as const;
 
 /**
  * git refuses to disambiguate a ref that starts with a dash from an option,
- * and `git show <ref>:<path>` is a single argv entry, so a ref like
+ * and `<ref>:<path>` is a single argv entry, so a ref like
  * `--upload-pack=...` would be read as an option. Refs reaching here come
  * from PR metadata monad did not write; validate before they hit argv.
  */
@@ -86,11 +86,11 @@ function isMissingPathError(stderr: string): boolean {
 }
 
 /**
- * Fails loudly when a ref does not resolve. git show cannot be trusted to
- * report that on its own: for a bad ref whose path exists in the WORKING
- * TREE it says "path X exists on disk, but not in <ref>", which is
- * indistinguishable from a genuine absence. Resolving the ref first turns
- * that ambiguity into two clean cases.
+ * Fails loudly when a ref does not resolve. git cannot be trusted to report
+ * that on its own: for a bad ref whose path exists in the WORKING TREE it may
+ * say "path X exists on disk, but not in <ref>", which is indistinguishable
+ * from a genuine absence. Resolving the ref first turns that ambiguity into
+ * two clean cases.
  */
 async function assertRefResolves(cwd: string, ref: string): Promise<void> {
   try {
@@ -105,14 +105,16 @@ async function assertRefResolves(cwd: string, ref: string): Promise<void> {
 }
 
 /**
- * `git show <ref>:<path>`, distinguishing "the commit has no such file" from
- * every other failure. A missing path returns undefined; a non-repository or
- * a broken git throws, because silently falling back to defaults there would
- * hide the fact that monad never read the rules it claimed to read.
+ * The file `path` of the commit `ref`, distinguishing "the commit has no such
+ * file" from every other failure. A missing path returns undefined; a
+ * non-repository or a broken git throws, because silently falling back to
+ * defaults there would hide the fact that monad never read the rules it
+ * claimed to read. cat-file, because `git show <ref>:<path>` also fails when
+ * the working directory has a file of that whole name.
  */
 async function showAtRef(cwd: string, ref: string, path: string): Promise<string | undefined> {
   try {
-    return await runGit(["show", `${ref}:${path}`], cwd);
+    return await runGit(["cat-file", "blob", `${ref}:${path}`], cwd);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (isMissingPathError(message)) {
