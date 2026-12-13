@@ -140,7 +140,7 @@ Streamable HTTP sessions would then be worth probing). (The rule metadata did go
 R1 Unit 1 moved the adapter from 0.70.0 to 0.117.1, the MCP SDK from 1.30.0 to 1.32.2, and
 `packages/checks` to zod 4. Labels: MEASURED names a scenario of the Unit 1 live probe
 (2026-12-12 and 2026-12-13, on the Mac Mini; capture file and line), READ names a file of the
-published package, RULE names the monad file and function at r1/deps 9f64ddd, REPORTED is a
+published package, RULE names the monad file and function as merged by R1 Unit 1, REPORTED is a
 claim from a report that was not re-checked here.
 
 ### The question, again
@@ -192,7 +192,7 @@ MCP tool gets the title `<server>: <tool>` and kind `other`.
 
 ### The rule that recognizes it
 
-RULE packages/engine/src/policy.ts, isMonadChecksTool, at r1/deps 9f64ddd. All four must hold,
+RULE packages/engine/src/policy.ts, isMonadChecksTool. All four must hold,
 and every mode allows such a call with its allow_once option ahead of the mode's own policy
 (ModeAwarePermissionPolicy.request):
 
@@ -200,7 +200,7 @@ and every mode allows such a call with its allow_once option ahead of the mode's
    replaced with nothing, fails.
 2. permissionToolNameTrusted gives a name. It is `toolCall.name` (the anchor, required, a
    non-empty string). `_meta.claudeCode.toolName`, when present, must equal it. The 0.70.0 rule
-   targets, when present, must name it too; since bea5958 any other shape of that legacy
+   targets, when present, must name it too, and any other shape of that legacy
    metadata (a non-object option or `_meta`, a non-array `changes` or `targets`, a target that is
    not an object or has no string `type`) counts as malformed, and malformed means no name. The
    title is never read. An absent `_meta.claudeCode.toolName` is not itself a failure; every MCP
@@ -213,7 +213,7 @@ and every mode allows such a call with its allow_once option ahead of the mode's
 Anything else falls through to the mode's own policy: review rejects it, fix and interactive
 forward it to a human. REPORTED: the three verify rounds of the Unit 1 fix loop sent 497,664,
 1,406,496 and 2,197,692 crafted requests through the SDK schema and the real policy functions.
-Round 3 found that malformed legacy metadata was read as absent, which bea5958 closed; no other
+Round 3 found that malformed legacy metadata was read as absent, which was then closed; no other
 contradicted or malformed shape was recognized as monad's.
 
 ### A worktree server with the same name

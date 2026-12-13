@@ -77,14 +77,16 @@ What adapter 0.117.1 offers:
 
 What monad uses, all of it stable v1:
 
-- RULE, checked with git grep over the repository at r1/deps a72b543: the only SDK subpaths any
-  file names are "experimental/http-client",
+- RULE, checked with git grep over the repository as merged by R1 Unit 1: the only SDK subpaths
+  any file names are "experimental/http-client",
   "experimental/node" and "experimental/server", all three in packages/engine/src/transport
   (index.ts). Every other file imports the bare "@agentclientprotocol/sdk", which is stable v1.
   Nothing imports "/unstable" or "experimental/v2".
 - Methods: initialize, session/new, session/load, session/list, session/prompt, session/cancel and
   session/set_mode toward an agent; session/update and session/request_permission toward a
-  client. READ: all nine are in the stable table (dist/v1/stable/methods.js).
+  client. READ: all nine are in the stable table (dist/v1/stable/methods.js). monad calls
+  neither session/resume nor session/close, which the vendor also offers (git grep finds no
+  call).
 - Capabilities: monadd advertises loadSession and sessionCapabilities.list
   (apps/daemon/src/acp-agent.ts, the initialize handler) and reads the vendor's loadSession and
   mcpCapabilities.http (packages/backends/src/acp-client.ts and claude.ts). READ: all are in the

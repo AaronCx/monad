@@ -88,10 +88,13 @@ wants the auto mode classifier as a middle tier between review and full sessions
 R1 Unit 1 moved the adapter from 0.70.0 to 0.117.1. Its modes and its plan approval changed, and
 so did monad's mode handling. Labels: MEASURED names a scenario of the Unit 1 live probe
 (2026-12-12 and 2026-12-13, on the Mac Mini; capture file and line), READ names a file of the
-published package, RULE names the monad file and function at r1/deps 9f64ddd, TEST names a
+published package, RULE names the monad file and function as merged by R1 Unit 1, TEST names a
 test, REPORTED is a claim from a report that was not re-checked here. The probe drove the adapter
 directly with its own client; none of monad's own mode handling below ran against the real
-vendor in it.
+vendor in it. The live acceptance did run through monadd (2026-12-13, compiled binaries, the
+real adapter): every session got its mode at the start, a review refused an edit, and no session
+logged an error event, so the paths in point 3 that set the mode again or stop the vendor never
+fired against the real vendor. Those are covered with monad's fake agent only.
 
 ### Modes on 0.117.1
 
@@ -158,24 +161,33 @@ These add to the Decision above; they are RULEs unless marked otherwise.
 3. When the vendor leaves the mode monad set. acp-client.ts, handleUpdate: once a set_mode has
    succeeded, a current_mode_update outside monad's own set_mode that names a mode
    vendorModeAllowed refuses (anything but VENDOR_MODE_FOR, or `plan` in an interactive session)
-   goes to SessionManager.restoreVendorMode (packages/engine/src/session.ts). That sets the mode
-   again on the live backend, tolerating a late report of the mode being left
-   (`leavingVendorModeId`), and appends an error event saying the vendor left the mode and monad
-   set it again. It does this at most MAX_VENDOR_MODE_RESTORES_PER_TURN (2) times per backend per
-   turn, counted from the start of each prompt. The next report stops the vendor process, after
-   one error event saying why, and later reports from that process are ignored. A failed
-   set_mode, or a store that fails while monad answers, also stops it; the stop never depends on
-   the event being written. The next prompt starts a new backend through the factory
-   (session/load, then set_mode). A report still disallowed when monad's own set_mode returns is
-   answered after that event, under the same bound.
+   goes to SessionManager.restoreVendorMode (packages/engine/src/session.ts), even when the
+   store could not append that update. That sets the mode again on the live backend, tolerating
+   a late report of the mode being left (`leavingVendorModeId`), and, if that backend is still
+   the session's live one when the set_mode returns, appends an error event saying the vendor
+   left the mode and monad set it again. It does this at most MAX_VENDOR_MODE_RESTORES_PER_TURN
+   (2) times per backend per turn, counted from the start of each prompt. The next report stops
+   the vendor process, after one error event saying why, and later reports from that process are
+   ignored. A set_mode that fails on the live backend, or a store that fails while monad
+   answers, also stops it; the stop never depends on the event being written. restoreVendorMode
+   answers only the live backend: the one in the live map, and not one that close or shutdown is
+   closing. A backend that was replaced, dropped, or is being closed while its set_mode ran gets
+   no set_mode, no event and no stop from this path; whatever stopped it explains the stop
+   (close appends `closed`, shutdown appends nothing). The next prompt starts a new backend
+   through the factory (session/load, then set_mode). A report still disallowed when monad's own
+   set_mode returns is answered after that event, under the same bound.
 4. When a mode switch needs other session options. claude.ts, `needsReopenFor`: it compares
    vendorSessionMeta for the new mode with the options the session opened with, and only a
    trusted session without a pull request moving between interactive and review or fix
    differs. SessionManager.setMode then stops that backend and starts a new one through the
    factory (a new adapter process, session/load with the new options, then set_mode) while
    holding the prompt lock, so it is refused while a turn runs. Every other switch is a set_mode
-   in place, and AcpClientBackend refuses an in-place switch that would need a reopen. A switch
-   that fails stops the backend, with the reason logged first.
+   in place, and AcpClientBackend refuses an in-place switch that would need a reopen. A reopen
+   that fails stops the backend, with the reason logged first. An in-place switch that fails
+   does the same only when that backend is still the session's live one; when something else
+   stopped, replaced or is closing it while the set_mode ran (monad answering a vendor switch, a
+   close, a shutdown), the switch still fails with its error but logs no reason and stops
+   nothing.
 
 ### ExitPlanMode on 0.117.1
 
@@ -235,13 +247,14 @@ modes the session offered, and did not sort. MEASURED: the 0.70.0 sessions on th
 both `auto` and `bypassPermissions` (all four runs in captures-0.70.0). So on 0.70.0 the first
 option was the allow_always switch to bypassPermissions. Fact 2's wording fits that. What was
 wrong is the later reading that the first option "is now" an allow (Unit 1 facts.md S6 and
-docs/status.md): it was an allow on 0.70.0 too, and a more escalating one. The note in commit
-ad8ecaa that 0.70.0's first option was the auto option does not match the 0.70.0 source either.
+docs/status.md): it was an allow on 0.70.0 too, and a more escalating one. A commit message on
+the Unit 1 branch said 0.70.0's first option was the auto option; that does not match the 0.70.0
+source either.
 A client that answered by position escalated on both versions.
 
 ### The decision-kind rule
 
-RULE policy.ts, decisionKind and lessTrusted, at 9f64ddd:
+RULE policy.ts, decisionKind and lessTrusted:
 
 - The name claims are `toolCall.name`, `_meta.claudeCode.toolName`, and each 0.70.0 rule target;
   any other shape of that legacy metadata is a malformed claim.
@@ -275,8 +288,11 @@ MEASURED: in `default` mode `echo hi` ran with no permission request (probe S4b,
 s4b-default-mode.jsonl:50), while `touch shell-probe.txt && ls -la shell-probe.txt` and `touch`
 alone asked (probe S4c). In `auto` everything ran unasked (probe S4a). In `plan` mode a compound
 read-only command, `ls -la <dir>; git -C <dir> remote -v`, did raise a request (probe S13d,
-:31). A single read-only command in plan mode was not measured, so whether a review's plan mode
-runs such commands unasked is still open. REPORTED (docs/status.md baseline finding 6): in a
+:31), but a single one did not: with the options monad sends for a pull request session, `git
+status --short` and `echo hi` each ran in plan mode with no permission request, and so did `git
+status --short` in `default` mode (probe S14, one sample each, a client that rejects every
+request). So a review's plan mode runs such commands unasked too. REPORTED (docs/status.md
+baseline finding 6): in a
 0.70.0 fix session four of thirteen shell calls ran unasked. A command that runs unasked still
 reaches the event log as tool_call updates with its output (MEASURED, probe S4b; RULE
 AcpClientBackend.handleUpdate stores them), but no permission decision exists for it. Decision

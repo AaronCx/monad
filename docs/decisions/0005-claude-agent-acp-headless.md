@@ -39,7 +39,7 @@ Throwaway probe code lived in the scratchpad and is not kept; this record is the
 R1 Unit 1 moved the adapter from 0.70.0 to 0.117.1 and monad's client SDK from 1.4.0 to 2.15.0.
 Labels: MEASURED names a scenario of the Unit 1 live probe (2026-12-12 and 2026-12-13, on the
 Mac Mini; capture file and line where useful), READ names a file of the published 0.117.1
-package (or the SDK), RULE names the monad file and function at r1/deps 9f64ddd, REPORTED is a
+package (or the SDK), RULE names the monad file and function as merged by R1 Unit 1, REPORTED is a
 claim from a report that was not re-checked here.
 
 The answer to the question is still yes. MEASURED: the probe spawned
@@ -73,7 +73,7 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
   variable split on whitespace before any resolution, so it skips the version gate as well. The
   child environment below still applies. The live acceptance uses it for `--vendor-model`, which
   puts ANTHROPIC_MODEL in front of the adapter with `/usr/bin/env` (RULE
-  apps/cli/test/acceptance/lib.ts, commit b28502f).
+  apps/cli/test/acceptance/lib.ts).
 - The child environment is still HOME and PATH. RULE claude.ts defaultChildEnv: HOME from the
   daemon's own environment, PATH `<nodeDir>:/usr/bin:/bin` with nodeDir `/opt/homebrew/bin` by
   default, and CLAUDE_AGENT_LOGS when a log directory is given, which monadd always does
@@ -157,14 +157,14 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
   becomes `--cli` alone, which runs `claude /login`. READ dist/v1/acp-agent.js, authenticate:
   gateway methods only; anything else is an invalid-params error "Unsupported authentication
   method".
-- The hint the CLI prints. RULE apps/cli/src/client.ts at 9f64ddd: describePromptError answers
+- The hint the CLI prints. RULE apps/cli/src/client.ts: describePromptError answers
   -32000 with `<entry> --cli auth login --claudeai`, where the entry is claudeAgentBinHint, which
   is resolveClaudeAgentBin over claudeAgentSearchRoots: the daemon's own resolver, so the
   checkout's backends package and then `$MONAD_HOME/vendor` (the vendor tree alone in a compiled
   CLI), the pinned version only, never the working directory. The path is printed as one POSIX
   shell word (single-quoted when it holds anything a shell reads specially), and the bare
-  `claude-agent-acp` is printed when no pinned adapter is found. Before 9f64ddd, at 2519fa0 for
-  example, the hint searched the CLI's module directory and `process.cwd()` with
+  `claude-agent-acp` is printed when no pinned adapter is found. Earlier on the Unit 1 branch
+  the hint searched the CLI's module directory and `process.cwd()` with
   `Bun.resolveSync`, so the tree the user stood in decided the printed command (Unit 1 verify
   finding F3-3). The printed command was not run in a probe.
 

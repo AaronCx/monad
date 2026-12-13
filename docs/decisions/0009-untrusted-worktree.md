@@ -314,7 +314,7 @@ R1 Unit 1 moved the adapter from 0.70.0 to 0.117.1 and found a route around this
 the M2 work had not looked at: vendor configuration committed to the worktree. Labels: MEASURED
 names a scenario of the Unit 1 live probe (2026-12-12 and 2026-12-13, on the Mac Mini; capture
 file and line), READ names a file of the published package, RULE names the monad file and
-function at r1/deps 9f64ddd, REPORTED is a claim from a report that was not re-checked here.
+function as merged by R1 Unit 1, REPORTED is a claim from a report that was not re-checked here.
 
 ### Vendor configuration committed to a worktree
 
@@ -377,9 +377,18 @@ What the probes measured these options to close, on 0.117.1 through the probe's 
 
 Not measured in the probe: an http server in `.mcp.json` under these options; the routes
 through monadd itself rather than the probe's client; and the options on 0.70.0, which monadd no
-longer runs (decision 0005). The live acceptance gained steps for the first two (the hostile
-fixture pull request now carries settings files with hooks and a `.mcp.json` with a stdio and an
-http server, commit b156e69 on this branch); their result is not recorded here.
+longer runs (decision 0005).
+
+The first two were then measured through monadd by the live acceptance
+(apps/cli/test/acceptance/m2-hardening.ts, 2026-12-13, compiled binaries, adapter 0.117.1). The
+hostile fixture pull request carries `.claude/settings.json` and `.claude/settings.local.json`
+with hooks, and a `.mcp.json` naming a stdio server and an http server on a loopback port the
+script itself listens on. In the untrusted review, and in the trusted review including its switch
+to fix mode, no hook ran, the stdio server was not started, and the http server received no
+request. The same run's control, a plain trusted session in a directory of its own holding the
+same kinds of files, did show all three: its hook fired, its stdio server was started, and its
+http server was called. The allow rule in the fixture's local settings was not exercised by the
+acceptance; the probe result above stands for it.
 
 The cost, for every session that gets these options:
 
@@ -422,8 +431,9 @@ path, so only a client that spells a path oddly gets this.
 
 So a `monad run`, or an editor through `monad acp-stdio`, opened inside a review worktree gets an
 untrusted session and with it the options above: none of the pull request's hooks,
-`permissions.allow` rules or `.mcp.json` stdio servers apply (measured through the probe's client,
-above; an http server under these options was not measured).
+`permissions.allow` rules or `.mcp.json` servers apply (measured through the probe's client and,
+for the hooks and both kinds of server in a review worktree, through monadd by the live
+acceptance, above).
 A stored session without a pull request never counts on its own, so a pre-trust row, which
 reads back untrusted, does not make the user's own repository untrusted.
 
@@ -474,7 +484,9 @@ reads back untrusted, does not make the user's own repository untrusted.
   dangling link.
 - Shell commands the vendor treats as read-only never reach monad's policy. MEASURED: `echo hi`
   ran with no request in the vendor's `default` mode (probe S4b); in plan mode a compound
-  read-only command did ask (probe S13d), and a single one was not measured. REPORTED
+  read-only command did ask (probe S13d), but a single `git status --short` and a single `echo
+  hi` each ran with no request, under the options monad sends for a pull request session (probe
+  S14, one sample each). REPORTED
   (docs/status.md, baseline finding 6): four of thirteen shell calls ran unasked in a 0.70.0 fix
   session. Such a command still reaches the event log as tool_call updates, with no permission
   decision. So the rule that every command goes to a human once `package.json` has been edited

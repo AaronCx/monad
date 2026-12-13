@@ -114,13 +114,13 @@ directory). The Bun check now lives in monad's own tests, run by `bun test`:
   reaper's "vanished without DELETE"). This replaces run 3 of the original probe. It is skipped
   only when no node is installed.
 
-These tests were not run for this record, because this worktree is serving a live acceptance
-run. REPORTED: the Unit 1 verify passes ran the whole suite green at every commit they checked
-(for example 702 pass, 1 skip at f12124e, and 755 pass, 1 skip at 2519fa0).
+The whole suite, these tests included, ran green on the Unit 1 branch head on 2026-12-13 on the
+Mac Mini: 773 pass, 1 skip, 0 fail. The skip is the real-vendor test, which passed on its own
+with MONAD_E2E=1. The Unit 1 verify passes had run the suite green at every commit they checked.
 
 ### Import paths today
 
-RULE, packages/engine/src/transport/index.ts at r1/deps a72b543, the only file in the
+RULE, packages/engine/src/transport/index.ts as merged by R1 Unit 1, the only file in the
 repository that names an experimental path (git grep):
 
 - `createNodeHttpHandler` from `@agentclientprotocol/sdk/experimental/node`;
