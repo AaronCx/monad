@@ -33,9 +33,10 @@ import type { ChangedFile, CheckType, PipelineConfig } from "./types";
  * - a standalone GET (SSE stream attempt) is answered 405 and tolerated.
  *
  * Tools are registered through the low-level Server API with JSON Schema
- * literals, not McpServer.registerTool: the zod-generic inference behind
- * registerTool blows up tsc under this package's zod 3 (type-level v3/v4
- * compat explosion, tsc OOM), and three hand-dispatched tools do not need it.
+ * literals, not McpServer.registerTool. That started as a necessity while this
+ * package was on zod 3 (the zod-generic inference behind registerTool hit a
+ * type-level v3/v4 compat explosion and tsc ran out of memory); the package is
+ * on zod 4 now, and three hand-dispatched tools still do not need registerTool.
  *
  * Authentication is NOT handled here: the daemon mounts handleRequest behind
  * the same bearer check as /acp (decision record 0006, fact 9).

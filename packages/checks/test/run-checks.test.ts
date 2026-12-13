@@ -22,7 +22,7 @@ const checkRunResultsSchema = z.object({
       status: z.enum(["pass", "warn", "fail"]),
       title: z.string(),
       summary: z.string().optional(),
-      details: z.record(z.unknown()),
+      details: z.record(z.string(), z.unknown()),
       duration_ms: z.number().optional(),
     }),
   ),
