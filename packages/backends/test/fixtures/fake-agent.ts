@@ -80,6 +80,10 @@
  * plan the human approves: the session switches to plan (as after an
  * approved EnterPlanMode) and then asks to leave it with ExitPlanMode, whose
  * answer switches the session to the mode the chosen option names.
+ *
+ * A prompt containing "fake-agent:stop-reading" is never answered and blocks
+ * the whole process, so nothing sent after it is read: a vendor that hangs
+ * with its stdin open.
  */
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -690,6 +694,9 @@ const app = agent({ name: "fake-agent" })
       throw RequestError.invalidParams(undefined, `unknown session ${ctx.params.sessionId}`);
     }
     recordCall(ctx.params.sessionId, "session/prompt");
+    if (promptText(ctx.params).includes("fake-agent:stop-reading")) {
+      Bun.sleepSync(60_000);
+    }
     if (reviewBehavior) {
       return { stopReason: await runReviewTurn(ctx.client, ctx.params) };
     }

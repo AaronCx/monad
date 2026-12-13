@@ -20,6 +20,7 @@ import type {
 import { monadStateDir, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord } from "@aaroncx/protocol";
 import {
+  AcpClientBackend,
   BACKEND_CMD_ENV,
   CLAUDE_AGENT_ACP_VERSION,
   claudeAgentSearchRoots,
@@ -32,6 +33,7 @@ import {
   resolveClaudeAgentBin,
   WINDOWS_CHILD_ENV_NAMES,
 } from "../src/index.ts";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
 
@@ -314,6 +316,56 @@ describe("AcpClientBackend against the fake agent", () => {
       "does not support session/load",
     );
     expect(second.get(record.id)?.agentSessionId?.startsWith("fake-vendor-")).toBe(true);
+  });
+});
+
+describe("AcpClientBackend with a vendor that goes away", () => {
+  test("a write still pending when the vendor is stopped fails its request and nothing else", async () => {
+    // The promise of a pending write used to be dropped, so when the vendor
+    // went away it became an unhandled rejection in monadd, which bun fails
+    // this test for. The write is pending on every OS: it is larger than any
+    // pipe buffer and the vendor has stopped reading. On Windows every write
+    // to a pipe starts out pending.
+    const cwd = mkdtempSync(join(tmpdir(), "monad-pending-write-"));
+    const backend = await AcpClientBackend.start({
+      command: fakeCommand(),
+      cwd,
+      monadSessionId: "monad-session",
+      hooks: {
+        onUpdate() {},
+        requestPermission: () => Promise.reject(new Error("not asked")),
+        setAgentSessionId() {},
+        onError() {},
+        onVendorModeChange() {},
+      },
+      env: process.env,
+      sessionMeta: {},
+    });
+    try {
+      await backend.newSession();
+      const failure = (error: Error) => error.message;
+      const hung = backend
+        .prompt(textPrompt("monad-session", "fake-agent:stop-reading"))
+        .catch(failure);
+      const calls = join(cwd, "fake-agent-modes.jsonl");
+      for (let i = 0; i < 200 && !existsSync(calls); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(existsSync(calls)).toBe(true);
+
+      const unread = backend.prompt(textPrompt("monad-session", "x".repeat(4_000_000))).catch(failure);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // A cancel does not wait behind the stuck write: the daemon's graceful
+      // shutdown cancels every running turn before it stops any vendor.
+      await backend.cancel();
+      await backend.close();
+      expect([await hung, await unread]).toEqual(["ACP connection closed", "ACP connection closed"]);
+      // The broken pipe is reported after the process is gone.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } finally {
+      await backend.close();
+      await removeDir(cwd);
+    }
   });
 });
 

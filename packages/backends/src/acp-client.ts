@@ -54,18 +54,25 @@ export function vendorModeAllowed(mode: SessionMode, vendorModeId: string): bool
  * Wraps a Bun.spawn stdin FileSink into the WritableStream ndJsonStream
  * expects. Bun's spawn gives a FileSink, not a web WritableStream, so every
  * write is flushed immediately and close maps to end (decision record 0005).
+ *
+ * write and flush return a promise while the write is pending: on Windows for
+ * every write to a pipe, elsewhere for one the pipe has no room for. It
+ * rejects when the vendor process goes away first, and unhandled that is an
+ * error in monadd itself, so it is turned into this stream's error, which
+ * closes the ACP connection at the next message. A write does not wait for
+ * that promise: a cancel must not queue behind a prompt that a hung vendor
+ * never reads, since the daemon's shutdown awaits it.
  */
 function fileSinkToWritable(sink: FileSink): WritableStream<Uint8Array> {
   return new WritableStream<Uint8Array>({
-    write(chunk) {
-      sink.write(chunk);
-      sink.flush();
+    write(chunk, controller) {
+      Promise.all([sink.write(chunk), sink.flush()]).catch((error) => controller.error(error));
     },
-    close() {
-      sink.end();
+    async close() {
+      await sink.end();
     },
-    abort() {
-      sink.end();
+    async abort() {
+      await sink.end();
     },
   });
 }
