@@ -87,7 +87,8 @@ export class AcpOutlet {
   }
 
   private finish(toolCallId: string, result: ToolResult, input: unknown, shown = {}): CallOutcome {
-    const text = this.secrets.scrub(result.text) || "(no output)";
+    // Through UTF-8, because half an emoji, which a cut can leave, makes strict servers refuse the request.
+    const text = Buffer.from(this.secrets.scrub(result.text)).toString() || "(no output)";
     this.send({
       sessionUpdate: "tool_call_update",
       toolCallId,

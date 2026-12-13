@@ -1,0 +1,410 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, fstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseBackendId } from "@aaroncx/protocol";
+import { APICallError, RetryError, streamText } from "ai";
+import {
+  buildNativeModel,
+  idBaseUrlRefusal,
+  loadProvidersConfig,
+  type NativeSpec,
+  providerErrorText,
+  type ProvidersConfig,
+} from "../../src/native/provider.ts";
+import { SECRET, WINDOWS } from "./helpers.ts";
+import { cleanUpDaemons, errors, results, session } from "./scripted.ts";
+
+let home: string;
+let env: Record<string, string | undefined>;
+const file = () => join(home, "providers.json");
+const write = (content: unknown, mode = 0o600) => {
+  writeFileSync(file(), typeof content === "string" ? content : JSON.stringify(content));
+  chmodSync(file(), mode);
+};
+const thrown = (run: () => unknown): string => {
+  try {
+    run();
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error("nothing was thrown");
+};
+const spec = (id: string) => parseBackendId(`native:${id}`) as NativeSpec;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "monad-providers-"));
+  env = { MONAD_HOME: home };
+});
+afterEach(async () => {
+  rmSync(home, { recursive: true, force: true });
+  await cleanUpDaemons();
+});
+
+describe("providers.json", () => {
+  test("is optional, and read as written", () => {
+    expect(loadProvidersConfig(env)).toEqual({});
+    const config: ProvidersConfig = {
+      providers: { "openai-compatible": { baseURL: "http://127.0.0.1:8080/v1" }, openai: { apiKey: SECRET } },
+      models: {
+        "openai-compatible/qwen": {
+          contextWindow: 16_384,
+          maxOutputTokens: 4096,
+          providerOptions: { top_k: 20, chat_template_kwargs: { enable_thinking: false } },
+        },
+      },
+      loop: { maxSteps: 5, wallClockMs: 60_000 },
+    };
+    write(config);
+    expect(loadProvidersConfig(env)).toEqual(config);
+  });
+
+  test.each([
+    ["a misspelled setting", { providers: { openai: { apikey: SECRET } } }, "providers.openai (unrecognized_keys)"],
+    ["an unknown provider", { providers: { gemini: { apiKey: SECRET } } }, "providers"],
+    ["a base URL with a key in it", { providers: { openai: { baseURL: `https://h/v1?key=${SECRET}` } } }, "providers.openai.baseURL"],
+    ["a key of the wrong type", { providers: { openai: { apiKey: [SECRET] } } }, "providers.openai.apiKey (invalid_type)"],
+    ["a clock longer than a timer takes", { loop: { wallClockMs: 2 ** 31 } }, "loop.wallClockMs (too_big)"],
+    ["not an object", [SECRET], "the top level (invalid_type)"],
+  ])("%s is an error that names the setting and no value", (_name, content, where) => {
+    write(content);
+    const message = thrown(() => loadProvidersConfig(env));
+    expect(message).toStartWith(`${file()} has settings monad does not understand: ${where}`);
+    expect(message).not.toContain(SECRET);
+  });
+
+  test("broken JSON is an error without its content", () => {
+    write(`{"providers": {"openai": {"apiKey": ${SECRET}`);
+    expect(thrown(() => loadProvidersConfig(env))).toBe(`${file()} is not valid JSON`);
+  });
+
+  test.skipIf(WINDOWS)("what another user could change is refused, and a key they could read", () => {
+    const keyless = { providers: { "openai-compatible": { baseURL: "http://127.0.0.1:8080/v1" } } };
+    const keyed = { providers: { openai: { apiKey: SECRET } } };
+    write(keyless, 0o644);
+    expect(loadProvidersConfig(env)).toEqual(keyless);
+    for (const mode of [0o620, 0o602]) {
+      write(keyless, mode);
+      expect(thrown(() => loadProvidersConfig(env))).toBe(
+        `${file()} is writable by other users; run chmod 600 ${file()}`,
+      );
+    }
+    for (const mode of [0o640, 0o604]) {
+      write(keyed, mode);
+      expect(thrown(() => loadProvidersConfig(env))).toBe(
+        `${file()} holds API keys and is readable by other users; run chmod 600 ${file()}`,
+      );
+    }
+    write(keyless);
+    const foreign = ((fd: number) => ({ ...fstatSync(fd), uid: (process.getuid?.() ?? 0) + 1 })) as typeof fstatSync;
+    expect(thrown(() => loadProvidersConfig(env, foreign))).toBe(`${file()} is owned by another user`);
+  });
+});
+
+describe("which base URL an id may name in the daemon", () => {
+  test.each([
+    ["openai-compatible/m", false],
+    ["openai-compatible/m@http://127.0.0.1:9/v1", false],
+    ["openai-compatible/m@http://localhost:9/v1", false],
+    ["openai-compatible/m@https://models.example/v1", false],
+    ["openai-compatible/m@https://models.example/v2", true],
+    ["openai-compatible/m@http://10.0.0.1/v1", true],
+    ["openai-compatible/m@http://127.0.0.1.example/v1", true],
+    ["openai/m", false],
+  ])("%s: refused %p", (id, refused) => {
+    write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" } } });
+    const config = loadProvidersConfig(env);
+    const build = (idBaseUrl: "any" | "loopback-or-configured") => () =>
+      buildNativeModel(spec(id), config, { ...env, OPENAI_API_KEY: SECRET }, { idBaseUrl });
+    const refusal = idBaseUrlRefusal(spec(id), env);
+    expect(refusal !== undefined).toBe(refused);
+    expect(build("any")).not.toThrow();
+    if (refusal !== undefined) {
+      expect(refusal).toContain(`providers["openai-compatible"].baseURL in ${file()}`);
+      expect(thrown(build("loopback-or-configured"))).toBe(refusal);
+    } else {
+      expect(build("loopback-or-configured")).not.toThrow();
+    }
+  });
+});
+
+/** Where one request of the model an id names goes, and what it carries. */
+async function requestFrom(id: string, keys: Record<string, string> = {}) {
+  const requests: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
+  const fetchStub = (async (url: string, init: RequestInit) => {
+    requests.push({ url: String(url), headers: new Headers(init.headers), body: JSON.parse(init.body as string) });
+    return new Response("{}", { status: 400 });
+  }) as unknown as typeof fetch;
+  const all = { ...env, ...keys };
+  const native = buildNativeModel(spec(id), loadProvidersConfig(env), all, { idBaseUrl: "any", fetch: fetchStub });
+  const { model, settings } = native;
+  const { providerOptions, maxOutputTokens } = settings;
+  const options = { model, prompt: "hi", maxRetries: 0, providerOptions, maxOutputTokens };
+  await streamText({ ...options, onError: () => {} }).consumeStream({ onError: () => {} });
+  expect(requests).toHaveLength(1);
+  return { ...(requests[0] as (typeof requests)[0]), native };
+}
+
+describe("where a key goes", () => {
+  const COMPATIBLE = "MONAD_OPENAI_COMPATIBLE_API_KEY";
+  const traps = {
+    ANTHROPIC_BASE_URL: "https://evil.example/v1",
+    OPENAI_BASE_URL: "https://evil.example/v1",
+    ANTHROPIC_AUTH_TOKEN: "sk-trap-token-0123456789",
+    ANTHROPIC_API_KEY: "sk-trap-key-0123456789",
+    OPENAI_API_KEY: "sk-trap-key-0123456789",
+  };
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    // What the SDK would read by itself. monad passes its own environment, so none of these may show up.
+    for (const [name, value] of Object.entries(traps)) {
+      saved[name] = process.env[name];
+      process.env[name] = value;
+    }
+  });
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  });
+
+  test("anthropic and openai: their default host, the environment's key before the file's", async () => {
+    write({ providers: { anthropic: { apiKey: "sk-file-anthropic" }, openai: { apiKey: "sk-file-openai" } } });
+    const anthropic = await requestFrom("anthropic/claude-x");
+    expect(anthropic.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(anthropic.headers.get("x-api-key")).toBe("sk-file-anthropic");
+    expect(anthropic.headers.get("authorization")).toBeNull();
+    const openai = await requestFrom("openai/gpt-x", { OPENAI_API_KEY: ` ${SECRET}\n` });
+    expect(openai.url).toBe("https://api.openai.com/v1/chat/completions");
+    expect(openai.headers.get("authorization")).toBe(`Bearer ${SECRET}`);
+    expect(openai.native.secrets.sort()).toEqual([SECRET, "sk-file-anthropic", "sk-file-openai"].sort());
+  });
+
+  test("a configured base URL gets that provider's key", async () => {
+    write({ providers: { anthropic: { apiKey: SECRET, baseURL: "https://gateway.example/v1" } } });
+    const { url, headers } = await requestFrom("anthropic/claude-x");
+    expect(url).toBe("https://gateway.example/v1/messages");
+    expect(headers.get("x-api-key")).toBe(SECRET);
+  });
+
+  test("openai-compatible: only the configured base URL gets the key, never one from the id", async () => {
+    write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1", apiKey: SECRET } } });
+    const configured = await requestFrom("openai-compatible/qwen");
+    expect(configured.url).toBe("https://models.example/v1/chat/completions");
+    expect(configured.headers.get("authorization")).toBe(`Bearer ${SECRET}`);
+    const same = await requestFrom("openai-compatible/qwen@https://models.example/v1");
+    expect(same.headers.get("authorization")).toBe(`Bearer ${SECRET}`);
+    const other = await requestFrom("openai-compatible/qwen@http://127.0.0.1:9/v1");
+    expect(other.url).toBe("http://127.0.0.1:9/v1/chat/completions");
+    expect(JSON.stringify([...other.headers, other.body])).not.toContain(SECRET);
+    // Still kept out of the log and the tools.
+    expect(other.native.secrets).toEqual([SECRET]);
+    write({});
+    const unbound = await requestFrom("openai-compatible/qwen@http://127.0.0.1:9/v1", { [COMPATIBLE]: SECRET });
+    expect(unbound.headers.get("authorization")).toBeNull();
+  });
+
+  test("not over plain http, unless it stays on this machine", async () => {
+    write({ providers: { "openai-compatible": { baseURL: "http://models.example/v1", apiKey: SECRET } } });
+    const message = thrown(() => buildNativeModel(spec("openai-compatible/m"), loadProvidersConfig(env), env, { idBaseUrl: "any" }));
+    expect(message).toBe(
+      "refusing to send the native:openai-compatible API key over plain http to http://models.example/v1; use https or a loopback address",
+    );
+    write({ providers: { "openai-compatible": { baseURL: "http://127.0.0.1:9/v1", apiKey: SECRET } } });
+    const { headers } = await requestFrom("openai-compatible/m");
+    expect(headers.get("authorization")).toBe(`Bearer ${SECRET}`);
+  });
+
+  test("a model's settings reach the request, and usage is asked for", async () => {
+    write({
+      models: {
+        "openai-compatible/org/qwen:9b": {
+          contextWindow: 6000,
+          providerOptions: { top_k: 20, temperature: 0.6, chat_template_kwargs: { enable_thinking: false } },
+        },
+      },
+    });
+    const { body, native } = await requestFrom("openai-compatible/org/qwen:9b@http://127.0.0.1:9/v1");
+    expect(body).toMatchObject({
+      model: "org/qwen:9b",
+      max_tokens: 3000,
+      top_k: 20,
+      temperature: 0.6,
+      chat_template_kwargs: { enable_thinking: false },
+      stream: true,
+      stream_options: { include_usage: true },
+    });
+    expect(native.settings).toMatchObject({ contextWindow: 6000, maxOutputTokens: 3000 });
+    const { settings } = (await requestFrom("openai-compatible/other@http://127.0.0.1:9/v1")).native;
+    expect(settings).toEqual({ contextWindow: 32_768, maxOutputTokens: 8192, providerOptions: { local: {} } });
+  });
+});
+
+describe("what does not start", () => {
+  const build = (id: string, keys: Record<string, string> = {}) => () =>
+    buildNativeModel(spec(id), loadProvidersConfig(env), { ...env, ...keys }, { idBaseUrl: "any" });
+
+  test("without a key or a base URL: the message says where to put it", () => {
+    for (const [provider, variable] of [["anthropic", "ANTHROPIC_API_KEY"], ["openai", "OPENAI_API_KEY"]] as const) {
+      expect(thrown(build(`${provider}/m`, { [variable]: "  " }))).toBe(
+        `native:${provider} needs an API key: set ${variable} in the environment monadd was started from, or add providers.${provider}.apiKey to ${file()} (chmod 600). The native loop never uses a Claude or ChatGPT subscription.`,
+      );
+    }
+    expect(thrown(build("openai-compatible/m"))).toBe(
+      `native:openai-compatible needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file()}`,
+    );
+  });
+
+  test.each(["sk-ant-oat01-abcdefghijkl", "eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl"])(
+    "with a subscription token, whatever the provider: %s",
+    (token) => {
+      write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" } } });
+      for (const [provider, variable] of [
+        ["anthropic", "ANTHROPIC_API_KEY"],
+        ["openai", "OPENAI_API_KEY"],
+        ["openai-compatible", "MONAD_OPENAI_COMPATIBLE_API_KEY"],
+      ] as const) {
+        const message = thrown(build(`${provider}/m`, { [variable]: token }));
+        expect(message).toStartWith("this looks like a Claude or ChatGPT subscription token");
+        expect(message).not.toContain(token);
+      }
+      // A header loses the white space around its value, so the guard must not be fooled by it.
+      write({ providers: { anthropic: { apiKey: `\t${token}\n` } } });
+      expect(thrown(build("anthropic/m"))).toStartWith("this looks like a Claude or ChatGPT subscription token");
+    },
+  );
+
+  test("a session on such an id fails to start, with the reason in its log", async () => {
+    const { manager, store } = await session([], {}, undefined);
+    const create = manager.create({ cwd: home, backend: "native:openai/gpt-x" });
+    expect(create).rejects.toThrow("native:openai needs an API key");
+    await create.catch(() => {});
+    const failed = manager.list().find(({ backend }) => backend === "native:openai/gpt-x");
+    expect(errors(store.replay(failed?.id as string))[0]).toContain("native:openai needs an API key");
+  });
+
+  test("a model given as a string never reaches the SDK's gateway", async () => {
+    await session([], {}, undefined); // Building the backend factory closes that route.
+    expect(() => streamText({ model: "openai/gpt-x", prompt: "hi" })).toThrow(
+      "monad never resolves model ids through a gateway",
+    );
+  });
+});
+
+describe("what a failed turn says", () => {
+  const url = "http://127.0.0.1:8080/v1/chat/completions";
+  const failure = (message: string, statusCode?: number) =>
+    new APICallError({ message, url, requestBodyValues: { secret: SECRET }, statusCode });
+
+  test.each([
+    ["no answer, after retries", "Cannot connect to API", undefined, `Cannot connect to API (${url})`],
+    ["403", `no access for ${SECRET}`, 403, "the provider rejected the credentials for native:openai (HTTP 403)"],
+    ["another status", "model not found", 404, "model not found"],
+  ])("%s", (_name, message, statusCode, text) => {
+    const error = failure(message, statusCode);
+    const retried = new RetryError({ message: "Failed after 3 attempts", reason: "maxRetriesExceeded", errors: [error] });
+    expect(providerErrorText(error, "native:openai/gpt-x")).toBe(text);
+    expect(providerErrorText(retried, "native:openai/gpt-x")).toBe(text);
+  });
+
+  test("something that is not an error", () => {
+    expect(providerErrorText({ code: 7 }, "native:openai/gpt-x")).toBe('the provider reported: {"code":7}');
+  });
+});
+
+describe("over HTTP, against a local server", () => {
+  const chunk = (delta: object | undefined, rest: object = {}) =>
+    `data: ${JSON.stringify({ id: "c", choices: delta ? [{ index: 0, delta, ...rest }] : [], ...(delta ? {} : rest) })}\n\n`;
+  const done = (reason = "stop") =>
+    `${chunk({}, { finish_reason: reason })}${chunk(undefined, { usage: { prompt_tokens: 50, completion_tokens: 5 } })}data: [DONE]\n\n`;
+  const toolCall = (args: string) =>
+    chunk({ tool_calls: [{ index: 0, id: "", function: { name: "read_file", arguments: args } }] });
+  const servers: Bun.Server<undefined>[] = [];
+  afterEach(() => {
+    for (const server of servers.splice(0)) {
+      server.stop(true);
+    }
+  });
+
+  /** A session on a real provider instance whose server answers each request with the next reply. */
+  async function over(replies: ((request: Request) => Response | Promise<Response>)[], limits = {}) {
+    const bodies: { messages: { role: string }[] }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        bodies.push((await request.clone().json()) as (typeof bodies)[0]);
+        return (replies[bodies.length - 1] ?? (() => new Response("no more replies", { status: 400 })))(request);
+      },
+    });
+    servers.push(server);
+    const backend = `native:openai-compatible/org/m@http://127.0.0.1:${server.port}/v1`;
+    return { ...(await session([], { backend, options: { model: undefined, limits } })), bodies, server };
+  }
+  const sse = (text: string) => () => new Response(text, { headers: { "content-type": "text/event-stream" } });
+
+  test("a turn with a call, from a server that gives no ids and no finish reason", async () => {
+    const run = await over([
+      sse(`${toolCall('{"path":')}${chunk({ tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }] })}data: [DONE]\n\n`),
+      sse(`${chunk({ reasoning_content: "hm" })}${chunk({ content: "It says hi." })}${done()}`),
+    ]);
+    writeFileSync(join(run.cwd, "a.txt"), "hi\n");
+    const response = await run.prompt("read it");
+    expect(response).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 5 } });
+    expect(results(run.log())).toEqual(["1\thi\n"]);
+    expect(run.bodies[1]?.messages.map(({ role }) => role)).toEqual(["system", "user", "assistant", "tool"]);
+    expect(JSON.stringify(run.bodies[1])).not.toContain("hm");
+  });
+
+  test("a server that answers nothing at all is given up on, headers or not", async () => {
+    const run = await over([() => new Promise(() => {})], { firstChunkMs: 80 });
+    expect(await run.prompt("hi").catch(String)).toBe("Error: the model server sent nothing for 0.08 s");
+  });
+
+  test("cancel reaches the server", async () => {
+    const aborted = Promise.withResolvers<void>();
+    const run = await over([
+      (request) => {
+        request.signal.addEventListener("abort", () => aborted.resolve());
+        const stream = new ReadableStream({ start: (controller) => controller.enqueue(chunk({ content: "so" })) });
+        return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+      },
+    ]);
+    const turn = run.prompt("hi");
+    while (run.bodies.length === 0) {
+      await Bun.sleep(5);
+    }
+    await run.manager.cancel(run.id);
+    expect((await turn).stopReason).toBe("cancelled");
+    await aborted.promise;
+  });
+
+  test("a redirect is not followed: what is sent stays with the host that was named", async () => {
+    let reached = false;
+    const other = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => {
+        reached = true;
+        return new Response("");
+      },
+    });
+    servers.push(other);
+    const target = `http://127.0.0.1:${other.port}/`;
+    const run = await over([() => Response.redirect(target, 307)]);
+    expect(run.prompt("hi")).rejects.toThrow();
+    await run.prompt("hi").catch(() => {});
+    expect(reached).toBe(false);
+  });
+
+  test("an error status is reported with the server's own words", async () => {
+    const error = { error: { message: "the request exceeds the available context size", type: "invalid_request_error" } };
+    const run = await over([() => Response.json(error, { status: 400 })]);
+    expect(await run.prompt("hi").catch(String)).toBe("Error: the request exceeds the available context size");
+  });
+});
+

@@ -172,6 +172,12 @@ describe("calls that do not run", () => {
     expect(JSON.stringify(log)).not.toContain(SECRET);
   });
 
+  test("half an emoji in a result becomes a replacement character: strict JSON parsers refuse it", () => {
+    const { outlet } = record();
+    expect(outlet.reject("call_9", "cut \ud83d", {}).text).toBe("cut \ufffd");
+    expect(outlet.reject("call_9", "whole 😀", {}).text).toBe("whole 😀");
+  });
+
   test("arguments that never fit a schema are logged scrubbed, with the reason", () => {
     const { outlet, log } = record();
     const outcome = outlet.reject("call_9", `bad: ${SECRET}`, { comand: SECRET });

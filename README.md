@@ -23,6 +23,9 @@ everything past M2 on the roadmap does not exist. See `docs/architecture.md`.
 - Sessions are an append-only event log in SQLite. Attaching is a replay plus a live subscription.
 - Vendor auth stays inside the vendor binaries. monad never stores or forwards an API token for
   subscription-backed agents. API keys and self-hosted models go through a native loop (M4).
+  The native loop never uses a Claude or ChatGPT subscription. Subscriptions are reached only
+  through the vendor's own agent over ACP (`claude-agent-acp`, `codex-acp`), which is the approved
+  path and keeps auth inside the vendor binary.
 - Local-first: one SQLite file under `~/.monad`, loopback only, zero telemetry, MIT.
 
 ## Reviewing a pull request

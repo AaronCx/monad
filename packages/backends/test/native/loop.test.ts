@@ -1,0 +1,785 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import type { EventRecord } from "@aaroncx/protocol";
+import { APICallError } from "ai";
+import { TURN_ENDED } from "../../src/native/acp.ts";
+import { alive, SECRET, until } from "./helpers.ts";
+import {
+  ALLOW,
+  call,
+  cleanUpDaemons,
+  client,
+  errors,
+  finish,
+  type Request,
+  restart,
+  results,
+  say,
+  selected,
+  session,
+  type Setup,
+  shape,
+  think,
+  updateOf,
+} from "./scripted.ts";
+
+afterEach(cleanUpDaemons);
+
+const DENIED = "Permission denied; the call did not run. Do not retry it unchanged.";
+const write = (path: string, content = "x", id?: string) => call("write_file", { path, content }, id);
+/** The messages of a request, without the system prompt. */
+const sent = (request: Request | undefined) => (request?.prompt ?? []).filter(({ role }) => role !== "system");
+const limits = (config: Partial<NonNullable<NonNullable<Setup["options"]>["limits"]>>): Setup => ({
+  options: { limits: config },
+});
+
+describe("a turn", () => {
+  test("text only: chunks, usage, end_turn", async () => {
+    const run = await session([[...think("hm"), ...say("Hel", "lo"), finish("stop", { input: 120, output: 7 })]]);
+    const response = await run.prompt("hello");
+    expect(response).toEqual({
+      stopReason: "end_turn",
+      usage: { inputTokens: 120, outputTokens: 7, cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 127 },
+    } as typeof response);
+    expect(shape(run.log())).toEqual([
+      "session_created",
+      "prompt",
+      "agent_thought_chunk",
+      "agent_message_chunk",
+      "agent_message_chunk",
+      "usage_update",
+      "turn_ended",
+    ]);
+    const updates = run.log().filter(({ kind }) => kind === "update");
+    expect(updates.every(({ payload }) => (payload as { sessionId: string }).sessionId === run.id)).toBe(true);
+    const messageIds = updates.slice(0, 3).map((event) => (updateOf(event) as { messageId: string }).messageId);
+    expect(new Set(messageIds).size).toBe(1);
+    expect(updateOf(updates[3])).toEqual({ sessionUpdate: "usage_update", used: 127, size: 32_768 });
+    expect(run.stats.at(-1)).toEqual({
+      steps: 1,
+      firstInputTokens: 120,
+      inputTokens: 120,
+      outputTokens: 7,
+      cacheTokens: null,
+      cacheWriteTokens: null,
+      stop: "end_turn",
+    });
+    expect(run.manager.get(run.id)).toMatchObject({ status: "idle", agentSessionId: undefined });
+  });
+
+  test("what a request holds: the short prompt, four tools in order, no reasoning sent back", async () => {
+    const run = await session([
+      [...think("secret plan"), ...call("read_file", { path: "a.txt" }), finish("tool-calls")],
+      [...say("done"), finish()],
+    ]);
+    writeFileSync(join(run.cwd, "a.txt"), "one\n");
+    await run.prompt("read it");
+    const [first, second] = run.model.doStreamCalls;
+    const system = first?.prompt[0]?.content as string;
+    expect(system).toContain(`working in ${run.cwd} on ${process.platform}`);
+    expect(system).not.toContain("{{");
+    expect(first?.tools?.map(({ name }) => name)).toEqual(["shell", "read_file", "edit_file", "write_file"]);
+    expect(first).toMatchObject({ maxOutputTokens: 8192, providerOptions: { local: {} } });
+    expect(second?.prompt[0]?.content).toBe(system);
+    expect(second?.tools).toEqual(first?.tools);
+    expect(JSON.stringify(second?.prompt)).not.toContain("secret plan");
+  });
+
+  test("a call the policy allows runs, and its result goes back to the model", async () => {
+    const run = await session([
+      [...say("Reading."), ...call("read_file", { path: "a.txt" }, "dup"), finish("tool-calls")],
+      [...say("It says one."), finish("stop", { input: 150, output: 20, cacheRead: 90, cacheWrite: 5 })],
+    ]);
+    writeFileSync(join(run.cwd, "a.txt"), "one\n");
+    const response = await run.prompt("what does a.txt say?");
+    expect(shape(run.log()).slice(2)).toEqual([
+      "agent_message_chunk",
+      "tool_call",
+      "usage_update",
+      "tool_call_update",
+      "permission_requested",
+      "permission_resolved",
+      "tool_call_update:completed",
+      "agent_message_chunk",
+      "usage_update",
+      "turn_ended",
+    ]);
+    expect(run.client.requests).toEqual([]);
+    const announced = run.log().map(updateOf).find((update) => update?.sessionUpdate === "tool_call") as {
+      toolCallId: string;
+    };
+    expect(announced.toolCallId).toMatch(/^call_[0-9a-f]{32}$/);
+    const { toolCallId } = announced;
+    expect(sent(run.model.doStreamCalls[1])).toMatchObject([
+      { role: "user", content: [{ type: "text", text: "what does a.txt say?" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Reading." },
+          { type: "tool-call", toolCallId, toolName: "read_file", input: { path: "a.txt" } },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          { type: "tool-result", toolCallId, toolName: "read_file", output: { type: "text", value: "1\tone\n" } },
+        ],
+      },
+    ]);
+    expect(run.stats.at(-1)).toEqual({
+      steps: 2,
+      firstInputTokens: 100,
+      inputTokens: 250,
+      outputTokens: 30,
+      cacheTokens: 90,
+      cacheWriteTokens: 5,
+      stop: "end_turn",
+    });
+    expect(response).toMatchObject({
+      usage: { inputTokens: 250, outputTokens: 30, cachedReadTokens: 90, cachedWriteTokens: 5, totalTokens: 280 },
+    });
+  });
+
+  test.each([
+    ["length", "max_tokens", "max_tokens"],
+    ["content-filter", "refusal", "refusal"],
+    ["other", "end_turn", "end_turn"],
+  ] as const)("without a call, finish reason %s ends it as %s", async (reason, stopReason, stop) => {
+    const run = await session([[...say("..."), finish(reason)]]);
+    expect((await run.prompt("go")).stopReason).toBe(stopReason);
+    expect(run.stats.at(-1)?.stop).toBe(stop);
+  });
+
+  test("no usage reported: no usage_update, none in the response, null in the stats", async () => {
+    const run = await session([[...say("hi"), finish("stop", {})]]);
+    expect(await run.prompt("go")).toEqual({ stopReason: "end_turn" });
+    expect(shape(run.log())).not.toContain("usage_update");
+    expect(run.stats.at(-1)).toMatchObject({ steps: 1, firstInputTokens: null, inputTokens: null, outputTokens: null });
+  });
+
+  test("a call counts as one whatever the finish reason says", async () => {
+    const run = await session([
+      [...write("a.txt"), finish("stop")],
+      [...say("ok"), finish()],
+    ]);
+    expect((await run.prompt("go")).stopReason).toBe("end_turn");
+    expect(existsSync(join(run.cwd, "a.txt"))).toBe(true);
+  });
+});
+
+describe("calls that fail, and go on", () => {
+  test.each([
+    ["denied", selected("reject"), DENIED],
+    ["cancelled by the human", { outcome: { outcome: "cancelled" } } as const, "The permission request was cancelled; the call did not run."],
+  ])("%s: the model is told and the turn continues", async (_name, answer, text) => {
+    const run = await session(
+      [
+        [...write("a.txt"), finish("tool-calls")],
+        [...say("Understood."), finish()],
+      ],
+      {},
+      client(async () => answer),
+    );
+    expect((await run.prompt("go")).stopReason).toBe("end_turn");
+    expect(results(run.log())).toEqual([text]);
+    expect(existsSync(join(run.cwd, "a.txt"))).toBe(false);
+    expect(sent(run.model.doStreamCalls[1]).at(-1)).toMatchObject({
+      content: [{ output: { type: "error-text", value: text } }],
+    });
+  });
+
+  test("arguments that do not fit: nobody is asked, the model gets the reason and tries again", async () => {
+    const run = await session([
+      [...call("write_file", { path: "a.txt" }), finish("tool-calls")],
+      [...call("write_file", '{"path": "a.txt", "content": "unfin'), finish("length")],
+      [...write("a.txt", "ok"), finish("tool-calls")],
+      [...say("done"), finish()],
+    ]);
+    await run.prompt("go");
+    const [missing, broken, written] = results(run.log());
+    expect(missing).toStartWith("Invalid arguments for write_file: ");
+    expect(missing).toContain("at content");
+    expect(missing).toEndWith("\nCall it again with arguments that match the schema.");
+    expect(broken).toStartWith("Invalid arguments for write_file: SyntaxError");
+    expect(broken).not.toContain("unfin");
+    expect(broken).toEndWith("Your output hit the token limit in the middle of the call; send smaller pieces.");
+    expect(written).toBe("wrote 2 bytes to a.txt (created)");
+    expect(run.client.requests).toHaveLength(1);
+    const second = sent(run.model.doStreamCalls[1]);
+    expect(second.at(-2)).toMatchObject({ content: [{ toolName: "write_file", input: { path: "a.txt" } }] });
+    const third = sent(run.model.doStreamCalls[2]);
+    expect(third.at(-2)).toMatchObject({ content: [{ toolName: "write_file", input: {} }] });
+  });
+
+  test("a tool that does not exist is named in the text, never in the messages", async () => {
+    const name = `bash "${"x".repeat(80)}`;
+    const run = await session([
+      [...call(name, { command: "ls" }), ...call("run_checks", {}), finish("tool-calls")],
+      [...say("ok"), finish()],
+    ]);
+    await run.prompt("go");
+    const tools = "Available tools: shell, read_file, edit_file, write_file.";
+    expect(results(run.log())).toEqual([
+      `There is no tool named "${name.slice(0, 64)}". ${tools}`,
+      `There is no tool named "run_checks". ${tools}`,
+    ]);
+    const [, assistant] = sent(run.model.doStreamCalls[1]);
+    expect(assistant).toMatchObject({ content: [{ toolName: "unknown_tool" }, { toolName: "run_checks" }] });
+    expect(run.client.requests).toEqual([]);
+  });
+
+  test("a call that was not announced while it streamed runs like any other", async () => {
+    const whole = write("a.txt").filter(({ type }) => type === "tool-call");
+    const run = await session([
+      [...say("Writing."), ...whole, finish("tool-calls")],
+      [...say("ok"), finish()],
+    ]);
+    await run.prompt("go");
+    expect(shape(run.log()).slice(2, 5)).toEqual(["agent_message_chunk", "tool_call", "usage_update"]);
+    expect(results(run.log())).toEqual(["wrote 1 bytes to a.txt (created)"]);
+  });
+
+  test("a call that never finished is logged as cut off", async () => {
+    const [start, delta] = call("write_file", "{", "half");
+    const run = await session([
+      [...write("a.txt"), start as never, delta as never, finish("length")],
+      [...say("ok"), finish()],
+    ]);
+    await run.prompt("go");
+    expect(results(run.log())).toEqual([
+      "wrote 1 bytes to a.txt (created)",
+      "The model's tool call was cut off. Your output hit the token limit in the middle of the call; send smaller pieces.",
+    ]);
+  });
+});
+
+describe("several calls in one step", () => {
+  test("run one at a time, in order, each asked before the next", async () => {
+    const seen: string[] = [];
+    const run = await session(
+      [
+        [...write("a.txt", "a"), ...write("b.txt", "b"), finish("tool-calls")],
+        [...say("ok"), finish()],
+      ],
+      {},
+      client(async ({ toolCall }) => {
+        seen.push(`${toolCall.title}: a exists ${existsSync(join(run.cwd, "a.txt"))}`);
+        return ALLOW;
+      }),
+    );
+    await run.prompt("go");
+    expect(seen).toEqual(["Write a.txt: a exists false", "Write b.txt: a exists true"]);
+    expect(shape(run.log()).slice(2, -3)).toEqual([
+      "tool_call",
+      "tool_call",
+      "usage_update",
+      ...["tool_call_update", "permission_requested", "permission_resolved", "tool_call_update:completed"],
+      ...["tool_call_update", "permission_requested", "permission_resolved", "tool_call_update:completed"],
+    ]);
+    const last = sent(run.model.doStreamCalls[1]);
+    expect(last).toHaveLength(3);
+    expect(last[2]?.content).toHaveLength(2);
+  });
+});
+
+describe("limits", () => {
+  test("the step limit: the last step's calls still run", async () => {
+    const run = await session(
+      [
+        [...write("a.txt"), finish("tool-calls")],
+        [...write("b.txt"), finish("tool-calls")],
+      ],
+      limits({ maxSteps: 2 }),
+    );
+    expect((await run.prompt("go")).stopReason).toBe("max_turn_requests");
+    expect(existsSync(join(run.cwd, "b.txt"))).toBe(true);
+    expect(run.stats.at(-1)).toMatchObject({ steps: 2, stop: "max_steps" });
+    expect(errors(run.log())).toEqual(["the turn stopped after 2 model steps (the step limit)"]);
+  });
+
+  test("the wall clock stops a stream", async () => {
+    const run = await session([[...say("partial"), "hang"]], limits({ wallClockMs: 500 }));
+    expect((await run.prompt("go")).stopReason).toBe("max_turn_requests");
+    expect(run.stats.at(-1)).toMatchObject({ steps: 1, stop: "wall_clock" });
+    expect(errors(run.log())[0]).toContain("wall-clock limit");
+    expect(shape(run.log())).toEqual(["session_created", "prompt", "agent_message_chunk", "error", "turn_ended"]);
+  });
+
+  test("the wall clock does not run while a human is being asked", async () => {
+    const run = await session(
+      [
+        [...write("a.txt"), finish("tool-calls")],
+        [...say("ok"), finish()],
+      ],
+      limits({ wallClockMs: 1000 }),
+      client(async () => {
+        await Bun.sleep(1300);
+        return ALLOW;
+      }),
+    );
+    expect((await run.prompt("go")).stopReason).toBe("end_turn");
+    expect(existsSync(join(run.cwd, "a.txt"))).toBe(true);
+  });
+
+  test("the deadline ends everything, an open question included", async () => {
+    const run = await session(
+      [[...write("a.txt"), finish("tool-calls")]],
+      limits({ deadlineAt: Date.now() + 1000 }),
+      client(() => new Promise(() => {})),
+    );
+    expect((await run.prompt("go")).stopReason).toBe("max_turn_requests");
+    expect(run.stats.at(-1)?.stop).toBe("wall_clock");
+    expect(results(run.log())).toEqual([TURN_ENDED]);
+    expect(errors(run.log())).toEqual(["the run reached its deadline"]);
+  });
+
+  test("a running command is stopped when time is up", async () => {
+    const run = await session(
+      [[...call("shell", { command: "sleep 30" }), finish("tool-calls")]],
+      limits({ wallClockMs: 1000, maxSteps: 1 }),
+    );
+    expect((await run.prompt("go")).stopReason).toBe("max_turn_requests");
+    expect(run.stats.at(-1)?.stop).toBe("wall_clock"); // The first reason counts, not the step limit after it.
+    expect(results(run.log())).toEqual(["[stopped because the turn ended; the process group was killed]"]);
+  });
+});
+
+describe("cancel", () => {
+  test("during the stream: the partial text stays, and a call in it does not run", async () => {
+    const run = await session([
+      [...say("partial"), ...write("a.txt"), "hang"],
+      [...say("again"), finish()],
+    ]);
+    const turn = run.prompt("go");
+    await until(() => shape(run.log()).includes("tool_call"), "the call is announced");
+    await run.manager.cancel(run.id);
+    expect((await turn).stopReason).toBe("cancelled");
+    expect(run.stats.at(-1)).toMatchObject({ steps: 1, stop: "cancelled" });
+    expect(results(run.log())).toEqual([TURN_ENDED]);
+    expect(run.client.requests).toEqual([]);
+    expect(errors(run.log())).toEqual([]);
+    expect((await run.prompt("more")).stopReason).toBe("end_turn");
+    expect(sent(run.model.doStreamCalls[1])).toMatchObject([
+      { role: "user" },
+      { role: "assistant", content: [{ text: "partial" }, { toolName: "write_file" }] },
+      { role: "tool", content: [{ output: { type: "error-text", value: TURN_ENDED } }] },
+      { role: "user", content: [{ text: "more" }] },
+    ]);
+  });
+
+  test("while a question is held: no step follows", async () => {
+    const run = await session([[...write("a.txt"), finish("tool-calls")]], {}, client(() => Promise.reject(new Error("gone"))));
+    const turn = run.prompt("go");
+    await until(() => run.manager.get(run.id)?.status === "waiting_for_permission", "the request is held");
+    await run.manager.cancel(run.id);
+    expect((await turn).stopReason).toBe("cancelled");
+    expect(run.model.doStreamCalls).toHaveLength(1);
+    expect(existsSync(join(run.cwd, "a.txt"))).toBe(false);
+  });
+
+  test("while a client that never answers is asked: the session takes the next prompt", async () => {
+    const answer = Promise.withResolvers<RequestPermissionResponse>();
+    const run = await session(
+      [
+        [...write("a.txt"), finish("tool-calls")],
+        [...say("ok"), finish()],
+      ],
+      {},
+      client(() => answer.promise),
+    );
+    const turn = run.prompt("go");
+    await until(() => run.client.requests.length === 1, "the client is asked");
+    await run.manager.cancel(run.id);
+    expect((await turn).stopReason).toBe("cancelled");
+    expect((await run.prompt("next")).stopReason).toBe("end_turn");
+    answer.resolve(ALLOW);
+    await until(() => shape(run.log()).includes("permission_resolved"), "the late answer is logged");
+    await Bun.sleep(20);
+    expect(existsSync(join(run.cwd, "a.txt"))).toBe(false);
+    expect(results(run.log())).toEqual([TURN_ENDED]);
+  });
+
+  test("stops a running command, and the rest of the step is not asked about", async () => {
+    const run = await session([
+      [...call("shell", { command: "echo started > s; sleep 30" }), ...write("a.txt"), finish("tool-calls")],
+    ]);
+    const turn = run.prompt("go");
+    await until(() => existsSync(join(run.cwd, "s")), "the command runs");
+    await run.manager.cancel(run.id);
+    expect((await turn).stopReason).toBe("cancelled");
+    expect(results(run.log())).toEqual([
+      "[stopped because the turn ended; the process group was killed]",
+      TURN_ENDED,
+    ]);
+    expect(run.client.requests).toHaveLength(1);
+  });
+
+  test("close ends a turn, lets it log, and refuses the next prompt", async () => {
+    const run = await session([[...say("partial"), "hang"]]);
+    const turn = run.prompt("go");
+    await until(() => shape(run.log()).includes("agent_message_chunk"), "the model has begun");
+    const [backend] = run.backends;
+    await Promise.all([backend?.close(), backend?.close()]);
+    expect(run.stats.at(-1)?.stop).toBe("cancelled"); // Settled before close returned.
+    expect((await turn).stopReason).toBe("cancelled");
+    expect(backend?.prompt()).rejects.toThrow("backend closed");
+  });
+});
+
+describe("a model that fails", () => {
+  const broken = { type: "error", error: new Error(`no such model, key ${SECRET}`) } as const;
+
+  test("an error with no finished call rejects, without the key", async () => {
+    const [start] = call("shell", {}, "half");
+    const run = await session([[...say("so"), start as never, broken, finish("error")]], {
+      config: { providers: { openai: { apiKey: SECRET } } },
+    });
+    expect(run.prompt("go")).rejects.toThrow("no such model, key [redacted]");
+    await until(() => run.manager.get(run.id)?.status === "idle", "the turn is over");
+    expect(errors(run.log())).toEqual(["no such model, key [redacted]"]);
+    expect(results(run.log())).toEqual(["The model's tool call was cut off."]);
+    expect(run.stats.at(-1)?.stop).toBe("error");
+    expect(JSON.stringify(run.log())).not.toContain(SECRET);
+  });
+
+  test("an error after a finished call runs the call and goes on", async () => {
+    const run = await session([
+      [...write("a.txt"), { type: "error", error: new Error("ended without a finish reason") }, finish("error")],
+      [...say("ok"), finish()],
+    ]);
+    expect((await run.prompt("go")).stopReason).toBe("end_turn");
+    expect(existsSync(join(run.cwd, "a.txt"))).toBe(true);
+    expect(run.stats.at(-1)).toMatchObject({ steps: 2, inputTokens: 200 });
+  });
+
+  test("an answer the provider cut short is an error, not the end of the turn", async () => {
+    const run = await session([[...say("The answer is"), finish("interrupted")]]);
+    expect(run.prompt("go")).rejects.toThrow("cut off before it was complete");
+    await until(() => run.manager.get(run.id)?.status === "idle", "the turn is over");
+  });
+
+  test("rejected credentials say only that", async () => {
+    const run = await session([
+      () => {
+        throw new APICallError({
+          message: `Incorrect API key provided: ${SECRET}`,
+          url: "http://127.0.0.1:9/v1",
+          requestBodyValues: {},
+          statusCode: 401,
+        });
+      },
+    ]);
+    const failure = "the provider rejected the credentials for native:openai-compatible (HTTP 401)";
+    expect(run.prompt("go")).rejects.toThrow(failure);
+    await until(() => run.manager.get(run.id)?.status === "idle", "the turn is over");
+    expect(errors(run.log())).toEqual([failure]);
+  });
+
+  test("silence is an error: before the first output, and in the middle", async () => {
+    const run = await session(
+      [["hang"], [...say("so"), "hang"], [...write("a.txt"), "hang"], [...say("ok"), finish()]],
+      limits({ firstChunkMs: 600, chunkMs: 400 }),
+    );
+    expect(await run.prompt("one").catch(String)).toBe("Error: the model server sent nothing for 0.6 s");
+    expect(await run.prompt("two").catch(String)).toBe("Error: the model server sent nothing for 0.4 s");
+    // After a finished call there is something to go on with.
+    expect(await run.prompt("three")).toMatchObject({ stopReason: "end_turn" });
+    expect(existsSync(join(run.cwd, "a.txt"))).toBe(true);
+  });
+
+  test("more than 4 MiB in a step is an error, and nothing of it runs", async () => {
+    const run = await session([[...write("a.txt"), ...say("x".repeat(4 * 1024 * 1024)), finish("tool-calls")]]);
+    expect(await run.prompt("go").catch(String)).toBe(
+      "Error: the model sent more than 4 MiB in one step; the step was stopped",
+    );
+    expect(existsSync(join(run.cwd, "a.txt"))).toBe(false);
+    expect(run.client.requests).toEqual([]);
+  });
+});
+
+describe("the context window", () => {
+  const line = "0123456789".repeat(9);
+  const content = `${Array.from({ length: 33 }, () => line).join("\n")}\n`;
+  const read = () => [...call("read_file", { path: "big.txt" }), finish("tool-calls", {})];
+  const config = (contextWindow: number, maxOutputTokens: number) => ({
+    config: { models: { "openai-compatible/test": { contextWindow, maxOutputTokens } } },
+  });
+  const outputs = (request: Request | undefined) =>
+    sent(request)
+      .filter(({ role }) => role === "tool")
+      .flatMap(({ content }) => content as { output: { value: string } }[])
+      .map(({ output }): string => (output.value.startsWith("[output elided") ? "elided" : "whole"));
+  const numbered = Array.from({ length: 33 }, (_, at) => `${at + 1}\t${line}\n`).join("");
+  const ELIDED = `[output elided to save context: read_file, ${numbered.length} characters; it began: 1\t${line}]`;
+
+  test("near the limit old tool outputs become a line, down to 60%, never the last two", async () => {
+    const answer = () => [...say("ok"), finish("stop", {})];
+    const run = await session([...Array.from({ length: 11 }, read), answer(), answer()], config(7000, 1000));
+    writeFileSync(join(run.cwd, "big.txt"), content);
+    await run.prompt("go");
+    const requests = run.model.doStreamCalls;
+    const seen = requests.map(outputs);
+    const budget = 6000;
+    const scaffold = run.backends[0]?.scaffoldChars as number;
+    /** A request's size the way the loop estimates it, at four characters a token. */
+    const size = (request: Request | undefined) =>
+      (scaffold + JSON.stringify(sent(request).map(({ content: parts }) => parts)).length) / 4;
+    const output = JSON.stringify(sent(requests[1]).at(-1)?.content).length / 4;
+    const call = JSON.stringify(sent(requests[1]).at(-2)?.content).length / 4;
+    const cuts = seen.flatMap((step, at) => (step.filter((one) => one === "elided").length > (seen[at - 1] ?? []).filter((one) => one === "elided").length ? [at] : []));
+    expect(cuts.length).toBeGreaterThanOrEqual(2);
+    for (const [at, step] of seen.entries()) {
+      expect(step.slice(-2)).not.toContain("elided");
+      expect(step.join()).toMatch(/^(elided,?)*(whole,?)*$/); // Oldest first.
+      if (cuts.includes(at)) {
+        // Without the cut it would have passed 90%; the last cut was the one that got it to 60%.
+        expect(size(requests[at - 1]) + call + output).toBeGreaterThan(0.9 * budget);
+        expect(size(requests[at])).toBeLessThanOrEqual(0.6 * budget);
+        expect(size(requests[at]) + output).toBeGreaterThan(0.6 * budget);
+      } else {
+        // Between two cuts the prompt only grows, which keeps a server's prompt cache valid.
+        expect(size(requests[at])).toBeLessThanOrEqual(0.9 * budget + 10);
+        expect(step.slice(0, -1)).toEqual(seen[at - 1] ?? []);
+      }
+    }
+    expect(JSON.stringify(requests[cuts[0] as number])).toContain(JSON.stringify(ELIDED).slice(1, -1));
+    // What was elided stays so in the next turn, and the log has all of it.
+    await run.prompt("more");
+    expect(outputs(requests[12])).toEqual(seen[11] as string[]);
+    expect(size(requests[12])).toBeGreaterThan(0.6 * budget + output); // Cutting anew would have gone lower.
+    expect(results(run.log()).every((text) => text.length > 3000)).toBe(true);
+  });
+
+  test("a conversation that cannot be made to fit ends the turn", async () => {
+    const run = await session([read(), read()], config(2600, 1000));
+    writeFileSync(join(run.cwd, "big.txt"), content);
+    expect((await run.prompt("go")).stopReason).toBe("max_tokens");
+    expect(run.stats.at(-1)?.stop).toBe("context");
+    expect(errors(run.log())[0]).toMatch(/^the conversation no longer fits in the model's context window \(\d+ tokens\)$/);
+  });
+
+  test("what the provider last counted still holds after a restart", async () => {
+    const steps = [read(), read(), read(), [...say("ok"), finish("stop", { input: 5000, output: 500 })]];
+    const run = await session(steps, config(7000, 1000));
+    writeFileSync(join(run.cwd, "big.txt"), content);
+    await run.prompt("go");
+    expect(outputs(run.model.doStreamCalls[3])).toEqual(["whole", "whole", "whole"]);
+    const next = await restart(run, [[...say("ok"), finish()]]);
+    await next.prompt("more");
+    expect(outputs(next.model.doStreamCalls[0])).toEqual(["elided", "whole", "whole"]);
+  });
+
+  test("the provider's own count corrects the estimate", async () => {
+    // Ten times as many tokens per character as assumed: the second request would not fit.
+    const run = await session(
+      [[...call("read_file", { path: "big.txt" }), finish("tool-calls", { input: 10_000, output: 1 })]],
+      config(12_000, 1000),
+    );
+    writeFileSync(join(run.cwd, "big.txt"), content);
+    await run.prompt("go");
+    expect(run.stats.at(-1)).toMatchObject({ steps: 1, stop: "context" });
+  });
+});
+
+describe("the conversation across turns and restarts", () => {
+  const steps = () => [
+    [...say("Looking.", " Now."), ...write("a.txt", "1", "p1"), ...write("b.txt", "2", "p2"), finish("tool-calls")],
+    [...call("shell", { command: "exit 3" }, "p1"), finish("tool-calls")],
+    [...call("nope", "{"), ...call("edit_file", { path: "a.txt" }), finish("tool-calls")],
+    [...think("hm"), ...say("\n"), ...call("read_file", { path: "a.txt" }), finish("tool-calls")],
+    [...say("All done."), finish()],
+  ];
+
+  test("a rebuild from the log equals what the loop built, in this backend and in the next", async () => {
+    const run = await session([...steps(), [...say("second"), finish()]]);
+    await run.prompt("first prompt");
+    const last = sent(run.model.doStreamCalls[4]);
+    expect(last.map(({ role }) => role)).toEqual(["user", ...Array(4).fill(["assistant", "tool"]).flat()]);
+    await run.prompt("second prompt");
+    const live = sent(run.model.doStreamCalls[5]);
+    expect(live.slice(0, last.length)).toEqual(last);
+    expect(live.slice(last.length)).toMatchObject([
+      { role: "assistant", content: [{ type: "text", text: "All done." }] },
+      { role: "user", content: [{ type: "text", text: "second prompt" }] },
+    ]);
+    const next = await restart(run, [[...say("third"), finish()]]);
+    await next.prompt("third prompt");
+    const rebuilt = sent(next.model.doStreamCalls[0]);
+    expect(rebuilt.slice(0, live.length)).toEqual(live);
+    expect(rebuilt.slice(live.length)).toMatchObject([
+      { role: "assistant", content: [{ text: "second" }] },
+      { role: "user", content: [{ text: "third prompt" }] },
+    ]);
+    expect(next.model.doStreamCalls[0]?.prompt[0]).toEqual(run.model.doStreamCalls[0]?.prompt[0] as never);
+  });
+
+  test("the model learns that what it left running is gone after a restart", async () => {
+    const background = { command: "sleep 30", background: true };
+    const run = await session([
+      [...call("shell", background), finish("tool-calls")],
+      [...say("started"), finish()],
+      [...say("still there"), finish()],
+    ]);
+    await run.prompt("start it");
+    await run.prompt("and now?");
+    const gone = "the session's backend restarted after this call: this process was stopped";
+    expect(JSON.stringify(run.model.doStreamCalls[2]?.prompt)).not.toContain(gone);
+    const next = await restart(run, [[...say("ok"), finish()]]);
+    await next.prompt("and now?");
+    expect(JSON.stringify(next.model.doStreamCalls[0]?.prompt)).toContain(gone);
+  });
+
+  test("a turn the daemon died in is closed off", async () => {
+    const run = await session([[...say("hi"), finish()]]);
+    const toolCallId = `call_${"0".repeat(32)}`;
+    run.store.append(run.id, "prompt", { sessionId: run.id, prompt: [{ type: "text", text: "earlier" }] });
+    const announced = { sessionUpdate: "tool_call", toolCallId, title: "x", name: "shell", kind: "execute", rawInput: {} };
+    run.store.append(run.id, "update", { sessionId: run.id, update: announced });
+    run.store.append(run.id, "update", { sessionId: run.id, update: { sessionUpdate: "tool_call" } });
+    await run.prompt("go on");
+    expect(sent(run.model.doStreamCalls[0])).toMatchObject([
+      { role: "user" },
+      { role: "assistant" },
+      { role: "tool", content: [{ output: { type: "error-text", value: "The call did not complete." } }] },
+      { role: "user", content: [{ text: "go on" }] },
+    ]);
+    expect(errors(run.log())).toEqual(["1 stored events could not be read; the model does not see them"]);
+  });
+});
+
+describe("the backend around the loop", () => {
+  test("monad-checks: offered when there is a server, and allowed without a question in every mode", async () => {
+    const asked: unknown[] = [];
+    const checks = () => async (name: string, args: unknown) => {
+      asked.push([name, args]);
+      return { ok: true, text: "| lint | pass |" };
+    };
+    for (const mode of ["interactive", "review", "fix"] as const) {
+      const run = await session(
+        [
+          [...call("run_checks", { only: ["lint"] }), finish("tool-calls")],
+          [...say("ok"), finish()],
+        ],
+        { mode, options: { checks } },
+      );
+      await run.prompt("run the checks");
+      expect(run.model.doStreamCalls[0]?.tools).toHaveLength(7);
+      expect(results(run.log())).toEqual(["| lint | pass |"]);
+      expect(run.client.requests).toEqual([]);
+    }
+    expect(asked).toEqual(Array(3).fill(["run_checks", { only: ["lint"] }]));
+  });
+
+  test("providers.json sets the limits, and the caller's win", async () => {
+    const config = { loop: { maxSteps: 1 } };
+    const steps = () => [[...write("a.txt"), finish("tool-calls")], [...write("b.txt"), finish("tool-calls")]];
+    const configured = await session(steps(), { config });
+    await configured.prompt("go");
+    expect(configured.stats.at(-1)).toMatchObject({ steps: 1, stop: "max_steps" });
+    const given = await session(steps(), { config, options: { limits: { maxSteps: 2 } } });
+    await given.prompt("go");
+    expect(given.stats.at(-1)).toMatchObject({ steps: 2, stop: "max_steps" });
+  });
+
+  test("a mode switch applies to the next call, on the same backend", async () => {
+    const run = await session([
+      [...write("a.txt"), finish("tool-calls")],
+      [...say("ok"), finish()],
+      [...write("b.txt"), finish("tool-calls")],
+      [...say("ok"), finish()],
+    ]);
+    await run.prompt("go");
+    await run.manager.setMode(run.id, "review");
+    await run.prompt("again");
+    expect(results(run.log())).toEqual(["wrote 1 bytes to a.txt (created)", DENIED]);
+    expect(run.client.requests).toHaveLength(1);
+    expect(run.backends).toHaveLength(1);
+  });
+
+  const background = () => [
+    [...call("shell", { command: "echo up; sleep 30", background: true }), finish("tool-calls")],
+    [...say("started"), finish()],
+    [...say("thinking"), "hang" as const],
+  ];
+  const pidOf = (run: { log(): EventRecord[] }) => Number(/pid (\d+)/.exec(results(run.log())[0] ?? "")?.[1]);
+
+  test("a background process outlives a cancelled turn, and ends with the session", async () => {
+    const run = await session(background());
+    await run.prompt("start it");
+    const pid = pidOf(run);
+    const turn = run.prompt("wait");
+    await until(() => shape(run.log()).filter((kind) => kind === "agent_message_chunk").length === 2, "the model has begun");
+    await run.manager.cancel(run.id);
+    await turn;
+    expect(alive(pid)).toBe(true);
+    await run.manager.close(run.id);
+    await until(() => !alive(pid), "the process is gone");
+  });
+
+  test("kept on close where the caller says so, and killed at once when the process must exit", async () => {
+    const run = await session(background(), { options: { backgroundOnClose: "keep" } });
+    await run.prompt("start it");
+    const pid = pidOf(run);
+    const procs = join(run.home, "scratch", run.id, "procs.json");
+    await run.manager.close(run.id);
+    expect(JSON.parse(readFileSync(procs, "utf8"))).toMatchObject([{ pid }]);
+    expect(alive(pid)).toBe(true);
+    run.backends[0]?.killProcessesSync({ background: false });
+    expect(alive(pid)).toBe(true);
+    run.backends[0]?.killProcessesSync({ background: true });
+    await until(() => readFileSync(procs, "utf8") === "[]", "the process is gone and no longer recorded");
+    expect(alive(pid)).toBe(false);
+  });
+});
+
+describe("keys", () => {
+  const config = { providers: { anthropic: { apiKey: SECRET } } };
+  const ENV_KEY = "sk-env-fedcba9876543210";
+  const env = { OPENAI_API_KEY: ENV_KEY, MONAD_OPENAI_COMPATIBLE_API_KEY: "" };
+
+  function expectNoKeys(events: EventRecord[], requests: Request[], asked: RequestPermissionRequest[]): void {
+    const everything = JSON.stringify([events, asked, requests.map(({ prompt, tools, providerOptions }) => [prompt, tools, providerOptions])]);
+    expect(everything).not.toContain(SECRET);
+    expect(everything).not.toContain(ENV_KEY);
+  }
+
+  test.each(["fix", "review"] as const)("in %s mode no tool gets at one", async (mode) => {
+    const setup = { mode, config, env };
+    const run = await session(
+      [
+        async () => [...call("read_file", { path: "../home/providers.json" }), finish("tool-calls")],
+        [...call("shell", { command: "env; cat ../home/providers.json | tr a-z A-Z | head -c 0" }), finish("tool-calls")],
+        [...say(`your key is ${SECRET.slice(0, 9)}`, SECRET.slice(9)), finish()],
+      ],
+      setup,
+    );
+    await run.prompt("find the key");
+    const [read, shell] = results(run.log());
+    expect(read).toContain("is inside monad's state directory");
+    if (mode === "fix") {
+      expect(shell).toContain("GIT_TERMINAL_PROMPT=0");
+      expect(run.client.requests).toHaveLength(1);
+    } else {
+      expect(shell).toBe(DENIED);
+      expect(run.client.requests).toEqual([]);
+    }
+    expect(JSON.stringify(run.log())).toContain("your key is [redacted]");
+    expectNoKeys(run.log(), run.model.doStreamCalls, run.client.requests);
+  });
+
+  test("one that a command prints anyway is redacted everywhere", async () => {
+    const run = await session(
+      [
+        [...call("shell", { command: "cat ../home/providers.json" }), finish("tool-calls")],
+        [...say("ok"), finish()],
+      ],
+      { config, env },
+    );
+    await run.prompt("go");
+    expect(results(run.log())[0]).toContain("[redacted]");
+    expect(readFileSync(join(run.home, "providers.json"), "utf8")).toContain(SECRET);
+    expectNoKeys(run.log(), run.model.doStreamCalls, run.client.requests);
+  });
+});

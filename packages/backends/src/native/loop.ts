@@ -1,0 +1,349 @@
+import type { BackendHooks } from "@aaroncx/engine";
+import type { EventRecord } from "@aaroncx/protocol";
+import { type FinishReason, InvalidToolInputError, type LanguageModelUsage, type ModelMessage } from "ai";
+import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart, type ToolSet } from "ai";
+import { z } from "zod";
+import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
+import { type HistoryCall, historyName, messagesFromLog, stepMessages } from "./history.ts";
+import type { NativeModel } from "./provider.ts";
+import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
+
+/** In one step. Every delta is a row in the log, and a server need not honor maxOutputTokens. */
+const STEP_SIZE_LIMIT = 4 * 1024 * 1024;
+/** The least a token count is taken to be. A server that cuts a long prompt reports fewer than it got. */
+const TOKENS_PER_CHAR = 0.25;
+
+export interface Limits {
+  /** Model steps in one turn. */
+  maxSteps: number;
+  /** Model and tool time of one turn. The wait for a human's answer does not count. */
+  wallClockMs: number;
+  /** When everything stops, whatever the turn is doing (Date.now() time). */
+  deadlineAt?: number;
+  /** The wait for a step's first output: the server reads the whole prompt in it. */
+  firstChunkMs: number;
+  /** The longest silence after that. */
+  chunkMs: number;
+}
+
+type Ending = "end_turn" | "max_tokens" | "refusal" | "max_steps" | "wall_clock" | "context" | "cancelled";
+/** Token counts are null until a step reports usage. */
+const NO_TOKENS = {
+  /** The first request: the instructions, the tool definitions and the prompts so far. */
+  firstInputTokens: null as number | null,
+  /** Totals. Input includes what came from a cache or was written to one. */
+  inputTokens: null as number | null,
+  outputTokens: null as number | null,
+  cacheTokens: null as number | null,
+  cacheWriteTokens: null as number | null,
+};
+export type TurnStats = typeof NO_TOKENS & { steps: number; stop: "running" | Ending | "error" };
+
+/** What one backend keeps for all its turns. */
+export interface Agent extends Pick<NativeModel, "model" | "settings"> {
+  instructions: string;
+  tools: NativeTool<any>[];
+  toolSet: ToolSet;
+  /** Characters of the instructions and the tool definitions, sent with every request. */
+  scaffoldChars: number;
+  limits: Limits;
+  outlet: AcpOutlet;
+  context(toolCallId: string): ToolContext;
+  onError: BackendHooks["onError"];
+  onStats(stats: TurnStats): void;
+  /** Every call this backend has made, and those whose output it has elided. */
+  ownCalls: Set<string>;
+  elided: Set<string>;
+}
+
+interface Call {
+  id: string;
+  name: string;
+  /** Set once the model has finished the call. */
+  made?: { toolName: string; input: unknown; invalid?: boolean; error?: unknown };
+}
+
+interface Step {
+  text: string;
+  calls: Call[];
+  usage?: LanguageModelUsage;
+  finishReason?: FinishReason;
+  failure?: unknown;
+}
+
+type TextResult = ToolResultPart & { output: { type: "text" | "error-text"; value: string } };
+
+const charsOf = (messages: ModelMessage[]) => JSON.stringify(messages.map(({ content }) => content)).length;
+const toolMessages = (messages: ModelMessage[]) =>
+  messages.filter((message): message is ToolModelMessage => message.role === "tool");
+const resultsIn = (messages: ToolModelMessage[]) => messages.flatMap(({ content }) => content as TextResult[]);
+
+/** One prompt: model steps, and the calls they ask for one at a time, until something ends it. */
+export class Turn {
+  private readonly controller = new AbortController();
+  private readonly signal = this.controller.signal;
+  private readonly stats: TurnStats = { steps: 0, ...NO_TOKENS, stop: "running" };
+  private stopped: { ending: Ending; message?: string } | undefined;
+  private messages: ModelMessage[] = [];
+  private tokensPerChar = TOKENS_PER_CHAR;
+  private timeLeft: number;
+  private runningSince = 0;
+  private timer: Timer | undefined;
+
+  constructor(private readonly agent: Agent) {
+    this.timeLeft = agent.limits.wallClockMs;
+  }
+
+  /** Stops the model, a running tool and any wait for an answer. The first reason counts. */
+  abort(ending: Ending, message?: string): void {
+    this.stopped ??= { ending, message };
+    this.controller.abort();
+  }
+
+  /** Throws on a provider error; every other ending is in the stats. */
+  async run(log: EventRecord[]): Promise<TurnStats> {
+    const { agent, stats } = this;
+    const { deadlineAt } = agent.limits;
+    const expire = () => this.abort("wall_clock", "the run reached its deadline");
+    const deadline = deadlineAt && setTimeout(expire, deadlineAt - Date.now());
+    this.clock(true);
+    try {
+      this.load(log);
+      while (stats.stop === "running") {
+        stats.stop = this.ending() ?? (await this.step()) ?? "running";
+        agent.onStats({ ...stats });
+      }
+      return stats;
+    } catch (error) {
+      agent.onStats({ ...stats, stop: "error" });
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+      this.clock(false);
+    }
+  }
+
+  /** The wall clock: runs, except while a human is being asked. */
+  private clock(run: boolean): void {
+    clearTimeout(this.timer);
+    if (run) {
+      const minutes = Math.round(this.agent.limits.wallClockMs / 60_000);
+      const message = `the turn stopped at its wall-clock limit (${minutes} minutes of model and tool time)`;
+      this.runningSince = Date.now();
+      this.timer = setTimeout(() => this.abort("wall_clock", message), this.timeLeft);
+    } else {
+      this.timeLeft -= Date.now() - this.runningSince;
+    }
+  }
+
+  private load(log: EventRecord[]): void {
+    const { ownCalls, elided, onError } = this.agent;
+    const { messages, measured, unreadable } = messagesFromLog(log, ownCalls);
+    this.messages = messages;
+    resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
+    if (measured !== undefined) {
+      this.measure(measured.tokens, messages.slice(0, measured.messages));
+    }
+    if (unreadable > 0) {
+      onError({ message: `${unreadable} stored events could not be read; the model does not see them` });
+    }
+  }
+
+  /** Learns how many tokens a character is from what the provider counted. */
+  private measure(tokens: number, messages: ModelMessage[]): void {
+    this.tokensPerChar = Math.max(TOKENS_PER_CHAR, tokens / (this.agent.scaffoldChars + charsOf(messages)));
+  }
+
+  /** Why no further step may start, if so. A limit is also named in the log. */
+  private ending(): Ending | undefined {
+    const { limits, settings, onError } = this.agent;
+    const { steps } = this.stats;
+    if (steps >= limits.maxSteps) {
+      this.abort("max_steps", `the turn stopped after ${steps} model steps (the step limit)`);
+    }
+    const budget = settings.contextWindow - settings.maxOutputTokens;
+    const tokens = this.stopped ? 0 : this.shrink(budget);
+    if (tokens > budget) {
+      this.abort("context", `the conversation no longer fits in the model's context window (${tokens} tokens)`);
+    }
+    if (this.stopped?.message !== undefined) {
+      onError({ message: this.stopped.message });
+    }
+    return this.stopped?.ending;
+  }
+
+  /**
+   * The size of the next request in tokens, an estimate. Near the budget the oldest tool outputs are first
+   * cut to a line each, well below it, because every such change makes the server read the prompt anew.
+   */
+  private shrink(budget: number): number {
+    const { scaffoldChars, elided } = this.agent;
+    const size = () => Math.ceil(this.tokensPerChar * (scaffoldChars + charsOf(this.messages)));
+    const old = size() > 0.9 * budget ? resultsIn(toolMessages(this.messages).slice(0, -2)) : [];
+    for (const result of old) {
+      if (size() <= 0.6 * budget) {
+        break;
+      }
+      elide(result);
+      elided.add(result.toolCallId);
+    }
+    return size();
+  }
+
+  /** One model call and the tool calls it asks for. Returns how the turn ends, if it does. */
+  private async step(): Promise<Ending | undefined> {
+    const { messages, signal } = this;
+    this.stats.steps += 1;
+    const { text, calls, usage, finishReason, failure } = await this.stream();
+    if (usage?.inputTokens !== undefined) {
+      this.measure(usage.inputTokens, messages);
+      this.count(usage, usage.inputTokens);
+    }
+    const finished: HistoryCall[] = [];
+    for (const { id, name, made } of calls) {
+      const { input, ...result } = await this.finish(id, made, finishReason === "length");
+      finished.push({ id, name, input, result });
+    }
+    messages.push(...stepMessages(text, finished));
+    // After a whole call there is something to go on with: local servers end streams without a finish reason.
+    if (failure !== undefined && !signal.aborted && !calls.some(({ made }) => made)) {
+      throw failure;
+    }
+    if (calls.length > 0 || signal.aborted) {
+      return undefined;
+    }
+    const endings: Partial<Record<FinishReason, Ending>> = { length: "max_tokens", "content-filter": "refusal" };
+    return endings[finishReason ?? "stop"] ?? "end_turn";
+  }
+
+  private count(usage: LanguageModelUsage, inputTokens: number): void {
+    const { stats, agent } = this;
+    const add = (total: number | null, n: number | undefined) => (n === undefined ? total : (total ?? 0) + n);
+    stats.firstInputTokens ??= inputTokens;
+    stats.inputTokens = add(stats.inputTokens, inputTokens);
+    stats.outputTokens = add(stats.outputTokens, usage.outputTokens);
+    stats.cacheTokens = add(stats.cacheTokens, usage.inputTokenDetails.cacheReadTokens);
+    stats.cacheWriteTokens = add(stats.cacheWriteTokens, usage.inputTokenDetails.cacheWriteTokens);
+    const used = inputTokens + (usage.outputTokens ?? 0);
+    agent.outlet.send({ sessionUpdate: "usage_update", used, size: agent.settings.contextWindow });
+  }
+
+  /** Runs a call, or answers one that cannot run with what is wrong, so the model can try again. */
+  private finish(id: string, made: Call["made"], outOfTokens: boolean): Promise<CallOutcome> | CallOutcome {
+    const { outlet, tools, ownCalls, context } = this.agent;
+    const tool = made && !made.invalid && NATIVE_TOOLS.get(made.toolName);
+    if (tool) {
+      ownCalls.add(id);
+      return outlet.call(tool, made.input, context(id), this.signal, (waiting) => this.clock(!waiting));
+    }
+    const cutOff = this.signal.aborted ? TURN_ENDED : "The model's tool call was cut off.";
+    const why = made ? repairText(made.toolName, made.error, tools) : cutOff;
+    const hint = " Your output hit the token limit in the middle of the call; send smaller pieces.";
+    return outlet.reject(id, outOfTokens ? why + hint : why, made?.input);
+  }
+
+  /** One model call, logged as it streams. A failure is in the result: what came before it still counts. */
+  private async stream(): Promise<Step> {
+    const { model, settings, instructions, toolSet, outlet, limits } = this.agent;
+    const messageId = crypto.randomUUID();
+    const text = outlet.chunks("agent_message_chunk", messageId);
+    const thoughts = outlet.chunks("agent_thought_chunk", messageId);
+    const calls = new Map<string, Call>();
+    const callFor = (providerId: string, toolName: string): Call => {
+      text.end();
+      thoughts.end();
+      const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
+      const call = calls.get(providerId) ?? { id: outlet.announce(toolName), name };
+      calls.set(providerId, call);
+      return call;
+    };
+    const step: Partial<Step> = {};
+    const stop = new AbortController();
+    const fail = (message: string) => {
+      step.failure ??= new Error(message);
+      stop.abort();
+    };
+    // Not the SDK's own timeouts: they start at the response headers, which a server may send with its
+    // first token, and they end the stream without an error.
+    let silence: Timer | undefined;
+    const allow = (ms: number) => {
+      clearTimeout(silence);
+      silence = setTimeout(() => fail(`the model server sent nothing for ${ms / 1000} s`), ms);
+    };
+    let size = 0;
+    allow(limits.firstChunkMs);
+    try {
+      const { stream } = streamText({
+        model,
+        instructions,
+        messages: this.messages,
+        tools: toolSet,
+        abortSignal: AbortSignal.any([this.signal, stop.signal]),
+        maxRetries: 2,
+        maxOutputTokens: settings.maxOutputTokens,
+        providerOptions: settings.providerOptions,
+        onWarning: ({ warnings }) => console.error(`monad native: warning: ${JSON.stringify(warnings)}`),
+        onError: () => {}, // It is also a part of the stream.
+      });
+      for await (const part of stream) {
+        if (part.type !== "start" && part.type !== "start-step") {
+          allow(limits.chunkMs);
+        }
+        if (part.type === "text-delta") {
+          size += part.text.length;
+          thoughts.end();
+          text.push(part.text);
+        } else if (part.type === "reasoning-delta") {
+          size += part.text.length;
+          text.end();
+          thoughts.push(part.text);
+        } else if (part.type === "tool-input-start") {
+          callFor(part.id, part.toolName);
+        } else if (part.type === "tool-input-delta") {
+          size += part.delta.length;
+        } else if (part.type === "tool-call") {
+          callFor(part.toolCallId, part.toolName).made = part;
+        } else if (part.type === "finish-step") {
+          step.usage = part.usage;
+          step.finishReason = part.finishReason;
+        } else if (part.type === "error") {
+          step.failure ??= part.error;
+        }
+        if (size > STEP_SIZE_LIMIT) {
+          calls.forEach((call) => Object.assign(call, { made: undefined })); // Nothing of such a step runs.
+          fail("the model sent more than 4 MiB in one step; the step was stopped");
+          break;
+        }
+      }
+      if (step.finishReason === "interrupted") {
+        fail("the model's answer was cut off before it was complete");
+      }
+    } catch (error) {
+      step.failure ??= error;
+    }
+    clearTimeout(silence);
+    text.end();
+    thoughts.end();
+    return { ...step, text: text.text, calls: [...calls.values()] };
+  }
+}
+
+/** Cuts an old tool output to one line, unless that would not make it shorter. */
+function elide(result: TextResult): void {
+  const { value } = result.output;
+  const start = [...(value.split("\n", 1)[0] as string)].slice(0, 100).join("");
+  const line = `[output elided to save context: ${result.toolName}, ${value.length} characters; it began: ${start}]`;
+  result.output = { ...result.output, value: line.length < value.length ? line : value };
+}
+
+/** What the model is told about a call that names no tool or whose arguments do not fit. */
+function repairText(toolName: string, error: unknown, tools: NativeTool<any>[]): string {
+  if (NoSuchToolError.isInstance(error)) {
+    const names = tools.map(({ modelName }) => modelName).join(", ");
+    return `There is no tool named "${toolName.slice(0, 64)}". Available tools: ${names}.`;
+  }
+  // The SDK wraps the reason twice, and its own message starts with everything the model sent.
+  const wrapped = InvalidToolInputError.isInstance(error) ? (error.cause as Error).cause : undefined;
+  const reason = wrapped instanceof z.ZodError ? z.prettifyError(wrapped) : String(wrapped ?? error);
+  return `Invalid arguments for ${toolName}: ${reason.slice(0, 1000)}\nCall it again with arguments that match the schema.`;
+}

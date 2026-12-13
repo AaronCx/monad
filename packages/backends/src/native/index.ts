@@ -1,0 +1,180 @@
+/// <reference path="./text-modules.d.ts" />
+import { join } from "node:path";
+import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
+import { type BackendHooks, monadStateDir, type SessionBackend } from "@aaroncx/engine";
+import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
+import { tool } from "ai";
+import { z } from "zod";
+import { AcpOutlet } from "./acp.ts";
+import { type Agent, type Limits, Turn, type TurnStats } from "./loop.ts";
+import { Secrets } from "./output.ts";
+import prompt from "./prompt.md" with { type: "text" };
+import { buildNativeModel, loadProvidersConfig, type NativeModel, providerErrorText } from "./provider.ts";
+import type { ChecksCaller } from "./tools/checks.ts";
+import { offeredTools } from "./tools/index.ts";
+import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
+
+export type { TurnStats } from "./loop.ts";
+export { idBaseUrlRefusal } from "./provider.ts";
+export { type ChecksCaller, httpChecksCaller } from "./tools/checks.ts";
+export { reapNativeLeftovers } from "./tools/shell.ts";
+
+const CLOSE_WAIT_MS = 3000;
+const LIMITS: Limits = { maxSteps: 100, wallClockMs: 3_600_000, firstChunkMs: 600_000, chunkMs: 120_000 };
+
+export interface NativeBackendOptions {
+  /** Holds one private directory per session for command output. */
+  scratchRoot: string;
+  /** What shell commands see of this process's environment (shellEnvironment). */
+  shellEnv: "minimal" | "inherit";
+  /** What close does with processes a call left running in the background on purpose. */
+  backgroundOnClose: "kill" | "keep";
+  /** Which base URLs a backend id may name (idBaseUrlRefusal). */
+  idBaseUrl: "any" | "loopback-or-configured";
+  /** Runs the session's monad-checks tools. Without one they are not offered. */
+  checks?: (record: SessionRecord) => ChecksCaller | undefined;
+  limits?: Partial<Limits>;
+  /** After every model step, and when the turn ends. */
+  onStats?: (stats: TurnStats) => void;
+  env?: Record<string, string | undefined>;
+  /** For tests: used instead of the model the id names. */
+  model?: NativeModel["model"];
+}
+
+/** How a turn's ending is called in ACP, where the name differs. */
+const STOP_REASONS: Partial<Record<TurnStats["stop"], StopReason>> = {
+  max_steps: "max_turn_requests",
+  wall_clock: "max_turn_requests",
+  context: "max_tokens",
+};
+
+/**
+ * monad's own agent loop as a session's backend. It keeps no conversation: every turn rebuilds it from the
+ * log. It has no modes either, so a switch needs nothing from it; the policy reads the mode per request.
+ */
+export class NativeBackend implements SessionBackend {
+  private readonly agent: Agent;
+  private readonly secrets: Secrets;
+  private readonly procs: ProcessTable;
+  private turn: Turn | undefined;
+  private running: Promise<unknown> = Promise.resolve();
+  private closing: Promise<void> | undefined;
+
+  /** Throws what is wrong with the id, providers.json or the key. Sends and writes nothing. */
+  constructor(
+    private readonly record: SessionRecord,
+    private readonly hooks: BackendHooks,
+    private readonly options: NativeBackendOptions,
+  ) {
+    const { env = process.env, scratchRoot } = options;
+    const { id, cwd, backend } = record;
+    const spec = parseBackendId(backend);
+    if (spec?.kind !== "native") {
+      throw new Error(`"${backend}" is not a native backend id`);
+    }
+    const config = loadProvidersConfig(env);
+    const { model, settings, secrets } = buildNativeModel(spec, config, env, options);
+    this.secrets = new Secrets(secrets);
+    const scratchDir = join(scratchRoot, id);
+    this.procs = new ProcessTable(scratchDir);
+    const context = {
+      cwd,
+      stateDir: monadStateDir(env),
+      scratchDir,
+      env: shellEnvironment(options.shellEnv, env, cwd, this.secrets),
+      secrets: this.secrets,
+      checks: options.checks?.(record),
+      procs: this.procs,
+    };
+    const tools = offeredTools(context.checks);
+    const instructions = prompt.trim().replace("{{platform}}", process.platform).replace("{{cwd}}", () => cwd);
+    const definitions = tools.map((each) => [each.modelName, each.description, z.toJSONSchema(each.inputSchema)]);
+    this.agent = {
+      model: options.model ?? model,
+      settings,
+      instructions,
+      tools,
+      toolSet: Object.fromEntries(
+        tools.map(({ modelName, description, inputSchema }) => [modelName, tool({ description, inputSchema })]),
+      ),
+      scaffoldChars: instructions.length + JSON.stringify(definitions).length,
+      limits: { ...LIMITS, ...config.loop, ...options.limits },
+      outlet: new AcpOutlet(id, hooks, this.secrets),
+      context: (toolCallId) => ({ ...context, toolCallId }),
+      onError: hooks.onError,
+      onStats: options.onStats ?? (() => {}),
+      ownCalls: new Set(),
+      elided: new Set(),
+    };
+  }
+
+  /** Characters of the instructions and tool definitions, for an estimate where no usage is reported. */
+  get scaffoldChars(): number {
+    return this.agent.scaffoldChars;
+  }
+
+  /** The prompt itself is already in the log. Rejects only when the model or monad fails. */
+  async prompt(): Promise<PromptResponse> {
+    if (this.closing !== undefined) {
+      throw new Error("backend closed");
+    }
+    try {
+      this.turn = new Turn(this.agent);
+      const run = this.turn.run(this.hooks.replayLog());
+      this.running = run.catch(() => {});
+      const { stop, ...tokens } = await run;
+      const stopReason = STOP_REASONS[stop] ?? (stop as StopReason);
+      const { inputTokens, outputTokens, cacheTokens, cacheWriteTokens } = tokens;
+      if (inputTokens === null) {
+        return { stopReason };
+      }
+      // ACP's unstable PromptResponse.usage, which a vendor session has too.
+      const cached = { cachedReadTokens: cacheTokens ?? 0, cachedWriteTokens: cacheWriteTokens ?? 0 };
+      const totalTokens = inputTokens + (outputTokens ?? 0);
+      const response = {
+        stopReason,
+        usage: { inputTokens, outputTokens: outputTokens ?? 0, ...cached, totalTokens },
+      };
+      return response;
+    } catch (error) {
+      const text = providerErrorText(error, this.record.backend);
+      throw new Error(this.secrets.scrub(text).slice(0, 500));
+    } finally {
+      this.turn = undefined;
+    }
+  }
+
+  /** A running command gets SIGTERM before this returns; background processes keep running. */
+  async cancel(): Promise<void> {
+    this.turn?.abort("cancelled");
+  }
+
+  close(): Promise<void> {
+    this.closing ??= this.stop();
+    return this.closing;
+  }
+
+  /** The turn gets a moment to log how its calls ended, before the daemon closes the store. */
+  private async stop(): Promise<void> {
+    this.turn?.abort("cancelled");
+    await Promise.race([this.running, Bun.sleep(CLOSE_WAIT_MS)]);
+    await this.procs.close(this.options.backgroundOnClose);
+  }
+
+  /** For a process that is about to exit and cannot wait. */
+  killProcessesSync(options: { background: boolean }): void {
+    this.procs.killSync(options);
+  }
+}
+
+/** Serves sessions whose backend id is native:<provider>/<model>. */
+export function createNativeBackend(
+  options: NativeBackendOptions,
+): (record: SessionRecord, hooks: BackendHooks) => NativeBackend {
+  // monad passes model instances, never ids, which the SDK would resolve through its vendor's gateway.
+  const languageModel = () => {
+    throw new Error("monad never resolves model ids through a gateway");
+  };
+  globalThis.AI_SDK_DEFAULT_PROVIDER = { languageModel } as unknown as typeof globalThis.AI_SDK_DEFAULT_PROVIDER;
+  return (record, hooks) => new NativeBackend(record, hooks, options);
+}
