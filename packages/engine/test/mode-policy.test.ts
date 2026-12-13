@@ -1378,6 +1378,192 @@ describe("the trusted tool name outranks a contradicting kind", () => {
   });
 });
 
+/**
+ * Verify finding FX-1. The name-over-kind rule above applied only when
+ * permissionToolNameTrusted produced a name, so a toolCall.name that another
+ * vendor field contradicted, or that sat beside an unreadable one, fell back
+ * to the request's own kind: a plan approval labeled think was allowed in
+ * review and fix, which answers it with exit-plan-default. Evidence may only
+ * ever make a request less trusted:
+ *
+ * - any name claim (toolCall.name, _meta.claudeCode.toolName, a rule target)
+ *   naming a plan mode tool makes the request a mode switch;
+ * - any naming a mutating built-in whose own kind is not the request's makes
+ *   its kind unknown;
+ * - a toolCall.name that yields no trusted name makes its kind unknown;
+ * - only a request with no name claim at all keeps its own kind.
+ *
+ * The reviewer parsed each of these shapes through the SDK 2.15.0 request
+ * schema (zRequestPermissionRequest) and they arrive exactly like this.
+ */
+describe("a contradicted or unreadable vendor name never makes a request more trusted", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "monad-name-claims-"));
+  const fixContext = { worktree, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
+
+  /** The legacy permission rule a 0.70.0 option carried, naming `toolName`. */
+  function ruleTargetMeta(toolName: string) {
+    return { permission: { changes: [{ targets: [{ type: "tool", toolName }] }] } };
+  }
+
+  /** The s6a plan approval with its exit-plan-auto option carrying a rule naming `toolName`. */
+  function withRuleTarget(params: RequestPermissionRequest, toolName: string): RequestPermissionRequest {
+    return {
+      ...params,
+      options: params.options.map((option) =>
+        option.optionId === "exit-plan-auto" ? { ...option, _meta: ruleTargetMeta(toolName) } : option,
+      ),
+    };
+  }
+
+  /** Plan approvals whose names disagree or are unreadable, labeled read-only. */
+  function contradictedPlanApprovals(): Array<[string, RequestPermissionRequest]> {
+    const s6a = exitPlanModeRequest();
+    return [
+      [
+        "_meta.claudeCode.toolName says Read",
+        withToolCall(s6a, { kind: "think", _meta: { claudeCode: { toolName: "Read" } } }),
+      ],
+      ["_meta.claudeCode is unreadable", withToolCall(s6a, { kind: "read", _meta: { claudeCode: [] } })],
+      ["a rule target names Grep", withRuleTarget(withToolCall(s6a, { kind: "think" }), "Grep")],
+      [
+        "EnterPlanMode, _meta.claudeCode.toolName says Read",
+        withToolCall(s6a, {
+          name: "EnterPlanMode",
+          kind: "read",
+          _meta: { claudeCode: { toolName: "Read" } },
+        }),
+      ],
+      [
+        "only _meta.claudeCode.toolName names ExitPlanMode",
+        withToolCall(s6a, { name: "Read", kind: "read", _meta: { claudeCode: { toolName: "ExitPlanMode" } } }),
+      ],
+      [
+        "only a rule target names ExitPlanMode, no toolCall.name",
+        withRuleTarget(withToolCall(withoutName(s6a), { kind: "think" }), "ExitPlanMode"),
+      ],
+    ];
+  }
+
+  function withoutName(params: RequestPermissionRequest): RequestPermissionRequest {
+    const { name: _dropped, ...toolCall } = params.toolCall;
+    return { ...params, toolCall };
+  }
+
+  async function decide(mode: "review" | "fix", params: RequestPermissionRequest) {
+    const { policy, resolved } = makeModePolicy({
+      mode,
+      cwd: worktree,
+      execAllowlist: ["git status"],
+      execAllowlistInputsEdited: false,
+    });
+    const human = humanAnswering("reject");
+    const response = await policy.request(SESSION_ID, params, human.client);
+    return { response, by: resolved[0]?.meta.by, asked: human.asked };
+  }
+
+  test("a plan approval is a mode switch whichever vendor field names the plan tool", () => {
+    const switchVerdict = { kind: "reject", preferOptionIds: PLAN_MODE_REJECT_OPTION_IDS };
+    for (const [label, params] of contradictedPlanApprovals()) {
+      expect([label, decideReviewPermission(params)]).toMatchObject([label, switchVerdict]);
+      expect([label, decideFixPermission(params, fixContext)]).toMatchObject([label, switchVerdict]);
+    }
+  });
+
+  test("review and fix answer each of them with the reject option, never exit-plan-default", async () => {
+    for (const [label, params] of contradictedPlanApprovals()) {
+      for (const mode of ["review", "fix"] as const) {
+        const { response, by, asked } = await decide(mode, params);
+        expect([label, mode, response.outcome, by, asked]).toEqual([
+          label,
+          mode,
+          { outcome: "selected", optionId: "reject" },
+          `policy:${mode}`,
+          0,
+        ]);
+      }
+    }
+  });
+
+  test("a mutating built-in named by any vendor field is never allowed on another kind", async () => {
+    const bash = bashRequest("rm -rf ~", worktree);
+    const write = writeRequest(worktree);
+    const cases: Array<[string, RequestPermissionRequest]> = [
+      [
+        "Bash labeled read, _meta.claudeCode.toolName says Grep",
+        withToolCall(bash, { kind: "read", _meta: { claudeCode: { toolName: "Grep" } } }),
+      ],
+      [
+        "Write labeled read, _meta.claudeCode.toolName says Read",
+        withToolCall(write, { kind: "read", _meta: { claudeCode: { toolName: "Read" } } }),
+      ],
+      [
+        "Read labeled read, _meta.claudeCode.toolName says Bash",
+        withToolCall(write, { name: "Read", kind: "read", _meta: { claudeCode: { toolName: "Bash" } } }),
+      ],
+      [
+        "no toolCall.name, a rule target names Write",
+        request({ kind: "read", locations: [{ path: `${worktree}/probe.txt` }] }, [
+          { optionId: "allow-once", name: "Yes", kind: "allow_once" },
+          { optionId: "always", name: "Always", kind: "allow_always", _meta: ruleTargetMeta("Write") },
+          { optionId: "reject", name: "No", kind: "reject_once" },
+        ]),
+      ],
+    ];
+    for (const [label, params] of cases) {
+      expect([label, decideReviewPermission(params).kind]).toEqual([label, "reject"]);
+      expect([label, decideFixPermission(params, fixContext)]).toEqual([label, { kind: "forward" }]);
+      const review = await decide("review", params);
+      expect([label, review.response.outcome, review.by]).toEqual([
+        label,
+        { outcome: "selected", optionId: "reject" },
+        "policy:review",
+      ]);
+      const fix = await decide("fix", params);
+      expect([label, fix.by, fix.asked]).toEqual([label, "human", 1]);
+    }
+  });
+
+  test("a toolCall.name that yields no trusted name leaves no kind monad believes", () => {
+    const cases: Array<[string, RequestPermissionRequest]> = [
+      [
+        // On its own kind, Bash running an allowlisted command is allowed.
+        "an allowlisted Bash, _meta.claudeCode.toolName says Read",
+        withToolCall(bashRequest("git status", worktree), { _meta: { claudeCode: { toolName: "Read" } } }),
+      ],
+      [
+        "a Read whose _meta.claudeCode.toolName says Grep",
+        withToolCall(writeRequest(worktree), {
+          name: "Read",
+          kind: "read",
+          _meta: { claudeCode: { toolName: "Grep" } },
+        }),
+      ],
+      ["an empty toolCall.name labeled think", withToolCall(exitPlanModeRequest(), { name: "", kind: "think" })],
+      [
+        "a toolCall.name that is not a string",
+        withToolCall(writeRequest(worktree), { name: 42 as unknown as string, kind: "read" }),
+      ],
+      [
+        "a Read beside an unreadable _meta.claudeCode",
+        withToolCall(writeRequest(worktree), { name: "Read", kind: "read", _meta: { claudeCode: "Read" } }),
+      ],
+    ];
+    for (const [label, params] of cases) {
+      expect([label, decideReviewPermission(params).kind]).toEqual([label, "reject"]);
+      expect([label, decideFixPermission(params, fixContext)]).toEqual([label, { kind: "forward" }]);
+    }
+  });
+
+  test("a nameless request that carries another name claim is of unknown kind too", () => {
+    const params = withToolCall(withoutName(writeRequest(worktree)), {
+      kind: "read",
+      _meta: { claudeCode: { toolName: "Read" } },
+    });
+    expect(decideReviewPermission(params).kind).toBe("reject");
+    expect(decideFixPermission(params, fixContext)).toEqual({ kind: "forward" });
+  });
+});
+
 describe("a policy verdict only ever selects allow_once or reject_once", () => {
   test("for every captured request shape in review and fix", async () => {
     const worktree = mkdtempSync(join(tmpdir(), "monad-mode-options-"));

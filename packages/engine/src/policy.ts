@@ -423,12 +423,12 @@ function claudeCodeToolNameClaim(params: RequestPermissionRequest): ToolNameClai
 }
 
 /**
- * The tool name the 0.70.0 "always allow" rule metadata names, when every
- * rule target in the request agrees on one. A malformed target or two
- * targets naming different tools is malformed rather than a guess.
+ * What each `type: "tool"` target of the 0.70.0 "always allow" rule metadata
+ * says, one claim per target: a name, or malformed when its `toolName` is not
+ * a non-empty string.
  */
-function permissionRuleNameClaim(params: RequestPermissionRequest): ToolNameClaim {
-  let found: string | undefined;
+function permissionRuleTargetClaims(params: RequestPermissionRequest): ToolNameClaim[] {
+  const claims: ToolNameClaim[] = [];
   for (const option of params.options ?? []) {
     const meta = option._meta as
       | { permission?: { changes?: { targets?: { type?: unknown; toolName?: unknown }[] }[] } }
@@ -448,17 +448,51 @@ function permissionRuleNameClaim(params: RequestPermissionRequest): ToolNameClai
           continue;
         }
         const name = target.toolName;
-        if (typeof name !== "string" || name.length === 0) {
-          return MALFORMED_CLAIM; // monad does not know what this names.
-        }
-        if (found !== undefined && found !== name) {
-          return MALFORMED_CLAIM; // Two tools named: ambiguous, so deny.
-        }
-        found = name;
+        claims.push(
+          typeof name === "string" && name.length > 0 ? { kind: "name", name } : MALFORMED_CLAIM,
+        );
       }
     }
   }
+  return claims;
+}
+
+/**
+ * The tool name the 0.70.0 "always allow" rule metadata names, when every
+ * rule target in the request agrees on one. A malformed target or two
+ * targets naming different tools is malformed rather than a guess.
+ */
+function permissionRuleNameClaim(params: RequestPermissionRequest): ToolNameClaim {
+  let found: string | undefined;
+  for (const claim of permissionRuleTargetClaims(params)) {
+    if (claim.kind !== "name") {
+      return MALFORMED_CLAIM; // monad does not know what this names.
+    }
+    if (found !== undefined && found !== claim.name) {
+      return MALFORMED_CLAIM; // Two tools named: ambiguous, so deny.
+    }
+    found = claim.name;
+  }
   return found === undefined ? ABSENT_CLAIM : { kind: "name", name: found };
+}
+
+/**
+ * Every tool name the request's vendor fields claim, agreeing or not:
+ * toolCall.name, `_meta.claudeCode.toolName`, and each rule target. Also
+ * whether any of those fields is there at all, readable or not. These are
+ * claims, not identity (permissionToolNameTrusted decides identity), so they
+ * may only ever be read in the denying direction.
+ */
+function toolNameClaims(params: RequestPermissionRequest): { names: string[]; present: boolean } {
+  const claims = [
+    nameClaim(params.toolCall?.name),
+    claudeCodeToolNameClaim(params),
+    ...permissionRuleTargetClaims(params),
+  ];
+  return {
+    names: claims.flatMap((claim) => (claim.kind === "name" ? [claim.name] : [])),
+    present: claims.some((claim) => claim.kind !== "absent"),
+  };
 }
 
 /**
@@ -585,9 +619,10 @@ export const PLAN_MODE_REJECT_OPTION_IDS: readonly string[] = ["reject", "plan"]
 
 /**
  * The vendor's plan mode tools. Approving ExitPlanMode can switch a session
- * to auto or bypassPermissions, so a request with one of these trusted names
- * is answered as a mode switch whatever kind it carries. claude-agent-acp
- * 0.117.1 gives both kind switch_mode (tool-calls/reporters/interaction.js).
+ * to auto or bypassPermissions, so a request any of whose vendor fields names
+ * one of these is answered as a mode switch whatever kind it carries and
+ * whatever its other fields say. claude-agent-acp 0.117.1 gives both kind
+ * switch_mode (tool-calls/reporters/interaction.js).
  */
 const PLAN_MODE_TOOL_NAMES = new Set(["ExitPlanMode", "EnterPlanMode"]);
 
@@ -611,30 +646,43 @@ const VENDOR_MUTATING_TOOL_KINDS = new Map([
 
 /**
  * The kind the review and fix policies decide a request on. The kind is a
- * label the adapter computes; the trusted name (permissionToolNameTrusted) is
- * identity, so where the two disagree the name wins, in the denying
- * direction:
+ * label the adapter computes, and the vendor's name fields say which tool is
+ * asking. Every one of those fields is evidence, and evidence may only ever
+ * make a request less trusted, never more:
  *
- * - a plan mode tool is a mode switch, whatever its kind says;
- * - a mutating built-in carrying any kind but its own (read, search or think
- *   included) has no kind monad believes, so it takes the missing-kind path:
- *   review rejects it and fix forwards it to a human. It is never allowed on
- *   the strength of a read-only label.
+ * - any name claim (toolCall.name, `_meta.claudeCode.toolName`, a rule
+ *   target) naming a plan mode tool makes the request a mode switch, whatever
+ *   its kind says and whatever the other fields say;
+ * - any name claim naming a mutating built-in whose own kind is not the
+ *   request's kind (read, search or think included) leaves no kind monad
+ *   believes, so the request takes the missing-kind path: review rejects it
+ *   and fix forwards it to a human;
+ * - any name claim at all with no trusted name (permissionToolNameTrusted:
+ *   no toolCall.name, an unreadable field, or two fields disagreeing) leaves
+ *   no kind monad believes either.
  *
- * A request with no trusted name (an older adapter's shape) keeps its own
- * kind, exactly as before the name was read here.
+ * Only a request with no name claim at all (an older adapter's shape) keeps
+ * its own kind, exactly as before names were read here. A trusted name that
+ * is neither a plan mode tool nor a mutating built-in on another kind keeps
+ * the request's kind too.
  */
 function decisionKind(params: RequestPermissionRequest): string | undefined {
   const kind = params.toolCall?.kind ?? undefined;
-  const name = permissionToolNameTrusted(params);
-  if (name === undefined) {
-    return kind;
-  }
-  if (PLAN_MODE_TOOL_NAMES.has(name)) {
+  const claims = toolNameClaims(params);
+  if (claims.names.some((name) => PLAN_MODE_TOOL_NAMES.has(name))) {
     return "switch_mode";
   }
-  const ownKind = VENDOR_MUTATING_TOOL_KINDS.get(name);
-  return ownKind !== undefined && kind !== ownKind ? undefined : kind;
+  const contradicted = claims.names.some((name) => {
+    const ownKind = VENDOR_MUTATING_TOOL_KINDS.get(name);
+    return ownKind !== undefined && ownKind !== kind;
+  });
+  if (contradicted) {
+    return undefined;
+  }
+  if (!claims.present) {
+    return kind;
+  }
+  return permissionToolNameTrusted(params) === undefined ? undefined : kind;
 }
 
 /**
