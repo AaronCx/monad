@@ -96,3 +96,30 @@ describe("a bare carriage return in file content", () => {
     );
   });
 });
+
+describe("a file committed with CRLF line endings", () => {
+  test("added lines, line numbers and secret findings come out as for LF", async () => {
+    const crlf = (...lines: string[]) => `${lines.join("\r\n")}\r\n`;
+    const { dir, baseSha, headSha } = repo(
+      { "crlf.ts": crlf("line one", "", "line three") },
+      { "crlf.ts": crlf("line one", "", SECRET_LINE, "line three", "// fixture-marker-7") },
+    );
+    const files = await diffBetween(baseSha, headSha, dir);
+    const changed = byPath(files, "crlf.ts");
+    // The blob really is CRLF, so the patch carries the carriage returns.
+    expect(changed.patch).toContain(`+${SECRET_LINE}\r\n`);
+    expect(changed.addedLines).toEqual([
+      { lineNo: 3, text: SECRET_LINE },
+      { lineNo: 5, text: "// fixture-marker-7" },
+    ]);
+    const result = await checkSecrets(files, {
+      ...config,
+      custom_patterns: [{ name: "Fixture marker", pattern: "fixture-marker-[0-9]+$" }],
+    });
+    expect(
+      findingsOf(result.details)
+        .map((f) => `${f.file}:${f.line}:${f.pattern}`)
+        .sort(),
+    ).toEqual(["crlf.ts:3:Generic API Key Assignment", "crlf.ts:5:Fixture marker"]);
+  });
+});

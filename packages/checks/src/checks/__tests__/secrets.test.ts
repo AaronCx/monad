@@ -292,3 +292,63 @@ MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2yPB
     expect((result.details.findings as any[]).length).toBeGreaterThan(0);
   });
 });
+
+describe("Secret Scanner on CRLF content", () => {
+  const secret = 'export const api_key = "synthetic-fixture-credential-000";';
+  const crlf = (...lines: string[]) => `${lines.join("\r\n")}\r\n`;
+  const marker = { name: "Fixture marker", pattern: "fixture-marker-[0-9]+$" };
+  const findings = (result: { details: Record<string, unknown> }) =>
+    result.details.findings as Array<{ file: string; line: number; pattern: string }>;
+
+  test("a built-in pattern hits on the right line of whole-file content", async () => {
+    const result = await checkSecrets([file("src/a.ts", crlf("// one", "const two = 2;", secret))], defaultConfig);
+    expect(findings(result).map((f) => f.line)).toEqual([3]);
+  });
+
+  test("a custom $-anchored pattern hits a CRLF line", async () => {
+    const result = await checkSecrets(
+      [file("src/a.ts", crlf("const one = 1;", "// fixture-marker-123"))],
+      { ...defaultConfig, custom_patterns: [marker] },
+    );
+    expect(findings(result)).toContainEqual(
+      expect.objectContaining({ file: "src/a.ts", line: 2, pattern: "Fixture marker" }),
+    );
+  });
+
+  test("the same holds for added lines parsed from a patch of a CRLF file", async () => {
+    const patch = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,1 +1,3 @@",
+      " const one = 1;\r",
+      `+${secret}\r`,
+      "+// fixture-marker-123\r",
+      "",
+    ].join("\n");
+    const changed: ChangedFile = {
+      path: "src/a.ts",
+      status: "modified",
+      content: crlf("const one = 1;", secret, "// fixture-marker-123"),
+      patch,
+    };
+    const result = await checkSecrets([changed], { ...defaultConfig, custom_patterns: [marker] });
+    expect(findings(result).map((f) => `${f.line}:${f.pattern}`).sort()).toEqual([
+      "2:Generic API Key Assignment",
+      "3:Fixture marker",
+    ]);
+  });
+
+  test("monad-ignore comments on CRLF lines still suppress", async () => {
+    const result = await checkSecrets(
+      [
+        file(
+          "src/a.ts",
+          crlf(`${secret} // monad-ignore`, "// monad-ignore-next-line", secret, secret),
+        ),
+      ],
+      defaultConfig,
+    );
+    expect(findings(result).map((f) => f.line)).toEqual([4]);
+  });
+});

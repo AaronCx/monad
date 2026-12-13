@@ -1,7 +1,7 @@
 import type { AddedLine, ChangedFile, CheckContext, CheckResult, FindingSeverity, SecretCheckConfig } from "../types";
 import { SECRET_PATTERNS, type SecretPattern } from "../scanners/regex-patterns";
 import { calculateEntropy, extractTokens } from "../scanners/entropy";
-import { parseAddedLines } from "../diff/parse";
+import { parseAddedLines, splitLines } from "../diff/parse";
 import { statusFromFindings } from "./status";
 import { fingerprint, isLineIgnored, isPathAllowed } from "../config/allowlist";
 
@@ -84,7 +84,7 @@ export async function checkSecrets(
     redactedMatch: string,
   ): boolean => {
     if (isPathAllowed(file.path, allowGlobs)) return true;
-    const contentLines = file.content ? file.content.split("\n") : [];
+    const contentLines = file.content ? splitLines(file.content) : [];
     if (isLineIgnored(lineNo, contentLines, text)) return true;
     if (baseline && baseline.size > 0) {
       const fp = fingerprint({ check: "secrets", file: file.path, rule, redactedMatch });
@@ -218,5 +218,5 @@ function buildResult(findings: Finding[], config: SecretCheckConfig): CheckResul
 
 function addedLinesFromFullContent(content: string): AddedLine[] {
   if (!content) return [];
-  return content.split("\n").map((text, i) => ({ lineNo: i + 1, text }));
+  return splitLines(content).map((text, i) => ({ lineNo: i + 1, text }));
 }

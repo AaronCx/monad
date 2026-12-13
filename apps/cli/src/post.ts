@@ -28,7 +28,10 @@ export function reviewMarker(headSha: string): string {
 export function anchorableLines(patch: string): Set<number> {
   const lines = new Set<number>();
   let right = 0;
-  const split = patch.split("\n");
+  // One trailing carriage return per line is dropped, as the checks' patch
+  // parser does: in a fully CRLF-terminated patch an empty context line is
+  // "\r", which would otherwise be neither counted nor advanced past.
+  const split = patch.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
   // A patch ending in a newline yields one trailing empty element that is not
   // a line of the file; an empty element anywhere else is an empty context line.
   const body = split.at(-1) === "" ? split.slice(0, -1) : split;

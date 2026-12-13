@@ -158,4 +158,10 @@ describe("Dependency Auditor", () => {
     expect(isMetadataOnlyPackageJsonChange(undefined)).toBe(false);
     expect(isMetadataOnlyPackageJsonChange("@@ -1,1 +1,1 @@\n context only")).toBe(false);
   });
+
+  test("isMetadataOnlyPackageJsonChange reads a CRLF package.json patch like an LF one", () => {
+    const crlf = (lines: string[]) => lines.map((line) => (line.startsWith("@@") ? line : `${line}\r`)).join("\n");
+    expect(isMetadataOnlyPackageJsonChange(crlf(["@@ -2,1 +2,1 @@", '-  "version": "1.0.0",', '+  "version": "1.0.1",']))).toBe(true);
+    expect(isMetadataOnlyPackageJsonChange(crlf(["@@ -4,1 +4,2 @@", '+    "leftpad": "^1.0.0",']))).toBe(false);
+  });
 });

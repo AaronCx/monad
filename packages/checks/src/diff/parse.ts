@@ -6,6 +6,16 @@ export interface AddedLine {
 const HUNK_HEADER_RE = /^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
 
 /**
+ * Splits on LF and drops one carriage return from the end of each line, so
+ * CRLF text (committed CRLF blobs, on any OS) parses like LF text: the same
+ * line numbers, and no trailing "\r" left on a line for a `$`-anchored
+ * pattern to trip over. A bare CR is never a line break.
+ */
+export function splitLines(text: string): string[] {
+  return text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+}
+
+/**
  * Parse a unified-diff patch and return every line that was *added* (`+` prefix
  * inside a hunk body), tagged with its real new-file line number.
  *
@@ -20,7 +30,10 @@ const HUNK_HEADER_RE = /^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
 export function parseAddedLines(patch: string): AddedLine[] {
   if (!patch) return [];
   const out: AddedLine[] = [];
-  const lines = patch.split("\n");
+  // In a fully CRLF-terminated patch an empty context line arrives as "\r";
+  // left in place it would take the unknown-prefix branch and drop the rest
+  // of the hunk from scanning.
+  const lines = splitLines(patch);
 
   let inHunk = false;
   let newLineNo = 0;
