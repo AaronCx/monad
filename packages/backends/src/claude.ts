@@ -246,7 +246,9 @@ function errorMessage(error: unknown): string {
  *
  * A failed or unsupported restore is never silent: an error event is
  * appended through hooks.onError saying context was not restored, then a
- * fresh vendor session is started so the user can keep working.
+ * fresh vendor session is started so the user can keep working. Either way
+ * the vendor mode is set next, and a session whose mode cannot be set does
+ * not start (the error reaches the caller, which logs it).
  */
 export function createClaudeBackend(options: ClaudeBackendOptions = {}): BackendFactory {
   return async (record, hooks: BackendHooks) => {
@@ -278,14 +280,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
           );
         }
       }
-      // Review sessions layer vendor plan mode over monad's policy; fix and
-      // interactive run the vendor default. Applied right after session/new
-      // or session/load per decision 0007.
-      const applyVendorMode = async () => {
-        if (record.mode !== "interactive") {
-          await backend.setSessionMode(record.mode);
-        }
-      };
+      let restored = false;
       if (record.agentSessionId) {
         if (backend.supportsLoadSession()) {
           try {
@@ -302,8 +297,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
             // context may be rebuilt rather than resumed. The default fixed
             // port 7331 makes this the exception, not the rule.
             await backend.loadSession(record.agentSessionId, mcpServers);
-            await applyVendorMode();
-            return backend;
+            restored = true;
           } catch (error) {
             hooks.onError({
               message: `vendor session/load failed; previous context was NOT restored, starting a fresh session: ${errorMessage(error)}`,
@@ -319,8 +313,20 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
           });
         }
       }
-      await backend.newSession(mcpServers);
-      await applyVendorMode();
+      if (!restored) {
+        await backend.newSession(mcpServers);
+      }
+      // Every session, created or restored, runs in the vendor mode monad
+      // chose (decision 0007): plan for review, default for fix and
+      // interactive. A new session would otherwise start in the vendor's
+      // "auto" and a loaded one in whatever mode its transcript recorded.
+      // This runs before the backend is handed back, so no prompt can reach
+      // the vendor first, and a failure throws: the vendor process is
+      // closed below and the session does not start. No session/new option
+      // can set the mode instead, because claude-agent-acp 0.117.1
+      // overrides options.permissionMode with its own resolution (the
+      // NewSessionMeta docs, and createSession in dist/v1/acp-agent.js).
+      await backend.setSessionMode(record.mode);
       return backend;
     } catch (error) {
       await backend.close().catch(() => {});

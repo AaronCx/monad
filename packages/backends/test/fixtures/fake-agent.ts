@@ -23,6 +23,13 @@
  * mcpServers entries the vendor was handed (including the empty array when
  * injection is skipped) and which session options rode along in _meta.
  *
+ * Modes, like claude-agent-acp 0.117.1: session/new and session/load answer
+ * with `modes` (currentModeId "auto", the five modes the real vendor
+ * offers), set_mode rejects a mode it did not offer, and a client-initiated
+ * set_mode acks empty with no current_mode_update. Every set_mode and every
+ * prompt appends one JSON line to fake-agent-modes.jsonl in the session cwd,
+ * so tests can assert which mode was asked for and that it came first.
+ *
  * Flags:
  *   --no-load      advertise loadSession: false
  *   --fail-load    advertise loadSession: true but fail every session/load
@@ -32,6 +39,13 @@
  *                  tool over the injected monad-checks http entry (real
  *                  fetch with the bearer header), then end the message with
  *                  a canned ReviewReport json block
+ *   --modes=a,b    offer exactly these mode ids instead of the real five
+ *   --no-modes     answer session/new and session/load without `modes`
+ *   --refuse-mode=<id>  fail every session/set_mode to that mode
+ *   --report-mode=<id>  answer every session/set_mode with a
+ *                  current_mode_update naming <id> before the empty ack, the
+ *                  way the real vendor reports a mode other than the one
+ *                  asked for
  */
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -50,6 +64,34 @@ const noLoad = process.argv.includes("--no-load");
 const failLoad = process.argv.includes("--fail-load");
 const noMcpHttp = process.argv.includes("--no-mcp-http");
 const reviewBehavior = process.argv.includes("--review");
+const noModes = process.argv.includes("--no-modes");
+
+/** The value of a `--name=value` flag, or undefined when it is absent. */
+function flagValue(name: string): string | undefined {
+  const prefix = `--${name}=`;
+  return process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+}
+
+const offeredModeIds = (
+  flagValue("modes") ?? "default,acceptEdits,plan,auto,bypassPermissions"
+)
+  .split(",")
+  .filter(Boolean);
+const refusedModeId = flagValue("refuse-mode");
+const reportedModeId = flagValue("report-mode");
+
+/** The `modes` field of a session/new or session/load response. */
+function sessionModes() {
+  if (noModes) {
+    return {};
+  }
+  return {
+    modes: {
+      currentModeId: "auto",
+      availableModes: offeredModeIds.map((id) => ({ id, name: id })),
+    },
+  };
+}
 
 interface HttpMcpEntry {
   url: string;
@@ -213,11 +255,12 @@ function recordMcpServers(cwd: string, method: string, mcpServers: unknown, meta
 }
 
 /**
- * One JSON line per session/set_mode, written into the session's cwd (same
- * git-checkout guard as recordMcpServers). The backends vendor-mode tests
- * assert exactly which modeId the vendor was asked to enter, and when.
+ * One JSON line per session/set_mode or session/prompt, written into the
+ * session's cwd (same git-checkout guard as recordMcpServers). The backends
+ * vendor-mode tests assert exactly which modeId the vendor was asked to
+ * enter, and that it was asked before any prompt arrived.
  */
-function recordSetMode(sessionId: string, modeId: unknown): void {
+function recordCall(sessionId: string, method: string, modeId?: unknown): void {
   const cwd = cwdBySession.get(sessionId);
   if (!cwd) {
     return;
@@ -228,7 +271,7 @@ function recordSetMode(sessionId: string, modeId: unknown): void {
     }
     appendFileSync(
       join(cwd, "fake-agent-modes.jsonl"),
-      `${JSON.stringify({ method: "session/set_mode", sessionId, modeId })}\n`,
+      `${JSON.stringify({ method, sessionId, ...(modeId === undefined ? {} : { modeId }) })}\n`,
     );
   } catch {
     // Recording must never break the protocol flow.
@@ -318,7 +361,7 @@ const app = agent({ name: "fake-agent" })
       sessionUpdate: "available_commands_update",
       availableCommands: [{ name: "compact", description: "Compact the conversation" }],
     });
-    return { sessionId };
+    return { sessionId, ...sessionModes() };
   })
   .onRequest(methods.agent.session.load, async (ctx) => {
     if (failLoad || noLoad) {
@@ -339,18 +382,33 @@ const app = agent({ name: "fake-agent" })
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "replayed agent reply from before" },
     });
-    return {};
+    return sessionModes();
   })
-  .onRequest(methods.agent.session.setMode, (ctx) => {
+  .onRequest(methods.agent.session.setMode, async (ctx) => {
+    const { sessionId, modeId } = ctx.params;
+    recordCall(sessionId, "session/set_mode", modeId);
+    if (noModes || !offeredModeIds.includes(modeId)) {
+      // The real vendor's wording (session-mode.js selectMode).
+      throw RequestError.invalidParams(undefined, `Mode ${modeId} is not available in this session`);
+    }
+    if (modeId === refusedModeId) {
+      throw RequestError.internalError(undefined, `fake-agent: refusing mode ${modeId}`);
+    }
+    if (reportedModeId !== undefined) {
+      await notifyUpdate(ctx.client, sessionId, {
+        sessionUpdate: "current_mode_update",
+        currentModeId: reportedModeId,
+      });
+    }
     // Client-initiated set_mode acks empty and emits no current_mode_update
-    // (decision 0007 fact 4); the real vendor behaves exactly like this.
-    recordSetMode(ctx.params.sessionId, ctx.params.modeId);
+    // when it took (decision 0007 fact 4); the real vendor does the same.
     return {};
   })
   .onRequest(methods.agent.session.prompt, async (ctx) => {
     if (!sessions.has(ctx.params.sessionId)) {
       throw RequestError.invalidParams(undefined, `unknown session ${ctx.params.sessionId}`);
     }
+    recordCall(ctx.params.sessionId, "session/prompt");
     if (reviewBehavior) {
       await runReviewTurn(ctx.client, ctx.params);
     } else {

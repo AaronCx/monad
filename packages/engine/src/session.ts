@@ -38,6 +38,10 @@ import { ensureFixBranch, fixBranchName, readFileAtRef } from "./worktree.ts";
  */
 export const PROMPT_IN_FLIGHT_ERROR_CODE = -32001;
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * A monad client attached to a session: it receives every appended event
  * live and can answer permission requests.
@@ -56,7 +60,9 @@ export interface SessionBackend {
   close(): Promise<void>;
   /**
    * Applies a monad session mode's vendor layer (review => plan mode, fix
-   * and interactive => default; decision 0007). Optional: backends without
+   * and interactive => default; decision 0007). Throws when the vendor
+   * cannot be put in that mode; the manager then stops the backend rather
+   * than let it run on in its previous mode. Optional: backends without
    * vendor modes simply do not implement it.
    */
   setSessionMode?(mode: SessionMode): Promise<void>;
@@ -265,7 +271,11 @@ export class SessionManager {
     return record;
   }
 
-  /** Appends session_created and starts the backend (spawn failures surface). */
+  /**
+   * Appends session_created and starts the backend. A backend that fails to
+   * start (a spawn failure, or a vendor mode that could not be set) appends
+   * an error event to the log and the error is rethrown.
+   */
   async activate(id: SessionId): Promise<SessionRecord> {
     const record = this.mustGet(id);
     if (record.mode === "fix") {
@@ -274,7 +284,12 @@ export class SessionManager {
       await this.freezeExecAllowlist(id);
     }
     this.appendAndPublish(record.id, "session_created", this.mustGet(record.id));
-    await this.ensureBackend(record.id);
+    try {
+      await this.ensureBackend(record.id);
+    } catch (error) {
+      this.appendAndPublish(record.id, "error", { message: errorMessage(error) });
+      throw error;
+    }
     return this.mustGet(record.id);
   }
 
@@ -297,6 +312,11 @@ export class SessionManager {
    * Trust is deliberately NOT touched here: "fix it" on an untrusted review
    * is the same session and the same worktree, so it keeps the same level
    * (decision record 0009).
+   *
+   * Fails closed: when the live backend cannot take the new vendor mode, it
+   * is stopped (an error event says so) rather than left running in the old
+   * one, and the next prompt starts a backend that sets the stored mode or
+   * fails.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
     this.mustGet(id);
@@ -306,7 +326,15 @@ export class SessionManager {
     }
     const backend = this.live.get(id)?.backend;
     if (backend?.setSessionMode) {
-      await backend.setSessionMode(mode);
+      try {
+        await backend.setSessionMode(mode);
+      } catch (error) {
+        await this.dropBackend(id);
+        this.appendAndPublish(id, "error", {
+          message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+        });
+        throw error;
+      }
     }
     return this.mustGet(id);
   }
@@ -432,6 +460,23 @@ export class SessionManager {
     this.live.delete(id);
     this.appendAndPublish(id, "closed", null);
     this.store.setStatus(id, "closed");
+  }
+
+  /**
+   * Stops a session's live backend and forgets it, leaving the session open:
+   * the next prompt starts a fresh backend through the factory. Held
+   * permission requests are cancelled, since the process that asked is gone.
+   */
+  private async dropBackend(id: SessionId): Promise<void> {
+    const session = this.live.get(id);
+    if (!session) {
+      return;
+    }
+    const backend = session.backend;
+    session.backend = undefined;
+    session.backendStarting = undefined;
+    this.policy.cancel(id);
+    await backend?.close().catch(() => {});
   }
 
   /** Daemon shutdown: closes every live backend without closing sessions. */

@@ -19,8 +19,11 @@ import type { SessionId, SessionMode } from "@aaroncx/protocol";
 /**
  * The vendor session mode each monad mode layers on (decision 0007): review
  * runs in plan mode (the vendor's own read-only discipline under monad's
- * review policy); fix stays in default so monad's policy is the thing
- * granting each edit and the transcript shows every grant.
+ * review policy); fix and interactive run in default so monad's policy is
+ * the thing granting each edit and the transcript shows every grant. Every
+ * session gets its mode set explicitly: left alone, claude-agent-acp 0.117.1
+ * starts a session in "auto", where the vendor decides file writes and
+ * shell commands itself and no permission request reaches monad.
  */
 export const VENDOR_MODE_FOR: Record<SessionMode, string> = {
   interactive: "default",
@@ -78,6 +81,10 @@ export interface AcpClientBackendOptions {
 
 const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * ACP client side of the daemon: one spawned vendor agent subprocess per
  * session, stdio wrapped in ndJsonStream, driven through the SDK's stable
@@ -103,6 +110,13 @@ export class AcpClientBackend implements SessionBackend {
    */
   private restoring = false;
   private closed = false;
+  /**
+   * Mode ids the vendor offered in its last session/new or session/load
+   * response (`modes.availableModes`), undefined when it offered none.
+   */
+  private offeredModes?: string[];
+  /** The last current_mode_update the vendor sent, reset by setSessionMode. */
+  private reportedModeId?: string;
 
   private constructor(
     options: AcpClientBackendOptions,
@@ -175,6 +189,7 @@ export class AcpClientBackend implements SessionBackend {
       _meta: this.options.sessionMeta,
     });
     this.vendorSessionId = response.sessionId;
+    this.offeredModes = response.modes?.availableModes.map((mode) => mode.id);
     this.options.hooks.setAgentSessionId(response.sessionId);
     return response.sessionId;
   }
@@ -188,29 +203,56 @@ export class AcpClientBackend implements SessionBackend {
   async loadSession(agentSessionId: string, mcpServers: McpServer[] = []): Promise<void> {
     this.restoring = true;
     try {
-      await this.connection.agent.request(methods.agent.session.load, {
+      const response = await this.connection.agent.request(methods.agent.session.load, {
         sessionId: agentSessionId,
         cwd: this.options.cwd,
         mcpServers,
         _meta: this.options.sessionMeta,
       });
       this.vendorSessionId = agentSessionId;
+      this.offeredModes = response?.modes?.availableModes.map((mode) => mode.id);
     } finally {
       this.restoring = false;
     }
   }
 
   /**
-   * Applies a monad mode's vendor layer via session/set_mode. Decision 0007
-   * fact 4: a client-initiated set_mode returns an empty response and emits
-   * NO current_mode_update; the empty acknowledgment IS success, so nothing
-   * here waits for a mode notification.
+   * Applies a monad mode's vendor layer via session/set_mode, and fails
+   * closed: it throws, rather than leave the session in whatever mode the
+   * vendor started or resumed it in, when the vendor did not offer the mode
+   * in its session/new or session/load response, when it rejects the
+   * request, or when it reports a different mode while answering.
+   *
+   * Decision 0007 fact 4: a client-initiated set_mode returns an empty
+   * response and emits no current_mode_update when it took; the empty
+   * acknowledgment IS success, so nothing here waits for a notification.
+   * claude-agent-acp 0.117.1 sends current_mode_update during the request
+   * only when the mode in effect differs from the one asked for
+   * (session-mode.js setSessionMode), and over stdio that notification is
+   * handled before the response resolves, so it is checked afterwards.
    */
   async setSessionMode(mode: SessionMode): Promise<void> {
-    await this.connection.agent.request(methods.agent.session.setMode, {
-      sessionId: this.requireVendorSessionId(),
-      modeId: VENDOR_MODE_FOR[mode],
-    });
+    const sessionId = this.requireVendorSessionId();
+    const modeId = VENDOR_MODE_FOR[mode];
+    if (!this.offeredModes?.includes(modeId)) {
+      const offered = this.offeredModes?.length ? this.offeredModes.join(", ") : "none";
+      throw new Error(
+        `vendor does not offer mode "${modeId}" (offered: ${offered}), which monad's ${mode} mode needs; refusing to run the session in the vendor's own mode instead`,
+      );
+    }
+    this.reportedModeId = undefined;
+    try {
+      await this.connection.agent.request(methods.agent.session.setMode, { sessionId, modeId });
+    } catch (error) {
+      throw new Error(
+        `vendor session/set_mode "${modeId}" for monad's ${mode} mode failed: ${errorMessage(error)}`,
+      );
+    }
+    if (this.reportedModeId !== undefined && this.reportedModeId !== modeId) {
+      throw new Error(
+        `vendor reports mode "${this.reportedModeId}" after session/set_mode "${modeId}" for monad's ${mode} mode`,
+      );
+    }
   }
 
   /** Forwards one prompt turn, rewriting monad id -> vendor id. */
@@ -250,6 +292,9 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   private handleUpdate(params: SessionNotification): void {
+    if (params.update.sessionUpdate === "current_mode_update") {
+      this.reportedModeId = params.update.currentModeId;
+    }
     if (this.restoring) {
       return;
     }
