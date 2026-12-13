@@ -611,9 +611,15 @@ describe("a session whose vendor mode cannot be set does not run", () => {
     const record = await manager.create({ cwd, mode: "review" });
     expect(manager.activeBackends()).toHaveLength(1);
 
-    await expect(manager.setMode(record.id, "fix")).rejects.toThrow(
-      `vendor session/set_mode "default" for monad's fix mode failed`,
+    // Awaited, not expect(...).rejects: bun waits for that promise in an
+    // event loop nested inside the running callback. Here that callback is the
+    // read that delivered this vendor's last answer, and on Windows a pipe's
+    // next read starts only once it returns, so the refusal never arrived.
+    const refusal = await manager.setMode(record.id, "fix").then(
+      () => "switched",
+      (error: Error) => error.message,
     );
+    expect(refusal).toContain(`vendor session/set_mode "default" for monad's fix mode failed`);
     expect(manager.activeBackends()).toEqual([]);
     expect(
       errorMessages(store.replay(record.id)).some((text) =>
