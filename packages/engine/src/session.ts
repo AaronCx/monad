@@ -475,10 +475,16 @@ export class SessionManager {
             await backend.setSessionMode(mode);
           }
         } catch (error) {
-          await this.dropBackend(id);
-          this.appendAndPublish(id, "error", {
-            message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
-          });
+          // The reason first: stopping the backend fails a running turn,
+          // whose own error event must come after this one. The stop does
+          // not depend on that write (restoreVendorMode does the same).
+          try {
+            this.appendAndPublish(id, "error", {
+              message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+            });
+          } finally {
+            await this.dropBackend(id);
+          }
           throw error;
         }
       }

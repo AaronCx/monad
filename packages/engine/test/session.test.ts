@@ -439,6 +439,57 @@ describe("a vendor mode the session does not allow", () => {
       expect([stop, messages]).toEqual([stop, logged]);
     }
   });
+
+  test("a failed mode switch says why before the running turn's failure, and stops even when it cannot say", async () => {
+    // Same order as the two stops above (V1-4, V2-1), for setMode: it
+    // stopped the backend first, so the turn the stop ends logged "ACP
+    // connection closed" before the reason the vendor process was stopped.
+    class ClosingBackend extends ModalBackend {
+      override async close(): Promise<void> {
+        // Like the real backend: closing the connection fails the turn in
+        // flight at once, before the vendor process has exited.
+        for (const turn of this.pendingTurns) {
+          turn.reject(new Error("ACP connection closed"));
+        }
+        await Bun.sleep(1);
+        await super.close();
+      }
+    }
+    const switchFailed =
+      "switching to fix failed, so the session's vendor process was stopped: vendor refused";
+    const cases = [
+      { label: "the reason is written", failing: false, rejects: "vendor refused", logged: [switchFailed] },
+      { label: "the reason cannot be written", failing: true, rejects: "database or disk is full", logged: [] },
+    ];
+    for (const { label, failing, rejects, logged } of cases) {
+      const dir = mkdtempSync(join(tmpdir(), "monad-session-"));
+      dirs.push(dir);
+      const store = failing
+        ? new StopReasonFailingStore({ dbPath: join(dir, "monad.db") })
+        : new SessionStore({ dbPath: join(dir, "monad.db") });
+      stores.push(store);
+      const backends: ClosingBackend[] = [];
+      const manager = new SessionManager({
+        store,
+        createBackend: (_record, hooks) => {
+          const backend = new ClosingBackend(hooks);
+          backends.push(backend);
+          return backend;
+        },
+      });
+      const record = await manager.create({ cwd: "/tmp/repo" });
+      const backend = backends[0]!;
+      const turn = manager.prompt(record.id, makePrompt(record.id)).catch((error: Error) => error.message);
+      await Bun.sleep(1);
+      backend.refuse = true;
+
+      const switched = await manager.setMode(record.id, "fix").catch((error: Error) => error.message);
+      expect([label, switched, await turn]).toEqual([label, rejects, "ACP connection closed"]);
+      expect([label, backend.closed, manager.activeBackends()]).toEqual([label, true, []]);
+      const messages = errorPayloads(store.replay(record.id)).map((payload) => payload.message);
+      expect([label, messages]).toEqual([label, [...logged, "ACP connection closed"]]);
+    }
+  });
 });
 
 /**
