@@ -8,6 +8,7 @@
     "build": "bun build --compile --outfile dist/monad src/main.ts"
   },
   "dependencies": {
+    "@aaroncx/backends": "workspace:*",
     "@aaroncx/checks": "workspace:*",
     "@aaroncx/engine": "workspace:*",
     "@aaroncx/protocol": "workspace:*",

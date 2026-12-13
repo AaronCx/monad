@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import * as readline from "node:readline";
 import {
   type ClientConnection,
@@ -11,6 +9,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
+import { claudeAgentSearchRoots, resolveClaudeAgentBin } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import { PROMPT_IN_FLIGHT_ERROR_CODE } from "@aaroncx/engine";
 import { ERROR_NOTIFICATION_METHOD, MonadErrorNotificationSchema } from "@aaroncx/protocol";
@@ -62,28 +61,25 @@ function isRequestError(error: unknown): error is RequestError {
 }
 
 /**
- * Best-effort path of the claude-agent-acp binary for the auth hint. The
- * vendor package ships with monad's daemon install; from an arbitrary cwd
- * resolution can fail, in which case the bare command name is shown. The
- * package exports no deep paths (since 0.103.0), so the entry comes from its
- * manifest's "bin", the same way monadd finds it (packages/backends/src/claude.ts).
- * `roots` is injectable for tests.
+ * The claude-agent-acp entry the auth hint tells the user to run: the one
+ * monadd itself runs, found by the daemon's own resolver
+ * (resolveClaudeAgentBin over claudeAgentSearchRoots: the checkout's
+ * backends package and the provisioned vendor tree, never the working
+ * directory, whose node_modules can be a cloned repo's or a pull request's).
+ * Shell-quoted, because the user pastes it into a terminal. When no pinned
+ * adapter is found, the bare command name. `roots` is injectable for tests.
  */
-export function claudeAgentBinHint(roots: string[] = [import.meta.dir, process.cwd()]): string {
-  for (const root of roots) {
-    try {
-      const manifestPath = Bun.resolveSync("@agentclientprotocol/claude-agent-acp/package.json", root);
-      const { bin } = JSON.parse(readFileSync(manifestPath, "utf8")) as { bin?: unknown };
-      const relative =
-        typeof bin === "string" ? bin : (bin as Record<string, unknown> | undefined)?.["claude-agent-acp"];
-      if (typeof relative === "string") {
-        return join(dirname(manifestPath), relative);
-      }
-    } catch {
-      // not installed for this root; try the next one
-    }
+export function claudeAgentBinHint(roots: string[] = claudeAgentSearchRoots()): string {
+  try {
+    return shellQuoted(resolveClaudeAgentBin(process.env, roots));
+  } catch {
+    return "claude-agent-acp";
   }
-  return "claude-agent-acp";
+}
+
+/** `word` as one POSIX shell word: unchanged when it holds nothing a shell reads specially. */
+function shellQuoted(word: string): string {
+  return /^[\w@%+:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
 /**

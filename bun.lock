@@ -15,6 +15,7 @@
       "name": "@aaroncx/monad",
       "version": "0.1.0",
       "dependencies": {
+        "@aaroncx/backends": "workspace:*",
         "@aaroncx/checks": "workspace:*",
         "@aaroncx/engine": "workspace:*",
         "@aaroncx/protocol": "workspace:*",
