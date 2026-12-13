@@ -1214,6 +1214,14 @@ function stripSafeGitGlobals(normalized: string): string {
   return index === 1 ? normalized : ["git", ...parts.slice(index)].join(" ");
 }
 
+/**
+ * The one tool whose commands the allowlist matcher can read: the vendor's
+ * Bash, a POSIX shell (Git Bash on Windows), by its trusted name
+ * (permissionToolNameTrusted). hasShellControlSyntax models sh quoting and
+ * chaining and nothing else.
+ */
+const ALLOWLIST_SHELL_TOOL = "Bash";
+
 function matchesAllowlist(command: string, allowlist: string[]): boolean {
   const normalized = command.trim().replace(/[ \t]+/g, " ");
   if (hasShellControlSyntax(normalized)) {
@@ -1312,6 +1320,13 @@ function fixVerdictFor(
         // package.json or a lockfile has been edited in this session, so the
         // frozen allowlist no longer describes what its entries run. Every
         // execute goes to a human from here (decision record 0009).
+        return { kind: "forward" };
+      }
+      if (permissionToolNameTrusted(params) !== ALLOWLIST_SHELL_TOOL) {
+        // The matcher models POSIX sh. PowerShell (which the adapter also
+        // reports as execute), cmd.exe, or a shell monad cannot name quote
+        // and chain differently: `git status \; git push` is two commands
+        // to PowerShell. A human decides those, allowlisted or not.
         return { kind: "forward" };
       }
       const command = commandFromRawInput(params.toolCall?.rawInput);

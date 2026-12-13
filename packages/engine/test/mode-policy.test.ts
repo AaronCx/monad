@@ -237,7 +237,7 @@ describe("decideFixPermission", () => {
     const context = fixContext(worktree);
     for (const command of ["git commit -m 'fix lint'", "git status", "bun run lint", "bun test"]) {
       const verdict = decideFixPermission(
-        request({ kind: "execute", rawInput: { command } }),
+        request({ name: "Bash", kind: "execute", rawInput: { command } }),
         context,
       );
       expect(verdict).toEqual({ kind: "allow" });
@@ -248,7 +248,7 @@ describe("decideFixPermission", () => {
     const { worktree } = makeWorktree();
     for (const command of ["git push origin main", "git push", "rm -rf /", "curl example.com"]) {
       const verdict = decideFixPermission(
-        request({ kind: "execute", rawInput: { command } }),
+        request({ name: "Bash", kind: "execute", rawInput: { command } }),
         fixContext(worktree),
       );
       expect(verdict).toEqual({ kind: "forward" });
@@ -277,7 +277,7 @@ describe("decideFixPermission", () => {
     ];
     for (const command of smuggled) {
       const verdict = decideFixPermission(
-        request({ kind: "execute", rawInput: { command } }),
+        request({ name: "Bash", kind: "execute", rawInput: { command } }),
         context,
       );
       expect(verdict).toEqual({ kind: "forward" });
@@ -293,7 +293,7 @@ describe("decideFixPermission", () => {
       "git commit -m 'a && b'",
     ]) {
       const verdict = decideFixPermission(
-        request({ kind: "execute", rawInput: { command } }),
+        request({ name: "Bash", kind: "execute", rawInput: { command } }),
         context,
       );
       expect(verdict).toEqual({ kind: "allow" });
@@ -313,7 +313,7 @@ describe("decideFixPermission", () => {
       "git --no-pager --literal-pathspecs status",
     ]) {
       expect(
-        decideFixPermission(request({ kind: "execute", rawInput: { command } }), context),
+        decideFixPermission(request({ name: "Bash", kind: "execute", rawInput: { command } }), context),
       ).toEqual({ kind: "allow" });
     }
     // -c can hand git a command to run, and -C / --git-dir / --work-tree
@@ -329,7 +329,7 @@ describe("decideFixPermission", () => {
       "git --exec-path=/tmp/evil diff",
     ]) {
       expect(
-        decideFixPermission(request({ kind: "execute", rawInput: { command } }), context),
+        decideFixPermission(request({ name: "Bash", kind: "execute", rawInput: { command } }), context),
       ).toEqual({ kind: "forward" });
     }
   });
@@ -338,7 +338,7 @@ describe("decideFixPermission", () => {
     const { worktree } = makeWorktree();
     for (const command of ["gitk", "git statusx", "git diff-index"]) {
       const verdict = decideFixPermission(
-        request({ kind: "execute", rawInput: { command } }),
+        request({ name: "Bash", kind: "execute", rawInput: { command } }),
         fixContext(worktree),
       );
       expect(verdict).toEqual({ kind: "forward" });
@@ -392,7 +392,7 @@ describe("the frozen exec allowlist (finding 3)", () => {
     };
     for (const command of ["git status", "bun run lint", "bun test", "git commit -m x"]) {
       expect(
-        decideFixPermission(request({ kind: "execute", rawInput: { command } }), context),
+        decideFixPermission(request({ name: "Bash", kind: "execute", rawInput: { command } }), context),
       ).toEqual({ kind: "forward" });
     }
     // Reads and in-worktree edits are untouched by the rule.
@@ -681,7 +681,7 @@ describe("ModeAwarePermissionPolicy", () => {
     const { policy, statuses } = makeModePolicy({ mode: "fix", cwd: worktree });
     const held = policy.request(
       SESSION_ID,
-      request({ kind: "execute", rawInput: { command: "bun run test" } }),
+      request({ name: "Bash", kind: "execute", rawInput: { command: "bun run test" } }),
       undefined,
     );
     await Bun.sleep(10);
@@ -1927,8 +1927,15 @@ describe("the request's own kind is a floor under every name claim", () => {
   // for the edit kinds: 2 s on a Mac mini, 16.5 s on GitHub's Windows runner,
   // past bun's default of 5 s. The timeout only says when to call it hung.
   test("review and fix never trust a request more than the same request without its names", () => {
+    // R1 Unit 2: the fix exec allowlist applies only when the trusted name is
+    // exactly Bash (the matcher models POSIX sh), so a nameless execute is
+    // forwarded. That is the one way a name raises a fix verdict: trusted
+    // name Bash, kind execute, allowed, where the bare request forwards. Each
+    // of those must be no more trusted than the bare request with only
+    // toolCall.name "Bash" put back, so no other claim raises it either.
     const moreTrusted: string[] = [];
     let compared = 0;
+    let bashAllowlisted = 0;
     for (const [label, params] of combinations()) {
       if (isMonadChecksTool(params)) {
         continue;
@@ -1943,10 +1950,22 @@ describe("the request's own kind is a floor under every name claim", () => {
       const fix = decideFixPermission(params, fixContext);
       const fixBare = decideFixPermission(bare, fixContext);
       if (RANK[fix.kind] > RANK[fixBare.kind]) {
-        moreTrusted.push(`fix ${fix.kind} over ${fixBare.kind}: ${label()}`);
+        const onlyBash = { ...bare, toolCall: { ...bare.toolCall, name: "Bash" } };
+        const bashAllowlist =
+          permissionToolNameTrusted(params) === "Bash" &&
+          params.toolCall.kind === "execute" &&
+          fix.kind === "allow" &&
+          fixBare.kind === "forward" &&
+          RANK[fix.kind] <= RANK[decideFixPermission(onlyBash, fixContext).kind];
+        if (bashAllowlist) {
+          bashAllowlisted += 1;
+        } else {
+          moreTrusted.push(`fix ${fix.kind} over ${fixBare.kind}: ${label()}`);
+        }
       }
     }
     expect(compared).toBeGreaterThan(90_000);
+    expect(bashAllowlisted).toBeGreaterThan(0);
     expect({ count: moreTrusted.length, first: moreTrusted.slice(0, 5) }).toEqual({
       count: 0,
       first: [],

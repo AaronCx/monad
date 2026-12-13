@@ -280,7 +280,7 @@ describe("editing package.json or a lockfile forwards every later execute", () =
     // Before: `bun run test` is on the frozen list, so the policy allows it
     // and the human (who rejects everything here) is never consulted.
     const before = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "bun run test" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "bun run test" } }),
     );
     expect(before.outcome).toEqual({ outcome: "selected", optionId: "allow" });
     expect(asked).toHaveLength(0);
@@ -299,7 +299,7 @@ describe("editing package.json or a lockfile forwards every later execute", () =
     // After: the same command no longer means what the frozen list vouched
     // for, so it goes to the human, who rejects it.
     const after = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-2", kind: "execute", rawInput: { command: "bun run test" } }),
+      request(id, { toolCallId: "exec-2", name: "Bash", kind: "execute", rawInput: { command: "bun run test" } }),
     );
     expect(asked).toHaveLength(1);
     expect(after.outcome).toEqual({ outcome: "selected", optionId: "reject" });
@@ -318,7 +318,7 @@ describe("editing package.json or a lockfile forwards every later execute", () =
     const hooks = harness.hooks();
 
     const allowed = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "git status" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "git status" } }),
     );
     expect(allowed.outcome).toEqual({ outcome: "selected", optionId: "allow" });
 
@@ -331,7 +331,7 @@ describe("editing package.json or a lockfile forwards every later execute", () =
     );
 
     const forwarded = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-2", kind: "execute", rawInput: { command: "git status" } }),
+      request(id, { toolCallId: "exec-2", name: "Bash", kind: "execute", rawInput: { command: "git status" } }),
     );
     expect(asked).toHaveLength(1);
     expect(forwarded.outcome).toEqual({ outcome: "selected", optionId: "reject" });
@@ -351,7 +351,7 @@ describe("editing package.json or a lockfile forwards every later execute", () =
       }),
     );
     const after = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "bun run lint" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "bun run lint" } }),
     );
     expect(after.outcome).toEqual({ outcome: "selected", optionId: "allow" });
     expect(asked).toHaveLength(0);
@@ -377,7 +377,7 @@ describe("the frozen allowlist is on the record", () => {
     restarted.manager.attach(id, rejectingClient(asked));
     const hooks = restarted.hooks();
     const verdict = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "bun run lint" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "bun run lint" } }),
     );
     expect(verdict.outcome).toEqual({ outcome: "selected", optionId: "allow" });
     expect(asked).toHaveLength(0);
@@ -403,7 +403,7 @@ describe("the frozen allowlist is on the record", () => {
     // The permission events are the record of the edit, so the rule holds
     // across the restart without any new state.
     const verdict = await restarted.hooks().requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "bun run lint" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "bun run lint" } }),
     );
     expect(asked).toHaveLength(1);
     expect(verdict.outcome).toEqual({ outcome: "selected", optionId: "reject" });
