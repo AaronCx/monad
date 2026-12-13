@@ -110,7 +110,9 @@ function detectTypechecker(
  */
 export function parseTscOutput(output: string): Finding[] {
   const findings: Finding[] = [];
-  for (const line of output.split("\n")) {
+  // tsc ends lines with os.EOL, CRLF on Windows, and the pattern's `(.*)$`
+  // cannot match across the carriage return.
+  for (const line of output.split(/\r?\n/)) {
     // Unambiguous by construction: the file part cannot contain "(", and
     // every run of spacing is bounded, so no input backtracks quadratically.
     const match = line.match(

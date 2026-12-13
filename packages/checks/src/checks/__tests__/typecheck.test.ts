@@ -2,7 +2,8 @@ import { describe, test, expect } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { checkTypecheck } from "../typecheck";
+import { checkTypecheck, parseTscOutput } from "../typecheck";
+import type { Finding } from "../../types";
 
 const defaultConfig = { enabled: true, severity: "fail" as const, timeout: 60 };
 
@@ -80,5 +81,31 @@ describe("Type Check trust boundary", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("parseTscOutput", () => {
+  const diagnostics = [
+    "src/a.ts(2,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+    "src/b.ts(10,1): error TS2304: Cannot find name 'x'.",
+    "",
+  ];
+  const expected: Finding[] = [
+    {
+      file: "src/a.ts",
+      line: 2,
+      rule: "TS2322",
+      message: "Type 'string' is not assignable to type 'number'.",
+      severity: "high",
+    },
+    { file: "src/b.ts", line: 10, rule: "TS2304", message: "Cannot find name 'x'.", severity: "high" },
+  ];
+
+  test("reads LF output", () => {
+    expect(parseTscOutput(diagnostics.join("\n"))).toEqual(expected);
+  });
+
+  test("reads CRLF output, which tsc writes on Windows", () => {
+    expect(parseTscOutput(diagnostics.join("\r\n"))).toEqual(expected);
   });
 });
