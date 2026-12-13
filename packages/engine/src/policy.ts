@@ -291,10 +291,12 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
  * pick a PermissionOption by kind (allow_once / reject_once ONLY; a policy
  * never selects allow_always or reject_always). forward hands the request to
  * the interactive path: the attached human, or held until one attaches.
+ * preferOptionIds orders the offered options of the wanted kind; it can
+ * never pick an option of another kind or one the request did not offer.
  */
 export type PolicyVerdict =
   | { kind: "allow" }
-  | { kind: "reject"; message: string; preferOptionId?: string }
+  | { kind: "reject"; message: string; preferOptionIds?: readonly string[] }
   | { kind: "forward" };
 
 /**
@@ -570,18 +572,24 @@ export function isMonadChecksTool(params: RequestPermissionRequest): boolean {
 }
 
 /**
- * Decision 0007 fact 2: the ExitPlanMode permission request offers
- * allow_always options up to bypassPermissions beside a reject_once option
- * whose optionId is "plan". A review session must answer with that option;
- * anything else escalates the session out of read-only.
+ * The optionIds of ExitPlanMode's "No, keep planning" option, most recent
+ * adapter first: "reject" on claude-agent-acp 0.117.1, "plan" on 0.70.0
+ * (decision record 0007 fact 2). Either way it is the request's only
+ * reject_once option, offered beside allow options that leave plan mode:
+ * on 0.117.1 the FIRST option is the allow_once "exit-plan-default", and two
+ * allow_always options switch the session to auto or to bypassPermissions.
+ * A policy answers with the reject_once option, matched by id and kind,
+ * never by position; anything else escalates the session out of read-only.
  */
-export const PLAN_MODE_REJECT_OPTION_ID = "plan";
+export const PLAN_MODE_REJECT_OPTION_IDS: readonly string[] = ["reject", "plan"];
 
 /**
  * The review policy verdict for one request. Total: review never forwards.
  * Allowed: read, search, think, and any monad-checks tool. Everything else
  * is rejected, with a message naming what was blocked so the transcript
- * shows it.
+ * shows it. A missing kind (absent, or one the SDK's schema did not
+ * recognize and replaced with undefined) takes the default branch, the
+ * least trusted one: rejected.
  */
 export function decideReviewPermission(params: RequestPermissionRequest): PolicyVerdict {
   if (isMonadChecksTool(params)) {
@@ -610,12 +618,12 @@ export function decideReviewPermission(params: RequestPermissionRequest): Policy
           "else, say so in your review instead of running it.",
       };
     case "switch_mode":
-      // Decision 0007: answer ExitPlanMode with the reject_once option whose
-      // optionId is "plan". Never auto-approve; the request dangles
-      // allow_always options up to bypassPermissions.
+      // Decision 0007: answer ExitPlanMode with its reject_once option
+      // ("reject", or "plan" before adapter 0.71.0). Never auto-approve; the
+      // request dangles allow_always options up to bypassPermissions.
       return {
         kind: "reject",
-        preferOptionId: PLAN_MODE_REJECT_OPTION_ID,
+        preferOptionIds: PLAN_MODE_REJECT_OPTION_IDS,
         message: "review sessions stay in plan mode; mode switches are blocked by policy:review",
       };
     default: {
@@ -793,8 +801,11 @@ export function isExecAllowlistInput(path: string): boolean {
  * permission_requested and permission_resolved events in seq order; nothing
  * else in the log is needed, so this holds no state of its own.
  *
- * Default deny in three places: an edit with no locations counts (the target
- * is unknown, so it may have been package.json), a resolution monad cannot
+ * Default deny in four places: an edit with no locations counts (the target
+ * is unknown, so it may have been package.json), a request with no kind
+ * counts as an edit whose target is unknown (the SDK's schema replaces a
+ * kind it does not recognize with undefined, so it may have been an edit,
+ * and what its locations mean is unknown too), a resolution monad cannot
  * match back to its request counts, and a selected option monad cannot find
  * in the request's options counts. A pending request does not count, because
  * it has not happened yet.
@@ -833,12 +844,15 @@ export function editedExecAllowlistInputs(
     }
   }
   for (const { toolCallId, params } of requests) {
-    if (!isEditKind(params)) {
+    const kindMissing = typeof params.toolCall?.kind !== "string";
+    if (!kindMissing && !isEditKind(params)) {
       continue;
     }
     const locations = params.toolCall?.locations ?? [];
     const touchesInputs =
-      locations.length === 0 || locations.some((location) => isExecAllowlistInput(location.path));
+      kindMissing ||
+      locations.length === 0 ||
+      locations.some((location) => isExecAllowlistInput(location.path));
     if (!touchesInputs) {
       continue;
     }
@@ -995,6 +1009,8 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
  * The allowlist is frozen input, never read from the worktree here, and it
  * stops applying entirely once the session has edited package.json or a
  * lockfile (decision record 0009).
+ * A missing kind (absent, or one the SDK's schema did not recognize and
+ * replaced with undefined) takes the default branch: it forwards to a human.
  */
 export function decideFixPermission(
   params: RequestPermissionRequest,
@@ -1048,7 +1064,7 @@ export function decideFixPermission(
     case "switch_mode":
       return {
         kind: "reject",
-        preferOptionId: PLAN_MODE_REJECT_OPTION_ID,
+        preferOptionIds: PLAN_MODE_REJECT_OPTION_IDS,
         message: "mode switches are blocked in fix mode by policy:fix",
       };
     default:
@@ -1058,23 +1074,26 @@ export function decideFixPermission(
 
 /**
  * Picks the option a policy verdict maps to. Only allow_once and reject_once
- * are ever selected; when preferOptionId names an offered option of the
- * wanted kind (the ExitPlanMode "plan" option), it wins.
+ * are ever selected: every candidate is an option the request offered, of
+ * exactly the wanted kind, so neither position nor an id alone can pick
+ * anything else. Among those, the first id in preferOptionIds that names one
+ * wins (the ExitPlanMode reject option); otherwise the first of the wanted
+ * kind. Undefined when the request offers no option of that kind; the caller
+ * then cancels rather than escalate.
  */
 export function selectPolicyOption(
   options: PermissionOption[],
   want: "allow_once" | "reject_once",
-  preferOptionId?: string,
+  preferOptionIds: readonly string[] = [],
 ): PermissionOption | undefined {
-  if (preferOptionId !== undefined) {
-    const preferred = options.find(
-      (option) => option.optionId === preferOptionId && option.kind === want,
-    );
+  const candidates = options.filter((option) => option.kind === want);
+  for (const id of preferOptionIds) {
+    const preferred = candidates.find((option) => option.optionId === id);
     if (preferred) {
       return preferred;
     }
   }
-  return options.find((option) => option.kind === want);
+  return candidates[0];
 }
 
 /** What the mode-aware policy needs to know about a session to decide. */
@@ -1180,7 +1199,7 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
           params,
           by,
           "reject_once",
-          verdict.preferOptionId,
+          verdict.preferOptionIds,
           verdict.message,
         );
       }
@@ -1213,10 +1232,10 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     params: RequestPermissionRequest,
     by: "policy:interactive" | "policy:review" | "policy:fix",
     want: "allow_once" | "reject_once",
-    preferOptionId?: string,
+    preferOptionIds?: readonly string[],
     message?: string,
   ): RequestPermissionResponse {
-    const option = selectPolicyOption(params.options, want, preferOptionId);
+    const option = selectPolicyOption(params.options, want, preferOptionIds);
     // A policy never picks allow_always or reject_always. When the wanted
     // once-kind is not offered at all, cancel the request rather than
     // escalate; the vendor treats cancelled as not granted.

@@ -22,12 +22,14 @@ import {
   type PermissionPolicyHooks,
   permissionToolName,
   permissionToolNameTrusted,
+  PLAN_MODE_REJECT_OPTION_IDS,
   type PolicySessionContext,
   realpathDeep,
   selectPolicyOption,
 } from "../src/policy.ts";
 import {
   bashRequest,
+  exitPlanModeRequest,
   mcpToolRequest,
   planModeChecksRequest,
   projectServerChecksRequest,
@@ -55,8 +57,12 @@ function request(
   };
 }
 
-/** The ExitPlanMode request shape from decision 0007: reject_once "plan" plus escalating allow_always options. */
-function exitPlanModeRequest(): RequestPermissionRequest {
+/**
+ * The ExitPlanMode request shape adapter 0.70.0 sent (decision 0007):
+ * reject_once "plan" plus escalating allow_always options. The 0.117.1 shape
+ * is exitPlanModeRequest from the fixtures.
+ */
+function oldExitPlanModeRequest(): RequestPermissionRequest {
   return request({ title: "Ready to code?", kind: "switch_mode" }, [
     { optionId: "bypassPermissions", name: "Yes, bypass permissions", kind: "allow_always" },
     { optionId: "acceptEdits", name: "Yes, accept edits", kind: "allow_always" },
@@ -68,6 +74,33 @@ function exitPlanModeRequest(): RequestPermissionRequest {
 /** The real run_checks request from the injected server, as adapter 0.117.1 sends it. */
 function checksToolRequest(): RequestPermissionRequest {
   return mcpToolRequest();
+}
+
+/** A copy of a request with some toolCall fields replaced. */
+function withToolCall(
+  params: RequestPermissionRequest,
+  patch: Partial<ToolCallUpdate>,
+): RequestPermissionRequest {
+  return { ...params, toolCall: { ...params.toolCall, ...patch } };
+}
+
+/** A human who must never be asked: the policy has to decide on its own. */
+const NEVER_ASKED: PermissionClient = {
+  requestPermission: () => Promise.reject(new Error("must not be asked")),
+};
+
+/** A human who answers every forwarded request with the given option. */
+function humanAnswering(optionId: string): { client: PermissionClient; asked: number } {
+  const state = {
+    asked: 0,
+    client: {
+      requestPermission: () => {
+        state.asked += 1;
+        return Promise.resolve({ outcome: { outcome: "selected" as const, optionId } });
+      },
+    },
+  };
+  return state;
 }
 
 describe("decideReviewPermission", () => {
@@ -98,9 +131,11 @@ describe("decideReviewPermission", () => {
     }
   });
 
-  test("rejects switch_mode preferring the plan option", () => {
-    const verdict = decideReviewPermission(exitPlanModeRequest());
-    expect(verdict).toMatchObject({ kind: "reject", preferOptionId: "plan" });
+  test("rejects switch_mode preferring the reject option ids of both adapter versions", () => {
+    for (const params of [exitPlanModeRequest(), oldExitPlanModeRequest()]) {
+      const verdict = decideReviewPermission(params);
+      expect(verdict).toMatchObject({ kind: "reject", preferOptionIds: ["reject", "plan"] });
+    }
   });
 
   test("rejects other tools naming them", () => {
@@ -315,7 +350,7 @@ describe("decideFixPermission", () => {
     const context = fixContext(worktree);
     expect(decideFixPermission(checksToolRequest(), context)).toEqual({ kind: "allow" });
     expect(decideFixPermission(request({ kind: "fetch" }), context).kind).toBe("reject");
-    expect(decideFixPermission(exitPlanModeRequest(), context).kind).toBe("reject");
+    expect(decideFixPermission(oldExitPlanModeRequest(), context).kind).toBe("reject");
   });
 });
 
@@ -457,8 +492,32 @@ describe("selectPolicyOption", () => {
   });
 
   test("prefers the named option when offered with the wanted kind", () => {
+    const options = oldExitPlanModeRequest().options;
+    expect(selectPolicyOption(options, "reject_once", ["plan"])?.optionId).toBe("plan");
+  });
+
+  test("never selects by position: the 0.117.1 plan approval leads with an allow", () => {
     const options = exitPlanModeRequest().options;
-    expect(selectPolicyOption(options, "reject_once", "plan")?.optionId).toBe("plan");
+    expect(options[0]?.kind).toBe("allow_once");
+    expect(selectPolicyOption(options, "reject_once")?.optionId).toBe("reject");
+    expect(selectPolicyOption(options, "reject_once", PLAN_MODE_REJECT_OPTION_IDS)?.optionId).toBe(
+      "reject",
+    );
+    expect(
+      selectPolicyOption(oldExitPlanModeRequest().options, "reject_once", PLAN_MODE_REJECT_OPTION_IDS)
+        ?.optionId,
+    ).toBe("plan");
+  });
+
+  test("a preferred id never picks an option of another kind or one not offered", () => {
+    const options: PermissionOption[] = [
+      { optionId: "reject", name: "Looks like a reject", kind: "allow_always" },
+      { optionId: "plan", name: "Also not a reject", kind: "allow_once" },
+      { optionId: "no", name: "No", kind: "reject_once" },
+    ];
+    expect(selectPolicyOption(options, "reject_once", ["reject", "plan"])?.optionId).toBe("no");
+    expect(selectPolicyOption(options, "reject_once", ["not-offered"])?.optionId).toBe("no");
+    expect(selectPolicyOption(options, "allow_once", ["reject"])?.optionId).toBe("plan");
   });
 });
 
@@ -555,10 +614,33 @@ describe("ModeAwarePermissionPolicy", () => {
     expect(resolved[0]?.meta.by).toBe("human");
   });
 
-  test("review: answers ExitPlanMode with the reject_once plan option", async () => {
+  test("review: answers the 0.70.0 ExitPlanMode with the reject_once plan option", async () => {
     const { policy, resolved } = makeModePolicy({ mode: "review", cwd: "/tmp" });
-    const response = await policy.request(SESSION_ID, exitPlanModeRequest(), undefined);
+    const response = await policy.request(SESSION_ID, oldExitPlanModeRequest(), undefined);
     expect(response.outcome).toEqual({ outcome: "selected", optionId: "plan" });
+    expect(resolved[0]?.meta.by).toBe("policy:review");
+  });
+
+  test("review and fix: answer the 0.117.1 ExitPlanMode with its reject option", async () => {
+    for (const mode of ["review", "fix"] as const) {
+      const { policy, resolved } = makeModePolicy({
+        mode,
+        cwd: "/tmp",
+        execAllowlist: [],
+        execAllowlistInputsEdited: false,
+      });
+      const response = await policy.request(SESSION_ID, exitPlanModeRequest(), NEVER_ASKED);
+      expect(response.outcome).toEqual({ outcome: "selected", optionId: "reject" });
+      expect(resolved[0]?.meta).toMatchObject({ by: `policy:${mode}`, optionId: "reject" });
+    }
+  });
+
+  test("a plan approval offering no reject_once is cancelled, never approved", async () => {
+    const params = exitPlanModeRequest();
+    const noReject = { ...params, options: params.options.filter((o) => o.kind !== "reject_once") };
+    const { policy, resolved } = makeModePolicy({ mode: "review", cwd: "/tmp" });
+    const response = await policy.request(SESSION_ID, noReject, NEVER_ASKED);
+    expect(response.outcome).toEqual({ outcome: "cancelled" });
     expect(resolved[0]?.meta.by).toBe("policy:review");
   });
 
@@ -727,33 +809,6 @@ describe("ModeAwarePermissionPolicy", () => {
     expect(resolved[0]?.meta.by).toBe("human");
   });
 });
-
-/** A copy of a request with some toolCall fields replaced. */
-function withToolCall(
-  params: RequestPermissionRequest,
-  patch: Partial<ToolCallUpdate>,
-): RequestPermissionRequest {
-  return { ...params, toolCall: { ...params.toolCall, ...patch } };
-}
-
-/** A human who must never be asked: the policy has to decide on its own. */
-const NEVER_ASKED: PermissionClient = {
-  requestPermission: () => Promise.reject(new Error("must not be asked")),
-};
-
-/** A human who answers every forwarded request with the given option. */
-function humanAnswering(optionId: string): { client: PermissionClient; asked: number } {
-  const state = {
-    asked: 0,
-    client: {
-      requestPermission: () => {
-        state.asked += 1;
-        return Promise.resolve({ outcome: { outcome: "selected" as const, optionId } });
-      },
-    },
-  };
-  return state;
-}
 
 /**
  * The permission rule metadata adapter claude-agent-acp 0.70.0 put on its
@@ -1110,6 +1165,119 @@ describe("monad-checks recognition", () => {
     const response = await policy.request(SESSION_ID, planModeChecksRequest(), NEVER_ASKED);
     expect(response.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
     expect(resolved[0]?.meta).toMatchObject({ by: "policy:review", optionId: "allow-once" });
+  });
+});
+
+describe("a missing tool kind is the least trusted kind", () => {
+  function kindlessFixtures(worktree: string): RequestPermissionRequest[] {
+    return [
+      writeRequest(worktree),
+      bashRequest("git status", worktree),
+      checksToolRequest(),
+      planModeChecksRequest(),
+      exitPlanModeRequest(),
+    ].map(withoutKind);
+  }
+
+  test("review rejects every request with no kind", () => {
+    for (const params of kindlessFixtures("/work/repo")) {
+      expect(decideReviewPermission(params).kind).toBe("reject");
+    }
+  });
+
+  test("fix forwards every request with no kind, even an in-worktree write or an allowlisted command", () => {
+    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-kindless-"));
+    const context = { worktree, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
+    // With their kinds, these two would be allowed without a human.
+    expect(decideFixPermission(writeRequest(worktree), context)).toEqual({ kind: "allow" });
+    expect(decideFixPermission(bashRequest("git status", worktree), context)).toEqual({
+      kind: "allow",
+    });
+    for (const params of kindlessFixtures(worktree)) {
+      expect(decideFixPermission(params, context)).toEqual({ kind: "forward" });
+    }
+  });
+
+  test("the mode-aware policy never allows a request with no kind", async () => {
+    const worktree = mkdtempSync(join(tmpdir(), "monad-mode-kindless-"));
+    for (const params of kindlessFixtures(worktree)) {
+      const review = makeModePolicy({ mode: "review", cwd: worktree });
+      const reviewed = await review.policy.request(SESSION_ID, params, NEVER_ASKED);
+      expect(reviewed.outcome).toEqual({ outcome: "selected", optionId: "reject" });
+
+      for (const mode of ["fix", "interactive"] as const) {
+        const { policy, resolved } = makeModePolicy({
+          mode,
+          cwd: worktree,
+          execAllowlist: ["git status"],
+          execAllowlistInputsEdited: false,
+        });
+        const human = humanAnswering("reject");
+        await policy.request(SESSION_ID, params, human.client);
+        expect(human.asked).toBe(1);
+        expect(resolved[0]?.meta.by).toBe("human");
+      }
+    }
+  });
+
+  test("a granted request with no kind counts as an edit of the allowlist inputs", () => {
+    // Its locations name a plain source file, but with no kind monad cannot
+    // say what the call did with them.
+    const params = withoutKind(writeRequest("/wt"));
+    const requested = { kind: "permission_requested", payload: params };
+    const resolution = (optionId: string) => ({
+      kind: "permission_resolved",
+      payload: {
+        outcome: { outcome: "selected", optionId },
+        by: "human",
+        toolCallId: params.toolCall.toolCallId,
+      },
+    });
+    expect(editedExecAllowlistInputs([requested, resolution("allow-once")])).toBe(true);
+    expect(editedExecAllowlistInputs([requested, resolution("reject")])).toBe(false);
+    expect(editedExecAllowlistInputs([requested])).toBe(false);
+    // The same request with its kind is a plain source edit and does not count.
+    const withKind = { kind: "permission_requested", payload: writeRequest("/wt") };
+    expect(editedExecAllowlistInputs([withKind, resolution("allow-once")])).toBe(false);
+  });
+});
+
+describe("a policy verdict only ever selects allow_once or reject_once", () => {
+  test("for every captured request shape in review and fix", async () => {
+    const worktree = mkdtempSync(join(tmpdir(), "monad-mode-options-"));
+    const shapes = [
+      writeRequest(worktree),
+      bashRequest("git status", worktree),
+      bashRequest("git push origin main", worktree),
+      checksToolRequest(),
+      planModeChecksRequest(),
+      secondServerChecksRequest(),
+      projectServerChecksRequest(),
+      exitPlanModeRequest(),
+      oldExitPlanModeRequest(),
+    ];
+    for (const params of [...shapes, ...shapes.map(withoutKind)]) {
+      for (const mode of ["review", "fix"] as const) {
+        const { policy, resolved } = makeModePolicy({
+          mode,
+          cwd: worktree,
+          execAllowlist: ["git status"],
+          execAllowlistInputsEdited: false,
+        });
+        // A forwarded request goes to this human, who declines; only the
+        // policy's own decisions are checked below.
+        await policy.request(SESSION_ID, params, humanAnswering("reject").client);
+        const decision = resolved[0];
+        expect(decision).toBeDefined();
+        if (decision === undefined || decision.meta.by === "human") {
+          continue;
+        }
+        expect(decision.response.outcome.outcome).toBe("selected");
+        const chosen = params.options.find((option) => option.optionId === decision.meta.optionId);
+        expect(chosen).toBeDefined();
+        expect(["allow_once", "reject_once"]).toContain(chosen?.kind ?? "missing");
+      }
+    }
   });
 });
 
