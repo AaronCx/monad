@@ -17,7 +17,12 @@ import type {
   SessionRecord,
   TrustLevel,
 } from "@aaroncx/protocol";
-import { type ContainmentHost, containmentOf, resolvePhysicalPath } from "./containment.ts";
+import {
+  type ContainmentHost,
+  containmentOf,
+  lexicalPath,
+  resolvePhysicalPath,
+} from "./containment.ts";
 import {
   editedExecAllowlistInputs,
   execAllowlistFromManifest,
@@ -394,9 +399,19 @@ export class SessionManager {
    * same goes for every other cwd containment cannot place for sure: on
    * win32 a drive-relative, root-relative, UNC or `\\?\` one, or one with a
    * component Windows would not take as written; on any OS one under a
-   * dangling link. And when a root (the worktrees root, a pull request's
-   * directory) cannot be placed, or the cwd and a root differ only in letter
-   * case on win32, the cwd may be inside it: untrusted.
+   * dangling link. And when the worktrees root cannot be placed, or the cwd
+   * and a root differ only in letter case on win32, the cwd may be inside
+   * it: untrusted.
+   *
+   * A pull request row whose directory cannot be placed on disk (a dangling
+   * link or an unreadable directory on the way, a drive that is gone) is
+   * compared by its spelling instead (lexicalPath). Nothing that exists is
+   * inside a directory that does not resolve, and a cwd spelled through it
+   * cannot be placed either, so that is untrusted already; counting such a
+   * row as holding everything would distrust every later session for good,
+   * since rows are kept after they close. A row in a form containment never
+   * judges (relative, or with a "." or ".." segment, which only an odd
+   * MONAD_HOME produces) still holds every cwd.
    */
   private defaultTrust(mode: SessionMode, cwd: string): TrustLevel {
     if (mode !== "interactive") {
@@ -406,16 +421,21 @@ export class SessionManager {
     if (real === undefined) {
       return "untrusted";
     }
-    const mayHold = (root: string): boolean => {
-      const rootReal = resolvePhysicalPath(root, this.containment);
-      return rootReal === undefined || containmentOf(rootReal, real, this.containment) !== "outside";
-    };
-    if (mayHold(worktreesRoot(this.env))) {
+    const mayHold = (rootReal: string | undefined): boolean =>
+      rootReal === undefined || containmentOf(rootReal, real, this.containment) !== "outside";
+    if (mayHold(resolvePhysicalPath(worktreesRoot(this.env), this.containment))) {
       return "untrusted";
     }
     const insidePullRequest = this.store
       .list()
-      .some((record) => record.pr !== undefined && mayHold(record.cwd));
+      .some(
+        (record) =>
+          record.pr !== undefined &&
+          mayHold(
+            resolvePhysicalPath(record.cwd, this.containment) ??
+              lexicalPath(record.cwd, this.containment),
+          ),
+      );
     return insidePullRequest ? "untrusted" : "trusted";
   }
 

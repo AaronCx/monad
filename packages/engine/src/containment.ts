@@ -219,6 +219,17 @@ export function resolvePhysicalPath(
   return physicalPath(host.path.resolve(base, path), host);
 }
 
+/**
+ * An absolute path by its spelling alone (separators and "." segments
+ * normalized), for a path in a form containment judges that
+ * resolvePhysicalPath could not place on disk. Undefined for a relative path
+ * or a form never judged (pathForm).
+ */
+export function lexicalPath(path: string, host: ContainmentHost = {}): string | undefined {
+  const h = hostFrom(host);
+  return pathForm(path, h) === "absolute" ? h.path.resolve(path) : undefined;
+}
+
 /** A win32 drive letter is never case sensitive. */
 function upperDrive(path: string): string {
   return /^[a-z]:/.test(path) ? path.charAt(0).toUpperCase() + path.slice(1) : path;
