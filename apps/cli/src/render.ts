@@ -1,5 +1,5 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import type { MonadErrorNotification } from "@aaroncx/protocol";
+import { type MonadErrorNotification, parseBackendId } from "@aaroncx/protocol";
 
 /**
  * Plain stdout rendering for run and attach. No TUI framework in M1.
@@ -17,6 +17,8 @@ export interface RendererOptions {
   thoughts?: boolean;
   /** Print the "--- live ---" divider when replay completes (attach). */
   divider?: boolean;
+  /** The session's backend id, which decides what a replay calls the agent. */
+  backend?: string;
 }
 
 type BufferedItem =
@@ -33,6 +35,7 @@ function contentText(block: ContentBlock): string {
 export class Renderer {
   private readonly thoughts: boolean;
   private readonly divider: boolean;
+  private readonly agentLabel: string;
   private readonly useColor: boolean;
   private buffer: BufferedItem[] | undefined = [];
   private expectedReplay = 0;
@@ -44,6 +47,7 @@ export class Renderer {
   constructor(options: RendererOptions = {}) {
     this.thoughts = options.thoughts ?? false;
     this.divider = options.divider ?? false;
+    this.agentLabel = parseBackendId(options.backend ?? "")?.kind === "native" ? "agent" : "claude";
     this.useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
   }
 
@@ -141,7 +145,7 @@ export class Renderer {
         if (replay) {
           if (this.openStream !== "agent") {
             this.ensureLine();
-            process.stdout.write(`${prefix}claude: `);
+            process.stdout.write(`${prefix}${this.agentLabel}: `);
             this.openStream = "agent";
           }
           process.stdout.write(text);

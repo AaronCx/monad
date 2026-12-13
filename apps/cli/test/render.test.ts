@@ -55,6 +55,20 @@ describe("Renderer replay divider", () => {
     expect(captured.match(/--- live ---/g)).toHaveLength(1);
   });
 
+  test("a replay names the agent after the backend that served it", () => {
+    for (const [backend, label] of [
+      ["claude-acp", "claude"],
+      ["native:openai-compatible/m@http://127.0.0.1:8080/v1", "agent"],
+    ]) {
+      captured = "";
+      const renderer = new Renderer({ backend });
+      renderer.onUpdate(chunk("hi"));
+      renderer.beginLive(1);
+      renderer.ensureLine();
+      expect(captured).toBe(`[replay] ${label}: hi\n`);
+    }
+  });
+
   test("prints the divider immediately for an empty replay", () => {
     const renderer = new Renderer({ divider: true });
     renderer.beginLive(0);

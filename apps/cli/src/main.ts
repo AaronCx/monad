@@ -1,6 +1,9 @@
 import { methods, ndJsonStream } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import {
+  BACKEND_META_KEY,
+  type BackendId,
+  BackendIdSchema,
   REPLAY_COUNT_META_KEY,
   type SessionMode,
   type SessionRecord,
@@ -33,6 +36,8 @@ function usage(): string {
     "Usage: monad <command> [options]",
     "",
     "  run [-p \"prompt\"] [--thoughts]   open a session in the current directory",
+    "      [--backend <id>]             served by claude-acp (the default) or by",
+    "                                   native:<provider>/<model>[@<base url>]",
     "  attach <id> [--mode review|fix]  replay a session, then follow it live",
     "  review <pr> [--full] [--post]    review a PR in its own worktree",
     "             [--fix] [--no-install] [--backend claude]",
@@ -64,6 +69,7 @@ function fail(message: string): never {
 interface RunFlags {
   prompt?: string;
   thoughts: boolean;
+  backend?: BackendId;
 }
 
 function parseRunFlags(argv: string[]): RunFlags {
@@ -78,6 +84,13 @@ function parseRunFlags(argv: string[]): RunFlags {
       flags.prompt = value;
     } else if (arg === "--thoughts") {
       flags.thoughts = true;
+    } else if (arg === "--backend") {
+      // monadd checks it too; here a misspelled one does not start a daemon first.
+      const { data, error } = BackendIdSchema.safeParse(argv[++i] ?? "");
+      if (error) {
+        fail(`--backend: ${error.issues[0]?.message}`);
+      }
+      flags.backend = data;
     } else {
       fail(`unknown flag ${arg}`);
     }
@@ -96,6 +109,7 @@ async function cmdRun(argv: string[]): Promise<void> {
     created = await session.connection.agent.request(methods.agent.session.new, {
       cwd: process.cwd(),
       mcpServers: [],
+      ...(flags.backend && { _meta: { [BACKEND_META_KEY]: flags.backend } }),
     });
   } catch (error) {
     console.error(describeSessionStartError(error));
@@ -146,6 +160,9 @@ async function cmdAttach(argv: string[]): Promise<void> {
     rest.splice(modeIndex, 2);
   }
   const flags = parseRunFlags(rest);
+  if (flags.backend !== undefined) {
+    fail("--backend applies to run only");
+  }
   const handle = await ensureDaemon();
   const record = await resolveSession(handle, id);
 
@@ -161,7 +178,7 @@ async function cmdAttach(argv: string[]): Promise<void> {
     }
   }
 
-  const renderer = new Renderer({ thoughts: flags.thoughts, divider: true });
+  const renderer = new Renderer({ thoughts: flags.thoughts, divider: true, backend: record.backend });
   const interactive = new InteractiveSession(renderer);
   const session = await connectAcp(handle, renderer, interactive);
   if (session.init.agentCapabilities?.loadSession !== true) {
