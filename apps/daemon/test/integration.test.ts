@@ -461,7 +461,12 @@ describe("monadd over the HTTP transport", () => {
     30_000,
   );
 
-  test(
+  // POSIX only: on Windows process.kill(pid, "SIGTERM") is TerminateProcess,
+  // which ends monadd at once with exit code 1 and never reaches a handler,
+  // so there is no graceful path for a signal to take there. The same
+  // shutdown, reached over HTTP, runs on every OS in shutdown.test.ts, and
+  // that is the path `monad daemon stop` takes.
+  test.skipIf(process.platform === "win32")(
     "SIGTERM shuts down cleanly and removes the discovery files",
     async () => {
       const proc = daemon;

@@ -12,14 +12,17 @@ import {
 /**
  * The control API: plain JSON beside ACP for what the protocol does not
  * cover (cross-repo session listing, daemon introspection, the review
- * playbook, mode switches). Runs behind the same bearer check as /acp; the
- * transport wrapper calls this only for authenticated non-ACP paths.
+ * playbook, mode switches, shutdown). Runs behind the same bearer check as
+ * /acp; the transport wrapper calls this only for authenticated non-ACP
+ * paths.
  */
 
 export interface ControlDeps {
   manager: SessionManager;
   version: string;
   startedAt: Date;
+  /** Starts the daemon's graceful shutdown (main.ts). Must not throw. */
+  requestShutdown: (reason: string) => void;
 }
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -164,10 +167,35 @@ async function handleSetMode(
   }
 }
 
+/**
+ * POST /v1/shutdown: answers 202 and only then starts the shutdown, because
+ * the shutdown ends by closing every connection, this one included, and the
+ * caller must see the answer to know a daemon took the request. A caller
+ * that hangs up first still gets its shutdown ("close" without "finish").
+ * Repeating the request is harmless: the shutdown runs once.
+ */
+function handleShutdown(deps: ControlDeps, res: ServerResponse): void {
+  let started = false;
+  const start = (): void => {
+    if (started) {
+      return;
+    }
+    started = true;
+    setImmediate(() => deps.requestShutdown("POST /v1/shutdown"));
+  };
+  res.once("close", start);
+  res.writeHead(202, { "content-type": "application/json" });
+  res.end(JSON.stringify({ shuttingDown: true }), start);
+}
+
 export function createControlHandler(deps: ControlDeps) {
   return (req: IncomingMessage, res: ServerResponse): void => {
     const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
     if (req.method === "POST") {
+      if (pathname === "/v1/shutdown") {
+        handleShutdown(deps, res);
+        return;
+      }
       if (pathname === "/v1/review") {
         void handleReview(deps, req, res);
         return;
