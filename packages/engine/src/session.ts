@@ -660,13 +660,15 @@ export class SessionManager {
     }
     if (restores.count >= MAX_VENDOR_MODE_RESTORES_PER_TURN) {
       restores.stopped = true;
-      if (this.live.get(id)?.backend === backend) {
-        await this.dropBackend(id);
-      }
+      // The reason goes in the log before the stop: closing the connection
+      // fails a running turn, and its own error event must come after this.
       this.appendAndPublish(id, "error", {
         message: `${left}, after monad had already set the session's mode again ${restores.count} times in this turn, so the session's vendor process was stopped`,
         reportedModeId,
       });
+      if (this.live.get(id)?.backend === backend) {
+        await this.dropBackend(id);
+      }
       return;
     }
     restores.count += 1;
@@ -679,14 +681,15 @@ export class SessionManager {
         reportedModeId,
       });
     } catch (error) {
-      // A backend a mode switch has replaced meanwhile is not this one.
-      if (this.live.get(id)?.backend === backend) {
-        await this.dropBackend(id);
-      }
+      // The reason first, then the stop, as above.
       this.appendAndPublish(id, "error", {
         message: `${left}, and setting its mode again failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
         reportedModeId,
       });
+      // A backend a mode switch has replaced meanwhile is not this one.
+      if (this.live.get(id)?.backend === backend) {
+        await this.dropBackend(id);
+      }
     }
   }
 

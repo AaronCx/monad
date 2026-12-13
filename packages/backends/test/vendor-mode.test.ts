@@ -418,6 +418,51 @@ describe("a mode the vendor switches to on its own", () => {
     expect(next.stopReason).toBe("end_turn");
     expect(recordedOpens(cwd)).toEqual(["session/new", "session/load"]);
   });
+
+  test("a stop while the approved turn is running says why before the turn's own failure", async () => {
+    // Verify finding V1-4: the stop closed the connection first, so the
+    // turn's generic "ACP connection closed" reached the log before the
+    // event saying why the vendor process was stopped.
+    const left = `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow`;
+    const cases: Array<{ flags: string[]; expected: string[] }> = [
+      {
+        flags: ["--report-mode-after-set=auto", "--turn-continues-ms=400"],
+        expected: [
+          `${left}; monad set the session's mode again`,
+          `${left}; monad set the session's mode again`,
+          `${left}, after monad had already set the session's mode again 2 times in this turn, so the session's vendor process was stopped`,
+          "ACP connection closed",
+        ],
+      },
+      {
+        flags: ["--refuse-mode-after=1", "--turn-continues-ms=400"],
+        expected: [
+          `${left}, and setting its mode again failed, so the session's vendor process was stopped: vendor session/set_mode "default" for monad's interactive mode failed: Internal error: fake-agent: refusing set_mode after the first 1`,
+          "ACP connection closed",
+        ],
+      },
+    ];
+    for (const { flags, expected } of cases) {
+      const { manager, store, cwd } = makeHarness(...flags);
+      const record = await manager.create({ cwd, mode: "interactive" });
+      const human = humanChoosing("exit-plan-auto");
+      manager.attach(record.id, human.client);
+
+      const outcome = await manager
+        .prompt(record.id, textPrompt(record.id, "fake-agent:plan-approval"), human.client)
+        .then(
+          (response) => response.stopReason,
+          (error: Error) => `rejected: ${error.message}`,
+        );
+      await until(
+        () => errorMessages(store.replay(record.id)).length >= expected.length,
+        "every error event",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect([flags, outcome]).toEqual([flags, "rejected: ACP connection closed"]);
+      expect([flags, errorMessages(store.replay(record.id))]).toEqual([flags, expected]);
+    }
+  });
 });
 
 describe("a session whose vendor mode cannot be set does not run", () => {
