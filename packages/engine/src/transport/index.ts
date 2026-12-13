@@ -41,6 +41,14 @@ export {
   type HttpStreamOptions,
 } from "@agentclientprotocol/sdk/experimental/http-client";
 
+/**
+ * Specifier of the client transport re-exported above, for a client in
+ * another process that cannot take the re-export: the Node cross-runtime
+ * test (apps/daemon/test/node-client.test.ts) resolves it and hands the
+ * child the resolved file, so the experimental paths stay named here alone.
+ */
+export const HTTP_CLIENT_MODULE = "@agentclientprotocol/sdk/experimental/http-client";
+
 /** The agent connector shape AcpServer accepts (acp.agent(...) satisfies it). */
 export type AcpAgentConnector = NonNullable<AcpServerOptions["agent"]>;
 
