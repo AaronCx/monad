@@ -105,7 +105,13 @@ every request:
 - `/acp`: the ACP agent side over the SDK's Streamable HTTP transport. Methods served:
   `initialize` (advertises `loadSession` and `sessionCapabilities.list`), `session/new`,
   `session/load`, `session/list`, `session/prompt`, `session/cancel`.
-- `/v1/sessions`, `/v1/status`: the control API, plain JSON.
+- `/v1/*`: the control API, plain JSON. `GET /v1/sessions` and `GET /v1/status`; `POST
+  /v1/review` (the review playbook, streamed as ndjson) and `POST /v1/sessions/<id>/mode`; and
+  `POST /v1/shutdown`, which answers `202 {"shuttingDown":true}` and then runs the daemon's one
+  graceful shutdown (cancel in-flight turns, which resolves held permission requests as
+  cancelled, close the backends, the server and the store, remove `monadd.json` and
+  `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
+  closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
 - `/mcp/<sessionId>` (M2): that session's monad-checks tools over Streamable HTTP. This is the
   one route the daemon token does NOT open. It takes only that session's derived mount token,
   `HMAC-SHA256(daemonToken, "mcp-mount:" + sessionId)`, because the credential is handed to the
@@ -138,5 +144,45 @@ daemon start`, `MONAD_GH_BIN` swaps the `gh` the CLI runs for `monad review`, an
 scripts). The four command overrides are split on whitespace: each takes a single path or a
 whole command line such as `bun fake-gh.ts`, so none of them can name a path that contains a
 space.
+
+## Windows
+
+monad runs on macOS, Linux and Windows. Where the OSes differ:
+
+- **Stopping the daemon.** On macOS and Linux, SIGTERM and SIGINT run the graceful shutdown.
+  On Windows, `process.kill(pid, "SIGTERM")` is TerminateProcess: the process ends at once with
+  exit code 1, no handler runs, held permissions vanish, sessions stay marked running, and the
+  discovery files stay behind. So `monad daemon stop` asks over HTTP first, on every OS:
+  `POST /v1/shutdown` with the daemon token. A 2xx means it waits for the pid to exit and
+  removes any discovery file left. A 401 or 403 means a daemon this token does not open (another
+  `MONAD_HOME`, a rotated token): it is never signalled, and the stop fails. Another answer is a
+  daemon that took the token but has no shutdown route (an older monadd), and a timeout or a
+  closed connection is something holding the port without answering: those two fall back to
+  SIGTERM, which is a hard kill on Windows, then remove the discovery files and report the stop
+  as forced. A refused connection with the recorded pid still alive gets a short grace to exit;
+  after that it is never signalled, because the pid may have been reused by an unrelated
+  process, and nothing is removed. Discovery files are only removed while they still name the
+  stopped pid.
+- **File permissions.** The token, `monadd.json` and `monadd.pid` are written with mode 0600,
+  and the state directory, its `logs/`, the database's directory and the per-repository
+  directories under `worktrees/` are created 0700. Those modes mean something on POSIX only. On Windows a mode can only set
+  the read-only attribute, so monad relies on the ACL the files inherit from the per-user
+  profile directory (`%USERPROFILE%\.monad` by default), which admits the user, SYSTEM and
+  Administrators. That is acceptable for a loopback daemon serving its own user. monad adds no
+  ACL dependency. A `MONAD_HOME` outside the profile inherits whatever ACL its location has,
+  so keep it under the profile.
+- **The vendor agent's environment.** On macOS and Linux the vendor gets HOME and a PATH with
+  node (decision record 0005). That cannot run on Windows, so there the vendor gets a fixed
+  list of system variables, looked up by any capitalization, plus the user's PATH and
+  `CLAUDE_AGENT_LOGS`: `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `TEMP`, `TMP`,
+  `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `ProgramData`,
+  `ProgramFiles`, `ProgramFiles(x86)`, `CommonProgramFiles`, `USERNAME`, `USERDOMAIN`,
+  `COMPUTERNAME`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS` and
+  `CLAUDE_CODE_GIT_BASH_PATH` (`WINDOWS_CHILD_ENV_NAMES` in packages/backends/src/claude.ts).
+  None is a credential; monad passes no tokens on any OS. node is looked for on PATH alone
+  (no Homebrew directory), split on ";".
+- **Console windows.** monadd runs detached with no console, so every process it starts (the
+  vendor agent, git, check commands) is spawned with `windowsHide`, or each would open a
+  console window of its own.
 
 This document grows as code lands. Decision records live in `docs/decisions/`.
