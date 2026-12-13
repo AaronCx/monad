@@ -32,7 +32,7 @@ export interface Limits {
 type Ending = "end_turn" | "max_tokens" | "refusal" | "max_steps" | "wall_clock" | "context" | "cancelled";
 /** Token counts are null until a step reports usage. */
 const NO_TOKENS = {
-  /** The first request: the instructions, the tool definitions and the prompts so far. */
+  /** The first request: the instructions, the tool definitions and the prompts so far. Null if it had no count. */
   firstInputTokens: null as number | null,
   /** Totals. Input includes what came from a cache or was written to one. */
   inputTokens: null as number | null,
@@ -232,7 +232,7 @@ export class Turn {
   private count(usage: LanguageModelUsage, inputTokens: number): void {
     const { stats, agent } = this;
     const add = (total: number | null, n: number | undefined) => (n === undefined ? total : (total ?? 0) + n);
-    stats.firstInputTokens ??= inputTokens;
+    stats.firstInputTokens = stats.steps === 1 ? inputTokens : stats.firstInputTokens;
     stats.inputTokens = add(stats.inputTokens, inputTokens);
     stats.outputTokens = add(stats.outputTokens, usage.outputTokens);
     stats.cacheTokens = add(stats.cacheTokens, usage.inputTokenDetails.cacheReadTokens);

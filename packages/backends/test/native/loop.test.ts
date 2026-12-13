@@ -159,6 +159,15 @@ describe("a turn", () => {
     expect(run.stats.at(-1)).toMatchObject({ steps: 1, firstInputTokens: null, inputTokens: null, outputTokens: null });
   });
 
+  test("the size of the first request is not taken from a later one", async () => {
+    const run = await session([
+      [...write("a.txt"), finish("tool-calls", {})],
+      [...say("ok"), finish("stop", { input: 5000, output: 5 })],
+    ]);
+    await run.prompt("go");
+    expect(run.stats.at(-1)).toMatchObject({ steps: 2, firstInputTokens: null, inputTokens: 5000 });
+  });
+
   test("a call counts as one whatever the finish reason says", async () => {
     const run = await session([
       [...write("a.txt"), finish("stop")],
