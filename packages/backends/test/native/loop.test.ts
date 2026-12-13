@@ -284,6 +284,23 @@ describe("several calls in one step", () => {
   });
 });
 
+describe("two calls with the provider's same id", () => {
+  const [first, second] = [write("a.txt", "a", "same"), write("b.txt", "b", "same")];
+  test.each([
+    ["one after the other", [...first, ...second]],
+    ["both begun before either is whole", [...first.slice(0, 3), ...second.slice(0, 3), first[3] as never, second[3] as never]],
+  ])("%s: both are asked about and run", async (_name, parts) => {
+    const run = await session([[...parts, finish("tool-calls")], [...say("ok"), finish()]]);
+    await run.prompt("go");
+    expect(run.client.requests.map(({ toolCall }) => toolCall.title)).toEqual(["Write a.txt", "Write b.txt"]);
+    expect(results(run.log())).toEqual(["wrote 1 bytes to a.txt (created)", "wrote 1 bytes to b.txt (created)"]);
+    const [, assistant, answers] = sent(run.model.doStreamCalls[1]);
+    const ids = (message: typeof assistant) => (message?.content as { toolCallId: string }[]).map(({ toolCallId }) => toolCallId);
+    expect(new Set(ids(assistant)).size).toBe(2);
+    expect(ids(answers)).toEqual(ids(assistant));
+  });
+});
+
 describe("limits", () => {
   test("the step limit: the last step's calls still run", async () => {
     const run = await session(

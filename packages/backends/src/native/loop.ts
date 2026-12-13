@@ -62,6 +62,8 @@ export interface Agent extends Pick<NativeModel, "model" | "settings"> {
 
 interface Call {
   id: string;
+  /** Providers repeat theirs, also within one step. */
+  providerId: string;
   name: string;
   /** Set once the model has finished the call. */
   made?: { toolName: string; input: unknown; invalid?: boolean; error?: unknown };
@@ -252,11 +254,14 @@ export class Turn {
     const messageId = crypto.randomUUID();
     const text = outlet.chunks("agent_message_chunk", messageId);
     const thoughts = outlet.chunks("agent_thought_chunk", messageId);
-    const calls = new Map<string, Call>();
+    const calls: Call[] = [];
     const callFor = (providerId: string, toolName: string): Call => {
-      const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
-      const call = calls.get(providerId) ?? { id: outlet.announce(toolName), name };
-      calls.set(providerId, call);
+      let call = calls.find((each) => each.providerId === providerId && !each.made);
+      if (!call) {
+        const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
+        call = { id: outlet.announce(toolName), providerId, name };
+        calls.push(call);
+      }
       return call;
     };
     const step: Partial<Step> = {};
@@ -322,7 +327,7 @@ export class Turn {
     clearTimeout(silence);
     text.end();
     thoughts.end();
-    return { ...step, text: text.text, calls: [...calls.values()] };
+    return { ...step, text: text.text, calls };
   }
 }
 
