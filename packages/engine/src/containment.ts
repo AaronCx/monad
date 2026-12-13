@@ -362,16 +362,19 @@ function longName(path: string, host: Host): string | undefined {
 
 /**
  * The components of `path` (split on both / and \ on every OS), each as
- * normalizeFileName gives it. A component that looks like an 8.3 alias is
- * replaced by the long name realpath gives for the path up to it, when it
- * resolves, and is null when it does not: an alias that cannot be looked up
- * may name anything in its directory.
+ * normalizeFileName gives it. A leading drive (`D:`) is not part of the
+ * first name: `D:package.json` is package.json in drive D's current
+ * directory. A component that looks like an 8.3 alias is replaced by the
+ * long name realpath gives for the path up to it, when it resolves, and is
+ * null when it does not: an alias that cannot be looked up may name
+ * anything in its directory.
  */
 export function fileNamesOf(path: string, host: ContainmentHost = {}): (string | null)[] {
   const h = hostFrom(host);
   const names: (string | null)[] = [];
   const separator = /[\\/]/g;
-  let start = 0;
+  let start = /^[A-Za-z]:/.test(path) ? 2 : 0;
+  separator.lastIndex = start;
   for (;;) {
     const match = separator.exec(path);
     const end = match ? match.index : path.length;

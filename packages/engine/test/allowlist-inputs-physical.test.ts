@@ -115,6 +115,17 @@ describe("an allowlist input under a name the filesystem matches to it", () => {
     expect(edited("C:\\wt\\src\\a.ts", win32.host())).toBe(false);
   });
 
+  test("a drive-relative location is the name after the drive", () => {
+    // `D:package.json` is package.json in drive D's current directory. At
+    // 11b4e7b the drive's colon read as a stream separator, leaving `d`.
+    for (const path of ["D:package.json", "c:bun.lock", "D:.git", "d:.GIT\\config", "E:yarn.lock."]) {
+      expect([path, isExecAllowlistInput(path), edited(path)]).toEqual([path, true, true]);
+    }
+    for (const path of ["D:src\\a.ts", "D:", "C:\\wt\\a.ts"]) {
+      expect([path, isExecAllowlistInput(path), edited(path)]).toEqual([path, false, false]);
+    }
+  });
+
   test.if(process.platform !== "win32")("a real symlink named otherwise stops the allowlist", () => {
     const wt = realpathSync(mkdtempSync(join(tmpdir(), "monad-input-link-")));
     dirs.push(wt);
