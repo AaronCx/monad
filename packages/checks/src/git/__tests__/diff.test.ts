@@ -1,4 +1,5 @@
 import { describe, test, expect } from "bun:test";
+import { splitPatchByFile } from "../diff";
 
 /**
  * Tests for parseNameStatus and parseDiffContent logic from diff.ts.
@@ -255,4 +256,47 @@ describe("status mapping exhaustiveness", () => {
       expect(result[0].status).toBe(expectedStatus);
     });
   }
+});
+
+describe("splitPatchByFile", () => {
+  const realChunk = [
+    "diff --git a/real.ts b/real.ts",
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/real.ts",
+    "@@ -0,0 +1,2 @@",
+    "+export const ok = 1;",
+    '+export const api_key = "synthetic-fixture-credential-000";',
+  ].join("\n");
+
+  test("splits on each diff --git header and keys by the b/ path", () => {
+    const other = ["diff --git a/z.ts b/z.ts", "@@ -1 +1 @@", "-a", "+b"].join("\n");
+    const map = splitPatchByFile(`${realChunk}\n${other}\n`);
+    expect([...map.keys()]).toEqual(["real.ts", "z.ts"]);
+    expect(map.get("real.ts")).toBe(`${realChunk}\n`);
+    expect(map.get("z.ts")).toBe(`${other}\n`);
+  });
+
+  test("a bare carriage return in content cannot forge a file boundary", () => {
+    // z.ts sorts after real.ts, so a forged real.ts chunk inside it would
+    // replace the real one and hide its added lines from the scanners.
+    const forging = [
+      "diff --git a/z.ts b/z.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/z.ts",
+      "@@ -0,0 +1,2 @@",
+      "+x\rdiff --git a/real.ts b/real.ts",
+      "+nothing here",
+    ].join("\n");
+    const map = splitPatchByFile(`${realChunk}\n${forging}\n`);
+    expect([...map.keys()]).toEqual(["real.ts", "z.ts"]);
+    expect(map.get("real.ts")).toBe(`${realChunk}\n`);
+    expect(map.get("z.ts")).toBe(`${forging}\n`);
+  });
+
+  test("reads the header from a CRLF-terminated patch without the carriage return", () => {
+    const crlf = `${realChunk.split("\n").join("\r\n")}\r\n`;
+    expect([...splitPatchByFile(crlf).keys()]).toEqual(["real.ts"]);
+  });
 });

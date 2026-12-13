@@ -49,14 +49,27 @@ function statusFromCode(code: string): ChangedFile["status"] {
   }
 }
 
+/**
+ * Splits `git diff` output into one patch per file, keyed by the b/ path.
+ * A file boundary is "diff --git " at the start of the output or right after
+ * an LF, and the header is read from the chunk's first line only. A regex
+ * with the m flag would also take a bare CR as a line start, and file
+ * content can hold one: "+x\rdiff --git a/real b/real" inside another file
+ * would forge a later chunk for `real` and replace its patch, so its added
+ * lines would never be scanned.
+ */
 export function splitPatchByFile(diffOutput: string): Map<string, string> {
   const map = new Map<string, string>();
-  const chunks = diffOutput.split(/^diff --git /m).filter((c) => c.length > 0);
-  for (const chunk of chunks) {
-    const headerMatch = chunk.match(/^a\/(.+?) b\/(.+)/m);
+  const header = "diff --git ";
+  // Split right after an LF, keeping it on the chunk it ends.
+  for (const chunk of diffOutput.split(/(?<=\n)(?=diff --git )/)) {
+    if (!chunk.startsWith(header)) {
+      continue;
+    }
+    const headerMatch = chunk.slice(header.length).match(/^a\/(.+?) b\/(.+)/);
     if (headerMatch) {
       const filePath = headerMatch[2] ?? "";
-      map.set(filePath, `diff --git ${chunk}`);
+      map.set(filePath, chunk);
     }
   }
   return map;
