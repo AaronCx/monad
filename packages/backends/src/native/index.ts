@@ -20,7 +20,8 @@ export { type ChecksCaller, httpChecksCaller } from "./tools/checks.ts";
 export { reapNativeLeftovers } from "./tools/shell.ts";
 
 const CLOSE_WAIT_MS = 3000;
-const LIMITS: Limits = { maxSteps: 100, wallClockMs: 3_600_000, firstChunkMs: 600_000, chunkMs: 120_000 };
+/** chunkMs is this long because some servers, Ollama for one, send nothing while a model writes a tool call. */
+const LIMITS: Limits = { maxSteps: 100, wallClockMs: 3_600_000, firstChunkMs: 600_000, chunkMs: 600_000 };
 
 export interface NativeBackendOptions {
   /** Holds one private directory per session for command output. */

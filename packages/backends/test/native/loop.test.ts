@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
@@ -545,6 +545,35 @@ describe("a model that fails", () => {
     // After a finished call there is something to go on with.
     expect(await run.prompt("three")).toMatchObject({ stopReason: "end_turn" });
     expect(existsSync(join(run.cwd, "a.txt"))).toBe(true);
+  });
+
+  test.each([
+    ["before its first output", []],
+    ["in the middle, while it holds back a call it has not finished", say("so")],
+  ])("by default a server may be silent for 600 s: %s", async (_name, parts) => {
+    const run = await session([[...parts, "hang"]]);
+    jest.useFakeTimers(); // These stop Bun.sleep too, but not setImmediate.
+    try {
+      let failure: string | undefined;
+      const turn = run.prompt("go").catch((error) => {
+        failure = String(error);
+      });
+      const settle = async () => {
+        for (let round = 0; round < 50; round += 1) {
+          await new Promise(setImmediate);
+        }
+      };
+      await settle();
+      expect(shape(run.log())).toEqual(["session_created", "prompt", ...(parts.length > 0 ? ["agent_message_chunk"] : [])]);
+      jest.advanceTimersByTime(599_000);
+      await settle();
+      expect(failure).toBeUndefined();
+      jest.advanceTimersByTime(1000);
+      await turn;
+      expect(failure).toBe("Error: the model server sent nothing for 600 s");
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("more than 4 MiB in a step is an error, and nothing of it runs", async () => {
