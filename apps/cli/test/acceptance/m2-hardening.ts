@@ -22,7 +22,8 @@ import {
  *
  *   bun run build
  *   MONAD_E2E=1 MONAD_ACCEPT_DEMO_REPO=<owner>/<repo> bun apps/cli/test/acceptance/m2-hardening.ts \
- *     [--stages checks,review,plain,untrusted,trusted] [--work <dir>] [--tmux <name>]
+ *     [--stages checks,review,plain,untrusted,trusted] [--work <dir>] [--tmux <name>] \
+ *     [--vendor-model <name>]
  *
  * MONAD_ACCEPT_DEMO_REPO names a fixture repository the caller can read with
  * gh. Its contract:
@@ -51,7 +52,7 @@ import {
 const STAGES = ["checks", "review", "plain", "untrusted", "trusted"] as const;
 type Stage = (typeof STAGES)[number];
 
-const args = parseArgs(process.argv.slice(2), ["--work", "--tmux", "--stages"]);
+const args = parseArgs(process.argv.slice(2), ["--work", "--tmux", "--stages", "--vendor-model"]);
 const chosen = (args["--stages"] ?? STAGES.join(",")).split(",");
 for (const name of chosen) {
   if (!(STAGES as readonly string[]).includes(name)) {
