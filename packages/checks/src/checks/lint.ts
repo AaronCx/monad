@@ -17,9 +17,8 @@ function isLintable(path: string): boolean {
   return LINTABLE_EXTENSIONS.has(path.slice(dot).toLowerCase());
 }
 
-async function runCommand(command: string, cwd?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const parts = command.split(/\s+/);
-  const [cmd = "", ...args] = parts;
+async function runCommand(argv: string[], cwd?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const [cmd = "", ...args] = argv;
 
   return new Promise((resolve) => {
     const child = execFile(cmd, args, {
@@ -80,12 +79,22 @@ export interface LintError {
 }
 
 /**
- * A linter on Windows may print `src\a.ts`, while the changed files it is
- * matched against carry git paths, which always use "/". Elsewhere a
- * backslash can be part of a file name, so it is left alone.
+ * A changed file as a linter's argument. The pull request chose the name, so
+ * one that starts like an option ("-") or a file of arguments ("@") is spelled
+ * as a path, which no linter reads as anything else.
+ */
+function lintArgument(path: string): string {
+  return /^[-@]/.test(path) ? `./${path}` : path;
+}
+
+/**
+ * The git path a linter's output names, which is what the changed files it is
+ * matched against carry: without the "./" that lintArgument adds, and on
+ * Windows, where a linter may print `src\a.ts`, with "/". Elsewhere a backslash
+ * can be part of a file name, so it is left alone.
  */
 function lintPath(path: string, platform: NodeJS.Platform): string {
-  return platform === "win32" ? path.replaceAll("\\", "/") : path;
+  return (platform === "win32" ? path.replaceAll("\\", "/") : path).replace(/^\.\//, "");
 }
 
 /** Findings from linter output. The platform is a parameter for tests. */
@@ -163,11 +172,11 @@ export async function checkLint(
     };
   }
 
-  let command: string;
+  let argv: string[];
   let kind: LinterKind | null = null;
 
   if (config.command) {
-    command = config.command;
+    argv = config.command.split(/\s+/);
   } else {
     const detected = detectLinter(cwd, trust);
     if (!detected) {
@@ -179,12 +188,14 @@ export async function checkLint(
         details: { skipped: true },
       };
     }
-    command = `${detected.commandPrefix} ${lintableFiles.join(" ")}`;
+    // A file name is one argument whatever it holds, spaces included.
+    argv = [...detected.commandPrefix.split(" "), ...lintableFiles.map(lintArgument)];
     kind = detected.kind;
   }
+  const command = argv.join(" ");
 
   try {
-    const result = await runCommand(command, cwd);
+    const result = await runCommand(argv, cwd);
 
     if (result.exitCode === 0) {
       return {
