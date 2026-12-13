@@ -5,10 +5,11 @@
  * experimental paths touches exactly one file.
  *
  * Liveness: the SDK only tears a connection down on an explicit HTTP DELETE
- * (dist/server.js handleDelete -> registry.remove -> shutdown). When a
+ * (dist/transports/server.js handleDelete -> registry.remove ->
+ * connection.shutdown in dist/transports/connection.js). When a
  * client dies abruptly (SIGKILL, network drop) its SSE GET socket closes
  * without a DELETE; the SDK merely releases the mailbox lease
- * (dist/server-sse.js cancel -> lease.release) and the connection stays
+ * (dist/transports/server-sse.js cancel -> lease.release) and the connection stays
  * registered forever with connection.closed never settling, so delegated
  * requests toward that client hang. Because the node:http server here is
  * ours, per-connection SSE sockets are observable: every SSE GET carries the

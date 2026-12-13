@@ -1,6 +1,7 @@
 /**
- * Standalone fake ACP agent over stdio, modeled on the SDK's
- * dist/examples/agent.js but built with the stable agent() builder API.
+ * Standalone fake ACP agent over stdio, modeled on the SDK's example agent
+ * (dist/examples/agent.js in SDK 1.x; 2.x no longer publishes examples) but
+ * built with the stable agent() builder API.
  * Tests spawn it as a subprocess: `bun fake-agent.ts [flags]`. No Claude
  * auth, no network, deterministic output.
  *

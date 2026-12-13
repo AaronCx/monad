@@ -79,7 +79,7 @@ const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
  * vendor tree provisioned from the hint runs the version the checkout is
  * tested against. A backends test keeps it equal to the installed version.
  */
-export const CLAUDE_AGENT_ACP_VERSION = "0.70.0";
+export const CLAUDE_AGENT_ACP_VERSION = "0.117.1";
 
 /**
  * The adapter entry installed for `root`, read from the package's own
