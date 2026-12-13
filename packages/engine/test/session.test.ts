@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
@@ -345,6 +345,29 @@ describe("the trust level of a session created without one", () => {
     symlinkSync(worktree, link);
     expect((await manager.create({ cwd: link })).trust).toBe("untrusted");
     expect((await manager.create({ cwd: join(link, "not-yet") })).trust).toBe("untrusted");
+  });
+
+  test("a cwd that is relative or has a . or .. segment is never trusted by default", async () => {
+    const { home, manager } = managerWithHome();
+    const worktree = join(home, "worktrees", "0123456789ab", "session-one");
+    mkdirSync(join(worktree, "src"), { recursive: true });
+    // Verify finding FX-2: a symlink into a worktree subdirectory, then up
+    // one. Resolved lexically first, the path is the directory beside the
+    // link; the kernel follows the link first and puts the vendor in the
+    // worktree itself.
+    const link = join(scratchDir("monad-trust-dotdot-"), "link");
+    symlinkSync(join(worktree, "src"), link);
+    const cwd = `${link}/..`;
+    const kernelCwd = Bun.spawnSync(["/bin/pwd", "-P"], { cwd }).stdout.toString().trim();
+    expect(kernelCwd).toBe(realpathSync(worktree));
+    expect((await manager.create({ cwd })).trust).toBe("untrusted");
+
+    // A plain directory is trusted spelled plainly, and not spelled oddly.
+    const plain = scratchDir("monad-trust-plain-");
+    expect((await manager.create({ cwd: plain })).trust).toBe("trusted");
+    for (const spelled of [`${plain}/.`, `${plain}/sub/..`, "relative/dir", "."]) {
+      expect([spelled, (await manager.create({ cwd: spelled })).trust]).toEqual([spelled, "untrusted"]);
+    }
   });
 
   test("the cwd of a stored session with a pull request, or inside it, is untrusted", async () => {

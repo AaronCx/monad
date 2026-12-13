@@ -1,3 +1,4 @@
+import { isAbsolute, sep } from "node:path";
 import {
   type PromptRequest,
   type PromptResponse,
@@ -320,9 +321,21 @@ export class SessionManager {
    * through its longest existing ancestor. A level the caller names is its
    * own decision and is kept: the review playbook names the level it
    * resolved for its PR, from the PR's origin or the human's --trust.
+   *
+   * A cwd that is relative or has a "." or ".." segment is never trusted by
+   * default. monad must judge the directory the vendor process will actually
+   * run in, and for those spellings it cannot: realpathDeep resolves ".."
+   * lexically before it follows symlinks, while the kernel follows them
+   * first, so `<symlink into a worktree subdirectory>/..` would be judged as
+   * the directory beside the link and opened in the worktree. A relative cwd
+   * depends on whichever process resolves it. `monad run` sends an absolute
+   * physical path, so only a client that spells a path oddly gets this.
    */
   private defaultTrust(mode: SessionMode, cwd: string): TrustLevel {
     if (mode !== "interactive") {
+      return "untrusted";
+    }
+    if (!isAbsolute(cwd) || cwd.split(sep).some((segment) => segment === "." || segment === "..")) {
       return "untrusted";
     }
     const real = realpathDeep(cwd);
