@@ -586,6 +586,182 @@ describe("a vendor mode the session does not allow", () => {
     }
   });
 
+  test("closing the session or stopping the daemon while monad sets the mode adds no reason of its own", async () => {
+    // Verify finding R5-1: close and shutdown keep the backend in the live
+    // map while it closes, so monad's set_mode for a vendor switch, or an
+    // in-place switch, that then failed on the closed connection logged that
+    // it had stopped the vendor process, after the turn's own failure.
+    class ClosingHeldBackend extends ModalBackend {
+      heldModes: Deferred<string | undefined>[] = [];
+      /** Like the real connection: closing it fails every request in flight. */
+      closeFailsModes = true;
+
+      override async setSessionMode(mode: string): Promise<string | undefined> {
+        this.modesSet.push(mode);
+        const held = deferred<string | undefined>();
+        this.heldModes.push(held);
+        return await held.promise;
+      }
+
+      override async close(): Promise<void> {
+        for (const turn of this.pendingTurns) {
+          turn.reject(new Error("ACP connection closed"));
+        }
+        if (this.closeFailsModes) {
+          for (const held of this.heldModes) {
+            held.reject(new Error("ACP connection closed"));
+          }
+        }
+        // The vendor process takes a while to exit after that.
+        await Bun.sleep(5);
+        await super.close();
+      }
+    }
+    const stops = [
+      {
+        stop: "close",
+        run: (manager: SessionManager, id: string) => manager.close(id),
+        logged: ["ACP connection closed", "closed"],
+      },
+      { stop: "shutdown", run: (manager: SessionManager) => manager.shutdown(), logged: ["ACP connection closed"] },
+    ];
+    const inFlight: Array<{
+      label: string;
+      closeFailsModes: boolean;
+      /** Puts something in flight before the stop; returns the switch's outcome, if it starts one. */
+      before: (manager: SessionManager, id: string, backend: ClosingHeldBackend) => Promise<string> | undefined;
+      /** Runs after the stop has begun and before it ends. */
+      during: (backend: ClosingHeldBackend) => void;
+      modesSet: string[];
+      switched?: string;
+    }> = [
+      {
+        label: "monad's set_mode fails on the closed connection",
+        closeFailsModes: true,
+        before: (_manager, _id, backend) => {
+          backend.hooks.onVendorModeChange("default");
+          return undefined;
+        },
+        during: () => {},
+        modesSet: ["review"],
+      },
+      {
+        label: "monad's set_mode succeeds while the backend closes",
+        closeFailsModes: false,
+        before: (_manager, _id, backend) => {
+          backend.hooks.onVendorModeChange("default");
+          return undefined;
+        },
+        during: (backend) => backend.heldModes[0]!.resolve(undefined),
+        modesSet: ["review"],
+      },
+      {
+        label: "the vendor's report arrives while the backend closes",
+        closeFailsModes: true,
+        before: () => undefined,
+        during: (backend) => backend.hooks.onVendorModeChange("default"),
+        modesSet: [],
+      },
+      {
+        label: "an in-place switch fails on the closed connection",
+        closeFailsModes: true,
+        before: (manager, id) =>
+          manager.setMode(id, "fix").then(
+            () => "switched",
+            (error: Error) => error.message,
+          ),
+        during: () => {},
+        modesSet: ["fix"],
+        switched: "ACP connection closed",
+      },
+    ];
+    for (const { stop, run, logged } of stops) {
+      for (const { label, closeFailsModes, before, during, modesSet, switched } of inFlight) {
+        const at = `${stop}: ${label}`;
+        const store = openStore();
+        const backends: ClosingHeldBackend[] = [];
+        const manager = new SessionManager({
+          store,
+          createBackend: (_record, hooks) => {
+            const backend = new ClosingHeldBackend(hooks);
+            backends.push(backend);
+            return backend;
+          },
+        });
+        const record = await manager.create({ cwd: "/tmp/repo", mode: "review", trust: "untrusted" });
+        const backend = backends[0]!;
+        backend.closeFailsModes = closeFailsModes;
+        const turn = manager.prompt(record.id, makePrompt(record.id)).catch((error: Error) => error.message);
+        await Bun.sleep(1);
+        const switching = before(manager, record.id, backend);
+        await Bun.sleep(1);
+
+        const stopped = run(manager, record.id);
+        during(backend);
+        await stopped;
+        expect([at, await turn, await switching]).toEqual([at, "ACP connection closed", switched]);
+        await Bun.sleep(5);
+        expect([at, backend.modesSet, backend.closed, manager.activeBackends()]).toEqual([at, modesSet, true, []]);
+        const messages = store
+          .replay(record.id)
+          .filter((event) => event.kind === "error" || event.kind === "closed")
+          .map((event) => (event.kind === "closed" ? "closed" : (event.payload as { message: string }).message));
+        expect([at, messages]).toEqual([at, logged]);
+      }
+    }
+  });
+
+  test("a backend whose close fails is still the live one, and monad still answers its vendor", async () => {
+    // Closing a backend takes it out of the answer while it closes. A close
+    // that fails leaves it in the session, running for all monad knows, so
+    // a mode its vendor leaves for must still be set again.
+    class UnclosableBackend extends ModalBackend {
+      override async close(): Promise<void> {
+        throw new Error("cannot stop");
+      }
+    }
+    const stops = [
+      { stop: "close", run: (manager: SessionManager, id: string) => manager.close(id) },
+      { stop: "shutdown", run: (manager: SessionManager) => manager.shutdown() },
+    ];
+    for (const { stop, run } of stops) {
+      const store = openStore();
+      const backends: UnclosableBackend[] = [];
+      const manager = new SessionManager({
+        store,
+        createBackend: (_record, hooks) => {
+          const backend = new UnclosableBackend(hooks);
+          backends.push(backend);
+          return backend;
+        },
+      });
+      const record = await manager.create({ cwd: "/tmp/repo", mode: "review", trust: "untrusted" });
+      const backend = backends[0]!;
+
+      const stopped = await run(manager, record.id).then(
+        () => "stopped",
+        (error: Error) => error.message,
+      );
+      backend.hooks.onVendorModeChange("default");
+      await Bun.sleep(1);
+      expect([stop, stopped, backend.modesSet, manager.activeBackends()]).toEqual([
+        stop,
+        "cannot stop",
+        ["review"],
+        [{ sessionId: record.id, backend: "claude-acp" }],
+      ]);
+      expect([stop, errorPayloads(store.replay(record.id))]).toEqual([
+        stop,
+        [
+          {
+            message: `the vendor switched this session to its "default" mode, which monad's review mode does not allow; monad set the session's mode again`,
+            reportedModeId: "default",
+          },
+        ],
+      ]);
+    }
+  });
+
   test("a backend a mode switch replaced while monad waited for it to start gets nothing from monad's answer", async () => {
     // The same gap at restoreVendorMode's other wait. Reports raised while
     // the backend was starting resumed after a switch that opens the vendor
