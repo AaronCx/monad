@@ -339,9 +339,18 @@ export function normalizeFileName(name: string): string {
     .toLowerCase();
 }
 
-/** A name that may be an 8.3 alias of another (PACKAG~1.JSO): "~" then a digit. */
+/**
+ * A name that may be a generated 8.3 alias of another (PACKAG~1.JSO, GIT~1),
+ * as Windows matches it: a base of at most eight characters holding "~" and
+ * a digit, then at most one dot and at most three characters. Only win32 has
+ * these aliases; on POSIX such a name is just that name.
+ */
 function looksLikeShortName(name: string): boolean {
-  return /~\d/.test(name);
+  const normalized = normalizeFileName(name);
+  const dot = normalized.indexOf(".");
+  const base = dot === -1 ? normalized : normalized.slice(0, dot);
+  const extension = dot === -1 ? "" : normalized.slice(dot + 1);
+  return base.length <= 8 && extension.length <= 3 && !extension.includes(".") && /~\d/.test(base);
 }
 
 /** The last component of what realpath gives an absolute `path`, if it resolves. */
@@ -364,10 +373,10 @@ function longName(path: string, host: Host): string | undefined {
  * The components of `path` (split on both / and \ on every OS), each as
  * normalizeFileName gives it. A leading drive (`D:`) is not part of the
  * first name: `D:package.json` is package.json in drive D's current
- * directory. A component that looks like an 8.3 alias is replaced by the
- * long name realpath gives for the path up to it, when it resolves, and is
- * null when it does not: an alias that cannot be looked up may name
- * anything in its directory.
+ * directory. On win32, a component that may be an 8.3 alias
+ * (looksLikeShortName) is replaced by the long name realpath gives for the
+ * path up to it, when it resolves, and is null when it does not: an alias
+ * that cannot be looked up may name anything in its directory.
  */
 export function fileNamesOf(path: string, host: ContainmentHost = {}): (string | null)[] {
   const h = hostFrom(host);
@@ -380,7 +389,7 @@ export function fileNamesOf(path: string, host: ContainmentHost = {}): (string |
     const end = match ? match.index : path.length;
     const component = path.slice(start, end);
     if (component.length > 0) {
-      if (looksLikeShortName(component)) {
+      if (h.win32 && looksLikeShortName(component)) {
         const long = longName(path.slice(0, end), h);
         names.push(long === undefined ? null : normalizeFileName(long));
       } else {

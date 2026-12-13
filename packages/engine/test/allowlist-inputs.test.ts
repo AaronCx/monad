@@ -115,7 +115,9 @@ describe("allowlist input names are normalized", () => {
   test("on POSIX a file really named like an alias is that file", () => {
     const fs = new FakeFs("posix").file("/wt/PACKAG~1.JSO").file("/wt/package.json");
     expect(editedExecAllowlistInputs(grantedEdit("/wt/PACKAG~1.JSO"), fs.host())).toBe(false);
-    expect(editedExecAllowlistInputs(grantedEdit("/wt/PACKAG~2.JSO"), fs.host())).toBe(true);
+    // POSIX has no 8.3 aliases, so a name that does not exist is not one
+    // either (verify pass F3; short-name-alias.test.ts).
+    expect(editedExecAllowlistInputs(grantedEdit("/wt/PACKAG~2.JSO"), fs.host())).toBe(false);
   });
 
   test("once such an edit is granted, every execute forwards", () => {
