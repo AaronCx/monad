@@ -21,6 +21,9 @@ import { SessionStore } from "../src/store.ts";
  * mode, and stops applying at all once the session has edited package.json or
  * a lockfile. Everything here drives the real SessionManager and the real
  * store, so the allowlist is exercised exactly as the daemon reads it.
+ *
+ * The sessions are trusted ones, because only a trusted session has a list
+ * that grants anything; untrusted-exec.test.ts has the untrusted ones.
  */
 
 let dirs: string[] = [];
@@ -191,7 +194,7 @@ async function startFixSession(
   const record = harness.manager.createRecord({
     cwd: repo.path,
     mode: "review",
-    trust: "untrusted",
+    trust: "trusted",
     base: repo.baseSha,
     head: repo.headSha,
     pr: options.withPr ? prFor(repo) : undefined,
@@ -237,7 +240,7 @@ describe("the fix exec allowlist is frozen at the base commit", () => {
     expect(harness.manager.get(id)?.execAllowlist).not.toContain("bun run build");
   });
 
-  test("an untrusted session with no base gets the git prefixes alone", async () => {
+  test("an untrusted session with no base gets an empty list", async () => {
     const repo = makeRepo();
     const { store } = openStore();
     const harness = makeManager(store);
@@ -248,10 +251,7 @@ describe("the fix exec allowlist is frozen at the base commit", () => {
     });
     await harness.manager.activate(record.id);
     await harness.manager.setMode(record.id, "fix");
-    const frozen = harness.manager.get(record.id)?.execAllowlist ?? [];
-    expect(frozen).toContain("git status");
-    expect(frozen).not.toContain("bun run test");
-    expect(frozen).not.toContain("bun test");
+    expect(harness.manager.get(record.id)?.execAllowlist).toEqual([]);
   });
 
   test("a trusted session with no PR falls back to its own worktree manifest", async () => {

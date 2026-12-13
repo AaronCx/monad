@@ -19,6 +19,7 @@ import { bashRequest } from "./fixtures/claude-agent-acp-0.117.1.ts";
 
 const CONTEXT = {
   worktree: "/work/repo",
+  trust: "trusted" as const,
   execAllowlist: execAllowlistFromManifest(undefined),
   execAllowlistInputsEdited: false,
 };

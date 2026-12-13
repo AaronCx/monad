@@ -46,6 +46,7 @@ function edit(path: string): RequestPermissionRequest {
 function fixVerdict(worktree: string, path: string, containment?: ContainmentHost): string {
   return decideFixPermission(edit(path), {
     worktree,
+    trust: "trusted",
     execAllowlist: [],
     execAllowlistInputsEdited: false,
     containment,

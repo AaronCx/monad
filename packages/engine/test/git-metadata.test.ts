@@ -86,7 +86,7 @@ function edit(path: string, kind: "edit" | "delete" | "move" = "edit"): RequestP
 }
 
 function context(worktree: string) {
-  return { worktree, execAllowlist: ["git status", "git commit"], execAllowlistInputsEdited: false };
+  return { worktree, trust: "trusted" as const, execAllowlist: ["git status", "git commit"], execAllowlistInputsEdited: false };
 }
 
 describe("the fix policy never grants an edit of a worktree's .git", () => {

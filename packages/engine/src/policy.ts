@@ -5,7 +5,12 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
-import type { PermissionResolutionMeta, SessionId, SessionMode } from "@aaroncx/protocol";
+import type {
+  PermissionResolutionMeta,
+  SessionId,
+  SessionMode,
+  TrustLevel,
+} from "@aaroncx/protocol";
 import {
   type ContainmentHost,
   componentsInside,
@@ -856,8 +861,17 @@ export interface FixPolicyContext {
    */
   containment?: ContainmentHost;
   /**
-   * Execute prefixes allowed without a human: git status/diff/add/commit/
-   * log/show plus the repo's lint/typecheck/test/build scripts.
+   * The session's trust level (decision record 0009). Unless it is
+   * "trusted", every execute request goes to a human, whatever execAllowlist
+   * holds: what an allowlisted command runs is up to the directory it runs
+   * in (the scripts' own files, the hooks and config git reads there), and
+   * an untrusted session's directory is someone else's.
+   */
+  trust: TrustLevel;
+  /**
+   * Execute prefixes a trusted session runs without a human: git status/
+   * diff/add/commit/log/show plus the repo's lint/typecheck/test/build
+   * scripts.
    *
    * Frozen once at fix-mode entry from a trusted source (the PR base commit)
    * and passed in. It is NEVER recomputed from the worktree mid-session: the
@@ -1387,9 +1401,10 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
  * one it cannot place is rejected) and is spelled in the one form the
  * vendor's file tool opens as written (vendorOpensAsWritten: absolute,
  * trimmed, NFC; another spelling inside forwards to the human, since the
- * tool rewrites it first). Allowlisted executes run without a human;
- * every other execute (git push included) forwards to the attached human
- * exactly as interactive does, and is held when nobody is attached.
+ * tool rewrites it first). In a trusted session allowlisted executes run
+ * without a human; every other execute (git push included), and in any other
+ * session every execute, forwards to the attached human exactly as
+ * interactive does, and is held when nobody is attached.
  * An allowlisted prefix only counts on a single unchained command: anything
  * with shell control syntax outside quotes forwards, so `git push` cannot
  * ride in behind `git commit -m x &&`.
@@ -1475,6 +1490,11 @@ function fixVerdictFor(
       return forward ? { kind: "forward" } : { kind: "allow" };
     }
     case "execute": {
+      if (context.trust !== "trusted") {
+        // Decided here and not only by what freezeExecAllowlist stores, so a
+        // record whose list was frozen before this rule grants nothing.
+        return { kind: "forward" };
+      }
       if (context.execAllowlistInputsEdited) {
         // package.json or a lockfile has been edited in this session, so the
         // frozen allowlist no longer describes what its entries run. Every
@@ -1536,6 +1556,8 @@ export interface PolicySessionContext {
   mode: SessionMode;
   /** The session cwd; for review/fix sessions this is the worktree. */
   cwd: string;
+  /** The session's trust level. Absent is read as untrusted: default deny. */
+  trust?: TrustLevel;
   /**
    * The fix policy's execute allowlist as frozen on the session record at
    * fix-mode entry (decision record 0009). Absent means no list was frozen,
@@ -1566,9 +1588,10 @@ export interface ModeAwarePolicyOptions {
 /**
  * The daemon's default policy: dispatches on the session's stored mode.
  * interactive forwards to the attached human (M1 behavior); review decides
- * everything itself; fix decides reads/edits/allowlisted executes and
- * forwards the rest to the human. Every decision lands in the log as
- * permission_resolved with by: policy:review / policy:fix / human.
+ * everything itself; fix decides reads, edits and, in a trusted session,
+ * allowlisted executes, and forwards the rest to the human. Every decision
+ * lands in the log as permission_resolved with by: policy:review /
+ * policy:fix / human.
  */
 export class ModeAwarePermissionPolicy implements PermissionPolicy {
   private readonly hooks: PermissionPolicyHooks;
@@ -1610,7 +1633,8 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
               worktree: context.cwd,
               // Frozen on the record at fix-mode entry, never recomputed from
               // the worktree the agent is editing (decision record 0009).
-              // Both fields default to the denying answer.
+              // All three fields default to the denying answer.
+              trust: context.trust ?? "untrusted",
               execAllowlist: context.execAllowlist ?? [],
               execAllowlistInputsEdited: context.execAllowlistInputsEdited ?? true,
             });

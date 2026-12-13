@@ -300,10 +300,11 @@ export class SessionManager {
             return {
               mode: record.mode,
               cwd: record.cwd,
+              trust: record.trust,
               // Frozen at fix-mode entry (decision record 0009). Reading it
               // off the record rather than off the worktree is the whole
               // point: the worktree is what the agent edits. Only fix mode
-              // consults either field, so only fix mode pays for the scan.
+              // consults these fields, so only fix mode pays for the scan.
               execAllowlist: record.execAllowlist,
               execAllowlistInputsEdited: this.editedExecAllowlistInputs(id),
             };
@@ -867,14 +868,16 @@ export class SessionManager {
    * (decision record 0009, finding 3).
    *
    * Order, strictest first:
-   * 1. A review-derived session reads `git show <baseSha>:package.json`. The
+   * 1. A session that is not trusted gets an empty list: every command it
+   *    asks to run goes to a human. The policy decides that by itself too
+   *    (FixPolicyContext.trust), for records frozen before this rule.
+   * 2. A review-derived session reads `git show <baseSha>:package.json`. The
    *    base is the last state a repo maintainer approved, and open decision 4
    *    picks it over the fix-entry state deliberately: an earlier legitimate
    *    fix commit adding a script is the cost, and it is a cheap one (that
    *    command forwards to the human once instead of running unattended).
-   * 2. A trusted session with no PR (you switched `monad run` to fix in your
+   * 3. A trusted session with no PR (you switched `monad run` to fix in your
    *    own repo) reads the worktree's package.json, which is yours.
-   * 3. Anything else gets the git prefixes alone.
    *
    * Written exactly once. A session already carrying a list keeps it, so a
    * second `--mode fix` cannot refresh it against an edited worktree.
@@ -886,14 +889,14 @@ export class SessionManager {
     }
     const baseSha = record.pr?.baseSha ?? record.base;
     let allowlist: string[];
-    if (baseSha !== undefined && baseSha.length > 0) {
+    if (record.trust !== "trusted") {
+      allowlist = [];
+    } else if (baseSha !== undefined && baseSha.length > 0) {
       allowlist = execAllowlistFromManifest(
         await readFileAtRef(record.cwd, baseSha, "package.json"),
       );
-    } else if (record.trust === "trusted") {
-      allowlist = fixExecAllowlist(record.cwd);
     } else {
-      allowlist = execAllowlistFromManifest(undefined);
+      allowlist = fixExecAllowlist(record.cwd);
     }
     this.store.setExecAllowlist(id, allowlist);
   }

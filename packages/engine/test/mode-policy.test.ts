@@ -162,7 +162,7 @@ describe("decideFixPermission", () => {
   }
 
   function fixContext(worktree: string) {
-    return { worktree, execAllowlist: fixExecAllowlist(worktree) };
+    return { worktree, trust: "trusted" as const, execAllowlist: fixExecAllowlist(worktree) };
   }
 
   test("allows an edit whose locations resolve inside the worktree", () => {
@@ -387,6 +387,7 @@ describe("the frozen exec allowlist (finding 3)", () => {
     );
     const context = {
       worktree,
+      trust: "trusted" as const,
       execAllowlist: fixExecAllowlist(worktree),
       execAllowlistInputsEdited: true,
     };
@@ -630,6 +631,7 @@ describe("ModeAwarePermissionPolicy", () => {
       const { policy, resolved } = makeModePolicy({
         mode,
         cwd: "/tmp",
+        trust: "trusted",
         execAllowlist: [],
         execAllowlistInputsEdited: false,
       });
@@ -682,7 +684,7 @@ describe("ModeAwarePermissionPolicy", () => {
     // worktree's own package.json would have allowed this command in M2.
     const worktree = mkdtempSync(join(tmpdir(), "monad-fix-nolist-"));
     writeFileSync(join(worktree, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
-    const { policy, statuses } = makeModePolicy({ mode: "fix", cwd: worktree });
+    const { policy, statuses } = makeModePolicy({ mode: "fix", cwd: worktree, trust: "trusted" });
     const held = policy.request(
       SESSION_ID,
       request({ name: "Bash", kind: "execute", rawInput: { command: "bun run test" } }),
@@ -692,6 +694,19 @@ describe("ModeAwarePermissionPolicy", () => {
     expect(statuses).toEqual(["waiting_for_permission"]);
     policy.cancel(SESSION_ID);
     expect((await held).outcome).toEqual({ outcome: "cancelled" });
+  });
+
+  test("fix: a context with no trust level forwards every execute, allowlisted or not", async () => {
+    const { policy, resolved } = makeModePolicy({
+      mode: "fix",
+      cwd: "/tmp",
+      execAllowlist: ["git status"],
+      execAllowlistInputsEdited: false,
+    });
+    const human = humanAnswering("reject");
+    await policy.request(SESSION_ID, bashRequest("git status", "/tmp"), human.client);
+    expect(human.asked).toBe(1);
+    expect(resolved[0]?.meta.by).toBe("human");
   });
 
   test("fix: forwards git push to the attached human (answered by: human)", async () => {
@@ -751,6 +766,7 @@ describe("ModeAwarePermissionPolicy", () => {
     const { policy, statuses, requested, resolved } = makeModePolicy({
       mode: "fix",
       cwd: worktree,
+      trust: "trusted",
       execAllowlist: ["git status"],
       execAllowlistInputsEdited: false,
     });
@@ -873,7 +889,7 @@ describe("tool identity on adapter 0.117.1 requests", () => {
     expect(permissionToolNameTrusted(spoof)).toBe("Bash");
     expect(isMonadChecksTool(spoof)).toBe(false);
     expect(decideReviewPermission(spoof).kind).toBe("reject");
-    expect(decideFixPermission(spoof, { worktree: "/tmp", execAllowlist: [] })).toEqual({
+    expect(decideFixPermission(spoof, { worktree: "/tmp", trust: "trusted", execAllowlist: [] })).toEqual({
       kind: "forward",
     });
   });
@@ -897,7 +913,7 @@ describe("tool identity on adapter 0.117.1 requests", () => {
       expect(permissionToolNameTrusted(params)).toBeUndefined();
       expect(isMonadChecksTool(params)).toBe(false);
       expect(decideReviewPermission(params).kind).toBe("reject");
-      expect(decideFixPermission(params, { worktree: "/tmp", execAllowlist: [] })).toEqual({
+      expect(decideFixPermission(params, { worktree: "/tmp", trust: "trusted", execAllowlist: [] })).toEqual({
         kind: "forward",
       });
     }
@@ -938,7 +954,7 @@ describe("tool identity on adapter 0.117.1 requests", () => {
     expect(permissionToolNameTrusted(params)).toBeUndefined();
     expect(isMonadChecksTool(params)).toBe(false);
     expect(decideReviewPermission(params).kind).toBe("reject");
-    expect(decideFixPermission(params, { worktree: "/tmp", execAllowlist: [] })).toEqual({
+    expect(decideFixPermission(params, { worktree: "/tmp", trust: "trusted", execAllowlist: [] })).toEqual({
       kind: "forward",
     });
   });
@@ -963,6 +979,7 @@ describe("tool identity on the old 0.70.0 shapes (the safe side)", () => {
   test("fix does not auto-allow the title spoof either; it forwards", () => {
     const verdict = decideFixPermission(spoofedChecksRequest(), {
       worktree: "/tmp",
+      trust: "trusted",
       execAllowlist: [],
     });
     expect(verdict).toEqual({ kind: "forward" });
@@ -1056,7 +1073,7 @@ describe("monad-checks recognition", () => {
     for (const params of [secondServerChecksRequest(), projectServerChecksRequest()]) {
       expect(isMonadChecksTool(params)).toBe(false);
       expect(decideReviewPermission(params).kind).toBe("reject");
-      expect(decideFixPermission(params, { worktree: "/tmp", execAllowlist: [] })).toEqual({
+      expect(decideFixPermission(params, { worktree: "/tmp", trust: "trusted", execAllowlist: [] })).toEqual({
         kind: "forward",
       });
     }
@@ -1087,7 +1104,7 @@ describe("monad-checks recognition", () => {
       expect(permissionToolNameTrusted(params)).toBe("mcp__monad-checks__run_checks");
       expect(isMonadChecksTool(params)).toBe(false);
       expect(decideReviewPermission(params).kind).toBe("reject");
-      expect(decideFixPermission(params, { worktree: "/tmp", execAllowlist: [] })).toEqual({
+      expect(decideFixPermission(params, { worktree: "/tmp", trust: "trusted", execAllowlist: [] })).toEqual({
         kind: "forward",
       });
     }
@@ -1112,7 +1129,7 @@ describe("monad-checks recognition", () => {
     expect(permissionToolNameTrusted(params)).toBe("mcp__monad-checks__run_checks");
     expect(isMonadChecksTool(params)).toBe(false);
     expect(decideReviewPermission(params).kind).toBe("reject");
-    expect(decideFixPermission(params, { worktree: "/tmp", execAllowlist: [] })).toEqual({
+    expect(decideFixPermission(params, { worktree: "/tmp", trust: "trusted", execAllowlist: [] })).toEqual({
       kind: "forward",
     });
   });
@@ -1191,7 +1208,7 @@ describe("a missing tool kind is the least trusted kind", () => {
 
   test("fix forwards every request with no kind but a named plan approval, even an in-worktree write or an allowlisted command", () => {
     const worktree = mkdtempSync(join(tmpdir(), "monad-fix-kindless-"));
-    const context = { worktree, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
+    const context = { worktree, trust: "trusted" as const, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
     // With their kinds, these two would be allowed without a human.
     expect(decideFixPermission(writeRequest(worktree), context)).toEqual({ kind: "allow" });
     expect(decideFixPermission(bashRequest("git status", worktree), context)).toEqual({
@@ -1222,6 +1239,7 @@ describe("a missing tool kind is the least trusted kind", () => {
         const { policy, resolved } = makeModePolicy({
           mode,
           cwd: worktree,
+          trust: "trusted",
           execAllowlist: ["git status"],
           execAllowlistInputsEdited: false,
         });
@@ -1270,7 +1288,7 @@ describe("a missing tool kind is the least trusted kind", () => {
  */
 describe("the trusted tool name outranks a contradicting kind", () => {
   const worktree = mkdtempSync(join(tmpdir(), "monad-name-over-kind-"));
-  const fixContext = { worktree, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
+  const fixContext = { worktree, trust: "trusted" as const, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
 
   /** The s6a ExitPlanMode request, real options in their real order, relabeled. */
   function exitPlanAs(kind: ToolCallUpdate["kind"] | "missing"): RequestPermissionRequest {
@@ -1283,6 +1301,7 @@ describe("the trusted tool name outranks a contradicting kind", () => {
     const { policy, resolved } = makeModePolicy({
       mode,
       cwd: worktree,
+      trust: "trusted",
       execAllowlist: ["git status"],
       execAllowlistInputsEdited: false,
     });
@@ -1404,7 +1423,7 @@ describe("the trusted tool name outranks a contradicting kind", () => {
  */
 describe("a contradicted or unreadable vendor name never makes a request more trusted", () => {
   const worktree = mkdtempSync(join(tmpdir(), "monad-name-claims-"));
-  const fixContext = { worktree, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
+  const fixContext = { worktree, trust: "trusted" as const, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
 
   /** The legacy permission rule a 0.70.0 option carried, naming `toolName`. */
   function ruleTargetMeta(toolName: string) {
@@ -1459,6 +1478,7 @@ describe("a contradicted or unreadable vendor name never makes a request more tr
     const { policy, resolved } = makeModePolicy({
       mode,
       cwd: worktree,
+      trust: "trusted",
       execAllowlist: ["git status"],
       execAllowlistInputsEdited: false,
     });
@@ -1701,6 +1721,7 @@ describe("a legacy rule that is present but not in its shape is a malformed clai
     const { policy, resolved } = makeModePolicy({
       mode,
       cwd: worktree,
+      trust: "trusted",
       execAllowlist: ["git status"],
       execAllowlistInputsEdited: false,
     });
@@ -1732,7 +1753,7 @@ describe("a legacy rule that is present but not in its shape is a malformed clai
         false,
       ]);
       expect([stray, decideReviewPermission(params).kind]).toEqual([stray, "reject"]);
-      expect([stray, decideFixPermission(params, { worktree, execAllowlist: [] })]).toEqual([
+      expect([stray, decideFixPermission(params, { worktree, trust: "trusted", execAllowlist: [] })]).toEqual([
         stray,
         { kind: "forward" },
       ]);
@@ -1810,7 +1831,7 @@ describe("a legacy rule that is present but not in its shape is a malformed clai
  */
 describe("the request's own kind is a floor under every name claim", () => {
   const worktree = mkdtempSync(join(tmpdir(), "monad-kind-floor-"));
-  const fixContext = { worktree, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
+  const fixContext = { worktree, trust: "trusted" as const, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
   const RANK = { reject: 0, forward: 1, allow: 2 } as const;
   const CHECKS = "mcp__monad-checks__run_checks";
 
@@ -2027,6 +2048,7 @@ describe("the request's own kind is a floor under every name claim", () => {
       const { policy, resolved } = makeModePolicy({
         mode: "fix",
         cwd: worktree,
+        trust: "trusted",
         execAllowlist: ["git status"],
         execAllowlistInputsEdited: false,
       });
@@ -2061,6 +2083,7 @@ describe("a policy verdict only ever selects allow_once or reject_once", () => {
         const { policy, resolved } = makeModePolicy({
           mode,
           cwd: worktree,
+          trust: "trusted",
           execAllowlist: ["git status"],
           execAllowlistInputsEdited: false,
         });

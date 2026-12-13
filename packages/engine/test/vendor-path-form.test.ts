@@ -45,6 +45,7 @@ function edit(...paths: string[]): RequestPermissionRequest {
 function verdictOf(worktree: string, host: ContainmentHost | undefined, ...paths: string[]): string {
   return decideFixPermission(edit(...paths), {
     worktree,
+    trust: "trusted",
     execAllowlist: [],
     execAllowlistInputsEdited: false,
     ...(host ? { containment: host } : {}),

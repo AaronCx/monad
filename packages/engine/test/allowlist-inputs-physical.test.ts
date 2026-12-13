@@ -138,6 +138,7 @@ describe("an allowlist input under a name the filesystem matches to it", () => {
     symlinkSync("package.json", join(wt, "notes.md"));
     const context = {
       worktree: wt,
+      trust: "trusted" as const,
       execAllowlist: ["git status", "bun run test"],
       execAllowlistInputsEdited: editedExecAllowlistInputs(grantedEdit(join(wt, "notes.md"))),
     };

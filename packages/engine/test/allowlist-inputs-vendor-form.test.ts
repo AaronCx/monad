@@ -54,6 +54,7 @@ function nextTestRun(worktree: string, edited: boolean, host?: ContainmentHost):
     },
     {
       worktree,
+      trust: "trusted",
       execAllowlist: ["bun run test"],
       execAllowlistInputsEdited: edited,
       ...(host ? { containment: host } : {}),

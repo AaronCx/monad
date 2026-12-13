@@ -128,6 +128,7 @@ describe("allowlist input names are normalized", () => {
   test("once such an edit is granted, every execute forwards", () => {
     const context = {
       worktree: "/wt",
+      trust: "trusted" as const,
       execAllowlist: ["git status", "bun run test"],
       execAllowlistInputsEdited: editedExecAllowlistInputs(grantedEdit("/wt/Package.json")),
     };

@@ -18,6 +18,7 @@ const OPTIONS = [
 
 const CONTEXT = {
   worktree: "/work/repo",
+  trust: "trusted" as const,
   execAllowlist: ["git status", "git commit", "git log"],
   execAllowlistInputsEdited: false,
 };

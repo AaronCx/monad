@@ -46,6 +46,7 @@ function edit(path: string): RequestPermissionRequest {
 function verdictOf(worktree: string, path: string, containment?: ContainmentHost): string {
   return decideFixPermission(edit(path), {
     worktree,
+    trust: "trusted",
     execAllowlist: [],
     execAllowlistInputsEdited: false,
     containment,
@@ -186,6 +187,7 @@ describe("scout section 12, exec allowlist, through the mode-aware policy", () =
       resolveContext: () => ({
         mode: "fix",
         cwd: "/work/repo",
+        trust: "trusted",
         execAllowlist: ["git status", "git commit", "git log"],
         execAllowlistInputsEdited: false,
       }),

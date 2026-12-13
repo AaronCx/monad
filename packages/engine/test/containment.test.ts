@@ -283,6 +283,7 @@ describe("the fix policy's edit rule uses containment", () => {
   const winFs = layout("win32", PLATFORMS[1].p);
   const winContext = {
     worktree: "C:\\Users\\u\\wt",
+    trust: "trusted" as const,
     execAllowlist: [],
     execAllowlistInputsEdited: false,
     containment: winFs.host(),
@@ -324,6 +325,7 @@ describe("the fix policy's edit rule uses containment", () => {
     const posixFs = layout("posix", PLATFORMS[0].p);
     const verdict = decideFixPermission(editRequest("/home/u/wt/up-link/../x"), {
       worktree: "/home/u/wt",
+      trust: "trusted",
       execAllowlist: [],
       containment: posixFs.host(),
     });
@@ -343,7 +345,7 @@ describe("the fix policy's edit rule uses containment", () => {
       symlinkSync(outside, join(wt, "link"));
       const path = `${wt}/link/../x`;
       // At 085e590 this was allowed: realpathDeep normalized it to <wt>/x.
-      expect(decideFixPermission(editRequest(path), { worktree: wt, execAllowlist: [] }).kind).toBe(
+      expect(decideFixPermission(editRequest(path), { worktree: wt, trust: "trusted", execAllowlist: [] }).kind).toBe(
         "reject",
       );
       writeFileSync(path, "written through link/..\n");
