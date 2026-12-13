@@ -14,10 +14,10 @@ import {
 /**
  * What monad tells the vendor when it opens or restores a session (decision
  * record 0009). Every session/new and session/load carries
- * `_meta.claudeCode.options`: Remote Control off and bypassPermissions out
- * of the session always, and the user settings tier only plus strict MCP
- * config for every session but a plain interactive one in the user's own
- * directory.
+ * `_meta.claudeCode.options`: Remote Control and auto mode off and
+ * bypassPermissions out of the session always, and the user settings tier
+ * only plus strict MCP config for every session but a plain interactive one
+ * in the user's own directory.
  *
  * The fake agent records each session/new and session/load as one JSON line
  * in <cwd>/fake-agent-mcp.jsonl, `_meta` included.
@@ -38,7 +38,10 @@ const PR: SessionPr = {
 /** The options a session that may load its directory's config gets. */
 const USER_CONFIG_META = {
   claudeCode: {
-    options: { settings: { remoteControlAtStartup: false }, allowDangerouslySkipPermissions: false },
+    options: {
+      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      allowDangerouslySkipPermissions: false,
+    },
   },
 };
 
@@ -46,7 +49,7 @@ const USER_CONFIG_META = {
 const USER_TIER_ONLY_META = {
   claudeCode: {
     options: {
-      settings: { remoteControlAtStartup: false },
+      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
       allowDangerouslySkipPermissions: false,
       settingSources: ["user"],
       strictMcpConfig: true,

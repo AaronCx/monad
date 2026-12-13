@@ -111,6 +111,15 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  * - `settings.remoteControlAtStartup: false` is flag-tier settings. It keeps
  *   a user setting from connecting every monad session to Remote Control,
  *   which puts a session URL into the agent text and so the event log.
+ * - `settings.disableAutoMode: "disable"`, flag-tier too, turns the vendor's
+ *   auto mode (its own classifier decides requests) off in Claude Code
+ *   itself, which refuses a switch to auto when settings disable it and
+ *   moves a session that started in auto to default (the adapter's
+ *   session-mode.js setQueryMode and modeReported). The adapter's own mode
+ *   catalog does not read this tier (createSession computes allowAuto from
+ *   the settings files and the CLI's policy tier only), so the session still
+ *   lists auto and the plan approval still offers it; a switch to auto that
+ *   happens anyway is set back by the engine (vendorModeAllowed).
  * - `allowDangerouslySkipPermissions: false` takes bypassPermissions out of
  *   the session: the adapter leaves it out of the session's modes and of the
  *   plan approval's options, and refuses a set_mode to it (createSession,
@@ -125,7 +134,7 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  */
 export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
   const options: Record<string, unknown> = {
-    settings: { remoteControlAtStartup: false },
+    settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
     allowDangerouslySkipPermissions: false,
   };
   if (!vendorMayLoadProjectConfig(session)) {

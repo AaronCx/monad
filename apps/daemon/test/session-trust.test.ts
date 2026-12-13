@@ -32,7 +32,10 @@ const FAKE_AGENT = new URL(
 /** The options a plain interactive session in the user's own directory gets. */
 const USER_CONFIG_META = {
   claudeCode: {
-    options: { settings: { remoteControlAtStartup: false }, allowDangerouslySkipPermissions: false },
+    options: {
+      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      allowDangerouslySkipPermissions: false,
+    },
   },
 };
 
@@ -40,7 +43,7 @@ const USER_CONFIG_META = {
 const USER_TIER_ONLY_META = {
   claudeCode: {
     options: {
-      settings: { remoteControlAtStartup: false },
+      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
       allowDangerouslySkipPermissions: false,
       settingSources: ["user"],
       strictMcpConfig: true,
