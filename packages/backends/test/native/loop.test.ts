@@ -510,6 +510,14 @@ describe("a model that fails", () => {
     await until(() => run.manager.get(run.id)?.status === "idle", "the turn is over");
   });
 
+  test("a long error is cut, after the key in it is redacted", async () => {
+    const error = new Error(`${"x".repeat(490)}${SECRET}${"y".repeat(5000)}`);
+    const run = await session([[{ type: "error", error }, finish("error")]], {
+      config: { providers: { openai: { apiKey: SECRET } } },
+    });
+    expect(await run.prompt("go").catch(String)).toBe(`Error: ${"x".repeat(490)}[redacted]`);
+  });
+
   test("rejected credentials say only that", async () => {
     const run = await session([
       () => {
@@ -577,7 +585,8 @@ describe("what one step can add to the log", () => {
     const [, assistant] = sent(run.model.doStreamCalls[1]);
     const { text } = assistant?.content[0] as { text: string };
     expect(text).toStartWith("abx😀x😀");
-    expect(text).toEndWith("x\ufffd\n[... 3086002 characters cut]"); // Not half an emoji.
+    expect(text).toEndWith("\n[... 3086002 characters cut]");
+    expect(text.charCodeAt(63_999)).toBe(0xfffd); // Not half an emoji, which toEndWith would not notice.
     expect(text.length).toBeLessThan(64_100);
     const next = await restart(run, [[...say("ok"), finish()]]);
     expect((await next.prompt("and again")).stopReason).toBe("end_turn");
@@ -676,6 +685,14 @@ describe("the context window", () => {
     const next = await restart(run, [[...say("ok"), finish()]]);
     await next.prompt("more");
     expect(outputs(next.model.doStreamCalls[0])).toEqual(["elided", "whole", "whole"]);
+  });
+
+  test("a server that reports fewer tokens than it got does not stop the eliding", async () => {
+    const low = () => [...call("read_file", { path: "big.txt" }), finish("tool-calls", { input: 10, output: 1 })];
+    const run = await session([...Array.from({ length: 7 }, low), [...say("ok"), finish()]], config(7000, 1000));
+    writeFileSync(join(run.cwd, "big.txt"), content);
+    await run.prompt("go");
+    expect(outputs(run.model.doStreamCalls[7])).toContain("elided");
   });
 
   test("the provider's own count corrects the estimate", async () => {

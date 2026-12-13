@@ -13,7 +13,7 @@ import {
   type ProvidersConfig,
 } from "../../src/native/provider.ts";
 import { SECRET, WINDOWS } from "./helpers.ts";
-import { cleanUpDaemons, errors, results, session } from "./scripted.ts";
+import { cleanUpDaemons, errors, results, session, shape } from "./scripted.ts";
 
 let home: string;
 let env: Record<string, string | undefined>;
@@ -439,6 +439,40 @@ describe("over HTTP, against a local server", () => {
   test("a server that answers nothing at all is given up on, headers or not", async () => {
     const run = await over([() => new Promise(() => {})], { firstChunkMs: 80 });
     expect(await run.prompt("hi").catch(String)).toBe("Error: the model server sent nothing for 0.08 s");
+  });
+
+  test("a steady answer may take longer than the silence that is allowed", async () => {
+    const chunkMs = 600;
+    const run = await over(
+      [
+        () => {
+          const stream = new ReadableStream({
+            async start(controller) {
+              for (let sent = 0; sent < 20; sent += 1) {
+                controller.enqueue(chunk({ content: "x" }));
+                await Bun.sleep(50);
+              }
+              controller.enqueue(done());
+              controller.close();
+            },
+          });
+          return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+        },
+      ],
+      { chunkMs },
+    );
+    const started = Date.now();
+    expect((await run.prompt("hi")).stopReason).toBe("end_turn");
+    expect(Date.now() - started).toBeGreaterThan(chunkMs);
+  });
+
+  test("a request the server fails is sent again, and the log shows one answer", async () => {
+    const failed = () => new Response("overloaded", { status: 503, headers: { "retry-after-ms": "10" } });
+    const run = await over([failed, failed, sse(`${chunk({ content: "hi" })}${done()}`)]);
+    expect((await run.prompt("hi")).stopReason).toBe("end_turn");
+    expect(run.bodies).toHaveLength(3);
+    expect(run.bodies[2]).toEqual(run.bodies[0] as never);
+    expect(shape(run.log()).slice(2)).toEqual(["agent_message_chunk", "usage_update", "turn_ended"]);
   });
 
   test("cancel reaches the server", async () => {
