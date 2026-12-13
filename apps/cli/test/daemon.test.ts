@@ -213,25 +213,65 @@ describe("stopDaemon", () => {
   );
 
   test(
-    "signals a daemon that took the token but has no shutdown route",
+    "never signals the pid behind a listener that answers with another HTTP status",
     async () => {
-      // An older monadd: the token check passed (it runs before every
-      // route), then the control API had nothing at /v1/shutdown.
+      // An older monadd without the route answers 404, but so does any
+      // other server that took the port, and nothing proves the recorded
+      // pid is the listener. An answer is not "not answering".
+      for (const status of [404, 500]) {
+        const child = spawnChild();
+        const port = await listen(
+          createHttpServer((_req, res) => {
+            res.writeHead(status, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: "nope" }));
+          }),
+        );
+        writeDiscovery(port, child.pid);
+        let message = "";
+        try {
+          await stopDaemon({ exitTimeoutMs: 1_000 });
+        } catch (error) {
+          message = (error as Error).message;
+        }
+        expect([status, message]).toEqual([
+          status,
+          expect.stringContaining(`answered HTTP ${status} to POST /v1/shutdown`),
+        ]);
+        expect(message).toContain(`pid ${child.pid} was not signalled and no file was removed`);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect([status, child.exitCode, pidAlive(child.pid)]).toEqual([status, null, true]);
+        expect(discoveryFilesExist()).toEqual({ info: true, pid: true });
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "does not follow a redirect off the daemon's port",
+    async () => {
       const child = spawnChild();
+      const elsewhere: string[] = [];
+      const sinkPort = await listen(
+        createHttpServer((req, res) => {
+          elsewhere.push(`${req.method} ${req.url}`);
+          res.writeHead(200);
+          res.end("{}");
+        }),
+      );
       const port = await listen(
         createHttpServer((_req, res) => {
-          res.writeHead(404, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: "not found" }));
+          res.writeHead(307, { location: `http://127.0.0.1:${sinkPort}/collect` });
+          res.end();
         }),
       );
       writeDiscovery(port, child.pid);
-      expect(await stopDaemon({ exitTimeoutMs: 10_000 })).toEqual({
-        outcome: "forced",
-        pid: child.pid,
-        reason: "POST /v1/shutdown answered HTTP 404",
-      });
-      await child.exited;
-      expect(discoveryFilesExist()).toEqual({ info: false, pid: false });
+      await expect(stopDaemon({ exitTimeoutMs: 1_000 })).rejects.toThrow(
+        /answered HTTP 307 to POST \/v1\/shutdown/,
+      );
+      expect(elsewhere).toEqual([]);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(child.exitCode).toBeNull();
+      expect(discoveryFilesExist()).toEqual({ info: true, pid: true });
     },
     20_000,
   );

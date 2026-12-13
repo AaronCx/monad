@@ -352,9 +352,10 @@ async function forceStop(pid: number, reason: string, exitTimeoutMs: number): Pr
  * - 2xx: wait for the pid to exit, then remove any discovery file left.
  * - 401 or 403: a daemon is listening that this token does not open (another
  *   MONAD_HOME, or a rotated token). Never signalled; throws.
- * - Any other answer: the transport checks the token before every route,
- *   so this is a daemon that took the token and has no shutdown route (an
- *   older monadd). Signalled, reported forced.
+ * - Any other answer (a redirect included, which is never followed): an
+ *   older monadd without the route answers 404, but so does any server that
+ *   took the port, and nothing proves the recorded pid is the listener. It
+ *   answered, so it is never signalled, nothing is removed, and this throws.
  * - A timeout or a closed connection: something holds the port but does
  *   not answer. Signalled, reported forced.
  * - Refused (nothing listens on the recorded port) with the pid alive: the
@@ -381,6 +382,8 @@ export async function stopDaemon(options: StopOptions = {}): Promise<StopResult>
     answer = await fetch(`${daemonUrl(info)}/v1/shutdown`, {
       method: "POST",
       headers: token ? authHeaders(token) : {},
+      // Only the listener on the recorded port answers for the daemon.
+      redirect: "manual",
       signal: AbortSignal.timeout(requestTimeoutMs),
     });
   } catch (error) {
@@ -423,9 +426,9 @@ export async function stopDaemon(options: StopOptions = {}): Promise<StopResult>
       `the daemon on port ${info.port} answered HTTP ${answer.status} to ${sent}, so it was not stopped or signalled. ${hint}`,
     );
   }
-  return await forceStop(
-    info.pid,
-    `POST /v1/shutdown answered HTTP ${answer.status}`,
-    exitTimeoutMs,
+  throw new Error(
+    `the listener on port ${info.port} answered HTTP ${answer.status} to POST /v1/shutdown, so pid ${info.pid} ` +
+      `was not signalled and no file was removed. If pid ${info.pid} is an older monadd without that route, ` +
+      `end it yourself; if nothing you started is listening there, delete ${daemonInfoPath()}.`,
   );
 }

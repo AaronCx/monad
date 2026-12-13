@@ -155,14 +155,15 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
   discovery files stay behind. So `monad daemon stop` asks over HTTP first, on every OS:
   `POST /v1/shutdown` with the daemon token. A 2xx means it waits for the pid to exit and
   removes any discovery file left. A 401 or 403 means a daemon this token does not open (another
-  `MONAD_HOME`, a rotated token): it is never signalled, and the stop fails. Another answer is a
-  daemon that took the token but has no shutdown route (an older monadd), and a timeout or a
-  closed connection is something holding the port without answering: those two fall back to
-  SIGTERM, which is a hard kill on Windows, then remove the discovery files and report the stop
-  as forced. A refused connection with the recorded pid still alive gets a short grace to exit;
-  after that it is never signalled, because the pid may have been reused by an unrelated
-  process, and nothing is removed. Discovery files are only removed while they still name the
-  stopped pid.
+  `MONAD_HOME`, a rotated token): it is never signalled, and the stop fails. Any other answer,
+  a redirect included (it is not followed), fails the same way: an older monadd without the
+  route answers 404, but so does any server that took the port, and nothing proves the
+  recorded pid is the listener. Only a timeout or a closed connection, something holding the
+  port without answering, falls back to SIGTERM, which is a hard kill on Windows, then removes
+  the discovery files and reports the stop as forced. A refused connection with the recorded
+  pid still alive gets a short grace to exit; after that it is never signalled, because the
+  pid may have been reused by an unrelated process, and nothing is removed. Discovery files
+  are only removed while they still name the stopped pid.
 - **File permissions.** The token, `monadd.json` and `monadd.pid` are written with mode 0600,
   and the state directory, its `logs/`, the database's directory and the per-repository
   directories under `worktrees/` are created 0700. Those modes mean something on POSIX only. On Windows a mode can only set
