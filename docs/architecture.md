@@ -49,12 +49,25 @@ directory is inside monad's worktrees root or a pull request session's directory
 as a relative or dotted path. A stored value that is absent or unrecognized reads back
 `untrusted`. Decision record 0009 has the resolution rules and what each level allows.
 
-The same rule governs the fix policy's execute allowlist. It is derived from `package.json`,
-which lives in the worktree the fix session is editing, so it is computed once when the session
-enters fix mode, read from the PR base commit, and frozen on the session record. Nothing
-recomputes it from the worktree afterwards, and once the session has been granted an edit to
-`package.json` or a lockfile every execute forwards to a human whatever the frozen list says.
+The same rule governs what a fix session may execute. In an untrusted session every command the
+agent asks to run goes to a human, git commands and package scripts alike, whatever the session
+record holds. A trusted session has an execute allowlist. It is derived from `package.json`, which
+lives in the worktree the fix session is editing, so it is computed once when the session enters
+fix mode, read from the PR base commit when there is a PR, and frozen on the session record.
+Nothing recomputes it from the worktree afterwards, and once the session has been granted an edit
+to `package.json` or a lockfile every execute forwards to a human whatever the frozen list says.
 Decision record 0009 has the reasoning.
+
+git executes code too, and takes part of it from the directory it runs in: hooks under a relative
+`core.hooksPath` (husky v9 sets one), a `core.fsmonitor` command, the config of a directory built
+like a bare repository. The git commands the engine runs for itself (fetching, `worktree add`, the
+fix branch) therefore run no hook and no fsmonitor, the user's own included, and refuse such a
+directory, in every session. The vendor of an untrusted session gets the same three settings in its
+environment, because it runs read-only git such as `git status` without asking monad; a commit a
+human approves in such a session runs no hook either. A trusted session gets none of them. Its
+worktree already runs code with no human (the install, the checks, `bun run test`), so there code
+the agent or the pull request wrote can also run through git, and the user's own hooks run on its
+commits.
 
 The vendor agent is a second boundary. It runs monad's prompt but it is a process monad does not
 control, and whatever monad puts in its `mcpServers` config is handed to that process. (Up to
@@ -136,7 +149,8 @@ plus the `_monad.sh/error` notification carrying appended error events (for exam
 vendor context restore) to live clients. Unknown notifications are dropped by SDK-based
 clients, so non-monad editors are unaffected.
 
-Environment overrides: `MONAD_HOME` moves the state directory, `MONAD_BACKEND_CMD` swaps the
+Environment overrides: `MONAD_HOME` moves the state directory (a relative one is resolved
+against the working directory of the process that reads it), `MONAD_BACKEND_CMD` swaps the
 vendor agent command (integration tests run a fake ACP agent) and with it skips the check that
 the adapter is the pinned version, `MONAD_DAEMON_BIN` tells the CLI what to spawn for `monad
 daemon start`, `MONAD_GH_BIN` swaps the `gh` the CLI runs for `monad review`, and
@@ -144,8 +158,8 @@ daemon start`, `MONAD_GH_BIN` swaps the `gh` the CLI runs for `monad review`, an
 scripts). The four command overrides are split on whitespace, so each takes a single path or a
 whole command line such as `bun fake-gh.ts`. `MONAD_GH_BIN` and `MONAD_BUN_BIN` first take a
 value that names an existing file as that one path, so theirs can contain a space;
-`MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can hold
-a path that contains a space.
+`MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can
+hold a path that contains a space.
 
 ## Windows
 
@@ -182,11 +196,13 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
   `ProgramFiles`, `ProgramFiles(x86)`, `CommonProgramFiles`, `USERNAME`, `USERDOMAIN`,
   `COMPUTERNAME`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS` and
   `CLAUDE_CODE_GIT_BASH_PATH` (`WINDOWS_CHILD_ENV_NAMES` in packages/backends/src/claude.ts).
-  None is a credential; monad passes no tokens on any OS. node is looked for on PATH alone
-  (no Homebrew directory), split on ";". Of the user's PATH, the vendor gets and the node
-  search reads only the fully qualified entries (`C:\...`, `\\server\share\...`): an empty,
-  `.` or other relative entry would be searched from the session's worktree or from wherever
-  monadd was started. The node search drops relative entries on macOS and Linux too.
+  None is a credential; monad passes no tokens on any OS. On every OS the vendor of an untrusted
+  session also gets `GIT_CONFIG_COUNT` with its numbered keys and values: the git settings under
+  Trust boundaries. node is looked for on PATH alone (no Homebrew directory), split on ";". Of
+  the user's PATH, the vendor gets and the node search reads only the fully qualified entries
+  (`C:\...`, `\\server\share\...`): an empty, `.` or other relative entry would be searched from
+  the session's worktree or from wherever monadd was started. The node search drops relative
+  entries on macOS and Linux too.
 - **Console windows.** monadd runs detached with no console, so every process it starts (the
   vendor agent, git, check commands) is spawned with `windowsHide`, or each would open a
   console window of its own.

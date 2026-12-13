@@ -892,26 +892,28 @@ export interface FixPolicyContext {
 }
 
 /**
- * `git commit` is on the allowlist, and git commit runs the repo's hooks
- * (`.git/hooks`, or wherever `core.hooksPath` points). A review fix session
- * works in a detached worktree whose `.git` is a file pointing at
- * `<main repo>/.git/worktrees/<name>`, so the hooks directory and the config
- * that could repoint it live OUTSIDE the session worktree, where the fix
- * policy rejects every edit. The `.git` entry itself is inside, and so is a
- * whole `.git` directory when a session in the user's own clone switches to
- * fix: until R1 Unit 2 the fix policy granted edits of both (status.md
- * finding 7: repointing the file at a git dir with core.fsmonitor ran code on
- * `git status`). Now the fix policy rejects every edit, delete or move with
- * a `.git` component inside the worktree, and a granted one by any other
- * route stops the allowlist like a package.json edit (GIT_METADATA_NAME).
- * The agent can commit but cannot install a hook, and the hooks it triggers
- * are the user's own.
+ * The git commands a TRUSTED fix session runs without a human. No other
+ * session gets any: there every execute goes to a human, whatever its frozen
+ * list holds (FixPolicyContext.trust), and the environment of its vendor
+ * keeps the read-only git the vendor runs unasked away from the worktree's
+ * hooks, fsmonitor and planted config (vendorGitEnv in packages/backends).
  *
- * If the worktree layout ever changes so that a session can write the git
- * dir by another name (a bare clone per session, a container mount, a
- * gitdir outside `.git`), this entry becomes arbitrary code execution and
- * must be revisited: either drop `git commit` from the list or gate it on
- * the hooks directory resolving outside the worktree.
+ * These commands can run code out of the worktree. `git commit` runs the
+ * user's hooks, and so do `git status` and `git add` (post-index-change). A
+ * hook may be a file of the worktree itself (a relative core.hooksPath, as
+ * husky v9 sets it) or read what to run from one (the config of a hook
+ * manager), and in a directory built like a bare repository git takes the
+ * config there, core.fsmonitor included. So in a trusted session code the
+ * agent or the pull request wrote can run through git with no human. That is
+ * a documented property, not a gap (decision record 0009): the same session
+ * runs `bun run test` over files the agent may edit, and the user's own hooks
+ * are meant to run on the commits it makes.
+ *
+ * What the policy still refuses there is what reaches past the worktree. It
+ * never allows an edit outside it, nor one of `.git` inside it
+ * (GIT_METADATA_NAME): that entry names the git directory, which in a review
+ * worktree belongs to the main repository. And a git command that may carry
+ * --output forwards (below).
  *
  * On `--no-verify`: monad deliberately does NOT add it implicitly, and cannot.
  * A permission response carries an optionId, nothing else (see
