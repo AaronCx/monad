@@ -188,7 +188,7 @@ export class Turn {
     const { scaffoldChars, elided } = this.agent;
     const size = () => Math.ceil(this.tokensPerChar * (scaffoldChars + charsOf(this.messages)));
     const old = size() > 0.9 * budget ? resultsIn(toolMessages(this.messages).slice(0, -2)) : [];
-    for (const result of old) {
+    for (const result of old.filter(({ toolCallId }) => !elided.has(toolCallId))) {
       if (size() <= 0.6 * budget) {
         break;
       }

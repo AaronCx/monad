@@ -629,6 +629,27 @@ describe("the context window", () => {
     expect(results(run.log()).every((text) => text.length > 3000)).toBe(true);
   });
 
+  test("an output is elided once: later rounds leave its line as it is", async () => {
+    // A first line this long makes the line that replaces the output longer than 100 characters too.
+    const wide = `${"w".repeat(150)}\n${content}`;
+    const answer = () => [...say("ok"), finish("stop", {})];
+    const run = await session([...Array.from({ length: 12 }, read), answer(), answer()], config(7000, 1000));
+    writeFileSync(join(run.cwd, "big.txt"), wide);
+    await run.prompt("go");
+    await run.prompt("more");
+    const elided = run.model.doStreamCalls.map((request) =>
+      sent(request)
+        .filter(({ role }) => role === "tool")
+        .flatMap(({ content: parts }) => parts as { output: { value: string } }[])
+        .map(({ output }) => output.value)
+        .filter((value) => value.startsWith("[output elided")),
+    );
+    const size = results(run.log())[0]?.length;
+    const line = `[output elided to save context: read_file, ${size} characters; it began: 1\t${"w".repeat(98)}]`;
+    expect(new Set(elided.map(({ length }) => length)).size).toBeGreaterThan(2); // At least two rounds.
+    expect(new Set(elided.flat())).toEqual(new Set([line]));
+  });
+
   test("a conversation that cannot be made to fit ends the turn", async () => {
     const run = await session([read(), read()], config(2600, 1000));
     writeFileSync(join(run.cwd, "big.txt"), content);
