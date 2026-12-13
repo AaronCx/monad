@@ -446,7 +446,8 @@ export class SessionManager {
    * Fails closed: when the live backend cannot take the new vendor mode, it
    * is stopped (an error event says so) rather than left running in the old
    * one, and the next prompt starts a backend that sets the stored mode or
-   * fails.
+   * fails. When something else stopped or replaced it while the switch ran,
+   * the switch still fails, and adds no reason of its own to the log.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
     this.mustGet(id);
@@ -476,15 +477,23 @@ export class SessionManager {
             await backend.setSessionMode(mode);
           }
         } catch (error) {
-          // The reason first: stopping the backend fails a running turn,
-          // whose own error event must come after this one. The stop does
-          // not depend on that write (restoreVendorMode does the same).
-          try {
-            this.appendAndPublish(id, "error", {
-              message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
-            });
-          } finally {
-            await this.dropBackend(id);
+          // An in-place switch explains and stops only a backend that is
+          // still the live one. One something else stopped or replaced
+          // while the set_mode ran (monad answering a vendor switch, say)
+          // fails on its closed connection, and explaining that stop is up
+          // to whatever made it. A reopen's failure comes from the new
+          // backend's start, so it is always explained here.
+          if (lock || this.live.get(id)?.backend === backend) {
+            // The reason first: stopping the backend fails a running turn,
+            // whose own error event must come after this one. The stop does
+            // not depend on that write (restoreVendorMode does the same).
+            try {
+              this.appendAndPublish(id, "error", {
+                message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+              });
+            } finally {
+              await this.dropBackend(id);
+            }
           }
           throw error;
         }
@@ -648,7 +657,10 @@ export class SessionManager {
    * log, just before this event, unless the store could not write it; the
    * switch is answered either way. When the store fails while answering
    * (reading the record, or writing any of these events), the backend is
-   * stopped too, and the store's error goes to the daemon log.
+   * stopped too, and the store's error goes to the daemon log. A backend
+   * that is no longer the session's live one, after the wait for it to start
+   * or after its set_mode, is left to whatever stopped or replaced it:
+   * nothing more is sent to it or written about it from here.
    *
    * Bounded: within one turn monad sets the mode again on one backend at
    * most MAX_VENDOR_MODE_RESTORES_PER_TURN times. The next report after
@@ -661,7 +673,11 @@ export class SessionManager {
     const session = this.live.get(id);
     const backend =
       session?.backend ?? (await session?.backendStarting?.catch(() => undefined));
-    if (!session || !backend?.setSessionMode) {
+    // Only the session's live backend is answered. One stopped or replaced
+    // while monad waited for it to start, or while the set_mode below ran,
+    // gets no set_mode, event or stop from here: explaining that stop is up
+    // to whatever made it.
+    if (!session || !backend?.setSessionMode || this.live.get(id)?.backend !== backend) {
       return;
     }
     let record: SessionRecord | undefined;
@@ -714,6 +730,10 @@ export class SessionManager {
         leavingVendorModeId: reportedModeId,
       });
     } catch (error) {
+      // Stopped or replaced while the set_mode ran: see the entry check.
+      if (this.live.get(id)?.backend !== backend) {
+        return;
+      }
       // The reason first, then the stop whether or not it was written, as
       // above.
       try {
@@ -722,11 +742,11 @@ export class SessionManager {
           reportedModeId,
         });
       } finally {
-        // A backend a mode switch has replaced meanwhile is not this one.
-        if (this.live.get(id)?.backend === backend) {
-          await this.dropBackend(id);
-        }
+        await this.dropBackend(id);
       }
+      return;
+    }
+    if (this.live.get(id)?.backend !== backend) {
       return;
     }
     try {

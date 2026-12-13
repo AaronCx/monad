@@ -491,6 +491,148 @@ describe("a vendor mode the session does not allow", () => {
     }
   });
 
+  test("a stop while a mode switch and monad's own set_mode both run is logged once, by whichever stopped the backend", async () => {
+    // Verify finding R4-2: a review session's vendor left plan mode during a
+    // turn, and while monad's set_mode to put it back was in flight, the
+    // user switched the session to fix in place. When one of the two failed
+    // and stopped the backend, the other then failed on the closed
+    // connection and logged a second reason, after the turn's own failure.
+    class HeldModeBackend extends ModalBackend {
+      heldModes: Deferred<string | undefined>[] = [];
+
+      override async setSessionMode(mode: string): Promise<string | undefined> {
+        this.modesSet.push(mode);
+        const held = deferred<string | undefined>();
+        this.heldModes.push(held);
+        return await held.promise;
+      }
+
+      override async close(): Promise<void> {
+        // Like the real backend: closing the connection fails the turn in
+        // flight at once, before the vendor process has exited.
+        for (const turn of this.pendingTurns) {
+          turn.reject(new Error("ACP connection closed"));
+        }
+        await Bun.sleep(1);
+        await super.close();
+      }
+    }
+    const switchFailed = "switching to fix failed, so the session's vendor process was stopped: vendor refused";
+    const restoreFailed = `the vendor switched this session to its "default" mode, which monad's review mode does not allow, and setting its mode again failed, so the session's vendor process was stopped: vendor refused`;
+    // heldModes[0] is monad setting review's mode again, heldModes[1] the
+    // switch to fix. One is refused; settleOther settles the other afterwards.
+    const cases: Array<{
+      label: string;
+      refused: number;
+      settleOther: (held: Deferred<string | undefined>) => void;
+      switched: string;
+      logged: string[];
+    }> = [
+      {
+        label: "the switch is refused, then monad's set_mode fails on the closed connection",
+        refused: 1,
+        settleOther: (held) => held.reject(new Error("ACP connection closed")),
+        switched: "vendor refused",
+        logged: [switchFailed, "ACP connection closed"],
+      },
+      {
+        label: "monad's set_mode is refused, then the switch fails on the closed connection",
+        refused: 0,
+        settleOther: (held) => held.reject(new Error("ACP connection closed")),
+        switched: "ACP connection closed",
+        logged: [restoreFailed, "ACP connection closed"],
+      },
+      {
+        // A backend whose close does not fail what is in flight.
+        label: "the switch is refused, then monad's set_mode succeeds on the stopped backend",
+        refused: 1,
+        settleOther: (held) => held.resolve(undefined),
+        switched: "vendor refused",
+        logged: [switchFailed, "ACP connection closed"],
+      },
+    ];
+    for (const { label, refused, settleOther, switched, logged } of cases) {
+      const store = openStore();
+      const backends: HeldModeBackend[] = [];
+      const manager = new SessionManager({
+        store,
+        createBackend: (_record, hooks) => {
+          const backend = new HeldModeBackend(hooks);
+          backends.push(backend);
+          return backend;
+        },
+      });
+      const record = await manager.create({ cwd: "/tmp/repo", mode: "review", trust: "untrusted" });
+      const backend = backends[0]!;
+      const turn = manager.prompt(record.id, makePrompt(record.id)).catch((error: Error) => error.message);
+      await Bun.sleep(1);
+      backend.hooks.onVendorModeChange("default");
+      await Bun.sleep(1);
+      const switching = manager.setMode(record.id, "fix").then(
+        () => "switched",
+        (error: Error) => error.message,
+      );
+      await Bun.sleep(1);
+      expect([label, backend.modesSet]).toEqual([label, ["review", "fix"]]);
+
+      backend.heldModes[refused]!.reject(new Error("vendor refused"));
+      expect([label, await turn]).toEqual([label, "ACP connection closed"]);
+      settleOther(backend.heldModes[1 - refused]!);
+      expect([label, await switching]).toEqual([label, switched]);
+      await Bun.sleep(5);
+      expect([label, backend.closed, manager.activeBackends()]).toEqual([label, true, []]);
+      const messages = errorPayloads(store.replay(record.id)).map((payload) => payload.message);
+      expect([label, messages]).toEqual([label, logged]);
+    }
+  });
+
+  test("a backend a mode switch replaced while monad waited for it to start gets nothing from monad's answer", async () => {
+    // The same gap at restoreVendorMode's other wait. Reports raised while
+    // the backend was starting resumed after a switch that opens the vendor
+    // session again had stopped it and started another: monad set the mode
+    // on the stopped backend twice, and the third report logged that monad
+    // had stopped it.
+    class ReopeningBackend extends ModalBackend {
+      needsReopenFor(mode: string): boolean {
+        return mode === "review";
+      }
+    }
+    const store = openStore();
+    const backends: ReopeningBackend[] = [];
+    const firstStart = deferred<void>();
+    const manager = new SessionManager({
+      store,
+      createBackend: async (_record, hooks) => {
+        const backend = new ReopeningBackend(hooks);
+        backends.push(backend);
+        if (backends.length === 1) {
+          await firstStart.promise;
+        }
+        return backend;
+      },
+    });
+    const record = manager.createRecord({ cwd: "/tmp/repo" });
+    const activated = manager.activate(record.id);
+    await Bun.sleep(1);
+    const first = backends[0]!;
+    // The switch waits for the starting backend first, then the reports do.
+    const switched = manager.setMode(record.id, "review");
+    for (let report = 0; report < 3; report += 1) {
+      first.hooks.onVendorModeChange("auto");
+    }
+    firstStart.resolve();
+    await activated;
+    expect((await switched).mode).toBe("review");
+    await Bun.sleep(5);
+
+    expect(first.modesSet).toEqual([]);
+    expect(first.closed).toBe(true);
+    expect(backends).toHaveLength(2);
+    expect(manager.activeBackends()).toHaveLength(1);
+    expect(backends[1]!.closed).toBe(false);
+    expect(errorPayloads(store.replay(record.id))).toEqual([]);
+  });
+
   /** A store whose record read can be made to fail, and that cannot write "set again". */
   class AnsweringFailsStore extends SessionStore {
     failGet = false;
