@@ -113,6 +113,22 @@ describe("real Claude through monadd (MONAD_E2E=1)", () => {
         cwd,
         mcpServers: [],
       });
+      // A new vendor session starts in "auto" unless monad sets a mode, and
+      // the vendor echoes a client set_mode only as a config_option_update.
+      // monadd delivers what was logged while the session started to the
+      // creating client, on the session stream, so wait for it there.
+      const modeValues = () =>
+        updates.flatMap((u) =>
+          u.update.sessionUpdate === "config_option_update"
+            ? u.update.configOptions
+                .filter((option) => option.id === "mode")
+                .map((option) => option.currentValue)
+            : [],
+        );
+      await waitFor(
+        () => modeValues().includes("default"),
+        "the vendor's echo of session/set_mode default",
+      );
       const response = await connection.agent.request(methods.agent.session.prompt, {
         sessionId: created.sessionId,
         prompt: [{ type: "text", text: "Reply with the single word: pong" }],
@@ -132,6 +148,9 @@ describe("real Claude through monadd (MONAD_E2E=1)", () => {
         )
         .join("");
       expect(text.toLowerCase()).toContain("pong");
+      // Remote Control is off for every monad session, whatever the user's
+      // settings say, so no session URL reaches the agent text.
+      expect(text).not.toContain("Remote Control");
       connection.close();
     },
     180_000,
