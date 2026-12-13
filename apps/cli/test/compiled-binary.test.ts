@@ -80,10 +80,22 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
     });
   }, 120_000);
 
-  test("monadd loads no bunfig.toml", () => {
-    expect(run([build("daemon", "monadd"), "--version"])).toEqual({
-      stdout: "monadd 0.1.0",
-      preloaded: false,
-    });
+  test("monadd loads neither", () => {
+    // A directory is no database, so monadd ends there, its token written.
+    const args = ["--port", "0", "--db", hostile];
+    const token = (home: string) => {
+      const found = existsSync(join(home, "token"));
+      rmSync(join(home, "token"), { force: true });
+      return found;
+    };
+    const planted = join(hostile, "planted-home");
+    const own = join(root, ".monad");
+    expect(run([process.execPath, join(APPS, "daemon", "src", "main.ts"), ...args]).preloaded).toBe(true);
+    expect([token(planted), token(own)]).toEqual([true, false]);
+
+    const binary = build("daemon", "monadd");
+    expect(run([binary, "--version"])).toEqual({ stdout: "monadd 0.1.0", preloaded: false });
+    expect(run([binary, ...args]).preloaded).toBe(false);
+    expect([token(planted), token(own)]).toEqual([false, true]);
   }, 120_000);
 });

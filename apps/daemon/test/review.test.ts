@@ -509,6 +509,9 @@ describe("review of a hostile PR", () => {
     const published = publishAsPr(malicious.dir, malicious.headSha, 6);
     maliciousRepoRoot = published.repoRoot;
     trustDirs.push(...published.tempDirs);
+    // A filter driver of the user's own, which a checkout of the PR can pick.
+    git(maliciousRepoRoot, "config", "filter.shout.smudge", "tr a-z A-Z");
+    writeFileSync(join(maliciousRepoRoot, ".git", "info", "attributes"), "README.md filter=shout\n");
     const body = {
       repoRoot: maliciousRepoRoot,
       pr: {
@@ -548,6 +551,13 @@ describe("review of a hostile PR", () => {
     // typechecker is DETECTED by reading the PR's package.json, and
     // `bun run typecheck` runs whatever the PR put in scripts.typecheck.
     expect(canariesAfterUntrusted.typecheck).toBe(false);
+  });
+
+  test("only a trusted review checks the PR out through the user's filter drivers", () => {
+    const readme = ({ result }: StreamedReview) =>
+      readFileSync(join(result?.worktree ?? "", "README.md"), "utf8").trim();
+    expect(readme(untrustedReview)).toBe("# fixture under review");
+    expect(readme(trustedReview)).toBe("# FIXTURE UNDER REVIEW");
   });
 
   test("an untrusted review refuses the PR's own package.json typecheck script", () => {
