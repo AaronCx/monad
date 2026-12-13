@@ -363,20 +363,26 @@ export class AcpClientBackend implements SessionBackend {
     if (this.restoring) {
       return;
     }
-    // Verbatim payload, monad's session id. available_commands_update and
-    // usage_update pass through untouched like every other kind.
-    this.options.hooks.onUpdate({ ...params, sessionId: this.options.monadSessionId });
-    // A mode switch monad did not ask for (a human approving a plan with an
-    // option that moves to auto, say): once monad has set the session's mode,
-    // and outside its own set_mode (which checks reports itself), a mode the
-    // session may not run in goes to the engine, which sets the mode again.
-    if (
-      update.sessionUpdate === "current_mode_update" &&
-      !this.settingMode &&
-      this.appliedMode !== undefined &&
-      !vendorModeAllowed(this.appliedMode, update.currentModeId)
-    ) {
-      this.options.hooks.onVendorModeChange(update.currentModeId);
+    try {
+      // Verbatim payload, monad's session id. available_commands_update and
+      // usage_update pass through untouched like every other kind.
+      this.options.hooks.onUpdate({ ...params, sessionId: this.options.monadSessionId });
+    } finally {
+      // A mode switch monad did not ask for (a human approving a plan with an
+      // option that moves to auto, say): once monad has set the session's
+      // mode, and outside its own set_mode (which checks reports itself), a
+      // mode the session may not run in goes to the engine, which sets the
+      // mode again. That happens even when the store could not append the
+      // report: a failed write must not leave the vendor in that mode. The
+      // store's error still reaches the SDK, which logs it.
+      if (
+        update.sessionUpdate === "current_mode_update" &&
+        !this.settingMode &&
+        this.appliedMode !== undefined &&
+        !vendorModeAllowed(this.appliedMode, update.currentModeId)
+      ) {
+        this.options.hooks.onVendorModeChange(update.currentModeId);
+      }
     }
   }
 

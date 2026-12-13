@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -318,6 +318,53 @@ describe("a mode the vendor switches to on its own", () => {
     const next = await manager.prompt(record.id, textPrompt(record.id, "after the plan"));
     expect(next.stopReason).toBe("end_turn");
     expect(recordedOpens(cwd)).toEqual(["session/new"]);
+  });
+
+  test("a report the log cannot take is still answered: monad sets the mode again", async () => {
+    // Verify finding R4-1: the report was appended before it went to the
+    // engine, so a store that could not append it (a full disk, a busy
+    // database) left the vendor running in auto: no set_mode, no stop and
+    // no event.
+    class ModeReportFailingStore extends SessionStore {
+      override append(sessionId: string, kind: EventRecord["kind"], payload: unknown): EventRecord {
+        const update = (payload as { update?: { sessionUpdate?: string; currentModeId?: string } } | null)
+          ?.update;
+        if (kind === "update" && update?.sessionUpdate === "current_mode_update" && update.currentModeId === "auto") {
+          throw new Error("database or disk is full");
+        }
+        return super.append(sessionId, kind, payload);
+      }
+    }
+    const store = new ModeReportFailingStore({ dbPath: ":memory:" });
+    cleanups.push(() => store.close());
+    const cwd = tempCwd();
+    const manager = managerOver(store);
+    const record = await manager.create({ cwd, mode: "interactive" });
+    const human = humanChoosing("exit-plan-auto");
+    manager.attach(record.id, human.client);
+
+    const daemonLog = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const response = await manager.prompt(
+        record.id,
+        textPrompt(record.id, "fake-agent:plan-approval"),
+        human.client,
+      );
+      expect(response.stopReason).toBe("end_turn");
+      await until(() => recordedModes(cwd).length === 2, "monad's second set_mode");
+      await until(() => errorMessages(store.replay(record.id)).length === 1, "the error event");
+      // The failed append itself goes to the daemon log, through the SDK.
+      expect(daemonLog.mock.calls.map(([line]) => String(line))).toEqual(["Error handling notification"]);
+    } finally {
+      daemonLog.mockRestore();
+    }
+    expect(recordedModes(cwd)).toEqual(["default", "default"]);
+    const events = store.replay(record.id);
+    expect(reportedModes(events)).toEqual(["plan"]);
+    expect(errorMessages(events)).toEqual([
+      `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`,
+    ]);
+    expect(manager.activeBackends()).toHaveLength(1);
   });
 
   test("a late report of the mode being left does not stop the approved turn: monad sets the mode once more", async () => {

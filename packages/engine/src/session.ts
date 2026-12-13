@@ -122,7 +122,8 @@ export interface BackendHooks {
    * example after a human approved a plan with an option that moves to auto.
    * Not called from inside monad's own set_mode for that: a report still
    * naming such a mode then is setSessionMode's return value
-   * (SetSessionModeOptions). The manager sets the session's mode again on the
+   * (SetSessionModeOptions). Called even when onUpdate threw for the report
+   * that carried the switch. The manager sets the session's mode again on the
    * live backend and says so in the log, or stops the backend when that
    * fails or the vendor keeps leaving the mode.
    */
@@ -644,7 +645,8 @@ export class SessionManager {
    * mode fails, the backend is stopped with an error event, the way a failed
    * setMode stops it, and the next prompt starts one that sets the stored
    * mode or fails. The update that reported the switch is already in the
-   * log, just before this event. When the store fails while answering
+   * log, just before this event, unless the store could not write it; the
+   * switch is answered either way. When the store fails while answering
    * (reading the record, or writing any of these events), the backend is
    * stopped too, and the store's error goes to the daemon log.
    *
