@@ -342,21 +342,20 @@ export class SessionManager {
    * trusted, because you own the directory you are sitting in, unless monad
    * knows the directory holds someone else's code: its real path is inside
    * monad's worktrees root, or is the cwd (or inside the cwd) of a stored
-   * session that carries a pull request, or of a stored review or fix
-   * session that is not trusted. That is how a `monad run`, or an editor
-   * through `monad acp-stdio`, opened inside a review worktree still gets an
-   * untrusted session, and with it no project settings, hooks or `.mcp.json`
-   * from the PR.
+   * session that carries a pull request. That is how a `monad run`, or an
+   * editor through `monad acp-stdio`, opened inside a review worktree still
+   * gets an untrusted session, and with it no project settings, hooks or
+   * `.mcp.json` from the PR.
    *
-   * An interactive row never counts on its trust alone. Every M1 and M2 row
-   * has no trust value and reads back untrusted, so counting those would
-   * make a repository where the user ran monad before the trust field
-   * existed untrusted for good. A review or fix row that is trusted and
-   * carries no pull request is a `monad run` the user switched with setMode
-   * (the review playbook always records the PR), so it is the user's own
-   * repository and does not count either. Every interactive row that was
-   * created untrusted got that from the root or a pull request row, which
-   * still count by themselves.
+   * A stored row without a pull request never counts on its trust alone,
+   * whatever its mode. The review playbook always records the PR, and ACP
+   * session/new creates interactive sessions, so such a row is a session the
+   * user opened, perhaps switched to review or fix with setMode. When it is
+   * untrusted, that came from the root or a pull request row, which still
+   * count by themselves, or from something that says nothing about the
+   * directory: a cwd spelled with a "." segment (below), or no trust value at
+   * all, which every M1 and M2 row has and which reads back untrusted.
+   * Counting it would make the user's own repository untrusted for good.
    *
    * Paths are compared after realpathDeep, so a symlink into a worktree
    * counts as the worktree, and a cwd that does not exist yet resolves
@@ -384,15 +383,10 @@ export class SessionManager {
     if (isSameOrInside(realpathDeep(worktreesRoot(this.env)), real)) {
       return "untrusted";
     }
-    const insideUntrusted = this.store
+    const insidePullRequest = this.store
       .list()
-      .some(
-        (record) =>
-          (record.pr !== undefined ||
-            (record.mode !== "interactive" && record.trust !== "trusted")) &&
-          isSameOrInside(realpathDeep(record.cwd), real),
-      );
-    return insideUntrusted ? "untrusted" : "trusted";
+      .some((record) => record.pr !== undefined && isSameOrInside(realpathDeep(record.cwd), real));
+    return insidePullRequest ? "untrusted" : "trusted";
   }
 
   /**

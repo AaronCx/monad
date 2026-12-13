@@ -434,17 +434,64 @@ describe("the trust level of a session created without one", () => {
     manager.createRecord({ cwd: prTree, mode: "review", trust: "trusted", pr: PR });
     expect((await manager.create({ cwd: prTree })).trust).toBe("untrusted");
     expect((await manager.create({ cwd: join(prTree, "nested", "dir") })).trust).toBe("untrusted");
-  });
-
-  test("the cwd of a stored session that is not trusted is untrusted", async () => {
-    const { manager } = managerWithHome();
-    const untrustedTree = scratchDir("monad-trust-untrusted-");
-    manager.createRecord({ cwd: untrustedTree, mode: "review", trust: "untrusted" });
-    expect((await manager.create({ cwd: untrustedTree })).trust).toBe("untrusted");
     // A symlink to it resolves to it.
     const link = join(scratchDir("monad-trust-link-"), "alias");
-    symlinkSync(untrustedTree, link);
+    symlinkSync(prTree, link);
     expect((await manager.create({ cwd: link })).trust).toBe("untrusted");
+  });
+
+  test("a session made untrusted by a pull request or the root still counts once switched to fix", async () => {
+    const { home, manager } = managerWithHome();
+    const prTree = scratchDir("monad-trust-pr-");
+    manager.createRecord({ cwd: prTree, mode: "review", trust: "trusted", pr: PR });
+    const worktree = join(home, "worktrees", "0123456789ab", "session-one");
+    mkdirSync(worktree, { recursive: true });
+    for (const cwd of [prTree, worktree]) {
+      const inside = await manager.create({ cwd });
+      expect(inside.trust).toBe("untrusted");
+      await manager.setMode(inside.id, "fix");
+      await manager.close(inside.id);
+      expect((await manager.create({ cwd })).trust).toBe("untrusted");
+    }
+  });
+
+  test("a stored session without a pull request never counts on its trust alone", async () => {
+    // Verify finding V1-2: a session untrusted only because its cwd was
+    // spelled with a "." segment, once switched to fix or review, made the
+    // real directory, and everything under it, untrusted for good.
+    const home = scratchDir("monad-trust-home-");
+    const dbPath = join(home, "monad.db");
+    const store = new SessionStore({ dbPath });
+    stores.push(store);
+    const manager = new SessionManager({
+      store,
+      createBackend: (_record, hooks) => new FakeBackend(hooks),
+      env: { MONAD_HOME: home },
+    });
+    const dotted = scratchDir("monad-trust-dotted-");
+    const odd = await manager.create({ cwd: `${dotted}/.` });
+    expect(odd.trust).toBe("untrusted");
+    await manager.setMode(odd.id, "fix");
+    await manager.close(odd.id);
+
+    // An M2 `monad run` switched to fix before the trust field existed: no
+    // trust value, which reads back untrusted, and no pull request.
+    const legacy = scratchDir("monad-trust-legacy-fix-");
+    const legacyRun = manager.createRecord({ cwd: legacy, mode: "fix", trust: "trusted" });
+    const db = new Database(dbPath, { strict: true });
+    db.query("UPDATE sessions SET trust = NULL WHERE id = ?").run(legacyRun.id);
+    db.close();
+    expect(store.get(legacyRun.id)?.trust).toBe("untrusted");
+
+    // A review row a caller named untrusted without recording a pull request.
+    const named = scratchDir("monad-trust-named-");
+    manager.createRecord({ cwd: named, mode: "review", trust: "untrusted" });
+
+    for (const repo of [dotted, legacy, named]) {
+      expect([repo, (await manager.create({ cwd: repo })).trust]).toEqual([repo, "trusted"]);
+      const nested = join(repo, "packages", "x");
+      expect([nested, (await manager.create({ cwd: nested })).trust]).toEqual([nested, "trusted"]);
+    }
   });
 
   test("a pre-trust interactive row does not make its directory untrusted", async () => {
