@@ -47,6 +47,10 @@
  *                  "cancelled" with no agent text, as the real vendor does,
  *                  and later turns review normally.
  *                  "fake-agent:exit-plan-always" does that on every turn.
+ *                  "fake-agent:exit-plan-dangling-fence" first writes a draft
+ *                  report into a json fence it never closes, then asks to
+ *                  leave plan mode; its later turns answer with only a
+ *                  fenced report carrying another verdict.
  *                  "fake-agent:cancel-turn" ends every turn "cancelled" with
  *                  no text and no permission request.
  *   --modes=a,b    offer exactly these mode ids instead of the real five
@@ -195,7 +199,29 @@ export const CANNED_REVIEW_REPORT = {
   checks_acknowledged: true,
 } as const;
 
-type ReviewTurnBehavior = "exit-plan-once" | "exit-plan-always" | "cancel-turn";
+/**
+ * The draft report "fake-agent:exit-plan-dangling-fence" leaves in an
+ * unclosed json fence before asking to leave plan mode, and the different
+ * verdict its follow-up turn answers with.
+ */
+const DANGLING_DRAFT_REPORT = {
+  summary: "Draft the cancelled turn left in an unclosed fence.",
+  verdict: "looks_good",
+  findings: [],
+  checks_acknowledged: true,
+} as const;
+const FOLLOW_UP_REPORT = {
+  summary: "Report from the follow-up turn.",
+  verdict: "needs_changes",
+  findings: [],
+  checks_acknowledged: true,
+} as const;
+
+type ReviewTurnBehavior =
+  | "exit-plan-once"
+  | "exit-plan-always"
+  | "exit-plan-dangling-fence"
+  | "cancel-turn";
 
 /** Per-session turn behavior for --review, read from the session's first prompt. */
 const reviewBehaviorBySession = new Map<string, ReviewTurnBehavior | undefined>();
@@ -206,9 +232,9 @@ let exitPlanAsks = 0;
 
 function reviewBehaviorFor(sessionId: string, text: string): ReviewTurnBehavior | undefined {
   if (!reviewBehaviorBySession.has(sessionId)) {
-    const behavior = (["exit-plan-once", "exit-plan-always", "cancel-turn"] as const).find(
-      (name) => text.includes(`fake-agent:${name}`),
-    );
+    const behavior = (
+      ["exit-plan-once", "exit-plan-always", "exit-plan-dangling-fence", "cancel-turn"] as const
+    ).find((name) => text.includes(`fake-agent:${name}`));
     reviewBehaviorBySession.set(sessionId, behavior);
   }
   return reviewBehaviorBySession.get(sessionId);
@@ -282,6 +308,26 @@ async function runReviewTurn(
   const behavior = reviewBehaviorFor(sessionId, promptText(params));
   if (behavior === "cancel-turn") {
     return "cancelled";
+  }
+  if (behavior === "exit-plan-dangling-fence") {
+    if (!askedToExitPlan.has(sessionId)) {
+      await notifyUpdate(cx, sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: `Draft:\n\u0060\u0060\u0060json\n${JSON.stringify(DANGLING_DRAFT_REPORT, null, 2)}\n`,
+        },
+      });
+      return askToExitPlanMode(cx, sessionId);
+    }
+    await notifyUpdate(cx, sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: {
+        type: "text",
+        text: `\u0060\u0060\u0060json\n${JSON.stringify(FOLLOW_UP_REPORT, null, 2)}\n\u0060\u0060\u0060\n`,
+      },
+    });
+    return "end_turn";
   }
   if (
     behavior === "exit-plan-always" ||

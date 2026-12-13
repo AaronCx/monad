@@ -703,11 +703,29 @@ describe("a review whose agent asks to leave plan mode", () => {
       .map((event) => event.payload as { by?: string; optionId?: string });
   }
 
+  let danglingFence: StreamedReview;
+
   beforeAll(async () => {
     once = await reviewOf("fake-agent:exit-plan-once");
     always = await reviewOf("fake-agent:exit-plan-always");
     cancelledAlone = await reviewOf("fake-agent:cancel-turn");
+    danglingFence = await reviewOf("fake-agent:exit-plan-dangling-fence");
   }, 60_000);
+
+  test("the follow-up's report comes from its own turn, not a fence the cancelled turn left open", () => {
+    // Verify finding F1: the cancelled turn wrote "```json" and a looks_good
+    // draft without closing the fence. Parsed from both turns joined, that
+    // fence ran into the follow-up's own fence and the draft became the
+    // stored verdict, although monad had judged that turn to hold no report.
+    expect(danglingFence.errorLine).toBeUndefined();
+    expect(promptTextsOf(danglingFence)).toHaveLength(2);
+    expect(stopReasonsOf(danglingFence)).toEqual(["cancelled", "end_turn"]);
+    expect(danglingFence.result?.structured).toBe(true);
+    const report = danglingFence.result?.report as ReviewReport;
+    expect(report.verdict).toBe("needs_changes");
+    expect(report.summary).toBe("Report from the follow-up turn.");
+    expect(danglingFence.result?.failed).toBe(true);
+  });
 
   test("the plan approval is rejected with its reject option, never approved", () => {
     expect(once.errorLine).toBeUndefined();

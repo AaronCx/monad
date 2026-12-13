@@ -64,7 +64,8 @@ import defaultPromptTemplate from "./review-prompt.md" with { type: "text" };
  * rejects it, and claude-agent-acp 0.117.1 then ends the turn "cancelled"
  * with no agent text at all. If that turn produced no report, the playbook
  * sends exactly one follow-up prompt (PLAN_REJECTED_FOLLOW_UP_PROMPT) and
- * takes the report from that turn; the log then reads ..., prompt, update...,
+ * takes the report from that turn's own text (an unstructured report still
+ * carries both turns' text); the log then reads ..., prompt, update...,
  * permission_requested, permission_resolved, turn_ended (cancelled), prompt,
  * update..., review_report, turn_ended. A follow-up that also yields no
  * report is stored unstructured, as any other missing report is.
@@ -482,8 +483,13 @@ export async function runReviewPlaybook(
   }
 
   let report: ReviewReport | UnstructuredReport | undefined;
+  // Where the turn being judged starts in client.agentText. The follow-up's
+  // report is parsed from its own text only: the cancelled turn was already
+  // judged to hold no report, and a json fence it left open would otherwise
+  // capture the follow-up's fence. The unstructured fallback keeps all text.
+  let reportTextStart = 0;
   const recordReport = () => {
-    const parsed = parseReviewReport(client.agentText);
+    const parsed = parseReviewReport(client.agentText.slice(reportTextStart));
     report = parsed
       ? { ...parsed, findings: capFindings(parsed.findings, maxFindings) }
       : { structured: false as const, raw: client.agentText };
@@ -514,7 +520,9 @@ export async function runReviewPlaybook(
     );
     if (askAgain) {
       // Exactly one follow-up, sent through the manager like any prompt, so
-      // it is a real prompt event in the log.
+      // it is a real prompt event in the log. Every update of the cancelled
+      // turn reached the client before its prompt resolved.
+      reportTextStart = client.agentText.length;
       await manager.prompt(
         sessionId,
         { sessionId, prompt: [{ type: "text", text: PLAN_REJECTED_FOLLOW_UP_PROMPT }] },
