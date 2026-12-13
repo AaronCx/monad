@@ -83,7 +83,7 @@ describe.each(["*.ts -diff\n", "*.ts binary\n", "*.ts diff=image\n"])("with %j",
     expect(git("diff", base, head)).toContain("Binary files /dev/null and b/added.ts differ");
 
     const files = await diffBetween(base, head, dir);
-    // No hunk says which lines are new, so the file has no patch at all.
+    // No hunk says which lines are new, and in a new file every one is.
     expect(byPath(files, "added.ts")).toEqual({
       path: "added.ts",
       status: "added",
@@ -92,6 +92,30 @@ describe.each(["*.ts -diff\n", "*.ts binary\n", "*.ts diff=image\n"])("with %j",
       addedLines: undefined,
     });
     expect(await secretFindings(files)).toEqual(["added.ts:2", "changed.ts:2"]);
+  });
+
+  test("of a changed text file only the added lines are scanned", async () => {
+    // The secret was there before, on a line the pull request leaves alone.
+    const edited = { "old.ts": `${TEXT}export const more = 1;\n`, "new.ts": TEXT };
+    const base = commit({ "old.ts": TEXT, "new.ts": "export const ok = 1;\n" });
+    // For every path, so also for an object id standing in for one.
+    const everywhere = attributes.replace("*.ts", "*");
+    const head = commit({ ".gitattributes": everywhere, ...edited });
+    expect(git("diff", base, head)).toContain("Binary files a/old.ts and b/old.ts differ");
+
+    const files = await diffBetween(base, head, dir);
+    // Still no patch: what git prints for the path has no hunk to point at.
+    expect(byPath(files, "old.ts")).toEqual({
+      path: "old.ts",
+      status: "modified",
+      content: edited["old.ts"],
+      patch: "",
+      addedLines: [{ lineNo: 3, text: "export const more = 1;" }],
+    });
+    expect(await secretFindings(files)).toEqual(["new.ts:2"]);
+
+    git("reset", "-q", "--soft", base);
+    expect(await secretFindings(await getStagedDiff(dir))).toEqual(["new.ts:2"]);
   });
 
   test("a staged text file's new content is scanned whole", async () => {

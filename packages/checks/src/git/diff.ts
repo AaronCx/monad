@@ -12,10 +12,17 @@ interface DiffEntry {
    * read: a removal, a submodule, an unmerged path.
    */
   blob?: string;
+  /** The object id of its old content, for a rename the source's. */
+  oldBlob?: string;
 }
 
 /** The listing parseRaw reads: the blob ids whole, the paths as stored. */
 const RAW = ["--raw", "-z", "--no-abbrev"];
+
+/** A regular file (100644, 100755) or a symlink; a submodule is 160000. */
+function isBlobMode(mode: string): boolean {
+  return mode.startsWith("100") || mode === "120000";
+}
 
 /**
  * Entries of `git diff --raw -z`, each ":<old mode> <new mode> <old id>
@@ -32,15 +39,20 @@ function parseRaw(output: string): DiffEntry[] {
   const fields = output.split("\0");
   const entries: DiffEntry[] = [];
   for (let i = 0; fields[i]; ) {
-    const [, mode = "", , id, status = ""] = (fields[i] as string).split(" ");
+    const [oldMode = "", mode = "", oldId, id, status = ""] = (fields[i] as string)
+      .slice(":".length)
+      .split(" ");
     const moved = status.startsWith("R") || status.startsWith("C");
     const path = fields[i + (moved ? 2 : 1)];
     if (path === undefined) {
       break;
     }
-    // A regular file (100644, 100755) or a symlink; a submodule is 160000.
-    const hasBlob = mode.startsWith("100") || mode === "120000";
-    entries.push({ status, path, blob: hasBlob ? id : undefined });
+    entries.push({
+      status,
+      path,
+      blob: isBlobMode(mode) ? id : undefined,
+      oldBlob: isBlobMode(oldMode) ? oldId : undefined,
+    });
     i += moved ? 3 : 2;
   }
   return entries;
@@ -158,14 +170,31 @@ function saysBinary(patch: string): boolean {
 }
 
 /**
+ * The lines `blob` adds to `oldBlob`, whatever the attributes of either's path
+ * say: git sees only the two ids here, and --text. Undefined when git cannot
+ * say, or when one of the two is missing.
+ */
+async function linesAddedTo(
+  oldBlob: string | undefined,
+  blob: string,
+  cwd: string,
+): Promise<ChangedFile["addedLines"]> {
+  if (oldBlob === undefined) {
+    return undefined;
+  }
+  const patch = await tryRunGit([...DIFF, "--text", oldBlob, blob], cwd);
+  return patch === undefined ? undefined : parseAddedLines(patch);
+}
+
+/**
  * Build the ChangedFile list for a given diff, each file with its real
  * post-change content. `readUnmerged` gives the content of a path that has
  * no blob.
  *
  * git calls a file binary because the worktree's .gitattributes says so
  * ("-diff", "binary"), or because the old content was. When the new content is
- * not, that patch is dropped: it hides the added lines, and a file without a
- * patch is scanned whole from its content.
+ * not, that patch is dropped, because it hides the added lines: they come from
+ * linesAddedTo instead. A file with neither is scanned whole from its content.
  *
  * So when such a file's content cannot be read in full there is nothing to
  * scan, and the whole diff fails, as it does when git prints a patch too large
@@ -179,24 +208,25 @@ async function buildChangedFiles(
 ): Promise<ChangedFile[]> {
   const out: ChangedFile[] = [];
   const safeEnv = await safeGitEnv(cwd);
-  for (const { path, status: code, blob } of entries) {
+  for (const { path, status: code, blob, oldBlob } of entries) {
     const status = statusFromCode(code);
     let patch = patches.get(path) ?? "";
+    let addedLines = patch ? parseAddedLines(patch) : undefined;
     let content = "";
     if (blob !== undefined) {
       const { stdout, error } = await readBlob(blob, cwd, safeEnv);
       const binary = isBinaryContent(stdout);
       if (!binary && saysBinary(patch)) {
         patch = "";
+        addedLines = await linesAddedTo(oldBlob, blob, cwd);
       }
-      if (!binary && error && patch === "") {
+      if (!binary && error && addedLines === undefined) {
         throw new Error(`cannot read ${path}, which has no patch to check instead: ${error.message}`);
       }
       content = error ? "" : stdout.toString("utf8");
     } else if (status !== "removed") {
       content = await readUnmerged(path);
     }
-    const addedLines = patch ? parseAddedLines(patch) : undefined;
     out.push({ path, status, content, patch, addedLines });
   }
   return out;
