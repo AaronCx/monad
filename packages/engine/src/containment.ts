@@ -13,6 +13,13 @@ export type PathFlavor = typeof posix;
  * which "inside" is the less trusted answer (default trust) treats "unsure"
  * as inside.
  *
+ * The operating system is not always the first resolver. A fix-mode edit
+ * location is a string the vendor's file tool rewrites before it opens it
+ * (trim, "~", NFC, its own cwd), so the answer here is about the file it
+ * writes only for a location vendorOpensAsWritten accepts. monad's own
+ * reads (the review prompt override) and a session's cwd go straight to the
+ * operating system.
+ *
  * Everything the answer depends on is injectable, with the real one as the
  * default, so the Windows rules run on every OS against a fake filesystem.
  */
