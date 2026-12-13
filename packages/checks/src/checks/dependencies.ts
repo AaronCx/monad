@@ -1,4 +1,8 @@
 import { execFile } from "node:child_process";
+import { copyFileSync, lstatSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TrustLevel } from "../config/loader";
 import type { ChangedFile, CheckResult, DependencyCheckConfig } from "../types";
 
 async function runCommand(command: string, cwd?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
@@ -18,6 +22,36 @@ async function runCommand(command: string, cwd?: string): Promise<{ stdout: stri
       });
     });
   });
+}
+
+/** What an audit is about: the manifest, and whichever lockfile there is. */
+const AUDIT_INPUTS = [
+  "package.json",
+  "bun.lock",
+  "bun.lockb",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+];
+
+/**
+ * A new directory holding `cwd`'s AUDIT_INPUTS and nothing else, for auditing
+ * code nobody vouches for (decision record 0009). A package manager takes the
+ * registry it asks, and the credential it sends, from an .npmrc, a bunfig.toml
+ * or an .env where it runs, and those can put any variable of this process's
+ * environment in that credential. The user's own configuration still applies.
+ *
+ * Only regular files: a symlink could name any file of the machine.
+ */
+function auditInputsOf(cwd: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "monad-audit-inputs-"));
+  for (const name of AUDIT_INPUTS) {
+    if (lstatSync(join(cwd, name), { throwIfNoEntry: false })?.isFile()) {
+      copyFileSync(join(cwd, name), join(dir, name));
+    }
+  }
+  return dir;
 }
 
 interface VulnerabilityFinding {
@@ -154,7 +188,8 @@ export async function checkDependencies(
   files: ChangedFile[],
   config: DependencyCheckConfig,
 ): Promise<CheckResult> {
-  const cwd = (config as DependencyCheckConfig & { cwd?: string }).cwd ?? process.cwd();
+  const context = config as DependencyCheckConfig & { cwd?: string; trust?: TrustLevel };
+  const cwd = context.cwd ?? process.cwd();
   const issues: Array<{ message: string; severity: string; file?: string }> = [];
 
   const changedPaths = files.map((f) => f.path);
@@ -198,6 +233,10 @@ export async function checkDependencies(
 
     // Run audit
     let auditFindings: VulnerabilityFinding[] = [];
+    // Default deny: the pipeline always injects a resolved level, so an absent
+    // one means a caller that did not think about trust.
+    const inputs = context.trust === "trusted" ? undefined : auditInputsOf(cwd);
+    const auditDir = inputs ?? cwd;
 
     try {
       // Prefer bun's native auditor (this engine and its repos are bun-based).
@@ -206,10 +245,10 @@ export async function checkDependencies(
       // bun's findings away and re-ran npm with a parser that can't read bun's
       // (or, on a bun-only repo, npm's) schema. Fall back to npm audit only when
       // bun produced no JSON at all (older bun / not installed).
-      const bunAudit = await runCommand("bun audit --json", cwd);
+      const bunAudit = await runCommand("bun audit --json", auditDir);
       auditFindings = parseBunAuditJson(bunAudit.stdout);
       if (auditFindings.length === 0 && !bunAudit.stdout.includes("{")) {
-        const npmAudit = await runCommand("npm audit --json", cwd);
+        const npmAudit = await runCommand("npm audit --json", auditDir);
         auditFindings = parseNpmAuditJson(npmAudit.stdout);
       }
     } catch {
@@ -217,6 +256,10 @@ export async function checkDependencies(
         message: "Could not run dependency audit (neither bun audit nor npm audit available)",
         severity: "low",
       });
+    } finally {
+      if (inputs !== undefined) {
+        rmSync(inputs, { recursive: true, force: true });
+      }
     }
 
     const failOn = config.fail_on ?? "critical";

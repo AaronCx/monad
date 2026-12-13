@@ -130,7 +130,8 @@ qualifies the check reports a skip whose reason says which lever was refused.
 | config read from | the worktree | the PR base commit |
 | `command`, `custom_patterns`, `review.prompt`, `extends` | honored | dropped, each named in a warning |
 | dependency install | as configured | skipped unless `--install` |
-| `secrets`, `file_patterns`, `dependencies`, `agent_patterns` | run | run |
+| `secrets`, `file_patterns`, `agent_patterns` | run | run |
+| `dependencies` | run; the audit runs in the worktree | run; the audit sees a copy of the root manifest and lockfile, never the PR's `.npmrc`, `bunfig.toml` or `.env`, which could send your credentials to a registry of its own |
 | `lint`, `typecheck` | run, detected or configured | run, detected only, and only detections that cannot execute PR-authored code; honest about a missing install |
 | `build`, `test` | run in the full profile | never; reported as a pass whose reason names the trust level |
 | agent `run_checks` profile | as asked | forced to fast, with the reason in the result |
