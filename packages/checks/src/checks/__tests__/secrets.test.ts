@@ -386,3 +386,57 @@ describe("Secret Scanner on CRLF content", () => {
     expect(findings(result).map((f) => f.line)).toEqual([4]);
   });
 });
+
+/**
+ * The daemon scans a pull request on the event loop that serves every
+ * session, and the pull request chooses what there is to find.
+ */
+describe("a file with very many findings", () => {
+  const KEY = (i: number) => `AKIA${String(i).padStart(16, "0")}`;
+  const lines = (n: number, line: (i: number) => string) =>
+    Array.from({ length: n }, (_, i) => line(i)).join("\n");
+
+  test.each([
+    ["one a line", lines(16_000, (i) => `k${i}=${KEY(i)}`), 16_000],
+    ["high entropy ones", lines(16_000, (i) => `${i}xK9aQz7LmW2pRt5VbN8cYd4Hf6Gj3Ss1Tu0Ee`), 16_000],
+    ["all on one line", `pwd='${"x".repeat(8)}' `.repeat(50_000), 50_000],
+  ])("%s: the time grows with the file, not with its square", async (_what, content, count) => {
+    const started = performance.now();
+    const result = await checkSecrets([file("a.ts", content)], defaultConfig);
+    expect(result.details.count).toBe(count);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  }, 120_000);
+
+  test("the event loop keeps turning", async () => {
+    let turns = 0;
+    const timer = setInterval(() => turns++, 1);
+    await checkSecrets([file("a.ts", `${lines(2_000, KEY)}\n${"a\n".repeat(300_000)}`)], defaultConfig);
+    clearInterval(timer);
+    expect(turns).toBeGreaterThan(0);
+  }, 120_000);
+
+  test("a hundred are listed, then the most severe of the others", async () => {
+    const content = lines(150, (i) => (i === 120 ? KEY(i) : `password = 'fixture-${i}'`));
+    const { status, summary, details } = await checkSecrets(
+      [file("a.ts", content), file("b.ts", KEY(7))],
+      defaultConfig,
+    );
+    expect([status, details.count]).toEqual(["fail", 151]);
+    expect(summary).toBe("Found 151 potential secret(s) including CRITICAL");
+    const findings = details.findings as any[];
+    expect(findings.slice(0, 100).map((f) => `${f.file}:${f.line}`)).toEqual(
+      Array.from({ length: 100 }, (_, i) => `a.ts:${i + 1}`),
+    );
+    expect(findings.slice(100)).toEqual([
+      {
+        file: "a.ts",
+        line: 121,
+        pattern: "AWS Access Key ID",
+        match: "AKIA***0120",
+        severity: "critical",
+        message: "the most severe of 50 more in this file",
+      },
+      expect.objectContaining({ file: "b.ts", line: 1 }),
+    ]);
+  });
+});

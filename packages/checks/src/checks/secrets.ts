@@ -34,6 +34,14 @@ function effectiveEntropyFloor(token: string, configured: number): number {
 const MAX_CUSTOM_PATTERN_LENGTH = 256;
 const MAX_CUSTOM_PATTERN_LINE_LENGTH = 4096;
 
+/** Findings listed for one file. One more then stands for all the others. */
+const MAX_FINDINGS_PER_FILE = 100;
+
+/** How long a scan may hold the event loop, which in the daemon serves every session. */
+const MAX_BLOCK_MS = 25;
+
+const SEVERITIES: FindingSeverity[] = ["low", "medium", "high", "critical"];
+
 const BINARY_EXTENSIONS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".svg", ".webp",
   ".mp3", ".mp4", ".wav", ".avi", ".mov", ".mkv", ".webm",
@@ -69,31 +77,21 @@ interface Finding {
   message?: string;
 }
 
+/**
+ * Scans the added lines of every file. A pull request decides how much there
+ * is to scan and how much is found, so the work is linear in both, and the
+ * event loop gets a turn every MAX_BLOCK_MS.
+ */
 export async function checkSecrets(
   files: ChangedFile[],
   config: SecretCheckConfig,
   context?: CheckContext,
 ): Promise<CheckResult> {
   const findings: Finding[] = [];
+  let count = 0;
   const allowGlobs = [...(context?.allow ?? []), ...(config.allow ?? [])];
   const baseline = context?.baseline;
-
-  const isSuppressed = (
-    file: ChangedFile,
-    lineNo: number,
-    text: string,
-    rule: string,
-    redactedMatch: string,
-  ): boolean => {
-    if (isPathAllowed(file.path, allowGlobs)) return true;
-    const contentLines = file.content ? splitLines(file.content) : [];
-    if (isLineIgnored(lineNo, contentLines, text)) return true;
-    if (baseline && baseline.size > 0) {
-      const fp = fingerprint({ check: "secrets", file: file.path, rule, redactedMatch });
-      if (baseline.has(fp)) return true;
-    }
-    return false;
-  };
+  let resumed = performance.now();
 
   // Compile custom patterns if any. Patterns come from the PR branch's
   // .lastgate.yml, so treat them as untrusted: cap their length and skip any
@@ -116,15 +114,19 @@ export async function checkSecrets(
   const allPatterns: Array<SecretPattern & { custom?: boolean }> = [
     ...SECRET_PATTERNS,
     ...customPatterns,
-  ];
+  ].map((sp) => ({
+    ...sp,
+    pattern: new RegExp(sp.pattern.source, `${sp.pattern.flags.replace("g", "")}g`),
+  }));
 
   for (const file of files) {
-    if (file.status === "removed") continue;
+    if (file.status === "removed" || isPathAllowed(file.path, allowGlobs)) continue;
 
     // U+FFFD stands for bytes that are not valid UTF-8, so another file of the
     // diff may carry the same path, and no finding here, nor the lack of one,
     // says which file it is about. Two names that decode alike always hold one.
-    if (file.path.includes("\uFFFD") && !isPathAllowed(file.path, allowGlobs)) {
+    if (file.path.includes("\uFFFD")) {
+      count++;
       findings.push({
         file: file.path,
         pattern: "Ambiguous File Name",
@@ -141,28 +143,48 @@ export async function checkSecrets(
     const scanLines: AddedLine[] = file.addedLines
       ?? (file.patch ? parseAddedLines(file.patch) : addedLinesFromFullContent(file.content));
 
+    const found: Finding[] = [];
+    let total = 0;
+    /** The most severe finding past MAX_FINDINGS_PER_FILE. */
+    let worst: Finding | undefined;
+    let contentLines: string[] | undefined;
+
     for (const { lineNo, text } of scanLines) {
+      if (performance.now() - resumed > MAX_BLOCK_MS) {
+        await new Promise((resolve) => setImmediate(resolve));
+        resumed = performance.now();
+      }
       const line = text;
       const lineNum = lineNo;
+      const totalBefore = total;
+      let ignored: boolean | undefined;
+      const report = (rule: string, redactedMatch: string, severity: FindingSeverity) => {
+        contentLines ??= file.content ? splitLines(file.content) : [];
+        ignored ??= isLineIgnored(lineNum, contentLines, line);
+        if (ignored) return;
+        if (baseline && baseline.size > 0) {
+          const fp = fingerprint({ check: "secrets", file: file.path, rule, redactedMatch });
+          if (baseline.has(fp)) return;
+        }
+        const finding = { file: file.path, line: lineNum, pattern: rule, match: redactedMatch, severity };
+        total++;
+        if (total <= MAX_FINDINGS_PER_FILE) {
+          found.push(finding);
+        } else if (!worst || SEVERITIES.indexOf(severity) > SEVERITIES.indexOf(worst.severity)) {
+          worst = finding;
+        }
+      };
 
       // Check against all regex patterns
       for (const sp of allPatterns) {
         // Untrusted custom patterns are not run against very long lines to
         // bound worst-case (ReDoS-prone) regex execution time.
         if (sp.custom && line.length > MAX_CUSTOM_PATTERN_LINE_LENGTH) continue;
-        const pattern = new RegExp(sp.pattern.source, `${sp.pattern.flags.replace("g", "")}g`);
-        let match: RegExpExecArray | null = pattern.exec(line);
+        // Run until it finds nothing, which also starts it over for the next line.
+        let match: RegExpExecArray | null = sp.pattern.exec(line);
         while (match !== null) {
-          const redactedMatch = redact(match[0]);
-          match = pattern.exec(line);
-          if (isSuppressed(file, lineNum, line, sp.name, redactedMatch)) continue;
-          findings.push({
-            file: file.path,
-            line: lineNum,
-            pattern: sp.name,
-            match: redactedMatch,
-            severity: sp.severity,
-          });
+          report(sp.name, redact(match[0]), sp.severity);
+          match = sp.pattern.exec(line);
         }
       }
 
@@ -187,38 +209,31 @@ export async function checkSecrets(
         const entropySeverity = config.entropy_severity ?? DEFAULT_ENTROPY_SEVERITY;
         const tokens = extractTokens(line);
         for (const token of tokens) {
-          const entropy = calculateEntropy(token);
-          if (entropy > effectiveEntropyFloor(token, entropyThreshold)) {
-            const alreadyFound = findings.some(
-              (f) => f.file === file.path && f.line === lineNum,
-            );
-            if (!alreadyFound) {
-              const redactedMatch = redact(token);
-              if (isSuppressed(file, lineNum, line, "High Entropy String", redactedMatch)) continue;
-              findings.push({
-                file: file.path,
-                line: lineNum,
-                pattern: "High Entropy String",
-                match: redactedMatch,
-                severity: entropySeverity,
-              });
-            }
+          if (total > totalBefore) break; // One finding is enough for a line.
+          if (calculateEntropy(token) > effectiveEntropyFloor(token, entropyThreshold)) {
+            report("High Entropy String", redact(token), entropySeverity);
           }
         }
       }
     }
+    count += total;
+    findings.push(...found);
+    if (worst) {
+      const rest = total - MAX_FINDINGS_PER_FILE;
+      findings.push({ ...worst, message: `the most severe of ${rest} more in this file` });
+    }
   }
 
-  return buildResult(findings, config);
+  return buildResult(findings, count, config);
 }
 
-function buildResult(findings: Finding[], config: SecretCheckConfig): CheckResult {
+function buildResult(findings: Finding[], count: number, config: SecretCheckConfig): CheckResult {
   const hasCritical = findings.some((f) => f.severity === "critical");
   const hasHigh = findings.some((f) => f.severity === "high");
 
   const summary = findings.length === 0
     ? "No secrets detected"
-    : `Found ${findings.length} potential secret(s)${hasCritical ? " including CRITICAL" : hasHigh ? " including HIGH severity" : ""}`;
+    : `Found ${count} potential secret(s)${hasCritical ? " including CRITICAL" : hasHigh ? " including HIGH severity" : ""}`;
 
   return {
     type: "secrets",
@@ -227,7 +242,7 @@ function buildResult(findings: Finding[], config: SecretCheckConfig): CheckResul
     summary,
     details: {
       findings,
-      count: findings.length,
+      count,
     },
   };
 }
