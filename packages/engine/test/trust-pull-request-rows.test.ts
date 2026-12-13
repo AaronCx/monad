@@ -109,8 +109,9 @@ describe("a stored pull request row that cannot be placed", () => {
   });
 
   test("a row in a form containment never judges still distrusts every directory", () => {
-    // Only a relative or dotted MONAD_HOME produces one; there is no
-    // directory to compare it by, so the strict answer stays.
+    // A relative or dotted MONAD_HOME stored one before monadStateDir
+    // resolved it; there is no directory to compare it by, so the strict
+    // answer stays.
     for (const rowCwd of ["rel/pr", "/home/u/link/../pr"]) {
       const fs = new FakeFs("posix").dir("/home/u/.monad/worktrees").dir("/home/u/repo");
       const sessions = manager("/home/u/.monad", fs.host());

@@ -412,8 +412,9 @@ export class SessionManager {
    * cannot be placed either, so that is untrusted already; counting such a
    * row as holding everything would distrust every later session for good,
    * since rows are kept after they close. A row in a form containment never
-   * judges (relative, with a ".." segment, or on POSIX with a backslash, which
-   * only an odd MONAD_HOME produces) still holds every cwd.
+   * judges still holds every cwd: one that is relative or has a ".." segment,
+   * from a MONAD_HOME spelled so before monadStateDir resolved it, or on
+   * POSIX one with a backslash from MONAD_HOME.
    */
   private defaultTrust(mode: SessionMode, cwd: string): TrustLevel {
     if (mode !== "interactive") {
@@ -430,7 +431,8 @@ export class SessionManager {
     }
     const mayHold = (rootReal: string | undefined): boolean =>
       rootReal === undefined || containmentOf(rootReal, real, this.containment) !== "outside";
-    if (mayHold(resolvePhysicalPath(worktreesRoot(this.env), this.containment))) {
+    const worktrees = worktreesRoot(this.env, this.containment?.path);
+    if (mayHold(resolvePhysicalPath(worktrees, this.containment))) {
       return "untrusted";
     }
     const insidePullRequest = this.store

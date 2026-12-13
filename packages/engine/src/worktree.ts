@@ -2,8 +2,9 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, rmdir, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import nodePath, { dirname, join, resolve } from "node:path";
 import type { TrustLevel } from "@aaroncx/protocol";
+import type { PathFlavor } from "./containment.ts";
 import { monadStateDir } from "./paths.ts";
 
 /**
@@ -169,9 +170,15 @@ export async function repoKey(repoRoot: string): Promise<string> {
   return createHash("sha256").update(source).digest("hex").slice(0, 12);
 }
 
-/** Root directory holding every monad worktree ($MONAD_HOME/worktrees). */
-export function worktreesRoot(env: Record<string, string | undefined> = process.env): string {
-  return join(monadStateDir(env), "worktrees");
+/**
+ * Root directory holding every monad worktree ($MONAD_HOME/worktrees).
+ * `path` is monadStateDir's.
+ */
+export function worktreesRoot(
+  env: Record<string, string | undefined> = process.env,
+  path: PathFlavor = nodePath,
+): string {
+  return path.join(monadStateDir(env, path), "worktrees");
 }
 
 export interface CreateWorktreeInput {
