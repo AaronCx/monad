@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runChecks } from "../src/index";
 import type { ChangedFile, CheckResult, TrustLevel } from "../src/index";
 
@@ -31,20 +31,27 @@ interface Registry {
   url: string;
   /** The Authorization header of every request, in order. */
   seen: Array<string | null>;
+  /** What it answers. */
+  advisories: Record<string, unknown>;
   stop(): void;
 }
 
 function registry(): Registry {
-  const seen: Array<string | null> = [];
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     fetch(request) {
-      seen.push(request.headers.get("authorization"));
-      return Response.json({ "left-pad": [ADVISORY] });
+      self.seen.push(request.headers.get("authorization"));
+      return Response.json(self.advisories);
     },
   });
-  return { url: `127.0.0.1:${server.port}/`, seen, stop: () => server.stop(true) };
+  const self: Registry = {
+    url: `127.0.0.1:${server.port}/`,
+    seen: [],
+    advisories: { "left-pad": [ADVISORY] },
+    stop: () => server.stop(true),
+  };
+  return self;
 }
 
 const npmrc = (to: Registry, variable: string) =>
@@ -94,8 +101,17 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-async function audit(trust: TrustLevel): Promise<CheckResult> {
-  const files: ChangedFile[] = ["package.json", "bun.lock"].map((path) => ({
+/** Puts `files` into the worktree, in place of the single project there. */
+function workspace(files: Record<string, string>): void {
+  rmSync(join(worktree, "bun.lock"));
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(worktree, path)), { recursive: true });
+    writeFileSync(join(worktree, path), content);
+  }
+}
+
+async function audit(trust: TrustLevel, lockfile = "bun.lock"): Promise<CheckResult> {
+  const files: ChangedFile[] = ["package.json", lockfile].map((path) => ({
     path,
     status: "modified",
     content: "",
@@ -138,4 +154,106 @@ test.skipIf(process.platform === "win32")("a lockfile that is a symlink is not f
   symlinkSync(join(root, "elsewhere.lock"), join(worktree, "bun.lock"));
   const result = await audit("untrusted");
   expect(JSON.stringify(result.details.findings)).not.toContain("Bad padding");
+}, 60_000);
+
+/**
+ * A workspace's dependencies are in its packages' manifests, and an auditor
+ * takes a lockfile only together with all of them.
+ */
+describe("a workspace", () => {
+  const INTEGRITY =
+    "sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQGinBN9yTQT3bFlCBy/aVx2HrNcqQGsdot8ghrjyrvMCoEA==";
+  const MEMBER = { name: "a", version: "1.0.0", dependencies: { "left-pad": "1.3.0" } };
+  const PNPM_LOCK = `lockfileVersion: '9.0'
+
+importers:
+
+  .: {}
+
+  packages/a:
+    dependencies:
+      left-pad:
+        specifier: 1.3.0
+        version: 1.3.0
+
+packages:
+
+  left-pad@1.3.0:
+    resolution: {integrity: ${INTEGRITY}}
+
+snapshots:
+
+  left-pad@1.3.0: {}
+`;
+  const NPM_LOCK = JSON.stringify({
+    name: "x",
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      "": { name: "x", workspaces: ["packages/*"] },
+      "node_modules/a": { resolved: "packages/a", link: true },
+      "node_modules/left-pad": {
+        version: "1.3.0",
+        resolved: "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
+        integrity: INTEGRITY,
+      },
+      "packages/a": MEMBER,
+    },
+  });
+
+  test.each([
+    ["pnpm-lock.yaml", PNPM_LOCK, { "pnpm-workspace.yaml": 'packages:\n  - "packages/*"\n' }],
+    ["package-lock.json", NPM_LOCK, {}],
+  ])("with a %s is audited with the manifests of its packages", async (lockfile, content, more) => {
+    workspace({
+      "package.json": JSON.stringify({ name: "x", private: true, workspaces: ["packages/*"] }),
+      "packages/a/package.json": JSON.stringify(MEMBER),
+      // Configuration still is not the pull request's, wherever it is.
+      "packages/a/.npmrc": npmrc(theirs, "MONAD_TEST_SECRET"),
+      "packages/a/bunfig.toml": bunfig(theirs, "MONAD_TEST_SECRET"),
+      [lockfile]: content,
+      ...more,
+    });
+    const result = await audit("untrusted", lockfile);
+    expect(theirs.seen).toEqual([]);
+    // bun asks once more where it has to convert the lockfile first.
+    expect([...new Set(mine.seen)]).toEqual(["Bearer user-token"]);
+    expect(result.status).toBe("fail");
+    expect(JSON.stringify(result.details.findings)).toContain("Bad padding");
+  }, 60_000);
+
+  test.skipIf(process.platform === "win32")("takes no manifest through a link", async () => {
+    mkdirSync(join(root, "elsewhere", "a"), { recursive: true });
+    writeFileSync(join(root, "elsewhere", "a", "package.json"), JSON.stringify(MEMBER));
+    workspace({
+      "package.json": JSON.stringify({ name: "x", private: true, workspaces: ["packages/*"] }),
+      "pnpm-lock.yaml": PNPM_LOCK,
+    });
+    symlinkSync(join(root, "elsewhere"), join(worktree, "packages"));
+    const { status, details } = await audit("untrusted", "pnpm-lock.yaml");
+    expect(mine.seen).toEqual([]);
+    expect([status, JSON.stringify(details.findings)]).toEqual([
+      "warn",
+      expect.stringContaining("Could not run dependency audit"),
+    ]);
+  }, 60_000);
+});
+
+test.each(["trusted", "untrusted"] as const)(
+  "an audit that gives no result is a warning, not a pass, when %s",
+  async (trust) => {
+    writeFileSync(join(worktree, "bun.lock"), "{ not a lockfile");
+    const { status, details } = await audit(trust);
+    expect([status, details.findings]).toEqual([
+      "warn",
+      [expect.objectContaining({ message: expect.stringContaining("Could not run dependency audit") })],
+    ]);
+  },
+  60_000,
+);
+
+test("an audit that finds nothing passes", async () => {
+  mine.advisories = {};
+  const { status, details } = await audit("untrusted");
+  expect([status, details.findings]).toEqual(["pass", []]);
 }, 60_000);
