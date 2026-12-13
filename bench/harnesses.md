@@ -11,14 +11,17 @@ involved, so the table says what a harness asks for, not how well it works.
 
 ## What is the same for all
 
-- The model name, the context window and (except codex) the output limit of one request.
-- The endpoint: the counting proxy. Harnesses in a container reach it at `host.docker.internal`, and
+- The model name, the context window and (except codex) the output limit of one request. The proxy then sets
+  the model name and the output limit on every request again, codex included.
+- The endpoint: the counting proxy (`proxy.ts`). Harnesses in a container reach it at `host.docker.internal`, and
   terminus-2, which runs inside Harbor, at `127.0.0.1`. A proxy that listens on `127.0.0.1` only is
   reachable both ways under Docker Desktop. Docker on Linux has no such name by default; pass the bridge
   address as `containerHost`.
 - The agent time cap (`max_timeout_sec`). It lowers a longer task timeout and never raises a shorter one.
 - 20 minutes to install. Installing is not part of the timed run.
-- No sampling setting in any entry. The proxy sets temperature, top_p and the rest on every request.
+- No sampling setting in any entry. The proxy sets temperature, top_p and the rest on every request, and
+  removes what a harness chose itself. That includes the settings for thinking: whether and how long the
+  model thinks is decided on the server, for all.
 - No API key. Clients that insist on one get a dummy value.
 - No native web search or fetch tool. Every harness has a shell in a container with network access.
 - One grading rule. Harbor scans what an agent printed for phrases such as "rate limit" and then voids
@@ -67,7 +70,7 @@ full, the run ends. It stops any command after 30 seconds. Both are how it ships
 
 **codex.** Speaks only the Responses API. It gets its own provider entry, because the built-in `openai`
 one tries a WebSocket several times before it falls back. Analytics, feedback and the update check are off. It has no
-setting for the output limit, so the proxy has to add one if the limit is to be equal.
+setting for the output limit; the proxy adds it.
 
 ## Who may have to be left out
 
@@ -83,8 +86,10 @@ A harness that is left out is named in the report with the reason. It does not g
 
 - monad gives up the last 60 seconds of the cap. The others use them.
 - After a timeout Harbor drops its connection but does not stop the agent. A harness in a container keeps
-  working, and keeps calling the model, while the tests run. terminus-2 runs in Harbor and does stop. The
-  proxy should refuse a trial's requests once its time is up.
+  working while the tests run. terminus-2 runs in Harbor and does stop. The proxy refuses the model to it from
+  that moment, but its shell commands go on.
+- Two harnesses do not stream. When such a request is cut off by a timeout, its tokens are known only if the
+  server can say how far it got, which llama-server can (`/slots`).
 - Only the harness itself is pinned. The Node and Python packages it depends on are resolved at install
   time (mini-swe-agent: LiteLLM, for one), so a row is comparable to rows of the same week, not of next
   year.

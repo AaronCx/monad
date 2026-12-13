@@ -4,16 +4,114 @@ The scoreboard: monad's native loop and other harnesses on Terminal-Bench 2.1, t
 [Harbor](https://github.com/harbor-framework/harbor). Changes to the loop are kept or dropped on these
 numbers, so nothing here may make a number look better than it is.
 
+Results are in [REPORT.md](REPORT.md), experiments and the rule that judges them in [JOURNAL.md](JOURNAL.md),
+the other harnesses in [harnesses.md](harnesses.md).
+
 ## Rules
 
 - **The holdout is never read.** Not by a person, not by an agent, not by a script that prints. The same
   goes for the contents of dev tasks. Scripts may use what `suites/tasks.json` holds: id, digest,
   difficulty, image name and numeric limits.
+- **The holdout decides nothing.** It is run on its own, on a schedule, and only its totals are shown. Its
+  rows carry a label in place of the task's name, and `compare.ts` refuses them.
 - **The split is final.** `split.py` ran once. A test recomputes it and fails when a list changes.
 - **No task id in source.** `check-task-ids.ts` fails CI when one appears in `packages/`, `apps/` or
   `harbor_monad/`.
 - **Start Harbor only through `lib/harbor.ts`.** Run directly, Harbor reports every command to its makers
   and reads API keys from your shell.
+- **No money.** `run.ts` takes only a loopback, private or tailnet address. Paid endpoints are for a later
+  version: they need a `budget.json` written by a person, and code that counts the money.
+
+## What a run needs
+
+| What | How much |
+|---|---|
+| Docker | Desktop on macOS. Docker on Linux is not tried yet: it has no `host.docker.internal` |
+| A model server | OpenAI-compatible, with nothing else using it. llama-server with one slot (`-np 1`) and a fixed window (`-c`) is what this is made for |
+| Memory | Most tasks ask for 2 GB, a few for 4 or 8 GB. Docker has to have that next to the model. A task that uses more than Docker has runs out of memory, for every harness |
+| Disk | About 1 GB for Harbor and the builds, plus the images of one batch of tasks (three by default, a few GB). The run stops when less than 6 GB is free |
+| Time | At most 15 minutes of agent time per trial with the default cap, plus setup and tests. One harness on the dev suite is 75 trials: up to 19 hours, usually less. Six harnesses are several days |
+
+## Commands, in order
+
+```
+uv sync --project bench --frozen     # once: Harbor, about 370 MB
+bun bench/build.ts                   # monad for linux, about 400 MB per commit; --ref <rev> for another one
+bun bench/smoke.ts                   # Harbor and the adapter with a stub, about 2 minutes
+
+# The baseline: every harness in one run. Try it with --limit 1 --trials 1 first.
+bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <name> \
+  --harness monad-native@<commit> --harness terminus-2 --harness opencode \
+  --harness pi --harness mini-swe-agent --harness codex
+
+# An experiment: two builds of monad in one run, then the verdict.
+bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <name> \
+  --harness monad-native@<baseline> --harness monad-native@<change>
+bun bench/compare.ts <run> --baseline <baseline> --change <change>
+
+# The weekly holdout: 64 tasks, 5 trials.
+bun bench/run.ts --suite holdout --endpoint http://127.0.0.1:8081/v1 --model <name> \
+  --harness monad-native@<commit>
+
+bun bench/report.ts                  # run.ts does this itself at the start and the end
+```
+
+`bun bench/run.ts` without arguments lists the options. Leave a harness out with
+`--exclude codex="the server has no /v1/responses"`, and the report will say why. Commit the `results/` files
+together with `REPORT.md`.
+
+**To go on after a stop, a crash or a reboot, give the same command again.** Exit code 3 means it stopped early
+and says why: Ctrl-C, too little disk, no Docker, no model server, or nothing in a whole batch worked. A trial
+with a row is never repeated. Only one run can be active.
+
+Remove old builds from `bench/dist/` and old transcripts from `bench/.jobs/` by hand. Both are ignored by git.
+
+## How a run works
+
+- **Batches.** The images of all tasks do not fit on a laptop's disk. The runner takes three tasks at a time,
+  runs every harness and every trial on them, and removes the images they brought in. It removes nothing that
+  was there before and never prunes.
+- **Taking turns.** Within a task, every harness runs once before any runs a second time, and the first turn
+  rotates. One trial runs at a time.
+- **The proxy.** All model requests go through `proxy.ts`. It counts tokens from the server's own answers and
+  sets the same model name, sampling and output limit on every request. Each trial has its own path, which
+  stops working when the trial's time is up. It stores numbers only.
+- **One time cap for all.** Set in Harbor's job configuration, never in a task.
+
+## How a trial ends
+
+Every trial gets exactly one row. `collect.ts` decides which of three it is:
+
+| End | Row | Repeated? |
+|---|---|---|
+| Tests passed | `passed: true`, also after a timeout or an error | no |
+| Tests failed, agent timed out or crashed, tests ended without a verdict | `passed: false`, `error` names what happened | no |
+| No fair try: the environment or the harness did not start, the agent was killed for lack of memory, the model server went away, the model was never called | `error` starts with `infrastructure: ` | yes, at the end of the batch, up to three tries in all |
+
+A trial that is still without a valid result after three tries counts as not passed and has its own column in
+the report. An unknown token count is `null`, never zero.
+
+## Rows
+
+`results/<day>.jsonl` holds one row per trial, and `results/<day>.run.json` the plan, the model settings and the
+machine in general terms. A second run on the same day is `<day>-2`.
+
+| Field | Meaning |
+|---|---|
+| `dataset`, `dataset_version` | Name and digest of the dataset |
+| `split` | `dev` or `holdout` |
+| `task_id` | The task; for the holdout, a label that stays the same |
+| `harness`, `harness_version` | For monad, the version is the commit |
+| `monad_commit` | The commit of a monad build, else `null` |
+| `model`, `endpoint_kind` | As the server lists it; `llama-server` or `openai-compatible` |
+| `trial` | From 1 |
+| `passed` | Whether the tests passed |
+| `input_tokens`, `output_tokens` | From the server. Input includes cached tokens |
+| `cost_usd` | 0: only endpoints without a price are allowed |
+| `wall_ms` | The agent's time, without setup and tests |
+| `scaffold_tokens` | monad's own system prompt and tool definitions; `null` for others |
+| `error` | `null`, the name of what went wrong, or `infrastructure: ` and a reason |
+| `agent_timeout_cap_s` | The cap, or `null` for none |
 
 ## Layout
 
@@ -23,23 +121,21 @@ numbers, so nothing here may make a number look better than it is.
 | `dataset.json` | The dataset, its digest and the split seed |
 | `suites/` | `dev.txt` (25 tasks), `holdout.txt` (64), `tasks.json` (limits and image names) |
 | `harbor_monad/agent.py` | Harbor's adapter for `monad exec` |
-| `harnesses.json`, `harnesses.md` | Every harness, pinned, and why it is configured as it is |
+| `harnesses.json` | Every harness, pinned |
 | `build.ts` | Compiles the CLI of one commit into `dist/<commit>/` |
-| `lib/job.ts` | One trial to one Harbor job configuration, and the order of a batch |
+| `run.ts`, `lib/runner.ts` | The runner |
+| `proxy.ts` | Counts tokens and makes requests equal |
+| `collect.ts` | From Harbor's result to a row |
+| `report.ts`, `compare.ts`, `lib/stats.ts` | The report, the keep rule and the numbers behind both |
+| `lib/job.ts` | One trial to one Harbor job configuration, and the order of trials |
 | `smoke.ts` | Proves the path through Harbor with a stub, without a model |
 
 Downloaded tasks live in `~/.cache/monad-bench` (`MONAD_BENCH_CACHE` moves it), outside the repo. Harbor
-fetches a missing task by digest when a job needs it.
+fetches a missing task by digest when a job needs it. Holdout tasks are deleted from there, and their
+transcripts from `.jobs/`, while a holdout run goes on.
 
-## Commands
-
-```
-uv sync --project bench --frozen     # Harbor, about 330 MB
-bun bench/build.ts                   # monad for linux, about 400 MB per commit
-bun bench/smoke.ts                   # needs Docker, about 2 minutes
-bun test bench                       # no Docker, no Python
-cd bench && uv run --frozen python -m unittest discover -s test    # the adapter
-```
+Tests: `bun test bench` needs no Docker, no network and no Python. The adapter's own are
+`cd bench && uv run --frozen python -m unittest discover -s test`.
 
 How the suites were made, once, on 2026-12-13: download the dataset into the cache, `split.py`,
 `task-index.ts`, `prune-holdout.ts`.
