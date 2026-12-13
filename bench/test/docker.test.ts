@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Docker, composeProject, imageName } from "../lib/docker.ts";
+import { Docker, composeProject, imageName, runLimited } from "../lib/docker.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
 describe("names", () => {
@@ -43,7 +43,11 @@ describe("Docker", () => {
     fake.event("create", "task__ab__env", "postgres");
     fake.event("create", "somebody-elses", "private:latest");
     fake.event("oom", "somebody-elses", "private:latest");
-    expect(await finish("task__Ab")).toEqual({ images: ["someone/task:1", "postgres:latest"], outOfMemory: false });
+    expect(await finish("task__Ab")).toEqual({
+      images: ["someone/task:1", "postgres:latest"],
+      outOfMemory: false,
+      interrupted: false,
+    });
   });
 
   test("notices that a container of the trial ran out of memory", async () => {
@@ -54,6 +58,44 @@ describe("Docker", () => {
     expect((await finish("task__Ab")).outOfMemory).toBe(true);
     const other = docker.watchContainers(new Date());
     fake.event("oom", "task__ab__env", "x:1");
-    expect(await other(undefined)).toEqual({ images: [], outOfMemory: false });
+    expect(await other(undefined)).toEqual({ images: [], outOfMemory: false, interrupted: false });
+  });
+
+  test("notices that Docker stopped reporting before it was told to", async () => {
+    const fake = new FakeDocker([]);
+    const finish = new Docker(fake.command).watchContainers(new Date());
+    fake.restart();
+    expect((await finish("task__Ab")).interrupted).toBe(true);
+  });
+
+  test("says when something of a trial is left", async () => {
+    const fake = new FakeDocker([]);
+    fake.up = false;
+    expect(await new Docker(fake.command).removeTrial("task__Ab")).toBe(false);
+    // Without a list of containers there is nothing more to ask.
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  test("tells a container that gets no answer from one that could not be asked", async () => {
+    const fake = new FakeDocker([]);
+    const docker = new Docker(fake.command);
+    expect(await docker.reachesHost("c1", "host.docker.internal", 18390)).toBe(true);
+    expect(fake.calls[0]!.slice(0, 4)).toEqual(["exec", "c1", "bash", "-c"]);
+    expect(fake.calls[0]!.slice(5)).toEqual(["host.docker.internal", "18390"]);
+    fake.reach = "monad-bench:no-answer";
+    expect(await docker.reachesHost("c1", "host.docker.internal", 18390)).toBe(false);
+    fake.reach = "";
+    expect(await docker.reachesHost("c1", "host.docker.internal", 18390)).toBeUndefined();
+  });
+});
+
+describe("the docker command", () => {
+  test("is ended when it does not answer in time", async () => {
+    const started = Date.now();
+    const silent = [process.execPath, "-e", "setTimeout(() => {}, 60_000)"];
+    expect(await runLimited(silent, 200)).toEqual({ code: 124, stdout: "" });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const quick = [process.execPath, "-e", "console.log('here'); process.exit(3)"];
+    expect(await runLimited(quick, 60_000)).toEqual({ code: 3, stdout: "here\n" });
   });
 });
