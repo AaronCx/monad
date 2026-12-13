@@ -10,6 +10,7 @@ import {
   type SessionRecord,
   SessionRecordSchema,
   type SessionStatus,
+  StoredSessionRecordSchema,
 } from "@aaroncx/protocol";
 import { monadStateDir } from "./paths.ts";
 
@@ -47,7 +48,7 @@ interface EventRow {
 }
 
 function rowToSession(row: SessionRow): SessionRecord {
-  return SessionRecordSchema.parse({
+  return StoredSessionRecordSchema.parse({
     id: row.id,
     cwd: row.cwd,
     backend: row.backend,
