@@ -30,6 +30,8 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Lint (biome)
         run: bun run lint
+      - name: No benchmark task id in the source
+        run: bun bench/check-task-ids.ts
       - name: Typecheck (tsc --noEmit per package)
         run: bun run typecheck
       - name: Test
