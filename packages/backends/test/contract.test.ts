@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createClaudeBackend, createNativeBackend } from "../src/index.ts";
+import { createClaudeBackend } from "../src/index.ts";
+import { createNativeBackend } from "../src/native/index.ts";
 import { describeBackendContract } from "./contract.ts";
 import { BACKEND, call, finish, type Request, say, scriptedModel } from "./native/scripted.ts";
 
