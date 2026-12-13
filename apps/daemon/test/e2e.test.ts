@@ -12,7 +12,7 @@ import {
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
-import { removeDir } from "./fixtures/remove-dir.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * Real Claude end to end: monadd drives the actual claude-agent-acp using

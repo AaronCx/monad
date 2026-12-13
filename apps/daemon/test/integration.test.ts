@@ -14,7 +14,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import { REPLAY_COUNT_META_KEY, SESSION_STATUS_META_KEY } from "@aaroncx/protocol";
-import { removeDir } from "./fixtures/remove-dir.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * Boots the real monadd (src/main.ts under bun) on a random port with the

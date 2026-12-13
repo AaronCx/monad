@@ -12,7 +12,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import type { SessionRecord } from "@aaroncx/protocol";
-import { removeDir } from "./fixtures/remove-dir.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * Decision record 0009 through the real monadd with the fake ACP agent as the

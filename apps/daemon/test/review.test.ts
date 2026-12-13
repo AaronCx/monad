@@ -12,7 +12,7 @@ import {
   makeMaliciousRepo,
   type MaliciousRepo,
 } from "../../../packages/checks/test/fixtures/make-repo.ts";
-import { removeDir } from "./fixtures/remove-dir.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * The review playbook end to end against the real monadd with the fake ACP

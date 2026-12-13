@@ -14,7 +14,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { deriveMountToken, SessionStore } from "@aaroncx/engine";
 import { createHttpStream } from "@aaroncx/engine/transport";
-import { removeDir } from "./fixtures/remove-dir.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * POST /v1/shutdown against the real monadd (src/main.ts under bun, the fake

@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Subprocess } from "bun";
 import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { HTTP_CLIENT_MODULE } from "@aaroncx/engine/transport";
-import { removeDir } from "./fixtures/remove-dir.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * Decision record 0004's cross-runtime check, kept as a test: an ACP client

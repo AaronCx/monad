@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { pidAlive, resolveDaemonCommand, startDaemon, stopDaemon } from "../src/daemon.ts";
 
 /**
@@ -94,19 +95,8 @@ afterEach(async () => {
     }
     await child.exited;
   }
-  // The daemon's log file can stay open for a moment after a kill on
-  // Windows; retry the removal briefly.
-  for (let attempt = 1; ; attempt++) {
-    try {
-      rmSync(home, { recursive: true, force: true });
-      break;
-    } catch (error) {
-      if (attempt >= 50) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
+  // The daemon's log file can stay open for a moment after a kill on Windows.
+  await removeDir(home);
 });
 
 describe("stopDaemon", () => {

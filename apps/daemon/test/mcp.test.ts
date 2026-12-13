@@ -12,7 +12,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { deriveMountToken } from "@aaroncx/engine";
 import { createHttpStream } from "@aaroncx/engine/transport";
-import { removeDir } from "./fixtures/remove-dir.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * The M2 daemon MCP surface, end to end against the real monadd with the
