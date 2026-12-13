@@ -12,10 +12,12 @@ export interface Answer {
   /**
    * - "hang": starts (a stream sends its first event) and never finishes.
    * - "die": a stream whose connection breaks after the first event.
-   * - "error": a stream that ends with an error event.
+   * - "error": a stream that ends with an error event about the model's output.
+   * - "compute-error": a stream that ends because the computation failed.
    * - "linger": a complete stream whose connection stays open.
    */
-  ending?: "hang" | "die" | "error" | "linger";
+  ending?: "hang" | "die" | "error" | "compute-error" | "linger";
+  /** Answer with this status and no model output. 500 alone is a complaint about the model's output. */
   status?: number;
 }
 
@@ -29,6 +31,10 @@ export interface FakeLlama {
   /** Requests whose connection the proxy dropped. */
   dropped: number;
   next: (answer: Answer) => void;
+  /** From now on every computation fails, as with a GPU out of memory. The GET endpoints still work. */
+  broken: boolean;
+  /** Answers /props with this status once. */
+  propsFailure: number | undefined;
   /** What /slots says while a request hangs. Undefined turns the endpoint off. */
   slots: object[] | undefined;
   stop(): void;
@@ -48,6 +54,8 @@ export const busySlot = (processed: number, cached: number, decoded: number): ob
 });
 
 const MODEL = "test-model";
+const COMPUTE_ERROR = { code: 500, message: "Compute error.", type: "server_error" };
+const PARSE_ERROR = { code: 500, message: "failed to parse the output", type: "server_error" };
 
 export function startFakeLlama(port = 0): FakeLlama {
   const queue: Answer[] = [];
@@ -109,6 +117,8 @@ export function startFakeLlama(port = 0): FakeLlama {
     headers: undefined,
     dropped: 0,
     next: (answer) => queue.push(answer),
+    broken: false,
+    propsFailure: undefined,
     slots: undefined,
     stop: () => void server.stop(true),
   };
@@ -121,6 +131,9 @@ export function startFakeLlama(port = 0): FakeLlama {
       const path = new URL(request.url).pathname;
       if (path === "/v1/models") return Response.json({ object: "list", data: [{ id: MODEL, object: "model" }] });
       if (path === "/props") {
+        const status = fake.propsFailure;
+        fake.propsFailure = undefined;
+        if (status) return new Response("", { status });
         return Response.json({
           default_generation_settings: { n_ctx: 32768 },
           total_slots: 1,
@@ -135,13 +148,23 @@ export function startFakeLlama(port = 0): FakeLlama {
           : Response.json({ error: { code: 501, message, type: "not_supported_error" } }, { status: 501 });
       }
       const body = (await request.json()) as Record<string, any>;
+      if (fake.broken) return Response.json({ error: COMPUTE_ERROR }, { status: 500 });
+      if (path === "/v1/completions") {
+        return Response.json({ object: "text_completion", choices: [{ text: "x", index: 0, finish_reason: "length" }] });
+      }
       fake.requests.push(body);
       fake.headers = request.headers;
       const answer = queue.shift() ?? { prompt: 100, cached: 0, output: 10 };
       if (answer.status) {
         const unavailable = { message: "Loading model", type: "unavailable_error", code: 503 };
         const refused = { message: "request exceeds the available context size", type: "exceed_context_size_error" };
-        const error = answer.status === 503 ? unavailable : { code: answer.status, ...refused };
+        const compute = answer.ending === "compute-error";
+        const error =
+          answer.status === 503
+            ? unavailable
+            : answer.status === 500
+              ? compute ? COMPUTE_ERROR : PARSE_ERROR
+              : { code: answer.status, ...refused };
         return Response.json({ error }, { status: answer.status });
       }
       const chat = path === "/v1/chat/completions";
@@ -173,8 +196,8 @@ export function startFakeLlama(port = 0): FakeLlama {
           if (answer.ending === "hang") return;
           await Bun.sleep(20);
           if (answer.ending === "die") return out.error(new Error("crash"));
-          if (answer.ending === "error") {
-            const error = { code: 500, message: "failed to parse the output", type: "server_error" };
+          if (answer.ending === "error" || answer.ending === "compute-error") {
+            const error = answer.ending === "error" ? PARSE_ERROR : COMPUTE_ERROR;
             out.enqueue(encode(`data: ${JSON.stringify({ error })}\n\n`));
           } else {
             const rest = encode(events.slice(1).join(""));

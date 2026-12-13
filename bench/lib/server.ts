@@ -71,6 +71,13 @@ const get = async (url: string): Promise<any> => {
   return answer.json();
 };
 
+/** llama-server's own description, or undefined from a server that has none. */
+async function readProps(url: string): Promise<any> {
+  const answer = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: "manual" });
+  if (answer.status >= 500 && answer.status !== 501) throw new Error(`the server answered /props with status ${answer.status}`);
+  return answer.ok ? answer.json().catch(() => undefined) : undefined;
+}
+
 /** Whether the server is up and has finished loading its model. */
 export async function serverAnswers(endpoint: URL): Promise<boolean> {
   return get(`${endpoint.href}/models`).then(
@@ -79,14 +86,60 @@ export async function serverAnswers(endpoint: URL): Promise<boolean> {
   );
 }
 
-/** Asks the server what it is, and checks that it serves the model the rows will name. */
+/** Long enough for a server that is still letting go of a long prompt it was cut off from. */
+const COMPLETION_TIMEOUT_MS = 120_000;
+
+const UNFINISHED = "the model server accepts a request and does not finish it";
+
+/**
+ * Lets the model generate one token, and says why when it cannot. The lists a
+ * server gives out say nothing about this: llama-server answers /models and
+ * /props as usual while every computation fails. This is the plain completion
+ * endpoint, because the chat one can also fail on what the model wrote.
+ */
+export async function completionProblem(
+  endpoint: URL,
+  model: string,
+  signal?: AbortSignal,
+  timeoutMs = COMPLETION_TIMEOUT_MS,
+): Promise<string | undefined> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  try {
+    const answer = await fetch(`${endpoint.href}/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, prompt: "Hello", max_tokens: 1 }),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      redirect: "manual",
+    });
+    await answer.arrayBuffer();
+    // A server without this endpoint still shows that it is up.
+    return answer.status >= 500 ? `the model server fails on every request (status ${answer.status})` : undefined;
+  } catch {
+    return timeout.aborted ? UNFINISHED : "the model server does not answer";
+  }
+}
+
+/**
+ * Whether a problem found right after a trial shows that the server was failing at
+ * the end of it. llama-server drops a request when its client goes. Another server
+ * may go on with it and only be busy, and then every trial that ended in a timeout
+ * would look like an outage, most of them failures.
+ */
+export const wasFailing = (problem: string | undefined, kind: string): boolean =>
+  problem !== undefined && (problem !== UNFINISHED || kind === "llama-server");
+
+/**
+ * Asks the server what it is, and checks that it serves the model the rows will
+ * name. An answer that does not come is an error, never "another kind of server".
+ */
 export async function inspectServer(endpoint: URL, model: string): Promise<ServerInfo> {
   const models = (await get(`${endpoint.href}/models`)) as { data?: { id: string }[] };
   const ids = (models.data ?? []).map((entry) => entry.id);
   if (!ids.includes(model)) throw new Error(`the server does not list ${model}; it has ${ids.join(", ") || "no model"}`);
   const local = LOOPBACK_NAMES.includes(endpoint.hostname) || /^127\.|^\[::1\]$/.test(endpoint.hostname);
   const where = local ? "this machine" : "another machine on the private network";
-  const props = await get(endpoint.href.replace(/\/v1$/, "/props")).catch(() => undefined);
+  const props = await readProps(endpoint.href.replace(/\/v1$/, "/props"));
   if (typeof props?.build_info !== "string") {
     return { kind: "openai-compatible", build: null, context_window: null, slots: null, where };
   }

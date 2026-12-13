@@ -2,7 +2,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkEndpoint, inspectServer, serverAnswers } from "../lib/server.ts";
+import { networkProblem } from "../lib/network.ts";
+import { checkEndpoint, completionProblem, inspectServer, serverAnswers, wasFailing } from "../lib/server.ts";
 import { startFakeLlama } from "./fake-llama.ts";
 
 const root = mkdtempSync(join(tmpdir(), "monad-server-"));
@@ -104,3 +105,57 @@ describe("inspectServer", () => {
     await server.stop(true);
   });
 });
+
+test("a server that cannot say what it is for a moment does not become another kind of server", async () => {
+  let status = 504;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) =>
+      request.url.endsWith("/v1/models") ? Response.json({ data: [{ id: "m" }] }) : new Response("no", { status }),
+  });
+  const endpoint = new URL(`http://127.0.0.1:${server.port}/v1`);
+  const asked = await inspectServer(endpoint, "m").catch((error: Error) => error.message);
+  expect(asked).toBe("the server answered /props with status 504");
+  status = 501;
+  expect((await inspectServer(endpoint, "m")).kind).toBe("openai-compatible");
+  await server.stop(true);
+});
+
+describe("completionProblem", () => {
+  test("asks for a token, because the lists look the same when the GPU has failed", async () => {
+    const llama = startFakeLlama();
+    const endpoint = new URL(llama.url);
+    expect(await completionProblem(endpoint, "test-model")).toBeUndefined();
+    llama.broken = true;
+    expect(await serverAnswers(endpoint)).toBe(true);
+    expect(await completionProblem(endpoint, "test-model")).toBe("the model server fails on every request (status 500)");
+    llama.stop();
+    expect(await completionProblem(endpoint, "test-model")).toBe("the model server does not answer");
+  });
+
+  test("tells a server that hangs, and one without the endpoint", async () => {
+    let answer = (request: Request): Promise<Response> =>
+      new Promise((resolve) => request.signal.addEventListener("abort", () => resolve(new Response())));
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => answer(request) });
+    const endpoint = new URL(`http://127.0.0.1:${server.port}/v1`);
+    const hung = await completionProblem(endpoint, "m", undefined, 50);
+    expect(hung).toBe("the model server accepts a request and does not finish it");
+    // A server that does not notice a client that has gone is busy for a while after every timeout.
+    expect(wasFailing(hung, "openai-compatible")).toBe(false);
+    expect(wasFailing(hung, "llama-server")).toBe(true);
+    expect(wasFailing("the model server does not answer", "openai-compatible")).toBe(true);
+    expect(wasFailing(undefined, "llama-server")).toBe(false);
+    answer = async () => new Response("no", { status: 404 });
+    expect(await completionProblem(endpoint, "m")).toBeUndefined();
+    await server.stop(true);
+  });
+});
+
+test("the network is up when every host answers something, and a host that does not is named", async () => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("", { status: 401 }) });
+  const up = `http://127.0.0.1:${server.port}/`;
+  expect(await networkProblem([up])).toBeUndefined();
+  await server.stop(true);
+  expect(await networkProblem([up, "http://localhost:1/"], 2000)).toBe("the network is down (no answer from 127.0.0.1, localhost)");
+}, 20_000);
