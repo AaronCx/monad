@@ -87,6 +87,14 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 
+// A CLI command inside a sandbox container would start monadd with that container's environment.
+if (process.env.MONAD_SANDBOX !== undefined) {
+  console.error(
+    "monadd: refusing to start: MONAD_SANDBOX is set. The sandbox policy runs only inside monad exec, never through the daemon.",
+  );
+  process.exit(2);
+}
+
 const flags = parseFlags(process.argv.slice(2));
 
 const stateDir = monadStateDir();
