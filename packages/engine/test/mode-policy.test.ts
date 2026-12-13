@@ -1368,8 +1368,10 @@ describe("the trusted tool name outranks a contradicting kind", () => {
   });
 
   test("a request with no trusted name keeps today's kind-only answer", () => {
-    // The old shapes carry no toolCall.name. Unchanged: a read label is
-    // allowed in review and fix, exactly as before the name was read.
+    // No name claim at all: no toolCall.name, no _meta, no rule target (a
+    // real 0.70.0 request carries a rule target, so it is not this shape).
+    // Unchanged: a read label is allowed in review and fix, exactly as
+    // before the name was read.
     for (const kind of ["read", "search", "think"] as const) {
       expect(decideReviewPermission(request({ kind }))).toEqual({ kind: "allow" });
       expect(decideFixPermission(request({ kind }), fixContext)).toEqual({ kind: "allow" });
@@ -1561,6 +1563,27 @@ describe("a contradicted or unreadable vendor name never makes a request more tr
     });
     expect(decideReviewPermission(params).kind).toBe("reject");
     expect(decideFixPermission(params, fixContext)).toEqual({ kind: "forward" });
+  });
+
+  test("a real 0.70.0 request is of unknown kind: no toolCall.name, a rule target naming the tool", () => {
+    // Verify finding V1-3. monadd no longer runs 0.70.0; this pins what the
+    // policy would answer if one of its requests arrived anyway.
+    const bash = request(
+      { kind: "execute", title: "git status", rawInput: { command: "git status" } },
+      vendorOptions("Bash"),
+    );
+    const read = request(
+      { kind: "read", title: "Read a.ts", locations: [{ path: join(worktree, "a.ts") }] },
+      vendorOptions("Read"),
+    );
+    const write = request(
+      { kind: "edit", title: "Write a.ts", locations: [{ path: join(worktree, "a.ts") }] },
+      vendorOptions("Write"),
+    );
+    for (const params of [bash, read, write]) {
+      expect(decideReviewPermission(params).kind).toBe("reject");
+      expect(decideFixPermission(params, fixContext)).toEqual({ kind: "forward" });
+    }
   });
 
   test("a granted request of unknown kind counts when it may have touched an allowlist input", () => {

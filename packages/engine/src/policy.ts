@@ -661,10 +661,17 @@ const VENDOR_MUTATING_TOOL_KINDS = new Map([
  *   no toolCall.name, an unreadable field, or two fields disagreeing) leaves
  *   no kind monad believes either.
  *
- * Only a request with no name claim at all (an older adapter's shape) keeps
- * its own kind, exactly as before names were read here. A trusted name that
- * is neither a plan mode tool nor a mutating built-in on another kind keeps
- * the request's kind too.
+ * Only a request with no name claim at all keeps its own kind, exactly as
+ * before names were read here. A trusted name that is neither a plan mode
+ * tool nor a mutating built-in on another kind keeps the request's kind too.
+ *
+ * That is not adapter 0.70.0's shape. A real 0.70.0 request has no
+ * toolCall.name but does carry the rule target on its allow_always option
+ * naming the tool, so it is of unknown kind here: a Read is rejected in
+ * review, and an allowlisted command or an in-worktree edit forwards in fix.
+ * monadd does not run that adapter (resolveClaudeAgentBin in
+ * packages/backends refuses every version but the pinned one), and every
+ * 0.117.1 request carries a toolCall.name.
  *
  * An unknown kind is not always the least trusted answer (fix forwards it,
  * where it rejects a plan approval, a fetch or an edit outside the
