@@ -4,17 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
-import {
-  type ClientConnection,
-  client,
-  methods,
-  PROTOCOL_VERSION,
-  type RequestPermissionResponse,
-  type SessionNotification,
-} from "@agentclientprotocol/sdk";
-import { createHttpStream } from "@aaroncx/engine/transport";
+import { methods, PROTOCOL_VERSION, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { REPLAY_COUNT_META_KEY, SESSION_STATUS_META_KEY } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { connectClient, initialize, type TestClient, updateKinds, waitFor } from "./helpers.ts";
 
 /**
  * Boots the real monadd (src/main.ts under bun) on a random port with the
@@ -33,70 +26,8 @@ let port = 0;
 let token = "";
 let daemon: Subprocess<"ignore", "pipe", "pipe"> | undefined;
 
-async function waitFor(
-  condition: () => boolean | Promise<boolean>,
-  label: string,
-  timeoutMs = 15_000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await condition()) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`timed out waiting for ${label}`);
-}
-
-interface TestClient {
-  connection: ClientConnection;
-  updates: SessionNotification[];
-  errors: Array<Record<string, unknown>>;
-  permissionAnswer?: RequestPermissionResponse;
-  /** Never answer: the request stays open until the connection dies. */
-  holdPermissions?: boolean;
-  permissionRequests: unknown[];
-}
-
-function makeClient(name: string, permissionAnswer?: RequestPermissionResponse): TestClient {
-  const updates: SessionNotification[] = [];
-  const errors: Array<Record<string, unknown>> = [];
-  const permissionRequests: unknown[] = [];
-  const holder: TestClient = { updates, errors, permissionRequests, permissionAnswer } as TestClient;
-  const stream = createHttpStream(`http://127.0.0.1:${port}/acp`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  holder.connection = client({ name })
-    .onNotification(methods.client.session.update, (ctx) => {
-      updates.push(ctx.params);
-    })
-    .onNotification("_monad.sh/error", (params: unknown) => params as Record<string, unknown>, (ctx) => {
-      errors.push(ctx.params);
-    })
-    .onRequest(methods.client.session.requestPermission, (ctx) => {
-      permissionRequests.push(ctx.params);
-      if (holder.holdPermissions) {
-        return new Promise<RequestPermissionResponse>(() => {});
-      }
-      if (!holder.permissionAnswer) {
-        throw new Error(`client ${name} has no permission answer`);
-      }
-      return holder.permissionAnswer;
-    })
-    .connect(stream);
-  return holder;
-}
-
-async function initialize(c: TestClient) {
-  return await c.connection.agent.request(methods.agent.initialize, {
-    protocolVersion: PROTOCOL_VERSION,
-    clientCapabilities: {},
-  });
-}
-
-function updateKinds(c: TestClient): string[] {
-  return c.updates.map((u) => u.update.sessionUpdate);
-}
+const makeClient = (name: string, permissionAnswer?: RequestPermissionResponse): TestClient =>
+  connectClient({ port, token }, name, permissionAnswer);
 
 beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), "monad-it-"));

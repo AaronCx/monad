@@ -10,7 +10,8 @@ import {
   SessionStore,
 } from "@aaroncx/engine";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
-import { createClaudeBackend } from "@aaroncx/backends";
+import { createBackendFactory, createClaudeBackend } from "@aaroncx/backends";
+import { createNativeBackend, httpChecksCaller, reapNativeLeftovers } from "@aaroncx/backends/native";
 import type { DaemonInfo } from "@aaroncx/protocol";
 import { createDaemonAgentFactory } from "./acp-agent.ts";
 import { createControlHandler } from "./control.ts";
@@ -37,7 +38,7 @@ function usage(): string {
     "  --version      print the version and exit",
     "",
     "State lives under $MONAD_HOME (default ~/.monad): monad.db, token,",
-    "monadd.pid, monadd.json, logs/.",
+    "monadd.pid, monadd.json, logs/, scratch/.",
   ].join("\n");
 }
 
@@ -98,19 +99,30 @@ const store = new SessionStore({ dbPath: flags.db ?? join(stateDir, "monad.db") 
 // The bound port is only known after listen(); backends start later (first
 // session/new at the earliest), so the checksMcp thunk is safe by then.
 const bound: { port?: number } = {};
+// A backend gets a per-session mount token, never the daemon token
+// (decision record 0009). Deriving it here keeps the daemon token out of
+// the backend package entirely.
+const checksMcp = (sessionId: string) =>
+  bound.port === undefined
+    ? undefined
+    : { port: bound.port, mountToken: deriveMountToken(token, sessionId) };
+const scratchRoot = join(stateDir, "scratch");
 const manager = new SessionManager({
   store,
-  // MONAD_BACKEND_CMD (read per backend start) overrides the vendor command
-  // for tests; CLAUDE_AGENT_LOGS makes the adapter log under $MONAD_HOME.
-  createBackend: createClaudeBackend({
-    logDir,
-    // The vendor gets a per-session mount token, never the daemon token
-    // (decision record 0009). Deriving it here keeps the daemon token out of
-    // the backend package entirely.
-    checksMcp: (sessionId) =>
-      bound.port === undefined
-        ? undefined
-        : { port: bound.port, mountToken: deriveMountToken(token, sessionId) },
+  createBackend: createBackendFactory({
+    // MONAD_BACKEND_CMD (read per backend start) overrides the vendor command
+    // for tests; CLAUDE_AGENT_LOGS makes the adapter log under $MONAD_HOME.
+    claude: createClaudeBackend({ logDir, checksMcp }),
+    native: createNativeBackend({
+      scratchRoot,
+      shellEnv: "minimal",
+      backgroundOnClose: "kill",
+      idBaseUrl: "loopback-or-configured",
+      checks: ({ id }) => {
+        const mount = checksMcp(id);
+        return mount && httpChecksCaller({ ...mount, sessionId: id });
+      },
+    }),
   }),
 });
 
@@ -156,6 +168,8 @@ const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: 
 // deliberate decision, not a flag.
 const { port } = await server.listen(flags.port, "127.0.0.1");
 bound.port = port;
+// Only now: a second monadd that cannot get the port must not stop what the first one's sessions run.
+reapNativeLeftovers(scratchRoot);
 
 const infoPath = daemonInfoPath();
 const pidPath = daemonPidPath();
