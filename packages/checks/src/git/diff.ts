@@ -8,7 +8,7 @@ import type { ChangedFile, CommitInfo } from "../types";
 // under node, where Bun.spawn does not exist.
 function runGit(args: string[], cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("git", args, { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) reject(new Error(`git ${args[0]} failed: ${String(stderr).trim()}`));
       else resolve(stdout);
     });

@@ -97,7 +97,7 @@ export interface WorktreeReadyPayload {
 
 function git(args: string[], cwd: string): Promise<string> {
   return new Promise((resolvePromise, rejectPromise) => {
-    execFile("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("git", args, { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) {
         rejectPromise(new Error(`git ${args.join(" ")} failed: ${String(stderr).trim()}`));
       } else {
@@ -301,7 +301,7 @@ export async function installWorktreeDeps(input: InstallWorktreeDepsInput): Prom
     execFile(
       bunBin,
       [...bunArgs, "install", "--frozen-lockfile"],
-      { cwd: input.path, maxBuffer: 16 * 1024 * 1024 },
+      { cwd: input.path, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
         if (error) {
           rejectPromise(

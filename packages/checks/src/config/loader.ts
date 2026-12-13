@@ -88,7 +88,7 @@ function isMissingPathError(stderr: string): boolean {
 function runGit(cwd: string, args: string[]): Promise<{ stdout: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
     void import("node:child_process").then(({ execFile }) => {
-      execFile("git", args, { cwd, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      execFile("git", args, { cwd, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
         if (error) {
           rejectPromise(new Error(String(stderr).trim() || String(error)));
         } else {
@@ -130,7 +130,7 @@ async function showAtRef(cwd: string, ref: string, path: string): Promise<string
     execFile(
       "git",
       ["show", `${ref}:${path}`],
-      { cwd, maxBuffer: 4 * 1024 * 1024 },
+      { cwd, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
         if (!error) {
           resolve(stdout);

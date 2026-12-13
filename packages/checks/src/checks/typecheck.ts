@@ -22,7 +22,7 @@ function runCommand(command: string, cwd: string, timeoutMs: number): Promise<Ru
     const child = execFile(
       cmd,
       args,
-      { cwd, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 },
+      { cwd, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
         if (error && "killed" in error && error.killed) {
           resolve({ exitCode: -1, stdout: stdout || "", stderr: stderr || "", timedOut: true });

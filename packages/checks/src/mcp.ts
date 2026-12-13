@@ -232,7 +232,7 @@ async function resolveDiff(
   }
   const { execFile } = await import("node:child_process");
   const mergeBase = await new Promise<string | undefined>((resolve) => {
-    execFile("git", ["merge-base", branch, "HEAD"], { cwd: binding.cwd }, (error, stdout) => {
+    execFile("git", ["merge-base", branch, "HEAD"], { cwd: binding.cwd, windowsHide: true }, (error, stdout) => {
       resolve(error ? undefined : stdout.trim());
     });
   });

@@ -9,6 +9,7 @@ async function runCommand(command: string, cwd?: string): Promise<{ stdout: stri
     const child = execFile(cmd, args, {
       cwd: cwd ?? process.cwd(),
       maxBuffer: 10 * 1024 * 1024,
+      windowsHide: true,
     }, (error, stdout, stderr) => {
       resolve({
         exitCode: error ? (child.exitCode ?? 1) : 0,

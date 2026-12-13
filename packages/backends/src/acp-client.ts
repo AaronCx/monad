@@ -163,6 +163,9 @@ export class AcpClientBackend implements SessionBackend {
       stdin: "pipe",
       stdout: "pipe",
       stderr: options.stderr ?? "inherit",
+      // monadd runs detached with no console on Windows, where every console
+      // child would otherwise get a window of its own.
+      windowsHide: true,
     });
     const backend = new AcpClientBackend(options, proc);
     const stream = ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout);
