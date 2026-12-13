@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { checkFilePatterns } from "../src/checks/file-patterns";
 import { checkSecrets } from "../src/checks/secrets";
 import { commitsBetween, diffBetween, getStagedDiff, loadConfigAtRef } from "../src/index";
 import type { SecretCheckConfig } from "../src/types";
@@ -308,6 +309,26 @@ describe("a file of the worktree named like a revision", () => {
     }
     expect((await loadConfigAtRef(dir, baseSha)).config.review?.max_findings).toBe(7);
   });
+});
+
+test("a symlink and a submodule are told from a regular file, also where one replaces another", async () => {
+  const { dir, baseSha } = baseRepo({ "a.ts": "x\n", "tools/.bin/biome": "x\n" });
+  const target = gitWithInput(dir, "tools", "hash-object", "-w", "--stdin");
+  const link = (path: string) => ["--cacheinfo", `120000,${target},${path}`];
+  git(dir, "rm", "-q", "--cached", "a.ts");
+  git(dir, "update-index", "--add", ...link("node_modules"), ...link("a.ts"));
+  git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},dist`);
+  const staged = await getStagedDiff(dir);
+  expect(staged.map((f) => [f.path, f.kind, f.content])).toEqual([
+    ["a.ts", "symlink", "tools"],
+    ["dist", "submodule", ""],
+    ["node_modules", "symlink", "tools"],
+  ]);
+  git(dir, "commit", "-q", "-m", "head");
+  expect(await diffBetween(baseSha, "HEAD", dir)).toEqual(staged);
+
+  const { details } = await checkFilePatterns(staged, { enabled: true, severity: "fail" });
+  expect((details.findings as Array<{ file: string }>).map((f) => f.file)).toEqual(["dist", "node_modules"]);
 });
 
 describe("the staged diff", () => {

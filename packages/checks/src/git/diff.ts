@@ -7,6 +7,7 @@ import { readBlob, runGit, safeGitEnv, tryRunGit } from "./run";
 interface DiffEntry {
   status: string;
   path: string;
+  kind?: ChangedFile["kind"];
   /**
    * The object id of the file's new content. Undefined where there is none to
    * read: a removal, a submodule, an unmerged path.
@@ -22,9 +23,12 @@ const RAW = ["--raw", "-z", "--no-abbrev"];
 /** The patches splitPatchByFile reads. Not in DIFF: it makes --raw print them too. */
 const PATCH = ["--unified=3"];
 
-/** A regular file (100644, 100755) or a symlink; a submodule is 160000. */
+/** The modes git has for what is no regular file (100644, 100755). */
+const KINDS: Record<string, ChangedFile["kind"]> = { "120000": "symlink", "160000": "submodule" };
+
+/** A regular file or a symlink. */
 function isBlobMode(mode: string): boolean {
-  return mode.startsWith("100") || mode === "120000";
+  return mode.startsWith("100") || KINDS[mode] === "symlink";
 }
 
 /**
@@ -53,6 +57,7 @@ function parseRaw(output: string): DiffEntry[] {
     entries.push({
       status,
       path,
+      kind: KINDS[mode],
       blob: isBlobMode(mode) ? id : undefined,
       oldBlob: isBlobMode(oldMode) ? oldId : undefined,
     });
@@ -242,7 +247,7 @@ async function buildChangedFiles(
 ): Promise<ChangedFile[]> {
   const out: ChangedFile[] = [];
   const safeEnv = await safeGitEnv(cwd);
-  for (const { path, status: code, blob, oldBlob } of entries) {
+  for (const { path, status: code, kind, blob, oldBlob } of entries) {
     const status = statusFromCode(code);
     let patch = patches.get(path) ?? "";
     let addedLines = patch ? parseAddedLines(patch) : undefined;
@@ -264,7 +269,15 @@ async function buildChangedFiles(
     } else if (status !== "removed") {
       content = await readUnmerged(path);
     }
-    out.push({ path, status, content, patch, addedLines, ...(unread ? { unread } : {}) });
+    out.push({
+      path,
+      status,
+      content,
+      patch,
+      addedLines,
+      ...(unread ? { unread } : {}),
+      ...(kind ? { kind } : {}),
+    });
   }
   return out;
 }

@@ -74,6 +74,8 @@ export interface ChangedFile {
   addedLines?: AddedLine[];
   /** The content is binary and too large to read, so `content` is empty and nothing looked at it. */
   unread?: boolean;
+  /** Set when the path is no regular file: what it stands for, a directory perhaps, is elsewhere. */
+  kind?: "symlink" | "submodule";
   status: "added" | "modified" | "removed" | "renamed";
 }
 

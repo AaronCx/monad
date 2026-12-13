@@ -24,7 +24,7 @@ const DEFAULT_BLOCKED_PATTERNS = [
  * Simple glob matching without external dependencies.
  * Supports: *, **, ?, and basic character patterns.
  */
-function globToRegex(pattern: string): RegExp {
+function globToRegex(pattern: string, flags: string): RegExp {
   let regex = "";
   let i = 0;
 
@@ -59,37 +59,55 @@ function globToRegex(pattern: string): RegExp {
     }
   }
 
-  return new RegExp(`^${regex}$`);
+  return new RegExp(`^${regex}$`, flags);
 }
 
-function matchesPattern(filepath: string, pattern: string): boolean {
+/**
+ * A path the way macOS and Windows may match it: there `Node_Modules/.bin` is
+ * `node_modules/.bin`. Like normalizeFileName in packages/engine, upper case
+ * first, for the letters that fold onto an ASCII one only that way, and
+ * without the code points HFS+ leaves out.
+ */
+function foldPath(path: string): string {
+  return path
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .toUpperCase()
+    .toLowerCase();
+}
+
+type Matches = (path: string) => boolean;
+
+/**
+ * Whether a whole path matches `glob`. To allow a path it has to match as it
+ * is spelled. To `block` one it is enough that it names the same file where
+ * letter case does not count, and nothing in it, a line break included, keeps
+ * a "**" from matching.
+ */
+function globMatcher(glob: string, block: boolean): Matches {
+  const regex = globToRegex(glob, block ? "is" : "");
+  return (path) => regex.test(path) || (block && regex.test(foldPath(path)));
+}
+
+/** Whether a path matches one of the config's patterns, compiled once for all paths. */
+function matcher(pattern: string, block: boolean): Matches {
   if (pattern.endsWith("/")) {
-    return filepath.startsWith(pattern) || filepath === pattern.slice(0, -1);
+    const spelling = block ? foldPath : (path: string) => path;
+    const prefix = spelling(pattern);
+    return (filepath) => `${spelling(filepath)}/`.startsWith(prefix);
   }
 
-  // Exact match for dotfiles like .env
-  if (pattern === ".env") {
-    const basename = filepath.split("/").pop() ?? filepath;
-    return basename === ".env";
-  }
+  const matches = globMatcher(pattern, block);
+  const basename = (filepath: string) => filepath.split("/").pop() ?? filepath;
 
   // Pattern like .env.* should match .env.local, .env.production, etc.
   if (pattern.startsWith(".env.") && pattern.includes("*")) {
-    const basename = filepath.split("/").pop() ?? filepath;
-    const regex = globToRegex(pattern);
-    return regex.test(basename);
+    return (filepath) => matches(basename(filepath));
   }
-
-  // For patterns without path separators, match against the basename
+  // Patterns without path separators match the basename, or the full path
   if (!pattern.includes("/")) {
-    const basename = filepath.split("/").pop() ?? filepath;
-    const regex = globToRegex(pattern);
-    if (regex.test(basename)) return true;
+    return (filepath) => matches(basename(filepath)) || matches(filepath);
   }
-
-  // Match against full path
-  const regex = globToRegex(pattern);
-  return regex.test(filepath);
+  return matches;
 }
 
 export async function checkFilePatterns(
@@ -118,21 +136,26 @@ export async function checkFilePatterns(
     allowPatterns.push(...config.allow);
   }
 
-  for (const file of files) {
-    if (file.status === "removed") continue;
+  const allowed = allowPatterns.map((pattern) => matcher(pattern, false));
+  const blocked = actualBlocked.map((pattern) => ({
+    pattern,
+    matches: matcher(pattern, true),
+    // "a/**" is everything in the directory `a`. A symlink or a submodule
+    // called `a` brings all of that along, and its one entry is `a` itself.
+    matchesDirectory: pattern.endsWith("/**")
+      ? globMatcher(pattern.slice(0, -"/**".length), true)
+      : undefined,
+  }));
 
-    const filepath = file.path;
+  for (const { path, status, kind } of files) {
+    if (status === "removed" || allowed.some((matches) => matches(path))) continue;
 
-    const isAllowed = allowPatterns.some((pattern) =>
-      matchesPattern(filepath, pattern),
+    const hit = blocked.find(
+      ({ matches, matchesDirectory }) =>
+        matches(path) || (kind !== undefined && matchesDirectory?.(path)),
     );
-    if (isAllowed) continue;
-
-    for (const pattern of actualBlocked) {
-      if (matchesPattern(filepath, pattern)) {
-        findings.push({ file: filepath, pattern });
-        break;
-      }
+    if (hit) {
+      findings.push({ file: path, pattern: hit.pattern });
     }
   }
 
