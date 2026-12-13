@@ -349,6 +349,15 @@ describe("Secret Scanner on CRLF content", () => {
     );
   });
 
+  test("the same holds for UTF-16 text, whose carriage return has a NUL behind it", async () => {
+    const utf16 = Buffer.from(crlf("const one = 1;", "// fixture-marker-123"), "utf16le").toString("utf8");
+    const result = await checkSecrets([file("src/a.ts", utf16)], {
+      ...defaultConfig,
+      custom_patterns: [marker],
+    });
+    expect(findings(result).map((f) => `${f.line}:${f.pattern}`)).toEqual(["2:Fixture marker"]);
+  });
+
   test("the same holds for added lines parsed from a patch of a CRLF file", async () => {
     const patch = [
       "diff --git a/src/a.ts b/src/a.ts",

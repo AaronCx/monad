@@ -72,6 +72,8 @@ export interface ChangedFile {
    * `patch`, or as a last resort scanning `content` as fully-added (correct for status=added).
    */
   addedLines?: AddedLine[];
+  /** The content is binary and too large to read, so `content` is empty and nothing looked at it. */
+  unread?: boolean;
   status: "added" | "modified" | "removed" | "renamed";
 }
 

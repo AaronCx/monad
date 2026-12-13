@@ -133,25 +133,79 @@ test("a binary file replaced by a text one is scanned whole", async () => {
   expect(await secretFindings(await diffBetween(base, head, dir))).toEqual(["data.ts:2"]);
 });
 
-test("binary content, a NUL in the first 8000 bytes, keeps git's patch and is not scanned", async () => {
-  const withNulAt = (at: number) => {
-    // Two bytes a character, so a position in bytes is not one in text.
-    const bytes = Buffer.from(`// ${"é".repeat(4100)}\n${TEXT}`);
-    bytes[at] = 0;
-    return bytes;
+// The pull request writes that NUL as easily as the attribute.
+describe("text git calls binary for a NUL in its first 8000 bytes", () => {
+  /** UTF-16 in either byte order, with its byte order mark. */
+  const utf16 = (text: string, order: "le" | "be") => {
+    const bytes = Buffer.from(`\uFEFF${text}`, "utf16le");
+    return order === "le" ? bytes : bytes.swap16();
   };
-  const base = commit({ "README.md": "base\n" });
-  const head = commit({ "last.ts": withNulAt(7999), "past.ts": withNulAt(8000) });
-  const hidden = commit({ ".gitattributes": "*.ts -diff\n" });
+  // A secret no pattern knows, only its entropy.
+  const ENTROPIC = 'const s = "xK9aQz7LmW2pRt5VbN8cYd4Hf6Gj3Ss1Tu0Ee";';
 
-  for (const sha of [head, hidden]) {
-    const files = await diffBetween(base, sha, dir);
-    const last = byPath(files, "last.ts");
-    expect(last.patch).toContain("Binary files /dev/null and b/last.ts differ");
-    expect(last.addedLines).toEqual([]);
-    expect(await secretFindings(files)).toEqual(["past.ts:3"]);
-  }
+  test.each([
+    ["in a comment", (text: string) => Buffer.from(`// \0\n${text}`), 1],
+    ["at its end", (text: string) => Buffer.from(`${text}\0`), 0],
+    ["little-endian UTF-16", (text: string) => utf16(text, "le"), 0],
+    ["big-endian UTF-16 with CRLF", (text: string) => utf16(text.replaceAll("\n", "\r\n"), "be"), 0],
+  ])("%s is scanned, and a changed file for its added lines only", async (_what, encode, shift) => {
+    const old = `${SECRET_LINE}\n${"// filler\n".repeat(3)}`;
+    const base = commit({ "changed.ts": encode(old), "README.md": "base\n" });
+    const head = commit({ "changed.ts": encode(`${old}${TEXT}`), "added.ts": encode(`${ENTROPIC}\n${TEXT}`) });
+    expect(git("diff", base, head)).toContain("Binary files a/changed.ts and b/changed.ts differ");
+    const found = [`added.ts:${1 + shift}`, `added.ts:${3 + shift}`, `changed.ts:${6 + shift}`];
+
+    const files = await diffBetween(base, head, dir);
+    expect(await secretFindings(files)).toEqual(found);
+    // Nothing to anchor a comment to, as on GitHub.
+    expect(files.map((f) => f.patch)).toEqual(["", ""]);
+    git("reset", "-q", "--soft", base);
+    expect(await secretFindings(await getStagedDiff(dir))).toEqual(found);
+  });
+
+  test("wherever the NUL is, and under an attribute that says text or binary", async () => {
+    const withNulAt = (at: number) => {
+      // Two bytes a character, so a position in bytes is not one in text.
+      const bytes = Buffer.from(`// ${"é".repeat(4100)}\n${TEXT}`);
+      bytes[at] = 0;
+      return bytes;
+    };
+    const base = commit({ "README.md": "base\n" });
+    const files = { "last.ts": withNulAt(7999), "past.ts": withNulAt(8000) };
+    for (const attributes of ["", "*.ts -diff\n", "*.ts diff\n"]) {
+      const head = commit({ ...files, ".gitattributes": attributes });
+      expect(await secretFindings(await diffBetween(base, head, dir))).toEqual(["last.ts:3", "past.ts:3"]);
+    }
+  });
+
+  test("an ignore marker in it still counts", async () => {
+    const base = commit({ "README.md": "base\n" });
+    const marked = `// monad-ignore-next-line\n${SECRET_LINE}\n${SECRET_LINE} // monad-ignore\n`;
+    const head = commit({ "a.ts": utf16(marked, "le") });
+    expect(await secretFindings(await diffBetween(base, head, dir))).toEqual([]);
+  });
 });
+
+test("what is binary is searched for secrets of a known shape, not for random-looking strings", async () => {
+  const random = "xK9aQz7LmW2pRt5VbN8cYd4Hf6Gj3Ss1Tu0Ee";
+  const base = commit({ "README.md": "base\n" });
+  const bytes = (text: string) => Buffer.concat([Buffer.from([0, 1, 0xfe]), Buffer.from(text), Buffer.from([0xff, 2])]);
+  const head = commit({ "a.dat": bytes(random), "b.dat": bytes(SECRET_LINE), "c.png": bytes(SECRET_LINE) });
+  expect(await secretFindings(await diffBetween(base, head, dir))).toEqual(["b.dat:1"]);
+});
+
+test("a binary file too large to read is reported as not scanned", async () => {
+  const tooBig = Buffer.alloc(64 * 1024 * 1024 + 2);
+  const base = commit({ "README.md": "base\n" });
+  const head = commit({ "big.ts": tooBig, "big.mp4": tooBig, "src/app.ts": "export const a = 1;\n" });
+  const files = await diffBetween(base, head, dir);
+  const { status, details } = await checkSecrets(files, config);
+  expect([status, details.count]).toEqual(["fail", 1]);
+  expect(details.findings).toEqual([
+    expect.objectContaining({ file: "big.ts", pattern: "File Not Scanned", severity: "high" }),
+  ]);
+  expect((await checkSecrets(files, { ...config, allow: ["big.ts"] })).status).toBe("pass");
+}, 60_000);
 
 test("a file renamed unchanged under the attribute is not scanned as new", async () => {
   const base = commit({ ".gitattributes": "*.ts -diff\n", "old.ts": TEXT });

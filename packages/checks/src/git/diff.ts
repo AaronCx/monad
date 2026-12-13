@@ -224,13 +224,15 @@ async function linesAddedTo(
  * no blob.
  *
  * git calls a file binary because the worktree's .gitattributes says so
- * ("-diff", "binary"), or because the old content was. When the new content is
- * not, that patch is dropped, because it hides the added lines: they come from
- * linesAddedTo instead. A file with neither is scanned whole from its content.
+ * ("-diff", "binary"), or for one NUL in the old or the new content. The pull
+ * request decides all of those, so that patch is dropped, because it hides the
+ * added lines: they come from linesAddedTo instead. A file with neither is
+ * scanned whole from its content.
  *
  * So when such a file's content cannot be read in full there is nothing to
  * scan, and the whole diff fails, as it does when git prints a patch too large
- * to read. Only content git would call binary is let through empty.
+ * to read. Binary content is marked `unread` instead, since large binary files
+ * are ordinary ones.
  */
 async function buildChangedFiles(
   entries: DiffEntry[],
@@ -245,21 +247,24 @@ async function buildChangedFiles(
     let patch = patches.get(path) ?? "";
     let addedLines = patch ? parseAddedLines(patch) : undefined;
     let content = "";
+    let unread = false;
     if (blob !== undefined) {
       const { stdout, error } = await readBlob(blob, cwd, safeEnv);
-      const binary = isBinaryContent(stdout);
-      if (!binary && saysBinary(patch)) {
+      if (saysBinary(patch)) {
         patch = "";
         addedLines = await linesAddedTo(oldBlob, blob, cwd);
       }
-      if (!binary && error && addedLines === undefined) {
-        throw new Error(`cannot read ${path}, which has no patch to check instead: ${error.message}`);
+      if (error && addedLines === undefined) {
+        if (!isBinaryContent(stdout)) {
+          throw new Error(`cannot read ${path}, which has no patch to check instead: ${error.message}`);
+        }
+        unread = true;
       }
       content = error ? "" : stdout.toString("utf8");
     } else if (status !== "removed") {
       content = await readUnmerged(path);
     }
-    out.push({ path, status, content, patch, addedLines });
+    out.push({ path, status, content, patch, addedLines, ...(unread ? { unread } : {}) });
   }
   return out;
 }

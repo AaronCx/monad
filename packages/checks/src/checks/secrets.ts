@@ -60,6 +60,22 @@ function isBinaryFile(filename: string): boolean {
   return BINARY_EXTENSIONS.has(ext);
 }
 
+/**
+ * A line of binary content, not of text: it holds a control character that is
+ * no white space, or a byte that is not valid UTF-8 (U+FFFD) anywhere but at
+ * its start, where a UTF-16 file has its byte order mark.
+ */
+const BINARY_LINE = /[^\P{Cc}\s]|(?<!^\uFFFD?)\uFFFD/u;
+
+/**
+ * A line of a file holding NUL bytes, without them. One NUL in a comment
+ * changes nothing about the rest of a source file, and ASCII text saved as
+ * UTF-16 or UTF-32 is that text with NULs in between.
+ */
+function withoutNuls(line: string): string {
+  return line.replaceAll("\0", "").replace(/\r$/, "");
+}
+
 function redact(value: string): string {
   if (value.length <= 12) {
     return `${value.substring(0, 2)}***${value.substring(value.length - 2)}`;
@@ -138,11 +154,24 @@ export async function checkSecrets(
 
     if (isBinaryFile(file.path)) continue;
 
+    if (file.unread) {
+      count++;
+      findings.push({
+        file: file.path,
+        pattern: "File Not Scanned",
+        match: "",
+        severity: "high",
+        message: "this file is binary and too large to read, so nothing in it was scanned",
+      });
+      continue;
+    }
+
     // Scan only added lines, with REAL file line numbers. Never scan the patch as content —
     // that would flag context, removed lines, and diff metadata (index/@@/+++).
     const scanLines: AddedLine[] = file.addedLines
       ?? (file.patch ? parseAddedLines(file.patch) : addedLinesFromFullContent(file.content));
 
+    const hasNuls = scanLines.some(({ text }) => text.includes("\0"));
     const found: Finding[] = [];
     let total = 0;
     /** The most severe finding past MAX_FINDINGS_PER_FILE. */
@@ -154,12 +183,15 @@ export async function checkSecrets(
         await new Promise((resolve) => setImmediate(resolve));
         resumed = performance.now();
       }
-      const line = text;
+      const line = hasNuls ? withoutNuls(text) : text;
       const lineNum = lineNo;
       const totalBefore = total;
       let ignored: boolean | undefined;
       const report = (rule: string, redactedMatch: string, severity: FindingSeverity) => {
-        contentLines ??= file.content ? splitLines(file.content) : [];
+        if (!contentLines) {
+          const lines = file.content ? splitLines(file.content) : [];
+          contentLines = hasNuls ? lines.map(withoutNuls) : lines;
+        }
         ignored ??= isLineIgnored(lineNum, contentLines, line);
         if (ignored) return;
         if (baseline && baseline.size > 0) {
@@ -203,8 +235,10 @@ export async function checkSecrets(
         trimmedLine.startsWith("class=") ||
         /^\s*\*/.test(trimmedLine) ||
         /^[\s})\];,]*$/.test(trimmedLine);
+      // Where there are NULs the file may be binary, which is full of random-looking strings.
+      const isBinaryLine = hasNuls && BINARY_LINE.test(line);
 
-      if (!isCodeLine) {
+      if (!isCodeLine && !isBinaryLine) {
         const entropyThreshold = config.entropy_threshold ?? DEFAULT_ENTROPY_THRESHOLD;
         const entropySeverity = config.entropy_severity ?? DEFAULT_ENTROPY_SEVERITY;
         const tokens = extractTokens(line);
