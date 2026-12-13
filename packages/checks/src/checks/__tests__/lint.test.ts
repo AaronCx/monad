@@ -168,6 +168,69 @@ describe("parseOutput file paths", () => {
     ]);
   });
 
+  // What biome 1.9.4 wrote to stderr on GitHub's windows-latest runner for a
+  // file with a lint and a format error, given as `path`. It prints the path
+  // the way it was given and ends its lines with LF there too. Only the long
+  // horizontal rules are cut short here.
+  const captured = (path: string) =>
+    [
+      `${path}:2:12 lint/suspicious/noDoubleEquals  FIXABLE  ━━━━`,
+      "",
+      "  × Use === instead of ==",
+      "  ",
+      "    1 │ export function check(x: number): boolean {",
+      "  > 2 │   return x == 1;",
+      "      │            ^^",
+      "    3 │ }",
+      "    4 │ ",
+      "  ",
+      "  i == is only allowed when comparing against null",
+      "  ",
+      "    1 │ export function check(x: number): boolean {",
+      "  > 2 │   return x == 1;",
+      "      │            ^^",
+      "    3 │ }",
+      "    4 │ ",
+      "  ",
+      "  i Using == may be unsafe if you are relying on type coercion",
+      "  ",
+      "  i Unsafe fix: Use ===",
+      "  ",
+      "    2 │ ··return·x·===·1;",
+      "      │              +   ",
+      "",
+      `${path} format ━━━━`,
+      "",
+      "  × Formatter would have printed the following content:",
+      "  ",
+      "    1 1 │   export function check(x: number): boolean {",
+      "    2   │ - ··return·x·==·1;",
+      "      2 │ + → return·x·==·1;",
+      "    3 3 │   }",
+      "    4 4 │   ",
+      "  ",
+      "",
+      "check ━━━━",
+      "",
+      "  × Some errors were emitted while running checks.",
+      "  ",
+      "",
+      "",
+    ].join("\n");
+
+  test("biome's own output on Windows gives the finding its git path, however the file was named", () => {
+    const stdout = "Checked 1 file in 2ms. No fixes applied.\nFound 2 errors.\n";
+    const finding = {
+      file: "src/lint-error.ts",
+      line: 2,
+      rule: "lint/suspicious/noDoubleEquals",
+      message: "lint/suspicious/noDoubleEquals",
+    };
+    for (const path of ["src/lint-error.ts", "src\\lint-error.ts"]) {
+      expect([path, parseOutput(stdout, captured(path), "win32")]).toEqual([path, [finding]]);
+    }
+  });
+
   test("elsewhere a backslash is part of the name and stays", () => {
     expect(parseOutput(biome, "", "linux").map((e) => e.file)).toEqual(["src\\sub\\a.ts"]);
   });
