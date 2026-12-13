@@ -141,7 +141,8 @@ export class AcpClientBackend implements SessionBackend {
    * notifications, so clearing the flag when load resolves is safe.
    */
   private restoring = false;
-  private closed = false;
+  /** Set by the first close(); settles once the vendor process has exited. */
+  private closing?: Promise<void>;
   /**
    * Mode ids the vendor offered in its last session/new or session/load
    * response (`modes.availableModes`), undefined when it offered none.
@@ -347,12 +348,18 @@ export class AcpClientBackend implements SessionBackend {
     });
   }
 
-  /** Closes the connection and reaps the child (SIGKILL after a grace period). */
-  async close(): Promise<void> {
-    if (this.closed) {
-      return;
-    }
-    this.closed = true;
+  /**
+   * Closes the connection and reaps the child (SIGKILL after a grace period).
+   * Every caller waits for the vendor process to exit, not only the first:
+   * the daemon's shutdown can find a session close still in progress, and
+   * monadd exits right after it, taking the pending SIGKILL along.
+   */
+  close(): Promise<void> {
+    this.closing ??= this.stop();
+    return this.closing;
+  }
+
+  private async stop(): Promise<void> {
     this.connection?.close();
     this.proc.kill();
     const killTimer = setTimeout(() => {

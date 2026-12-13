@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Subprocess } from "bun";
 import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -366,6 +367,64 @@ describe("AcpClientBackend with a vendor that goes away", () => {
       await backend.close();
       await removeDir(cwd);
     }
+  });
+});
+
+describe("a vendor that is already being stopped", () => {
+  /** Runs `start` and returns its result with the vendor process it spawned. */
+  async function withVendorProcess<T>(start: () => Promise<T>) {
+    const spawn = spyOn(Bun, "spawn");
+    try {
+      const started = await start();
+      expect(spawn).toHaveBeenCalledTimes(1);
+      const vendor = spawn.mock.results[0]?.value as Subprocess;
+      return { started, hasExited: () => vendor.exitCode !== null || vendor.signalCode !== null };
+    } finally {
+      spawn.mockRestore();
+    }
+  }
+
+  test("a second close waits for the vendor to exit, like the first", async () => {
+    const { started: backend, hasExited } = await withVendorProcess(() =>
+      AcpClientBackend.start({
+        command: fakeCommand(),
+        cwd: process.cwd(),
+        monadSessionId: "monad-session",
+        hooks: {
+          onUpdate() {},
+          requestPermission: () => Promise.reject(new Error("not asked")),
+          setAgentSessionId() {},
+          onError() {},
+          onVendorModeChange() {},
+        },
+        env: process.env,
+        sessionMeta: {},
+      }),
+    );
+    const first = backend.close();
+    expect(hasExited()).toBe(false);
+    await backend.close();
+    expect(hasExited()).toBe(true);
+    await first;
+    // And one after the vendor is gone has nothing left to wait for.
+    await backend.close();
+  });
+
+  test("a daemon shutdown during a session close resolves with no vendor left running", async () => {
+    // monadd exits as soon as shutdown resolves. A shutdown that did not wait
+    // here took the close's pending SIGKILL with it, and a vendor that ignores
+    // SIGTERM outlived the daemon.
+    const store = makeStore();
+    const manager = makeManager(store);
+    const { started: record, hasExited } = await withVendorProcess(() =>
+      manager.create({ cwd: process.cwd() }),
+    );
+    const closing = manager.close(record.id);
+    expect(hasExited()).toBe(false);
+    await manager.shutdown();
+    expect(hasExited()).toBe(true);
+    await closing;
+    expect(manager.get(record.id)?.status).toBe("closed");
   });
 });
 
