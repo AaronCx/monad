@@ -892,12 +892,12 @@ describe("keys", () => {
   const ENV_KEY = "sk-env-fedcba9876543210";
   const env = { OPENAI_API_KEY: ENV_KEY, MONAD_OPENAI_COMPATIBLE_API_KEY: "" };
 
-  /** What the model said, as a client puts it together. */
-  const said = (events: EventRecord[]): string =>
+  /** What the model said, or thought, as a client puts it together. */
+  const said = (events: EventRecord[], kind = "agent_message_chunk"): string =>
     events
       .filter(({ kind }) => kind === "update")
       .map(updateOf)
-      .map((update) => (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? update.content.text : ""))
+      .map((update) => (update.sessionUpdate === kind ? (update as { content: { text: string } }).content.text : ""))
       .join("");
 
   function expectNoKeys(events: EventRecord[], requests: Request[], asked: RequestPermissionRequest[]): void {
@@ -947,6 +947,22 @@ describe("keys", () => {
     const [, assistant] = sent(run.model.doStreamCalls[1]);
     expect(assistant?.content[0]).toMatchObject({ type: "text", text: "it is [redacted]." });
     expectNoKeys(run.log(), run.model.doStreamCalls, run.client.requests);
+  });
+
+  test.each([
+    ["text", say("so")],
+    ["a call", call("read_file", { path: "a.txt" })],
+  ])("one that %s splits in the model's thoughts is redacted everywhere", async (_name, between) => {
+    for (const [at, early] of [[11, ""], [3, "sk-"]] as const) {
+      const thoughts = [think(`it is ${SECRET.slice(0, at)}`), think(`${SECRET.slice(at)}.`)] as const;
+      const run = await session(
+        [[...thoughts[0], ...between, ...thoughts[1], ...write("b.txt"), finish()], [...say("ok"), finish()]],
+        { config, env },
+      );
+      await run.prompt("go");
+      expect(said(run.log(), "agent_thought_chunk")).toBe(`it is ${early}[redacted].`);
+      expectNoKeys(run.log(), run.model.doStreamCalls, run.client.requests);
+    }
   });
 
   test("text that only ends like the start of one stays in front of what follows it", async () => {
