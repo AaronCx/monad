@@ -167,7 +167,11 @@ describe("POST /v1/shutdown", () => {
       expect(await response.json()).toEqual({ shuttingDown: true });
 
       await proc.exited;
-      expect(proc.exitCode).toBe(0);
+      // The daemon's own words next to its exit code, for when it is not 0.
+      expect({ exitCode: proc.exitCode, stderr: await new Response(proc.stderr).text() }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
       expect(existsSync(join(home, "monadd.json"))).toBe(false);
       expect(existsSync(join(home, "monadd.pid"))).toBe(false);
       expect(await new Response(proc.stdout).text()).toContain(
