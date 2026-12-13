@@ -32,8 +32,10 @@ describe("Lint & Type Checker", () => {
   test("uses custom command override when provided", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
     try {
-      // Use a command that exits 0
-      const config = { ...defaultConfig, command: "echo ok", cwd: tmpDir } as any;
+      // A command that exits 0 on every OS: the bun running these tests, not
+      // an echo binary a Windows PATH does not have. The check splits its
+      // command on whitespace, so the -e code contains none.
+      const config = { ...defaultConfig, command: `${process.execPath} -e console.log('ok')`, cwd: tmpDir } as any;
       const files = [file("src/index.ts", "const x = 1;")];
       const result = await checkLint(files, config);
       expect(result.status).toBe("pass");
@@ -45,7 +47,7 @@ describe("Lint & Type Checker", () => {
   test("fails when custom command returns non-zero exit code", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
     try {
-      const config = { ...defaultConfig, command: "false", cwd: tmpDir } as any;
+      const config = { ...defaultConfig, command: `${process.execPath} -e process.exit(1)`, cwd: tmpDir } as any;
       const files = [file("src/index.ts", "const x = 1;")];
       const result = await checkLint(files, config);
       expect(result.status).toBe("fail");

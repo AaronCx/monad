@@ -62,14 +62,17 @@ describe("Type Check trust boundary", () => {
 
   test("an explicit config command is a trusted-only field and still wins", async () => {
     const { dir, canary } = repoWithTypecheckScript();
+    // Exits 0 on every OS: the bun running these tests, not a true binary a
+    // Windows PATH does not have.
+    const command = `${process.execPath} -e process.exit(0)`;
     try {
       const result = await checkTypecheck({
         ...defaultConfig,
         cwd: dir,
         trust: "trusted",
-        command: "true",
+        command,
       } as never);
-      expect((result.details as { command?: string }).command).toBe("true");
+      expect((result.details as { command?: string }).command).toBe(command);
       expect(existsSync(canary)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });

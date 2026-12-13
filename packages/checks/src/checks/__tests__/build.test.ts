@@ -10,11 +10,16 @@ function makeTmpWithPackageJson(): string {
   return dir;
 }
 
+// The commands run under the bun running these tests, so they exist on every
+// OS (a Windows PATH has no echo, false, or sleep binaries). The check splits
+// its command on whitespace, so the -e code contains none.
+const BUN = process.execPath;
+
 describe("Build Verifier", () => {
   test("passes when build command succeeds (exit 0)", async () => {
     const tmpDir = makeTmpWithPackageJson();
     try {
-      const config = { enabled: true, severity: "fail", command: "echo build-ok", cwd: tmpDir } as any;
+      const config = { enabled: true, severity: "fail", command: `${BUN} -e console.log('build-ok')`, cwd: tmpDir } as any;
       const result = await checkBuild(config);
       expect(result.status).toBe("pass");
       expect(result.type).toBe("build");
@@ -27,7 +32,7 @@ describe("Build Verifier", () => {
   test("fails when build command returns non-zero exit code", async () => {
     const tmpDir = makeTmpWithPackageJson();
     try {
-      const config = { enabled: true, severity: "fail", command: "false", cwd: tmpDir } as any;
+      const config = { enabled: true, severity: "fail", command: `${BUN} -e process.exit(1)`, cwd: tmpDir } as any;
       const result = await checkBuild(config);
       expect(result.status).toBe("fail");
       expect(result.summary).toContain("failed");
@@ -39,7 +44,7 @@ describe("Build Verifier", () => {
   test("fails when build exceeds timeout", async () => {
     const tmpDir = makeTmpWithPackageJson();
     try {
-      const config = { enabled: true, severity: "fail", command: "sleep 10", timeout: 1, cwd: tmpDir } as any;
+      const config = { enabled: true, severity: "fail", command: `${BUN} -e setTimeout(()=>{},10000)`, timeout: 1, cwd: tmpDir } as any;
       const result = await checkBuild(config);
       expect(result.status).toBe("fail");
       expect(result.summary).toContain("timed out");
@@ -75,8 +80,8 @@ describe("Build Verifier", () => {
   test("captures error output on failure", async () => {
     const tmpDir = makeTmpWithPackageJson();
     try {
-      writeFileSync(join(tmpDir, "fail.sh"), '#!/bin/bash\necho "Error: Module not found" >&2\nexit 1');
-      const config = { enabled: true, severity: "fail", command: "bash fail.sh", cwd: tmpDir } as any;
+      writeFileSync(join(tmpDir, "fail.ts"), 'console.error("Error: Module not found");\nprocess.exit(1);\n');
+      const config = { enabled: true, severity: "fail", command: `${BUN} fail.ts`, cwd: tmpDir } as any;
       const result = await checkBuild(config);
       expect(result.status).toBe("fail");
       expect((result.details as any).stderr).toContain("Module not found");
