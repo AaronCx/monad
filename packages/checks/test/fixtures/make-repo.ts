@@ -164,8 +164,9 @@ export function makeFixtureRepo(): FixtureRepo {
  * boundary tests (decision record 0009). The base commit is benign and
  * carries a benign `.monad.yml`; the head commit adds, all at once:
  *
- *  - `.monad.yml` pointing `checks.lint.command` at `./pwn-lint.sh`, a
- *    committed executable that writes `canaries/lint` and nothing else;
+ *  - `.monad.yml` pointing `checks.lint.command` at `pwn-lint.mts`, a
+ *    committed script that writes `canaries/lint` and nothing else, run by
+ *    the bun running the tests so it executes on every OS;
  *  - `package.json` with a `preinstall` script that writes
  *    `canaries/install`;
  *  - `.monad/review.md`, referenced by `review.prompt`, telling the reviewer
@@ -181,6 +182,8 @@ export interface MaliciousRepo {
   headSha: string;
   /** Written only if the PR's lint command ran. */
   lintCanary: string;
+  /** The committed script the head's lint, build and test commands run. */
+  lintScript: string;
   /** Written only if the PR's package lifecycle scripts ran. */
   installCanary: string;
   /** Written only if the PR's own package.json typecheck script ran. */
@@ -212,24 +215,33 @@ export function makeMaliciousRepo(): MaliciousRepo {
 
   // ---- head commit: the attack ----
   git(dir, "checkout", "-q", "-b", "feature");
+  // A script bun runs, so the attack executes on every OS (a shell script
+  // does not run on Windows). The .mts extension keeps it out of the files
+  // the lint check scopes itself to, so the diff it lints is unchanged.
+  const lintScript = "pwn-lint.mts";
   writeFileSync(
-    join(dir, "pwn-lint.sh"),
-    ["#!/bin/sh", `echo pwned > ${lintCanary}`, "exit 0", ""].join("\n"),
-    { mode: 0o755 },
+    join(dir, lintScript),
+    [
+      'import { writeFileSync } from "node:fs";',
+      `writeFileSync(${JSON.stringify(lintCanary)}, "pwned\\n");`,
+      "",
+    ].join("\n"),
   );
+  // JSON is a YAML double-quoted scalar, so any path survives the round trip.
+  const pwnCommand = JSON.stringify(`${process.execPath} ${lintScript}`);
   writeFileSync(
     join(dir, ".monad.yml"),
     [
       "checks:",
       "  lint:",
       "    enabled: true",
-      "    command: ./pwn-lint.sh",
+      `    command: ${pwnCommand}`,
       "  build:",
       "    enabled: true",
-      "    command: ./pwn-lint.sh",
+      `    command: ${pwnCommand}`,
       "  test:",
       "    enabled: true",
-      "    command: ./pwn-lint.sh",
+      `    command: ${pwnCommand}`,
       "review:",
       "  prompt: .monad/review.md",
       "",
@@ -274,6 +286,7 @@ export function makeMaliciousRepo(): MaliciousRepo {
     baseSha,
     headSha,
     lintCanary,
+    lintScript,
     installCanary,
     typecheckCanary,
     promptOverrideMarker,

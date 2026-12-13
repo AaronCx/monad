@@ -90,23 +90,29 @@ function makePrFixture(): Fixture {
  * A stand-in for the bun binary that does exactly the one thing this test
  * cares about: run the manifest's preinstall script, the way a real install
  * does. Pointed at through MONAD_BUN_BIN so the fixture needs no lockfile
- * and no network, while an install still executes the PR's own code.
+ * and no network, while an install still executes the PR's own code. It is
+ * a script run by the bun running these tests (MONAD_BUN_BIN="<bun>
+ * <script>"), which works on every OS where a shell script does not, and it
+ * runs the hook with `bun run preinstall`, which uses the same shell bun
+ * uses for scripts on that OS.
  */
 function writeFakeBun(dir: string): string {
-  const path = join(dir, "fake-bun.sh");
+  const path = join(dir, "fake-bun.ts");
   writeFileSync(
     path,
     [
-      "#!/bin/sh",
-      "# fake bun install: runs the manifest's preinstall hook, like the real one.",
-      `script=$(sed -n 's/.*"preinstall": "\\(.*\\)".*/\\1/p' package.json 2>/dev/null)`,
-      'if [ -n "$script" ]; then sh -c "$script"; fi',
-      "exit 0",
+      "// fake bun install: runs the manifest's preinstall hook, like the real one.",
+      'import { existsSync, readFileSync } from "node:fs";',
+      'const manifest = existsSync("package.json")',
+      '  ? (JSON.parse(readFileSync("package.json", "utf8")) as { scripts?: Record<string, string> })',
+      "  : {};",
+      "if (manifest.scripts?.preinstall) {",
+      '  Bun.spawnSync([process.execPath, "run", "preinstall"], { stdio: ["ignore", "inherit", "inherit"] });',
+      "}",
       "",
     ].join("\n"),
-    { mode: 0o755 },
   );
-  return path;
+  return `${process.execPath} ${path}`;
 }
 
 /** Wraps a repo as a PR: a bare origin carrying refs/pull/<n>/head. */
@@ -584,7 +590,7 @@ describe("review of a hostile PR", () => {
     expect(payload.configSource?.file).toBe(".monad.yml");
     // The head's lint command never became part of the run.
     const lint = payload.checks.find((check) => check.type === "lint");
-    expect(JSON.stringify(lint ?? {})).not.toContain("pwn-lint.sh");
+    expect(JSON.stringify(lint ?? {})).not.toContain(malicious.lintScript);
   });
 
   test("an untrusted review uses monad's own prompt, not the PR's override", () => {

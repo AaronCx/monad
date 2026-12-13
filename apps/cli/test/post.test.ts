@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,9 @@ import {
  * monad review --post against a recording gh (MONAD_GH_BIN). No network, no
  * GitHub auth: the fixture script answers the reviews listing and stores what
  * was posted, so the same-head second run really goes through the
- * idempotence path.
+ * idempotence path. The script runs under the bun running these tests, the
+ * way `MONAD_GH_BIN="<bun> fake-gh.ts"` runs it, which works on every OS
+ * where a shebang script does not.
  */
 
 const FAKE_GH = fileURLToPath(new URL("./fixtures/fake-gh.ts", import.meta.url));
@@ -150,7 +152,6 @@ describe("postReview through MONAD_GH_BIN", () => {
   let dir: string;
 
   beforeAll(() => {
-    chmodSync(FAKE_GH, 0o755);
     dir = mkdtempSync(join(tmpdir(), "monad-fake-gh-"));
   });
 
@@ -170,7 +171,7 @@ describe("postReview through MONAD_GH_BIN", () => {
     get env() {
       return { ...process.env, FAKE_GH_DIR: dir };
     },
-    bin: [FAKE_GH],
+    bin: [process.execPath, FAKE_GH],
     repo: "example/fixture",
     number: 7,
     headSha: HEAD_SHA,

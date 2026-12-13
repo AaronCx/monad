@@ -1,7 +1,6 @@
 import { beforeAll, afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdtempSync,
@@ -55,11 +54,21 @@ let recorderBin: string;
 let recorderLog: string;
 let failingBin: string;
 
-function recordedCalls(): string[] {
+/** One run of the recording installer: where it ran and with what. */
+interface InstallerCall {
+  cwd: string;
+  args: string[];
+}
+
+function recordedCalls(): InstallerCall[] {
   if (!existsSync(recorderLog)) {
     return [];
   }
-  return readFileSync(recorderLog, "utf8").trim().split("\n").filter(Boolean);
+  return readFileSync(recorderLog, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as InstallerCall);
 }
 
 beforeAll(() => {
@@ -95,13 +104,24 @@ beforeAll(() => {
   repoDir = join(scratch, "clone");
   execFileSync("git", ["clone", "-q", originDir, repoDir]);
 
+  // The fake installers are scripts run by the bun running these tests, as
+  // MONAD_BUN_BIN="<bun> <script>", which works on every OS where a shell
+  // script does not.
   recorderLog = join(scratch, "installer-calls.log");
-  recorderBin = join(scratch, "fake-bun.sh");
-  writeFileSync(recorderBin, `#!/bin/sh\necho "$PWD $@" >> ${recorderLog}\nexit 0\n`);
-  chmodSync(recorderBin, 0o755);
-  failingBin = join(scratch, "failing-bun.sh");
-  writeFileSync(failingBin, '#!/bin/sh\necho "lockfile had changes" >&2\nexit 1\n');
-  chmodSync(failingBin, 0o755);
+  const recorderScript = join(scratch, "fake-bun.ts");
+  writeFileSync(
+    recorderScript,
+    [
+      'import { appendFileSync } from "node:fs";',
+      "const call = { cwd: process.cwd(), args: process.argv.slice(2) };",
+      `appendFileSync(${JSON.stringify(recorderLog)}, JSON.stringify(call) + "\\n");`,
+      "",
+    ].join("\n"),
+  );
+  recorderBin = `${process.execPath} ${recorderScript}`;
+  const failingScript = join(scratch, "failing-bun.ts");
+  writeFileSync(failingScript, 'console.error("lockfile had changes");\nprocess.exit(1);\n');
+  failingBin = `${process.execPath} ${failingScript}`;
 });
 
 afterAll(() => {
@@ -211,7 +231,11 @@ describe("install strategy (decision 0008)", () => {
     expect(result.warnings).toEqual([]);
     const calls = recordedCalls();
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toBe(`${realpathSync(path)} install --frozen-lockfile`);
+    expect(calls[0]?.args).toEqual(["install", "--frozen-lockfile"]);
+    // It ran in the worktree. Both sides take the native realpath: tmpdir()
+    // is behind the /var symlink on macOS, and on Windows a path can be
+    // spelled with an 8.3 short name or another letter case.
+    expect(realpathSync.native(calls[0]?.cwd ?? "")).toBe(realpathSync.native(path));
     // No node_modules symlink was planted.
     expect(() => lstatSync(join(path, "node_modules"))).toThrow();
     await removeWorktree({ repoRoot: repoDir, path });

@@ -92,16 +92,19 @@ describe("parsePrArg", () => {
 describe("resolveTrust", () => {
   /**
    * Decision record 0009. The gh stand-in prints whatever permission the test
-   * asked for, so the decision itself is what is under test, not gh.
+   * asked for, so the decision itself is what is under test, not gh. It is a
+   * script run by the bun running these tests, which works on every OS where
+   * a shebang script does not.
    */
   function fakeGh(permission: string, exitCode = 0): string[] {
     const dir = mkdtempSync(join(tmpdir(), "monad-trust-gh-"));
     ghDirs.push(dir);
-    const path = join(dir, "gh");
-    writeFileSync(path, ["#!/bin/sh", `echo '${permission}'`, `exit ${exitCode}`, ""].join("\n"), {
-      mode: 0o755,
-    });
-    return [path];
+    const path = join(dir, "gh.ts");
+    writeFileSync(
+      path,
+      [`console.log(${JSON.stringify(permission)});`, `process.exit(${exitCode});`, ""].join("\n"),
+    );
+    return [process.execPath, path];
   }
 
   const sameRepoPr = {
