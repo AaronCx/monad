@@ -4,6 +4,8 @@
 """
 
 import json
+import platform
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,10 +15,12 @@ from harbor.agents.installed.base import NonZeroAgentExitCodeError
 from harbor.models.agent.context import AgentContext
 
 from harbor_monad.agent import (
+    PROBE,
     MonadAgent,
     MonadRefusedError,
     binary_name,
     monad_timeout_sec,
+    read_probe,
 )
 
 
@@ -25,7 +29,9 @@ class FakeEnvironment:
 
     default_user = None
 
-    def __init__(self, probe: str = "x86_64\nglibc\n", exit_code: int = 0):
+    def __init__(
+        self, probe: str = "monad-probe:x86_64:glibc\n", exit_code: int = 0
+    ):
         self.probe = probe
         self.exit_code = exit_code
         self.commands: list[str] = []
@@ -96,10 +102,29 @@ class AdapterTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_install_uploads_the_matching_binary(self):
         (self.dist / "monad-linux-arm64-musl").write_text("arm64 musl")
-        environment = FakeEnvironment(probe="aarch64\nmusl\n")
+        environment = FakeEnvironment(probe="monad-probe:aarch64:musl\n")
         await self.agent().install(environment)
         self.assertEqual(environment.uploads, {"/installed-agent/monad": "arm64 musl"})
         self.assertIn("/installed-agent/monad --version", environment.commands[-1])
+
+    async def test_install_reads_past_what_the_shell_prints(self):
+        (self.dist / "monad-linux-x64").write_text("x64")
+        warning = (
+            "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)\n"
+        )
+        environment = FakeEnvironment(
+            probe=f"{warning}monad-probe:x86_64:glibc\r\n{warning}"
+        )
+        await self.agent().install(environment)
+        self.assertEqual(environment.uploads, {"/installed-agent/monad": "x64"})
+        with self.assertRaisesRegex(RuntimeError, "cannot change locale"):
+            await self.agent().install(FakeEnvironment(probe=warning))
+
+    def test_the_probe_is_one_line_in_a_real_shell(self):
+        output = subprocess.run(
+            ["sh", "-c", PROBE], capture_output=True, text=True, check=True
+        ).stdout
+        self.assertEqual(read_probe(output)[0], platform.machine())
 
     async def test_install_names_a_missing_binary(self):
         with self.assertRaisesRegex(RuntimeError, "monad-linux-x64 is not built"):

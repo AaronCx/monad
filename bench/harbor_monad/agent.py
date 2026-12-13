@@ -6,6 +6,7 @@ trial is one `monad exec` inside the task container.
 """
 
 import json
+import re
 import shlex
 from pathlib import Path
 from typing import Any, override
@@ -25,6 +26,11 @@ BINARY = "/installed-agent/monad"
 INSTRUCTION = "/installed-agent/instruction.txt"
 SUMMARY = "monad-summary.json"
 TRANSCRIPT = "monad.txt"
+
+PROBE = (
+    "if ls /lib/ld-musl-* >/dev/null 2>&1; then libc=musl; else libc=glibc; fi; "
+    'echo "monad-probe:$(uname -m):$libc"'
+)
 
 # monad stops itself this long before Harbor's agent timeout, so that the run
 # ends with a full summary and no model request is left in flight.
@@ -76,6 +82,18 @@ def binary_name(machine: str, libc: str) -> str:
     return f"monad-linux-{arch}{'-musl' if libc == 'musl' else ''}"
 
 
+def read_probe(output: str) -> tuple[str, str]:
+    """Machine type and libc from the output of PROBE.
+
+    Harbor mixes stderr into it, and bash warns at every start in an image that
+    asks for a locale it does not have, so the answer is one marked line.
+    """
+    found = re.search(r"^monad-probe:(\S+):(musl|glibc)\s*$", output, re.MULTILINE)
+    if found is None:
+        raise RuntimeError(f"the container did not say what machine it is: {output!r}")
+    return found[1], found[2]
+
+
 def providers_file(model: str, context_window: int, max_output_tokens: int) -> str:
     """monad's providers.json, with the limits every other harness is told too."""
     limits = {"contextWindow": context_window, "maxOutputTokens": max_output_tokens}
@@ -116,11 +134,8 @@ class MonadAgent(BaseInstalledAgent):
     @override
     async def install(self, environment: BaseEnvironment) -> None:
         """Copies the binary in. Needs no network and no package manager."""
-        probe = await self.exec_as_root(
-            environment,
-            "uname -m; if ls /lib/ld-musl-* >/dev/null 2>&1; then echo musl; else echo glibc; fi",
-        )
-        machine, libc = (probe.stdout or "").split()
+        probe = await self.exec_as_root(environment, PROBE)
+        machine, libc = read_probe(probe.stdout or "")
         source = Path(self.options.dist_dir) / binary_name(machine, libc)
         if not source.is_file():
             raise RuntimeError(f"{source.name} is not built; run bun bench/build.ts")
