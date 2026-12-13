@@ -11,6 +11,8 @@ import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.t
 
 /** In one step. Every delta is a row in the log, and a server need not honor maxOutputTokens. */
 const STEP_SIZE_LIMIT = 4 * 1024 * 1024;
+/** What a call counts for in that besides its arguments: about the size of the rows that start and end it. */
+const CALL_SIZE = 1024;
 /** The least a token count is taken to be. A server that cuts a long prompt reports fewer than it got. */
 const TOKENS_PER_CHAR = 0.25;
 
@@ -289,16 +291,19 @@ export class Turn {
         if (part.type !== "start" && part.type !== "start-step") {
           allow(limits.chunkMs);
         }
+        const delta = "text" in part ? part.text : "delta" in part ? part.delta : "";
+        size += delta.length + (part.type === "tool-input-start" ? CALL_SIZE : 0);
+        if (size > STEP_SIZE_LIMIT) {
+          calls.forEach((call) => Object.assign(call, { made: undefined })); // Nothing of such a step runs.
+          fail("the model sent more than 4 MiB in one step; the step was stopped");
+          break;
+        }
         if (part.type === "text-delta") {
-          size += part.text.length;
-          text.push(part.text);
+          text.push(delta);
         } else if (part.type === "reasoning-delta") {
-          size += part.text.length;
-          thoughts.push(part.text);
+          thoughts.push(delta);
         } else if (part.type === "tool-input-start") {
           callFor(part.id, part.toolName);
-        } else if (part.type === "tool-input-delta") {
-          size += part.delta.length;
         } else if (part.type === "tool-call") {
           callFor(part.toolCallId, part.toolName).made = part;
         } else if (part.type === "finish-step") {
@@ -306,11 +311,6 @@ export class Turn {
           step.finishReason = part.finishReason;
         } else if (part.type === "error") {
           step.failure ??= part.error;
-        }
-        if (size > STEP_SIZE_LIMIT) {
-          calls.forEach((call) => Object.assign(call, { made: undefined })); // Nothing of such a step runs.
-          fail("the model sent more than 4 MiB in one step; the step was stopped");
-          break;
         }
       }
       if (step.finishReason === "interrupted") {

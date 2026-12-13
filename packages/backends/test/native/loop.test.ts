@@ -499,6 +499,27 @@ describe("a model that fails", () => {
   });
 });
 
+describe("what one step can add to the log", () => {
+  const TOO_MUCH = "Error: the model sent more than 4 MiB in one step; the step was stopped";
+
+  test.each([
+    ["text", say],
+    ["thoughts", think],
+  ])("a delta of %s that passes the limit is not logged", async (_name, parts) => {
+    const run = await session([[...parts("so ", "x".repeat(5 * 1024 * 1024)), finish()]]);
+    expect(await run.prompt("go").catch(String)).toBe(TOO_MUCH);
+    expect(run.log().filter(({ kind }) => kind === "update")).toHaveLength(1);
+    expect(JSON.stringify(run.log()).length).toBeLessThan(5000);
+  });
+
+  test("calls count, also when they have no arguments", async () => {
+    const starts = Array.from({ length: 5000 }, (_, at) => call("shell", {}, `call-${at}`)[0] as never);
+    const run = await session([[...starts, finish()]]);
+    expect(await run.prompt("go").catch(String)).toBe(TOO_MUCH);
+    expect(JSON.stringify(run.log()).length).toBeLessThan(5 * 1024 * 1024);
+  });
+});
+
 describe("the context window", () => {
   const line = "0123456789".repeat(9);
   const content = `${Array.from({ length: 33 }, () => line).join("\n")}\n`;
