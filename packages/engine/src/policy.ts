@@ -11,6 +11,7 @@ import {
   componentsInside,
   fileNamesOf,
   normalizeFileName,
+  resolvePhysicalPath,
 } from "./containment.ts";
 
 /** A client able to answer a permission request (an attached CLI, editor, ...). */
@@ -1009,6 +1010,11 @@ const GIT_METADATA_NAME = ".git";
  * name that looks like an 8.3 alias (`PACKAG~1.JSO`, `GIT~1`) compared by
  * the long name realpath gives it, or counted when it does not resolve.
  * Stricter than one filesystem needs, on purpose.
+ *
+ * An absolute path is also judged by where it resolves now
+ * (resolvePhysicalPath), when it does: a link named otherwise, or a name the
+ * filesystem matches to an input some other way (a custom 8.3 name), counts
+ * by its target. A relative path has no base here, so only its name counts.
  */
 export function isExecAllowlistInput(path: string): boolean {
   return isExecAllowlistInputOn(path, undefined);
@@ -1016,7 +1022,23 @@ export function isExecAllowlistInput(path: string): boolean {
 
 /** isExecAllowlistInput with containment's host injected (tests). */
 function isExecAllowlistInputOn(path: string, host: ContainmentHost | undefined): boolean {
-  const names = fileNamesOf(path, host);
+  if (namesAnExecAllowlistInput(fileNamesOf(path, host))) {
+    return true;
+  }
+  const physical = resolvePhysicalPath(path, host);
+  return (
+    physical !== undefined &&
+    namesAnExecAllowlistInput(
+      physical
+        .split(/[\\/]/)
+        .filter((name) => name.length > 0)
+        .map(normalizeFileName),
+    )
+  );
+}
+
+/** For normalized components (null: an alias that may name anything). */
+function namesAnExecAllowlistInput(names: (string | null)[]): boolean {
   // .git anywhere in the path, or a short alias that may be .git's.
   if (names.some((name) => name === null || name === GIT_METADATA_NAME)) {
     return true;

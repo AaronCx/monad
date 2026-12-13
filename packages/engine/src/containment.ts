@@ -310,17 +310,33 @@ export function componentsInside(
 }
 
 /**
- * A file name the way Windows matches it, for comparing a name with a fixed
- * one on every OS (where stricter is the safe direction): everything from
- * the first ":" removed (an alternate data stream, `package.json::$DATA`),
- * trailing dots and spaces removed (`package.json.`), and the case folded.
- * Upper-casing before lower-casing also catches characters that fold onto
- * an ASCII letter only when upper-cased (U+017F long s, U+0131 dotless i).
+ * Code points a filesystem may leave out when it compares names. HFS+ ignores
+ * sixteen of them (U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and
+ * U+FEFF), so there `pack‌age.json` opens package.json (measured on an
+ * HFS+ image, R1 Unit 2 verify pass F2). Linux casefold directories dropped
+ * every default ignorable code point in the kernels before the change that
+ * stopped it (inferred from the kernel history, not run). All of them go.
+ */
+const IGNORABLE_CODE_POINTS = /\p{Default_Ignorable_Code_Point}/gu;
+
+/**
+ * A file name the way a filesystem may match it, for comparing a name with a
+ * fixed one on every OS (where stricter is the safe direction): everything
+ * from the first ":" removed (an alternate data stream on Windows,
+ * `package.json::$DATA`), the ignorable code points removed
+ * (IGNORABLE_CODE_POINTS), trailing dots and spaces removed (Windows strips
+ * them: `package.json.`), and the case folded. Upper-casing before
+ * lower-casing also catches characters that fold onto an ASCII letter only
+ * when upper-cased (U+017F long s, U+0131 dotless i).
  */
 export function normalizeFileName(name: string): string {
   const colon = name.indexOf(":");
   const stream = colon === -1 ? name : name.slice(0, colon);
-  return stream.replace(/[. ]+$/, "").toUpperCase().toLowerCase();
+  return stream
+    .replace(IGNORABLE_CODE_POINTS, "")
+    .replace(/[. ]+$/, "")
+    .toUpperCase()
+    .toLowerCase();
 }
 
 /** A name that may be an 8.3 alias of another (PACKAG~1.JSO): "~" then a digit. */
