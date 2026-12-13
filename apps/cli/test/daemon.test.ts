@@ -5,7 +5,7 @@ import { createServer as createNetServer, type Server as NetServer, type Socket 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
-import { pidAlive, startDaemon, stopDaemon } from "../src/daemon.ts";
+import { pidAlive, resolveDaemonCommand, startDaemon, stopDaemon } from "../src/daemon.ts";
 
 /**
  * `monad daemon stop` (stopDaemon) asks over POST /v1/shutdown on every OS
@@ -252,5 +252,45 @@ describe("stopDaemon", () => {
     writeFileSync(join(home, "monadd.pid"), `${child.pid + 1}\n`);
     expect(await stopDaemon()).toEqual({ outcome: "not_running" });
     expect(discoveryFilesExist()).toEqual({ info: false, pid: true });
+  });
+});
+
+describe("resolveDaemonCommand", () => {
+  test("finds monadd.exe next to a compiled monad.exe on Windows", () => {
+    writeFileSync(join(home, "monadd.exe"), "");
+    expect(
+      resolveDaemonCommand({ platform: "win32", execPath: join(home, "monad.exe"), env: {} }),
+    ).toEqual([join(home, "monadd.exe")]);
+  });
+
+  test("on Windows an extensionless monadd is not the compiled daemon", () => {
+    writeFileSync(join(home, "monadd"), "");
+    const command = resolveDaemonCommand({
+      platform: "win32",
+      execPath: join(home, "monad.exe"),
+      env: {},
+    });
+    expect(command[0]).not.toBe(join(home, "monadd"));
+    // The development fallback: this checkout's daemon entry.
+    expect(command[1]).toEndWith("main.ts");
+  });
+
+  test("finds the extensionless monadd next to monad elsewhere", () => {
+    writeFileSync(join(home, "monadd"), "");
+    writeFileSync(join(home, "monadd.exe"), "");
+    expect(
+      resolveDaemonCommand({ platform: "linux", execPath: join(home, "monad"), env: {} }),
+    ).toEqual([join(home, "monadd")]);
+  });
+
+  test("MONAD_DAEMON_BIN wins on every OS", () => {
+    writeFileSync(join(home, "monadd.exe"), "");
+    expect(
+      resolveDaemonCommand({
+        platform: "win32",
+        execPath: join(home, "monad.exe"),
+        env: { MONAD_DAEMON_BIN: "bun daemon.ts" },
+      }),
+    ).toEqual(["bun", "daemon.ts"]);
   });
 });

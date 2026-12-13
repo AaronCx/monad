@@ -144,22 +144,32 @@ export async function findRunningDaemon(): Promise<DaemonHandle | undefined> {
 
 /**
  * Resolves what to exec for monadd: MONAD_DAEMON_BIN, then a monadd binary
- * next to this executable (compiled dist), then the daemon's main.ts run
- * under bun (development checkout).
+ * next to this executable (compiled dist; `bun build --compile` names it
+ * monadd.exe on Windows), then the daemon's main.ts run under bun
+ * (development checkout). The options are injectable for tests.
  */
-export function resolveDaemonCommand(): string[] {
-  const override = process.env[DAEMON_BIN_ENV]?.trim();
+export function resolveDaemonCommand(
+  options: {
+    platform?: NodeJS.Platform;
+    execPath?: string;
+    env?: Record<string, string | undefined>;
+  } = {},
+): string[] {
+  const platform = options.platform ?? process.platform;
+  const execPath = options.execPath ?? process.execPath;
+  const env = options.env ?? process.env;
+  const override = env[DAEMON_BIN_ENV]?.trim();
   if (override) {
     return override.split(/\s+/);
   }
-  const sibling = join(dirname(process.execPath), "monadd");
+  const sibling = join(dirname(execPath), platform === "win32" ? "monadd.exe" : "monadd");
   if (existsSync(sibling)) {
     return [sibling];
   }
   const devMain = join(import.meta.dir, "..", "..", "daemon", "src", "main.ts");
   if (existsSync(devMain)) {
-    // In development process.execPath is bun itself.
-    return [process.execPath, devMain];
+    // In development the executable is bun itself.
+    return [execPath, devMain];
   }
   throw new Error(
     "cannot find the monadd executable; place monadd next to monad or set MONAD_DAEMON_BIN",
