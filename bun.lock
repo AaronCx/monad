@@ -43,6 +43,9 @@
         "@agentclientprotocol/sdk": "^2.15.0",
         "zod": "^4",
       },
+      "devDependencies": {
+        "@aaroncx/checks": "workspace:*",
+      },
     },
     "packages/checks": {
       "name": "@aaroncx/checks",

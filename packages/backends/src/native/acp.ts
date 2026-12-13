@@ -1,0 +1,166 @@
+import { isDeepStrictEqual } from "node:util";
+import type { PermissionOption, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
+import type { BackendHooks } from "@aaroncx/engine";
+import type { Secrets } from "./output.ts";
+import { NATIVE_TOOLS, type NativeTool, type ToolContext, type ToolResult } from "./tools/index.ts";
+
+/** What the vendor offers for a Bash call; no "always", which monad could not honor. */
+const OPTIONS: PermissionOption[] = [
+  { optionId: "allow-once", name: "Yes", kind: "allow_once" },
+  { optionId: "reject", name: "No", kind: "reject_once" },
+];
+
+export const TURN_ENDED = "The turn ended before this call ran.";
+
+/** A finished call as it was logged. The history is built from this, so it always equals a rebuild. */
+export interface CallOutcome extends ToolResult {
+  input: unknown;
+}
+
+/** Builds every update and permission request of a native session, in the vendor adapter's shapes, scrubbed. */
+export class AcpOutlet {
+  constructor(
+    private readonly sessionId: string,
+    private readonly hooks: Pick<BackendHooks, "onUpdate" | "requestPermission">,
+    private readonly secrets: Secrets,
+  ) {}
+
+  send(update: SessionUpdate): void {
+    this.hooks.onUpdate({ sessionId: this.sessionId, update });
+  }
+
+  /**
+   * One step's agent text or thoughts. One character fewer than the longest key has is held back, so a key
+   * split across deltas is still caught; end() releases it, and more may follow.
+   */
+  chunks(sessionUpdate: "agent_message_chunk" | "agent_thought_chunk", messageId: string) {
+    let held = "";
+    const release = (keep: number) => {
+      held = this.secrets.scrub(held);
+      let cut = Math.max(0, held.length - keep);
+      if (cut > 0 && cut < held.length && /[\uD800-\uDBFF]/.test(held.charAt(cut - 1))) {
+        cut -= 1; // Not between the halves of a surrogate pair.
+      }
+      const text = held.slice(0, cut);
+      held = held.slice(cut);
+      if (text !== "") {
+        stream.text += text;
+        this.send({ sessionUpdate, messageId, content: { type: "text", text } });
+      }
+    };
+    const push = (delta: string) => {
+      held += delta;
+      release(Math.max(0, this.secrets.longest - 1));
+    };
+    /** `text` is everything sent so far: what the log, and so the history, holds. */
+    const stream = { text: "", push, end: () => release(0) };
+    return stream;
+  }
+
+  /**
+   * The model started a call: logs it as pending and returns its id. monad mints that, because the policy
+   * joins on it for the whole session and providers repeat theirs.
+   */
+  announce(modelName: string): string {
+    const toolCallId = `call_${crypto.randomUUID().replaceAll("-", "")}`;
+    const tool = NATIVE_TOOLS.get(modelName);
+    const name = this.secrets.scrub(modelName).slice(0, 64);
+    this.send({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: name,
+      name: tool?.acpName ?? name,
+      kind: tool?.kind ?? "other",
+      status: "pending",
+      rawInput: {},
+      content: [],
+      ...(tool?.kind === "read" || tool?.kind === "edit" ? { locations: [] } : {}),
+    });
+    return toolCallId;
+  }
+
+  /** Logs the end of a call that is neither asked about nor run; `input` is what the model sent. */
+  reject(toolCallId: string, text: string, input: unknown, title?: string): CallOutcome {
+    const rawInput = this.secrets.scrubDeep(input ?? {});
+    const shown = title === undefined ? { rawInput } : { rawInput, title: this.secrets.scrub(title) };
+    return this.finish(toolCallId, { ok: false, text }, rawInput, shown);
+  }
+
+  private finish(toolCallId: string, result: ToolResult, input: unknown, shown = {}): CallOutcome {
+    const text = this.secrets.scrub(result.text) || "(no output)";
+    this.send({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      ...shown,
+      status: result.ok ? "completed" : "failed",
+      content: [{ type: "content", content: { type: "text", text } }],
+    });
+    return { ok: result.ok, text, input };
+  }
+
+  /**
+   * One call whose arguments fit the tool's schema: refused by the tool, or asked about, then run. What
+   * runs is the very object that was logged and judged. `onWait` brackets the wait for the answer.
+   */
+  async call(
+    tool: NativeTool<any>,
+    args: unknown,
+    ctx: ToolContext,
+    signal: AbortSignal,
+    onWait: (waiting: boolean) => void = () => {},
+  ): Promise<CallOutcome> {
+    const { toolCallId } = ctx;
+    const input: unknown = Object.freeze(tool.inputSchema.parse(args));
+    if (!isDeepStrictEqual(this.secrets.scrubDeep(input), input)) {
+      return this.reject(toolCallId, "The call contained a configured API key and was not run.", input);
+    }
+    const view = tool.view(input, ctx);
+    if (view.refuse !== undefined) {
+      return this.reject(toolCallId, view.refuse, input, view.title);
+    }
+    const title = this.secrets.scrub(view.title);
+    const shown = { toolCallId, title, rawInput: input, ...(view.locations && { locations: view.locations }) };
+    this.send({ sessionUpdate: "tool_call_update", ...shown });
+    onWait(true);
+    const denied = await this.ask({ ...shown, name: tool.acpName, kind: tool.kind, status: "pending" }, signal);
+    onWait(false);
+    if (denied !== undefined) {
+      return this.finish(toolCallId, { ok: false, text: denied }, input);
+    }
+    if (tool.view(input, ctx).title !== view.title) {
+      const text = "What this call would touch changed while it waited for permission; it did not run.";
+      return this.finish(toolCallId, { ok: false, text }, input);
+    }
+    const result = await tool.run(input, ctx, signal).catch((error: unknown) => ({
+      ok: false,
+      text: error instanceof Error ? error.message : String(error),
+    }));
+    return this.finish(toolCallId, result, input);
+  }
+
+  /** Why the call may not run, or undefined when it may. Never waits past the end of the turn. */
+  private async ask(
+    toolCall: RequestPermissionRequest["toolCall"],
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    const ended = Promise.withResolvers<undefined>();
+    const onAbort = () => ended.resolve(undefined);
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) {
+      return TURN_ENDED;
+    }
+    const answer = this.hooks.requestPermission({ sessionId: this.sessionId, toolCall, options: OPTIONS });
+    const outcome = (await Promise.race([answer, ended.promise]))?.outcome;
+    signal.removeEventListener("abort", onAbort);
+    if (signal.aborted) {
+      answer.catch(() => {}); // A client's late answer is logged by the policy and changes nothing.
+      return TURN_ENDED;
+    }
+    if (outcome?.outcome === "selected") {
+      return outcome.optionId === "allow-once"
+        ? undefined
+        : "Permission denied; the call did not run. Do not retry it unchanged.";
+    }
+    return "The permission request was cancelled; the call did not run.";
+  }
+}
