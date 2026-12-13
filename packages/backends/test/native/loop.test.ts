@@ -471,6 +471,30 @@ describe("a model that fails", () => {
     expect(run.stats.at(-1)).toMatchObject({ steps: 2, inputTokens: 200 });
   });
 
+  test("an error in the middle of a call rejects with the provider's words, and is not the model's mistake", async () => {
+    // What the openai-compatible provider makes of a call whose arguments stop half way.
+    const half = call("write_file", '{"path": "a.txt", "content": "abc');
+    const run = await session([[...half, { type: "error", error: { message: "context size exceeded" } }, finish("error")]]);
+    expect(await run.prompt("go").catch(String)).toContain("context size exceeded");
+    expect(run.model.doStreamCalls).toHaveLength(1);
+    expect(errors(run.log())[0]).toContain("context size exceeded");
+    expect(existsSync(join(run.cwd, "a.txt"))).toBe(false);
+  });
+
+  test.each([
+    ["runs", write("a.txt"), "wrote 1 bytes to a.txt (created)"],
+    ["with the wrong arguments is answered", call("write_file", { path: "a.txt" }), "Invalid arguments for write_file"],
+  ])("a whole call before an error %s, and the log has the error, without the key", async (_name, whole, result) => {
+    const run = await session([[...whole, broken, finish("error")], [...say("ok"), finish()]], {
+      config: { providers: { openai: { apiKey: SECRET } } },
+    });
+    expect((await run.prompt("go")).stopReason).toBe("end_turn");
+    expect(results(run.log())[0]).toStartWith(result);
+    expect(errors(run.log())).toEqual([
+      "the model's answer failed after a whole call; the turn goes on: no such model, key [redacted]",
+    ]);
+  });
+
   test("an answer the provider cut short is an error, not the end of the turn", async () => {
     const run = await session([[...say("The answer is"), finish("interrupted")]]);
     expect(run.prompt("go")).rejects.toThrow("cut off before it was complete");

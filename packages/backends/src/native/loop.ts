@@ -54,6 +54,8 @@ export interface Agent extends Pick<NativeModel, "model" | "settings"> {
   secrets: Secrets;
   context(toolCallId: string): ToolContext;
   onError: BackendHooks["onError"];
+  /** What a provider's error may say in the log. */
+  errorText(error: unknown): string;
   onStats(stats: TurnStats): void;
   /** Every call this backend has made, and those whose output it has elided. */
   ownCalls: Set<string>;
@@ -198,7 +200,7 @@ export class Turn {
 
   /** One model call and the tool calls it asks for. Returns how the turn ends, if it does. */
   private async step(): Promise<Ending | undefined> {
-    const { messages, signal } = this;
+    const { agent, messages, signal } = this;
     this.stats.steps += 1;
     const { text, calls, usage, finishReason, failure } = await this.stream();
     if (usage?.inputTokens !== undefined) {
@@ -211,9 +213,14 @@ export class Turn {
       finished.push({ id, name, input, result });
     }
     messages.push(...stepMessages(text, finished));
-    // After a whole call there is something to go on with: local servers end streams without a finish reason.
-    if (failure !== undefined && !signal.aborted && !calls.some(({ made }) => made)) {
-      throw failure;
+    if (failure !== undefined && !signal.aborted) {
+      // After a whole call there is something to go on with: local servers end streams without a finish reason.
+      // Arguments that are not JSON, which come as a string, were cut off by the failure.
+      if (!calls.some(({ made }) => typeof made?.input === "object")) {
+        throw failure;
+      }
+      const why = agent.errorText(failure);
+      agent.onError({ message: `the model's answer failed after a whole call; the turn goes on: ${why}` });
     }
     if (calls.length > 0 || signal.aborted) {
       return undefined;

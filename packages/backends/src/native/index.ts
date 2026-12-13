@@ -62,7 +62,7 @@ export class NativeBackend implements SessionBackend {
 
   /** Throws what is wrong with the id, providers.json or the key. Sends and writes nothing. */
   constructor(
-    private readonly record: SessionRecord,
+    record: SessionRecord,
     private readonly hooks: BackendHooks,
     private readonly options: NativeBackendOptions,
   ) {
@@ -103,6 +103,7 @@ export class NativeBackend implements SessionBackend {
       secrets: this.secrets,
       context: (toolCallId) => ({ ...context, toolCallId }),
       onError: hooks.onError,
+      errorText: (error) => this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500),
       onStats: options.onStats ?? (() => {}),
       ownCalls: new Set(),
       elided: new Set(),
@@ -138,8 +139,7 @@ export class NativeBackend implements SessionBackend {
       };
       return response;
     } catch (error) {
-      const text = providerErrorText(error, this.record.backend);
-      throw new Error(this.secrets.scrub(text).slice(0, 500));
+      throw new Error(this.agent.errorText(error));
     } finally {
       this.turn = undefined;
     }
