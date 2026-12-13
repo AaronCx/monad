@@ -9,7 +9,8 @@ import type { ChangedFile, CommitInfo } from "../types";
 function runGit(args: string[], cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile("git", args, { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      if (error) reject(new Error(`git ${args[0]} failed: ${String(stderr).trim()}`));
+      // Named by its subcommand, which follows a leading "-c name=value".
+      if (error) reject(new Error(`git ${args[args[0] === "-c" ? 2 : 0]} failed: ${String(stderr).trim()}`));
       else resolve(stdout);
     });
   });
@@ -23,16 +24,34 @@ async function tryRunGit(args: string[], cwd: string): Promise<string | undefine
   }
 }
 
+/**
+ * Entries of `git diff --name-status -z`. Its fields end in NUL, so paths
+ * arrive as stored, never quoted, whatever bytes they hold. A rename or a
+ * copy ("R093", "C075") carries its source and then its destination; the
+ * entry's path is the destination, the file the head commit holds.
+ */
 function parseNameStatus(output: string): { status: string; path: string }[] {
-  return output
-    .trim()
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => {
-      const [status = "", ...pathParts] = line.split("\t");
-      return { status: status.trim(), path: pathParts.join("\t").trim() };
-    });
+  const fields = output.split("\0");
+  const entries: { status: string; path: string }[] = [];
+  for (let i = 0; fields[i]; ) {
+    const status = fields[i] as string;
+    const moved = status.startsWith("R") || status.startsWith("C");
+    const path = fields[i + (moved ? 2 : 1)];
+    if (path === undefined) {
+      break;
+    }
+    entries.push({ status, path });
+    i += moved ? 3 : 2;
+  }
+  return entries;
 }
+
+/**
+ * `git diff` with the file names in its patch printed raw, as the -z entries
+ * have them. git still quotes a name holding a double quote, a backslash or
+ * a control character, and splitPatchByFile leaves those unkeyed.
+ */
+const RAW_NAMES_DIFF = ["-c", "core.quotePath=false", "diff"];
 
 function statusFromCode(code: string): ChangedFile["status"] {
   switch (code[0]) {
@@ -63,17 +82,38 @@ function samePathHeader(line: string): string | undefined {
 }
 
 /**
+ * The path a chunk's patch belongs to. A rename or a copy has a "rename to"
+ * or "copy to" line among the extended header lines (those before the
+ * first "---", "@@" or "Binary files" line), and that names its
+ * destination; any other chunk is read by samePathHeader. A path git
+ * printed quoted gives none: its quoted form could be another file's real
+ * name.
+ */
+function chunkPath(chunk: string): string | undefined {
+  const [first = "", ...rest] = chunk.split("\n").map((line) => line.replace(/\r$/, ""));
+  for (const line of rest) {
+    if (line.startsWith("--- ") || line.startsWith("@@") || line.startsWith("Binary files ")) {
+      break;
+    }
+    const moved = /^(?:rename|copy) to (.+)$/.exec(line)?.[1];
+    if (moved !== undefined) {
+      return moved.startsWith('"') ? undefined : moved;
+    }
+  }
+  return samePathHeader(first.slice("diff --git ".length));
+}
+
+/**
  * Splits `git diff` output into one patch per file, keyed by its path.
  * A file boundary is "diff --git " at the start of the output or right after
- * an LF, and the header is read from the chunk's first line only. A regex
- * with the m flag would also take a bare CR as a line start, and file
- * content can hold one: "+x\rdiff --git a/real b/real" inside another file
- * would forge a later chunk for `real` and replace its patch, so its added
- * lines would never be scanned.
+ * an LF, and the path is read from the chunk's own header lines (chunkPath).
+ * A regex with the m flag would also take a bare CR as a line start, and
+ * file content can hold one: "+x\rdiff --git a/real b/real" inside another
+ * file would forge a later chunk for `real` and replace its patch, so its
+ * added lines would never be scanned.
  *
- * A chunk is keyed only when samePathHeader reads its header. A path two
- * chunks claim (a type change prints a deletion and an addition) keeps
- * neither, and a file left without a patch has its whole content scanned.
+ * A path two chunks claim (a type change prints a deletion and an addition)
+ * keeps neither. A file left without a patch has its whole content scanned.
  */
 export function splitPatchByFile(diffOutput: string): Map<string, string> {
   const map = new Map<string, string>();
@@ -84,8 +124,7 @@ export function splitPatchByFile(diffOutput: string): Map<string, string> {
     if (!chunk.startsWith(header)) {
       continue;
     }
-    const end = chunk.indexOf("\n");
-    const filePath = samePathHeader(chunk.slice(header.length, end === -1 ? undefined : end).replace(/\r$/, ""));
+    const filePath = chunkPath(chunk);
     if (filePath === undefined || claimedTwice.has(filePath)) {
       continue;
     }
@@ -127,8 +166,8 @@ async function buildChangedFiles(
 
 export async function getStagedDiff(cwd: string): Promise<ChangedFile[]> {
   const [nameStatusOutput, diffOutput] = await Promise.all([
-    runGit(["diff", "--cached", "--name-status"], cwd),
-    runGit(["diff", "--cached"], cwd),
+    runGit(["diff", "--cached", "--name-status", "-z"], cwd),
+    runGit([...RAW_NAMES_DIFF, "--cached"], cwd),
   ]);
 
   const entries = parseNameStatus(nameStatusOutput);
@@ -160,8 +199,8 @@ export async function diffBetween(
   cwd: string,
 ): Promise<ChangedFile[]> {
   const [nameStatusOutput, diffOutput] = await Promise.all([
-    runGit(["diff", "--name-status", baseSha, headSha], cwd),
-    runGit(["diff", baseSha, headSha], cwd),
+    runGit(["diff", "--name-status", "-z", baseSha, headSha], cwd),
+    runGit([...RAW_NAMES_DIFF, baseSha, headSha], cwd),
   ]);
 
   const entries = parseNameStatus(nameStatusOutput);

@@ -332,4 +332,39 @@ describe("splitPatchByFile", () => {
     const map = splitPatchByFile(`${realChunk}\n${deletion}\n${addition}\n${deletion}\n`);
     expect([...map.keys()]).toEqual(["real.ts"]);
   });
+
+  test("a rename or a copy is keyed by its destination, never by its header", () => {
+    // Renaming "x" to "q b/x b/q" prints a header whose halves also read as
+    // "x b/q" twice; the "rename to" line is not ambiguous.
+    const rename = [
+      "diff --git a/x b/q b/x b/q",
+      "similarity index 90%",
+      "rename from x",
+      "rename to q b/x b/q",
+      "index 1111111..2222222 100644",
+      "--- a/x",
+      "+++ b/q b/x b/q\t",
+      "@@ -1 +1,2 @@",
+      " a",
+      "+rename to elsewhere",
+    ].join("\n");
+    const copy = ["diff --git a/a.ts b/c.ts", "similarity index 100%", "copy from a.ts", "copy to c.ts"].join("\n");
+    const map = splitPatchByFile(`${rename}\n${copy}\n`);
+    expect([...map.keys()]).toEqual(["q b/x b/q", "c.ts"]);
+  });
+
+  test("a path git printed quoted is not keyed, so that file is scanned whole", () => {
+    // monad asks git for raw non-ASCII names; a double quote, a backslash or
+    // a control character is still quoted, and its quoted form could be
+    // another file's real name.
+    const quoted = ['diff --git "a/a\\"b.ts" "b/a\\"b.ts"', "--- /dev/null", '+++ "b/a\\"b.ts"', "@@ -0,0 +1 @@", "+x"].join("\n");
+    // git would quote the header's b/ half too; here it reads as "x b/q"
+    // twice, to show a rename's header is never the fallback.
+    const renamedToQuoted = [
+      "diff --git a/x b/q b/x b/q",
+      "rename from x",
+      'rename to "q b/x\\tb/q"',
+    ].join("\n");
+    expect([...splitPatchByFile(`${quoted}\n${renamedToQuoted}\n${realChunk}\n`).keys()]).toEqual(["real.ts"]);
+  });
 });
