@@ -1,0 +1,4 @@
+# LF in the working tree on every OS. Without this, a Windows checkout with
+# core.autocrlf=true turns every text file CRLF. A test that needs CRLF
+# content has to build it itself; the checkout never supplies it.
+* text=auto eol=lf
