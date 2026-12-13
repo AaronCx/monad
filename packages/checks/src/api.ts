@@ -54,6 +54,7 @@ export async function runChecks(input: RunChecksInput): Promise<CheckRunResults>
       files: input.files,
       commits,
       cwd: input.cwd,
+      base: input.base,
       config: input.config,
     },
     {

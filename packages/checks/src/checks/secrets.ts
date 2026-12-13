@@ -188,11 +188,13 @@ export async function checkSecrets(
       const totalBefore = total;
       let ignored: boolean | undefined;
       const report = (rule: string, redactedMatch: string, severity: FindingSeverity) => {
-        if (!contentLines) {
-          const lines = file.content ? splitLines(file.content) : [];
-          contentLines = hasNuls ? lines.map(withoutNuls) : lines;
+        if (context?.inlineIgnore !== false) {
+          if (!contentLines) {
+            const lines = file.content ? splitLines(file.content) : [];
+            contentLines = hasNuls ? lines.map(withoutNuls) : lines;
+          }
+          ignored ??= isLineIgnored(lineNum, contentLines, line);
         }
-        ignored ??= isLineIgnored(lineNum, contentLines, line);
         if (ignored) return;
         if (baseline && baseline.size > 0) {
           const fp = fingerprint({ check: "secrets", file: file.path, rule, redactedMatch });

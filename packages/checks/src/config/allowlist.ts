@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { runGit } from "../git/run";
 
 /**
  * Tiny unified glob matcher. Supports:
@@ -115,9 +116,16 @@ function resolvePath(path: string, cwd?: string): string {
   return join(cwd, path);
 }
 
-async function readBaselineFile(path: string): Promise<Set<string> | undefined> {
+async function readBaselineFile(
+  path: string,
+  cwd?: string,
+  ref?: string,
+): Promise<Set<string> | undefined> {
   try {
-    const raw = await fs.readFile(path, "utf8");
+    const raw =
+      ref === undefined
+        ? await fs.readFile(resolvePath(path, cwd), "utf8")
+        : await runGit(["cat-file", "blob", `${ref}:./${path}`], cwd ?? process.cwd());
     const parsed = JSON.parse(raw) as BaselineFile;
     return new Set(parsed.fingerprints ?? []);
   } catch {
@@ -129,12 +137,15 @@ async function readBaselineFile(path: string): Promise<Set<string> | undefined> 
  * Load a baseline file's fingerprints into a Set. Missing file resolves to an
  * empty Set. When asked for the default path, a legacy .lastgate-baseline.json
  * is honored as a fallback with a rename notice on stderr.
+ *
+ * With a `ref` the file is read as that commit has it, below `cwd`, and the
+ * working tree has no say (decision record 0009).
  */
-export async function loadBaseline(path: string, cwd?: string): Promise<Set<string>> {
-  const primary = await readBaselineFile(resolvePath(path, cwd));
+export async function loadBaseline(path: string, cwd?: string, ref?: string): Promise<Set<string>> {
+  const primary = await readBaselineFile(path, cwd, ref);
   if (primary) return primary;
   if (path === DEFAULT_BASELINE_PATH) {
-    const legacy = await readBaselineFile(resolvePath(LEGACY_BASELINE_PATH, cwd));
+    const legacy = await readBaselineFile(LEGACY_BASELINE_PATH, cwd, ref);
     if (legacy) {
       console.error(
         `reading ${LEGACY_BASELINE_PATH}; rename it to ${DEFAULT_BASELINE_PATH}`,

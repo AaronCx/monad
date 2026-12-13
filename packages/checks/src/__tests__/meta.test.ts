@@ -30,6 +30,12 @@ describe("check run meta", () => {
     expect(result.summary).toContain("inline-ignore on");
   });
 
+  test("an untrusted run says that ignore markers in the files do not count", async () => {
+    const result = await runCheckPipeline(baseInput, { trust: "untrusted", only: ["secrets"] });
+    expect(result.meta.inlineIgnore).toBe(false);
+    expect(result.summary).toContain("inline-ignore off");
+  });
+
   test("resolveMeta + formatMetaFooter format", () => {
     const meta = resolveMeta(undefined);
     expect(formatMetaFooter(meta)).toBe(`engine v${ENGINE_VERSION} · entropy 4.8 · inline-ignore on`);

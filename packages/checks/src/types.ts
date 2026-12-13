@@ -167,6 +167,8 @@ export interface CheckContext {
   baseline?: Set<string>;
   /** Merged path allowlist (top-level + check-specific). */
   allow?: string[];
+  /** Whether an ignore marker in a scanned file counts. Default true. */
+  inlineIgnore?: boolean;
 }
 
 export interface LintCheckConfig {
