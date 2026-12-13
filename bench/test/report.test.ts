@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { readRuns } from "../lib/results.ts";
 import { REPORT_PATH, renderReport } from "../report.ts";
+import { harnessName } from "../lib/results.ts";
 import { BASELINE, CHANGE, run, side } from "./rows.ts";
 
 const twentyFive = (...passes: number[]) => [...passes, ...Array(25 - passes.length).fill(0)];
@@ -43,7 +44,7 @@ describe("the report", () => {
   test("keeps runs apart, newest first, and models in sections of their own", () => {
     const first = run("2026-12-20", side(BASELINE, twentyFive(1)));
     const second = run("2026-12-21", side(CHANGE, twentyFive(2)));
-    const third = run("2026-12-22", side(BASELINE, twentyFive(3)), { model: "another" });
+    const third = run("2026-12-22", side(BASELINE, twentyFive(3), 3, { model: "another" }), { model: "another" });
     const text = renderReport([first, second, third]);
     const at = (what: string) => text.indexOf(what);
     expect(at("## Model: another")).toBeLessThan(at("## Model: test-model"));
@@ -62,6 +63,34 @@ describe("the report", () => {
     const rows = side(BASELINE, twentyFive(3));
     const broken = { ...run("2026-12-20", rows), rows: rows.slice(1) };
     expect(() => renderReport([broken])).toThrow("has 74 of 75 rows");
+  });
+
+  test("rows that are not of the run are an error, however many there are", () => {
+    const rows = side(BASELINE, twentyFive(3));
+    const mixed = rows.map((row, index) => (index % 2 ? { ...row, agent_timeout_cap_s: 3600 } : row));
+    expect(() => renderReport([{ ...run("2026-12-20", rows), rows: mixed }])).toThrow(
+      "the rows of run 2026-12-20 do not fit its plan: row 2 has another agent_timeout_cap_s",
+    );
+    const twice = [...rows.slice(1), rows[1]!];
+    expect(() => renderReport([{ ...run("2026-12-20", rows), rows: twice }])).toThrow("repeats a trial");
+  });
+
+  test("shows what was tried again, what was repaired, and how trials ended that did not end normally", () => {
+    const first = side(BASELINE, twentyFive(3)).map((row, index) =>
+      index < 3 ? row : { ...row, error: "NonZeroAgentExitCodeError", input_tokens: 0, output_tokens: 0 },
+    );
+    const second = side(CHANGE, twentyFive(3)).map((row, index) => (index < 70 ? row : { ...row, error: "AgentTimeoutError" }));
+    const both = run("2026-12-20", [...first, ...second]);
+    both.manifest.repeats[harnessName({ id: "monad-native", version: CHANGE })] = 7;
+    both.manifest.repairs.push({ at: "2026-12-24T10:00:00.000Z", trials: 4 });
+    const text = renderReport([both]);
+    expect(text).toContain("| Cost | Repeated tries |");
+    expect(text).toMatch(/\| aaaaaaaaaa \|.*\| \$0\.00 \| 0 \|\n/);
+    expect(text).toMatch(/\| bbbbbbbbbb \|.*\| \$0\.00 \| 7 \|\n/);
+    expect(text).toContain("- Repaired on 2026-12-24: 4 trials without a valid result were run again, later than the rest.");
+    // A harness that never worked has valid results, so the table alone looks like a bad harness.
+    expect(text).toContain("- monad-native aaaaaaaaaa: NonZeroAgentExitCodeError, before any request to the model (72)");
+    expect(text).toContain("- monad-native bbbbbbbbbb: AgentTimeoutError (5)");
   });
 
   test("a try-out is not a result", () => {

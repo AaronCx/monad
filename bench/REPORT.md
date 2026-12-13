@@ -7,6 +7,9 @@ How to read it:
 - **Passed** is the share of all planned trials whose tests passed. A trial that never got a valid result,
   because the machine or the model server failed it every time, counts as not passed and is also shown in
   its own column.
+- **Repeated tries** were spoiled by the machine, the network or the model server, and made again. That is
+  decided without looking at whether the tests passed, so a spoiled try that had passed is made again too.
+  An outage in the middle of a trial that the harness got past stays in its result.
 - **The 95% interval** comes from drawing whole tasks again with repetition (10,000 times, fixed seed),
   because trials of one task are not independent. It says how much the result depends on which tasks are in
   the suite. An interval from 0% to 0% means that no task was ever solved. It does not mean that the true

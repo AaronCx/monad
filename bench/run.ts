@@ -254,6 +254,8 @@ async function main(): Promise<number> {
       tooling_commit: commit,
       started_at: new Date().toISOString(),
       finished_at: null,
+      repeats: {},
+      repairs: [],
     };
     run = { name: nextRunName(RESULTS_DIR, new Date()), manifest };
     writeJson(manifestPath(RESULTS_DIR, run.name), manifest);

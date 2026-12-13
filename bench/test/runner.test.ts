@@ -166,6 +166,8 @@ function go(setup: Setup = {}) {
     tooling_commit: "x",
     started_at: "2026-12-20T00:00:00.000Z",
     finished_at: null,
+    repeats: {},
+    repairs: [],
   };
   const results = join(root, "results");
   writeFileSync(manifestPath(results, name), JSON.stringify(manifest));

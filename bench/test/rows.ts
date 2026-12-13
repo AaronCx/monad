@@ -28,6 +28,9 @@ export function row(over: Partial<Row> = {}): Row {
   };
 }
 
+/** The hash of the code in a build. Two commits differ in it unless a test says otherwise. */
+export const codeOf = (commit: string): string => `code of ${commit.slice(0, 7)}`;
+
 /** One row per trial: `passes[i]` trials of task i pass. */
 export function side(commit: string, passes: number[], trials = 3, over: Partial<Row> = {}): Row[] {
   return passes.flatMap((count, task) =>
@@ -46,11 +49,14 @@ export function side(commit: string, passes: number[], trials = 3, over: Partial
 
 export const suiteOf = (tasks: number): string[] => Array.from({ length: tasks }, (_, index) => `t${index + 1}`);
 
+/** A run named after a day starts on its evening and ends the next morning. */
 export function run(name: string, rows: Row[], plan: Partial<Plan> = {}, finished = true): Run {
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(name)?.[0] ?? "2026-12-20";
+  const started = Date.parse(`${day}T20:00:00.000Z`);
   const harnesses = [...new Set(rows.map((entry) => JSON.stringify([entry.harness, entry.harness_version])))].map(
     (text) => {
       const [id, version] = JSON.parse(text) as [string, string];
-      return { id, version };
+      return id === "monad-native" ? { id, version, code: codeOf(version) } : { id, version };
     },
   );
   return {
@@ -77,8 +83,10 @@ export function run(name: string, rows: Row[], plan: Partial<Plan> = {}, finishe
       },
       machine: { processor: "Some CPU", memory_gb: 16, system: "darwin 27 arm64", docker: "Docker 1, 10 CPUs, 7.7 GiB" },
       tooling_commit: "c".repeat(40),
-      started_at: "2026-12-20T20:00:00.000Z",
-      finished_at: finished ? "2026-12-21T08:00:00.000Z" : null,
+      started_at: new Date(started).toISOString(),
+      finished_at: finished ? new Date(started + 12 * 3600_000).toISOString() : null,
+      repeats: {},
+      repairs: [],
     },
   };
 }

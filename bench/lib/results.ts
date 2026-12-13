@@ -54,6 +54,10 @@ export interface Row {
 
 export const isInfrastructure = (row: Pick<Row, "error">): boolean => row.error?.startsWith(INFRASTRUCTURE) ?? false;
 
+/** What makes a trial the same trial within its run. */
+export const trialKey = (row: Pick<Row, "task_id" | "harness" | "harness_version" | "trial">): string =>
+  JSON.stringify([row.task_id, row.harness, row.harness_version, row.trial]);
+
 /**
  * A holdout row does not name its task. The label is stable, so rows still group
  * by task, and whoever opens a results file learns nothing about which holdout
@@ -63,6 +67,13 @@ export const isInfrastructure = (row: Pick<Row, "error">): boolean => row.error?
 export function rowTaskId(split: SuiteName, id: string): string {
   if (split === "dev") return id;
   return `holdout-${createHash("sha256").update(`holdout row:${id}`).digest("hex").slice(0, 12)}`;
+}
+
+export interface PlannedHarness {
+  id: string;
+  version: string;
+  /** monad only: a hash of the code in the build. Two commits with the same code are one thing to measure. */
+  code?: string;
 }
 
 /** Everything that has to be equal for two parts of a run to be one run. */
@@ -81,7 +92,7 @@ export interface Plan {
   max_output_tokens: number;
   sampling: Record<string, number>;
   server: ServerInfo;
-  harnesses: { id: string; version: string }[];
+  harnesses: PlannedHarness[];
   /** Harness id to the reason it is not in this run. */
   excluded: Record<string, string>;
 }
@@ -101,7 +112,13 @@ export interface RunManifest {
   tooling_commit: string;
   started_at: string;
   finished_at: string | null;
+  /** Tries that had no valid result and were made again, by `harnessName`. */
+  repeats: Record<string, number>;
+  /** Each time the invalid trials of the finished run were taken up again, and how many there were. */
+  repairs: { at: string; trials: number }[];
 }
+
+export const harnessName = ({ id, version }: Pick<PlannedHarness, "id" | "version">): string => `${id} ${version}`;
 
 export interface Run {
   name: string;
@@ -127,10 +144,14 @@ export function appendLine(path: string, value: object): void {
   writeAndSync(path, "a", `${JSON.stringify(value)}\n`);
 }
 
-/** Replaces a JSON file in one step: after a power cut there is the old one or the new one. */
-export function writeJson(path: string, value: object): void {
-  writeAndSync(`${path}.tmp`, "w", `${JSON.stringify(value, null, 2)}\n`);
+/** Replaces a file in one step: after a power cut there is the old one or the new one. */
+function replaceFile(path: string, text: string): void {
+  writeAndSync(`${path}.tmp`, "w", text);
   renameSync(`${path}.tmp`, path);
+}
+
+export function writeJson(path: string, value: object): void {
+  replaceFile(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /** Cuts off a last line that was not written to its end. Returns whether there was one. */
@@ -158,6 +179,59 @@ export function readLines<T>(path: string): T[] {
     });
 }
 
+/**
+ * Why these rows cannot be of a run with this plan, or undefined when they can.
+ * A table over rows of two models would look like any other. The answer gives
+ * the number of a row and never its task.
+ */
+export function rowsMisfit(plan: Plan, rows: Row[]): string | undefined {
+  const same = {
+    split: plan.split,
+    dataset: plan.dataset,
+    dataset_version: plan.dataset_version,
+    model: plan.model,
+    endpoint_kind: plan.server.kind,
+    agent_timeout_cap_s: plan.agent_timeout_cap_s,
+  } as const;
+  const harnesses = new Set(plan.harnesses.map(harnessName));
+  const keys = new Set<string>();
+  for (const [index, row] of rows.entries()) {
+    const where = `row ${index + 1}`;
+    for (const [field, value] of Object.entries(same)) {
+      if (row[field as keyof typeof same] !== value) return `${where} has another ${field} than the plan`;
+    }
+    if (!harnesses.has(harnessName({ id: row.harness, version: row.harness_version }))) {
+      return `${where} is of a harness or version that is not in the plan`;
+    }
+    if (!Number.isInteger(row.trial) || row.trial < 1 || row.trial > plan.trials) {
+      return `${where} is of trial ${row.trial}, and the plan has ${plan.trials}`;
+    }
+    if (keys.has(trialKey(row))) return `${where} repeats a trial that has a row already`;
+    keys.add(trialKey(row));
+  }
+  const tasks = new Set(rows.map((row) => row.task_id)).size;
+  return tasks > plan.tasks ? `there are rows of ${tasks} tasks, and the plan has ${plan.tasks}` : undefined;
+}
+
+/**
+ * Takes up the trials of a finished run that never got a valid result. Their rows
+ * go, the run counts as unfinished, and they get their tries anew. This is no
+ * second chance for a harness: a trial is found invalid without looking at whether
+ * it passed. Gives the number of trials.
+ */
+export function reopen({ name, manifest, rows }: Run, resultsDir: string, now: Date): number {
+  const valid = rows.filter((row) => !isInfrastructure(row));
+  const trials = rows.length - valid.length;
+  if (trials === 0) return 0;
+  manifest.finished_at = null;
+  manifest.repairs.push({ at: now.toISOString(), trials });
+  // In this order. The other way round, a crash in between would leave a finished
+  // run with rows missing.
+  writeJson(manifestPath(resultsDir, name), manifest);
+  replaceFile(rowsPath(resultsDir, name), valid.map((row) => `${JSON.stringify(row)}\n`).join(""));
+  return trials;
+}
+
 const RUN_NAME = /^(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.run\.json$/;
 
 /** All runs, oldest first. */
@@ -181,6 +255,7 @@ export function nextRunName(resultsDir: string, now: Date): string {
   const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   for (let number = 1; ; number++) {
     const name = number === 1 ? day : `${day}-${number}`;
-    if (!existsSync(manifestPath(resultsDir, name))) return name;
+    // Rows without a run file are somebody's results too, and must not be added to.
+    if (!existsSync(manifestPath(resultsDir, name)) && !existsSync(rowsPath(resultsDir, name))) return name;
   }
 }

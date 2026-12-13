@@ -8,7 +8,15 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readHarnessDefinitions } from "./lib/harnesses.ts";
-import { INFRASTRUCTURE, type Plan, type Row, type Run, isInfrastructure, readRuns } from "./lib/results.ts";
+import {
+  INFRASTRUCTURE,
+  type Row,
+  type Run,
+  harnessName,
+  isInfrastructure,
+  readRuns,
+  rowsMisfit,
+} from "./lib/results.ts";
 import { medianPerTask, passRate, totalTokens } from "./lib/stats.ts";
 import { BENCH_DIR, readDataset } from "./lib/suites.ts";
 
@@ -32,6 +40,9 @@ How to read it:
 - **Passed** is the share of all planned trials whose tests passed. A trial that never got a valid result,
   because the machine or the model server failed it every time, counts as not passed and is also shown in
   its own column.
+- **Repeated tries** were spoiled by the machine, the network or the model server, and made again. That is
+  decided without looking at whether the tests passed, so a spoiled try that had passed is made again too.
+  An outage in the middle of a trial that the harness got past stays in its result.
 - **The 95% interval** comes from drawing whole tasks again with repetition (10,000 times, fixed seed),
   because trials of one task are not independent. It says how much the result depends on which tasks are in
   the suite. An interval from 0% to 0% means that no task was ever solved. It does not mean that the true
@@ -54,9 +65,12 @@ A first result needs a model server, Docker and many hours; \`bench/README.md\` 
 `;
 
 /** One line per harness and version, in the order of the plan. */
-function harnessTable(plan: Plan, rows: Row[]): string[] {
+function harnessTable({ manifest: { plan, repeats }, rows }: Run): string[] {
   return table(
-    ["Harness", "Version", "Passed", "Rate", "95% interval", "No valid result", "Median tokens per task", "Median time per task", "Cost"],
+    [
+      ...["Harness", "Version", "Passed", "Rate", "95% interval", "No valid result"],
+      ...["Median tokens per task", "Median time per task", "Cost", "Repeated tries"],
+    ],
     plan.harnesses.map(({ id, version }) => {
       const own = rows.filter((row) => row.harness === id && row.harness_version === version);
       const { passed, trials, rate, low, high } = passRate(own);
@@ -74,27 +88,53 @@ function harnessTable(plan: Plan, rows: Row[]): string[] {
         Number.isFinite(tokens) ? thousands(tokens) : "unknown",
         Number.isFinite(wall) ? `${thousands(wall / 1000)} s` : "unknown",
         cost,
+        String(repeats[harnessName({ id, version })] ?? 0),
       ];
     }),
   );
 }
 
-function infrastructureLines(rows: Row[]): string[] {
-  const reasons = new Map<string, number>();
-  for (const row of rows.filter(isInfrastructure)) {
-    const reason = `${row.harness}: ${row.error!.slice(INFRASTRUCTURE.length)}`;
-    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+/** Counts rows by what `read` makes of them, under a heading. Nothing when there are no rows. */
+function countLines(heading: string, rows: Row[], read: (row: Row) => string): string[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const line = read(row);
+    counts.set(line, (counts.get(line) ?? 0) + 1);
   }
-  if (reasons.size === 0) return [];
-  const lines = [...reasons].sort().map(([reason, count]) => `- ${reason} (${count})`);
-  return ["", "Trials without a valid result, after the last attempt:", "", ...lines];
+  if (counts.size === 0) return [];
+  return ["", heading, "", ...[...counts].sort().map(([line, count]) => `- ${line} (${count})`)];
 }
 
-function runSection({ name, manifest, rows }: Run): string[] {
+/**
+ * How trials ended that did not end normally. A harness that cannot work at all in
+ * this setup gets valid results, all of them failures, and this is where it shows.
+ */
+function endingLines(rows: Row[]): string[] {
+  const silent = (row: Row): string => (row.input_tokens === 0 ? ", before any request to the model" : "");
+  const versions = new Map(rows.map((row) => [row.harness, new Set<string>()]));
+  for (const row of rows) versions.get(row.harness)!.add(row.harness_version);
+  const who = ({ harness, harness_version }: Row): string =>
+    versions.get(harness)!.size > 1 ? `${harness} ${harness_version.slice(0, 10)}` : harness;
+  return [
+    ...countLines("Trials without a valid result, after the last attempt:", rows.filter(isInfrastructure), (row) =>
+      `${who(row)}: ${row.error!.slice(INFRASTRUCTURE.length)}`,
+    ),
+    ...countLines(
+      "Trials that ended with an error, which is a result:",
+      rows.filter((row) => row.error !== null && !isInfrastructure(row)),
+      (row) => `${who(row)}: ${row.error}${silent(row)}`,
+    ),
+  ];
+}
+
+function runSection(run: Run): string[] {
+  const { name, manifest, rows } = run;
   const { plan, machine } = manifest;
   const suite = plan.split === "dev" ? "Dev suite" : "Holdout";
   const title = `### ${suite}, run ${name}`;
   const planned = plan.tasks * plan.trials * plan.harnesses.length;
+  const misfit = rowsMisfit(plan, rows);
+  if (misfit) throw new Error(`the rows of run ${name} do not fit its plan: ${misfit}`);
   // Numbers from part of a run would depend on which tasks came first.
   if (manifest.finished_at === null) return [title, "", "Not finished. Its numbers appear when every trial has its row."];
   if (rows.length !== planned) throw new Error(`run ${name} says it is finished but has ${rows.length} of ${planned} rows`);
@@ -116,8 +156,8 @@ function runSection({ name, manifest, rows }: Run): string[] {
   return [
     title,
     "",
-    ...harnessTable(plan, rows),
-    ...infrastructureLines(rows),
+    ...harnessTable(run),
+    ...endingLines(rows),
     "",
     `- Tasks and trials: ${plan.tasks} tasks, ${plan.trials} trials each.`,
     `- Agent time cap: ${cap}`,
@@ -126,6 +166,9 @@ function runSection({ name, manifest, rows }: Run): string[] {
     `- Model server: ${server.filter((part) => part !== null).join(", ")}.`,
     `- Machine: ${machine.processor}, ${machine.memory_gb} GB, ${machine.system}. ${machine.docker}. One trial at a time.`,
     `- Dates: ${manifest.started_at.slice(0, 10)} to ${manifest.finished_at.slice(0, 10)}.`,
+    ...manifest.repairs.map(
+      ({ at, trials }) => `- Repaired on ${at.slice(0, 10)}: ${trials} trials without a valid result were run again, later than the rest.`,
+    ),
     ...(left.length > 0 ? ["", "Not in this table:", "", ...left] : []),
   ];
 }
