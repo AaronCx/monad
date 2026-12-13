@@ -171,18 +171,22 @@ MCP tool gets the title `<server>: <tool>` and kind `other`.
 - In plan mode, MEASURED in probe S6b (s6b-plan-mcp.jsonl:39): the same fields, but only
   `allow-once` and `reject` are offered. 0.70.0 raised no request at all for an MCP call in plan
   mode (decision 0007).
-- With the session options monad sends to every review and fix session, MEASURED in probe S9f
-  (s9f-usersrc-checks.jsonl:37): the same shape, still `source: "dynamic"`, and the call returned
-  CHECKS-OK.
+- With `settingSources: ["user"]`, `strictMcpConfig: true` and
+  `settings.remoteControlAtStartup: false`, three of the options monad sends to every review and
+  fix session (S9f predates `disableAutoMode` and `allowDangerouslySkipPermissions: false`),
+  MEASURED in probe S9f in the vendor's `default` mode (s9f-usersrc-checks.jsonl:37): the same
+  shape, still `source: "dynamic"`, and the call returned CHECKS-OK. Not measured with monad's
+  full option set (the S13 runs passed no mcpServers), nor in plan mode with these options.
 - Telling servers apart, MEASURED: the second injected server's request names
   `mcp__monad-checks-evil__run_checks` with `mcpServer: { name: "monad-checks-evil", source:
   "dynamic" }` (probe S5, :75); a server from the worktree's `.mcp.json` reports
   `source: "project"` (probe S5b, s5b-name-collision.jsonl:76). `source` separates an injected
   server from a project one, not one injected server from another.
-- Across all 15 permission requests of the probe, MEASURED: `toolCall.name` is on every one,
-  `_meta.claudeCode.toolName` (with `mcpServer`) only on MCP requests, and the string `targets`
-  appears in none of the 29 capture files, so the 0.70.0 rule metadata is gone (probe S4 summary).
-  REPORTED (Unit 1 vendor scout): it went in 0.71.0.
+- Across all 19 permission requests in the 37 capture files of the probe (the requests came in
+  probes S4b to S13d; counted again for this record), MEASURED: `toolCall.name` and a `kind` are
+  on every one, `_meta.claudeCode.toolName` (with `mcpServer`) only on the six MCP requests, and
+  no `"targets"` key appears in any of the files, so the 0.70.0 rule metadata is gone. The probe
+  S4 summary counted the first 15. REPORTED (Unit 1 vendor scout): it went in 0.71.0.
 - A `tool_call` update for an MCP tool carries `_meta.claudeCode.toolName` but not `mcpServer`;
   only the permission request names the server (MEASURED, probe S5).
 
@@ -207,10 +211,10 @@ and every mode allows such a call with its allow_once option ahead of the mode's
    `source` exactly `dynamic`. Absent means no.
 
 Anything else falls through to the mode's own policy: review rejects it, fix and interactive
-forward it to a human. REPORTED: each Unit 1 verify round enumerated more than a million crafted
-requests through the SDK schema and these functions. Round 3 found that malformed legacy
-metadata was read as absent, which bea5958 closed; no other contradicted or malformed shape was
-recognized as monad's.
+forward it to a human. REPORTED: the three verify rounds of the Unit 1 fix loop sent 497,664,
+1,406,496 and 2,197,692 crafted requests through the SDK schema and the real policy functions.
+Round 3 found that malformed legacy metadata was read as absent, which bea5958 closed; no other
+contradicted or malformed shape was recognized as monad's.
 
 ### A worktree server with the same name
 
@@ -270,9 +274,10 @@ under those options was not run; the stdio case was (probe S9e).
    Agent SDK sdk.d.ts: strictMcpConfig ignores every MCP configuration but the servers passed in
    (project `.mcp.json`, user settings, plugins, agent frontmatter). A plain interactive session
    still gets them all.
-9. Still the rule. RULE packages/engine/src/transport/index.ts: `/mcp/<sessionId>` is a
-   self-authenticated path whose route checks the session's mount token, and the server listens
-   on loopback.
+9. Still the rule. RULE apps/daemon/src/mcp.ts (isMcpMountPath, createMcpRoute) and
+   apps/daemon/src/main.ts: `/mcp/<sessionId>` is registered through the transport's
+   selfAuthenticated hook (packages/engine/src/transport/index.ts), its route checks the
+   session's mount token, and monadd listens on 127.0.0.1.
 
 ### The verified 2026-08-24 identity facts on 0.117.1
 
