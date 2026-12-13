@@ -318,64 +318,118 @@ export function permissionToolName(params: RequestPermissionRequest): string | u
 }
 
 /**
- * The tool name monad is willing to DECIDE on. Only sources the vendor fills
- * in are consulted; nothing the model can write reaches this function.
+ * The tool name monad is willing to DECIDE on. Only fields the vendor fills
+ * in are consulted, never `title`; nothing the model writes reaches this
+ * function.
  *
- * Two sources, both vendor-set, measured against adapter claude-agent-acp
- * 0.70.0 on 2026-08-24 (see decision record 0006):
+ * Measured against adapter claude-agent-acp 0.117.1 on 2026-12-12 (all 15
+ * permission requests of the Unit 1 live probe):
  *
- * 1. `toolCall._meta.claudeCode.toolName`. Documented, and what tool_call
- *    session updates always carry. On a `session/request_permission` the
- *    adapter attaches it ONLY when the call came from a sub-agent
- *    (`...(parentToolUseId ? { _meta: { claudeCode: { toolName,
- *    parentToolUseId } } } : {})` in acp-agent.js), so a top-level call has
- *    no `_meta` at all. Every permission request in this machine's event log
- *    confirms it: none of them carries one.
- * 2. The permission rule the vendor offers to persist, on its own
- *    `allow_always` option: `option._meta.permission.changes[].targets[]`
- *    with `type: "tool"` carries the real tool name
- *    (`permissionMetadataForAlwaysAllow(suggestions, toolName)`). It is built
- *    from the vendor's tool name, not from the model's input: the live
- *    `git push` request above offers `toolName: "Bash"` while its title is
- *    the command, and the live `run_checks` request offers
- *    `mcp__monad-checks__run_checks`.
+ * 1. `toolCall.name`, the stable ACP field for the tool's programmatic name.
+ *    The adapter sets it on every permission request from the vendor's own
+ *    tool name (`Write`, `Bash`, `ExitPlanMode`,
+ *    `mcp__monad-checks__run_checks`), not from the model's input: a shell
+ *    call titled with its whole command line is still named `Bash`. This is
+ *    the anchor. A request without it has no trusted name.
+ * 2. `toolCall._meta.claudeCode.toolName`. On 0.117.1 a permission request
+ *    carries it only for MCP tools (beside `mcpServer`) and sub-agent calls;
+ *    built-in tools carry no `_meta` at all. When present it must equal the
+ *    anchor.
+ * 3. The permission rule adapter 0.70.0 attached to its `allow_always`
+ *    option, `option._meta.permission.changes[].targets[]` with
+ *    `type: "tool"` (decision record 0006). Gone since 0.71.0 and seen in no
+ *    0.117.1 request. Kept only as a cross-check: when present it must name
+ *    the anchor too, and it never supplies a name on its own.
  *
- * Default deny: no source, a malformed target, or two targets naming
- * different tools all return undefined, and an undefined name is not a monad
- * tool.
+ * Default deny: no anchor, a source present but unreadable, two rule targets
+ * naming different tools, or any two sources disagreeing all return
+ * undefined. Every caller reads undefined as "not a tool monad recognizes",
+ * which is the denying direction: isMonadChecksTool returns false, so the
+ * request falls through to the mode's own policy (reject in review, forward
+ * to a human in fix and interactive), and permissionToolName falls back to
+ * the title, which is display only.
  */
 export function permissionToolNameTrusted(
   params: RequestPermissionRequest,
 ): string | undefined {
-  const meta = params.toolCall?._meta as
-    | { claudeCode?: { toolName?: unknown } }
-    | null
-    | undefined;
-  const metaName = meta?.claudeCode?.toolName;
-  if (typeof metaName === "string" && metaName.length > 0) {
-    return metaName;
+  const anchor = nameClaim(params.toolCall?.name);
+  if (anchor.kind !== "name") {
+    return undefined;
   }
-  return toolNameFromPermissionRules(params);
-}
-
-/** One `targets[]` entry of a vendor permission-rule change. */
-interface PermissionRuleTarget {
-  type?: unknown;
-  toolName?: unknown;
+  for (const claim of [claudeCodeToolNameClaim(params), permissionRuleNameClaim(params)]) {
+    if (claim.kind === "malformed") {
+      return undefined;
+    }
+    if (claim.kind === "name" && claim.name !== anchor.name) {
+      return undefined;
+    }
+  }
+  return anchor.name;
 }
 
 /**
- * The tool name the vendor's own "always allow" rule would name, when every
- * rule target in the request agrees on one. Disagreement or a malformed
- * target yields undefined rather than a guess.
+ * What one vendor field says about a request's tool name: nothing (the field
+ * is not there), a name, or something present that monad cannot read as one.
  */
-function toolNameFromPermissionRules(
-  params: RequestPermissionRequest,
-): string | undefined {
+type ToolNameClaim =
+  | { kind: "absent" }
+  | { kind: "name"; name: string }
+  | { kind: "malformed" };
+
+const ABSENT_CLAIM: ToolNameClaim = { kind: "absent" };
+const MALFORMED_CLAIM: ToolNameClaim = { kind: "malformed" };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A field that should hold a tool name: absent, a non-empty string, or malformed. */
+function nameClaim(value: unknown): ToolNameClaim {
+  if (value === undefined || value === null) {
+    return ABSENT_CLAIM;
+  }
+  return typeof value === "string" && value.length > 0
+    ? { kind: "name", name: value }
+    : MALFORMED_CLAIM;
+}
+
+/**
+ * The request's `toolCall._meta.claudeCode` object. Undefined when there is
+ * none; null when something is there but it is not an object.
+ */
+function claudeCodeMeta(params: RequestPermissionRequest): Record<string, unknown> | null | undefined {
+  const meta = params.toolCall?._meta;
+  if (meta === undefined || meta === null) {
+    return undefined;
+  }
+  if (!isRecord(meta)) {
+    return null;
+  }
+  const claudeCode = meta.claudeCode;
+  if (claudeCode === undefined || claudeCode === null) {
+    return undefined;
+  }
+  return isRecord(claudeCode) ? claudeCode : null;
+}
+
+function claudeCodeToolNameClaim(params: RequestPermissionRequest): ToolNameClaim {
+  const claudeCode = claudeCodeMeta(params);
+  if (claudeCode === null) {
+    return MALFORMED_CLAIM;
+  }
+  return claudeCode === undefined ? ABSENT_CLAIM : nameClaim(claudeCode.toolName);
+}
+
+/**
+ * The tool name the 0.70.0 "always allow" rule metadata names, when every
+ * rule target in the request agrees on one. A malformed target or two
+ * targets naming different tools is malformed rather than a guess.
+ */
+function permissionRuleNameClaim(params: RequestPermissionRequest): ToolNameClaim {
   let found: string | undefined;
   for (const option of params.options ?? []) {
     const meta = option._meta as
-      | { permission?: { changes?: { targets?: PermissionRuleTarget[] }[] } }
+      | { permission?: { changes?: { targets?: { type?: unknown; toolName?: unknown }[] }[] } }
       | null
       | undefined;
     const changes = meta?.permission?.changes;
@@ -393,16 +447,16 @@ function toolNameFromPermissionRules(
         }
         const name = target.toolName;
         if (typeof name !== "string" || name.length === 0) {
-          return undefined; // Malformed: monad does not know what this is.
+          return MALFORMED_CLAIM; // monad does not know what this names.
         }
         if (found !== undefined && found !== name) {
-          return undefined; // Two tools named: ambiguous, so deny.
+          return MALFORMED_CLAIM; // Two tools named: ambiguous, so deny.
         }
         found = name;
       }
     }
   }
-  return found;
+  return found === undefined ? ABSENT_CLAIM : { kind: "name", name: found };
 }
 
 const MONAD_CHECKS_TOOL_PREFIX = "mcp__monad-checks__";
