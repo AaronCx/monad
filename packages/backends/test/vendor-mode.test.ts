@@ -320,6 +320,55 @@ describe("a mode the vendor switches to on its own", () => {
     expect(recordedOpens(cwd)).toEqual(["session/new"]);
   });
 
+  test("a late report of the mode being left does not stop the approved turn: monad sets the mode once more", async () => {
+    // Verify finding FX-4: the auto frame arrives again while monad's own
+    // set_mode default runs. Treated as "the vendor reported another mode
+    // while answering", it stopped the vendor process and killed the turn
+    // the human had just approved.
+    const { manager, store, cwd } = makeHarness("--stale-mode-reports=1", "--turn-continues-ms=300");
+    const record = await manager.create({ cwd, mode: "interactive" });
+    const human = humanChoosing("exit-plan-auto");
+    manager.attach(record.id, human.client);
+
+    const response = await manager.prompt(
+      record.id,
+      textPrompt(record.id, "fake-agent:plan-approval"),
+      human.client,
+    );
+    expect(response.stopReason).toBe("end_turn");
+    await until(() => errorMessages(store.replay(record.id)).length === 2, "both error events");
+
+    // The session's own set_mode, the one the approval caused, and one more
+    // because the vendor's last report still named auto.
+    expect(recordedModes(cwd)).toEqual(["default", "default", "default"]);
+    const events = store.replay(record.id);
+    expect(reportedModes(events)).toEqual(["plan", "auto", "auto"]);
+    const setAgain = `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`;
+    expect(errorMessages(events)).toEqual([setAgain, setAgain]);
+    expect(manager.activeBackends()).toHaveLength(1);
+    expect(recordedOpens(cwd)).toEqual(["session/new"]);
+  });
+
+  test("a late report on every set_mode still stops the vendor process after two", async () => {
+    const { manager, store, cwd } = makeHarness("--stale-mode-reports=5", "--turn-continues-ms=300");
+    const record = await manager.create({ cwd, mode: "interactive" });
+    const human = humanChoosing("exit-plan-auto");
+    manager.attach(record.id, human.client);
+
+    await manager
+      .prompt(record.id, textPrompt(record.id, "fake-agent:plan-approval"), human.client)
+      .catch(() => undefined);
+    await until(() => manager.activeBackends().length === 0, "the backend to stop");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(recordedModes(cwd)).toEqual(["default", "default", "default"]);
+    const messages = errorMessages(store.replay(record.id));
+    expect(messages.filter((text) => text.includes("monad set the session's mode again"))).toHaveLength(2);
+    expect(messages.filter((text) => text.includes("so the session's vendor process was stopped"))).toEqual([
+      `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow, after monad had already set the session's mode again 2 times in this turn, so the session's vendor process was stopped`,
+    ]);
+  });
+
   test("when setting the mode again fails, the vendor process is stopped", async () => {
     const { manager, store, cwd } = makeHarness("--refuse-mode-after=1");
     const record = await manager.create({ cwd, mode: "interactive" });

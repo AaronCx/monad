@@ -67,6 +67,14 @@
  *   --report-mode-after-set=<id>  a misbehaving vendor: a moment after
  *                  acknowledging every session/set_mode but the first, send
  *                  a current_mode_update naming <id>
+ *   --stale-mode-reports=<n>  each of the first n session/set_mode calls
+ *                  after a plan approval switched the session's mode
+ *                  reports that mode again, with a current_mode_update
+ *                  before the empty ack: the late frame claude-agent-acp
+ *                  0.117.1 documents (session-mode.js modeReported: a frame
+ *                  for one change can arrive after a newer mode is recorded)
+ *   --turn-continues-ms=<n>  after a plan approval, the turn goes on for n
+ *                  milliseconds before it ends
  *
  * Without --review, a prompt containing "fake-agent:plan-approval" plays a
  * plan the human approves: the session switches to plan (as after an
@@ -109,7 +117,12 @@ const reportedModeId = flagValue("report-mode");
 const refuseModeAfterFlag = flagValue("refuse-mode-after");
 const refuseModeAfter = refuseModeAfterFlag === undefined ? undefined : Number(refuseModeAfterFlag);
 const reportModeAfterSet = flagValue("report-mode-after-set");
+const staleModeReports = Number(flagValue("stale-mode-reports") ?? "0");
+const turnContinuesMs = Number(flagValue("turn-continues-ms") ?? "0");
 let setModeCalls = 0;
+
+/** For --stale-mode-reports: the mode a session's next set_mode calls report, and how many more do. */
+const staleModeReportBySession = new Map<string, { modeId: string; left: number }>();
 
 /**
  * The mode ids one session offers. Like claude-agent-acp 0.117.1, a session
@@ -374,6 +387,12 @@ async function askToExitPlanMode(
   const approvedMode = EXIT_PLAN_OPTION_MODES[answer];
   if (approvedMode !== undefined) {
     await reportMode(cx, sessionId, approvedMode);
+    if (staleModeReports > 0) {
+      staleModeReportBySession.set(sessionId, { modeId: approvedMode, left: staleModeReports });
+    }
+  }
+  if (turnContinuesMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, turnContinuesMs));
   }
   await notifyUpdate(cx, sessionId, {
     sessionUpdate: "agent_message_chunk",
@@ -640,6 +659,17 @@ const app = agent({ name: "fake-agent" })
       await notifyUpdate(ctx.client, sessionId, {
         sessionUpdate: "current_mode_update",
         currentModeId: reportedModeId,
+      });
+    }
+    const stale = staleModeReportBySession.get(sessionId);
+    if (stale !== undefined) {
+      stale.left -= 1;
+      if (stale.left === 0) {
+        staleModeReportBySession.delete(sessionId);
+      }
+      await notifyUpdate(ctx.client, sessionId, {
+        sessionUpdate: "current_mode_update",
+        currentModeId: stale.modeId,
       });
     }
     if (reportModeAfterSet !== undefined && setModeCalls > 1) {

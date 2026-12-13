@@ -13,7 +13,7 @@ import {
   type RequestPermissionResponse,
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
-import type { BackendHooks, SessionBackend } from "@aaroncx/engine";
+import type { BackendHooks, SessionBackend, SetSessionModeOptions } from "@aaroncx/engine";
 import type { SessionId, SessionMode } from "@aaroncx/protocol";
 
 /**
@@ -259,8 +259,18 @@ export class AcpClientBackend implements SessionBackend {
    * only when the mode in effect differs from the one asked for
    * (session-mode.js setSessionMode), and over stdio that notification is
    * handled before the response resolves, so it is checked afterwards.
+   *
+   * When monad is putting the session back after the vendor left it
+   * (`options.leavingVendorModeId`), a report naming the mode being left is
+   * tolerated: the adapter documents that a frame for one change can arrive
+   * after a newer mode is recorded (session-mode.js modeReported), so it may
+   * be stale, and failing closed would stop the vendor process in the middle
+   * of the turn a human just approved. Any other mode still fails. Once the
+   * set_mode succeeds, if the last report still names a mode the session may
+   * not run in, it goes to the engine through onVendorModeChange once more,
+   * which sets the mode again within its per-turn bound.
    */
-  async setSessionMode(mode: SessionMode): Promise<void> {
+  async setSessionMode(mode: SessionMode, options: SetSessionModeOptions = {}): Promise<void> {
     const sessionId = this.requireVendorSessionId();
     if (this.needsReopenFor(mode)) {
       // The options this vendor session was opened with are not the ones
@@ -287,12 +297,16 @@ export class AcpClientBackend implements SessionBackend {
     } finally {
       this.settingMode = false;
     }
-    if (this.reportedModeId !== undefined && this.reportedModeId !== modeId) {
+    const reported = this.reportedModeId;
+    if (reported !== undefined && reported !== modeId && reported !== options.leavingVendorModeId) {
       throw new Error(
-        `vendor reports mode "${this.reportedModeId}" after session/set_mode "${modeId}" for monad's ${mode} mode`,
+        `vendor reports mode "${reported}" after session/set_mode "${modeId}" for monad's ${mode} mode`,
       );
     }
     this.appliedMode = mode;
+    if (reported !== undefined && !vendorModeAllowed(mode, reported)) {
+      this.options.hooks.onVendorModeChange(reported);
+    }
   }
 
   /** See AcpClientBackendOptions.needsReopenFor. */

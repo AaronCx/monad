@@ -68,7 +68,7 @@ export interface SessionBackend {
    * than let it run on in its previous mode. Optional: backends without
    * vendor modes simply do not implement it.
    */
-  setSessionMode?(mode: SessionMode): Promise<void>;
+  setSessionMode?(mode: SessionMode, options?: SetSessionModeOptions): Promise<void>;
   /**
    * True when this backend cannot take `mode` in place because its vendor
    * session has to be opened again with different options (packages/backends
@@ -78,6 +78,21 @@ export interface SessionBackend {
    * every mode is taken in place.
    */
   needsReopenFor?(mode: SessionMode): boolean;
+}
+
+/** How SessionBackend.setSessionMode is being asked. */
+export interface SetSessionModeOptions {
+  /**
+   * Set only when monad is putting the session back in its own mode after
+   * the vendor switched it to another one (BackendHooks.onVendorModeChange):
+   * the vendor's id for the mode it switched to. A report naming this mode
+   * while the set_mode runs is not a failure, because the vendor can report
+   * a change late, after a newer one. If the vendor's last report still
+   * names a mode the session does not allow once the set_mode succeeds, the
+   * backend reports it through onVendorModeChange again, and the manager's
+   * bound on setting the mode again applies.
+   */
+  leavingVendorModeId?: string;
 }
 
 /**
@@ -101,8 +116,10 @@ export interface BackendHooks {
    * The vendor switched the session, on its own, to a mode the session's
    * monad mode does not allow (`reportedModeId` is the vendor's id), for
    * example after a human approved a plan with an option that moves to auto.
-   * The manager sets the session's mode again on the live backend and says
-   * so in the log, or stops the backend when that fails.
+   * Also called after monad's own set_mode for that, when the vendor's last
+   * report still names such a mode (SetSessionModeOptions). The manager sets
+   * the session's mode again on the live backend and says so in the log, or
+   * stops the backend when that fails or the vendor keeps leaving the mode.
    */
   onVendorModeChange(reportedModeId: string): void;
 }
@@ -660,7 +677,9 @@ export class SessionManager {
     }
     restores.count += 1;
     try {
-      await backend.setSessionMode(record.mode);
+      // A late report of the mode being left must not stop the backend in
+      // the middle of a turn a human just approved (SetSessionModeOptions).
+      await backend.setSessionMode(record.mode, { leavingVendorModeId: reportedModeId });
       this.appendAndPublish(id, "error", {
         message: `${left}; monad set the session's mode again`,
         reportedModeId,
