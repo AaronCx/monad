@@ -265,6 +265,8 @@ export class Turn {
     const callFor = (providerId: string, toolName: string): Call => {
       let call = calls.find((each) => each.providerId === providerId && !each.made);
       if (!call) {
+        text.pause();
+        thoughts.pause();
         const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
         call = { id: outlet.announce(toolName), providerId, name };
         calls.push(call);
@@ -311,8 +313,10 @@ export class Turn {
           break;
         }
         if (part.type === "text-delta") {
+          thoughts.pause();
           text.push(delta);
         } else if (part.type === "reasoning-delta") {
+          text.pause();
           thoughts.push(delta);
         } else if (part.type === "tool-input-start") {
           callFor(part.id, part.toolName);

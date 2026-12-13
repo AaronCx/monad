@@ -30,25 +30,40 @@ export class AcpOutlet {
   }
 
   /**
-   * One step's agent text or thoughts. What could be the start of a key is held back, whatever else the model
-   * sends in between, so a key split across deltas is still caught; end() releases it.
+   * One step's agent text or thoughts. What could be the start of a key is held back, so a key split across
+   * deltas is still caught, whatever else the model sends in between.
    */
   chunks(sessionUpdate: "agent_message_chunk" | "agent_thought_chunk", messageId: string) {
-    let held = "";
-    const release = (keep: number) => {
-      const text = held.slice(0, held.length - keep);
-      held = held.slice(held.length - keep);
+    /** The end of the text, while it could be the start of a key, and how many of its characters are sent. */
+    let tail = "";
+    let sent = 0;
+    const send = (text: string) => {
       if (text !== "") {
         stream.text += text;
         this.send({ sessionUpdate, messageId, content: { type: "text", text } });
       }
     };
     const push = (delta: string) => {
-      held = this.secrets.scrub(held + delta);
-      release(this.secrets.unfinished(held));
+      const text = this.secrets.scrub(tail + delta);
+      // A key that began in the letters already sent is replaced after them.
+      const from = text.startsWith(tail.slice(0, sent)) ? sent : 0;
+      const end = text.length - this.secrets.unfinished(text);
+      send(text.slice(from, end));
+      tail = text.slice(end);
+      sent = Math.max(0, from - end);
+    };
+    const end = () => {
+      send(tail.slice(sent));
+      sent = tail.length;
+    };
+    /** Before something else is logged: ordinary text often ends in a letter or two that could start a key. */
+    const pause = () => {
+      if (tail.length < 8) {
+        end();
+      }
     };
     /** `text` is everything sent so far: what the log, and so the history, holds. */
-    const stream = { text: "", push, end: () => release(0) };
+    const stream = { text: "", push, pause, end };
     return stream;
   }
 

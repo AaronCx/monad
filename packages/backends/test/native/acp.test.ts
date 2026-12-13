@@ -292,6 +292,22 @@ describe("streamed text", () => {
     }
   });
 
+  test("what could start a key goes out in its place when something else follows, unless it is long", () => {
+    for (let at = 1; at < SECRET.length; at += 1) {
+      const { outlet } = record();
+      const stream = outlet.chunks("agent_message_chunk", "m1");
+      stream.push(`is ${SECRET.slice(0, at)}`);
+      stream.pause();
+      expect(stream.text).toBe(`is ${at < 8 ? SECRET.slice(0, at) : ""}`);
+      for (const character of `${SECRET.slice(at)} and`) {
+        stream.push(character);
+        stream.pause();
+      }
+      stream.end();
+      expect(stream.text).toBe(`is ${at < 8 ? SECRET.slice(0, 7) : ""}[redacted] and`);
+    }
+  });
+
   test("text may go on after a release, and an emoji is never halved", () => {
     const { outlet, log } = record();
     const stream = outlet.chunks("agent_message_chunk", "m1");

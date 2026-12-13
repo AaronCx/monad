@@ -949,6 +949,24 @@ describe("keys", () => {
     expectNoKeys(run.log(), run.model.doStreamCalls, run.client.requests);
   });
 
+  test("text that only ends like the start of one stays in front of what follows it", async () => {
+    const run = await session(
+      [
+        [
+          ...[think("1 is"), say("2 is"), think("3 is"), say("4 is"), write("a.txt")].flat(),
+          ...[think("5 is"), write("b.txt"), say("6."), "hang" as const].flat(),
+        ],
+      ],
+      { config },
+    );
+    const turn = run.prompt("go");
+    await until(() => run.log().length === 15, "all of it is logged while the model still writes");
+    const logged = run.log().slice(2).map(updateOf) as { content: { text?: string } }[];
+    expect(logged.map(({ content }) => content.text ?? " call ").join("")).toBe("1 is2 is3 is4 is call 5 is call 6.");
+    await run.manager.cancel(run.id);
+    await turn;
+  });
+
   test("looking out for one does not hold up or reorder what has nothing of it", async () => {
     const run = await session([[...think("hm"), ...say("Hel", "lo"), ...write("a.txt"), ...say("!"), "hang"]], { config });
     const turn = run.prompt("go");
