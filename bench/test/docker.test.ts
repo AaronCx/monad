@@ -1,0 +1,59 @@
+import { describe, expect, test } from "bun:test";
+import { Docker, composeProject, imageName } from "../lib/docker.ts";
+import { FakeDocker } from "./fake-docker.ts";
+
+describe("names", () => {
+  test("one image has one name", () => {
+    for (const name of ["postgres", "postgres:latest", "library/postgres", "docker.io/library/postgres:latest"]) {
+      expect(imageName(name)).toBe("postgres:latest");
+    }
+    expect(imageName("someone/task:20251031")).toBe("someone/task:20251031");
+    expect(imageName("localhost:5000/x")).toBe("localhost:5000/x:latest");
+    expect(imageName("x@sha256:ab")).toBe("x@sha256:ab");
+  });
+
+  test("a trial's Compose project, as Harbor names it", () => {
+    expect(composeProject("hello-world__aV2jqJm")).toBe("hello-world__av2jqjm__env");
+    expect(composeProject("a.b__X")).toBe("a-b__x__env");
+    expect(composeProject("_x__Y")).toBe("0_x__y__env");
+  });
+});
+
+describe("Docker", () => {
+  test("removes a trial by its project, and nothing by pattern", async () => {
+    const fake = new FakeDocker([]);
+    fake.leftovers = { container: ["c1", "c2"], network: ["n1"], volume: [] };
+    await new Docker(fake.command).removeTrial("task__Ab");
+    const label = "label=com.docker.compose.project=task__ab__env";
+    expect(fake.calls).toEqual([
+      ["container", "ls", "--all", "--quiet", "--filter", label],
+      ["container", "rm", "--force", "--volumes", "c1"],
+      ["container", "rm", "--force", "--volumes", "c2"],
+      ["network", "ls", "--quiet", "--filter", label],
+      ["network", "rm", "n1"],
+      ["volume", "ls", "--quiet", "--filter", label],
+    ]);
+  });
+
+  test("reports only what this trial's containers did", async () => {
+    const fake = new FakeDocker([]);
+    const finish = new Docker(fake.command).watchContainers(new Date(1_800_000_000_500));
+    expect(fake.calls[0]!.slice(0, 3)).toEqual(["events", "--since", "1800000000"]);
+    fake.event("create", "task__ab__env", "someone/task:1");
+    fake.event("create", "task__ab__env", "postgres");
+    fake.event("create", "somebody-elses", "private:latest");
+    fake.event("oom", "somebody-elses", "private:latest");
+    expect(await finish("task__Ab")).toEqual({ images: ["someone/task:1", "postgres:latest"], outOfMemory: false });
+  });
+
+  test("notices that a container of the trial ran out of memory", async () => {
+    const fake = new FakeDocker([]);
+    const docker = new Docker(fake.command);
+    const finish = docker.watchContainers(new Date());
+    fake.event("oom", "task__ab__env", "x:1");
+    expect((await finish("task__Ab")).outOfMemory).toBe(true);
+    const other = docker.watchContainers(new Date());
+    fake.event("oom", "task__ab__env", "x:1");
+    expect(await other(undefined)).toEqual({ images: [], outOfMemory: false });
+  });
+});

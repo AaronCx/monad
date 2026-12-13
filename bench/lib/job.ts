@@ -132,7 +132,7 @@ const errorPolicy: { [name: string]: Json } = {
  * seconds: most of them install Node first, and the amd64 images are translated
  * on this machine.
  */
-const SETUP_TIMEOUT_SEC = 1200;
+export const SETUP_TIMEOUT_SEC = 1200;
 
 export interface JobOptions {
   jobName: string;

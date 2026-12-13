@@ -20,6 +20,8 @@
  *   GitHub at import. LITELLM_OFFLINE_MODE keeps it on the bundled copies
  *   (litellm/litellm_core_utils/get_model_cost_map.py).
  */
+import { spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { BENCH_DIR } from "./suites.ts";
 
 type Env = Record<string, string | undefined>;
@@ -74,4 +76,43 @@ export function harborCommand(args: string[]): string[] {
   const bad = args.find((arg) => FORBIDDEN_FLAGS.some((flag) => arg.startsWith(flag)));
   if (bad) throw new Error(`harbor ${bad}: bench/ never uploads, shares or forwards host secrets`);
   return ["uv", "run", "--project", BENCH_DIR, "--frozen", "harbor", ...args];
+}
+
+export interface HarborJob {
+  /** Settles when Harbor is gone, however it ended. */
+  exited: Promise<void>;
+  /** Asks Harbor to stop its trial and clean up, and kills it when it takes too long. */
+  stop(): Promise<void>;
+}
+
+const STOP_GRACE_MS = 60_000;
+
+/** Starts `harbor run` for one job. Its output goes to `logPath`, never to a terminal: it can name tasks. */
+export function startHarborJob(configPath: string, logPath: string): HarborJob {
+  const [command, ...args] = harborCommand(["run", "-c", configPath, "--yes", "--quiet"]);
+  const log = openSync(logPath, "w");
+  // Its own process group, because there are three layers (uv, Harbor, docker)
+  // and a signal to the first one alone may leave the others running.
+  const child = spawn(command!, args, { env: harborEnv(), stdio: ["ignore", log, log], detached: true });
+  closeSync(log);
+  const exited = new Promise<void>((resolve) => {
+    child.on("exit", () => resolve());
+    child.on("error", () => resolve());
+  });
+  const signal = (name: NodeJS.Signals): void => {
+    try {
+      process.kill(-child.pid!, name);
+    } catch {
+      // The group is gone already.
+    }
+  };
+  return {
+    exited,
+    stop: async () => {
+      signal("SIGTERM");
+      const timer = setTimeout(() => signal("SIGKILL"), STOP_GRACE_MS);
+      await exited;
+      clearTimeout(timer);
+    },
+  };
 }
