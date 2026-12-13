@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import * as readline from "node:readline";
 import {
   type ClientConnection,
@@ -62,19 +64,26 @@ function isRequestError(error: unknown): error is RequestError {
 /**
  * Best-effort path of the claude-agent-acp binary for the auth hint. The
  * vendor package ships with monad's daemon install; from an arbitrary cwd
- * resolution can fail, in which case the bare command name is shown.
+ * resolution can fail, in which case the bare command name is shown. The
+ * package exports no deep paths (since 0.103.0), so the entry comes from its
+ * manifest's "bin", the same way monadd finds it (packages/backends/src/claude.ts).
+ * `roots` is injectable for tests.
  */
-function claudeAgentBinHint(): string {
-  const entry = "@agentclientprotocol/claude-agent-acp/dist/index.js";
-  try {
-    return Bun.resolveSync(entry, import.meta.dir);
-  } catch {
+export function claudeAgentBinHint(roots: string[] = [import.meta.dir, process.cwd()]): string {
+  for (const root of roots) {
     try {
-      return Bun.resolveSync(entry, process.cwd());
+      const manifestPath = Bun.resolveSync("@agentclientprotocol/claude-agent-acp/package.json", root);
+      const { bin } = JSON.parse(readFileSync(manifestPath, "utf8")) as { bin?: unknown };
+      const relative =
+        typeof bin === "string" ? bin : (bin as Record<string, unknown> | undefined)?.["claude-agent-acp"];
+      if (typeof relative === "string") {
+        return join(dirname(manifestPath), relative);
+      }
     } catch {
-      return "claude-agent-acp";
+      // not installed for this root; try the next one
     }
   }
+  return "claude-agent-acp";
 }
 
 /**

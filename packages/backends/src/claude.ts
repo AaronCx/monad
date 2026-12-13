@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
 import { monadStateDir } from "@aaroncx/engine";
@@ -70,38 +71,72 @@ export function checksMcpServerEntry(input: {
   };
 }
 
+/** npm name of the vendor adapter package. */
+const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
+
+/**
+ * The adapter version bun.lock pins. The provisioning hint names it, so a
+ * vendor tree provisioned from the hint runs the version the checkout is
+ * tested against. A backends test keeps it equal to the installed version.
+ */
+export const CLAUDE_AGENT_ACP_VERSION = "0.70.0";
+
+/**
+ * The adapter entry installed for `root`, read from the package's own
+ * manifest. Since 0.103.0 the package exports only "." and "./package.json",
+ * so the entry cannot be resolved as a deep import; the manifest's "bin"
+ * names it instead (a string, or an object keyed by command name).
+ */
+function claudeAgentEntryFrom(root: string): string | undefined {
+  let manifestPath: string;
+  try {
+    manifestPath = Bun.resolveSync(`${CLAUDE_AGENT_ACP_PACKAGE}/package.json`, root);
+  } catch {
+    return undefined;
+  }
+  const { bin } = JSON.parse(readFileSync(manifestPath, "utf8")) as { bin?: unknown };
+  const relative =
+    typeof bin === "string" ? bin : (bin as Record<string, unknown> | undefined)?.["claude-agent-acp"];
+  if (typeof relative !== "string") {
+    return undefined;
+  }
+  const entry = join(dirname(manifestPath), relative);
+  return existsSync(entry) ? entry : undefined;
+}
+
+/**
+ * Where monadd looks for the adapter, in order: a checkout (import.meta.dir
+ * works there), the process working directory, then the provisioned vendor
+ * tree under the monad state dir. A compiled monadd running in an arbitrary
+ * repo hits the last one.
+ */
+export function claudeAgentSearchRoots(
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  return [import.meta.dir, process.cwd(), join(monadStateDir(env), "vendor")];
+}
+
 /**
  * Absolute path of the pinned local claude-agent-acp entry (the file the
- * node_modules/.bin shim points at). Resolving the package directly keeps
- * startup fast and offline-safe; no bunx, no network. Resolution order:
- * a checkout (import.meta.dir works there), the process working directory,
- * then the provisioned vendor tree under the monad state dir. A compiled
- * monadd running in an arbitrary repo hits the last one; provision it once
- * with: mkdir -p ~/.monad/vendor && cd ~/.monad/vendor &&
- * bun add @agentclientprotocol/claude-agent-acp@0.70.0
+ * node_modules/.bin shim points at), from the first of `roots` that has the
+ * package installed. Resolving the package directly keeps startup fast and
+ * offline-safe; no bunx, no network. `roots` is injectable for tests. With
+ * no adapter anywhere, the error says how to provision the vendor tree.
  */
 export function resolveClaudeAgentBin(
   env: Record<string, string | undefined> = process.env,
+  roots: string[] = claudeAgentSearchRoots(env),
 ): string {
-  const entry = "@agentclientprotocol/claude-agent-acp/dist/index.js";
-  try {
-    return Bun.resolveSync(entry, import.meta.dir);
-  } catch {
-    // fall through to the next root
-  }
-  try {
-    return Bun.resolveSync(entry, process.cwd());
-  } catch {
-    // fall through to the provisioned vendor tree
+  for (const root of roots) {
+    const entry = claudeAgentEntryFrom(root);
+    if (entry !== undefined) {
+      return entry;
+    }
   }
   const vendorRoot = join(monadStateDir(env), "vendor");
-  try {
-    return Bun.resolveSync(entry, vendorRoot);
-  } catch {
-    throw new Error(
-      `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add @agentclientprotocol/claude-agent-acp@0.70.0 (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
-    );
-  }
+  throw new Error(
+    `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add ${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
+  );
 }
 
 /**
