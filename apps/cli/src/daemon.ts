@@ -95,9 +95,11 @@ export async function fetchSessions(handle: DaemonHandle): Promise<SessionRecord
 
 /**
  * POST /v1/sessions/<id>/mode: switches the stored mode, swaps the policy,
- * and re-layers the vendor mode on a live backend. The mode-switch user
- * prompt is the caller's job (it goes over ACP, so it lands as a prompt
- * event on the session's log).
+ * and sets the vendor mode on a live backend, or opens the vendor session
+ * again when the new mode gets other session options. The daemon refuses
+ * that while a turn runs and says so in the response body, which the error
+ * thrown here carries. The mode-switch user prompt is the caller's job (it
+ * goes over ACP, so it lands as a prompt event on the session's log).
  */
 export async function setSessionMode(
   handle: DaemonHandle,
@@ -110,7 +112,13 @@ export async function setSessionMode(
     body: JSON.stringify({ mode }),
   });
   if (!response.ok) {
-    throw new Error(`POST /v1/sessions/${sessionId}/mode failed with ${response.status}`);
+    const reason = await response
+      .json()
+      .then((body) => (body as { error?: unknown } | null)?.error)
+      .catch(() => undefined);
+    throw new Error(
+      `POST /v1/sessions/${sessionId}/mode failed with ${response.status}${typeof reason === "string" && reason !== "" ? `: ${reason}` : ""}`,
+    );
   }
   return SetModeResponseSchema.parse(await response.json()).session;
 }

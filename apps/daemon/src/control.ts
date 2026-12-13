@@ -128,7 +128,9 @@ async function handleReview(
 /**
  * POST /v1/sessions/<id>/mode: switches the stored session mode, swaps the
  * policy (the mode-aware policy reads the record at decision time), and
- * re-layers the vendor mode on any live backend. The CLI sends the
+ * sets the vendor mode on any live backend, or opens the vendor session
+ * again when the new mode gets other session options (refused while a turn
+ * runs). A failure answers 500 with the reason. The CLI sends the
  * mode-switch user prompt itself, over ACP, so it lands as a prompt event.
  */
 async function handleSetMode(
