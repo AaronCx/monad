@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, utimesSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createWorktree, SessionManager, SessionStore } from "@aaroncx/engine";
@@ -127,6 +127,20 @@ describe.skipIf(!RUNS_CONFIG_HOOKS)("git status, with hooks the user's config na
     const { ran } = await open({ mode: "fix", trust: "trusted", withPr: true }, process.env);
     expect(ran).toContain("post-index-change");
   });
+});
+
+// `git status` runs the clean filter on a file whose time changed.
+test.each([
+  ["untrusted", []],
+  ["trusted", ["reference-transaction"]],
+] as const)("git status runs, of a filter command in a session that is %s: %j", async (trust, expected) => {
+  git(repo.main, "config", "core.hooksPath", ".git/hooks");
+  git(repo.main, "config", "filter.f.clean", "sh .husky/_/reference-transaction; cat");
+  git(repo.main, "config", "filter.f.required", "true");
+  writeFileSync(join(repo.main, ".git", "info", "attributes"), "package.json filter=f\n");
+  const { answers, ran } = await open({ mode: "fix", trust, withPr: true });
+  expect(ran.filter((name) => name === "reference-transaction")).toEqual([...expected]);
+  expect(answers.root.code).toBe(0);
 });
 
 test("a trusted session's vendor gets no git settings: hooks and config apply as the user set them", async () => {

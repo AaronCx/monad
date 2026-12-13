@@ -1,13 +1,13 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { safeGitEnv } from "../src/index";
 
 /**
  * safeGitEnv turns off, by name, the commands the user's git config gives
- * git to run. What git does with the result is in own-git.test.ts here and in
+ * git to run. What git then does with hooks is in own-git.test.ts here and in
  * the worktree and vendor tests of packages/engine and packages/backends.
  */
 
@@ -15,8 +15,16 @@ let dir: string;
 /** This process's environment without this machine's own git config. */
 let env: Record<string, string | undefined>;
 
+function git(args: string[], extra: Record<string, string> = {}): string {
+  return execFileSync("git", args, {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...env, ...extra } as NodeJS.ProcessEnv,
+  });
+}
+
 function config(...args: string[]): void {
-  execFileSync("git", ["config", ...args], { cwd: dir, env: env as NodeJS.ProcessEnv });
+  git(["config", ...args]);
 }
 
 /** The settings after the three fixed ones, as "key=value". */
@@ -32,7 +40,7 @@ async function named(from = env): Promise<string[]> {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "monad-git-env-"));
   env = { ...process.env, HOME: dir, XDG_CONFIG_HOME: dir, GIT_CONFIG_NOSYSTEM: "1" };
-  execFileSync("git", ["init", "-q"], { cwd: dir });
+  git(["init", "-q", "-b", "main"]);
 });
 
 afterEach(() => {
@@ -41,6 +49,8 @@ afterEach(() => {
 
 test("a config that names no command adds nothing", async () => {
   config("diff.renames", "copies");
+  config("diff.words.xfuncname", "^fn");
+  config("filter.x.required", "true");
   expect(await named()).toEqual([]);
 });
 
@@ -77,4 +87,83 @@ test("where there is no git to ask, the fixed settings stand alone", async () =>
 test("a config git cannot read fails, instead of passing as one that names nothing", async () => {
   writeFileSync(join(dir, ".gitconfig"), "[hook\n");
   await expect(safeGitEnv(dir, env)).rejects.toThrow("git config failed");
+});
+
+// Attributes pick a driver by its name: the pull request's .gitattributes, or
+// the user's own .git/info/attributes as here. The command the name stands for
+// can be a file of the worktree: a relative path, or `python -m <module>`.
+describe("filter and diff drivers", () => {
+  let log: string;
+
+  beforeEach(() => {
+    log = join(dir, "canary.log").replaceAll("\\", "/");
+    config("core.autocrlf", "false");
+    mkdirSync(join(dir, "sub"));
+    write("one");
+    git(["add", "a.nb", "b.bin", "sub"]);
+    write("two");
+    writeFileSync(join(dir, ".git/info/attributes"), "*.nb filter=f diff=d\n*.bin diff=d\n");
+  });
+
+  function write(word: string): void {
+    // With a byte that is not UTF-8: text in another encoding is no binary.
+    writeFileSync(join(dir, "a.nb"), Buffer.from(`${word}\n\xe9\n`, "latin1"));
+    writeFileSync(join(dir, "b.bin"), `\0${word}\n`);
+    writeFileSync(join(dir, "sub/c.nb"), `${word}\n`);
+  }
+
+  /** Whether `args` runs the command under `key`, which also leaves a canary. */
+  function runs(args: string[], extra?: Record<string, string>): boolean {
+    rmSync(log, { force: true });
+    spawnSync("git", args, { cwd: dir, env: { ...env, ...extra } as NodeJS.ProcessEnv });
+    return existsSync(log);
+  }
+
+  test.each([
+    ["filter.f.clean", "cat"],
+    // Does not speak the protocol, so git fails where it runs it.
+    ["filter.f.process", "false"],
+  ])("%s does not run, nor fail the command that needs it", async (key, command) => {
+    config(key, `echo ran >> '${log}'; ${command}`);
+    config("filter.f.required", "true");
+    expect(runs(["add", "a.nb"])).toBe(true);
+
+    const safe = await safeGitEnv(dir, env);
+    write("three");
+    expect(runs(["add", "a.nb"], safe)).toBe(false);
+    expect(git(["show", ":a.nb"], safe)).toStartWith("three\n");
+  });
+
+  test("filters stay on where the caller keeps them", async () => {
+    config("filter.f.clean", "cat");
+    config("hook.team.command", "x");
+    const added = Object.values(await safeGitEnv(dir, env, { keepFilters: true }));
+    expect(added.filter((value) => /^(filter|hook)\./.test(value))).toEqual(["hook.team.enabled"]);
+  });
+
+  test.each([
+    ["diff.d.textconv", "cat"],
+    ["diff.d.command", "true"],
+    ["diff.external", "true"],
+  ])("%s does not run, and the diff still shows the change", async (key, command) => {
+    config(key, `echo ran >> '${log}'; ${command}`);
+    config("diff.d.cachetextconv", "true");
+    expect(runs(["diff"])).toBe(true);
+    const refs = git(["for-each-ref"]);
+
+    const safe = await safeGitEnv(dir, env);
+    // git starts an external diff at the top, with paths from there.
+    for (const args of [["diff"], ["-C", "sub", "diff"]]) {
+      expect(runs(args, safe)).toBe(false);
+      const printed = git(args, safe);
+      expect(printed.match(/^-one$/gm)).toHaveLength(2);
+      expect(printed.match(/^\+two$/gm)).toHaveLength(2);
+      expect(printed).toContain("sub/c.nb");
+      // Binary content is named, not printed.
+      expect(printed).not.toContain("\0");
+      expect(printed).toContain("b.bin");
+    }
+    // Nor is anything written over the cache of the driver's real output.
+    expect(git(["for-each-ref"])).toBe(refs);
+  });
 });

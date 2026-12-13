@@ -67,15 +67,22 @@ Decision record 0009 has the reasoning.
 git executes code too, and takes part of it from the directory it runs in: hooks under a relative
 `core.hooksPath` (husky v9 sets one), hooks the user's config defines with a command that reads the
 checkout (git 2.54 on), a `core.fsmonitor` command, the config of a directory built like a bare
-repository. The git commands monad runs for itself (fetching, `worktree add`, the fix
-branch, the diffs the checks read) therefore run no hook and no fsmonitor, the user's own included,
-and refuse such a directory, in every session; the checks' diffs also use no external diff and no
-textconv driver, which the pull request's `.gitattributes` could pick. The vendor of an untrusted
-session gets the same settings in its environment, because it runs read-only git such as
+repository. The git commands monad runs for itself (fetching, `worktree add`, the fix branch, the
+diffs the checks read) therefore run no hook and no fsmonitor, the user's own included, and refuse
+such a directory, in every session. The vendor of an untrusted session gets the same settings in its environment, because it runs read-only git such as
 `git status` without asking monad; a commit a human approves in such a session runs no hook either.
 git has no switch for all config-defined hooks, so monad turns each off by the name it reads from
 the config at that moment: for the vendor, when it starts.
-A trusted session gets none of them. Its worktree already runs code with no human (the install, the
+
+Filter and diff drivers are the same problem by another route. Their commands are the user's own,
+but attributes pick them by name, and a command such as `python -m nbstripout` takes its code from
+the checkout. So they are off in the same way for monad's own git and for an untrusted session's
+vendor: git then shows its own diffs, and an untrusted pull request is checked out as git stores
+it, with a Git LFS file left as its pointer (and a commit a human approves there stores files as
+they are on disk). Only the checkout of a trusted pull request runs the user's filters. What stays
+on is what git runs only to merge, to sign or check a signature, or to reach a remote.
+
+The vendor of a trusted session gets none of these settings. Its worktree already runs code with no human (the install, the
 checks, `bun run test`), so there code the agent or the pull request wrote can also run through
 git, and the user's own hooks run on its commits.
 

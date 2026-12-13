@@ -107,13 +107,13 @@ export { SAFE_GIT_ARGS, safeGitEnv };
 
 /**
  * Runs one of monad's own git commands, for a trusted and an untrusted
- * session alike: it is bookkeeping, which needs no hook of the user's and
- * must run none of a pull request's (`git worktree add` and `git checkout -b`
- * both fire hooks).
+ * session alike: it is bookkeeping, which needs no hook or driver of the
+ * user's and must run none of a pull request's (`git worktree add` and `git
+ * checkout -b` both fire hooks). Only a trusted checkout passes `keepFilters`.
  */
-async function git(args: string[], cwd: string): Promise<string> {
+async function git(args: string[], cwd: string, keepFilters = false): Promise<string> {
   const argv = [...SAFE_GIT_ARGS, ...args];
-  const env = { ...process.env, ...(await safeGitEnv(cwd)) };
+  const env = { ...process.env, ...(await safeGitEnv(cwd, process.env, { keepFilters })) };
   return await new Promise((resolvePromise, rejectPromise) => {
     execFile("git", argv, { cwd, env, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) {
@@ -159,6 +159,12 @@ export interface CreateWorktreeInput {
   /** The commit to check out; the worktree is always detached, never a branch. */
   sha: string;
   sessionId: string;
+  /**
+   * Whose code `sha` is (decision record 0009). Any level but "trusted", an
+   * absent one included, checks the files out as git stores them, with none of
+   * the user's filter drivers: a Git LFS file stays its pointer.
+   */
+  trust?: TrustLevel;
   env?: Record<string, string | undefined>;
 }
 
@@ -174,7 +180,8 @@ export async function createWorktree(input: CreateWorktreeInput): Promise<{ path
     throw new Error(`worktree path already exists: ${path}`);
   }
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await git(["worktree", "add", "--detach", path, input.sha], input.repoRoot);
+  const add = ["worktree", "add", "--detach", path, input.sha];
+  await git(add, input.repoRoot, input.trust === "trusted");
   return { path };
 }
 

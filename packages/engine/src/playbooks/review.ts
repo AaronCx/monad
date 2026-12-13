@@ -354,6 +354,7 @@ export async function runReviewPlaybook(
     repoRoot,
     sha: headSha,
     sessionId,
+    trust,
     env: input.env,
   });
 

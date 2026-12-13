@@ -444,10 +444,10 @@ export function defaultChildEnv(
  * (`cwd`) supplies (decision record 0009): engine's safeGitEnv, which monad's
  * own git commands use too.
  *
- * The hooks to disable are those the child's git will read, so the child's
- * environment (its HOME above all) says where the config files are. Its PATH
- * comes first as well, then monadd's own: the child's may hold no git where the
- * user's shell, which the vendor starts, has one.
+ * The hooks and drivers to turn off are the ones the child's git will read, so
+ * the child's environment (its HOME above all) says where the config files are.
+ * Its PATH comes first as well, then monadd's own: the child's may hold no git
+ * where the user's shell, which the vendor starts, has one.
  *
  * Only the environment can do this. Claude Code runs the git it classifies
  * as read-only (`git status`) with no permission request, so monad's policy

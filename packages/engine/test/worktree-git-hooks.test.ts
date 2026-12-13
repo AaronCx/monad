@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { TrustLevel } from "@aaroncx/protocol";
 import {
   createWorktree,
   ensureFixBranch,
@@ -95,6 +96,33 @@ test("a directory of the pull request built like a bare repository is not taken 
   await expect(
     ensureFixBranch({ worktreePath: planted, branchName: "monad/fix/pr-7-0000000" }),
   ).rejects.toThrow("bare repository");
+  expect(repo.ran()).toEqual([]);
+});
+
+// The user's own .git/info/attributes picks the filter here; the pull request's
+// .gitattributes can too. Its command is a file of the tree being checked out.
+test("createWorktree runs a filter driver for a trusted pull request only", async () => {
+  git(repo.main, "config", "core.hooksPath", ".git/hooks");
+  git(repo.main, "config", "filter.f.smudge", "sh .husky/_/post-checkout; tr a-z A-Z");
+  git(repo.main, "config", "filter.f.required", "true");
+  writeFileSync(join(repo.main, ".git", "info", "attributes"), "package.json filter=f\n");
+  const create = async (sessionId: string, trust?: TrustLevel) => {
+    const { path } = await createWorktree({
+      repoRoot: repo.main,
+      sha: repo.prSha,
+      sessionId,
+      env,
+      trust,
+    });
+    return readFileSync(join(path, "package.json"), "utf8");
+  };
+
+  // What Git LFS needs: the content the filter makes, not what git stores.
+  expect(await create("trusted", "trusted")).toContain('"UNDER-REVIEW"');
+  expect(repo.ran()).toEqual(["post-checkout"]);
+
+  expect(await create("untrusted", "untrusted")).toContain('"under-review"');
+  expect(await create("unnamed")).toContain('"under-review"');
   expect(repo.ran()).toEqual([]);
 });
 

@@ -20,11 +20,8 @@ type GitSetting = readonly [key: string, value: string];
  *   names commands.
  *
  * Given on the command line (SAFE_GIT_ARGS) or through the environment
- * (safeGitEnv), they win over every config file. They do not cover a filter or
- * diff driver: those are commands from the user's own config, and a pull
- * request's .gitattributes selects one by name, so a driver the user configured
- * with a relative path runs the pull request's file. The diffs in diff.ts turn
- * diff drivers off themselves.
+ * (safeGitEnv), they win over every config file. The hooks and drivers that
+ * config names itself have no such setting: commandOff has those.
  */
 const SAFE_GIT_CONFIG: readonly GitSetting[] = [
   ["core.hooksPath", join(process.execPath, "no-hooks")],
@@ -39,22 +36,76 @@ export const SAFE_GIT_ARGS: readonly string[] = SAFE_GIT_CONFIG.flatMap(([key, v
 ]);
 
 /**
- * The settings that turn off the hooks the user's config defines itself
- * (hook.<name>.command, git 2.54 on). core.hooksPath does not touch those and
- * git has no one switch for them, so each is disabled by its name. Such a
- * command may name a file of the repository, or be a hook manager that reads
- * its tasks from there, and in a pull request's worktree both are the pull
- * request's.
+ * Stands in for an external diff command, which has no off value: the diff git
+ * itself makes. git passes the path, then the old file and the new file, each
+ * followed by its blob id and mode.
+ */
+const PLAIN_DIFF =
+  'plain_diff() { echo "diff of $1"; git diff --no-index --no-ext-diff --no-textconv -- "$2" "$5"; :; }; plain_diff';
+
+/**
+ * Stands in for a textconv command, which has no off value either: the file as
+ * it is, or its blob id when it is binary. In the C locale grep calls only a
+ * NUL binary, as git does, and not text in another encoding.
+ */
+const PLAIN_TEXT =
+  'plain_text() { if LC_ALL=C grep -qI -e "" -- "$1"; then cat -- "$1"; else echo "binary $(git hash-object --no-filters -- "$1")"; fi; }; plain_text';
+
+/**
+ * The settings that turn off the command one key of the user's config names, or
+ * none when it names no command of these:
+ *
+ * - A hook the config defines itself (hook.<name>.command, git 2.54 on).
+ *   core.hooksPath does not touch it, and git has no one switch for them all.
+ * - A filter driver. `required` goes off with it, or git would fail instead.
+ * - A diff driver's command or textconv, and diff.external.
+ *
+ * Attributes pick a driver by its name, and a pull request commits
+ * .gitattributes. All of these commands are the user's own, but one may name a
+ * file of the repository, as a relative path or `python -m <module>` does, or be
+ * a hook manager that reads its tasks from there, and in a pull request's
+ * worktree that is the pull request's.
+ */
+function commandOff(key: string): GitSetting[] {
+  // Between the section and the variable: a name may hold dots of its own.
+  const [, section, name, variable = ""] = /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [];
+  if (key === "diff.external" || (section === "diff" && name !== undefined && variable === "command")) {
+    return [[key, PLAIN_DIFF]];
+  }
+  if (name === undefined) {
+    return [];
+  }
+  if (section === "hook") {
+    return [[`hook.${name}.enabled`, "false"]];
+  }
+  if (section === "filter" && ["clean", "smudge", "process"].includes(variable)) {
+    return [
+      [key, ""],
+      [`filter.${name}.required`, "false"],
+    ];
+  }
+  if (section === "diff" && variable === "textconv") {
+    // Without its cache, which would keep this output for the driver's.
+    return [
+      [key, PLAIN_TEXT],
+      [`diff.${name}.cachetextconv`, "false"],
+    ];
+  }
+  return [];
+}
+
+/**
+ * commandOff for every key the config has where git is about to run.
  *
  * Rejects when git cannot say what is configured, because a command git runs
- * next might still run a hook. Nothing matching (exit code 1) and no git at
+ * next might still run one of them. Nothing matching (exit code 1) and no git at
  * all are answers.
  */
-async function configuredHooksOff(
+async function configuredCommandsOff(
   cwd: string,
   env: Record<string, string | undefined>,
 ): Promise<GitSetting[]> {
-  const query = ["config", "--name-only", "-z", "--get-regexp", "^hook\\."];
+  const query = ["config", "--name-only", "-z", "--get-regexp", "^(hook|filter|diff)\\."];
   const options = { cwd, env: env as NodeJS.ProcessEnv, windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
   const keys = await new Promise<string[]>((resolve, reject) => {
     execFile("git", [...SAFE_GIT_ARGS, ...query], options, (error, stdout, stderr) => {
@@ -65,31 +116,38 @@ async function configuredHooksOff(
       }
     });
   });
-  // Between the section and the variable: a name may hold dots of its own.
-  const names = keys.map((key) => /^hook\.(.+)\.[^.]+$/s.exec(key)?.[1]);
-  return [...new Set(names)]
-    .filter((name) => name !== undefined)
-    .map((name) => [`hook.${name}.enabled`, "false"]);
+  // A Map, since two keys of one name turn off the same thing.
+  return [...new Map(keys.flatMap(commandOff))];
 }
 
 /**
  * The environment variables that keep any git started with `env` in or below
  * `cwd` from running what that directory supplies: SAFE_GIT_CONFIG and
- * configuredHooksOff, as GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n and
+ * configuredCommandsOff, as GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n and
  * GIT_CONFIG_VALUE_n after any that `env` has. git reads those at the level of
  * its command line from 2.31 on; an older git ignores them. The command line
  * itself would not do for a name: `-c` ends the key at the first "=", and a
- * hook's name may hold one.
+ * name may hold one.
  *
- * It is what the config says now, read for `cwd`: a hook the user defines
- * later, or one that an includeIf brings in for another branch or directory,
- * is not in it.
+ * `keepFilters` leaves filter drivers on, for a checkout that needs them (Git
+ * LFS is one).
+ *
+ * It is what the config says now, read for `cwd`: a command the user configures
+ * later, or one that an includeIf brings in for another branch or directory, is
+ * not in it. Nor are the commands git runs only to merge, to sign or check a
+ * signature, or to reach a remote (merge.<name>.driver, gpg.program,
+ * core.sshCommand, credential.helper).
  */
 export async function safeGitEnv(
   cwd: string,
   env: Record<string, string | undefined> = process.env,
+  { keepFilters = false }: { keepFilters?: boolean } = {},
 ): Promise<Record<string, string>> {
-  const settings = [...SAFE_GIT_CONFIG, ...(await configuredHooksOff(cwd, env))];
+  const off = await configuredCommandsOff(cwd, env);
+  const settings = [
+    ...SAFE_GIT_CONFIG,
+    ...(keepFilters ? off.filter(([key]) => !key.startsWith("filter.")) : off),
+  ];
   const first = Number.parseInt(env.GIT_CONFIG_COUNT ?? "", 10) || 0;
   const added: Record<string, string> = { GIT_CONFIG_COUNT: String(first + settings.length) };
   for (const [index, [key, value]] of settings.entries()) {
