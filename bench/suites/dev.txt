@@ -1,0 +1,29 @@
+# dev suite: 25 tasks (easy 1, medium 16, hard 8)
+# dataset: terminal-bench/terminal-bench-2-1@sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a
+# dataset revision 6, release 2.0.2
+# seed: 20261213, written once by bench/split.py. Never edit, never re-split.
+break-filter-js-from-html
+chess-best-move
+circuit-fibsqrt
+configure-git-webserver
+constraints-scheduling
+custom-memory-heap-crash
+distribution-search
+financial-document-processor
+fix-ocaml-gc
+hf-model-inference
+llm-inference-batching-scheduler
+mailman
+mteb-leaderboard
+openssl-selfsigned-cert
+overfull-hbox
+path-tracing-reverse
+portfolio-optimization
+pytorch-model-recovery
+regex-chess
+regex-log
+reshard-c4-data
+sanitize-git-repo
+sparql-university
+train-fasttext
+vulnerable-secret
