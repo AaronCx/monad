@@ -7,6 +7,7 @@ import {
   client,
   methods,
   PROTOCOL_VERSION,
+  type RequestPermissionResponse,
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
@@ -88,12 +89,16 @@ describe("real Claude through monadd (MONAD_E2E=1)", () => {
         .onNotification(methods.client.session.update, (ctx) => {
           updates.push(ctx.params);
         })
-        .onRequest(methods.client.session.requestPermission, (ctx) => ({
-          outcome: {
-            outcome: "selected" as const,
-            optionId: ctx.params.options[0]?.optionId ?? "",
-          },
-        }))
+        .onRequest(methods.client.session.requestPermission, (ctx): RequestPermissionResponse => {
+          // Never approve anything. Choose by kind, never by position: the
+          // first option of a plan approval is an allow (exit-plan-default on
+          // adapter 0.117.1, "auto" on 0.70.0). The prompt needs no tool, so
+          // nothing here should be asked anyway.
+          const reject = ctx.params.options.find((option) => option.kind === "reject_once");
+          return reject
+            ? { outcome: { outcome: "selected", optionId: reject.optionId } }
+            : { outcome: { outcome: "cancelled" } };
+        })
         .connect(stream);
 
       const init = await connection.agent.request(methods.agent.initialize, {
