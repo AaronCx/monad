@@ -13,7 +13,7 @@ import { cpus, release, totalmem } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { Docker, realDocker } from "./lib/docker.ts";
-import { startHarborJob } from "./lib/harbor.ts";
+import { endOrphans, startHarborJob } from "./lib/harbor.ts";
 import { type Harness, readHarnessDefinitions, selectHarness } from "./lib/harnesses.ts";
 import { effectiveTimeoutSec } from "./lib/job.ts";
 import { networkProblem } from "./lib/network.ts";
@@ -289,13 +289,15 @@ async function main(): Promise<number> {
     {
       docker,
       startHarbor: startHarborJob,
+      endOrphans,
       networkProblem,
       freeBytes: () => {
         const disk = statfsSync(BENCH_DIR);
         return disk.bavail * disk.bsize;
       },
       log: (line) => console.log(line),
-      serverWaitMs: 300_000,
+      waitMs: 30 * 60_000,
+      pausesMs: [5 * 60_000, 15 * 60_000],
       pollMs: 500,
       networkPollMs: 30_000,
     },

@@ -5,8 +5,20 @@ import { join } from "node:path";
 import { Docker, composeProject } from "../lib/docker.ts";
 import type { HarborJob } from "../lib/harbor.ts";
 import { type Harness, readHarnessDefinitions } from "../lib/harnesses.ts";
-import { type Plan, type Row, type RunManifest, manifestPath, readLines, rowTaskId, rowsPath } from "../lib/results.ts";
-import { runPlan } from "../lib/runner.ts";
+import { lockRunner } from "../lib/lock.ts";
+import {
+  type Plan,
+  type Row,
+  type RunManifest,
+  appendLine,
+  manifestPath,
+  readLines,
+  readRuns,
+  reopen,
+  rowTaskId,
+  rowsPath,
+} from "../lib/results.ts";
+import { batches, runPlan } from "../lib/runner.ts";
 import { type Task, readDataset, suiteTasks } from "../lib/suites.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import { type FakeLlama, startFakeLlama } from "./fake-llama.ts";
@@ -43,6 +55,10 @@ let lines: string[];
 let free: number;
 /** What is wrong with the network, if anything. */
 let network: string | undefined;
+let pausesMs: number[];
+let waitMs: number;
+/** The directories whose orphans were ended, and how often Docker had been called by then. */
+let orphans: [string, number][];
 let behave: (call: Call) => Behaviour;
 /** Called while an attempt is running. */
 let during: (call: Call, jobDir: string) => void;
@@ -57,6 +73,9 @@ beforeEach(() => {
   lines = [];
   free = 50e9;
   network = undefined;
+  pausesMs = [0];
+  waitMs = 50;
+  orphans = [];
   behave = () => "pass";
   during = () => {};
   stop = new AbortController();
@@ -175,7 +194,9 @@ function go(setup: Setup = {}) {
     harnesses: harnesses.map(({ id, version }) => ({ id, version })),
     excluded: {},
   };
-  const manifest: RunManifest = {
+  const results = join(root, "results");
+  const saved = manifestPath(results, name);
+  const fresh: RunManifest = {
     plan,
     machine: { processor: "x", memory_gb: 16, system: "x", docker: "x" },
     tooling_commit: "x",
@@ -184,8 +205,9 @@ function go(setup: Setup = {}) {
     repeats: {},
     repairs: [],
   };
-  const results = join(root, "results");
-  writeFileSync(manifestPath(results, name), JSON.stringify(manifest));
+  // Like run.ts: a second start goes on with the run file of the first.
+  const manifest = existsSync(saved) ? (JSON.parse(readFileSync(saved, "utf8")) as RunManifest) : fresh;
+  writeFileSync(saved, JSON.stringify(manifest));
   return runPlan(
     {
       name,
@@ -204,10 +226,12 @@ function go(setup: Setup = {}) {
     {
       docker: new Docker(docker.command),
       startHarbor: fakeHarbor,
+      endOrphans: async (workDir) => void orphans.push([workDir, docker.calls.length]),
       networkProblem: async () => network,
       freeBytes: () => free,
       log: (line) => lines.push(line),
-      serverWaitMs: 50,
+      waitMs,
+      pausesMs,
       pollMs: 10,
       networkPollMs: 10,
     },
@@ -215,8 +239,15 @@ function go(setup: Setup = {}) {
   );
 }
 const rows = (): Row[] => readLines<Row>(rowsPath(join(root, "results"), name));
-const finishedAt = () =>
-  (JSON.parse(readFileSync(manifestPath(join(root, "results"), name), "utf8")) as RunManifest).finished_at;
+const runFile = () => JSON.parse(readFileSync(manifestPath(join(root, "results"), name), "utf8")) as RunManifest;
+const finishedAt = () => runFile().finished_at;
+interface LoggedAttempt {
+  job: string;
+  ended_at: string;
+  outcome: { error: string | null };
+  proxy: { late: number };
+}
+const attemptLog = () => readLines<LoggedAttempt>(join(root, "jobs", name, "attempts.jsonl"));
 const ids = (split: "dev" | "holdout" = "dev") => suiteTasks(split).map((task) => task.id);
 
 describe("a run", () => {
@@ -268,7 +299,7 @@ describe("a run", () => {
     behave = () => "timeout";
     await go({ tasks: 1 });
     expect(rows()).toMatchObject([{ passed: false, error: "AgentTimeoutError" }]);
-    const [attempt] = readLines<{ proxy: { late: number } }>(join(root, "jobs", name, "attempts.jsonl"));
+    const [attempt] = attemptLog();
     expect(attempt!.proxy.late).toBeGreaterThan(0);
   });
 });
@@ -304,10 +335,87 @@ describe("trials without a valid result", () => {
     expect(reason).toContain("AgentSetupTimeoutError");
     expect(calls).toHaveLength(2);
     expect(rows()).toEqual([]);
-    // Fixed, and the same command: the two go on with the tries they have left.
+    // Started again and again, as something that watches the run might do: the
+    // tries are not used up, because they say nothing about the two tasks.
+    for (let i = 0; i < 3; i++) expect(await go({ tasks: 4, batchSize: 2 })).toContain("not one trial");
+    expect(rows()).toEqual([]);
     behave = () => "pass";
     expect(await go({ tasks: 4, batchSize: 2 })).toBeUndefined();
     expect(rows()).toHaveLength(4);
+    expect(runFile().repeats).toEqual({ "pi 1.10.0": 8 });
+  });
+
+  test("stop the run at the second task in a row with nothing to show, also in batches of one", async () => {
+    behave = () => "setup-failure";
+    for (let i = 0; i < 4; i++) {
+      expect(await go({ tasks: 4, batchSize: 1 })).toContain("not one trial of a whole batch was valid");
+      // The first task may be impossible here. After the second, it is the machine.
+      expect(rows().map((row) => row.task_id)).toEqual([ids()[0]!]);
+    }
+    expect(calls.map((call) => ids().indexOf(call.task))).toEqual([0, 0, 0, 1, 1, 1, 1]);
+    // One task that is impossible does not stop a run in which others work.
+    behave = (call) => (call.task === ids()[2] ? "setup-failure" : "pass");
+    expect(await go({ tasks: 4, batchSize: 1 })).toBeUndefined();
+    expect(rows().map((row) => row.passed)).toEqual([false, true, false, true]);
+  });
+
+  test("get a pause that grows before every further try, also across a restart", async () => {
+    pausesMs = [150, 300];
+    behave = () => "oom";
+    expect(await go({ tasks: 1 })).toBeUndefined();
+    const ended = () => attemptLog().map((attempt) => Date.parse(attempt.ended_at));
+    const [first, second, third] = ended() as [number, number, number];
+    expect(second - first).toBeGreaterThanOrEqual(150);
+    expect(third - second).toBeGreaterThanOrEqual(300);
+    expect(rows()).toHaveLength(1);
+    expect(lines[0]).toContain("(will be tried again)");
+    expect(lines[1]).toBe(
+      'waiting 1 min to try 1 trials again; the last reason was "infrastructure: the sandbox ran out of memory"',
+    );
+
+    // Stopped in the pause, it stops at once, and the next start waits for the rest of it.
+    rmSync(rowsPath(join(root, "results"), name));
+    rmSync(join(root, "jobs"), { recursive: true });
+    pausesMs = [60_000];
+    setTimeout(() => stop.abort(), 300);
+    const started = Date.now();
+    expect(await go({ tasks: 1 })).toBe("it was asked to stop");
+    expect(Date.now() - started).toBeLessThan(10_000);
+    stop = new AbortController();
+    setTimeout(() => stop.abort(), 300);
+    calls = [];
+    expect(await go({ tasks: 1 })).toBe("it was asked to stop");
+    expect(calls).toEqual([]);
+  });
+
+  test("that are impossible do not keep a repaired run from finishing again", async () => {
+    // One harness cannot be installed here, on any task.
+    behave = (call) => (call.harness.startsWith("pi") ? "setup-failure" : "pass");
+    const setup = { tasks: 2, batchSize: 2, harnesses: [pi, harness(BASELINE)] };
+    expect(await go(setup)).toBeUndefined();
+    const results = join(root, "results");
+    expect(reopen(readRuns(results)[0]!, results, new Date())).toBe(2);
+    expect(await go(setup)).toBeUndefined();
+    expect(rows()).toHaveLength(4);
+    expect(finishedAt()).not.toBeNull();
+  });
+
+  test("of a finished run can be taken up again, and only those", async () => {
+    behave = (call) => (call.task === ids()[1] ? "oom" : "pass");
+    expect(await go({ tasks: 3, batchSize: 3 })).toBeUndefined();
+    expect(rows().filter((row) => row.error !== null)).toHaveLength(1);
+    const results = join(root, "results");
+    expect(reopen(readRuns(results)[0]!, results, new Date())).toBe(1);
+    expect(finishedAt()).toBeNull();
+    // The tries from before do not count: this one gets another chance for each.
+    calls = [];
+    behave = (call) => (call.attempt === 0 && calls.length < 3 ? "oom" : "fail");
+    expect(await go({ tasks: 3, batchSize: 3 })).toBeUndefined();
+    expect(calls.map((call) => ids().indexOf(call.task))).toEqual([1, 1, 1]);
+    expect(rows()).toHaveLength(3);
+    expect(rows()[2]).toMatchObject({ task_id: ids()[1], error: "NonZeroAgentExitCodeError" });
+    expect(finishedAt()).not.toBeNull();
+    expect(runFile().repairs).toHaveLength(1);
   });
 });
 
@@ -317,6 +425,21 @@ describe("what is a result and what is not", () => {
     await go({ tasks: 1 });
     expect(calls).toHaveLength(1);
     expect(rows()).toMatchObject([{ passed: false, error: "NonZeroAgentExitCodeError" }]);
+  });
+
+  test("a server that begins to fail on everything spoils the trial and stops the run", async () => {
+    behave = (call) => {
+      if (call.task === ids()[1]) llama.broken = true;
+      return "fail";
+    };
+    expect(await go({ tasks: 4, batchSize: 2 })).toBe("the model server fails on every request (status 500)");
+    // It still answers /models and /props. Only the trial before it broke has a row.
+    expect(rows().map((row) => row.task_id)).toEqual([ids()[0]!]);
+    expect(attemptLog().at(-1)!.outcome.error).toBe("infrastructure: the model server answered no request");
+    llama.broken = false;
+    behave = () => "fail";
+    expect(await go({ tasks: 4, batchSize: 2 })).toBeUndefined();
+    expect(rows()).toHaveLength(4);
   });
 
   test("a crash before the first request is the harness's own, unless its container could not get out", async () => {
@@ -335,17 +458,43 @@ describe("what is a result and what is not", () => {
       rmSync(join(root, "jobs"), { recursive: true, force: true });
       behave = () => behaviour;
       calls = [];
+      waitMs = 2000;
       during = () => {
-        network = calls.length === 1 ? "the network is down (no answer from pypi.org)" : undefined;
+        if (calls.length > 1) return;
+        network = "the network is down (no answer from pypi.org)";
+        setTimeout(() => {
+          network = undefined;
+        }, 60);
       };
-      await go({ tasks: 1 });
-      const attempts = readLines<{ outcome: Row }>(join(root, "jobs", name, "attempts.jsonl"));
-      expect(attempts.map((attempt) => attempt.outcome.error)).toEqual([
+      expect(await go({ tasks: 1 })).toBeUndefined();
+      expect(attemptLog().map((attempt) => attempt.outcome.error)).toEqual([
         "infrastructure: the network was down while the tests ran",
         behaviour === "pass" ? null : "NonZeroAgentExitCodeError",
       ]);
     }
   });
+
+  test("a restart of Docker in the middle is not the harness's failure", async () => {
+    during = () => {
+      if (calls.length === 1) docker.restart();
+    };
+    behave = () => (calls.length === 1 ? "setup-failure" : "pass");
+    await go({ tasks: 1 });
+    expect(rows()).toMatchObject([{ passed: true }]);
+    expect(calls).toHaveLength(2);
+  });
+});
+
+test("batches are as even as they can be", () => {
+  const sizes = (items: number, size: number) => batches(Array(items).fill(0), size).map((batch) => batch.length);
+  // Not eight threes and a single task.
+  expect(sizes(25, 3)).toEqual([3, 3, 3, 3, 3, 3, 3, 2, 2]);
+  expect(sizes(64, 3).every((size) => size >= 2)).toBe(true);
+  expect(sizes(4, 3)).toEqual([2, 2]);
+  expect(sizes(2, 3)).toEqual([2]);
+  expect(sizes(3, 1)).toEqual([1, 1, 1]);
+  expect(sizes(0, 3)).toEqual([]);
+  expect(batches([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
 });
 
 describe("going on after a stop", () => {
@@ -395,6 +544,48 @@ describe("going on after a stop", () => {
     expect(docker.images).toEqual(["ubuntu:24.04", "someone/else:1"]);
   });
 
+  test("a second runner touches nothing, whatever its port", async () => {
+    const first = go({ tasks: 2, trials: 2 });
+    const before = docker.calls.length;
+    await expect(go({ tasks: 2, trials: 2 })).rejects.toThrow("another run is active");
+    expect(docker.calls.slice(before).filter(([object]) => object === "container")).toEqual([]);
+    expect(await first).toBeUndefined();
+    expect(rows()).toHaveLength(4);
+    // The lock went with the run. A caller that holds it passes it on.
+    const lock = lockRunner([join(root, "jobs"), join(root, "cache")]);
+    await expect(go()).rejects.toThrow("another run is active");
+    lock.release();
+    expect(await go({ tasks: 2, trials: 2 })).toBeUndefined();
+  });
+
+  test("a trial never gets a second row, not even from something else that writes there", async () => {
+    during = (call) => {
+      if (call.task !== ids()[1]) return;
+      appendLine(rowsPath(join(root, "results"), name), { ...rows()[0]!, task_id: call.task });
+    };
+    await expect(go({ tasks: 2 })).rejects.toThrow("has a row already");
+    expect(rows()).toHaveLength(2);
+  });
+
+  test("rows of another run are not taken for its own", async () => {
+    await go({ tasks: 2 });
+    const path = rowsPath(join(root, "results"), name);
+    const own = rows();
+    const write = (changed: object) =>
+      writeFileSync(path, own.map((row) => `${JSON.stringify({ ...row, ...changed })}\n`).join(""));
+    write({ model: "another" });
+    await expect(go({ tasks: 2 })).rejects.toThrow("row 1 has another model than the plan");
+    writeFileSync(path, `${JSON.stringify({ ...own[0]!, task_id: ids()[7] })}\n`);
+    await expect(go({ tasks: 2 })).rejects.toThrow("a task that this run does not have");
+  });
+
+  test("ends an orphaned Harbor before it cleans up, and never uses its job number again", async () => {
+    mkdirSync(join(root, "jobs", name, "00007", "task__Zz99Yy8"), { recursive: true });
+    await go({ tasks: 1 });
+    expect(orphans).toEqual([[join(root, "jobs"), 0]]);
+    expect(attemptLog().map((attempt) => attempt.job)).toEqual(["00008"]);
+  });
+
   test("a second runner on the same port touches nothing", async () => {
     const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     // The other one is in the middle of writing a row.
@@ -435,6 +626,39 @@ describe("Docker images", () => {
     expect(docker.calls.some((call) => call.includes("prune"))).toBe(false);
   });
 
+  test("that an earlier run left behind go too, whichever run is started next", async () => {
+    // Somebody gave up a dev run in the middle of a batch.
+    const old = join(root, "jobs", "2026-12-01");
+    mkdirSync(join(old, "00004", "task__Zz99Yy8"), { recursive: true });
+    writeFileSync(join(old, "images.json"), JSON.stringify({ before: ["ubuntu:24.04"], used: ["ours/old:1"] }));
+    const manifest = { plan: { split: "dev" }, finished_at: null };
+    writeFileSync(manifestPath(join(root, "results"), "2026-12-01"), JSON.stringify(manifest));
+    docker.images.push("ours/old:1");
+    // Docker does not let go of it yet.
+    docker.used = ["ours/old:1"];
+    during = () => {
+      docker.used = [];
+    };
+    expect(await go({ tasks: 1 })).toBeUndefined();
+    expect(docker.images).toEqual(["ubuntu:24.04", "someone/else:1"]);
+    expect(existsSync(join(old, "images.json"))).toBe(false);
+    expect(existsSync(join(old, "00004"))).toBe(false);
+    expect(docker.calls.some((call) => call.at(-1)!.includes("task__zz99yy8"))).toBe(true);
+  });
+
+  test("stay on the list while something uses them, also after the next batch has begun", async () => {
+    const [first, second] = suiteTasks("dev") as [Task, Task];
+    docker.used = [first.docker_image];
+    await go({ tasks: 2 });
+    expect(docker.images).toEqual(["ubuntu:24.04", "someone/else:1", first.docker_image]);
+    const list = JSON.parse(readFileSync(join(root, "jobs", name, "images.json"), "utf8"));
+    expect(list.used).toEqual([first.docker_image]);
+    expect(list.before).not.toContain(second.docker_image);
+    docker.used = [];
+    await go({ tasks: 2 });
+    expect(docker.images).toEqual(["ubuntu:24.04", "someone/else:1"]);
+  });
+
   test("also go when the run stops early", async () => {
     const image = suiteTasks("dev")[0]!.docker_image;
     during = () => {
@@ -458,8 +682,57 @@ describe("a machine in trouble stops the run, without a row for what it spoiled"
     during = () => {
       free = 0.5e9;
     };
-    expect(await go()).toBe("the disk ran full during a trial");
+    expect(await go({ tasks: 1 })).toBe("the disk ran full during a trial");
     expect(rows()).toEqual([]);
+    expect(attemptLog().map((attempt) => attempt.outcome.error)).toEqual(["infrastructure: the disk ran full during a trial"]);
+    // A harness that fills the disk does not get new tries forever.
+    for (let i = 0; i < 2; i++) {
+      free = 50e9;
+      expect(await go({ tasks: 1 })).toBe("the disk ran full during a trial");
+    }
+    expect(rows()).toMatchObject([{ passed: false, error: "infrastructure: the disk ran full during a trial" }]);
+  });
+
+  test("but not a fault that passes", async () => {
+    waitMs = 2000;
+    const soon = (repair: () => void) => setTimeout(repair, 50);
+    const faults = [
+      () => {
+        docker.up = false;
+        soon(() => {
+          docker.up = true;
+        });
+      },
+      () => {
+        free = 5e9;
+        soon(() => {
+          free = 50e9;
+        });
+      },
+      () => {
+        network = "the network is down (no answer from pypi.org)";
+        soon(() => {
+          network = undefined;
+        });
+      },
+      () => {
+        llama.propsFailure = 504;
+      },
+    ];
+    // Each one between two trials: after the first has been written down.
+    behave = () => {
+      setTimeout(() => faults.shift()?.(), 0);
+      return "pass";
+    };
+    expect(await go({ tasks: 5 })).toBeUndefined();
+    expect(rows()).toHaveLength(5);
+    expect(rows().every((row) => row.passed)).toBe(true);
+  });
+
+  test("no network", async () => {
+    network = "the network is down (no answer from pypi.org)";
+    expect(await go()).toBe("the network is down (no answer from pypi.org)");
+    expect(calls).toEqual([]);
   });
 
   test("no Docker", async () => {
@@ -482,6 +755,7 @@ describe("a machine in trouble stops the run, without a row for what it spoiled"
     const project = `label=com.docker.compose.project=${composeProject(`${ids()[0]!.slice(0, 32)}__Ab12Cd3`)}`;
     expect(docker.calls.find((call) => call[0] === "container")).toEqual(["container", "ls", "--all", "--quiet", "--filter", project]);
     expect(docker.images).toEqual(["ubuntu:24.04", "someone/else:1"]);
+    expect(rows()).toHaveLength(2);
   });
 
   test("another model server than the one it started with", async () => {
@@ -507,15 +781,20 @@ describe("the holdout", () => {
     expect(rows()).toHaveLength(6);
     expect(rows().filter((row) => row.passed)).toHaveLength(4);
     expect(new Set(rows().map((row) => row.task_id)).size).toBe(3);
-    expect(rows()[0]!.task_id).toBe(rowTaskId("holdout", ids("holdout")[0]!));
+    // In an order of their own: in the order of holdout.txt, the n-th label would
+    // be the n-th line of the list.
+    const labels = ids("holdout").slice(0, 3).map((id) => rowTaskId("holdout", id));
+    const written = [...new Set(rows().map((row) => row.task_id))];
+    expect(written.toSorted()).toEqual(labels.toSorted());
+    expect(written).not.toEqual(labels);
     // Transcripts go after every trial, not at the end.
     expect(jobsWhileRunning).toBe(1);
     expect(existsSync(join(root, "jobs", name))).toBe(false);
     expect(readdirSync(join(root, "cache", dataset.task_org))).toEqual([]);
 
     // Booleans, so that a failure here prints no id either.
-    const written = [...lines, ...readdirSync(join(root, "results")).map((file) => readFileSync(join(root, "results", file), "utf8"))];
-    const leaks = ids("holdout").filter((id) => written.some((text) => text.includes(id))).length;
+    const texts = [...lines, ...readdirSync(join(root, "results")).map((file) => readFileSync(join(root, "results", file), "utf8"))];
+    const leaks = ids("holdout").filter((id) => texts.some((text) => text.includes(id))).length;
     expect(leaks).toBe(0);
     expect(lines.at(-1)).toBe("6 of 6 trials done");
   });
