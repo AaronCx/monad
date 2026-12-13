@@ -1562,6 +1562,44 @@ describe("a contradicted or unreadable vendor name never makes a request more tr
     expect(decideReviewPermission(params).kind).toBe("reject");
     expect(decideFixPermission(params, fixContext)).toEqual({ kind: "forward" });
   });
+
+  test("a granted request of unknown kind counts when it may have touched an allowlist input", () => {
+    const write = writeRequest("/wt");
+    const unknownKind: Array<[string, RequestPermissionRequest]> = [
+      ["Write labeled read", withToolCall(write, { kind: "read" })],
+      [
+        "Read labeled read, _meta.claudeCode.toolName says Grep",
+        withToolCall(write, { name: "Read", kind: "read", _meta: { claudeCode: { toolName: "Grep" } } }),
+      ],
+    ];
+    const granted = (params: RequestPermissionRequest, optionId = "allow-once") => [
+      { kind: "permission_requested", payload: params },
+      {
+        kind: "permission_resolved",
+        payload: {
+          outcome: { outcome: "selected", optionId },
+          by: "human",
+          toolCallId: params.toolCall.toolCallId,
+        },
+      },
+    ];
+    for (const [label, base] of unknownKind) {
+      const onManifest = withToolCall(base, { locations: [{ path: "/wt/package.json" }] });
+      const noLocations = withToolCall(base, { locations: [] });
+      const onSource = withToolCall(base, { locations: [{ path: "/wt/src/a.ts" }] });
+      expect([label, editedExecAllowlistInputs(granted(onManifest))]).toEqual([label, true]);
+      expect([label, editedExecAllowlistInputs(granted(noLocations))]).toEqual([label, true]);
+      expect([label, editedExecAllowlistInputs(granted(onSource))]).toEqual([label, false]);
+      expect([label, editedExecAllowlistInputs(granted(onManifest, "reject"))]).toEqual([label, false]);
+    }
+    // A read that is what it says it is still does not count.
+    const read = withToolCall(write, {
+      name: "Read",
+      kind: "read",
+      locations: [{ path: "/wt/package.json" }],
+    });
+    expect(editedExecAllowlistInputs(granted(read))).toBe(false);
+  });
 });
 
 describe("a policy verdict only ever selects allow_once or reject_once", () => {

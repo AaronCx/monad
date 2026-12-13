@@ -914,14 +914,18 @@ export function isExecAllowlistInput(path: string): boolean {
  * permission_requested and permission_resolved events in seq order; nothing
  * else in the log is needed, so this holds no state of its own.
  *
- * Default deny in four places: an edit with no locations counts (the target
+ * Default deny in five places: an edit with no locations counts (the target
  * is unknown, so it may have been package.json), a request with no kind
  * counts as an edit whose target is unknown (the SDK's schema replaces a
  * kind it does not recognize with undefined, so it may have been an edit,
- * and what its locations mean is unknown too), a resolution monad cannot
- * match back to its request counts, and a selected option monad cannot find
- * in the request's options counts. A pending request does not count, because
- * it has not happened yet.
+ * and what its locations mean is unknown too), a request the policies decide
+ * as of unknown kind (decisionKind: a Write labeled read, or a name another
+ * vendor field contradicts) counts as an edit when its locations include an
+ * allowlist input or are empty, a resolution monad cannot match back to its
+ * request counts, and a selected option monad cannot find in the request's
+ * options counts. A request labeled as an edit still counts whatever its
+ * names say. A pending request does not count, because it has not happened
+ * yet.
  */
 export function editedExecAllowlistInputs(
   events: { kind: string; payload: unknown }[],
@@ -958,7 +962,7 @@ export function editedExecAllowlistInputs(
   }
   for (const { toolCallId, params } of requests) {
     const kindMissing = typeof params.toolCall?.kind !== "string";
-    if (!kindMissing && !isEditKind(params)) {
+    if (!kindMissing && !isEditKind(params) && decisionKind(params) !== undefined) {
       continue;
     }
     const locations = params.toolCall?.locations ?? [];
