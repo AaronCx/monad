@@ -21,8 +21,8 @@ export interface HarnessDefinition {
 export interface Harness extends HarnessDefinition {
   /** What result rows call it. Two monad builds share the id and differ in `version`. */
   id: string;
-  /** monad only: the commit and the directory of its binaries. */
-  build?: { commit: string; dir: string };
+  /** monad only: the commit, the hash of its code and the directory of its binaries. */
+  build?: { commit: string; code: string; dir: string };
 }
 
 export function readHarnessDefinitions(): Record<string, HarnessDefinition> {

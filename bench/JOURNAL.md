@@ -29,8 +29,9 @@ is at least as high as the one observed. It treats the task as the unit, because
 fail together.
 
 **The smallest improvement that can pass** is five tasks better and none worse (p = 1/32 = 0.031). With 25
-tasks and three trials, that is five more passed trials out of 75, or 6.7 points. With one task worse it takes seven
-better ones. `compare.ts` prints the smallest improvement with every result.
+tasks and three trials, that is five more passed trials out of 75, or 6.7 points. With one task worse by one
+trial it takes seven better ones if each is better by a single trial, and five if each is better by two or
+more. `compare.ts` prints the smallest improvement with every result.
 
 **What it can see.** In simulations with 25 tasks, three trials and pass rates between 5% and 40%, a change
 that does nothing is kept in about 3% of runs. A change that truly adds 10 points is kept in about 33% of runs,
@@ -43,10 +44,15 @@ holdout is for: if the dev numbers keep rising and the weekly holdout does not, 
 
 - the sides do not have exactly the tasks of the dev suite, with the same trials;
 - model, dataset version, time cap or kind of server differ;
-- any trial has no valid result because the infrastructure failed;
+- any trial has no valid result because the infrastructure failed. `run.ts --repair <run>` runs those trials
+  again, and only those;
 - the run is not finished, or is a holdout run;
 - an earlier run already gave a verdict on the same two builds. The first one counts. Repeating a run until it
-  passes lets chance decide.
+  passes lets chance decide. Two commits with the same code are the same build, whatever else they change;
+- an earlier run of the same two builds has rows but came to no verdict, and nobody says why. `run.ts` shows how
+  each trial went, so giving up a run that looks bad and starting over would also let chance decide. Finish or
+  repair that run. If it cannot be finished, name it with `--set-aside <run>=<reason>`. The verdict then shows
+  its numbers and the reason.
 
 ## How to run one
 
@@ -54,8 +60,9 @@ holdout is for: if the dev numbers keep rising and the weekly holdout does not, 
 2. Change one thing. Two changes in one experiment tell you about neither.
 3. Build both: `bun bench/build.ts --ref <baseline>` and `bun bench/build.ts --ref <change>`.
 4. Run both in one run, with the same command as always (see `README.md`).
-5. `bun bench/compare.ts <run> --baseline <commit> --change <commit>`
-6. Fill in the result, with the output of `compare.ts` as it is. Keep or revert. Commit the rows, the run
+5. If trials are left without a valid result: the same command with `--repair <run>`.
+6. `bun bench/compare.ts <run> --baseline <commit> --change <commit>`
+7. Fill in the result, with the output of `compare.ts` as it is. Keep or revert. Commit the rows, the run
    file, `REPORT.md` and this entry together.
 
 Never open a benchmark task to find out why it failed, and never write a task's name here.
@@ -70,7 +77,7 @@ Never open a benchmark task to find out why it failed, and never write a task's 
 - Change, in one sentence:
 - Expected effect, with a number:
 - Builds: baseline <commit>, change <commit>
-- Run:
+- Run, and earlier runs of the same builds with the reason they do not count:
 - Result:
 - Verdict: keep / drop / no verdict
 - What it means, and what to try next:

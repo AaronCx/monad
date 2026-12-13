@@ -19,6 +19,11 @@ export const TARGETS: Record<string, string> = {
 
 export interface BuildManifest {
   commit: string;
+  /**
+   * SHA-256 of the CLI bundled and minified, which is the same for two commits that
+   * differ only in documents, comments or tests. The binaries cannot tell that.
+   */
+  code: string;
   bun: string;
   binaries: Record<string, { sha256: string; bytes: number }>;
 }
@@ -29,12 +34,13 @@ export function readManifest(dir: string): BuildManifest | undefined {
 }
 
 /** The finished build whose commit starts with `prefix`. */
-export function findBuild(prefix: string, distDir: string = DIST_DIR): { commit: string; dir: string } {
+export function findBuild(prefix: string, distDir: string = DIST_DIR): { commit: string; code: string; dir: string } {
   if (!/^[0-9a-f]{7,40}$/.test(prefix)) throw new Error(`not a commit: ${prefix} (give at least 7 hex digits)`);
   const names = existsSync(distDir) ? readdirSync(distDir).filter((name) => name.startsWith(prefix)) : [];
   const builds = names.filter((name) => readManifest(join(distDir, name))?.commit === name);
   if (builds.length !== 1) {
     throw new Error(`${builds.length} builds match ${prefix}; run bun bench/build.ts --ref ${prefix}`);
   }
-  return { commit: builds[0]!, dir: join(distDir, builds[0]!) };
+  const dir = join(distDir, builds[0]!);
+  return { commit: builds[0]!, code: readManifest(dir)!.code, dir };
 }

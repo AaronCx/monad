@@ -11,7 +11,7 @@ import { type Task, readDataset, suiteTasks } from "../lib/suites.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import { type FakeLlama, startFakeLlama } from "./fake-llama.ts";
 import fixtures from "./fixtures/trials.json";
-import { BASELINE, CHANGE } from "./rows.ts";
+import { BASELINE, CHANGE, codeOf } from "./rows.ts";
 
 /** How one attempt goes. "asked" stays running until it is told to stop. */
 type Behaviour = "pass" | "fail" | "setup-failure" | "timeout" | "oom" | "asked";
@@ -28,7 +28,7 @@ const harness = (version: string): Harness => ({
   ...readHarnessDefinitions()["monad-native"]!,
   id: "monad-native",
   version,
-  build: { commit: version, dir: "/dist" },
+  build: { commit: version, code: codeOf(version), dir: "/dist" },
 });
 const pi: Harness = { ...readHarnessDefinitions().pi!, id: "pi" };
 

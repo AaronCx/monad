@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { NoVerdict, compare, compareInRun, describe as explain, fewestBetterTasks, smallestPassable } from "../compare.ts";
 import { random } from "../lib/stats.ts";
 import { BASELINE, CHANGE, run, side, suiteOf } from "./rows.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 /** 25 tasks: the first ones as given, the rest never solved. */
 const of25 = (...passes: number[]): number[] => [...passes, ...Array(25 - passes.length).fill(0)];
@@ -21,6 +23,19 @@ describe("the keep rule", () => {
   test("one task worse undoes five better", () => {
     // Sizes are all 1 and the sum is 4 of 6: 1 + 6 of 64 patterns reach it.
     expect(judge(of25(0, 0, 0, 0, 0, 1), of25(1, 1, 1, 1, 1, 0))).toMatchObject({ keep: false, p: 7 / 64, worse: 1 });
+  });
+
+  test("the journal's numbers for one task worse are the rule's", () => {
+    const worse = (better: number, by: number) =>
+      judge(of25(...Array(better).fill(0), 1), of25(...Array(better).fill(by), 0)).keep;
+    expect([worse(6, 1), worse(7, 1)]).toEqual([false, true]);
+    expect([worse(4, 2), worse(5, 2)]).toEqual([false, true]);
+    expect([worse(4, 3), worse(5, 3)]).toEqual([false, true]);
+    const journal = readFileSync(join(import.meta.dir, "..", "JOURNAL.md"), "utf8").replace(/\s+/g, " ");
+    expect(journal).toContain("five tasks better and none worse (p = 1/32 = 0.031)");
+    expect(journal).toContain(
+      "With one task worse by one trial it takes seven better ones if each is better by a single trial, and five if each is better by two or more.",
+    );
   });
 
   test("no change and a worse change are dropped", () => {
@@ -140,8 +155,8 @@ describe("no verdict", () => {
 
 describe("compareInRun", () => {
   const rows = [...side(BASELINE, of25()), ...side(CHANGE, of25(1, 1, 1, 1, 1))];
-  const decide = (runs: ReturnType<typeof run>[], name = "2026-12-21") =>
-    compareInRun(runs, name, BASELINE.slice(0, 7), CHANGE.slice(0, 7), suite);
+  const decide = (runs: ReturnType<typeof run>[], name = "2026-12-21", why: Record<string, string> = {}) =>
+    compareInRun(runs, name, BASELINE.slice(0, 7), CHANGE.slice(0, 7), suite, why);
 
   test("finds both builds in one finished run", () => {
     expect(decide([run("2026-12-21", rows)]).keep).toBe(true);
@@ -158,8 +173,58 @@ describe("compareInRun", () => {
     expect(decide([lost, run("2026-12-21", rows)], "2026-12-20").keep).toBe(false);
   });
 
-  test("an earlier run without a verdict does not count", () => {
+  const reasons = { "2026-12-20": "the GPU failed at night" };
+
+  test("an earlier run without a verdict counts until somebody says why it does not", () => {
     const broken = rows.map((row, index) => (index === 0 ? { ...row, error: "infrastructure: x" } : row));
-    expect(decide([run("2026-12-20", broken), run("2026-12-21", rows)]).keep).toBe(true);
+    // One row short of a verdict that would have been a drop.
+    const losing = [...side(BASELINE, of25(3, 3, 3)), ...side(CHANGE, of25())].slice(0, 149);
+    const pair = { baseline: "baseline 9 of 75 trials passed", change: "change 0 of 74" };
+    const abandoned = [run("2026-12-20", losing, {}, false), run("2026-12-21", rows)];
+    expect(() => decide(abandoned)).toThrow(`run 2026-12-20, no verdict: ${pair.baseline}, ${pair.change}`);
+    expect(() => decide([run("2026-12-20", broken), run("2026-12-21", rows)])).toThrow("--set-aside <run>=<reason>");
+
+    const result = decide(abandoned, "2026-12-21", reasons);
+    expect(result.keep).toBe(true);
+    // And then it says so next to the verdict.
+    expect(explain(result)).toContain(`${pair.baseline}, ${pair.change}. Set aside: the GPU failed at night\nKEEP`);
+  });
+
+  test("a reason does not undo a verdict, and is refused where there is nothing to explain", () => {
+    const lost = run("2026-12-20", [...side(BASELINE, of25()), ...side(CHANGE, of25())]);
+    expect(() => decide([lost, run("2026-12-21", rows)], "2026-12-21", reasons)).toThrow("has decided on this pair already");
+    expect(() => decide([run("2026-12-21", rows)], "2026-12-21", reasons)).toThrow("no earlier run of these builds");
+  });
+
+  test("the same code under another commit is the same change", () => {
+    const again = "d".repeat(40);
+    const lost = run("2026-12-20", [...side(BASELINE, of25()), ...side(CHANGE, of25())]);
+    const renamed = (code: string) => {
+      const later = run("2026-12-21", [...side(BASELINE, of25()), ...side(again, of25(1, 1, 1, 1, 1))]);
+      later.manifest.plan.harnesses[1]!.code = code;
+      return compareInRun([lost, later], "2026-12-21", BASELINE, again, suite);
+    };
+    expect(renamed("new code").keep).toBe(true);
+    expect(() => renamed(lost.manifest.plan.harnesses[1]!.code!)).toThrow("has decided on this pair already");
+    expect(() => renamed(lost.manifest.plan.harnesses[0]!.code!)).toThrow("both sides have the same code");
+  });
+
+  test("the first verdict is the one that was there first, whichever run was started first", () => {
+    // The good run was started first, left alone, and finished after the bad one.
+    const good = run("2026-12-20", rows);
+    good.manifest.finished_at = "2026-12-25T00:00:00.000Z";
+    const lost = run("2026-12-21", [...side(BASELINE, of25()), ...side(CHANGE, of25())]);
+    expect(() => decide([good, lost], "2026-12-20")).toThrow("run 2026-12-21 has decided on this pair already");
+  });
+
+  test("the holdout stays out of it, also when it ran the same two builds", () => {
+    const holdout = rows.map((row) => ({ ...row, split: "holdout" as const }));
+    const result = decide([run("2026-12-20", holdout, { split: "holdout" }), run("2026-12-21", rows)]);
+    expect(result).toMatchObject({ keep: true, setAside: [] });
+  });
+
+  test("rows that are not of the run give no verdict", () => {
+    const mixed = { ...run("2026-12-21", rows), rows: [...rows.slice(1), rows[1]!] };
+    expect(() => decide([mixed])).toThrow("do not fit its plan");
   });
 });

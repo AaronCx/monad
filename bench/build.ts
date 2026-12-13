@@ -55,17 +55,18 @@ function build(commit: string): void {
     // directory that looks finished.
     const staging = mkdtempSync(join(DIST_DIR, ".build-"));
     try {
-      const manifest: BuildManifest = { commit, bun: Bun.version, binaries: {} };
+      const main = "apps/cli/src/main.ts";
+      const bundle = join(work, "bundle.js");
+      run([process.execPath, "build", "--target=bun", "--minify", "--outfile", bundle, main], source);
+      const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+      const manifest: BuildManifest = { commit, code: sha256(bundle), bun: Bun.version, binaries: {} };
       for (const [name, target] of Object.entries(TARGETS)) {
         const outfile = join(staging, name);
         run(
-          [process.execPath, "build", "--compile", `--target=${target}`, "--outfile", outfile, "apps/cli/src/main.ts"],
+          [process.execPath, "build", "--compile", `--target=${target}`, "--outfile", outfile, main],
           source,
         );
-        manifest.binaries[name] = {
-          sha256: createHash("sha256").update(readFileSync(outfile)).digest("hex"),
-          bytes: statSync(outfile).size,
-        };
+        manifest.binaries[name] = { sha256: sha256(outfile), bytes: statSync(outfile).size };
         console.log(`build: ${name} ${(manifest.binaries[name].bytes / 1e6).toFixed(0)} MB`);
       }
       writeFileSync(join(staging, "build.json"), `${JSON.stringify(manifest, null, 2)}\n`);

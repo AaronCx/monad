@@ -64,7 +64,7 @@ function harness(name: string): Harness {
     agent: { ...definition.agent, env: { MONAD_STUB_MODE: name } },
     id: "monad-native",
     version: "stub",
-    build: { commit: "stub", dir: stubDir },
+    build: { commit: "stub", code: "stub", dir: stubDir },
   };
 }
 

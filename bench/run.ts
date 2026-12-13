@@ -20,6 +20,7 @@ import {
   type Plan,
   RESULTS_DIR,
   type RunManifest,
+  harnessName,
   manifestPath,
   nextRunName,
   readRuns,
@@ -157,8 +158,8 @@ export function makePlan(
   parts: { dataset: Dataset; tasks: Task[]; harnesses: Harness[]; server: ServerInfo },
 ): Plan {
   const { dataset, tasks, harnesses, server } = parts;
-  const versions = harnesses.map(({ id, version }) => ({ id, version }));
-  if (new Set(versions.map((harness) => JSON.stringify(harness))).size !== versions.length) {
+  const versions = harnesses.map(({ id, version, build }) => ({ id, version, ...(build ? { code: build.code } : {}) }));
+  if (new Set(versions.map(harnessName)).size !== versions.length) {
     throw new Error("a harness is listed twice with the same version");
   }
   const window = args.contextWindow ?? server.context_window;

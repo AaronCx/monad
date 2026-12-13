@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type Harness, readHarnessDefinitions } from "../lib/harnesses.ts";
 import { readDataset, suiteTasks } from "../lib/suites.ts";
 import { findUnfinished, makePlan, parseArguments } from "../run.ts";
-import { BASELINE, CHANGE, run } from "./rows.ts";
+import { BASELINE, CHANGE, codeOf, run } from "./rows.ts";
 
 const root = mkdtempSync(join(tmpdir(), "monad-run-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -63,7 +63,7 @@ describe("the plan", () => {
     ...readHarnessDefinitions()["monad-native"]!,
     id: "monad-native",
     version,
-    build: { commit: version, dir: "/dist" },
+    build: { commit: version, code: codeOf(version), dir: "/dist" },
   });
   const plan = (harnesses: Harness[], more: string[] = [], on: typeof server | { [key: string]: any } = server) =>
     makePlan(parse(...more), { dataset: readDataset(), tasks: suiteTasks("dev"), harnesses, server: on as typeof server });

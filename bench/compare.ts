@@ -3,11 +3,13 @@
  *
  *     bun bench/compare.ts <run> --baseline <commit> --change <commit>
  *
- * Both builds have to be harnesses of the same finished dev run. Exit codes: 0
- * keep, 1 drop, 2 no verdict.
+ * Both builds have to be harnesses of the same finished dev run. If an earlier
+ * run has rows of the same two builds and came to no verdict, name it and say why
+ * it does not count: --set-aside <run>=<reason>. Exit codes: 0 keep, 1 drop, 2 no
+ * verdict.
  */
 import { parseArgs } from "node:util";
-import { type Row, type Run, isInfrastructure, readRuns } from "./lib/results.ts";
+import { type PlannedHarness, type Row, type Run, harnessName, isInfrastructure, readRuns, rowsMisfit } from "./lib/results.ts";
 import { byTask, medianPerTask, signFlipP, totalTokens } from "./lib/stats.ts";
 import { readSuite } from "./lib/suites.ts";
 
@@ -32,7 +34,19 @@ export interface Comparison {
   tokenRatio: number | null;
   /** The conditions that were not met. */
   failed: string[];
+  /** Earlier runs of the same two builds that came to no verdict. */
+  setAside: SetAside[];
 }
+
+export interface SetAside {
+  run: string;
+  reason: string;
+  /** How many trials each side has in it, and how many of them passed. */
+  baseline: { rows: number; passed: number };
+  change: { rows: number; passed: number };
+}
+
+const passed = (side: Row[]): number => side.filter((row) => row.passed).length;
 
 /** Both sides must have every field here equal, across all rows. */
 const SAME = ["split", "dataset", "dataset_version", "model", "endpoint_kind", "agent_timeout_cap_s"] as const;
@@ -59,7 +73,7 @@ export function compare(baseline: Row[], change: Row[], suite: string[]): Compar
   }
   if (rows[0]!.split !== "dev") throw new NoVerdict("the holdout is never used to decide on a change");
   const broken = rows.filter(isInfrastructure).length;
-  if (broken > 0) throw new NoVerdict(`${broken} trials have no valid result because the infrastructure failed`);
+  if (broken > 0) throw new NoVerdict(`${broken} trials have no valid result because the infrastructure failed; bun bench/run.ts --repair runs them again`);
   const before = byTask(baseline);
   const after = byTask(change);
   const wanted = [...suite].sort().join("\n");
@@ -71,7 +85,6 @@ export function compare(baseline: Row[], change: Row[], suite: string[]): Compar
   const trials = trialsPerTask(baseline, "baseline");
   if (trialsPerTask(change, "change") !== trials) throw new NoVerdict("the sides have different numbers of trials");
 
-  const passed = (side: Row[]): number => side.filter((row) => row.passed).length;
   const differences = [...before].map(([task, side]) => passed(after.get(task)!) - passed(side));
   const meanDifference = differences.reduce((sum, value) => sum + value, 0) / trials / differences.length;
   const p = signFlipP(differences);
@@ -98,6 +111,7 @@ export function compare(baseline: Row[], change: Row[], suite: string[]): Compar
     p,
     tokenRatio,
     failed,
+    setAside: [],
   };
 }
 
@@ -116,42 +130,88 @@ export function smallestPassable(tasks: number, trials: number): string {
   return `Smallest improvement that can pass: ${needed} of ${tasks} tasks better by one trial each and none worse, which is ${points} points of pass rate (p = ${p}). Every task that gets worse raises that.`;
 }
 
-const side = (rows: Row[], commit: string): Row[] =>
-  rows.filter((row) => row.harness === "monad-native" && row.monad_commit === commit);
+const side = (run: Run, { id, version }: PlannedHarness): Row[] =>
+  run.rows.filter((row) => row.harness === id && row.harness_version === version);
 
-/** The full commit for a prefix, among the monad builds of a run. */
-function findCommit(run: Run, prefix: string): string {
-  const commits = run.manifest.plan.harnesses.filter(({ id }) => id === "monad-native").map(({ version }) => version);
-  const matches = prefix.length < 7 ? [] : commits.filter((commit) => commit.startsWith(prefix));
+/** The monad build that a commit prefix names in a run. */
+function findBuild(run: Run, prefix: string): PlannedHarness {
+  const builds = run.manifest.plan.harnesses.filter(({ id }) => id === "monad-native");
+  const matches = prefix.length < 7 ? [] : builds.filter(({ version }) => version.startsWith(prefix));
   if (matches.length !== 1) throw new NoVerdict(`run ${run.name} has ${matches.length} monad builds for "${prefix}"`);
   return matches[0]!;
 }
 
+/** Two builds are the same when their code is, whatever else the two commits change. */
+const sameBuild = (a: PlannedHarness, b: PlannedHarness): boolean =>
+  a.id === b.id && (a.version === b.version || (a.code !== undefined && a.code === b.code));
+
 /**
- * The comparison of two builds in one run. The first valid one counts: running
- * the same pair again until it passes would let chance decide, and nobody would
- * have to mean it.
+ * The comparison of two builds in one run. The first one counts: running the same
+ * pair again until it passes would let chance decide, and nobody would have to
+ * mean it. The same goes for giving up a run that looks bad and starting over, so
+ * an earlier run without a verdict has to be named, with a reason, and its
+ * numbers are shown next to the verdict.
  */
-export function compareInRun(runs: Run[], name: string, baseline: string, change: string, suite: string[]): Comparison {
+export function compareInRun(
+  runs: Run[],
+  name: string,
+  baseline: string,
+  change: string,
+  suite: string[],
+  reasons: Record<string, string> = {},
+): Comparison {
   const run = runs.find((candidate) => candidate.name === name);
   if (!run) throw new NoVerdict(`there is no run ${name}`);
-  if (run.manifest.finished_at === null) throw new NoVerdict(`run ${name} is not finished`);
-  const before = findCommit(run, baseline);
-  const after = findCommit(run, change);
-  if (before === after) throw new NoVerdict("both sides are the same build");
-  const result = compare(side(run.rows, before), side(run.rows, after), suite);
-  for (const earlier of runs.slice(0, runs.indexOf(run))) {
-    if (earlier.manifest.finished_at === null) continue;
-    try {
-      compare(side(earlier.rows, before), side(earlier.rows, after), suite);
-    } catch (error) {
-      if (error instanceof NoVerdict) continue;
-      throw error;
+  const finished = run.manifest.finished_at;
+  if (finished === null) throw new NoVerdict(`run ${name} is not finished`);
+  const misfit = rowsMisfit(run.manifest.plan, run.rows);
+  if (misfit) throw new NoVerdict(`the rows of run ${name} do not fit its plan: ${misfit}`);
+  const before = findBuild(run, baseline);
+  const after = findBuild(run, change);
+  if (harnessName(before) === harnessName(after)) throw new NoVerdict("both sides are the same build");
+  if (sameBuild(before, after)) throw new NoVerdict("both sides have the same code; the commits differ in something else");
+  const result = compare(side(run, before), side(run, after), suite);
+
+  const unexplained: string[] = [];
+  for (const other of runs) {
+    // One that was started after this verdict could be had cannot change it.
+    if (other === run || other.manifest.started_at >= finished) continue;
+    // The holdout decides nothing, so its numbers do not belong next to a verdict.
+    if (other.manifest.plan.split === "holdout") continue;
+    const rowsOf = (build: PlannedHarness): Row[] =>
+      other.manifest.plan.harnesses.filter((own) => sameBuild(own, build)).flatMap((own) => side(other, own));
+    const [left, right] = [rowsOf(before), rowsOf(after)];
+    if (left.length === 0 || right.length === 0) continue;
+    if (other.manifest.finished_at !== null && other.manifest.finished_at < finished && hasVerdict(left, right, suite)) {
+      throw new NoVerdict(`run ${other.name} has decided on this pair already, and the first verdict counts`);
     }
-    throw new NoVerdict(`run ${earlier.name} has decided on this pair already, and the first verdict counts`);
+    const count = (rows: Row[]) => ({ rows: rows.length, passed: passed(rows) });
+    const entry = { run: other.name, reason: reasons[other.name] ?? "", baseline: count(left), change: count(right) };
+    result.setAside.push(entry);
+    if (entry.reason === "") unexplained.push(describeSetAside(entry));
   }
+  if (unexplained.length > 0) {
+    throw new NoVerdict(
+      `these builds were run before, without a verdict. Say why that does not count, with --set-aside <run>=<reason>, or repair that run:\n${unexplained.join("\n")}`,
+    );
+  }
+  const unknown = Object.keys(reasons).find((key) => !result.setAside.some((entry) => entry.run === key));
+  if (unknown) throw new NoVerdict(`--set-aside ${unknown}: that is no earlier run of these builds without a verdict`);
   return result;
 }
+
+function hasVerdict(baseline: Row[], change: Row[], suite: string[]): boolean {
+  try {
+    compare(baseline, change, suite);
+    return true;
+  } catch (error) {
+    if (error instanceof NoVerdict) return false;
+    throw error;
+  }
+}
+
+const describeSetAside = ({ run, baseline, change, reason }: SetAside): string =>
+  `run ${run}, no verdict: baseline ${baseline.passed} of ${baseline.rows} trials passed, change ${change.passed} of ${change.rows}${reason && `. Set aside: ${reason}`}`;
 
 export function describe(result: Comparison): string {
   const { tasks, trials, better, worse } = result;
@@ -164,6 +224,7 @@ export function describe(result: Comparison): string {
     `mean difference ${sign}${(100 * result.meanDifference).toFixed(1)} points, one-sided p = ${result.p.toFixed(4)}`,
     `median tokens per task: ${result.tokenRatio === null ? "not comparable" : `${result.tokenRatio.toFixed(2)} times the baseline`}`,
     smallestPassable(tasks, trials),
+    ...result.setAside.map(describeSetAside),
     result.keep ? "KEEP" : `DROP: ${result.failed.join("; ")}`,
   ].join("\n");
 }
@@ -172,13 +233,25 @@ if (import.meta.main) {
   try {
     const { values, positionals } = parseArgs({
       args: process.argv.slice(2),
-      options: { baseline: { type: "string" }, change: { type: "string" } },
+      options: {
+        baseline: { type: "string" },
+        change: { type: "string" },
+        "set-aside": { type: "string", multiple: true },
+      },
       allowPositionals: true,
     });
     if (positionals.length !== 1 || !values.baseline || !values.change) {
-      throw new NoVerdict("usage: bun bench/compare.ts <run> --baseline <commit> --change <commit>");
+      throw new NoVerdict(
+        "usage: bun bench/compare.ts <run> --baseline <commit> --change <commit> [--set-aside <run>=<reason>]",
+      );
     }
-    const result = compareInRun(readRuns(), positionals[0]!, values.baseline, values.change, readSuite("dev"));
+    const reasons: Record<string, string> = {};
+    for (const entry of values["set-aside"] ?? []) {
+      const [name, ...reason] = entry.split("=") as [string, ...string[]];
+      reasons[name] = reason.join("=").trim();
+      if (reasons[name] === "") throw new NoVerdict(`--set-aside ${name} needs a reason: ${name}=<reason>`);
+    }
+    const result = compareInRun(readRuns(), positionals[0]!, values.baseline, values.change, readSuite("dev"), reasons);
     console.log(describe(result));
     process.exit(result.keep ? 0 : 1);
   } catch (error) {

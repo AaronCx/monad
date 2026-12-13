@@ -11,7 +11,7 @@ const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 // A finished build as bench/build.ts leaves it, minus the binaries.
 const dist = mkdtempSync(join(tmpdir(), "monad-dist-"));
 mkdirSync(join(dist, COMMIT));
-writeFileSync(join(dist, COMMIT, "build.json"), JSON.stringify({ commit: COMMIT, bun: "0", binaries: {} }));
+writeFileSync(join(dist, COMMIT, "build.json"), JSON.stringify({ commit: COMMIT, code: "c0de", bun: "0", binaries: {} }));
 afterAll(() => rmSync(dist, { recursive: true, force: true }));
 
 const all = (): Harness[] =>
@@ -47,7 +47,7 @@ describe("selectHarness", () => {
   test("monad is a build, found by commit prefix", () => {
     const harness = selectHarness("monad-native@0123456", dist);
     expect(harness.version).toBe(COMMIT);
-    expect(harness.build).toEqual({ commit: COMMIT, dir: join(dist, COMMIT) });
+    expect(harness.build).toEqual({ commit: COMMIT, code: "c0de", dir: join(dist, COMMIT) });
   });
 
   test("refuses what it cannot pin", () => {
