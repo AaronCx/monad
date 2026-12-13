@@ -5,6 +5,7 @@ import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart
 import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
 import { type HistoryCall, historyName, messagesFromLog, stepMessages } from "./history.ts";
+import type { Secrets } from "./output.ts";
 import type { NativeModel } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
 
@@ -48,6 +49,7 @@ export interface Agent extends Pick<NativeModel, "model" | "settings"> {
   scaffoldChars: number;
   limits: Limits;
   outlet: AcpOutlet;
+  secrets: Secrets;
   context(toolCallId: string): ToolContext;
   onError: BackendHooks["onError"];
   onStats(stats: TurnStats): void;
@@ -230,14 +232,14 @@ export class Turn {
 
   /** Runs a call, or answers one that cannot run with what is wrong, so the model can try again. */
   private finish(id: string, made: Call["made"], outOfTokens: boolean): Promise<CallOutcome> | CallOutcome {
-    const { outlet, tools, ownCalls, context } = this.agent;
+    const { outlet, tools, secrets, ownCalls, context } = this.agent;
     const tool = made && !made.invalid && NATIVE_TOOLS.get(made.toolName);
     if (tool) {
       ownCalls.add(id);
       return outlet.call(tool, made.input, context(id), this.signal, (waiting) => this.clock(!waiting));
     }
     const cutOff = this.signal.aborted ? TURN_ENDED : "The model's tool call was cut off.";
-    const why = made ? repairText(made.toolName, made.error, tools) : cutOff;
+    const why = made ? repairText(made.toolName, made.error, tools, secrets) : cutOff;
     const hint = " Your output hit the token limit in the middle of the call; send smaller pieces.";
     return outlet.reject(id, outOfTokens ? why + hint : why, made?.input);
   }
@@ -332,14 +334,14 @@ function elide(result: TextResult): void {
   result.output = { ...result.output, value: line.length < value.length ? line : value };
 }
 
-/** What the model is told about a call that names no tool or whose arguments do not fit. */
-function repairText(toolName: string, error: unknown, tools: NativeTool<any>[]): string {
+/** What the model is told about a call that names no tool or whose arguments do not fit. Scrubbed before it is cut. */
+function repairText(toolName: string, error: unknown, tools: NativeTool<any>[], secrets: Secrets): string {
   if (NoSuchToolError.isInstance(error)) {
     const names = tools.map(({ modelName }) => modelName).join(", ");
-    return `There is no tool named "${toolName.slice(0, 64)}". Available tools: ${names}.`;
+    return `There is no tool named "${secrets.scrub(toolName).slice(0, 64)}". Available tools: ${names}.`;
   }
   // The SDK wraps the reason twice, and its own message starts with everything the model sent.
   const wrapped = InvalidToolInputError.isInstance(error) ? (error.cause as Error).cause : undefined;
   const reason = wrapped instanceof z.ZodError ? z.prettifyError(wrapped) : String(wrapped ?? error);
-  return `Invalid arguments for ${toolName}: ${reason.slice(0, 1000)}\nCall it again with arguments that match the schema.`;
+  return `Invalid arguments for ${toolName}: ${secrets.scrub(reason).slice(0, 1000)}\nCall it again with arguments that match the schema.`;
 }

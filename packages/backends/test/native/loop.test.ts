@@ -811,6 +811,16 @@ describe("keys", () => {
     await turn;
   });
 
+  test("one in the name of a tool that does not exist is redacted before the name is cut", async () => {
+    const key = `sk-long-${"0123456789".repeat(10)}`;
+    const run = await session([[...call(`my ${key}`, {}), finish()], [...say("ok"), finish()]], {
+      config: { providers: { openai: { apiKey: key } } },
+    });
+    await run.prompt("go");
+    expect(results(run.log())[0]).toStartWith('There is no tool named "my [redacted]".');
+    expect(JSON.stringify([run.log(), sent(run.model.doStreamCalls[1])])).not.toContain("sk-long");
+  });
+
   test("one that a command prints anyway is redacted everywhere", async () => {
     const run = await session(
       [

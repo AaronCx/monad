@@ -100,6 +100,7 @@ export class NativeBackend implements SessionBackend {
       scaffoldChars: instructions.length + JSON.stringify(definitions).length,
       limits: { ...LIMITS, ...config.loop, ...options.limits },
       outlet: new AcpOutlet(id, hooks, this.secrets),
+      secrets: this.secrets,
       context: (toolCallId) => ({ ...context, toolCallId }),
       onError: hooks.onError,
       onStats: options.onStats ?? (() => {}),
