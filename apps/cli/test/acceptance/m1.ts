@@ -8,12 +8,13 @@ import { decisionsFrom, keypressPrompts, parseArgs, setup } from "./lib.ts";
  * restart, and the permission hold, with the compiled binaries against the
  * real vendor adapter.
  *
- *   bun run build && MONAD_E2E=1 bun apps/cli/test/acceptance/m1.ts [--work <dir>] [--tmux <name>]
+ *   bun run build && MONAD_E2E=1 bun apps/cli/test/acceptance/m1.ts \
+ *     [--work <dir>] [--tmux <name>] [--vendor-model <name>]
  *
  * See lib.ts for what it needs and what it leaves alone.
  */
 
-const args = parseArgs(process.argv.slice(2), ["--work", "--tmux"]);
+const args = parseArgs(process.argv.slice(2), ["--work", "--tmux", "--vendor-model"]);
 const h = await setup("m1", args);
 
 /**

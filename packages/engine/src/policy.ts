@@ -291,10 +291,12 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
  * pick a PermissionOption by kind (allow_once / reject_once ONLY; a policy
  * never selects allow_always or reject_always). forward hands the request to
  * the interactive path: the attached human, or held until one attaches.
+ * preferOptionIds orders the offered options of the wanted kind; it can
+ * never pick an option of another kind or one the request did not offer.
  */
 export type PolicyVerdict =
   | { kind: "allow" }
-  | { kind: "reject"; message: string; preferOptionId?: string }
+  | { kind: "reject"; message: string; preferOptionIds?: readonly string[] }
   | { kind: "forward" };
 
 /**
@@ -318,94 +320,230 @@ export function permissionToolName(params: RequestPermissionRequest): string | u
 }
 
 /**
- * The tool name monad is willing to DECIDE on. Only sources the vendor fills
- * in are consulted; nothing the model can write reaches this function.
+ * The tool name monad is willing to DECIDE on. Only fields the vendor fills
+ * in are consulted, never `title`; nothing the model writes reaches this
+ * function.
  *
- * Two sources, both vendor-set, measured against adapter claude-agent-acp
- * 0.70.0 on 2026-08-24 (see decision record 0006):
+ * Measured against adapter claude-agent-acp 0.117.1 on 2026-12-12 (all 15
+ * permission requests of the Unit 1 live probe):
  *
- * 1. `toolCall._meta.claudeCode.toolName`. Documented, and what tool_call
- *    session updates always carry. On a `session/request_permission` the
- *    adapter attaches it ONLY when the call came from a sub-agent
- *    (`...(parentToolUseId ? { _meta: { claudeCode: { toolName,
- *    parentToolUseId } } } : {})` in acp-agent.js), so a top-level call has
- *    no `_meta` at all. Every permission request in this machine's event log
- *    confirms it: none of them carries one.
- * 2. The permission rule the vendor offers to persist, on its own
- *    `allow_always` option: `option._meta.permission.changes[].targets[]`
- *    with `type: "tool"` carries the real tool name
- *    (`permissionMetadataForAlwaysAllow(suggestions, toolName)`). It is built
- *    from the vendor's tool name, not from the model's input: the live
- *    `git push` request above offers `toolName: "Bash"` while its title is
- *    the command, and the live `run_checks` request offers
- *    `mcp__monad-checks__run_checks`.
+ * 1. `toolCall.name`, the stable ACP field for the tool's programmatic name.
+ *    The adapter sets it on every permission request from the vendor's own
+ *    tool name (`Write`, `Bash`, `ExitPlanMode`,
+ *    `mcp__monad-checks__run_checks`), not from the model's input: a shell
+ *    call titled with its whole command line is still named `Bash`. This is
+ *    the anchor. A request without it has no trusted name.
+ * 2. `toolCall._meta.claudeCode.toolName`. On 0.117.1 a permission request
+ *    carries it only for MCP tools (beside `mcpServer`) and sub-agent calls;
+ *    built-in tools carry no `_meta` at all. When present it must equal the
+ *    anchor.
+ * 3. The permission rule adapter 0.70.0 attached to its `allow_always`
+ *    option, `option._meta.permission.changes[].targets[]` with
+ *    `type: "tool"` (decision record 0006). Gone since 0.71.0 and seen in no
+ *    0.117.1 request. Kept only as a cross-check: when present it must name
+ *    the anchor too, and it never supplies a name on its own.
  *
- * Default deny: no source, a malformed target, or two targets naming
- * different tools all return undefined, and an undefined name is not a monad
- * tool.
+ * Default deny: no anchor, a source present but unreadable, two rule targets
+ * naming different tools, or any two sources disagreeing all return
+ * undefined. Every caller reads undefined as "not a tool monad recognizes",
+ * which is the denying direction: isMonadChecksTool returns false, so the
+ * request falls through to the mode's own policy (reject in review, forward
+ * to a human in fix and interactive), and permissionToolName falls back to
+ * the title, which is display only.
  */
 export function permissionToolNameTrusted(
   params: RequestPermissionRequest,
 ): string | undefined {
-  const meta = params.toolCall?._meta as
-    | { claudeCode?: { toolName?: unknown } }
-    | null
-    | undefined;
-  const metaName = meta?.claudeCode?.toolName;
-  if (typeof metaName === "string" && metaName.length > 0) {
-    return metaName;
+  const anchor = nameClaim(params.toolCall?.name);
+  if (anchor.kind !== "name") {
+    return undefined;
   }
-  return toolNameFromPermissionRules(params);
-}
-
-/** One `targets[]` entry of a vendor permission-rule change. */
-interface PermissionRuleTarget {
-  type?: unknown;
-  toolName?: unknown;
+  for (const claim of [claudeCodeToolNameClaim(params), permissionRuleNameClaim(params)]) {
+    if (claim.kind === "malformed") {
+      return undefined;
+    }
+    if (claim.kind === "name" && claim.name !== anchor.name) {
+      return undefined;
+    }
+  }
+  return anchor.name;
 }
 
 /**
- * The tool name the vendor's own "always allow" rule would name, when every
- * rule target in the request agrees on one. Disagreement or a malformed
- * target yields undefined rather than a guess.
+ * What one vendor field says about a request's tool name: nothing (the field
+ * is not there), a name, or something present that monad cannot read as one.
  */
-function toolNameFromPermissionRules(
-  params: RequestPermissionRequest,
-): string | undefined {
-  let found: string | undefined;
+type ToolNameClaim =
+  | { kind: "absent" }
+  | { kind: "name"; name: string }
+  | { kind: "malformed" };
+
+const ABSENT_CLAIM: ToolNameClaim = { kind: "absent" };
+const MALFORMED_CLAIM: ToolNameClaim = { kind: "malformed" };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A field that should hold a tool name: absent, a non-empty string, or malformed. */
+function nameClaim(value: unknown): ToolNameClaim {
+  if (value === undefined || value === null) {
+    return ABSENT_CLAIM;
+  }
+  return typeof value === "string" && value.length > 0
+    ? { kind: "name", name: value }
+    : MALFORMED_CLAIM;
+}
+
+/**
+ * The request's `toolCall._meta.claudeCode` object. Undefined when there is
+ * none; null when something is there but it is not an object.
+ */
+function claudeCodeMeta(params: RequestPermissionRequest): Record<string, unknown> | null | undefined {
+  const meta = params.toolCall?._meta;
+  if (meta === undefined || meta === null) {
+    return undefined;
+  }
+  if (!isRecord(meta)) {
+    return null;
+  }
+  const claudeCode = meta.claudeCode;
+  if (claudeCode === undefined || claudeCode === null) {
+    return undefined;
+  }
+  return isRecord(claudeCode) ? claudeCode : null;
+}
+
+function claudeCodeToolNameClaim(params: RequestPermissionRequest): ToolNameClaim {
+  const claudeCode = claudeCodeMeta(params);
+  if (claudeCode === null) {
+    return MALFORMED_CLAIM;
+  }
+  return claudeCode === undefined ? ABSENT_CLAIM : nameClaim(claudeCode.toolName);
+}
+
+/**
+ * What each `type: "tool"` target of the 0.70.0 "always allow" rule metadata
+ * says, one claim per target: a name, or malformed when its `toolName` is not
+ * a non-empty string.
+ *
+ * Once an option's `_meta` holds a `permission` key, the whole shape is
+ * required: `permission` an object, `changes` (when there) an array of
+ * objects, each one's `targets` (when there) an array of objects with a
+ * string `type`. Anything else there is one malformed claim, and so is an
+ * options entry or an option `_meta` that is not an object: an unreadable
+ * rule may name any tool, so it can never count as no rule at all. A target
+ * of another type names no tool and claims nothing.
+ */
+function permissionRuleTargetClaims(params: RequestPermissionRequest): ToolNameClaim[] {
+  const claims: ToolNameClaim[] = [];
   for (const option of params.options ?? []) {
-    const meta = option._meta as
-      | { permission?: { changes?: { targets?: PermissionRuleTarget[] }[] } }
-      | null
-      | undefined;
-    const changes = meta?.permission?.changes;
+    if (!isRecord(option)) {
+      claims.push(MALFORMED_CLAIM);
+      continue;
+    }
+    const meta: unknown = option._meta;
+    if (meta === undefined || meta === null) {
+      continue;
+    }
+    if (!isRecord(meta)) {
+      claims.push(MALFORMED_CLAIM);
+      continue;
+    }
+    if (meta.permission === undefined) {
+      continue;
+    }
+    const changes = isRecord(meta.permission) ? meta.permission.changes : null;
+    if (changes === undefined) {
+      continue;
+    }
     if (!Array.isArray(changes)) {
+      claims.push(MALFORMED_CLAIM);
       continue;
     }
     for (const change of changes) {
-      const targets = change?.targets;
+      const targets: unknown = isRecord(change) ? change.targets : null;
+      if (targets === undefined) {
+        continue;
+      }
       if (!Array.isArray(targets)) {
+        claims.push(MALFORMED_CLAIM);
         continue;
       }
       for (const target of targets) {
-        if (target?.type !== "tool") {
+        if (!isRecord(target) || typeof target.type !== "string") {
+          claims.push(MALFORMED_CLAIM);
+          continue;
+        }
+        if (target.type !== "tool") {
           continue;
         }
         const name = target.toolName;
-        if (typeof name !== "string" || name.length === 0) {
-          return undefined; // Malformed: monad does not know what this is.
-        }
-        if (found !== undefined && found !== name) {
-          return undefined; // Two tools named: ambiguous, so deny.
-        }
-        found = name;
+        claims.push(
+          typeof name === "string" && name.length > 0 ? { kind: "name", name } : MALFORMED_CLAIM,
+        );
       }
     }
   }
-  return found;
+  return claims;
 }
 
-const MONAD_CHECKS_TOOL_PREFIX = "mcp__monad-checks__";
+/**
+ * The tool name the 0.70.0 "always allow" rule metadata names, when every
+ * rule target in the request agrees on one. A malformed target or two
+ * targets naming different tools is malformed rather than a guess.
+ */
+function permissionRuleNameClaim(params: RequestPermissionRequest): ToolNameClaim {
+  let found: string | undefined;
+  for (const claim of permissionRuleTargetClaims(params)) {
+    if (claim.kind !== "name") {
+      return MALFORMED_CLAIM; // monad does not know what this names.
+    }
+    if (found !== undefined && found !== claim.name) {
+      return MALFORMED_CLAIM; // Two tools named: ambiguous, so deny.
+    }
+    found = claim.name;
+  }
+  return found === undefined ? ABSENT_CLAIM : { kind: "name", name: found };
+}
+
+/**
+ * Every tool name the request's vendor fields claim, agreeing or not:
+ * toolCall.name, `_meta.claudeCode.toolName`, and each rule target. Also
+ * whether any of those fields is there at all, readable or not. These are
+ * claims, not identity (permissionToolNameTrusted decides identity), so they
+ * may only ever be read in the denying direction.
+ */
+function toolNameClaims(params: RequestPermissionRequest): { names: string[]; present: boolean } {
+  const claims = [
+    nameClaim(params.toolCall?.name),
+    claudeCodeToolNameClaim(params),
+    ...permissionRuleTargetClaims(params),
+  ];
+  return {
+    names: claims.flatMap((claim) => (claim.kind === "name" ? [claim.name] : [])),
+    present: claims.some((claim) => claim.kind !== "absent"),
+  };
+}
+
+/**
+ * The name monad gives the checks server it injects into every vendor
+ * session's mcpServers (checksMcpServerEntry in packages/backends). If the
+ * two ever drift apart, checks calls stop being recognized, which fails
+ * closed.
+ */
+const MONAD_CHECKS_SERVER_NAME = "monad-checks";
+
+/**
+ * The `mcpServer.source` claude-agent-acp 0.117.1 reports for a server the
+ * ACP client passed in session/new mcpServers (the Agent SDK's `dynamic`
+ * tier), measured live for the injected monad-checks. A server from the
+ * worktree's `.mcp.json` reports `project`; the user's own servers and
+ * plugins report other values.
+ */
+const INJECTED_MCP_SERVER_SOURCE = "dynamic";
+
+const MONAD_CHECKS_TOOL_PREFIX = `mcp__${MONAD_CHECKS_SERVER_NAME}__`;
 
 /**
  * The complete set of tools the monad-checks MCP server serves. The suffix
@@ -415,11 +553,12 @@ const MONAD_CHECKS_TOOL_PREFIX = "mcp__monad-checks__";
 const MONAD_CHECKS_TOOL_NAMES = new Set(["run_checks", "list_checks", "check_config"]);
 
 /**
- * Tool call kinds an MCP call can arrive as. The adapter maps every tool it
- * does not know by name (which is every `mcp__server__tool`) through
- * `toolInfoFromToolUse`'s default branch to `kind: "other"`, and all three
- * live monad-checks permission requests in this machine's event log are
- * `other`, as was the `ping_check` capture in decision record 0006. `fetch`
+ * Tool call kinds an MCP call can arrive as. The adapter gives every
+ * `mcp__server__tool` `kind: "other"` (0.70.0 through `toolInfoFromToolUse`'s
+ * default branch, 0.117.1 through its generic reporter); all three live
+ * monad-checks permission requests in this machine's event log are `other`,
+ * as was the `ping_check` capture in decision record 0006 and every MCP
+ * request in the 0.117.1 probe. `fetch`
  * is tolerated so a future adapter that classifies fetch-shaped MCP tools
  * does not break the checks plane; `execute` and `edit` are not, which is
  * what stops a shell call from being mistaken for a checks call.
@@ -441,21 +580,41 @@ function byForMode(
 /**
  * True only for a call monad can prove is one of its own checks tools. Every
  * mode allows these unconditionally, ahead of mode dispatch, so identity here
- * has to be trustworthy: three conditions, all of them from the vendor.
+ * has to be trustworthy: four conditions, all of them from the vendor.
  *
  * 1. The kind is one an MCP call actually arrives as. A shell call is
- *    `execute` and can never pass, however it is titled.
+ *    `execute` and can never pass, however it is titled, and a missing kind
+ *    (absent, or one the SDK did not recognize) never passes either.
  * 2. The name comes from permissionToolNameTrusted, never from `title`.
  * 3. The suffix after `mcp__monad-checks__` is a tool monad actually serves.
+ * 4. The vendor says the call goes to the server monad injected:
+ *    `toolCall._meta.claudeCode.mcpServer` is `{ name: "monad-checks",
+ *    source: "dynamic" }`.
  *
- * Any of the three failing means this is not a monad tool, and the request
+ * Any of the four failing means this is not a monad tool, and the request
  * falls through to the mode's own policy, which is the denying direction.
  *
- * Note the server NAME is not proof of origin on its own: a session inherits
- * the user's global `~/.claude` configuration (decision record 0006 fact 8),
- * so a user MCP server also called monad-checks would produce the same
- * prefix. The suffix set narrows that to three read-only tools of monad's
- * own design, and the checks mount itself is authenticated separately.
+ * Why the server matters: the tool name only says which server NAME serves
+ * the call, and a name is text someone authored in a config file. A plain
+ * interactive session in the user's own directory still loads the user's
+ * and the project's MCP servers, so one of them called monad-checks would
+ * produce exactly `mcp__monad-checks__run_checks`. The Agent SDK documents
+ * `source` as what to key trust on. Measured on 0.117.1: the injected server
+ * reports `dynamic`, a worktree `.mcp.json` server reports `project`, and
+ * when both are named monad-checks the injected one serves the call and the
+ * project one is never contacted. A second ACP-injected server would also
+ * report `dynamic`, but monad injects exactly one.
+ *
+ * When `mcpServer` is absent the answer is no. On 0.117.1 it is present on
+ * every MCP permission request (the SDK omits it only for non-MCP tools and
+ * on CLIs that predate the field), so a checks-named request without it
+ * comes from an adapter or CLI older than the one monad pins, and monad
+ * cannot tell which server it would reach. Every session but a plain
+ * interactive one opens the vendor with strictMcpConfig, so no other server
+ * exists there, but a plain interactive session keeps the user's own
+ * servers, and there "probably ours" would be a guess that skips the human.
+ * Failing closed costs a rejected run_checks in review (the prompt already
+ * carries the checks table) or one keypress in fix and interactive.
  */
 export function isMonadChecksTool(params: RequestPermissionRequest): boolean {
   const kind = params.toolCall?.kind;
@@ -466,28 +625,152 @@ export function isMonadChecksTool(params: RequestPermissionRequest): boolean {
   if (name === undefined || !name.startsWith(MONAD_CHECKS_TOOL_PREFIX)) {
     return false;
   }
-  return MONAD_CHECKS_TOOL_NAMES.has(name.slice(MONAD_CHECKS_TOOL_PREFIX.length));
+  if (!MONAD_CHECKS_TOOL_NAMES.has(name.slice(MONAD_CHECKS_TOOL_PREFIX.length))) {
+    return false;
+  }
+  const server = claudeCodeMeta(params)?.mcpServer;
+  return (
+    isRecord(server) &&
+    server.name === MONAD_CHECKS_SERVER_NAME &&
+    server.source === INJECTED_MCP_SERVER_SOURCE
+  );
 }
 
 /**
- * Decision 0007 fact 2: the ExitPlanMode permission request offers
- * allow_always options up to bypassPermissions beside a reject_once option
- * whose optionId is "plan". A review session must answer with that option;
- * anything else escalates the session out of read-only.
+ * The optionIds of ExitPlanMode's "No, keep planning" option, most recent
+ * adapter first: "reject" on claude-agent-acp 0.117.1, "plan" on 0.70.0
+ * (decision record 0007 fact 2). Either way it is the request's only
+ * reject_once option, offered beside allow options that leave plan mode:
+ * on 0.117.1 the FIRST option is the allow_once "exit-plan-default", and two
+ * allow_always options switch the session to auto or to bypassPermissions.
+ * A policy answers with the reject_once option, matched by id and kind,
+ * never by position; anything else escalates the session out of read-only.
  */
-export const PLAN_MODE_REJECT_OPTION_ID = "plan";
+export const PLAN_MODE_REJECT_OPTION_IDS: readonly string[] = ["reject", "plan"];
+
+/**
+ * The vendor's plan mode tools. Approving ExitPlanMode can switch a session
+ * to auto or bypassPermissions, so a request any of whose vendor fields names
+ * one of these is answered as a mode switch whatever kind it carries and
+ * whatever its other fields say. claude-agent-acp 0.117.1 gives both kind
+ * switch_mode (tool-calls/reporters/interaction.js).
+ */
+const PLAN_MODE_TOOL_NAMES = new Set(["ExitPlanMode", "EnterPlanMode"]);
+
+/**
+ * The vendor's built-in tools that run commands or write files, by the name
+ * claude-agent-acp 0.117.1 puts on toolCall.name, with the one kind it gives
+ * each (tool-calls/reporters): its shell tools Bash and PowerShell are
+ * execute, its file editors edit. MultiEdit has no reporter of its own (the
+ * adapter lists it among its file editors in file-change-audit.js), and
+ * NotebookEdit arrives as "other" to a client like monad; both are listed so
+ * that no label can make them read-only.
+ */
+const VENDOR_MUTATING_TOOL_KINDS = new Map([
+  ["Bash", "execute"],
+  ["PowerShell", "execute"],
+  ["Write", "edit"],
+  ["Edit", "edit"],
+  ["MultiEdit", "edit"],
+  ["NotebookEdit", "edit"],
+]);
+
+/**
+ * The kind the review and fix policies decide a request on. The kind is a
+ * label the adapter computes, and the vendor's name fields say which tool is
+ * asking. Every one of those fields is evidence, and evidence may only ever
+ * make a request less trusted, never more:
+ *
+ * - any name claim (toolCall.name, `_meta.claudeCode.toolName`, a rule
+ *   target) naming a plan mode tool makes the request a mode switch, whatever
+ *   its kind says and whatever the other fields say;
+ * - any name claim naming a mutating built-in whose own kind is not the
+ *   request's kind (read, search or think included) leaves no kind monad
+ *   believes, so the request takes the missing-kind path: review rejects it
+ *   and fix forwards it to a human;
+ * - any name claim at all with no trusted name (permissionToolNameTrusted:
+ *   no toolCall.name, an unreadable field, or two fields disagreeing) leaves
+ *   no kind monad believes either.
+ *
+ * Only a request with no name claim at all keeps its own kind, exactly as
+ * before names were read here. A trusted name that is neither a plan mode
+ * tool nor a mutating built-in on another kind keeps the request's kind too.
+ *
+ * That is not adapter 0.70.0's shape. A real 0.70.0 request has no
+ * toolCall.name but does carry the rule target on its allow_always option
+ * naming the tool, so it is of unknown kind here: a Read is rejected in
+ * review, and an allowlisted command or an in-worktree edit forwards in fix.
+ * monadd does not run that adapter (resolveClaudeAgentBin in
+ * packages/backends refuses every version but the pinned one), and every
+ * 0.117.1 request carries a toolCall.name.
+ *
+ * An unknown kind is not always the least trusted answer (fix forwards it,
+ * where it rejects a plan approval, a fetch or an edit outside the
+ * worktree), so the policies never decide on this kind alone: they take the
+ * less trusted of the verdict for this kind and the verdict for the
+ * request's own kind (lessTrusted).
+ */
+function decisionKind(params: RequestPermissionRequest): string | undefined {
+  const kind = params.toolCall?.kind ?? undefined;
+  const claims = toolNameClaims(params);
+  if (claims.names.some((name) => PLAN_MODE_TOOL_NAMES.has(name))) {
+    return "switch_mode";
+  }
+  const contradicted = claims.names.some((name) => {
+    const ownKind = VENDOR_MUTATING_TOOL_KINDS.get(name);
+    return ownKind !== undefined && ownKind !== kind;
+  });
+  if (contradicted) {
+    return undefined;
+  }
+  if (!claims.present) {
+    return kind;
+  }
+  return permissionToolNameTrusted(params) === undefined ? undefined : kind;
+}
+
+/** How far each verdict trusts a request, least first. */
+const VERDICT_TRUST = { reject: 0, forward: 1, allow: 2 } as const;
+
+/**
+ * The less trusted of two verdicts: reject, then forward, then allow.
+ * Between two rejects, one that prefers the plan reject option wins, so a
+ * request of kind switch_mode is answered with that option whatever its
+ * names say. Any other tie keeps the first, the decision kind's verdict and
+ * its message.
+ */
+function lessTrusted(first: PolicyVerdict, second: PolicyVerdict): PolicyVerdict {
+  if (VERDICT_TRUST[second.kind] !== VERDICT_TRUST[first.kind]) {
+    return VERDICT_TRUST[second.kind] < VERDICT_TRUST[first.kind] ? second : first;
+  }
+  if (first.kind === "reject" && second.kind === "reject" && first.preferOptionIds === undefined) {
+    return second.preferOptionIds === undefined ? first : second;
+  }
+  return first;
+}
 
 /**
  * The review policy verdict for one request. Total: review never forwards.
  * Allowed: read, search, think, and any monad-checks tool. Everything else
  * is rejected, with a message naming what was blocked so the transcript
- * shows it.
+ * shows it. A missing kind (absent, or one the SDK's schema did not
+ * recognize and replaced with undefined) takes the default branch, the
+ * least trusted one: rejected. The kind decided on is decisionKind's: a plan
+ * mode tool is a mode switch, and a mutating built-in is never read-only.
+ * The request's own kind is a floor: the answer is never more trusting than
+ * the one that kind gets.
  */
 export function decideReviewPermission(params: RequestPermissionRequest): PolicyVerdict {
   if (isMonadChecksTool(params)) {
     return { kind: "allow" };
   }
-  const kind = params.toolCall?.kind ?? "other";
+  return lessTrusted(
+    reviewVerdictFor(decisionKind(params) ?? "other", params),
+    reviewVerdictFor(params.toolCall?.kind ?? "other", params),
+  );
+}
+
+function reviewVerdictFor(kind: string, params: RequestPermissionRequest): PolicyVerdict {
   switch (kind) {
     case "read":
     case "search":
@@ -510,12 +793,14 @@ export function decideReviewPermission(params: RequestPermissionRequest): Policy
           "else, say so in your review instead of running it.",
       };
     case "switch_mode":
-      // Decision 0007: answer ExitPlanMode with the reject_once option whose
-      // optionId is "plan". Never auto-approve; the request dangles
-      // allow_always options up to bypassPermissions.
+      // Decision 0007: answer ExitPlanMode with its reject_once option
+      // ("reject", or "plan" before adapter 0.71.0). Never auto-approve; the
+      // request dangles allow_always options up to bypassPermissions. On
+      // 0.117.1 this reject ends the turn "cancelled" with no agent text, and
+      // the review playbook asks once more for the report (review.ts).
       return {
         kind: "reject",
-        preferOptionId: PLAN_MODE_REJECT_OPTION_ID,
+        preferOptionIds: PLAN_MODE_REJECT_OPTION_IDS,
         message: "review sessions stay in plan mode; mode switches are blocked by policy:review",
       };
     default: {
@@ -553,10 +838,18 @@ export function realpathDeep(path: string): string {
   }
 }
 
+/**
+ * True when `resolved` is `rootReal` or lies inside it. Both must already be
+ * realpathDeep results. The comparison is by path component, so /a/bc is not
+ * inside /a/b.
+ */
+export function isSameOrInside(rootReal: string, resolved: string): boolean {
+  return resolved === rootReal || resolved.startsWith(rootReal + sep);
+}
+
 function resolvesInsideWorktree(worktreeReal: string, path: string, cwd: string): boolean {
   const absolute = isAbsolute(path) ? path : join(cwd, path);
-  const resolved = realpathDeep(absolute);
-  return resolved === worktreeReal || resolved.startsWith(worktreeReal + sep);
+  return isSameOrInside(worktreeReal, realpathDeep(absolute));
 }
 
 /** Context the fix policy decides against. */
@@ -693,11 +986,18 @@ export function isExecAllowlistInput(path: string): boolean {
  * permission_requested and permission_resolved events in seq order; nothing
  * else in the log is needed, so this holds no state of its own.
  *
- * Default deny in three places: an edit with no locations counts (the target
- * is unknown, so it may have been package.json), a resolution monad cannot
- * match back to its request counts, and a selected option monad cannot find
- * in the request's options counts. A pending request does not count, because
- * it has not happened yet.
+ * Default deny in five places: an edit with no locations counts (the target
+ * is unknown, so it may have been package.json), a request with no kind
+ * counts as an edit whose target is unknown (the SDK's schema replaces a
+ * kind it does not recognize with undefined, so it may have been an edit,
+ * and what its locations mean is unknown too), a request the policies decide
+ * as of unknown kind (decisionKind: a Write labeled read, or a name another
+ * vendor field contradicts) counts as an edit when its locations include an
+ * allowlist input or are empty, a resolution monad cannot match back to its
+ * request counts, and a selected option monad cannot find in the request's
+ * options counts. A request labeled as an edit still counts whatever its
+ * names say. A pending request does not count, because it has not happened
+ * yet.
  */
 export function editedExecAllowlistInputs(
   events: { kind: string; payload: unknown }[],
@@ -733,12 +1033,15 @@ export function editedExecAllowlistInputs(
     }
   }
   for (const { toolCallId, params } of requests) {
-    if (!isEditKind(params)) {
+    const kindMissing = typeof params.toolCall?.kind !== "string";
+    if (!kindMissing && !isEditKind(params) && decisionKind(params) !== undefined) {
       continue;
     }
     const locations = params.toolCall?.locations ?? [];
     const touchesInputs =
-      locations.length === 0 || locations.some((location) => isExecAllowlistInput(location.path));
+      kindMissing ||
+      locations.length === 0 ||
+      locations.some((location) => isExecAllowlistInput(location.path));
     if (!touchesInputs) {
       continue;
     }
@@ -895,6 +1198,13 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
  * The allowlist is frozen input, never read from the worktree here, and it
  * stops applying entirely once the session has edited package.json or a
  * lockfile (decision record 0009).
+ * A missing kind (absent, or one the SDK's schema did not recognize and
+ * replaced with undefined) takes the default branch: it forwards to a human.
+ * The kind decided on is decisionKind's: a plan mode tool is a mode switch
+ * (rejected), and a mutating built-in carrying another tool's kind forwards.
+ * The request's own kind is a floor: the answer is never more trusting than
+ * the one that kind gets, so a fetch, an edit outside the worktree and a plan
+ * approval stay rejected however they are named.
  */
 export function decideFixPermission(
   params: RequestPermissionRequest,
@@ -903,7 +1213,17 @@ export function decideFixPermission(
   if (isMonadChecksTool(params)) {
     return { kind: "allow" };
   }
-  const kind = params.toolCall?.kind ?? "other";
+  return lessTrusted(
+    fixVerdictFor(decisionKind(params) ?? "other", params, context),
+    fixVerdictFor(params.toolCall?.kind ?? "other", params, context),
+  );
+}
+
+function fixVerdictFor(
+  kind: string,
+  params: RequestPermissionRequest,
+  context: FixPolicyContext,
+): PolicyVerdict {
   switch (kind) {
     case "read":
     case "search":
@@ -948,7 +1268,7 @@ export function decideFixPermission(
     case "switch_mode":
       return {
         kind: "reject",
-        preferOptionId: PLAN_MODE_REJECT_OPTION_ID,
+        preferOptionIds: PLAN_MODE_REJECT_OPTION_IDS,
         message: "mode switches are blocked in fix mode by policy:fix",
       };
     default:
@@ -958,23 +1278,26 @@ export function decideFixPermission(
 
 /**
  * Picks the option a policy verdict maps to. Only allow_once and reject_once
- * are ever selected; when preferOptionId names an offered option of the
- * wanted kind (the ExitPlanMode "plan" option), it wins.
+ * are ever selected: every candidate is an option the request offered, of
+ * exactly the wanted kind, so neither position nor an id alone can pick
+ * anything else. Among those, the first id in preferOptionIds that names one
+ * wins (the ExitPlanMode reject option); otherwise the first of the wanted
+ * kind. Undefined when the request offers no option of that kind; the caller
+ * then cancels rather than escalate.
  */
 export function selectPolicyOption(
   options: PermissionOption[],
   want: "allow_once" | "reject_once",
-  preferOptionId?: string,
+  preferOptionIds: readonly string[] = [],
 ): PermissionOption | undefined {
-  if (preferOptionId !== undefined) {
-    const preferred = options.find(
-      (option) => option.optionId === preferOptionId && option.kind === want,
-    );
+  const candidates = options.filter((option) => option.kind === want);
+  for (const id of preferOptionIds) {
+    const preferred = candidates.find((option) => option.optionId === id);
     if (preferred) {
       return preferred;
     }
   }
-  return options.find((option) => option.kind === want);
+  return candidates[0];
 }
 
 /** What the mode-aware policy needs to know about a session to decide. */
@@ -1080,7 +1403,7 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
           params,
           by,
           "reject_once",
-          verdict.preferOptionId,
+          verdict.preferOptionIds,
           verdict.message,
         );
       }
@@ -1113,10 +1436,10 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     params: RequestPermissionRequest,
     by: "policy:interactive" | "policy:review" | "policy:fix",
     want: "allow_once" | "reject_once",
-    preferOptionId?: string,
+    preferOptionIds?: readonly string[],
     message?: string,
   ): RequestPermissionResponse {
-    const option = selectPolicyOption(params.options, want, preferOptionId);
+    const option = selectPolicyOption(params.options, want, preferOptionIds);
     // A policy never picks allow_always or reject_always. When the wanted
     // once-kind is not offered at all, cancel the request rather than
     // escalate; the vendor treats cancelled as not granted.

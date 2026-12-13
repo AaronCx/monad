@@ -372,6 +372,23 @@ function shellWords(step: string): string[] | undefined {
 const APPROVED_GIT = new Set(["status", "diff", "log", "show", "add", "commit", "rev-parse"]);
 
 /**
+ * Whether `path` names the directory `worktree`, in any spelling. The agent
+ * often writes the resolved path (on macOS a temp directory under /var is
+ * /private/var to the kernel) while the session record keeps the path it was
+ * created with.
+ */
+function isWorktree(path: string | undefined, worktree: string): boolean {
+  if (path === undefined || !path.startsWith("/")) {
+    return false;
+  }
+  try {
+    return realpathSync(path) === realpathSync(worktree);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * What the scripted human approves in fix mode. Deliberately narrower than a
  * person would be: steps joined by && or ; where each is `cd <the session
  * worktree>` or a git status, diff, log, show, add, commit, rev-parse,
@@ -393,14 +410,14 @@ export function approvable(command: string, worktree: string): boolean {
       return false;
     }
     if (words[0] === "cd") {
-      return words.length === 2 && words[1] === worktree;
+      return words.length === 2 && isWorktree(words[1], worktree);
     }
     if (words[0] !== "git") {
       return false;
     }
     let index = 1;
     for (;;) {
-      if (words[index] === "-C" && words[index + 1] === worktree) {
+      if (words[index] === "-C" && isWorktree(words[index + 1], worktree)) {
         index += 2;
       } else if (words[index] === "-c" && /^user\.(name|email)=/.test(words[index + 1] ?? "")) {
         index += 2;
@@ -491,9 +508,11 @@ export async function setup(label: string, args: Record<string, string>): Promis
   const vendorScope = join(home, "vendor", "node_modules", "@agentclientprotocol");
   mkdirSync(vendorScope, { recursive: true });
   symlinkSync(adapterDir, join(vendorScope, "claude-agent-acp"));
-  const adapterVersion = (
-    JSON.parse(readFileSync(join(adapterDir, "package.json"), "utf8")) as { version: string }
-  ).version;
+  const adapterManifest = JSON.parse(readFileSync(join(adapterDir, "package.json"), "utf8")) as {
+    version: string;
+    bin?: string | Record<string, string>;
+  };
+  const adapterVersion = adapterManifest.version;
 
   const path = [
     "/opt/homebrew/bin",
@@ -512,6 +531,25 @@ export async function setup(label: string, args: Record<string, string>): Promis
     // A CLI call that finds no daemon must fail, not quietly start one.
     MONAD_DAEMON_BIN: "/usr/bin/false",
   };
+  // --vendor-model runs the vendor on another model without touching the
+  // user's settings, for when the default model's usage is exhausted. The
+  // vendor reads ANTHROPIC_MODEL from its launch environment, and the only
+  // way to put a variable there is the daemon's backend command override,
+  // so with this flag the adapter is not located through $MONAD_HOME/vendor.
+  const vendorModel = args["--vendor-model"];
+  let backendCommand: string | undefined;
+  if (vendorModel !== undefined) {
+    const entry =
+      typeof adapterManifest.bin === "string" ? adapterManifest.bin : adapterManifest.bin?.["claude-agent-acp"];
+    const node = Bun.which("node", { PATH: path });
+    if (!/^[A-Za-z0-9._[\]-]+$/.test(vendorModel) || !entry || !node) {
+      die("--vendor-model needs a plain model name, node on PATH, and an adapter with a bin entry");
+    }
+    backendCommand = `/usr/bin/env ANTHROPIC_MODEL=${vendorModel} ${node} ${join(adapterDir, entry)}`;
+    if (backendCommand.split(/\s+/).length !== 4) {
+      die("--vendor-model cannot be used when node or the adapter sits under a path with spaces");
+    }
+  }
   const monad = join(bin, "monad");
   const results: StepResult[] = [];
   let tmuxOpened = false;
@@ -579,7 +617,9 @@ export async function setup(label: string, args: Record<string, string>): Promis
     if (existsSync(log)) {
       console.log(`--- monadd.log (tail) ---\n${readFileSync(log, "utf8").slice(-3000)}`);
     }
-    console.log(`\n=== SUMMARY (${label}, claude-agent-acp ${adapterVersion}) ===`);
+    console.log(
+      `\n=== SUMMARY (${label}, claude-agent-acp ${adapterVersion}${vendorModel ? `, vendor model ${vendorModel}` : ""}) ===`,
+    );
     for (const result of results) {
       const tag = result.outcome === "pass" ? "PASS   " : result.outcome === "fail" ? "FAIL   " : "NOT RUN";
       console.log(`${tag}  ${result.name}${result.outcome === "not-run" ? ` (${result.detail})` : ""}`);
@@ -615,7 +655,9 @@ export async function setup(label: string, args: Record<string, string>): Promis
       if (stopping) {
         throw new Error("the run is being cleaned up");
       }
-      return await spawnAlways([monad, "daemon", "start"], { env: { ...env, MONAD_DAEMON_BIN: undefined } });
+      return await spawnAlways([monad, "daemon", "start"], {
+        env: { ...env, MONAD_DAEMON_BIN: undefined, MONAD_BACKEND_CMD: backendCommand },
+      });
     },
     async lsLine(sessionId) {
       const { stdout } = await sh([monad, "ls"], { quiet: true });
@@ -708,6 +750,7 @@ export async function setup(label: string, args: Record<string, string>): Promis
   });
   console.log(`work directory: ${workDir}`);
   console.log(`vendor adapter under test: claude-agent-acp ${adapterVersion}`);
+  console.log(`vendor model: ${vendorModel ?? "the user's default"}`);
   await sh([monad, "--version"]);
   await sh([join(bin, "monadd"), "--version"]);
   const started = await harness.daemonStart();

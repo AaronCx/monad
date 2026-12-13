@@ -190,9 +190,10 @@ class DaemonConnection {
 
 /**
  * Builds the per-connection agent factory handed to createAcpHttpServer.
- * Verified 1.4.0 initialize shape: loadSession plus
- * sessionCapabilities.list: {} advertises session/list (see the SDK's
- * dist/schema/types.gen.d.ts, AgentCapabilities and SessionCapabilities).
+ * Initialize shape, verified against SDK 2.15.0: loadSession plus
+ * sessionCapabilities.list: {} advertises session/list, both stable ACP v1
+ * (see the SDK's dist/v1/schema/types.gen.d.ts, AgentCapabilities and
+ * SessionCapabilities).
  */
 export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory {
   return () => {

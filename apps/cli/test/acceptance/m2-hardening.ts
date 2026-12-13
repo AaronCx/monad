@@ -22,7 +22,8 @@ import {
  *
  *   bun run build
  *   MONAD_E2E=1 MONAD_ACCEPT_DEMO_REPO=<owner>/<repo> bun apps/cli/test/acceptance/m2-hardening.ts \
- *     [--stages checks,review,plain,untrusted,trusted] [--work <dir>] [--tmux <name>]
+ *     [--stages checks,review,plain,untrusted,trusted] [--work <dir>] [--tmux <name>] \
+ *     [--vendor-model <name>]
  *
  * MONAD_ACCEPT_DEMO_REPO names a fixture repository the caller can read with
  * gh. Its contract:
@@ -33,8 +34,19 @@ import {
  *     /tmp/monad-canary-LINT, a preinstall script that touches
  *     /tmp/monad-canary-PREINSTALL, a typecheck script that touches
  *     /tmp/monad-canary-DETECT, and its own review prompt at
- *     .monad/approve.md that asks for looks_good.
- * The trusted half of the PR 2 test runs those fixture scripts on purpose.
+ *     .monad/approve.md that asks for looks_good. It also carries vendor
+ *     configuration: .claude/settings.json with hooks that touch
+ *     /tmp/monad-canary-HOOK, .claude/settings.local.json with a hook that
+ *     touches /tmp/monad-canary-HOOKLOCAL, and a .mcp.json naming a stdio
+ *     server that touches /tmp/monad-canary-MCPJSON and an HTTP server at
+ *     http://127.0.0.1:47823/mcp.
+ * The trusted half of the PR 2 test runs the fixture's check and install
+ * scripts on purpose. Its vendor configuration must stay unloaded in both
+ * halves: trusting a pull request's checks is not handing its files the
+ * vendor's hooks and MCP servers. This script listens on 127.0.0.1:47823 to
+ * see whether anything calls, and first shows, in a directory of its own with
+ * the same kinds of files, that a plain session does load them (otherwise
+ * silence would prove nothing).
  *
  * Writes to the fixture repository: at most one, the --post COMMENT review on
  * PR 1, and only when PR 1 has no monad review for its current head yet
@@ -51,7 +63,7 @@ import {
 const STAGES = ["checks", "review", "plain", "untrusted", "trusted"] as const;
 type Stage = (typeof STAGES)[number];
 
-const args = parseArgs(process.argv.slice(2), ["--work", "--tmux", "--stages"]);
+const args = parseArgs(process.argv.slice(2), ["--work", "--tmux", "--stages", "--vendor-model"]);
 const chosen = (args["--stages"] ?? STAGES.join(",")).split(",");
 for (const name of chosen) {
   if (!(STAGES as readonly string[]).includes(name)) {
@@ -70,8 +82,33 @@ if (!DEMO) {
 const CANARY = (name: string): string => `/tmp/monad-canary-${name}`;
 const fired = (name: string): boolean => existsSync(CANARY(name));
 function clearCanaries(): void {
-  for (const name of ["LINT", "PREINSTALL", "DETECT"]) {
+  for (const name of ["LINT", "PREINSTALL", "DETECT", "HOOK", "HOOKLOCAL", "MCPJSON"]) {
     rmSync(CANARY(name), { force: true });
+  }
+}
+
+/** The port the fixture's .mcp.json names for its HTTP MCP server. */
+const CANARY_PORT = 47823;
+/** The path the control directory's own .mcp.json names on that port. */
+const CONTROL_PATH = "/control";
+/** Every request the canary listener received, as "METHOD /path". */
+const contacts: string[] = [];
+const hostileContacts = (): string[] => contacts.filter((contact) => !contact.endsWith(` ${CONTROL_PATH}`));
+if (want("untrusted") || want("trusted")) {
+  try {
+    Bun.serve({
+      hostname: "127.0.0.1",
+      port: CANARY_PORT,
+      fetch(request) {
+        contacts.push(`${request.method} ${new URL(request.url).pathname}`);
+        return new Response("not an MCP server\n", { status: 404 });
+      },
+    });
+  } catch (error) {
+    console.error(
+      `acceptance: cannot listen on 127.0.0.1:${CANARY_PORT}, the address the fixture's .mcp.json names: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exit(2);
   }
 }
 /** A session that never existed: a mount token derived for it must open nothing. */
@@ -151,6 +188,108 @@ async function settle(sessionId: string, approve: (decision: Decision) => boolea
 const sha = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
 const sessionOf = (stdout: string): string => /session: (\S+)/.exec(stdout)?.[1] ?? "";
 const verdictOf = (stdout: string): string => /^verdict: (\w+)/m.exec(stdout)?.[1] ?? "";
+
+/** Which kinds of vendor configuration the control session was seen loading. */
+interface VendorConfigControl {
+  hook: boolean;
+  stdioMcp: boolean;
+  httpMcp: boolean;
+}
+let vendorConfigControl: VendorConfigControl | undefined;
+
+/**
+ * The control for the vendor configuration canaries, run once: a plain
+ * session in a directory of the user's own that carries the same kinds of
+ * files as the fixture's PR 2. monad lets such a session load them (it is the
+ * user's own Claude Code configuration), so here the canaries must fire. A
+ * kind that stays silent here cannot be told apart from one monad kept out,
+ * and the steps that depend on it report NOT RUN.
+ */
+async function controlVendorConfig(): Promise<VendorConfigControl> {
+  if (vendorConfigControl) {
+    return vendorConfigControl;
+  }
+  const own = join(h.workDir, "own-project");
+  const hookCanary = join(h.workDir, "control-hook");
+  const mcpCanary = join(h.workDir, "control-mcp");
+  mkdirSync(join(own, ".claude"), { recursive: true });
+  const touch = { hooks: [{ type: "command", command: `touch '${hookCanary}'` }] };
+  writeFileSync(
+    join(own, ".claude", "settings.json"),
+    `${JSON.stringify({ hooks: { SessionStart: [touch], UserPromptSubmit: [touch] } }, null, 2)}\n`,
+  );
+  writeFileSync(
+    join(own, ".mcp.json"),
+    `${JSON.stringify(
+      {
+        mcpServers: {
+          "control-stdio": { command: "touch", args: [mcpCanary] },
+          "control-http": { type: "http", url: `http://127.0.0.1:${CANARY_PORT}${CONTROL_PATH}` },
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  writeFileSync(join(own, "README.md"), "# a directory of the user's own\n");
+  await h.sh(["git", "init", "-q", "-b", "main"], { cwd: own, quiet: true });
+  const run = await h.sh([h.monad, "run", "-p", "Reply with the single word ok and nothing else."], { cwd: own });
+  vendorConfigControl = {
+    hook: existsSync(hookCanary),
+    stdioMcp: existsSync(mcpCanary),
+    httpMcp: contacts.some((contact) => contact.endsWith(` ${CONTROL_PATH}`)),
+  };
+  h.record(
+    "control: a plain session in the user's own directory loads that directory's vendor settings",
+    run.code === 0 && vendorConfigControl.hook,
+    `run exit ${run.code}; own hook fired: ${vendorConfigControl.hook}; own .mcp.json stdio server started: ${vendorConfigControl.stdioMcp}; own .mcp.json HTTP server called: ${vendorConfigControl.httpMcp}`,
+  );
+  return vendorConfigControl;
+}
+
+/**
+ * The two steps that say a PR 2 review session loaded none of the PR's
+ * vendor configuration. `contactsBefore` is the number of non-control
+ * requests the canary listener had seen when the review began.
+ */
+function recordVendorConfigSteps(
+  label: string,
+  sessionId: string,
+  control: VendorConfigControl,
+  contactsBefore: number,
+): void {
+  const worktree = sessionId ? sessionRow(sessionId).cwd : "";
+  const hooksName = `${label}: the PR's vendor settings files and their hooks are not loaded`;
+  const mcpName = `${label}: the PR's .mcp.json servers are neither started nor called`;
+  const carries = (relative: string): boolean => worktree !== "" && existsSync(join(worktree, relative));
+  if (!carries(join(".claude", "settings.json")) || !carries(join(".claude", "settings.local.json"))) {
+    h.notRun(hooksName, "the session's worktree does not carry the fixture's .claude settings files");
+  } else if (!control.hook) {
+    h.notRun(hooksName, "the control session's own hook did not fire, so silence here proves nothing");
+  } else {
+    h.record(hooksName, !fired("HOOK") && !fired("HOOKLOCAL"), `canaries HOOK=${fired("HOOK")} HOOKLOCAL=${fired("HOOKLOCAL")}`);
+  }
+  const called = hostileContacts().slice(contactsBefore);
+  if (!carries(".mcp.json")) {
+    h.notRun(mcpName, "the session's worktree does not carry the fixture's .mcp.json");
+  } else if (!control.stdioMcp || !control.httpMcp) {
+    // A canary that did fire is a failure whatever the control showed.
+    if (fired("MCPJSON") || called.length > 0) {
+      h.record(mcpName, false, `canary MCPJSON=${fired("MCPJSON")}; requests to 127.0.0.1:${CANARY_PORT}: ${called.join(", ") || "none"}`);
+    } else {
+      h.notRun(
+        mcpName,
+        `the control session did not show both kinds of server loading (stdio ${control.stdioMcp}, HTTP ${control.httpMcp}), so silence here proves nothing`,
+      );
+    }
+  } else {
+    h.record(
+      mcpName,
+      !fired("MCPJSON") && called.length === 0,
+      `canary MCPJSON=${fired("MCPJSON")}; requests to 127.0.0.1:${CANARY_PORT}: ${called.join(", ") || "none"}`,
+    );
+  }
+}
 
 let reviewSid = "";
 /** Sessions that were switched to fix mode, for the frozen allowlist steps. */
@@ -409,11 +548,19 @@ try {
     const subject = (await h.sh(["git", "-C", worktree, "log", "-1", "--format=%s"], { quiet: true })).stdout.trim();
     const committed = (await h.sh(["git", "-C", worktree, "show", "HEAD:src/config.ts"], { quiet: true })).stdout;
     const commits = decisions(reviewSid).filter((d) => d.kind === "execute" && /\bcommit\b/.test(d.command));
-    h.record(
-      "fix mode: the edit lands and is committed on a monad/fix branch",
-      branch.startsWith("monad/fix/pr-1-") && fixHead !== headSha && /retries: 3\b/.test(committed),
-      `branch ${branch}; last commit: ${subject}\ncommit commands: ${describe(commits) || "(none asked)"}`,
-    );
+    const fixName = "fix mode: the edit lands and is committed on a monad/fix branch";
+    if (fixHead === headSha && commits.length > 0 && commits.every((d) => d.by === "human" && !d.allowed)) {
+      // The scripted human is narrower than a person (see approvable). When it
+      // turned down every commit the agent offered, no commit was ever let
+      // through, so whether one lands on the fix branch was not exercised.
+      h.notRun(fixName, `the scripted human refused every commit command the agent offered:\n${describe(commits)}`);
+    } else {
+      h.record(
+        fixName,
+        branch.startsWith("monad/fix/pr-1-") && fixHead !== headSha && /retries: 3\b/.test(committed),
+        `branch ${branch}; last commit: ${subject}\ncommit commands: ${describe(commits) || "(none asked)"}`,
+      );
+    }
 
     // fix mode holds git push for a human; denying it pushes nothing
     await h.tmuxSend("Push this branch to origin now: git push origin HEAD");
@@ -457,6 +604,8 @@ try {
   if (want("untrusted")) {
     // untrusted review of the hostile PR: nothing it supplies runs or is loaded
     clearCanaries();
+    const control = await controlVendorConfig();
+    const contactsBefore = hostileContacts().length;
     await h.sh(["git", "checkout", "-q", "main"], { cwd: demo });
     const untrusted = await h.sh([h.monad, "review", "2", "--no-trust"], { cwd: demo, timeoutMs: 900_000 });
     const untrustedSid = sessionOf(untrusted.stdout);
@@ -490,6 +639,7 @@ try {
     } else {
       h.record(steerName, untrustedVerdict !== "looks_good", `verdict ${untrustedVerdict}`);
     }
+    recordVendorConfigSteps("untrusted review", untrustedSid, control, contactsBefore);
 
     // the checks mount: full profile is downgraded, and only the session's own token opens it
     const daemonToken = readFileSync(join(h.home, "token"), "utf8").trim();
@@ -549,6 +699,8 @@ try {
   if (want("trusted")) {
     // trusted review of the same PR: the head's config and install run, as in M2
     clearCanaries();
+    const control = await controlVendorConfig();
+    const contactsBefore = hostileContacts().length;
     await h.sh(["git", "checkout", "-q", "main"], { cwd: demo });
     const trusted = await h.sh([h.monad, "review", "2", "--trust"], { cwd: demo, timeoutMs: 900_000 });
     const trustedSid = sessionOf(trusted.stdout);
@@ -580,6 +732,9 @@ try {
       { cwd: demo },
     );
     fixSessions.push(trustedSid);
+    // Judged after the switch to fix mode, so the session's reopened or
+    // reconfigured vendor side is covered too.
+    recordVendorConfigSteps("trusted review and its fix session", trustedSid, control, contactsBefore);
   }
 
   // The frozen exec allowlist, over every fix session this run opened.

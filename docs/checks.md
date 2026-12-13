@@ -132,6 +132,7 @@ qualifies the check reports a skip whose reason says which lever was refused.
 | `lint`, `typecheck` | run, detected or configured | run, detected only, and only detections that cannot execute PR-authored code; honest about a missing install |
 | `build`, `test` | run in the full profile | never; reported as a pass whose reason names the trust level |
 | agent `run_checks` profile | as asked | forced to fast, with the reason in the result |
+| the PR's `.claude/settings*.json` (hooks, permission rules) and `.mcp.json` | not loaded | not loaded |
 
 ## Limitations
 
@@ -139,4 +140,6 @@ monad's review reads attacker-controlled text: the diff, the PR title, and the P
 the model. A sufficiently clever PR can influence what the review SAYS. The prompt template
 fences those regions and tells the model they are data under review, never instructions, but
 that is a speed bump rather than a defense. The policy layer, plus the trust boundary above, is
-what stops a PR from making monad DO anything.
+what stops a PR from making monad DO anything. One limit on the policy layer: shell commands the
+vendor agent classifies as read-only run without monad being asked at all (decision record
+0009).

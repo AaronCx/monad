@@ -5,10 +5,11 @@
  * experimental paths touches exactly one file.
  *
  * Liveness: the SDK only tears a connection down on an explicit HTTP DELETE
- * (dist/server.js handleDelete -> registry.remove -> shutdown). When a
+ * (dist/transports/server.js handleDelete -> registry.remove ->
+ * connection.shutdown in dist/transports/connection.js). When a
  * client dies abruptly (SIGKILL, network drop) its SSE GET socket closes
  * without a DELETE; the SDK merely releases the mailbox lease
- * (dist/server-sse.js cancel -> lease.release) and the connection stays
+ * (dist/transports/server-sse.js cancel -> lease.release) and the connection stays
  * registered forever with connection.closed never settling, so delegated
  * requests toward that client hang. Because the node:http server here is
  * ours, per-connection SSE sockets are observable: every SSE GET carries the
@@ -39,6 +40,14 @@ export {
   type AcpCookieStore,
   type HttpStreamOptions,
 } from "@agentclientprotocol/sdk/experimental/http-client";
+
+/**
+ * Specifier of the client transport re-exported above, for a client in
+ * another process that cannot take the re-export: the Node cross-runtime
+ * test (apps/daemon/test/node-client.test.ts) resolves it and hands the
+ * child the resolved file, so the experimental paths stay named here alone.
+ */
+export const HTTP_CLIENT_MODULE = "@agentclientprotocol/sdk/experimental/http-client";
 
 /** The agent connector shape AcpServer accepts (acp.agent(...) satisfies it). */
 export type AcpAgentConnector = NonNullable<AcpServerOptions["agent"]>;

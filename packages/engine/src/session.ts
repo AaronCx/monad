@@ -1,3 +1,4 @@
+import { isAbsolute, sep } from "node:path";
 import {
   type PromptRequest,
   type PromptResponse,
@@ -21,13 +22,15 @@ import {
   editedExecAllowlistInputs,
   execAllowlistFromManifest,
   fixExecAllowlist,
+  isSameOrInside,
   ModeAwarePermissionPolicy,
   type PermissionClient,
   type PermissionPolicy,
   type PermissionPolicyHooks,
+  realpathDeep,
 } from "./policy.ts";
 import type { SessionStore } from "./store.ts";
-import { ensureFixBranch, fixBranchName, readFileAtRef } from "./worktree.ts";
+import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 
 /**
  * JSON-RPC error code returned when a prompt is already in flight.
@@ -37,6 +40,10 @@ import { ensureFixBranch, fixBranchName, readFileAtRef } from "./worktree.ts";
  * for the current turn" by code alone.
  */
 export const PROMPT_IN_FLIGHT_ERROR_CODE = -32001;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /**
  * A monad client attached to a session: it receives every appended event
@@ -56,10 +63,40 @@ export interface SessionBackend {
   close(): Promise<void>;
   /**
    * Applies a monad session mode's vendor layer (review => plan mode, fix
-   * and interactive => default; decision 0007). Optional: backends without
-   * vendor modes simply do not implement it.
+   * and interactive => default; decision 0007). Throws when the vendor
+   * cannot be put in that mode; the manager then stops the backend rather
+   * than let it run on in its previous mode. Optional: backends without
+   * vendor modes simply do not implement it. Resolves to a vendor mode id
+   * only when monad is putting the session back
+   * (SetSessionModeOptions.leavingVendorModeId) and the vendor's last report
+   * still names a mode the session does not allow; otherwise undefined.
    */
-  setSessionMode?(mode: SessionMode): Promise<void>;
+  setSessionMode?(mode: SessionMode, options?: SetSessionModeOptions): Promise<string | undefined>;
+  /**
+   * True when this backend cannot take `mode` in place because its vendor
+   * session has to be opened again with different options (packages/backends
+   * opens a plain interactive session with the user's project config and
+   * every other session without it). The manager then restarts the backend
+   * through the factory, which reads the stored mode. Optional: absent means
+   * every mode is taken in place.
+   */
+  needsReopenFor?(mode: SessionMode): boolean;
+}
+
+/** How SessionBackend.setSessionMode is being asked. */
+export interface SetSessionModeOptions {
+  /**
+   * Set only when monad is putting the session back in its own mode after
+   * the vendor switched it to another one (BackendHooks.onVendorModeChange):
+   * the vendor's id for the mode it switched to. A report naming this mode
+   * while the set_mode runs is not a failure, because the vendor can report
+   * a change late, after a newer one. If the vendor's last report still
+   * names a mode the session does not allow once the set_mode succeeds, the
+   * backend returns that mode instead of raising it through
+   * onVendorModeChange, so the manager logs this set_mode before it answers
+   * the report, and its bound on setting the mode again applies.
+   */
+  leavingVendorModeId?: string;
 }
 
 /**
@@ -79,6 +116,18 @@ export interface BackendHooks {
    * session/load after a daemon restart (context not restored).
    */
   onError(payload: ErrorPayload): void;
+  /**
+   * The vendor switched the session, on its own, to a mode the session's
+   * monad mode does not allow (`reportedModeId` is the vendor's id), for
+   * example after a human approved a plan with an option that moves to auto.
+   * Not called from inside monad's own set_mode for that: a report still
+   * naming such a mode then is setSessionMode's return value
+   * (SetSessionModeOptions). Called even when onUpdate threw for the report
+   * that carried the switch. The manager sets the session's mode again on the
+   * live backend and says so in the log, or stops the backend when that
+   * fails or the vendor keeps leaving the mode.
+   */
+  onVendorModeChange(reportedModeId: string): void;
 }
 
 export type BackendFactory = (
@@ -103,6 +152,14 @@ class PromptLock {
   }
 }
 
+/**
+ * How many times, within one turn, monad sets a session's mode again on one
+ * backend after the vendor left it (SessionManager.restoreVendorMode). An
+ * honest plan approval needs one, and a late report of the mode it left one
+ * more. A vendor that leaves the mode again past this is stopped instead.
+ */
+const MAX_VENDOR_MODE_RESTORES_PER_TURN = 2;
+
 interface LiveSession {
   id: SessionId;
   backend?: SessionBackend;
@@ -110,6 +167,12 @@ interface LiveSession {
   subscribers: Set<SessionClient>;
   lastActive?: SessionClient;
   promptLock: PromptLock;
+  /**
+   * How many times restoreVendorMode has set the mode again on `backend`
+   * since the current turn began, and whether it has stopped that backend.
+   * Cleared when a prompt starts; a different backend starts from zero.
+   */
+  vendorModeRestores?: { backend: SessionBackend; count: number; stopped: boolean };
 }
 
 export interface SessionManagerOptions {
@@ -123,6 +186,13 @@ export interface SessionManagerOptions {
    * fix sessions); injectable for tests.
    */
   createPolicy?: (hooks: PermissionPolicyHooks) => PermissionPolicy;
+  /**
+   * Environment the monad state directory is resolved from, which places
+   * the review worktrees root (worktreesRoot). Defaults to process.env, the
+   * same one the review playbook creates worktrees under; injectable for
+   * tests.
+   */
+  env?: Record<string, string | undefined>;
 }
 
 export interface CreateSessionParams {
@@ -134,9 +204,10 @@ export interface CreateSessionParams {
    * Decision record 0009. Interactive sessions from `monad run` are trusted
    * (you own the repo you are sitting in); review sessions carry whatever
    * the review playbook resolved, and a fix session is the same record, so
-   * it inherits that level. Absent means trusted for an interactive session
-   * and untrusted for a review or fix one, so a caller that forgets never
-   * gets the permissive answer on a PR.
+   * it inherits that level. Absent means untrusted for a review or fix one,
+   * so a caller that forgets never gets the permissive answer on a PR, and
+   * trusted for an interactive session unless its directory holds code monad
+   * already knows is not the user's (SessionManager.createRecord).
    */
   trust?: TrustLevel;
   base?: string;
@@ -173,15 +244,24 @@ export class SessionManager {
   private readonly createBackend: BackendFactory;
   private readonly live = new Map<SessionId, LiveSession>();
   /**
+   * Backends close or shutdown is closing (closeLiveBackend). They stay in
+   * the live map until they have stopped, so a prompt arriving meanwhile
+   * reaches the closing backend and fails rather than starting another, but
+   * they are no longer live to isLive.
+   */
+  private readonly stopping = new WeakSet<SessionBackend>();
+  /**
    * Sessions known to have edited package.json or a lockfile. Editing one is
    * monotone, so this only ever grows and only ever saves a log scan; it is
    * never the source of a permissive answer.
    */
   private readonly allowlistInputsEdited = new Set<SessionId>();
+  private readonly env: Record<string, string | undefined>;
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
     this.createBackend = options.createBackend;
+    this.env = options.env ?? process.env;
     const hooks: PermissionPolicyHooks = {
       persistRequested: (id, params) => {
         this.appendAndPublish(id, "permission_requested", params);
@@ -243,16 +323,20 @@ export class SessionManager {
    * event. The review playbook uses this to get a session id (worktree paths
    * embed it) and append its pre-session events (worktree_ready, checks)
    * before the vendor session exists; plain create() wraps this + activate.
+   *
+   * Every session is created here, so this is where a caller that names no
+   * trust level gets one (defaultTrust).
    */
   createRecord(params: CreateSessionParams): SessionRecord {
     const now = new Date().toISOString();
+    const mode = params.mode ?? "interactive";
     const record: SessionRecord = {
       id: params.id ?? Bun.randomUUIDv7(),
       cwd: params.cwd,
       backend: "claude-acp",
-      mode: params.mode ?? "interactive",
+      mode,
       status: "idle",
-      trust: params.trust ?? ((params.mode ?? "interactive") === "interactive" ? "trusted" : "untrusted"),
+      trust: params.trust ?? this.defaultTrust(mode, params.cwd),
       // Review sessions pin the checks diff to the PR's shas; interactive
       // sessions leave both unset.
       base: params.base,
@@ -265,7 +349,64 @@ export class SessionManager {
     return record;
   }
 
-  /** Appends session_created and starts the backend (spawn failures surface). */
+  /**
+   * The trust level of a session whose caller named none (decision record
+   * 0009). A review or fix session is untrusted. An interactive one is
+   * trusted, because you own the directory you are sitting in, unless monad
+   * knows the directory holds someone else's code: its real path is inside
+   * monad's worktrees root, or is the cwd (or inside the cwd) of a stored
+   * session that carries a pull request. That is how a `monad run`, or an
+   * editor through `monad acp-stdio`, opened inside a review worktree still
+   * gets an untrusted session, and with it no project settings, hooks or
+   * `.mcp.json` from the PR.
+   *
+   * A stored row without a pull request never counts on its trust alone,
+   * whatever its mode. The review playbook always records the PR, and ACP
+   * session/new creates interactive sessions, so such a row is a session the
+   * user opened, perhaps switched to review or fix with setMode. When it is
+   * untrusted, that came from the root or a pull request row, which still
+   * count by themselves, or from something that says nothing about the
+   * directory: a cwd spelled with a "." segment (below), or no trust value at
+   * all, which every M1 and M2 row has and which reads back untrusted.
+   * Counting it would make the user's own repository untrusted for good.
+   *
+   * Paths are compared after realpathDeep, so a symlink into a worktree
+   * counts as the worktree, and a cwd that does not exist yet resolves
+   * through its longest existing ancestor. A level the caller names is its
+   * own decision and is kept: the review playbook names the level it
+   * resolved for its PR, from the PR's origin or the human's --trust.
+   *
+   * A cwd that is relative or has a "." or ".." segment is never trusted by
+   * default. monad must judge the directory the vendor process will actually
+   * run in, and for those spellings it cannot: realpathDeep resolves ".."
+   * lexically before it follows symlinks, while the kernel follows them
+   * first, so `<symlink into a worktree subdirectory>/..` would be judged as
+   * the directory beside the link and opened in the worktree. A relative cwd
+   * depends on whichever process resolves it. `monad run` sends an absolute
+   * physical path, so only a client that spells a path oddly gets this.
+   */
+  private defaultTrust(mode: SessionMode, cwd: string): TrustLevel {
+    if (mode !== "interactive") {
+      return "untrusted";
+    }
+    if (!isAbsolute(cwd) || cwd.split(sep).some((segment) => segment === "." || segment === "..")) {
+      return "untrusted";
+    }
+    const real = realpathDeep(cwd);
+    if (isSameOrInside(realpathDeep(worktreesRoot(this.env)), real)) {
+      return "untrusted";
+    }
+    const insidePullRequest = this.store
+      .list()
+      .some((record) => record.pr !== undefined && isSameOrInside(realpathDeep(record.cwd), real));
+    return insidePullRequest ? "untrusted" : "trusted";
+  }
+
+  /**
+   * Appends session_created and starts the backend. A backend that fails to
+   * start (a spawn failure, or a vendor mode that could not be set) appends
+   * an error event to the log and the error is rethrown.
+   */
   async activate(id: SessionId): Promise<SessionRecord> {
     const record = this.mustGet(id);
     if (record.mode === "fix") {
@@ -274,7 +415,12 @@ export class SessionManager {
       await this.freezeExecAllowlist(id);
     }
     this.appendAndPublish(record.id, "session_created", this.mustGet(record.id));
-    await this.ensureBackend(record.id);
+    try {
+      await this.ensureBackend(record.id);
+    } catch (error) {
+      this.appendAndPublish(record.id, "error", { message: errorMessage(error) });
+      throw error;
+    }
     return this.mustGet(record.id);
   }
 
@@ -297,16 +443,71 @@ export class SessionManager {
    * Trust is deliberately NOT touched here: "fix it" on an untrusted review
    * is the same session and the same worktree, so it keeps the same level
    * (decision record 0009).
+   *
+   * When the backend says the new mode needs its vendor session opened
+   * again (needsReopenFor), it is restarted here, through the same factory
+   * path a daemon restart takes, so the next prompt already reaches a vendor
+   * session opened for the new mode. That restart kills a running turn, so
+   * it is refused while one runs.
+   *
+   * Fails closed: when the live backend cannot take the new vendor mode, it
+   * is stopped (an error event says so) rather than left running in the old
+   * one, and the next prompt starts a backend that sets the stored mode or
+   * fails. When something else stopped or replaced it while the switch ran,
+   * the switch still fails, and adds no reason of its own to the log.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
     this.mustGet(id);
-    this.store.setMode(id, mode);
-    if (mode === "fix") {
-      await this.freezeExecAllowlist(id);
+    const session = this.live.get(id);
+    // A backend still starting read the record before this switch, so wait
+    // for it and switch it too rather than let it finish in the old mode.
+    const backend = session?.backendStarting
+      ? await session.backendStarting.catch(() => undefined)
+      : undefined;
+    const lock = session && backend?.needsReopenFor?.(mode) === true ? session.promptLock : undefined;
+    if (lock && !lock.tryAcquire()) {
+      throw new Error(
+        `cannot switch session ${id} to ${mode} while a turn is running: the vendor session has to be opened again for that mode`,
+      );
     }
-    const backend = this.live.get(id)?.backend;
-    if (backend?.setSessionMode) {
-      await backend.setSessionMode(mode);
+    try {
+      this.store.setMode(id, mode);
+      if (mode === "fix") {
+        await this.freezeExecAllowlist(id);
+      }
+      if (backend) {
+        try {
+          if (lock) {
+            await this.dropBackend(id);
+            await this.ensureBackend(id);
+          } else if (backend.setSessionMode) {
+            await backend.setSessionMode(mode);
+          }
+        } catch (error) {
+          // An in-place switch explains and stops only a backend that is
+          // still the live one. One something else stopped or replaced
+          // while the set_mode ran (monad answering a vendor switch, say)
+          // fails on its closed connection, and explaining that stop is up
+          // to whatever made it, and so does one close or shutdown is
+          // closing (isLive). A reopen's failure comes from the new
+          // backend's start, so it is always explained here.
+          if (lock || this.isLive(id, backend)) {
+            // The reason first: stopping the backend fails a running turn,
+            // whose own error event must come after this one. The stop does
+            // not depend on that write (restoreVendorMode does the same).
+            try {
+              this.appendAndPublish(id, "error", {
+                message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+              });
+            } finally {
+              await this.dropBackend(id);
+            }
+          }
+          throw error;
+        }
+      }
+    } finally {
+      lock?.release();
     }
     return this.mustGet(id);
   }
@@ -393,6 +594,8 @@ export class SessionManager {
       );
     }
     try {
+      // A new turn: the vendor may leave the mode and be set back again.
+      session.vendorModeRestores = undefined;
       this.appendAndPublish(id, "prompt", params);
       this.store.setStatus(id, "running");
       const backend = await this.ensureBackend(id);
@@ -427,18 +630,190 @@ export class SessionManager {
     const session = this.live.get(id);
     this.policy.cancel(id);
     if (session?.backend) {
-      await session.backend.close();
+      await this.closeLiveBackend(session.backend);
     }
     this.live.delete(id);
     this.appendAndPublish(id, "closed", null);
     this.store.setStatus(id, "closed");
   }
 
+  /**
+   * Closes a session's live backend for close or shutdown, which forget it
+   * only once this resolves. While it closes it is not live to isLive, so
+   * what fails on its closed connection meanwhile (monad's own set_mode for
+   * a vendor switch, an in-place mode switch) does not log a reason of its
+   * own for a stop close or shutdown made. A close that fails leaves it the
+   * session's live backend, answered as before.
+   */
+  private async closeLiveBackend(backend: SessionBackend): Promise<void> {
+    this.stopping.add(backend);
+    try {
+      await backend.close();
+    } catch (error) {
+      this.stopping.delete(backend);
+      throw error;
+    }
+  }
+
+  /**
+   * Whether `backend` is still the session's live backend: the one in the
+   * live map, and not being closed by close or shutdown. dropBackend needs
+   * no mark, because it takes the backend out of the map before it closes it.
+   */
+  private isLive(id: SessionId, backend: SessionBackend): boolean {
+    return this.live.get(id)?.backend === backend && !this.stopping.has(backend);
+  }
+
+  /**
+   * Stops a session's live backend and forgets it, leaving the session open:
+   * the next prompt starts a fresh backend through the factory. Held
+   * permission requests are cancelled, since the process that asked is gone.
+   */
+  private async dropBackend(id: SessionId): Promise<void> {
+    const session = this.live.get(id);
+    if (!session) {
+      return;
+    }
+    const backend = session.backend;
+    session.backend = undefined;
+    session.backendStarting = undefined;
+    this.policy.cancel(id);
+    await backend?.close().catch(() => {});
+  }
+
+  /**
+   * Answers BackendHooks.onVendorModeChange: puts the live backend back in
+   * the session's own mode at once, with an error event saying the vendor
+   * left it and monad set it again, so the next request the vendor would
+   * have decided itself reaches monad's policy instead. When setting the
+   * mode fails, the backend is stopped with an error event, the way a failed
+   * setMode stops it, and the next prompt starts one that sets the stored
+   * mode or fails. The update that reported the switch is already in the
+   * log, just before this event, unless the store could not write it; the
+   * switch is answered either way. When the store fails while answering
+   * (reading the record, or writing any of these events), the backend is
+   * stopped too, and the store's error goes to the daemon log. A backend
+   * that is no longer the session's live one (isLive: replaced, dropped, or
+   * being closed by close or shutdown), after the wait for it to start or
+   * after its set_mode, is left to whatever stopped or replaced it: nothing
+   * more is sent to it or written about it from here.
+   *
+   * Bounded: within one turn monad sets the mode again on one backend at
+   * most MAX_VENDOR_MODE_RESTORES_PER_TURN times. The next report after
+   * that stops the backend with one error event saying why, and reports
+   * from that backend after it are ignored. Without the bound, a vendor that
+   * reports a disallowed mode after every set_mode keeps monad sending
+   * set_mode and appending events for as long as it runs.
+   */
+  private async restoreVendorMode(id: SessionId, reportedModeId: string): Promise<void> {
+    const session = this.live.get(id);
+    const backend =
+      session?.backend ?? (await session?.backendStarting?.catch(() => undefined));
+    // Only the session's live backend is answered. One stopped, replaced or
+    // being closed while monad waited for it to start, or while the set_mode
+    // below ran, gets no set_mode, event or stop from here: explaining that
+    // stop is up to whatever made it.
+    if (!session || !backend?.setSessionMode || !this.isLive(id, backend)) {
+      return;
+    }
+    let record: SessionRecord | undefined;
+    try {
+      record = this.store.get(id);
+    } catch (error) {
+      // Without the record monad cannot set the session's own mode again,
+      // so the vendor does not keep running in the one it switched to. The
+      // store's error goes to the daemon log (onVendorModeChange).
+      if (this.isLive(id, backend)) {
+        await this.dropBackend(id);
+      }
+      throw error;
+    }
+    if (!record) {
+      return;
+    }
+    const left = `the vendor switched this session to its "${reportedModeId}" mode, which monad's ${record.mode} mode does not allow`;
+    if (session.vendorModeRestores?.backend !== backend) {
+      session.vendorModeRestores = { backend, count: 0, stopped: false };
+    }
+    const restores = session.vendorModeRestores;
+    if (restores.stopped) {
+      return;
+    }
+    if (restores.count >= MAX_VENDOR_MODE_RESTORES_PER_TURN) {
+      restores.stopped = true;
+      // The reason goes in the log before the stop: closing the connection
+      // fails a running turn, and its own error event must come after this.
+      // The stop does not depend on that write: a store that cannot append
+      // must not leave the vendor running in a mode monad does not allow.
+      try {
+        this.appendAndPublish(id, "error", {
+          message: `${left}, after monad had already set the session's mode again ${restores.count} times in this turn, so the session's vendor process was stopped`,
+          reportedModeId,
+        });
+      } finally {
+        if (this.isLive(id, backend)) {
+          await this.dropBackend(id);
+        }
+      }
+      return;
+    }
+    restores.count += 1;
+    let stillReported: string | undefined;
+    try {
+      // A late report of the mode being left must not stop the backend in
+      // the middle of a turn a human just approved (SetSessionModeOptions).
+      stillReported = await backend.setSessionMode(record.mode, {
+        leavingVendorModeId: reportedModeId,
+      });
+    } catch (error) {
+      // Stopped or replaced while the set_mode ran: see the entry check.
+      if (!this.isLive(id, backend)) {
+        return;
+      }
+      // The reason first, then the stop whether or not it was written, as
+      // above.
+      try {
+        this.appendAndPublish(id, "error", {
+          message: `${left}, and setting its mode again failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+          reportedModeId,
+        });
+      } finally {
+        await this.dropBackend(id);
+      }
+      return;
+    }
+    if (!this.isLive(id, backend)) {
+      return;
+    }
+    try {
+      this.appendAndPublish(id, "error", {
+        message: `${left}; monad set the session's mode again`,
+        reportedModeId,
+      });
+    } catch (error) {
+      // The set_mode took, but the log cannot say so. The backend is
+      // stopped rather than run on with a transcript that does not show
+      // what monad did to it; nothing claims the set_mode failed, and the
+      // store's error goes to the daemon log (onVendorModeChange).
+      if (this.isLive(id, backend)) {
+        await this.dropBackend(id);
+      }
+      throw error;
+    }
+    // The vendor's last report during that set_mode still named a mode the
+    // session does not allow. It is answered here, after the event above,
+    // so the log keeps the order things happened in, and under the same
+    // bound; a backend a mode switch has replaced meanwhile is not this one.
+    if (stillReported !== undefined && this.isLive(id, backend)) {
+      await this.restoreVendorMode(id, stillReported);
+    }
+  }
+
   /** Daemon shutdown: closes every live backend without closing sessions. */
   async shutdown(): Promise<void> {
     for (const session of this.live.values()) {
       if (session.backend) {
-        await session.backend.close();
+        await this.closeLiveBackend(session.backend);
       }
     }
     this.live.clear();
@@ -551,6 +926,16 @@ export class SessionManager {
         },
         onError: (payload) => {
           this.appendAndPublish(id, "error", payload);
+        },
+        onVendorModeChange: (reportedModeId) => {
+          // Not awaited by the backend's update handler. Every vendor
+          // failure is handled inside; what can still throw is the store
+          // itself (closed at shutdown), which goes to the daemon log.
+          this.restoreVendorMode(id, reportedModeId).catch((error) => {
+            console.error(
+              `monadd: answering the vendor's switch to "${reportedModeId}" for session ${id} failed: ${errorMessage(error)}`,
+            );
+          });
         },
       };
       session.backendStarting = Promise.resolve(this.createBackend(record, hooks));

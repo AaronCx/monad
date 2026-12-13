@@ -7,6 +7,7 @@ import {
   client,
   methods,
   PROTOCOL_VERSION,
+  type RequestPermissionResponse,
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
@@ -88,12 +89,16 @@ describe("real Claude through monadd (MONAD_E2E=1)", () => {
         .onNotification(methods.client.session.update, (ctx) => {
           updates.push(ctx.params);
         })
-        .onRequest(methods.client.session.requestPermission, (ctx) => ({
-          outcome: {
-            outcome: "selected" as const,
-            optionId: ctx.params.options[0]?.optionId ?? "",
-          },
-        }))
+        .onRequest(methods.client.session.requestPermission, (ctx): RequestPermissionResponse => {
+          // Never approve anything. Choose by kind, never by position: the
+          // first option of a plan approval is an allow (exit-plan-default on
+          // adapter 0.117.1, "auto" on 0.70.0). The prompt needs no tool, so
+          // nothing here should be asked anyway.
+          const reject = ctx.params.options.find((option) => option.kind === "reject_once");
+          return reject
+            ? { outcome: { outcome: "selected", optionId: reject.optionId } }
+            : { outcome: { outcome: "cancelled" } };
+        })
         .connect(stream);
 
       const init = await connection.agent.request(methods.agent.initialize, {
@@ -108,6 +113,22 @@ describe("real Claude through monadd (MONAD_E2E=1)", () => {
         cwd,
         mcpServers: [],
       });
+      // A new vendor session starts in "auto" unless monad sets a mode, and
+      // the vendor echoes a client set_mode only as a config_option_update.
+      // monadd delivers what was logged while the session started to the
+      // creating client, on the session stream, so wait for it there.
+      const modeValues = () =>
+        updates.flatMap((u) =>
+          u.update.sessionUpdate === "config_option_update"
+            ? u.update.configOptions
+                .filter((option) => option.id === "mode")
+                .map((option) => option.currentValue)
+            : [],
+        );
+      await waitFor(
+        () => modeValues().includes("default"),
+        "the vendor's echo of session/set_mode default",
+      );
       const response = await connection.agent.request(methods.agent.session.prompt, {
         sessionId: created.sessionId,
         prompt: [{ type: "text", text: "Reply with the single word: pong" }],
@@ -127,6 +148,9 @@ describe("real Claude through monadd (MONAD_E2E=1)", () => {
         )
         .join("");
       expect(text.toLowerCase()).toContain("pong");
+      // Remote Control is off for every monad session, whatever the user's
+      // settings say, so no session URL reaches the agent text.
+      expect(text).not.toContain("Remote Control");
       connection.close();
     },
     180_000,

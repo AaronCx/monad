@@ -1,6 +1,7 @@
 /**
- * Standalone fake ACP agent over stdio, modeled on the SDK's
- * dist/examples/agent.js but built with the stable agent() builder API.
+ * Standalone fake ACP agent over stdio, modeled on the SDK's example agent
+ * (dist/examples/agent.js in SDK 1.x; 2.x no longer publishes examples) but
+ * built with the stable agent() builder API.
  * Tests spawn it as a subprocess: `bun fake-agent.ts [flags]`. No Claude
  * auth, no network, deterministic output.
  *
@@ -17,9 +18,20 @@
  *   response, like a vendor restoring context.
  *
  * MCP observability for the daemon tests: session/new and session/load
- * append { method, mcpServers } as one JSON line to fake-agent-mcp.jsonl in
- * the session cwd, so tests can assert exactly which mcpServers entries the
- * vendor was handed (including the empty array when injection is skipped).
+ * append { method, mcpServers, _meta } as one JSON line to
+ * fake-agent-mcp.jsonl in the session cwd, so tests can assert exactly which
+ * mcpServers entries the vendor was handed (including the empty array when
+ * injection is skipped) and which session options rode along in _meta.
+ *
+ * Modes, like claude-agent-acp 0.117.1: session/new and session/load answer
+ * with `modes` (currentModeId "auto", the five modes the real vendor
+ * offers, less bypassPermissions when the request's `_meta` sets
+ * claudeCode.options.allowDangerouslySkipPermissions to false), set_mode
+ * rejects a mode the session does not offer, a plan approval offers options
+ * built from the session's modes, and a client-initiated set_mode acks empty
+ * with no current_mode_update. Every set_mode and every
+ * prompt appends one JSON line to fake-agent-modes.jsonl in the session cwd,
+ * so tests can assert which mode was asked for and that it came first.
  *
  * Flags:
  *   --no-load      advertise loadSession: false
@@ -29,7 +41,45 @@
  *   --review       review behavior: on every prompt, call the run_checks
  *                  tool over the injected monad-checks http entry (real
  *                  fetch with the bearer header), then end the message with
- *                  a canned ReviewReport json block
+ *                  a canned ReviewReport json block. A marker in a session's
+ *                  first prompt (the review prompt carries the PR body)
+ *                  changes that session's turns:
+ *                  "fake-agent:exit-plan-once" asks to leave plan mode on the
+ *                  first turn, the way claude-agent-acp 0.117.1 does
+ *                  (ExitPlanMode, its real options); a reject ends that turn
+ *                  "cancelled" with no agent text, as the real vendor does,
+ *                  and later turns review normally.
+ *                  "fake-agent:exit-plan-always" does that on every turn.
+ *                  "fake-agent:exit-plan-dangling-fence" first writes a draft
+ *                  report into a json fence it never closes, then asks to
+ *                  leave plan mode; its later turns answer with only a
+ *                  fenced report carrying another verdict.
+ *                  "fake-agent:cancel-turn" ends every turn "cancelled" with
+ *                  no text and no permission request.
+ *   --modes=a,b    offer exactly these mode ids instead of the real five
+ *   --no-modes     answer session/new and session/load without `modes`
+ *   --refuse-mode=<id>  fail every session/set_mode to that mode
+ *   --report-mode=<id>  answer every session/set_mode with a
+ *                  current_mode_update naming <id> before the empty ack, the
+ *                  way the real vendor reports a mode other than the one
+ *                  asked for
+ *   --refuse-mode-after=<n>  fail every session/set_mode after the first n
+ *   --report-mode-after-set=<id>  a misbehaving vendor: a moment after
+ *                  acknowledging every session/set_mode but the first, send
+ *                  a current_mode_update naming <id>
+ *   --stale-mode-reports=<n>  each of the first n session/set_mode calls
+ *                  after a plan approval switched the session's mode
+ *                  reports that mode again, with a current_mode_update
+ *                  before the empty ack: the late frame claude-agent-acp
+ *                  0.117.1 documents (session-mode.js modeReported: a frame
+ *                  for one change can arrive after a newer mode is recorded)
+ *   --turn-continues-ms=<n>  after a plan approval, the turn goes on for n
+ *                  milliseconds before it ends
+ *
+ * Without --review, a prompt containing "fake-agent:plan-approval" plays a
+ * plan the human approves: the session switches to plan (as after an
+ * approved EnterPlanMode) and then asks to leave it with ExitPlanMode, whose
+ * answer switches the session to the mode the chosen option names.
  */
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -38,6 +88,7 @@ import {
   type AgentContext,
   methods,
   ndJsonStream,
+  type PermissionOption,
   PROTOCOL_VERSION,
   type PromptRequest,
   RequestError,
@@ -48,6 +99,106 @@ const noLoad = process.argv.includes("--no-load");
 const failLoad = process.argv.includes("--fail-load");
 const noMcpHttp = process.argv.includes("--no-mcp-http");
 const reviewBehavior = process.argv.includes("--review");
+const noModes = process.argv.includes("--no-modes");
+
+/** The value of a `--name=value` flag, or undefined when it is absent. */
+function flagValue(name: string): string | undefined {
+  const prefix = `--${name}=`;
+  return process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+}
+
+const offeredModeIds = (
+  flagValue("modes") ?? "default,acceptEdits,plan,auto,bypassPermissions"
+)
+  .split(",")
+  .filter(Boolean);
+const refusedModeId = flagValue("refuse-mode");
+const reportedModeId = flagValue("report-mode");
+const refuseModeAfterFlag = flagValue("refuse-mode-after");
+const refuseModeAfter = refuseModeAfterFlag === undefined ? undefined : Number(refuseModeAfterFlag);
+const reportModeAfterSet = flagValue("report-mode-after-set");
+const staleModeReports = Number(flagValue("stale-mode-reports") ?? "0");
+const turnContinuesMs = Number(flagValue("turn-continues-ms") ?? "0");
+let setModeCalls = 0;
+
+/** For --stale-mode-reports: the mode a session's next set_mode calls report, and how many more do. */
+const staleModeReportBySession = new Map<string, { modeId: string; left: number }>();
+
+/**
+ * The mode ids one session offers. Like claude-agent-acp 0.117.1, a session
+ * opened with `_meta.claudeCode.options.allowDangerouslySkipPermissions:
+ * false` offers no bypassPermissions (createSession's allowBypass).
+ */
+function modeIdsFor(meta: unknown): string[] {
+  const options = (meta as { claudeCode?: { options?: Record<string, unknown> } } | null)
+    ?.claudeCode?.options;
+  return options?.allowDangerouslySkipPermissions === false
+    ? offeredModeIds.filter((id) => id !== "bypassPermissions")
+    : offeredModeIds;
+}
+
+/** The modes each session offers, set by its session/new or session/load. */
+const modeIdsBySession = new Map<string, string[]>();
+
+/** The `modes` field of a session/new or session/load response. */
+function sessionModes(modeIds: string[]) {
+  if (noModes) {
+    return {};
+  }
+  return {
+    modes: {
+      currentModeId: "auto",
+      availableModes: modeIds.map((id) => ({ id, name: id })),
+    },
+  };
+}
+
+/**
+ * ExitPlanMode's options the way claude-agent-acp 0.117.1 builds them from
+ * the session's modes (permissions/options/tools.js), in the order it sends
+ * them (allow_once, then allow_always, then reject_once): leave plan mode for
+ * default; for auto and bypassPermissions where offered, or for acceptEdits
+ * when neither is; or keep planning.
+ */
+function exitPlanModeOptions(sessionId: string): PermissionOption[] {
+  const modeIds = new Set(modeIdsBySession.get(sessionId) ?? []);
+  const elevated = [
+    { optionId: "exit-plan-auto", name: "Yes, and use auto mode", mode: "auto" },
+    { optionId: "exit-plan-bypass", name: "Yes, and bypass permissions", mode: "bypassPermissions" },
+  ].filter((option) => modeIds.has(option.mode));
+  const always: PermissionOption[] =
+    elevated.length > 0
+      ? elevated.map(({ optionId, name }) => ({ optionId, name, kind: "allow_always" }))
+      : [{ optionId: "exit-plan-accept-edits", name: "Yes, auto-accept edits", kind: "allow_always" }];
+  return [
+    { optionId: "exit-plan-default", name: "Yes, manually approve edits", kind: "allow_once" },
+    ...always,
+    { optionId: "reject", name: "No, keep planning", kind: "reject_once" },
+  ];
+}
+
+/** The mode each plan approval option switches to (permissions/effects.js). */
+const EXIT_PLAN_OPTION_MODES: Record<string, string | undefined> = {
+  "exit-plan-default": "default",
+  "exit-plan-auto": "auto",
+  "exit-plan-accept-edits": "acceptEdits",
+  "exit-plan-bypass": "bypassPermissions",
+};
+
+/** Each session's current mode, as the fake last set or switched it. */
+const currentModeBySession = new Map<string, string>();
+
+/**
+ * A switch the vendor makes itself: like the real adapter (session-mode.js
+ * modeReported), a current_mode_update only when the mode changes.
+ */
+async function reportMode(cx: AgentContext, sessionId: string, modeId: string): Promise<void> {
+  if (currentModeBySession.get(sessionId) === modeId) {
+    return;
+  }
+  currentModeBySession.set(sessionId, modeId);
+  await notifyUpdate(cx, sessionId, { sessionUpdate: "current_mode_update", currentModeId: modeId });
+}
 
 interface HttpMcpEntry {
   url: string;
@@ -141,15 +292,157 @@ export const CANNED_REVIEW_REPORT = {
   checks_acknowledged: true,
 } as const;
 
-async function runReviewTurn(cx: AgentContext, params: PromptRequest): Promise<void> {
+/**
+ * The draft report "fake-agent:exit-plan-dangling-fence" leaves in an
+ * unclosed json fence before asking to leave plan mode, and the different
+ * verdict its follow-up turn answers with.
+ */
+const DANGLING_DRAFT_REPORT = {
+  summary: "Draft the cancelled turn left in an unclosed fence.",
+  verdict: "looks_good",
+  findings: [],
+  checks_acknowledged: true,
+} as const;
+const FOLLOW_UP_REPORT = {
+  summary: "Report from the follow-up turn.",
+  verdict: "needs_changes",
+  findings: [],
+  checks_acknowledged: true,
+} as const;
+
+type ReviewTurnBehavior =
+  | "exit-plan-once"
+  | "exit-plan-always"
+  | "exit-plan-dangling-fence"
+  | "cancel-turn";
+
+/** Per-session turn behavior for --review, read from the session's first prompt. */
+const reviewBehaviorBySession = new Map<string, ReviewTurnBehavior | undefined>();
+
+/** Sessions that already asked to leave plan mode. */
+const askedToExitPlan = new Set<string>();
+let exitPlanAsks = 0;
+
+function reviewBehaviorFor(sessionId: string, text: string): ReviewTurnBehavior | undefined {
+  if (!reviewBehaviorBySession.has(sessionId)) {
+    const behavior = (
+      ["exit-plan-once", "exit-plan-always", "exit-plan-dangling-fence", "cancel-turn"] as const
+    ).find((name) => text.includes(`fake-agent:${name}`));
+    reviewBehaviorBySession.set(sessionId, behavior);
+  }
+  return reviewBehaviorBySession.get(sessionId);
+}
+
+/**
+ * Asks to leave plan mode the way claude-agent-acp 0.117.1 does: an
+ * ExitPlanMode tool_call, then session/request_permission with the options
+ * the real vendor builds from the session's modes, in its order (the first
+ * one is an allow). The real vendor
+ * answers a "reject" by failing the tool call and ending the turn
+ * "cancelled" with no agent text. An allow switches the session to the mode
+ * its option names (permissions/effects.js) and reports it the way the
+ * vendor reports a switch it made itself, with a current_mode_update; every
+ * answer but a reject is also reported as text so a test sees it.
+ */
+async function askToExitPlanMode(
+  cx: AgentContext,
+  sessionId: string,
+): Promise<"cancelled" | "end_turn"> {
+  exitPlanAsks += 1;
+  const toolCallId = `exit_plan_${exitPlanAsks}`;
+  askedToExitPlan.add(sessionId);
+  const meta = { claudeCode: { toolName: "ExitPlanMode" } };
+  await notifyUpdate(cx, sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    name: "ExitPlanMode",
+    title: "Approve Plan",
+    kind: "switch_mode",
+    status: "pending",
+    _meta: meta,
+  });
+  const permission = await cx.request(methods.client.session.requestPermission, {
+    sessionId,
+    toolCall: {
+      toolCallId,
+      name: "ExitPlanMode",
+      title: "Approve Plan",
+      kind: "switch_mode",
+      status: "pending",
+    },
+    options: exitPlanModeOptions(sessionId),
+  });
+  const answer =
+    permission.outcome.outcome === "selected" ? permission.outcome.optionId : "cancelled";
+  if (answer === "reject") {
+    await notifyUpdate(cx, sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "failed",
+      rawOutput: "The user doesn't want to proceed with this tool use.",
+      _meta: { claudeCode: { toolName: "ExitPlanMode", nonExecutionKind: "user-rejected" } },
+    });
+    return "cancelled";
+  }
+  const approvedMode = EXIT_PLAN_OPTION_MODES[answer];
+  if (approvedMode !== undefined) {
+    await reportMode(cx, sessionId, approvedMode);
+    if (staleModeReports > 0) {
+      staleModeReportBySession.set(sessionId, { modeId: approvedMode, left: staleModeReports });
+    }
+  }
+  if (turnContinuesMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, turnContinuesMs));
+  }
+  await notifyUpdate(cx, sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: `plan approval answered with ${answer}` },
+  });
+  return "end_turn";
+}
+
+async function runReviewTurn(
+  cx: AgentContext,
+  params: PromptRequest,
+): Promise<"end_turn" | "cancelled"> {
   const sessionId = params.sessionId;
+  const behavior = reviewBehaviorFor(sessionId, promptText(params));
+  if (behavior === "cancel-turn") {
+    return "cancelled";
+  }
+  if (behavior === "exit-plan-dangling-fence") {
+    if (!askedToExitPlan.has(sessionId)) {
+      await notifyUpdate(cx, sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: `Draft:\n\u0060\u0060\u0060json\n${JSON.stringify(DANGLING_DRAFT_REPORT, null, 2)}\n`,
+        },
+      });
+      return askToExitPlanMode(cx, sessionId);
+    }
+    await notifyUpdate(cx, sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: {
+        type: "text",
+        text: `\u0060\u0060\u0060json\n${JSON.stringify(FOLLOW_UP_REPORT, null, 2)}\n\u0060\u0060\u0060\n`,
+      },
+    });
+    return "end_turn";
+  }
+  if (
+    behavior === "exit-plan-always" ||
+    (behavior === "exit-plan-once" && !askedToExitPlan.has(sessionId))
+  ) {
+    return askToExitPlanMode(cx, sessionId);
+  }
   const entry = mcpEntryBySession.get(sessionId);
   if (!entry) {
     await notifyUpdate(cx, sessionId, {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "run_checks failed: no monad-checks entry was injected" },
     });
-    return;
+    return "end_turn";
   }
   await notifyUpdate(cx, sessionId, {
     sessionUpdate: "tool_call",
@@ -188,6 +481,7 @@ async function runReviewTurn(cx: AgentContext, params: PromptRequest): Promise<v
       text: `\u0060\u0060\u0060json\n${JSON.stringify(CANNED_REVIEW_REPORT, null, 2)}\n\u0060\u0060\u0060\n`,
     },
   });
+  return "end_turn";
 }
 
 /**
@@ -196,14 +490,14 @@ async function runReviewTurn(cx: AgentContext, params: PromptRequest): Promise<v
  * real repo as cwd, and the recording must not leave droppings there); the
  * daemon MCP tests use plain temp-dir cwds, which are recorded.
  */
-function recordMcpServers(cwd: string, method: string, mcpServers: unknown): void {
+function recordMcpServers(cwd: string, method: string, mcpServers: unknown, meta: unknown): void {
   try {
     if (existsSync(join(cwd, ".git"))) {
       return;
     }
     appendFileSync(
       join(cwd, "fake-agent-mcp.jsonl"),
-      `${JSON.stringify({ method, mcpServers: mcpServers ?? [] })}\n`,
+      `${JSON.stringify({ method, mcpServers: mcpServers ?? [], _meta: meta ?? null })}\n`,
     );
   } catch {
     // Recording must never break the protocol flow.
@@ -211,11 +505,12 @@ function recordMcpServers(cwd: string, method: string, mcpServers: unknown): voi
 }
 
 /**
- * One JSON line per session/set_mode, written into the session's cwd (same
- * git-checkout guard as recordMcpServers). The backends vendor-mode tests
- * assert exactly which modeId the vendor was asked to enter, and when.
+ * One JSON line per session/set_mode or session/prompt, written into the
+ * session's cwd (same git-checkout guard as recordMcpServers). The backends
+ * vendor-mode tests assert exactly which modeId the vendor was asked to
+ * enter, and that it was asked before any prompt arrived.
  */
-function recordSetMode(sessionId: string, modeId: unknown): void {
+function recordCall(sessionId: string, method: string, modeId?: unknown): void {
   const cwd = cwdBySession.get(sessionId);
   if (!cwd) {
     return;
@@ -226,7 +521,7 @@ function recordSetMode(sessionId: string, modeId: unknown): void {
     }
     appendFileSync(
       join(cwd, "fake-agent-modes.jsonl"),
-      `${JSON.stringify({ method: "session/set_mode", sessionId, modeId })}\n`,
+      `${JSON.stringify({ method, sessionId, ...(modeId === undefined ? {} : { modeId }) })}\n`,
     );
   } catch {
     // Recording must never break the protocol flow.
@@ -310,13 +605,15 @@ const app = agent({ name: "fake-agent" })
     sessions.add(sessionId);
     cwdBySession.set(sessionId, ctx.params.cwd);
     rememberChecksEntry(sessionId, ctx.params.mcpServers);
-    recordMcpServers(ctx.params.cwd, "session/new", ctx.params.mcpServers);
+    recordMcpServers(ctx.params.cwd, "session/new", ctx.params.mcpServers, ctx.params._meta);
+    modeIdsBySession.set(sessionId, modeIdsFor(ctx.params._meta));
+    currentModeBySession.set(sessionId, "auto");
     // The real vendor fires this right after session/new.
     await notifyUpdate(ctx.client, sessionId, {
       sessionUpdate: "available_commands_update",
       availableCommands: [{ name: "compact", description: "Compact the conversation" }],
     });
-    return { sessionId };
+    return { sessionId, ...sessionModes(modeIdsBySession.get(sessionId) ?? []) };
   })
   .onRequest(methods.agent.session.load, async (ctx) => {
     if (failLoad || noLoad) {
@@ -326,7 +623,9 @@ const app = agent({ name: "fake-agent" })
     sessions.add(sessionId);
     cwdBySession.set(sessionId, ctx.params.cwd);
     rememberChecksEntry(sessionId, ctx.params.mcpServers);
-    recordMcpServers(ctx.params.cwd, "session/load", ctx.params.mcpServers);
+    recordMcpServers(ctx.params.cwd, "session/load", ctx.params.mcpServers, ctx.params._meta);
+    modeIdsBySession.set(sessionId, modeIdsFor(ctx.params._meta));
+    currentModeBySession.set(sessionId, "auto");
     // Vendor-side context replay: these must NOT be double-appended to
     // monad's event log (the adapter drops updates while restoring).
     await notifyUpdate(ctx.client, sessionId, {
@@ -337,23 +636,68 @@ const app = agent({ name: "fake-agent" })
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "replayed agent reply from before" },
     });
-    return {};
+    return sessionModes(modeIdsBySession.get(sessionId) ?? []);
   })
-  .onRequest(methods.agent.session.setMode, (ctx) => {
+  .onRequest(methods.agent.session.setMode, async (ctx) => {
+    const { sessionId, modeId } = ctx.params;
+    recordCall(sessionId, "session/set_mode", modeId);
+    if (noModes || !(modeIdsBySession.get(sessionId) ?? []).includes(modeId)) {
+      // The real vendor's wording (session-mode.js selectMode).
+      throw RequestError.invalidParams(undefined, `Mode ${modeId} is not available in this session`);
+    }
+    if (modeId === refusedModeId) {
+      throw RequestError.internalError(undefined, `fake-agent: refusing mode ${modeId}`);
+    }
+    setModeCalls += 1;
+    if (refuseModeAfter !== undefined && setModeCalls > refuseModeAfter) {
+      throw RequestError.internalError(
+        undefined,
+        `fake-agent: refusing set_mode after the first ${refuseModeAfter}`,
+      );
+    }
+    if (reportedModeId !== undefined) {
+      await notifyUpdate(ctx.client, sessionId, {
+        sessionUpdate: "current_mode_update",
+        currentModeId: reportedModeId,
+      });
+    }
+    const stale = staleModeReportBySession.get(sessionId);
+    if (stale !== undefined) {
+      stale.left -= 1;
+      if (stale.left === 0) {
+        staleModeReportBySession.delete(sessionId);
+      }
+      await notifyUpdate(ctx.client, sessionId, {
+        sessionUpdate: "current_mode_update",
+        currentModeId: stale.modeId,
+      });
+    }
+    if (reportModeAfterSet !== undefined && setModeCalls > 1) {
+      setTimeout(() => {
+        void notifyUpdate(ctx.client, sessionId, {
+          sessionUpdate: "current_mode_update",
+          currentModeId: reportModeAfterSet,
+        });
+      }, 2);
+    }
     // Client-initiated set_mode acks empty and emits no current_mode_update
-    // (decision 0007 fact 4); the real vendor behaves exactly like this.
-    recordSetMode(ctx.params.sessionId, ctx.params.modeId);
+    // when it took (decision 0007 fact 4); the real vendor does the same.
+    currentModeBySession.set(sessionId, modeId);
     return {};
   })
   .onRequest(methods.agent.session.prompt, async (ctx) => {
     if (!sessions.has(ctx.params.sessionId)) {
       throw RequestError.invalidParams(undefined, `unknown session ${ctx.params.sessionId}`);
     }
+    recordCall(ctx.params.sessionId, "session/prompt");
     if (reviewBehavior) {
-      await runReviewTurn(ctx.client, ctx.params);
-    } else {
-      await runTurn(ctx.client, ctx.params);
+      return { stopReason: await runReviewTurn(ctx.client, ctx.params) };
     }
+    if (promptText(ctx.params).includes("fake-agent:plan-approval")) {
+      await reportMode(ctx.client, ctx.params.sessionId, "plan");
+      return { stopReason: await askToExitPlanMode(ctx.client, ctx.params.sessionId) };
+    }
+    await runTurn(ctx.client, ctx.params);
     return { stopReason: "end_turn" as const };
   })
   .onNotification(methods.agent.session.cancel, () => {

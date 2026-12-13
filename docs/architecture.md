@@ -41,9 +41,13 @@ reading the worktree, and a detected `bun run typecheck` runs whatever the PR pu
 command line and the tool's configuration format cannot carry code. Decision record 0009 has
 the table.
 
-Every session therefore carries a trust level, `trusted` or `untrusted`, resolved by the caller
-and stored on the session record. An absent or unrecognized value is `untrusted`. Decision
-record 0009 has the resolution rules and what each level allows.
+Every session therefore carries a trust level, `trusted` or `untrusted`, stored on the session
+record. The caller resolves it (the review playbook does, from the pull request's origin or the
+human's `--trust`). When the caller names none, the session manager decides from the mode and
+the directory: a review or fix session is untrusted, and so is an interactive one whose
+directory is inside monad's worktrees root or a pull request session's directory, or is spelled
+as a relative or dotted path. A stored value that is absent or unrecognized reads back
+`untrusted`. Decision record 0009 has the resolution rules and what each level allows.
 
 The same rule governs the fix policy's execute allowlist. It is derived from `package.json`,
 which lives in the worktree the fix session is editing, so it is computed once when the session
@@ -53,11 +57,22 @@ recomputes it from the worktree afterwards, and once the session has been grante
 Decision record 0009 has the reasoning.
 
 The vendor agent is a second boundary. It runs monad's prompt but it is a process monad does not
-control, and whatever monad puts in its `mcpServers` config is exposed by construction: the
-Agent SDK passes that config to the `claude` binary as a command line argument, so it sits in
-the process table. The vendor therefore never holds the daemon token. Each session's checks
-mount takes a token derived for that session alone, so reading it buys running that session's
-own checks and nothing else. Decision record 0009 has the derivation and the measurements.
+control, and whatever monad puts in its `mcpServers` config is handed to that process. (Up to
+adapter 0.70.0 the config also sat in the process table, as a command line argument of the
+`claude` binary; on 0.117.1 it was measured absent from the arguments.) The vendor therefore
+never holds the daemon token. Each session's checks mount takes a token derived for that session
+alone, so reading it buys running that session's own checks and nothing else. Decision record
+0009 has the derivation and the measurements.
+
+monad also decides how the vendor session is opened. Every session gets Remote Control off, the
+vendor's auto mode off and `bypassPermissions` removed, and monad sets the vendor mode (`plan`
+for review, `default` for fix and interactive) before any prompt reaches the vendor; a session
+whose mode cannot be set does not start. Only a plain interactive session in the user's own
+directory (trusted, no pull request) lets the vendor load that directory's own settings, hooks
+and `.mcp.json`. Every other session loads the user's settings only, so a pull request cannot
+bring hooks or MCP servers into its own review. monadd runs one adapter version, the pinned one,
+found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
+Decision records 0005, 0007 and 0009.
 
 ## Persistence
 
@@ -116,7 +131,8 @@ vendor context restore) to live clients. Unknown notifications are dropped by SD
 clients, so non-monad editors are unaffected.
 
 Environment overrides: `MONAD_HOME` moves the state directory, `MONAD_BACKEND_CMD` swaps the
-vendor agent command (integration tests run a fake ACP agent), `MONAD_DAEMON_BIN` tells the
-CLI what to spawn for `monad daemon start`.
+vendor agent command (integration tests run a fake ACP agent) and with it skips the check that
+the adapter is the pinned version, `MONAD_DAEMON_BIN` tells the CLI what to spawn for `monad
+daemon start`.
 
 This document grows as code lands. Decision records live in `docs/decisions/`.

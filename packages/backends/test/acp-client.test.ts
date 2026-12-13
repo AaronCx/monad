@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -11,9 +19,12 @@ import { monadStateDir, type SessionClient, SessionManager, SessionStore } from 
 import type { EventRecord } from "@aaroncx/protocol";
 import {
   BACKEND_CMD_ENV,
+  CLAUDE_AGENT_ACP_VERSION,
+  claudeAgentSearchRoots,
   createClaudeBackend,
   DEFAULT_NODE_DIR,
   resolveBackendCommand,
+  resolveClaudeAgentBin,
 } from "../src/index.ts";
 
 const FIXTURE = new URL("./fixtures/fake-agent.ts", import.meta.url).pathname;
@@ -330,7 +341,7 @@ describe("resolveBackendCommand", () => {
   });
 });
 
-describe("resolveClaudeAgentBin vendor fallback", () => {
+describe("resolveClaudeAgentBin", () => {
   test("the not-installed error names the provisioned vendor path and the one-liner", () => {
     // In a checkout import.meta.dir resolution succeeds, so exercise the
     // error path indirectly: the message contract is what a compiled monadd
@@ -341,19 +352,204 @@ describe("resolveClaudeAgentBin vendor fallback", () => {
     expect(join(monadStateDir({ MONAD_HOME: home }), "vendor")).toBe(`${home}/vendor`);
   });
 
-  test("a provisioned vendor tree under MONAD_HOME is resolvable", () => {
-    const root = mkdtempSync(join(tmpdir(), "monad-vendor-"));
-    const pkgDir = join(root, "vendor", "node_modules", "@agentclientprotocol", "claude-agent-acp");
+  const scratch: string[] = [];
+  afterEach(() => {
+    for (const dir of scratch.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * An adapter installed under `root` with the package shape claude-agent-acp
+   * has had since 0.103.0: exports hold only "." and "./package.json", so the
+   * entry is reachable through the manifest's bin and not as a deep import.
+   * The version is the pinned one unless given. Returns the entry's realpath;
+   * compare with resolvedEntry().
+   */
+  function installAdapter(
+    root: string,
+    bin: unknown = { "claude-agent-acp": "dist/index.js" },
+    version: string = CLAUDE_AGENT_ACP_VERSION,
+  ): string {
+    const pkgDir = join(root, "node_modules", "@agentclientprotocol", "claude-agent-acp");
     mkdirSync(join(pkgDir, "dist"), { recursive: true });
-    writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@agentclientprotocol/claude-agent-acp", version: "0.0.0-test", main: "dist/index.js" }));
-    writeFileSync(join(pkgDir, "dist", "index.js"), "// test stub\n");
-    const resolved = Bun.resolveSync(
-      "@agentclientprotocol/claude-agent-acp/dist/index.js",
-      join(monadStateDir({ MONAD_HOME: root }), "vendor"),
+    writeFileSync(
+      join(pkgDir, "package.json"),
+      JSON.stringify({
+        name: "@agentclientprotocol/claude-agent-acp",
+        version,
+        type: "module",
+        bin,
+        exports: { ".": { import: "./dist/lib.js" }, "./package.json": "./package.json" },
+      }),
     );
-    // Bun.resolveSync returns the realpath (/private/var/...) while tmpdir()
-    // reports the /var symlink, so compare realpaths.
-    expect(resolved).toBe(realpathSync(join(pkgDir, "dist", "index.js")));
-    rmSync(root, { recursive: true, force: true });
+    writeFileSync(join(pkgDir, "dist", "index.js"), "// test stub\n");
+    writeFileSync(join(pkgDir, "dist", "lib.js"), "// test stub\n");
+    return realpathSync(join(pkgDir, "dist", "index.js"));
+  }
+
+  /**
+   * A root whose node_modules holds no adapter. The empty node_modules also
+   * keeps Bun's auto-install out of resolution, which would otherwise answer
+   * from the global install cache when run outside `bun test`.
+   */
+  function rootWithoutAdapter(): string {
+    const root = mkdtempSync(join(tmpdir(), "monad-no-adapter-"));
+    scratch.push(root);
+    mkdirSync(join(root, "node_modules"));
+    return root;
+  }
+
+  /**
+   * resolveClaudeAgentBin as a realpath: tmpdir() is behind the /var
+   * symlink on macOS, and which spelling Bun.resolveSync returns depends on
+   * how the package is linked.
+   */
+  function resolvedEntry(env: Record<string, string | undefined>, roots: string[]): string {
+    return realpathSync(resolveClaudeAgentBin(env, roots));
+  }
+
+  function rootWithAdapter(): { root: string; entry: string } {
+    const root = rootWithoutAdapter();
+    return { root, entry: installAdapter(root) };
+  }
+
+  test("searches the checkout's backends package, then the vendor tree, never the working directory", () => {
+    const home = "/tmp/monad-vendor-roots-test";
+    expect(claudeAgentSearchRoots({ MONAD_HOME: home })).toEqual([
+      join(import.meta.dir, ".."),
+      join(home, "vendor"),
+    ]);
+  });
+
+  test("a compiled monadd searches only the vendor tree", () => {
+    // Verify finding V2-2: inside the binary import.meta.dir is /$bunfs/root,
+    // and resolving from there went through the daemon's working directory.
+    const home = "/tmp/monad-vendor-roots-test";
+    expect(claudeAgentSearchRoots({ MONAD_HOME: home }, "/$bunfs/root")).toEqual([join(home, "vendor")]);
+  });
+
+  test("a pinned adapter outside a root's own node_modules is never used", () => {
+    // Verify finding V2-2: module resolution walked up from a root into any
+    // ancestor's node_modules, so a directory monad does not control could
+    // supply the adapter by declaring the pinned version.
+    const outside = rootWithoutAdapter();
+    installAdapter(outside);
+    const home = join(outside, "monad-home");
+    const vendorRoot = join(home, "vendor");
+    mkdirSync(vendorRoot, { recursive: true });
+    expect(() => resolveClaudeAgentBin({ MONAD_HOME: home }, [vendorRoot])).toThrow(
+      "claude-agent-acp is not installed anywhere monadd can see",
+    );
+  });
+
+  test("a daemon started inside a tree that carries the pinned adapter does not run it", () => {
+    // Verify finding V2-2's scenario: the CLI starts monadd in the shell's
+    // directory, which can be a cloned repo or a PR worktree with
+    // node_modules committed.
+    const tree = rootWithoutAdapter();
+    installAdapter(tree);
+    const inside = join(tree, "sub", "dir");
+    mkdirSync(inside, { recursive: true });
+    const env = { MONAD_HOME: rootWithoutAdapter() };
+    const previous = process.cwd();
+    process.chdir(inside);
+    try {
+      expect(() => resolveClaudeAgentBin(env, claudeAgentSearchRoots(env, "/$bunfs/root"))).toThrow(
+        "claude-agent-acp is not installed anywhere monadd can see",
+      );
+      expect(resolvedEntry(env, claudeAgentSearchRoots(env)).startsWith(realpathSync(tree))).toBe(false);
+    } finally {
+      process.chdir(previous);
+    }
+  });
+
+  test("the package shape exports no deep path to the entry", () => {
+    const { root } = rootWithAdapter();
+    expect(() =>
+      Bun.resolveSync("@agentclientprotocol/claude-agent-acp/dist/index.js", root),
+    ).toThrow();
+  });
+
+  for (const [index, label] of ["checkout", "vendor tree"].entries()) {
+    test(`finds the entry through bin when only the ${label} root has the adapter`, () => {
+      const roots = [rootWithoutAdapter(), rootWithoutAdapter()];
+      const entry = installAdapter(roots[index] as string);
+      expect(resolvedEntry({ MONAD_HOME: rootWithoutAdapter() }, roots)).toBe(entry);
+    });
+  }
+
+  test("an earlier root wins over a later one", () => {
+    const first = rootWithAdapter();
+    const second = rootWithAdapter();
+    const third = rootWithAdapter();
+    const env = { MONAD_HOME: rootWithoutAdapter() };
+    expect(resolvedEntry(env, [first.root, second.root, third.root])).toBe(first.entry);
+    expect(resolvedEntry(env, [rootWithoutAdapter(), second.root, third.root])).toBe(
+      second.entry,
+    );
+  });
+
+  test("a bin given as a plain string is read too", () => {
+    const root = rootWithoutAdapter();
+    const entry = installAdapter(root, "dist/index.js");
+    expect(resolvedEntry({ MONAD_HOME: rootWithoutAdapter() }, [root])).toBe(entry);
+  });
+
+  test("a provisioned vendor tree under MONAD_HOME is resolvable", () => {
+    const home = rootWithoutAdapter();
+    const entry = installAdapter(join(home, "vendor"));
+    const env = { MONAD_HOME: home };
+    // The checkout root holds the repo's own install here, so search as a
+    // compiled monadd does: the vendor root alone.
+    expect(resolvedEntry(env, claudeAgentSearchRoots(env, "/$bunfs/root"))).toBe(entry);
+  });
+
+  test("no adapter under any root gives the actionable provisioning error", () => {
+    const home = rootWithoutAdapter();
+    const vendorRoot = join(home, "vendor");
+    mkdirSync(join(vendorRoot, "node_modules"), { recursive: true });
+    const roots = [rootWithoutAdapter(), rootWithoutAdapter(), vendorRoot];
+    expect(() => resolveClaudeAgentBin({ MONAD_HOME: home }, roots)).toThrow(
+      `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add @agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
+    );
+  });
+
+  test("an adapter of another version is passed over for the pinned one in a later root", () => {
+    // Verify finding V1-3: a vendor tree provisioned for an older monad
+    // (decision record 0007 records 0.70.0 there) was run with no version
+    // check, and its permission requests are not the shapes the policy was
+    // verified against.
+    const stale = rootWithoutAdapter();
+    installAdapter(stale, undefined, "0.70.0");
+    const pinned = rootWithAdapter();
+    expect(resolvedEntry({ MONAD_HOME: rootWithoutAdapter() }, [stale, pinned.root])).toBe(
+      pinned.entry,
+    );
+  });
+
+  test("only other versions anywhere: refused, naming what was found and how to provision", () => {
+    const home = rootWithoutAdapter();
+    const vendorRoot = join(home, "vendor");
+    mkdirSync(join(vendorRoot, "node_modules"), { recursive: true });
+    installAdapter(vendorRoot, undefined, "0.70.0");
+    const checkoutRoot = rootWithoutAdapter();
+    installAdapter(checkoutRoot, "dist/index.js", "0.118.0");
+    // The package directory inside the root, where monadd read it.
+    const found = (root: string) => join(root, "node_modules", "@agentclientprotocol", "claude-agent-acp");
+    expect(() =>
+      resolveClaudeAgentBin({ MONAD_HOME: home }, [rootWithoutAdapter(), checkoutRoot, vendorRoot]),
+    ).toThrow(
+      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only 0.118.0 at ${found(checkoutRoot)}, 0.70.0 at ${found(vendorRoot)}. Provision it with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add @agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
+    );
+  });
+
+  test("the provisioning hint names the version the lockfile installed", () => {
+    const manifest = Bun.resolveSync(
+      "@agentclientprotocol/claude-agent-acp/package.json",
+      join(import.meta.dir, "..", "src"),
+    );
+    const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
+    expect(CLAUDE_AGENT_ACP_VERSION).toBe(version);
   });
 });

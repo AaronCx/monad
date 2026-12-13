@@ -1,0 +1,181 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Subprocess } from "bun";
+import {
+  type ClientConnection,
+  client,
+  methods,
+  PROTOCOL_VERSION,
+} from "@agentclientprotocol/sdk";
+import { createHttpStream } from "@aaroncx/engine/transport";
+import type { SessionRecord } from "@aaroncx/protocol";
+
+/**
+ * Decision record 0009 through the real monadd with the fake ACP agent as the
+ * backend. monadd's session/new (what `monad run` and an editor through
+ * `monad acp-stdio` both reach) names no trust level, so the daemon decides
+ * it from the cwd: inside monad's own worktrees root the session is
+ * untrusted, and the vendor session is opened with the user settings tier
+ * only and strict MCP config, never with the PR's project settings, hooks or
+ * `.mcp.json`. The fake agent records the `_meta` of every session/new in
+ * <cwd>/fake-agent-mcp.jsonl.
+ */
+
+const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
+const FAKE_AGENT = new URL(
+  "../../../packages/backends/test/fixtures/fake-agent.ts",
+  import.meta.url,
+).pathname;
+
+/** The options a plain interactive session in the user's own directory gets. */
+const USER_CONFIG_META = {
+  claudeCode: {
+    options: {
+      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      allowDangerouslySkipPermissions: false,
+    },
+  },
+};
+
+/** The options every other session gets. */
+const USER_TIER_ONLY_META = {
+  claudeCode: {
+    options: {
+      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      allowDangerouslySkipPermissions: false,
+      settingSources: ["user"],
+      strictMcpConfig: true,
+    },
+  },
+};
+
+interface RunningDaemon {
+  proc: Subprocess<"ignore", "pipe", "pipe">;
+  port: number;
+  token: string;
+}
+
+async function waitFor(
+  condition: () => boolean | Promise<boolean>,
+  label: string,
+  timeoutMs = 15_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await condition()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+async function bootDaemon(home: string): Promise<RunningDaemon> {
+  const infoPath = join(home, "monadd.json");
+  const proc = Bun.spawn([process.execPath, DAEMON_MAIN, "--port", "0", "--foreground"], {
+    env: {
+      ...process.env,
+      MONAD_HOME: home,
+      MONAD_BACKEND_CMD: [process.execPath, FAKE_AGENT].join(" "),
+    },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  await waitFor(() => existsSync(infoPath), "monadd.json to appear");
+  const info = JSON.parse(readFileSync(infoPath, "utf8")) as { port: number };
+  const token = readFileSync(join(home, "token"), "utf8").trim();
+  return { proc, port: info.port, token };
+}
+
+function recordedMeta(cwd: string): unknown[] {
+  const file = join(cwd, "fake-agent-mcp.jsonl");
+  if (!existsSync(file)) {
+    return [];
+  }
+  return readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { _meta: unknown })._meta);
+}
+
+let home: string;
+let elsewhere: string;
+let daemon: RunningDaemon;
+let connection: ClientConnection;
+
+async function newSession(cwd: string): Promise<string> {
+  const response = await connection.agent.request(methods.agent.session.new, {
+    cwd,
+    mcpServers: [],
+  });
+  return response.sessionId;
+}
+
+async function storedSession(sessionId: string): Promise<SessionRecord | undefined> {
+  const response = await fetch(`http://127.0.0.1:${daemon.port}/v1/sessions`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+  });
+  const { sessions } = (await response.json()) as { sessions: SessionRecord[] };
+  return sessions.find((record) => record.id === sessionId);
+}
+
+beforeAll(async () => {
+  home = mkdtempSync(join(tmpdir(), "monad-trust-it-"));
+  elsewhere = mkdtempSync(join(tmpdir(), "monad-trust-it-cwd-"));
+  daemon = await bootDaemon(home);
+  connection = client({ name: "trust-test-client" })
+    .onNotification(methods.client.session.update, () => {})
+    .onRequest(methods.client.session.requestPermission, () => {
+      throw new Error("unexpected permission request");
+    })
+    .connect(
+      createHttpStream(`http://127.0.0.1:${daemon.port}/acp`, {
+        headers: { Authorization: `Bearer ${daemon.token}` },
+      }),
+    );
+  await connection.agent.request(methods.agent.initialize, {
+    protocolVersion: PROTOCOL_VERSION,
+    clientCapabilities: {},
+  });
+}, 30_000);
+
+afterAll(async () => {
+  connection?.close();
+  daemon.proc.kill();
+  await daemon.proc.exited;
+  rmSync(home, { recursive: true, force: true });
+  rmSync(elsewhere, { recursive: true, force: true });
+});
+
+describe("session/new from an ACP client", () => {
+  test("in a plain directory: trusted, with the user's own config", async () => {
+    const cwd = join(elsewhere, "my-repo");
+    mkdirSync(cwd);
+    const sessionId = await newSession(cwd);
+    expect((await storedSession(sessionId))?.trust).toBe("trusted");
+    expect(recordedMeta(cwd)).toEqual([USER_CONFIG_META]);
+  }, 20_000);
+
+  test("inside the worktrees root: untrusted, with the user tier only", async () => {
+    const worktree = join(home, "worktrees", "0123456789ab", "0193f0c0-0000-7000-8000-00000000aaaa");
+    mkdirSync(worktree, { recursive: true });
+    const sessionId = await newSession(worktree);
+    expect((await storedSession(sessionId))?.trust).toBe("untrusted");
+    expect(recordedMeta(worktree)).toEqual([USER_TIER_ONLY_META]);
+  }, 20_000);
+
+  test("through a symlink into the worktrees root: untrusted, with the user tier only", async () => {
+    const worktree = join(home, "worktrees", "0123456789ab", "0193f0c0-0000-7000-8000-00000000bbbb");
+    mkdirSync(worktree, { recursive: true });
+    const link = join(elsewhere, "innocent-name");
+    symlinkSync(worktree, link);
+    const sessionId = await newSession(link);
+    expect((await storedSession(sessionId))?.trust).toBe("untrusted");
+    // The vendor runs in the link; its recording lands in the real directory.
+    expect(recordedMeta(worktree)).toEqual([USER_TIER_ONLY_META]);
+  }, 20_000);
+});

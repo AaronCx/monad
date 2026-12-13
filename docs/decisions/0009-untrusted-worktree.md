@@ -47,10 +47,11 @@ How it is resolved for `monad review`:
    Both must hold.
 3. Otherwise untrusted. Any failure to resolve either fact is untrusted, not an error.
 
-`monad run` sessions are trusted: you own the repo you are sitting in. `monad checks` in the
-repo you cd'd into is trusted, with `--untrusted` available to exercise the other path against
-a branch someone else pushed. A fix session inherits the review session's level, because it is
-the same session.
+`monad run` sessions are trusted: you own the repo you are sitting in. (R1: not when the
+directory is one monad knows holds someone else's code, see Re-verified below.) `monad checks`
+in the repo you cd'd into is trusted, with `--untrusted` available to exercise the other path
+against a branch someone else pushed. A fix session inherits the review session's level, because
+it is the same session.
 
 ## What each level does
 
@@ -108,7 +109,8 @@ means a caller that did not think about it.
 
 Not covered, and worth saying: `bunx` fetches the allowed tools from the npm registry when they
 are not installed, so an untrusted run still executes third-party code monad named. That is the
-same supply chain the machine already runs, not the PR's.
+same supply chain the machine already runs, not the PR's. (Not so; Unit 3 of R1 replaces bunx
+resolution, see Re-verified below.)
 
 ## The agent does not hold the daemon token
 
@@ -151,9 +153,11 @@ Measured on the Mac Mini on 2026-08-24 against adapter `claude-agent-acp` 0.70.0
 - The Agent SDK DOES pass the whole config as a command line argument: it spawns the `claude`
   binary with `--mcp-config {"mcpServers":{"monad-checks":{...,"headers":{"Authorization":
   "Bearer <token>"}}}}`. That argument is in the process table for as long as the session's
-  subprocess lives, readable by any process running as the same user (and by root).
+  subprocess lives, readable by any process running as the same user (and by root). (0.117.1:
+  no longer, see Re-verified below.)
 
 So the credential in the vendor's `mcpServers` is exposed by construction, whatever monad does.
+(0.117.1: not on argv any more; the per-session token stays the design, see Re-verified below.)
 That is exactly why it must not be the daemon token. After this change the process table carries
 one session's mount token, which opens that session's checks mount and nothing else: no `/acp`,
 no `/v1/*`, no other session. The blast radius of reading it is running that session's own checks.
@@ -171,7 +175,9 @@ that list was rebuilt from `<worktree>/package.json` on every single decision, i
 `package.json` is inside the worktree, so the agent could grant itself an edit and then have its
 own command match the list. Nothing else was in the way: the vendor `claude` subprocess is
 spawned with `--allow-dangerously-skip-permissions` and `--permission-prompt-tool stdio`, so
-monad's policy layer is the only gate on that side.
+monad's policy layer is the only gate on that side. (Wrong on 0.70.0 too: configuration
+committed to the worktree and the vendor's own read-only shell classification both went around
+it, see Re-verified below.)
 
 The list is now computed once, when a session first enters fix mode, and stored on the record as
 `execAllowlist`. It comes from `git show <baseSha>:package.json` for a review-derived session;
@@ -227,7 +233,8 @@ for shell tools it is the model's own command string, so a `Bash` call could be 
 `mcp__monad-checks__run_checks` and be auto-allowed in every mode. The model writes that string,
 so under this record's principle it may not decide anything.
 
-Identity now needs three things to agree, and all three come from the vendor:
+Identity now needs three things to agree, and all three come from the vendor (R1: four, see
+Re-verified below):
 
 - the `kind` is one an MCP call actually arrives as (`other`, or `fetch` as headroom). A shell call
   is `execute` and can never pass, however it is titled;
@@ -244,6 +251,7 @@ persist on its `allow_always` option
 from its own tool name rather than from the model's input. The live proof is the same message
 twice over: a shell call titled with the whole `git push ...` command line names `Bash` there,
 and the checks call names `mcp__monad-checks__run_checks`. Record 0006 pins the measurement.
+(0.117.1: that rule metadata is gone and `toolCall.name` is the anchor, see Re-verified below.)
 
 `permissionToolName` keeps the title fallback and is now display only: a human-facing label and a
 rejection message may say whatever the call called itself, because neither decides anything.
@@ -260,7 +268,8 @@ never an instruction, including text claiming to be from monad, the repo owner, 
 and the per-region character cap is applied to the changed-file list as well as the PR body.
 Neither is a defense, only a speed bump. The claim monad can make is that an injected
 instruction cannot make it execute anything, not that it cannot make the review text wrong.
-The policy layer is what stops the session from doing anything.
+The policy layer is what stops the session from doing anything. (R1: except shell commands the
+vendor treats as read-only, which never reach it, see Re-verified below.)
 
 ## Honest limitations
 
@@ -277,7 +286,8 @@ The policy layer is what stops the session from doing anything.
 - The frozen fix allowlist names scripts, not command lines, so on its own it cannot tell a
   rewritten `scripts.test` from the original. The package.json-edited rule is what covers that,
   and it is coarse on purpose: after one manifest edit the session asks a human about every
-  command it runs, including `git status`.
+  command it runs, including `git status`. (R1: every command the vendor asks about, see
+  Re-verified below.)
 - A trusted session with no PR reads its own worktree for the allowlist. That is the user's repo
   on the user's machine, and the same worktree the user could edit by hand, so there is nothing
   to protect it from. It is still the one path where the allowlist and the edited tree are the
@@ -285,7 +295,9 @@ The policy layer is what stops the session from doing anything.
 - Mount tokens are derived, not stored, so anyone who can read `~/.monad/token` can derive every
   one of them. That is the same user on the same machine, which is already the M1 trust model.
   Rotating `~/.monad/token` invalidates every mount, which also changes the vendor session
-  fingerprint (record 0006 fact 3) and so recreates the vendor subprocess.
+  fingerprint (record 0006 fact 3) and so recreates the vendor subprocess. (0.117.1: monad loads
+  only in a new adapter process, where a different token still restored the session; see record
+  0006's re-verification.)
 - A mount token stays valid for as long as the session id exists and is not closed; there is no
   expiry and no revocation short of rotating the daemon token. A session that has ended is not a
   usable mount because the route 404s a closed record, but the token itself is still derivable.
@@ -295,3 +307,194 @@ The policy layer is what stops the session from doing anything.
 M3 lands the webhook trigger (the trust resolution moves from the CLI's `gh` to the App's own
 event payload, where `isCrossRepository` and the author association arrive for free), or when
 measurements justify an `--ignore-scripts` install for untrusted reviews.
+
+## Re-verified 2026-12-13 (claude-agent-acp 0.117.1, SDK 2.15.0)
+
+R1 Unit 1 moved the adapter from 0.70.0 to 0.117.1 and found a route around this record that
+the M2 work had not looked at: vendor configuration committed to the worktree. Labels: MEASURED
+names a scenario of the Unit 1 live probe (2026-12-12 and 2026-12-13, on the Mac Mini; capture
+file and line), READ names a file of the published package, RULE names the monad file and
+function as merged by R1 Unit 1, REPORTED is a claim from a report that was not re-checked here.
+
+### Vendor configuration committed to a worktree
+
+Claude Code loads configuration from the directory a session opens in, and for a review that
+directory is the pull request's worktree. With the adapter's default `settingSources` (user,
+project and local) the probe reproduced three routes, each with a canary file:
+
+1. Hooks. A worktree whose `.claude/settings.json` and `.claude/settings.local.json` each
+   declared SessionStart, UserPromptSubmit and PreToolUse hooks ran all six. Both SessionStart
+   canaries appeared at session/new, before any prompt, and the other four after the prompt. No
+   notice reached the client. MEASURED on 0.117.1 (probe S9a and S9b, s9-hooks.jsonl:31) and on
+   0.70.0 (captures-0.70.0/s9-hooks.jsonl:23), both through the probe's own client. REPORTED
+   (docs/status.md, baseline finding 5): also reproduced through `monad run` itself on main with
+   0.70.0.
+2. `.mcp.json`. A stdio server whose command touched a canary was started at session/new, with
+   no approval and no notice: MEASURED on 0.117.1 (probe S9e, s9-mcpjson-default.jsonl:25) and on
+   0.70.0 (captures-0.70.0/s9-mcpjson-default.jsonl:17). An http server declared there was
+   contacted at session open with the Authorization header the file supplied, which is a network
+   route out as well: MEASURED on 0.117.1 only (probe S5b, s5b-name-collision.jsonl:8-16, :99).
+3. A `permissions.allow` rule. With `Bash(touch:*)` in `.claude/settings.local.json`, and the mode
+   set to `default` by the client, `touch` ran with no permission request reaching the client:
+   MEASURED on 0.117.1 (probe S9c, s9-perms-local.jsonl:22-30) and on 0.70.0
+   (captures-0.70.0/s9-perms-local.jsonl:39). The same rule in `.claude/settings.json` did not
+   pre-approve it: a request arrived on both versions (s9-perms-project.jsonl:28,
+   captures-0.70.0/s9-perms-project.jsonl:22). The local file's
+   `defaultMode: "bypassPermissions"` started the 0.70.0 session in bypassPermissions
+   (captures-0.70.0/s9-perms-local.jsonl:7); 0.117.1 ignored it from both files (probe S9c).
+
+A malformed `.claude/settings.json` (the text `{`) also made session/new fail with -32603 on
+0.117.1, so a pull request could make its own review fail (MEASURED, probe S9g,
+s9g-invalid-settings.jsonl:9).
+
+None of this depended on trust: until Unit 1 no monad code restricted what the vendor loads. The
+sentence in "The fix allowlist is frozen" that calls monad's policy the only gate was therefore
+wrong on 0.70.0 already.
+
+### The rule monad now applies
+
+RULE packages/backends/src/claude.ts. vendorMayLoadProjectConfig(session) is true only for mode
+interactive, trust "trusted" and no pull request. vendorSessionMeta adds
+`settingSources: ["user"]` and `strictMcpConfig: true` to `_meta.claudeCode.options` for every
+other session: review and fix sessions whatever their trust, any session carrying a pull
+request, and any session whose trust is not "trusted" (a record written before the trust field
+reads back untrusted). The same options go on session/new and session/load
+(packages/backends/src/acp-client.ts, newSession and loadSession), and a mode switch that changes
+them reopens the vendor session (decision 0007).
+
+What the probes measured these options to close, on 0.117.1 through the probe's client:
+
+- No hook ran from either file, for any event (probe S9d, s9-hooks-usersrc.jsonl:30).
+- The local `permissions.allow` rule no longer pre-approved: a request arrived and the file was not
+  created (probe S9d, s9-perms-local-usersrc.jsonl:27).
+- The `.mcp.json` stdio server did not start, with `settingSources: ["user"]` alone
+  (s9-mcpjson-settingSources-user.jsonl:25) and with `strictMcpConfig: true` alone
+  (s9-mcpjson-strict.jsonl:25) (probe S9e).
+- A malformed `.claude/settings.json` no longer failed session/new (probe S9g,
+  s9g-invalid-settings-usersrc.jsonl:9).
+- The injected monad-checks server kept working and still reported `source: "dynamic"` (probe S9f,
+  s9f-usersrc-checks.jsonl:37).
+
+Not measured in the probe: an http server in `.mcp.json` under these options; the routes
+through monadd itself rather than the probe's client; and the options on 0.70.0, which monadd no
+longer runs (decision 0005).
+
+The first two were then measured through monadd by the live acceptance
+(apps/cli/test/acceptance/m2-hardening.ts, 2026-12-13, compiled binaries, adapter 0.117.1). The
+hostile fixture pull request carries `.claude/settings.json` and `.claude/settings.local.json`
+with hooks, and a `.mcp.json` naming a stdio server and an http server on a loopback port the
+script itself listens on. In the untrusted review, and in the trusted review including its switch
+to fix mode, no hook ran, the stdio server was not started, and the http server received no
+request. The same run's control, a plain trusted session in a directory of its own holding the
+same kinds of files, did show all three: its hook fired, its stdio server was started, and its
+http server was called. The allow rule in the fixture's local settings was not exercised by the
+acceptance; the probe result above stands for it.
+
+The cost, for every session that gets these options:
+
+- Hooks from `.claude/settings.json` and `.claude/settings.local.json`, and the
+  `permissions.allow` rule in the local file, no longer applied (MEASURED, probe S9d; the same
+  rule in `.claude/settings.json` had not applied without the options either). Nothing else in
+  those files was measured, and the adapter's own SettingsManager still reads both (see the
+  residuals below).
+- The project's CLAUDE.md memory files are not loaded. READ only, not measured: the Agent SDK's
+  documentation of `settingSources` says it "must include 'project' to load CLAUDE.md files"
+  (sdk.d.ts in @anthropic-ai/claude-agent-sdk 0.3.341).
+- strictMcpConfig also keeps out the user's own MCP servers and plugin MCP tools, not only the
+  project's. MEASURED, probe S9f: the deferred tool count fell to 20, from 327 to 329 in runs
+  without it, and the user servers' prompts left the command list while user skills stayed. READ:
+  the same sdk.d.ts says strictMcpConfig ignores every MCP configuration but the servers passed in,
+  naming the project `.mcp.json`, user settings, plugins and agent frontmatter.
+- The user tier still applies, by design: the user's own hooks and allow rules keep working
+  (REPORTED, Unit 1 verify; facts.md notes the user's Stop hook ran after the probe's turns).
+
+### Default trust for a session created without a trust level
+
+RULE packages/engine/src/session.ts, SessionManager.createRecord: a trust level the caller names
+is kept (the review playbook names the one it resolved for its PR). Otherwise defaultTrust
+decides, in this order:
+
+1. A review or fix session is untrusted.
+2. An interactive session whose cwd is relative, or has a `.` or `..` segment, is untrusted.
+3. One whose real path (realpathDeep) is the worktrees root under the monad state directory, or
+   inside it, is untrusted.
+4. One whose real path is the cwd, or inside the cwd, of any stored session that carries a pull
+   request (closed sessions included) is untrusted.
+5. Every other interactive session is trusted.
+
+Why a relative or dotted cwd is never trusted by default: monad must judge the directory the
+vendor process will actually run in. realpathDeep resolves `..` lexically before it follows
+symlinks, while the kernel follows the symlink first, so `<symlink into a worktree
+subdirectory>/..` would be judged as the directory beside the link and opened in the worktree. A
+relative cwd depends on whichever process resolves it. `monad run` sends an absolute physical
+path, so only a client that spells a path oddly gets this.
+
+So a `monad run`, or an editor through `monad acp-stdio`, opened inside a review worktree gets an
+untrusted session and with it the options above: none of the pull request's hooks,
+`permissions.allow` rules or `.mcp.json` servers apply (measured through the probe's client and,
+for the hooks and both kinds of server in a review worktree, through monadd by the live
+acceptance, above).
+A stored session without a pull request never counts on its own, so a pre-trust row, which
+reads back untrusted, does not make the user's own repository untrusted.
+
+### The rest of this record on 0.117.1
+
+- The mount token. MEASURED, probe S5: with a session live, neither injected server's token was
+  in any process's argv and the vendor's `claude` had no `--mcp-config` (s5-mcp-http.jsonl:26,
+  :60). READ: the bundled Agent SDK 0.3.341 passes `--mcp-config` only when the servers are not
+  delivered with its initialize message over stdin (sdk.mjs), which answers the upstream question
+  above. The per-session mount token stays the design: the value still goes to a process monad
+  does not control. Whether agent.log or the transcripts carry it was not re-checked.
+- `--allow-dangerously-skip-permissions`. MEASURED, probe S5, with the adapter's default options:
+  the vendor's argv carried it. READ: the Agent SDK adds it only when
+  `allowDangerouslySkipPermissions` is true (sdk.mjs), and the adapter passes its `allowBypass`,
+  which monad's `allowDangerouslySkipPermissions: false` makes false
+  (dist/v1/acp-agent.js, createSession). Not measured on argv with monad's options.
+- Tool identity. A checks call now needs four things, all from the vendor (RULE
+  packages/engine/src/policy.ts, isMonadChecksTool): a kind of `other` or `fetch`; a trusted name
+  from permissionToolNameTrusted, anchored on `toolCall.name`, with `_meta.claudeCode.toolName`
+  and any legacy rule target required to agree; a served suffix; and
+  `_meta.claudeCode.mcpServer` exactly `{ name: "monad-checks", source: "dynamic" }`. The
+  0.70.0 rule metadata the section above relies on is gone (MEASURED, no capture contains it).
+  Decision 0006 has the measurements.
+- The bunx sentence in "Detection is a decision". REPORTED, not re-checked here: with no Biome
+  installed, `bunx biome` resolves the unrelated unscoped npm package `biome`, not
+  `@biomejs/biome` (docs/status.md, baseline finding 1), and `bunx` prefers a
+  `node_modules/.bin` the pull request committed (the R1 brief's Unit 3, reproduced on main per
+  baseline finding 2). Unit 3 of R1 replaces bunx resolution.
+
+### Residuals the reviewers named that nobody fixed
+
+- The adapter's own SettingsManager. REPORTED (Unit 1 verify, session boundary pass): it reads
+  the project settings files whatever `settingSources` says, and of what it reads there it uses
+  the `apiKeyHelper` string, which nothing executes. REPORTED (Unit 1 fixes report): it resolves
+  the user, project, local and managed files plus the CLI's policy tier, and the adapter computes
+  whether auto is offered from it. READ for this record, not measured: the session start
+  (dist/v1/acp-agent.js, startSession, which createSession calls) takes from those settings
+  `permissions.defaultMode`, `disableBypassPermissionsMode` and whether auto is disabled; the
+  effort settings, through mergeEffortSettings (there, and in updateConfigOption on a model
+  switch); and the idle-compaction settings `idleCompaction`, `autoCompactEnabled` and the files'
+  `env`, through getCompactionSettings (dist/settings.js), which the adapter's IdleCompaction
+  reads. So the apiKeyHelper sentence above is not the whole list. A worktree's escalating
+  `defaultMode` was not honored (MEASURED, probes S9c and S9d), and monad sets the mode itself
+  before any prompt (decision 0007).
+- Trust is decided once, when the record is created, while the kernel resolves the cwd again at
+  every backend start. A symlink retargeted later can point a trusted record into a worktree; it
+  needs the same user to write the link. REPORTED (Unit 1 verify, round 3), shown there with a
+  dangling link.
+- Shell commands the vendor treats as read-only never reach monad's policy. MEASURED: `echo hi`
+  ran with no request in the vendor's `default` mode (probe S4b); in plan mode a compound
+  read-only command did ask (probe S13d), but a single `git status --short` and a single `echo
+  hi` each ran with no request, under the options monad sends for a pull request session (probe
+  S14, one sample each). REPORTED
+  (docs/status.md, baseline finding 6): four of thirteen shell calls ran unasked in a 0.70.0 fix
+  session. Such a command still reaches the event log as tool_call updates, with no permission
+  decision. So the rule that every command goes to a human once `package.json` has been edited
+  covers only the commands the vendor asks about. Confining the rest is a design decision, since
+  the classification is the vendor's.
+- Requests of unknown kind in fix mode go to a human, who may approve them. RULE policy.ts,
+  decideFixPermission: a request with no kind, or one whose vendor name claims leave its kind
+  unknown, is forwarded, never answered above what its own kind gets; with nobody attached it is
+  held, and a granted one counts as an allowlist input edit when it has no kind at all, or when its
+  locations are empty or name `package.json` or a lockfile (editedExecAllowlistInputs). Every
+  0.117.1 request in the probe carried a kind and a `toolCall.name` (MEASURED, probes S3 and S4).

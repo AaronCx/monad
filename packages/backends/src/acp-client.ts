@@ -13,20 +13,42 @@ import {
   type RequestPermissionResponse,
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
-import type { BackendHooks, SessionBackend } from "@aaroncx/engine";
+import type { BackendHooks, SessionBackend, SetSessionModeOptions } from "@aaroncx/engine";
 import type { SessionId, SessionMode } from "@aaroncx/protocol";
 
 /**
  * The vendor session mode each monad mode layers on (decision 0007): review
  * runs in plan mode (the vendor's own read-only discipline under monad's
- * review policy); fix stays in default so monad's policy is the thing
- * granting each edit and the transcript shows every grant.
+ * review policy); fix and interactive run in default so monad's policy is
+ * the thing granting each edit and the transcript shows every grant. Every
+ * session gets its mode set explicitly: left alone, claude-agent-acp 0.117.1
+ * starts a session in "auto", where the vendor decides file writes and
+ * shell commands itself and no permission request reaches monad.
  */
 export const VENDOR_MODE_FOR: Record<SessionMode, string> = {
   interactive: "default",
   review: "plan",
   fix: "default",
 };
+
+/**
+ * Whether a vendor mode the vendor switched to on its own (a
+ * current_mode_update monad did not ask for) is one a session in monad's
+ * `mode` may run in: the mode monad sets for it (VENDOR_MODE_FOR), or plan in
+ * an interactive session. In interactive mode a human answers the vendor's
+ * plan approvals, so entering plan mode and leaving it for default are both
+ * a human's honest choice. Every other mode (auto, acceptEdits,
+ * bypassPermissions, dontAsk, or plan outside interactive) lets the vendor
+ * decide requests that monad's policy and a human must see.
+ *
+ * claude-agent-acp 0.117.1 maps the plan approval's options to modes in
+ * permissions/effects.js: exit-plan-default to default, exit-plan-auto to
+ * auto, exit-plan-accept-edits to acceptEdits, exit-plan-bypass to
+ * bypassPermissions.
+ */
+export function vendorModeAllowed(mode: SessionMode, vendorModeId: string): boolean {
+  return vendorModeId === VENDOR_MODE_FOR[mode] || (mode === "interactive" && vendorModeId === "plan");
+}
 
 /**
  * Wraps a Bun.spawn stdin FileSink into the WritableStream ndJsonStream
@@ -68,9 +90,25 @@ export interface AcpClientBackendOptions {
   env?: Record<string, string | undefined>;
   /** Where child stderr goes. The vendor keeps stdout pure ACP. */
   stderr?: "inherit" | "ignore";
+  /**
+   * The `_meta` sent on every session/new and session/load this backend
+   * makes, verbatim. Required, so no vendor session opens or restores
+   * without it; packages/backends/src/claude.ts builds it (vendorSessionMeta).
+   */
+  sessionMeta: Record<string, unknown>;
+  /**
+   * Whether switching to `mode` needs the vendor session opened again,
+   * because that mode's `_meta` differs from `sessionMeta`. Absent means
+   * never. claude.ts derives it from the same vendorSessionMeta.
+   */
+  needsReopenFor?: (mode: SessionMode) => boolean;
 }
 
 const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /**
  * ACP client side of the daemon: one spawned vendor agent subprocess per
@@ -97,6 +135,17 @@ export class AcpClientBackend implements SessionBackend {
    */
   private restoring = false;
   private closed = false;
+  /**
+   * Mode ids the vendor offered in its last session/new or session/load
+   * response (`modes.availableModes`), undefined when it offered none.
+   */
+  private offeredModes?: string[];
+  /** The last current_mode_update the vendor sent, reset by setSessionMode. */
+  private reportedModeId?: string;
+  /** The monad mode the last successful setSessionMode applied. */
+  private appliedMode?: SessionMode;
+  /** True while a session/set_mode request is in flight. */
+  private settingMode = false;
 
   private constructor(
     options: AcpClientBackendOptions,
@@ -166,8 +215,10 @@ export class AcpClientBackend implements SessionBackend {
     const response = await this.connection.agent.request(methods.agent.session.new, {
       cwd: this.options.cwd,
       mcpServers,
+      _meta: this.options.sessionMeta,
     });
     this.vendorSessionId = response.sessionId;
+    this.offeredModes = response.modes?.availableModes.map((mode) => mode.id);
     this.options.hooks.setAgentSessionId(response.sessionId);
     return response.sessionId;
   }
@@ -181,28 +232,91 @@ export class AcpClientBackend implements SessionBackend {
   async loadSession(agentSessionId: string, mcpServers: McpServer[] = []): Promise<void> {
     this.restoring = true;
     try {
-      await this.connection.agent.request(methods.agent.session.load, {
+      const response = await this.connection.agent.request(methods.agent.session.load, {
         sessionId: agentSessionId,
         cwd: this.options.cwd,
         mcpServers,
+        _meta: this.options.sessionMeta,
       });
       this.vendorSessionId = agentSessionId;
+      this.offeredModes = response?.modes?.availableModes.map((mode) => mode.id);
     } finally {
       this.restoring = false;
     }
   }
 
   /**
-   * Applies a monad mode's vendor layer via session/set_mode. Decision 0007
-   * fact 4: a client-initiated set_mode returns an empty response and emits
-   * NO current_mode_update; the empty acknowledgment IS success, so nothing
-   * here waits for a mode notification.
+   * Applies a monad mode's vendor layer via session/set_mode, and fails
+   * closed: it throws, rather than leave the session in whatever mode the
+   * vendor started or resumed it in, when the vendor did not offer the mode
+   * in its session/new or session/load response, when it rejects the
+   * request, or when it reports a different mode while answering.
+   *
+   * Decision 0007 fact 4: a client-initiated set_mode returns an empty
+   * response and emits no current_mode_update when it took; the empty
+   * acknowledgment IS success, so nothing here waits for a notification.
+   * claude-agent-acp 0.117.1 sends current_mode_update during the request
+   * only when the mode in effect differs from the one asked for
+   * (session-mode.js setSessionMode), and over stdio that notification is
+   * handled before the response resolves, so it is checked afterwards.
+   *
+   * When monad is putting the session back after the vendor left it
+   * (`options.leavingVendorModeId`), a report naming the mode being left is
+   * tolerated: the adapter documents that a frame for one change can arrive
+   * after a newer mode is recorded (session-mode.js modeReported), so it may
+   * be stale, and failing closed would stop the vendor process in the middle
+   * of the turn a human just approved. Any other mode still fails. Once the
+   * set_mode succeeds, if the last report still names a mode the session may
+   * not run in, that mode is returned rather than raised through
+   * onVendorModeChange from inside this call: the engine first logs that it
+   * set the mode again, then sets it again for that report within its
+   * per-turn bound.
    */
-  async setSessionMode(mode: SessionMode): Promise<void> {
-    await this.connection.agent.request(methods.agent.session.setMode, {
-      sessionId: this.requireVendorSessionId(),
-      modeId: VENDOR_MODE_FOR[mode],
-    });
+  async setSessionMode(
+    mode: SessionMode,
+    options: SetSessionModeOptions = {},
+  ): Promise<string | undefined> {
+    const sessionId = this.requireVendorSessionId();
+    if (this.needsReopenFor(mode)) {
+      // The options this vendor session was opened with are not the ones
+      // that mode gets; set_mode cannot change them (the engine reopens).
+      throw new Error(
+        `monad's ${mode} mode needs the vendor session opened again with other options; it cannot be switched in place`,
+      );
+    }
+    const modeId = VENDOR_MODE_FOR[mode];
+    if (!this.offeredModes?.includes(modeId)) {
+      const offered = this.offeredModes?.length ? this.offeredModes.join(", ") : "none";
+      throw new Error(
+        `vendor does not offer mode "${modeId}" (offered: ${offered}), which monad's ${mode} mode needs; refusing to run the session in the vendor's own mode instead`,
+      );
+    }
+    this.reportedModeId = undefined;
+    this.settingMode = true;
+    try {
+      await this.connection.agent.request(methods.agent.session.setMode, { sessionId, modeId });
+    } catch (error) {
+      throw new Error(
+        `vendor session/set_mode "${modeId}" for monad's ${mode} mode failed: ${errorMessage(error)}`,
+      );
+    } finally {
+      this.settingMode = false;
+    }
+    const reported = this.reportedModeId;
+    if (reported !== undefined && reported !== modeId && reported !== options.leavingVendorModeId) {
+      throw new Error(
+        `vendor reports mode "${reported}" after session/set_mode "${modeId}" for monad's ${mode} mode`,
+      );
+    }
+    this.appliedMode = mode;
+    // Only a report of the mode being left can still be disallowed here:
+    // any other report but modeId threw above.
+    return reported !== undefined && !vendorModeAllowed(mode, reported) ? reported : undefined;
+  }
+
+  /** See AcpClientBackendOptions.needsReopenFor. */
+  needsReopenFor(mode: SessionMode): boolean {
+    return this.options.needsReopenFor?.(mode) ?? false;
   }
 
   /** Forwards one prompt turn, rewriting monad id -> vendor id. */
@@ -242,12 +356,34 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   private handleUpdate(params: SessionNotification): void {
+    const update = params.update;
+    if (update.sessionUpdate === "current_mode_update") {
+      this.reportedModeId = update.currentModeId;
+    }
     if (this.restoring) {
       return;
     }
-    // Verbatim payload, monad's session id. available_commands_update and
-    // usage_update pass through untouched like every other kind.
-    this.options.hooks.onUpdate({ ...params, sessionId: this.options.monadSessionId });
+    try {
+      // Verbatim payload, monad's session id. available_commands_update and
+      // usage_update pass through untouched like every other kind.
+      this.options.hooks.onUpdate({ ...params, sessionId: this.options.monadSessionId });
+    } finally {
+      // A mode switch monad did not ask for (a human approving a plan with an
+      // option that moves to auto, say): once monad has set the session's
+      // mode, and outside its own set_mode (which checks reports itself), a
+      // mode the session may not run in goes to the engine, which sets the
+      // mode again. That happens even when the store could not append the
+      // report: a failed write must not leave the vendor in that mode. The
+      // store's error still reaches the SDK, which logs it.
+      if (
+        update.sessionUpdate === "current_mode_update" &&
+        !this.settingMode &&
+        this.appliedMode !== undefined &&
+        !vendorModeAllowed(this.appliedMode, update.currentModeId)
+      ) {
+        this.options.hooks.onVendorModeChange(update.currentModeId);
+      }
+    }
   }
 
   private handlePermission(

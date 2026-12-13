@@ -120,7 +120,7 @@ class FakeBackend implements SessionBackend {
 
   async cancel(): Promise<void> {}
   async close(): Promise<void> {}
-  async setSessionMode(): Promise<void> {}
+  async setSessionMode(): Promise<undefined> {}
 }
 
 /** A fresh database in its own temp directory, cleaned up after the test. */

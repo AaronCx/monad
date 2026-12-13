@@ -1,7 +1,10 @@
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
 import { monadStateDir } from "@aaroncx/engine";
+import type { SessionRecord } from "@aaroncx/protocol";
 import { AcpClientBackend } from "./acp-client.ts";
 
 /**
@@ -70,38 +73,187 @@ export function checksMcpServerEntry(input: {
   };
 }
 
+/** The session fields that decide what a vendor session may load. */
+export type VendorSessionTraits = Pick<SessionRecord, "mode" | "trust" | "pr">;
+
+/**
+ * Whether the vendor may load configuration from the session's own
+ * directory: the project and local settings files (their hooks, permission
+ * allow rules and the MCP servers they enable) and the project `.mcp.json`.
+ *
+ * Only a plain interactive session in the user's own directory may: mode
+ * interactive, trust "trusted", no pull request. What it loads is the user's
+ * own Claude Code configuration. Every other session loads the user tier
+ * only: a review or fix session whatever its trust level, a session that
+ * carries a pull request in any mode, and a session whose trust is not
+ * "trusted" (a record written before the trust field reads back untrusted).
+ *
+ * Decision record 0009: content in a directory monad does not own the trust
+ * of may be read and shown to a model but may never decide what runs, and
+ * these files decide exactly that. A SessionStart hook or a stdio server in
+ * them runs the moment the vendor session opens, before any prompt, and an
+ * allow rule lets a command run without a permission request reaching
+ * monad's policy.
+ */
+export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolean {
+  return session.mode === "interactive" && session.trust === "trusted" && session.pr === undefined;
+}
+
+/**
+ * The `_meta` every vendor session/new and session/load carries, the same on
+ * both paths so a restore cannot reopen what a create kept shut.
+ * claude-agent-acp 0.117.1 spreads `_meta.claudeCode.options` over its own
+ * query defaults in createSession (dist/v1/acp-agent.js), and session/load
+ * reaches createSession with the request's `_meta` too (loadAndReplay and
+ * createSessionWhileReplaying, or getOrCreateSession for a session the
+ * process already holds).
+ *
+ * - `settings.remoteControlAtStartup: false` is flag-tier settings. It keeps
+ *   a user setting from connecting every monad session to Remote Control,
+ *   which puts a session URL into the agent text and so the event log.
+ * - `settings.disableAutoMode: "disable"`, flag-tier too, turns the vendor's
+ *   auto mode (its own classifier decides requests) off in Claude Code
+ *   itself, which refuses a switch to auto when settings disable it and
+ *   moves a session that started in auto to default (the adapter's
+ *   session-mode.js setQueryMode and modeReported). The adapter's own mode
+ *   catalog does not read this tier (createSession computes allowAuto from
+ *   the settings files and the CLI's policy tier only), so the session still
+ *   lists auto and the plan approval still offers it; a switch to auto that
+ *   happens anyway is set back by the engine (vendorModeAllowed).
+ * - `allowDangerouslySkipPermissions: false` takes bypassPermissions out of
+ *   the session: the adapter leaves it out of the session's modes and of the
+ *   plan approval's options, and refuses a set_mode to it (createSession,
+ *   where allowBypass reads this option, and the mode catalog built from
+ *   allowBypass). monad's policy and a human decide every request; a session
+ *   monad manages must never reach a mode where the vendor stops asking.
+ * - Unless vendorMayLoadProjectConfig allows it, `settingSources: ["user"]`
+ *   stops the project and local settings files and `strictMcpConfig: true`
+ *   stops every MCP server monad did not pass in mcpServers, the project
+ *   `.mcp.json` included. monad-checks arrives through mcpServers and keeps
+ *   working (its permission requests still name source "dynamic").
+ */
+export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
+  const options: Record<string, unknown> = {
+    settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+    allowDangerouslySkipPermissions: false,
+  };
+  if (!vendorMayLoadProjectConfig(session)) {
+    options.settingSources = ["user"];
+    options.strictMcpConfig = true;
+  }
+  return { claudeCode: { options } };
+}
+
+/** npm name of the vendor adapter package. */
+const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
+
+/**
+ * The adapter version bun.lock pins, and the only one monadd runs. The
+ * permission policy reads the shapes this version sends and the session
+ * options are what this version honors, so another version (an older vendor
+ * tree, say) is never used. The provisioning hint names it. A backends test
+ * keeps it equal to the installed version. A version is only what a
+ * package's manifest says about itself, so this check picks between installs
+ * monad controls; claudeAgentSearchRoots is what keeps every other install
+ * out.
+ */
+export const CLAUDE_AGENT_ACP_VERSION = "0.117.1";
+
+/**
+ * What `root` holds: the pinned adapter's entry, read from the package's own
+ * manifest, or the version and directory of an adapter that is not the
+ * pinned one, or nothing. Only `<root>/node_modules/<package>` is read. Module
+ * resolution is not used: it walks up into every ancestor's node_modules, and
+ * from a directory with none it answers from Bun's global install cache, so
+ * it can find a package in a directory monad does not control. Since 0.103.0
+ * the package exports only "." and "./package.json", so the entry cannot be
+ * resolved as a deep import; the manifest's "bin" names it instead (a string,
+ * or an object keyed by command name).
+ */
+function claudeAgentAt(
+  root: string,
+): { entry: string } | { otherVersion: string; dir: string } | undefined {
+  const manifestPath = join(root, "node_modules", CLAUDE_AGENT_ACP_PACKAGE, "package.json");
+  if (!existsSync(manifestPath)) {
+    return undefined;
+  }
+  const { bin, version } = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    bin?: unknown;
+    version?: unknown;
+  };
+  if (version !== CLAUDE_AGENT_ACP_VERSION) {
+    return {
+      otherVersion: typeof version === "string" ? version : "an unknown version",
+      dir: dirname(manifestPath),
+    };
+  }
+  const relative =
+    typeof bin === "string" ? bin : (bin as Record<string, unknown> | undefined)?.["claude-agent-acp"];
+  if (typeof relative !== "string") {
+    return undefined;
+  }
+  const entry = join(dirname(manifestPath), relative);
+  return existsSync(entry) ? { entry } : undefined;
+}
+
+/**
+ * Where monadd looks for the adapter, in order, and the only places it
+ * looks: the checkout's backends package when monadd runs from a checkout,
+ * then the provisioned vendor tree under the monad state dir. Each root's own
+ * node_modules is read and nothing above it (claudeAgentAt). This workspace
+ * installs with Bun's isolated linker, which links each workspace package's
+ * dependencies into that package's own node_modules, so in a checkout the
+ * adapter is under packages/backends/node_modules.
+ *
+ * The daemon's working directory is never searched: the CLI starts monadd in
+ * whatever directory the shell is in, which can be a cloned repo or a pull
+ * request's worktree, and an adapter installed there would answer every
+ * Claude session. A compiled monadd has no checkout: its import.meta.dir is
+ * inside the binary (`/$bunfs/root`), where resolving goes through the
+ * working directory as well, so it searches the vendor tree alone.
+ * `moduleDir` is injectable for tests.
+ */
+export function claudeAgentSearchRoots(
+  env: Record<string, string | undefined> = process.env,
+  moduleDir: string = import.meta.dir,
+): string[] {
+  const vendor = join(monadStateDir(env), "vendor");
+  return moduleDir.startsWith("/$bunfs/") ? [vendor] : [dirname(moduleDir), vendor];
+}
+
 /**
  * Absolute path of the pinned local claude-agent-acp entry (the file the
- * node_modules/.bin shim points at). Resolving the package directly keeps
- * startup fast and offline-safe; no bunx, no network. Resolution order:
- * a checkout (import.meta.dir works there), the process working directory,
- * then the provisioned vendor tree under the monad state dir. A compiled
- * monadd running in an arbitrary repo hits the last one; provision it once
- * with: mkdir -p ~/.monad/vendor && cd ~/.monad/vendor &&
- * bun add @agentclientprotocol/claude-agent-acp@0.70.0
+ * node_modules/.bin shim points at), from the first of `roots` that has the
+ * pinned version installed. A root holding another version is passed over.
+ * Reading the installed package directly keeps startup fast and offline-safe;
+ * no bunx, no network. `roots` is injectable for tests. With no pinned adapter
+ * anywhere, the error names any other versions found and says how to
+ * provision the vendor tree.
  */
 export function resolveClaudeAgentBin(
   env: Record<string, string | undefined> = process.env,
+  roots: string[] = claudeAgentSearchRoots(env),
 ): string {
-  const entry = "@agentclientprotocol/claude-agent-acp/dist/index.js";
-  try {
-    return Bun.resolveSync(entry, import.meta.dir);
-  } catch {
-    // fall through to the next root
-  }
-  try {
-    return Bun.resolveSync(entry, process.cwd());
-  } catch {
-    // fall through to the provisioned vendor tree
+  const others: string[] = [];
+  for (const root of roots) {
+    const found = claudeAgentAt(root);
+    if (found !== undefined && "entry" in found) {
+      return found.entry;
+    }
+    if (found !== undefined) {
+      others.push(`${found.otherVersion} at ${found.dir}`);
+    }
   }
   const vendorRoot = join(monadStateDir(env), "vendor");
-  try {
-    return Bun.resolveSync(entry, vendorRoot);
-  } catch {
+  const provision = `mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add ${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`;
+  if (others.length > 0) {
     throw new Error(
-      `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add @agentclientprotocol/claude-agent-acp@0.70.0 (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
+      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only ${others.join(", ")}. Provision it with: ${provision}`,
     );
   }
+  throw new Error(
+    `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: ${provision}`,
+  );
 }
 
 /**
@@ -151,18 +303,23 @@ function errorMessage(error: unknown): string {
 
 /**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
- * and either creates a fresh vendor session (session/new with
- * { cwd, mcpServers: [] }) or, when the record carries an agentSessionId
- * from before a daemon restart, restores it via vendor session/load.
+ * and either creates a fresh vendor session (session/new) or, when the
+ * record carries an agentSessionId from before a daemon restart, restores it
+ * via vendor session/load. Both carry vendorSessionMeta(record).
  *
  * A failed or unsupported restore is never silent: an error event is
  * appended through hooks.onError saying context was not restored, then a
- * fresh vendor session is started so the user can keep working.
+ * fresh vendor session is started so the user can keep working. Either way
+ * the vendor mode is set next, and a session whose mode cannot be set does
+ * not start (the error reaches the caller, which logs it).
  */
 export function createClaudeBackend(options: ClaudeBackendOptions = {}): BackendFactory {
   return async (record, hooks: BackendHooks) => {
     const command =
       options.command ?? resolveBackendCommand(process.env, options.nodeDir ?? DEFAULT_NODE_DIR);
+    // Read off the record this start was handed, the same one the fresh and
+    // restore paths below open with, so both carry identical options.
+    const sessionMeta = vendorSessionMeta(record);
     const backend = await AcpClientBackend.start({
       command,
       cwd: record.cwd,
@@ -170,6 +327,13 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,
+      sessionMeta,
+      // A session's trust and PR never change, but its mode can. A switch
+      // whose mode gets other options (a plain interactive session moved to
+      // review or fix, or back) cannot be applied with set_mode, so the
+      // engine reopens the vendor session through this factory instead.
+      needsReopenFor: (mode) =>
+        !isDeepStrictEqual(vendorSessionMeta({ ...record, mode }), sessionMeta),
     });
     try {
       // monad-checks injection is gated on the vendor advertising HTTP MCP
@@ -186,32 +350,24 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
           );
         }
       }
-      // Review sessions layer vendor plan mode over monad's policy; fix and
-      // interactive run the vendor default. Applied right after session/new
-      // or session/load per decision 0007.
-      const applyVendorMode = async () => {
-        if (record.mode !== "interactive") {
-          await backend.setSessionMode(record.mode);
-        }
-      };
+      let restored = false;
       if (record.agentSessionId) {
         if (backend.supportsLoadSession()) {
           try {
             // The mcpServers array (URL and mount token included) is part of the
-            // vendor's session fingerprint (decision record 0006 fact 3), so
-            // the restore MUST pass the same entry the original session/new
-            // did. Sharing checksMcpServerEntry with the fresh path keeps
-            // them identical while the daemon's port and token are stable.
-            // Honest limitation: if the daemon restarts on a DIFFERENT port
-            // (or with a rotated daemon token, which changes every derived
-            // mount token), the entry changes, the
-            // fingerprint no longer matches, and the vendor recreates its
-            // Claude Code subprocess instead of resuming it, so restored
-            // context may be rebuilt rather than resumed. The default fixed
-            // port 7331 makes this the exception, not the rule.
+            // vendor's session fingerprint (decision record 0006 fact 3).
+            // Sharing checksMcpServerEntry with the fresh path hands the
+            // restore the same entry the original session/new got while the
+            // daemon's port and token are stable. If the daemon restarts on
+            // a DIFFERENT port (or with a rotated daemon token, which changes
+            // every derived mount token), the entry differs. Measured on
+            // adapter 0.117.1 (Unit 1 probe S7): session/load in a new
+            // adapter process restored the conversation with a different
+            // array too, replaying the history before its response, and the
+            // model recalled it. Not measured: whether the restored session
+            // then reaches the new server's URL.
             await backend.loadSession(record.agentSessionId, mcpServers);
-            await applyVendorMode();
-            return backend;
+            restored = true;
           } catch (error) {
             hooks.onError({
               message: `vendor session/load failed; previous context was NOT restored, starting a fresh session: ${errorMessage(error)}`,
@@ -227,8 +383,20 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
           });
         }
       }
-      await backend.newSession(mcpServers);
-      await applyVendorMode();
+      if (!restored) {
+        await backend.newSession(mcpServers);
+      }
+      // Every session, created or restored, runs in the vendor mode monad
+      // chose (decision 0007): plan for review, default for fix and
+      // interactive. A new session would otherwise start in the vendor's
+      // "auto" and a loaded one in whatever mode its transcript recorded.
+      // This runs before the backend is handed back, so no prompt can reach
+      // the vendor first, and a failure throws: the vendor process is
+      // closed below and the session does not start. No session/new option
+      // can set the mode instead, because claude-agent-acp 0.117.1
+      // overrides options.permissionMode with its own resolution (the
+      // NewSessionMeta docs, and createSession in dist/v1/acp-agent.js).
+      await backend.setSessionMode(record.mode);
       return backend;
     } catch (error) {
       await backend.close().catch(() => {});

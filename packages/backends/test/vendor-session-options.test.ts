@@ -1,0 +1,391 @@
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
+import {
+  createClaudeBackend,
+  vendorMayLoadProjectConfig,
+  vendorSessionMeta,
+} from "../src/index.ts";
+
+/**
+ * What monad tells the vendor when it opens or restores a session (decision
+ * record 0009). Every session/new and session/load carries
+ * `_meta.claudeCode.options`: Remote Control and auto mode off and
+ * bypassPermissions out of the session always, and the user settings tier
+ * only plus strict MCP config for every session but a plain interactive one
+ * in the user's own directory.
+ *
+ * The fake agent records each session/new and session/load as one JSON line
+ * in <cwd>/fake-agent-mcp.jsonl, `_meta` included.
+ */
+
+const FIXTURE = new URL("./fixtures/fake-agent.ts", import.meta.url).pathname;
+
+const PR: SessionPr = {
+  repo: "example/repo",
+  number: 7,
+  url: "https://github.com/example/repo/pull/7",
+  headSha: "1111111111111111111111111111111111111111",
+  baseRef: "main",
+  baseSha: "2222222222222222222222222222222222222222",
+  title: "a pull request",
+};
+
+/** The options a session that may load its directory's config gets. */
+const USER_CONFIG_META = {
+  claudeCode: {
+    options: {
+      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      allowDangerouslySkipPermissions: false,
+    },
+  },
+};
+
+/** The options every other session gets. */
+const USER_TIER_ONLY_META = {
+  claudeCode: {
+    options: {
+      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      allowDangerouslySkipPermissions: false,
+      settingSources: ["user"],
+      strictMcpConfig: true,
+    },
+  },
+};
+
+interface RecordedOpen {
+  method: string;
+  _meta: unknown;
+}
+
+/** The modeId of every session/set_mode the vendor received, in order. */
+function recordedModes(cwd: string): string[] {
+  const file = join(cwd, "fake-agent-modes.jsonl");
+  if (!existsSync(file)) {
+    return [];
+  }
+  return readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { method: string; modeId?: string })
+    .filter((call) => call.method === "session/set_mode")
+    .map((call) => call.modeId as string);
+}
+
+function recordedOpens(cwd: string): RecordedOpen[] {
+  const file = join(cwd, "fake-agent-mcp.jsonl");
+  if (!existsSync(file)) {
+    return [];
+  }
+  return readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as RecordedOpen);
+}
+
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup();
+  }
+});
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function managerOver(store: SessionStore, ...flags: string[]): SessionManager {
+  const manager = new SessionManager({
+    store,
+    createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE, ...flags] }),
+  });
+  cleanups.push(() => manager.shutdown());
+  return manager;
+}
+
+function memoryStore(): SessionStore {
+  const store = new SessionStore({ dbPath: ":memory:" });
+  cleanups.push(() => store.close());
+  return store;
+}
+
+/** Restarts the backend through the restore path: a fresh manager, one prompt. */
+async function restore(store: SessionStore, id: string, ...flags: string[]): Promise<void> {
+  const manager = managerOver(store, ...flags);
+  await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "after restart" }] });
+}
+
+describe("vendorMayLoadProjectConfig (decision record 0009)", () => {
+  // Every combination, spelled out rather than recomputed, so the table is
+  // the rule. Only the first row may load the directory's own config.
+  const table: Array<[SessionMode, TrustLevel, SessionPr | undefined, boolean]> = [
+    ["interactive", "trusted", undefined, true],
+    ["interactive", "trusted", PR, false],
+    ["interactive", "untrusted", undefined, false],
+    ["interactive", "untrusted", PR, false],
+    ["review", "trusted", undefined, false],
+    ["review", "trusted", PR, false],
+    ["review", "untrusted", undefined, false],
+    ["review", "untrusted", PR, false],
+    ["fix", "trusted", undefined, false],
+    ["fix", "trusted", PR, false],
+    ["fix", "untrusted", undefined, false],
+    ["fix", "untrusted", PR, false],
+  ];
+  for (const [mode, trust, pr, expected] of table) {
+    test(`${mode}, ${trust}, ${pr ? "with a PR" : "no PR"}: ${expected ? "may" : "may not"}`, () => {
+      expect(vendorMayLoadProjectConfig({ mode, trust, pr })).toBe(expected);
+      expect(vendorSessionMeta({ mode, trust, pr })).toEqual(
+        expected ? USER_CONFIG_META : USER_TIER_ONLY_META,
+      );
+    });
+  }
+});
+
+describe("session options on create and on restore", () => {
+  const cases: Array<{
+    label: string;
+    mode: SessionMode;
+    trust: TrustLevel;
+    pr?: SessionPr;
+    meta: unknown;
+  }> = [
+    { label: "interactive", mode: "interactive", trust: "trusted", meta: USER_CONFIG_META },
+    { label: "review, trusted", mode: "review", trust: "trusted", pr: PR, meta: USER_TIER_ONLY_META },
+    {
+      label: "review, untrusted",
+      mode: "review",
+      trust: "untrusted",
+      pr: PR,
+      meta: USER_TIER_ONLY_META,
+    },
+    { label: "fix", mode: "fix", trust: "untrusted", pr: PR, meta: USER_TIER_ONLY_META },
+  ];
+
+  for (const { label, mode, trust, pr, meta } of cases) {
+    test(`${label}: session/new and session/load carry the same options`, async () => {
+      const cwd = tempDir("monad-vendor-options-");
+      const store = memoryStore();
+      const first = managerOver(store);
+      const record = await first.create({ cwd, mode, trust, pr });
+      await first.shutdown();
+      await restore(store, record.id);
+
+      const opens = recordedOpens(cwd);
+      expect(opens.map((open) => open.method)).toEqual(["session/new", "session/load"]);
+      expect(opens[0]?._meta).toEqual(meta);
+      expect(opens[1]?._meta).toEqual(meta);
+    });
+  }
+});
+
+describe("a restored session never comes back with the vendor's default sources", () => {
+  test("an untrusted review restored through session/load keeps the user tier only", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const store = memoryStore();
+    const first = managerOver(store);
+    const record = await first.create({ cwd, mode: "review", trust: "untrusted", pr: PR });
+    await first.shutdown();
+    await restore(store, record.id);
+
+    const load = recordedOpens(cwd).find((open) => open.method === "session/load");
+    expect(load?._meta).toEqual(USER_TIER_ONLY_META);
+  });
+
+  test("the fresh session started when session/load fails carries the same options", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const store = memoryStore();
+    const first = managerOver(store);
+    const record = await first.create({ cwd, mode: "review", trust: "untrusted", pr: PR });
+    await first.shutdown();
+    await restore(store, record.id, "--fail-load");
+
+    // The failed load is recorded by nothing (the fake throws first); what
+    // reaches the vendor afterwards is a second session/new.
+    const opens = recordedOpens(cwd);
+    expect(opens.map((open) => open.method)).toEqual(["session/new", "session/new"]);
+    expect(opens[1]?._meta).toEqual(USER_TIER_ONLY_META);
+  });
+
+  test("the fresh session started when the vendor cannot load carries the same options", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const store = memoryStore();
+    const first = managerOver(store);
+    const record = await first.create({ cwd, mode: "fix", trust: "untrusted", pr: PR });
+    await first.shutdown();
+    await restore(store, record.id, "--no-load");
+
+    const opens = recordedOpens(cwd);
+    expect(opens.map((open) => open.method)).toEqual(["session/new", "session/new"]);
+    expect(opens[1]?._meta).toEqual(USER_TIER_ONLY_META);
+  });
+
+  test("a record written before the trust field is restored with the user tier only", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const dbPath = join(tempDir("monad-vendor-options-db-"), "monad.db");
+    const store = new SessionStore({ dbPath });
+    cleanups.push(() => store.close());
+    const first = managerOver(store);
+    // A plain interactive session, which opened with the user's own config.
+    const record = await first.create({ cwd });
+    await first.shutdown();
+    expect(recordedOpens(cwd)[0]?._meta).toEqual(USER_CONFIG_META);
+
+    // An M2 row: the trust column exists after the migration but is NULL,
+    // which reads back as untrusted (decision record 0009, default deny).
+    const db = new Database(dbPath, { strict: true });
+    db.query("UPDATE sessions SET trust = NULL WHERE id = $id").run({ id: record.id });
+    db.close();
+    expect(store.get(record.id)?.trust).toBe("untrusted");
+
+    await restore(store, record.id);
+    const load = recordedOpens(cwd).find((open) => open.method === "session/load");
+    expect(load?._meta).toEqual(USER_TIER_ONLY_META);
+  });
+});
+
+describe("a session opened inside a review worktree (decision record 0009)", () => {
+  /** A manager whose worktrees root is under a scratch MONAD_HOME. */
+  function managerWithHome(store: SessionStore): { manager: SessionManager; home: string } {
+    const home = tempDir("monad-vendor-options-home-");
+    const manager = new SessionManager({
+      store,
+      createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE] }),
+      env: { MONAD_HOME: home },
+    });
+    cleanups.push(() => manager.shutdown());
+    return { manager, home };
+  }
+
+  test("in the cwd of a stored PR review, session/new carries the user tier only", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const { manager } = managerWithHome(memoryStore());
+    // The record runReviewPlaybook makes for an untrusted PR, then the call
+    // apps/daemon/src/acp-agent.ts session/new makes for any ACP client.
+    manager.createRecord({ cwd, mode: "review", trust: "untrusted", pr: PR });
+    const run = await manager.create({ cwd });
+
+    expect(run.trust).toBe("untrusted");
+    expect(run.pr).toBeUndefined();
+    const opens = recordedOpens(cwd);
+    expect(opens.map((open) => open.method)).toEqual(["session/new"]);
+    expect(opens[0]?._meta).toEqual(USER_TIER_ONLY_META);
+  });
+
+  test("under the worktrees root, session/new carries the user tier only", async () => {
+    const { manager, home } = managerWithHome(memoryStore());
+    const worktree = join(home, "worktrees", "0123456789ab", "a-session-id");
+    mkdirSync(worktree, { recursive: true });
+    const run = await manager.create({ cwd: worktree });
+
+    expect(run.trust).toBe("untrusted");
+    expect(recordedOpens(worktree)[0]?._meta).toEqual(USER_TIER_ONLY_META);
+  });
+});
+
+describe("a mode switch that changes the options reopens the vendor session", () => {
+  const reopening: Array<{
+    from: SessionMode;
+    to: SessionMode;
+    before: unknown;
+    after: unknown;
+    modes: string[];
+  }> = [
+    {
+      from: "interactive",
+      to: "fix",
+      before: USER_CONFIG_META,
+      after: USER_TIER_ONLY_META,
+      modes: ["default", "default"],
+    },
+    {
+      from: "interactive",
+      to: "review",
+      before: USER_CONFIG_META,
+      after: USER_TIER_ONLY_META,
+      modes: ["default", "plan"],
+    },
+    {
+      from: "fix",
+      to: "interactive",
+      before: USER_TIER_ONLY_META,
+      after: USER_CONFIG_META,
+      modes: ["default", "default"],
+    },
+  ];
+
+  for (const { from, to, before, after, modes } of reopening) {
+    test(`a trusted session with no PR, ${from} to ${to}: session/load with the new options`, async () => {
+      const cwd = tempDir("monad-vendor-options-");
+      const store = memoryStore();
+      const manager = managerOver(store);
+      const record = await manager.create({ cwd, mode: from, trust: "trusted" });
+      const vendorId = manager.get(record.id)?.agentSessionId;
+
+      await manager.setMode(record.id, to);
+      const opens = recordedOpens(cwd);
+      expect(opens.map((open) => open.method)).toEqual(["session/new", "session/load"]);
+      expect(opens[0]?._meta).toEqual(before);
+      expect(opens[1]?._meta).toEqual(after);
+      expect(recordedModes(cwd)).toEqual(modes);
+      // The same vendor session, reopened, and live for the next prompt.
+      expect(manager.get(record.id)?.agentSessionId).toBe(vendorId as string);
+      expect(manager.activeBackends()).toHaveLength(1);
+      const response = await manager.prompt(record.id, {
+        sessionId: record.id,
+        prompt: [{ type: "text", text: "after the switch" }],
+      });
+      expect(response.stopReason).toBe("end_turn");
+      expect(recordedOpens(cwd)).toHaveLength(2);
+    });
+  }
+
+  test("a switch that keeps the options is applied in place", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const store = memoryStore();
+    const manager = managerOver(store);
+    const record = await manager.create({ cwd, mode: "review", trust: "untrusted", pr: PR });
+    await manager.setMode(record.id, "fix");
+    expect(recordedOpens(cwd).map((open) => open.method)).toEqual(["session/new"]);
+    expect(recordedModes(cwd)).toEqual(["plan", "default"]);
+  });
+
+  test("a reopening switch is refused while a turn is running", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const store = memoryStore();
+    const manager = managerOver(store);
+    const record = await manager.create({ cwd });
+    // A client that vanishes when asked, so the policy holds the request and
+    // the turn stays open on it.
+    const silent: SessionClient = {
+      onEvent() {},
+      requestPermission: () => Promise.reject(new Error("client gone")),
+    };
+    manager.attach(record.id, silent);
+    const turn = manager.prompt(
+      record.id,
+      { sessionId: record.id, prompt: [{ type: "text", text: "perm please" }] },
+      silent,
+    );
+    for (let i = 0; i < 200 && manager.get(record.id)?.status !== "waiting_for_permission"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(manager.get(record.id)?.status).toBe("waiting_for_permission");
+
+    await expect(manager.setMode(record.id, "fix")).rejects.toThrow("while a turn is running");
+    expect(manager.get(record.id)?.mode).toBe("interactive");
+    expect(recordedOpens(cwd)).toHaveLength(1);
+
+    await manager.cancel(record.id);
+    expect((await turn).stopReason).toBe("end_turn");
+  });
+});

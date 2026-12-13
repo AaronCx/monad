@@ -9,6 +9,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
+import { claudeAgentSearchRoots, resolveClaudeAgentBin } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import { PROMPT_IN_FLIGHT_ERROR_CODE } from "@aaroncx/engine";
 import { ERROR_NOTIFICATION_METHOD, MonadErrorNotificationSchema } from "@aaroncx/protocol";
@@ -60,21 +61,25 @@ function isRequestError(error: unknown): error is RequestError {
 }
 
 /**
- * Best-effort path of the claude-agent-acp binary for the auth hint. The
- * vendor package ships with monad's daemon install; from an arbitrary cwd
- * resolution can fail, in which case the bare command name is shown.
+ * The claude-agent-acp entry the auth hint tells the user to run: the one
+ * monadd itself runs, found by the daemon's own resolver
+ * (resolveClaudeAgentBin over claudeAgentSearchRoots: the checkout's
+ * backends package and the provisioned vendor tree, never the working
+ * directory, whose node_modules can be a cloned repo's or a pull request's).
+ * Shell-quoted, because the user pastes it into a terminal. When no pinned
+ * adapter is found, the bare command name. `roots` is injectable for tests.
  */
-function claudeAgentBinHint(): string {
-  const entry = "@agentclientprotocol/claude-agent-acp/dist/index.js";
+export function claudeAgentBinHint(roots: string[] = claudeAgentSearchRoots()): string {
   try {
-    return Bun.resolveSync(entry, import.meta.dir);
+    return shellQuoted(resolveClaudeAgentBin(process.env, roots));
   } catch {
-    try {
-      return Bun.resolveSync(entry, process.cwd());
-    } catch {
-      return "claude-agent-acp";
-    }
+    return "claude-agent-acp";
   }
+}
+
+/** `word` as one POSIX shell word: unchanged when it holds nothing a shell reads specially. */
+function shellQuoted(word: string): string {
+  return /^[\w@%+:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
 /**
