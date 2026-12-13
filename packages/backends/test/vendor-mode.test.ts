@@ -91,6 +91,9 @@ afterEach(async () => {
 
 function tempCwd(): string {
   const cwd = mkdtempSync(join(tmpdir(), "monad-vendor-mode-"));
+  // Retried, unlike in vendor-session-options.test.ts: some tests here end
+  // with a vendor the manager stopped on its own (SessionManager.dropBackend),
+  // and manager.shutdown() does not wait for a stop it did not start.
   cleanups.push(() => removeDir(cwd));
   return cwd;
 }

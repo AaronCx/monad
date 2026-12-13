@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,6 @@ import {
   vendorMayLoadProjectConfig,
   vendorSessionMeta,
 } from "../src/index.ts";
-import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
  * What monad tells the vendor when it opens or restores a session (decision
@@ -101,7 +100,10 @@ afterEach(async () => {
 
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  cleanups.push(() => removeDir(dir));
+  // Removed once, with no retry: by now every vendor here has been stopped
+  // and its exit awaited. One that outlived manager.shutdown() would still
+  // run in its directory, and on Windows this then fails.
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
