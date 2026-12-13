@@ -3,8 +3,8 @@ import { dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { monadStateDir } from "@aaroncx/engine";
-import type { SessionRecord } from "@aaroncx/protocol";
+import { monadStateDir, SAFE_GIT_CONFIG } from "@aaroncx/engine";
+import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend } from "./acp-client.ts";
 
 /**
@@ -97,7 +97,10 @@ export const BACKEND_CMD_ENV = "MONAD_BACKEND_CMD";
 export interface ClaudeBackendOptions {
   /** Full argv override. Wins over MONAD_BACKEND_CMD and bin resolution. */
   command?: string[];
-  /** Child environment override. Default: defaultChildEnv (no tokens on any OS). */
+  /**
+   * Child environment override. Default: defaultChildEnv (no tokens on any
+   * OS). An untrusted session's child gets vendorGitEnv on top of either.
+   */
   env?: Record<string, string | undefined>;
   /**
    * Directory prepended to PATH searches for node >= 22. Default:
@@ -391,8 +394,9 @@ export const WINDOWS_CHILD_ENV_NAMES = [
 ] as const;
 
 /**
- * The vendor agent's environment unless the caller passes one. monad passes
- * no tokens, ever, on any OS: the vendor authenticates from its own login.
+ * The vendor agent's environment unless the caller passes one, before
+ * vendorGitEnv. monad passes no tokens, ever, on any OS: the vendor
+ * authenticates from its own login.
  *
  * - macOS and Linux: the deliberate minimal environment proven in decision
  *   record 0005, HOME (the vendor finds its login under ~/.claude) plus a
@@ -434,6 +438,39 @@ export function defaultChildEnv(
   return env;
 }
 
+/**
+ * What a session's vendor child gets on top of its environment, on every OS,
+ * so that git started anywhere below it runs nothing the worktree supplies
+ * (decision record 0009): engine's SAFE_GIT_CONFIG, which monad's own git
+ * commands use too, as GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n and
+ * GIT_CONFIG_VALUE_n. git reads those at the level of its command line, over
+ * every config file, from version 2.31 on; an older git ignores them.
+ *
+ * Only the environment can do this. Claude Code runs the git it classifies
+ * as read-only (`git status`) with no permission request, so monad's policy
+ * never sees it, and git runs hooks and an fsmonitor on that too. The
+ * settings also hold for what a human approves: a `git commit` in an
+ * untrusted session runs no hook, the user's own included.
+ *
+ * A trusted session gets none of them, on purpose. Its worktree already runs
+ * code with no human (the install's lifecycle scripts, the checks, `bun run
+ * test` over files the agent may edit), so they would close nothing there,
+ * and they would keep the user's own hooks off the commits it makes. Any
+ * trust level but "trusted" counts as untrusted. Trust never changes during
+ * a session, so what a child started with stays right for as long as it runs.
+ */
+export function vendorGitEnv(trust: TrustLevel): Record<string, string> {
+  if (trust === "trusted") {
+    return {};
+  }
+  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(SAFE_GIT_CONFIG.length) };
+  for (const [index, [key, value]] of SAFE_GIT_CONFIG.entries()) {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
+  }
+  return env;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -459,7 +496,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const backend = await AcpClientBackend.start({
       command,
       cwd: record.cwd,
-      env: options.env ?? defaultChildEnv(options),
+      env: { ...(options.env ?? defaultChildEnv(options)), ...vendorGitEnv(record.trust) },
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,

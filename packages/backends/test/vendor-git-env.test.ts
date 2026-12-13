@@ -1,0 +1,133 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, utimesSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createWorktree, SessionManager, SessionStore } from "@aaroncx/engine";
+import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
+import {
+  git,
+  type HostileRepo,
+  makeHostileRepo,
+} from "../../engine/test/fixtures/hostile-repo.ts";
+import { createClaudeBackend, vendorGitEnv } from "../src/index.ts";
+
+/**
+ * The git the vendor runs on its own (decision record 0009). Claude Code
+ * runs read-only git without a permission request, so monad's policy never
+ * sees it, and git runs hooks and an fsmonitor on a plain `git status`. The
+ * environment monad starts the vendor with is what keeps an untrusted
+ * session's worktree from supplying them. Every test starts a real child
+ * through createClaudeBackend, and that child runs the real git.
+ */
+
+const AGENT = fileURLToPath(new URL("./fixtures/git-agent.ts", import.meta.url));
+
+interface GitAnswers {
+  root: { code: number; stderr: string };
+  planted: { code: number; stderr: string };
+}
+
+let repo: HostileRepo;
+let store: SessionStore;
+
+beforeEach(() => {
+  repo = makeHostileRepo();
+  store = new SessionStore({ dbPath: ":memory:" });
+});
+
+afterEach(() => {
+  store.close();
+  repo.dispose();
+});
+
+/**
+ * Starts a session in a worktree of the pull request and says what git did.
+ * `env` replaces the child environment claude.ts builds.
+ */
+async function open(
+  session: { mode: SessionMode; trust: TrustLevel; withPr: boolean },
+  env?: Record<string, string | undefined>,
+) {
+  // The user's fsmonitor script at a path inside the tree; the pull request's
+  // post-checkout file stands in for it, which `git status` never runs as a
+  // hook.
+  git(repo.main, "config", "core.fsmonitor", ".husky/_/post-checkout");
+  const { path: cwd } = await createWorktree({
+    repoRoot: repo.main,
+    sha: repo.prSha,
+    sessionId: "vendor-git",
+    env: { MONAD_HOME: join(repo.root, "monad-home") },
+  });
+  // A stale entry: `git status` then rewrites the index, and that fires
+  // post-index-change.
+  utimesSync(join(cwd, "package.json"), new Date(), new Date("2001-01-01"));
+  expect(repo.ran()).toEqual([]);
+  const pr: SessionPr = {
+    repo: "example/repo",
+    number: 7,
+    url: "https://github.com/example/repo/pull/7",
+    headSha: repo.prSha,
+    baseRef: "main",
+    baseSha: repo.baseSha,
+    title: "a pull request",
+  };
+  const manager = new SessionManager({
+    store,
+    createBackend: createClaudeBackend({ command: [process.execPath, AGENT], env }),
+  });
+  const { mode, trust } = session;
+  await manager.create({ cwd, mode, trust, pr: session.withPr ? pr : undefined });
+  await manager.shutdown();
+  const answers = JSON.parse(readFileSync(join(cwd, "fake-agent-git.json"), "utf8")) as GitAnswers;
+  return { answers, ran: repo.ran() };
+}
+
+describe("git status run by the vendor of an untrusted session", () => {
+  for (const [mode, withPr] of [
+    ["review", true],
+    ["fix", true],
+    ["interactive", false],
+  ] as const) {
+    test(`${mode}: works in the worktree, and runs nothing the worktree supplies`, async () => {
+      const { answers, ran } = await open({ mode, trust: "untrusted", withPr });
+      expect(ran).toEqual([]);
+      expect(answers.root.code).toBe(0);
+      expect(answers.planted.code).not.toBe(0);
+      expect(answers.planted.stderr).toContain("bare repository");
+    });
+  }
+
+  test("also when the caller gives the child environment", async () => {
+    const { answers, ran } = await open(
+      { mode: "review", trust: "untrusted", withPr: true },
+      process.env,
+    );
+    expect(ran).toEqual([]);
+    expect(answers.root.code).toBe(0);
+  });
+});
+
+test("a trusted session's vendor gets no git settings: hooks and config apply as the user set them", async () => {
+  const { answers, ran } = await open({ mode: "fix", trust: "trusted", withPr: true });
+  expect(ran).toEqual(["planted-fsmonitor", "post-checkout", "post-index-change"]);
+  expect(answers.root.code).toBe(0);
+  expect(answers.planted.code).toBe(0);
+});
+
+test("vendorGitEnv: three settings by number for an untrusted session, nothing for a trusted one", () => {
+  expect(vendorGitEnv("trusted")).toEqual({});
+  const { GIT_CONFIG_VALUE_0: hooksPath = "", ...rest } = vendorGitEnv("untrusted");
+  expect(rest).toEqual({
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_0: "core.hooksPath",
+    GIT_CONFIG_KEY_1: "core.fsmonitor",
+    GIT_CONFIG_VALUE_1: "false",
+    GIT_CONFIG_KEY_2: "safe.bareRepository",
+    GIT_CONFIG_VALUE_2: "explicit",
+  });
+  // Absolute, so git resolves it in no worktree, and below a file, so there
+  // can be no directory with hooks in it.
+  expect(isAbsolute(hooksPath)).toBe(true);
+  expect(existsSync(hooksPath)).toBe(false);
+  expect(dirname(hooksPath)).toBe(process.execPath);
+});
