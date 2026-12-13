@@ -94,7 +94,7 @@ export function claudeAgentBinHint(
  */
 export function commandForEntry(entry: string, platform: NodeJS.Platform = process.platform): string {
   if (platform === "win32") {
-    return `node '${entry.replace(/['‘’‚‛]/g, "$&$&")}'`;
+    return `node '${entry.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
   }
   return /^[\w@%+:,./-]+$/.test(entry) ? entry : `'${entry.replaceAll("'", `'\\''`)}'`;
 }
