@@ -1,0 +1,188 @@
+/**
+ * Keep or drop a change to monad's loop, by the rule in bench/JOURNAL.md.
+ *
+ *     bun bench/compare.ts <run> --baseline <commit> --change <commit>
+ *
+ * Both builds have to be harnesses of the same finished dev run. Exit codes: 0
+ * keep, 1 drop, 2 no verdict.
+ */
+import { parseArgs } from "node:util";
+import { type Row, type Run, isInfrastructure, readRuns } from "./lib/results.ts";
+import { byTask, medianPerTask, signFlipP, totalTokens } from "./lib/stats.ts";
+import { readSuite } from "./lib/suites.ts";
+
+export const ALPHA = 0.05;
+export const MAX_TOKEN_RATIO = 1.25;
+
+/** The two sides cannot be compared. Not a verdict on the change. */
+export class NoVerdict extends Error {}
+
+export interface Comparison {
+  keep: boolean;
+  tasks: number;
+  trials: number;
+  baselinePassed: number;
+  changePassed: number;
+  better: number;
+  worse: number;
+  /** Mean over tasks of the difference in pass rate. */
+  meanDifference: number;
+  p: number;
+  /** Null when it cannot be told because counts are missing. */
+  tokenRatio: number | null;
+  /** The conditions that were not met. */
+  failed: string[];
+}
+
+/** Both sides must have every field here equal, across all rows. */
+const SAME = ["split", "dataset", "dataset_version", "model", "endpoint_kind", "agent_timeout_cap_s"] as const;
+
+function trialsPerTask(rows: Row[], side: string): number {
+  const counts = new Set<number>();
+  for (const trials of byTask(rows).values()) {
+    const numbers = trials.map((row) => row.trial).sort((a, b) => a - b);
+    if (numbers.some((number, index) => number !== index + 1)) {
+      throw new NoVerdict(`the ${side} side has a missing or repeated trial`);
+    }
+    counts.add(trials.length);
+  }
+  if (counts.size !== 1) throw new NoVerdict(`the ${side} side has tasks with different numbers of trials`);
+  return [...counts][0]!;
+}
+
+/** `suite` is the whole dev suite: a verdict on part of it would depend on who picked the part. */
+export function compare(baseline: Row[], change: Row[], suite: string[]): Comparison {
+  if (baseline.length === 0 || change.length === 0) throw new NoVerdict("one side has no rows");
+  const rows = [...baseline, ...change];
+  for (const field of SAME) {
+    if (new Set(rows.map((row) => row[field])).size > 1) throw new NoVerdict(`the rows differ in ${field}`);
+  }
+  if (rows[0]!.split !== "dev") throw new NoVerdict("the holdout is never used to decide on a change");
+  const broken = rows.filter(isInfrastructure).length;
+  if (broken > 0) throw new NoVerdict(`${broken} trials have no valid result because the infrastructure failed`);
+  const before = byTask(baseline);
+  const after = byTask(change);
+  const wanted = [...suite].sort().join("\n");
+  for (const [side, tasks] of [["baseline", before], ["change", after]] as const) {
+    if ([...tasks.keys()].sort().join("\n") !== wanted) {
+      throw new NoVerdict(`the ${side} side does not have exactly the tasks of the dev suite`);
+    }
+  }
+  const trials = trialsPerTask(baseline, "baseline");
+  if (trialsPerTask(change, "change") !== trials) throw new NoVerdict("the sides have different numbers of trials");
+
+  const passed = (side: Row[]): number => side.filter((row) => row.passed).length;
+  const differences = [...before].map(([task, side]) => passed(after.get(task)!) - passed(side));
+  const meanDifference = differences.reduce((sum, value) => sum + value, 0) / trials / differences.length;
+  const p = signFlipP(differences);
+  // Missing counts are held against the change: as nothing in the baseline, and
+  // as more than anything in the change.
+  const tokensBefore = medianPerTask(baseline, totalTokens, 0);
+  const tokensAfter = medianPerTask(change, totalTokens, Number.POSITIVE_INFINITY);
+  const tokenRatio = tokensBefore > 0 && Number.isFinite(tokensAfter) ? tokensAfter / tokensBefore : null;
+
+  const failed: string[] = [];
+  if (!(meanDifference > 0)) failed.push("the mean difference is not above zero");
+  if (!(p < ALPHA)) failed.push(`p is not below ${ALPHA}`);
+  if (tokenRatio === null) failed.push("too many token counts are missing to show that tokens did not rise");
+  else if (tokenRatio > MAX_TOKEN_RATIO) failed.push(`median tokens per task rose by more than ${(MAX_TOKEN_RATIO - 1) * 100}%`);
+  return {
+    keep: failed.length === 0,
+    tasks: differences.length,
+    trials,
+    baselinePassed: passed(baseline),
+    changePassed: passed(change),
+    better: differences.filter((value) => value > 0).length,
+    worse: differences.filter((value) => value < 0).length,
+    meanDifference,
+    p,
+    tokenRatio,
+    failed,
+  };
+}
+
+/** How many tasks must improve, with none getting worse, for p to pass. */
+export function fewestBetterTasks(alpha: number = ALPHA): number {
+  let tasks = 1;
+  while (signFlipP(Array(tasks).fill(1)) >= alpha) tasks++;
+  return tasks;
+}
+
+export function smallestPassable(tasks: number, trials: number): string {
+  const needed = fewestBetterTasks();
+  if (needed > tasks) return `With ${tasks} tasks nothing can pass: it takes ${needed} better tasks.`;
+  const points = ((100 * needed) / (tasks * trials)).toFixed(1);
+  const p = signFlipP(Array(needed).fill(1)).toFixed(3);
+  return `Smallest improvement that can pass: ${needed} of ${tasks} tasks better by one trial each and none worse, which is ${points} points of pass rate (p = ${p}). Every task that gets worse raises that.`;
+}
+
+const side = (rows: Row[], commit: string): Row[] =>
+  rows.filter((row) => row.harness === "monad-native" && row.monad_commit === commit);
+
+/** The full commit for a prefix, among the monad builds of a run. */
+function findCommit(run: Run, prefix: string): string {
+  const commits = run.manifest.plan.harnesses.filter(({ id }) => id === "monad-native").map(({ version }) => version);
+  const matches = prefix.length < 7 ? [] : commits.filter((commit) => commit.startsWith(prefix));
+  if (matches.length !== 1) throw new NoVerdict(`run ${run.name} has ${matches.length} monad builds for "${prefix}"`);
+  return matches[0]!;
+}
+
+/**
+ * The comparison of two builds in one run. The first valid one counts: running
+ * the same pair again until it passes would let chance decide, and nobody would
+ * have to mean it.
+ */
+export function compareInRun(runs: Run[], name: string, baseline: string, change: string, suite: string[]): Comparison {
+  const run = runs.find((candidate) => candidate.name === name);
+  if (!run) throw new NoVerdict(`there is no run ${name}`);
+  if (run.manifest.finished_at === null) throw new NoVerdict(`run ${name} is not finished`);
+  const before = findCommit(run, baseline);
+  const after = findCommit(run, change);
+  if (before === after) throw new NoVerdict("both sides are the same build");
+  const result = compare(side(run.rows, before), side(run.rows, after), suite);
+  for (const earlier of runs.slice(0, runs.indexOf(run))) {
+    if (earlier.manifest.finished_at === null) continue;
+    try {
+      compare(side(earlier.rows, before), side(earlier.rows, after), suite);
+    } catch (error) {
+      if (error instanceof NoVerdict) continue;
+      throw error;
+    }
+    throw new NoVerdict(`run ${earlier.name} has decided on this pair already, and the first verdict counts`);
+  }
+  return result;
+}
+
+export function describe(result: Comparison): string {
+  const { tasks, trials, better, worse } = result;
+  const all = tasks * trials;
+  const rate = (passed: number) => `${passed} of ${all} (${((100 * passed) / all).toFixed(1)}%)`;
+  const sign = result.meanDifference > 0 ? "+" : "";
+  return [
+    `baseline ${rate(result.baselinePassed)}, change ${rate(result.changePassed)}, over ${tasks} tasks with ${trials} trials each`,
+    `tasks: ${better} better, ${worse} worse, ${tasks - better - worse} the same`,
+    `mean difference ${sign}${(100 * result.meanDifference).toFixed(1)} points, one-sided p = ${result.p.toFixed(4)}`,
+    `median tokens per task: ${result.tokenRatio === null ? "not comparable" : `${result.tokenRatio.toFixed(2)} times the baseline`}`,
+    smallestPassable(tasks, trials),
+    result.keep ? "KEEP" : `DROP: ${result.failed.join("; ")}`,
+  ].join("\n");
+}
+
+if (import.meta.main) {
+  try {
+    const { values, positionals } = parseArgs({
+      args: process.argv.slice(2),
+      options: { baseline: { type: "string" }, change: { type: "string" } },
+      allowPositionals: true,
+    });
+    if (positionals.length !== 1 || !values.baseline || !values.change) {
+      throw new NoVerdict("usage: bun bench/compare.ts <run> --baseline <commit> --change <commit>");
+    }
+    const result = compareInRun(readRuns(), positionals[0]!, values.baseline, values.change, readSuite("dev"));
+    console.log(describe(result));
+    process.exit(result.keep ? 0 : 1);
+  } catch (error) {
+    console.error(`no verdict: ${(error as Error).message}`);
+    process.exit(2);
+  }
+}
