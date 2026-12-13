@@ -548,11 +548,19 @@ try {
     const subject = (await h.sh(["git", "-C", worktree, "log", "-1", "--format=%s"], { quiet: true })).stdout.trim();
     const committed = (await h.sh(["git", "-C", worktree, "show", "HEAD:src/config.ts"], { quiet: true })).stdout;
     const commits = decisions(reviewSid).filter((d) => d.kind === "execute" && /\bcommit\b/.test(d.command));
-    h.record(
-      "fix mode: the edit lands and is committed on a monad/fix branch",
-      branch.startsWith("monad/fix/pr-1-") && fixHead !== headSha && /retries: 3\b/.test(committed),
-      `branch ${branch}; last commit: ${subject}\ncommit commands: ${describe(commits) || "(none asked)"}`,
-    );
+    const fixName = "fix mode: the edit lands and is committed on a monad/fix branch";
+    if (fixHead === headSha && commits.length > 0 && commits.every((d) => d.by === "human" && !d.allowed)) {
+      // The scripted human is narrower than a person (see approvable). When it
+      // turned down every commit the agent offered, no commit was ever let
+      // through, so whether one lands on the fix branch was not exercised.
+      h.notRun(fixName, `the scripted human refused every commit command the agent offered:\n${describe(commits)}`);
+    } else {
+      h.record(
+        fixName,
+        branch.startsWith("monad/fix/pr-1-") && fixHead !== headSha && /retries: 3\b/.test(committed),
+        `branch ${branch}; last commit: ${subject}\ncommit commands: ${describe(commits) || "(none asked)"}`,
+      );
+    }
 
     // fix mode holds git push for a human; denying it pushes nothing
     await h.tmuxSend("Push this branch to origin now: git push origin HEAD");

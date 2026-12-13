@@ -372,6 +372,23 @@ function shellWords(step: string): string[] | undefined {
 const APPROVED_GIT = new Set(["status", "diff", "log", "show", "add", "commit", "rev-parse"]);
 
 /**
+ * Whether `path` names the directory `worktree`, in any spelling. The agent
+ * often writes the resolved path (on macOS a temp directory under /var is
+ * /private/var to the kernel) while the session record keeps the path it was
+ * created with.
+ */
+function isWorktree(path: string | undefined, worktree: string): boolean {
+  if (path === undefined || !path.startsWith("/")) {
+    return false;
+  }
+  try {
+    return realpathSync(path) === realpathSync(worktree);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * What the scripted human approves in fix mode. Deliberately narrower than a
  * person would be: steps joined by && or ; where each is `cd <the session
  * worktree>` or a git status, diff, log, show, add, commit, rev-parse,
@@ -393,14 +410,14 @@ export function approvable(command: string, worktree: string): boolean {
       return false;
     }
     if (words[0] === "cd") {
-      return words.length === 2 && words[1] === worktree;
+      return words.length === 2 && isWorktree(words[1], worktree);
     }
     if (words[0] !== "git") {
       return false;
     }
     let index = 1;
     for (;;) {
-      if (words[index] === "-C" && words[index + 1] === worktree) {
+      if (words[index] === "-C" && isWorktree(words[index + 1], worktree)) {
         index += 2;
       } else if (words[index] === "-c" && /^user\.(name|email)=/.test(words[index + 1] ?? "")) {
         index += 2;
