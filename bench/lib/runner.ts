@@ -20,7 +20,7 @@ import { isDeepStrictEqual } from "node:util";
 import { type Outcome, outcome, readHarborResult, trialDirectory } from "../collect.ts";
 import { type TrialUsage, startProxy } from "../proxy.ts";
 import { pruneHoldout } from "./cache.ts";
-import { type Docker, imageName } from "./docker.ts";
+import { type Docker, composeProject, imageName } from "./docker.ts";
 import type { HarborJob } from "./harbor.ts";
 import type { Harness } from "./harnesses.ts";
 import { SETUP_TIMEOUT_SEC, type TrialSpec, effectiveTimeoutSec, jobConfig, jobTask, trialOrder } from "./job.ts";
@@ -37,7 +37,7 @@ import {
   rowsPath,
   writeJson,
 } from "./results.ts";
-import { inspectServer, serverAnswers } from "./server.ts";
+import { completionProblem, inspectServer, serverAnswers, wasFailing } from "./server.ts";
 import { type Dataset, type Task, readSuite } from "./suites.ts";
 
 export interface RunnerOptions {
@@ -60,11 +60,14 @@ export interface RunnerOptions {
 export interface RunnerDeps {
   docker: Docker;
   startHarbor(configPath: string, logPath: string): HarborJob;
+  /** Why this machine has no network, or undefined when it has. */
+  networkProblem(): Promise<string | undefined>;
   freeBytes(): number;
   log(line: string): void;
   /** How long to wait for a model server that does not answer, before stopping. */
   serverWaitMs: number;
   pollMs: number;
+  networkPollMs: number;
 }
 
 /** Below this a trial may fail for want of disk, so it is given up and repeated later. */
@@ -233,7 +236,19 @@ export async function runPlan(
     const started = new Date();
     const limitSec =
       spec.task.build_timeout_sec + SETUP_TIMEOUT_SEC + timeoutSec + spec.task.verifier_timeout_sec + HARBOR_SLACK_SEC;
-    const containers = docker.watchContainers(started);
+    let reachable: Promise<boolean | undefined> | undefined;
+    const containers = docker.watchContainers(started, (project, id) => {
+      const name = trialDirectory(jobDir);
+      if (spec.harness.runs_on !== "container" || !name || project !== composeProject(name)) return;
+      reachable ??= docker.reachesHost(id, "host.docker.internal", proxy.port);
+    });
+    const networkFailures: number[] = [];
+    const askNetwork = async (): Promise<void> => {
+      const now = Date.now();
+      if (await deps.networkProblem()) networkFailures.push(now);
+    };
+    const networkChecks: Promise<void>[] = [];
+    const networkTimer = setInterval(() => networkChecks.push(askNetwork()), deps.networkPollMs);
     const harborLog = plan.split === "dev" ? `${jobDir}.harbor.log` : "/dev/null";
     const harbor = deps.startHarbor(configPath, harborLog);
     let running = true;
@@ -256,8 +271,9 @@ export async function runPlan(
       }
     }
     const usage = await trial.close();
+    clearInterval(networkTimer);
     const trialName = trialDirectory(jobDir);
-    const { images, outOfMemory } = await containers(trialName);
+    const { images, outOfMemory, interrupted } = await containers(trialName);
     const open = readImages();
     if (open) writeJson(imagesPath, { ...open, used: [...open.used, ...images] });
     if (!cutShort && !(await docker.answers())) cutShort = "Docker stopped answering during a trial";
@@ -269,6 +285,10 @@ export async function runPlan(
     // behind would slow down every later trial.
     if (trialName) await docker.removeTrial(trialName);
 
+    networkChecks.push(askNetwork());
+    await Promise.all(networkChecks);
+    const serverWorks =
+      usage.open_at_end === 0 || !wasFailing(await completionProblem(endpoint, plan.model), plan.server.kind);
     const result = readHarborResult(jobDir);
     const own = result?.agent_result;
     const done: Attempt = {
@@ -277,7 +297,16 @@ export async function runPlan(
       harness: spec.harness.id,
       harness_version: spec.harness.version,
       trial: spec.trial,
-      outcome: outcome({ result, usage, outOfMemory, harnessVersion: spec.harness.version }),
+      outcome: outcome({
+        result,
+        usage,
+        outOfMemory,
+        dockerInterrupted: interrupted,
+        proxyReachable: await reachable,
+        serverWorks,
+        networkFailures,
+        harnessVersion: spec.harness.version,
+      }),
       proxy: usage,
       harness_count: own
         ? { input: own.n_input_tokens, cached: own.n_cache_tokens, output: own.n_output_tokens }

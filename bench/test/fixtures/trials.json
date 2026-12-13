@@ -498,5 +498,119 @@
       "finished_at": "2026-12-13T15:37:00.514942Z"
     },
     "reward_valid": true
+  },
+  "tests-stuck": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__SA2qtZe",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "stub",
+      "model_info": {
+        "name": "openai/test-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 1,
+      "n_cache_tokens": 0,
+      "n_output_tokens": 1,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": 0,
+          "summary_problem": null,
+          "status": "end_turn",
+          "steps": 1,
+          "wall_ms": 1,
+          "scaffold_tokens": 1,
+          "diagnostics": null
+        }
+      }
+    },
+    "verifier_result": null,
+    "exception_info": {
+      "exception_type": "VerifierTimeoutError",
+      "exception_message": "Verifier execution timed out after 120.0 seconds",
+      "policy": {
+        "should_retry": false,
+        "should_grade": true,
+        "has_valid_reward": false
+      }
+    },
+    "environment_setup": {
+      "started_at": "2026-12-13T16:49:53.363041Z",
+      "finished_at": "2026-12-13T16:49:56.353461Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T16:49:56.353592Z",
+      "finished_at": "2026-12-13T16:49:56.921584Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T16:49:56.921809Z",
+      "finished_at": "2026-12-13T16:49:57.100983Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T16:49:57.493274Z",
+      "finished_at": "2026-12-13T16:51:57.496317Z"
+    },
+    "reward_valid": false
+  },
+  "timeout-tests-stuck": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__3be4C9V",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "stub",
+      "model_info": {
+        "name": "openai/test-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 1,
+      "n_cache_tokens": 0,
+      "n_output_tokens": 1,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": null,
+          "summary_problem": null,
+          "status": "end_turn",
+          "steps": 1,
+          "wall_ms": 1,
+          "scaffold_tokens": 1,
+          "diagnostics": null
+        }
+      }
+    },
+    "verifier_result": null,
+    "exception_info": {
+      "exception_type": "AgentTimeoutError",
+      "exception_message": "Agent execution timed out after 20.0 seconds",
+      "policy": {
+        "should_retry": false,
+        "should_grade": true,
+        "has_valid_reward": true
+      }
+    },
+    "environment_setup": {
+      "started_at": "2026-12-13T16:52:05.447799Z",
+      "finished_at": "2026-12-13T16:52:08.089103Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T16:52:08.089222Z",
+      "finished_at": "2026-12-13T16:52:08.529931Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T16:52:08.530104Z",
+      "finished_at": "2026-12-13T16:52:28.540447Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T16:52:28.963237Z",
+      "finished_at": "2026-12-13T16:54:28.965785Z"
+    },
+    "reward_valid": false
   }
 }

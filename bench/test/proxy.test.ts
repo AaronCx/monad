@@ -36,7 +36,7 @@ const until = async (done: () => boolean) => {
   for (let i = 0; i < 400 && !done(); i++) await Bun.sleep(10);
   expect(done()).toBe(true);
 };
-const nothingWrong = { uncounted: 0, refused: 0, server_down: 0, late: 0 };
+const nothingWrong = { uncounted: 0, refused: 0, failed: 0, server_down: 0, down_at_end: 0, open_at_end: 0, late: 0 };
 
 describe("counting", () => {
   test("adds up chat answers, whether streamed and whether the client asked for usage", async () => {
@@ -145,6 +145,7 @@ describe("a harness that goes away", () => {
       output_tokens: null,
       ...nothingWrong,
       uncounted: 1,
+      open_at_end: 1,
     });
     await until(() => llama.dropped === 1);
   });
@@ -185,7 +186,15 @@ describe("a server in trouble", () => {
     llama.next({ prompt: 1, cached: 0, output: 1, status: 500 });
     await (await post({ stream: true })).text();
     await (await post({})).text();
-    expect(await trial.close()).toMatchObject({ requests: 2, server_down: 0, uncounted: 2 });
+    expect(await trial.close()).toMatchObject({ requests: 2, failed: 2, server_down: 0, uncounted: 2 });
+  });
+
+  test("a failed computation is an outage, also when it comes with the status of any other error", async () => {
+    llama.next({ prompt: 1, cached: 0, output: 1, status: 500, ending: "compute-error" });
+    llama.next({ prompt: 1, cached: 0, output: 1, ending: "compute-error" });
+    expect((await post({})).status).toBe(500);
+    await (await post({ stream: true })).text();
+    expect(await trial.close()).toMatchObject({ requests: 2, failed: 0, server_down: 2, down_at_end: 2, uncounted: 2 });
   });
 
   test("a refused request costs nothing and is passed on", async () => {
@@ -194,6 +203,39 @@ describe("a server in trouble", () => {
     expect(answer.status).toBe(400);
     expect(await answer.text()).toContain("exceed_context_size_error");
     expect(await trial.close()).toMatchObject({ requests: 1, refused: 1, uncounted: 0, input_tokens: 0 });
+  });
+});
+
+describe("how the trial's requests ended", () => {
+  const loading = { prompt: 1, cached: 0, output: 1, status: 503 };
+  const ask = async (stream = false) => (await post({ stream })).text();
+
+  test("an outage the harness got past is not at the end, however the next answer looks", async () => {
+    for (const next of [{}, { status: 400 }]) {
+      llama.next(loading);
+      llama.next({ prompt: 1, cached: 0, output: 1, ...next });
+      await ask();
+      await ask(next.status === undefined);
+      expect(await trial.close()).toMatchObject({ requests: 2, server_down: 1, down_at_end: 0, open_at_end: 0 });
+      trial = proxy.open(600);
+    }
+  });
+
+  test("an outage the harness did not get past is", async () => {
+    await ask();
+    for (const next of [loading, { prompt: 1, cached: 0, output: 1, status: 500 }]) llama.next(next);
+    await ask();
+    await ask();
+    expect(await trial.close()).toMatchObject({ requests: 3, server_down: 1, failed: 1, down_at_end: 1, open_at_end: 2 });
+  });
+
+  test("a request that the server was working on when the trial ended shows that it was back", async () => {
+    llama.next(loading);
+    await ask();
+    llama.slots = [busySlot(300, 4000, 25)];
+    llama.next({ prompt: 1, cached: 0, output: 1, ending: "hang" });
+    await post({ stream: true });
+    expect(await trial.close()).toMatchObject({ server_down: 1, down_at_end: 0, open_at_end: 0 });
   });
 });
 

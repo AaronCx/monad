@@ -13,8 +13,11 @@ import { type FakeLlama, startFakeLlama } from "./fake-llama.ts";
 import fixtures from "./fixtures/trials.json";
 import { BASELINE, CHANGE, codeOf } from "./rows.ts";
 
-/** How one attempt goes. "asked" stays running until it is told to stop. */
-type Behaviour = "pass" | "fail" | "setup-failure" | "timeout" | "oom" | "asked";
+/**
+ * How one attempt goes. "asked" stays running until it is told to stop. "crash"
+ * ends before the first request, and "blip" fails after it got past an outage.
+ */
+type Behaviour = "pass" | "fail" | "setup-failure" | "timeout" | "oom" | "asked" | "crash" | "blip";
 interface Call {
   task: string;
   harness: string;
@@ -38,6 +41,8 @@ let docker: FakeDocker;
 let calls: Call[];
 let lines: string[];
 let free: number;
+/** What is wrong with the network, if anything. */
+let network: string | undefined;
 let behave: (call: Call) => Behaviour;
 /** Called while an attempt is running. */
 let during: (call: Call, jobDir: string) => void;
@@ -51,6 +56,7 @@ beforeEach(() => {
   calls = [];
   lines = [];
   free = 50e9;
+  network = undefined;
   behave = () => "pass";
   during = () => {};
   stop = new AbortController();
@@ -94,6 +100,7 @@ function fakeHarbor(configPath: string): HarborJob {
     const image = suites().find((entry) => entry.id === task)!.docker_image;
     if (!docker.images.includes(image)) docker.images.push(image);
     docker.event("create", composeProject(trialName), image);
+    docker.event("start", composeProject(trialName), image);
     const behaviour = behave(call);
     const write = (fixture: keyof typeof fixtures, over: object = {}) => {
       const result = structuredClone(fixtures[fixture]) as Record<string, any>;
@@ -103,6 +110,11 @@ function fakeHarbor(configPath: string): HarborJob {
     if (behaviour === "setup-failure") {
       const exception_info = { exception_type: "AgentSetupTimeoutError" };
       return write("smoke-ok", { agent_execution: null, verifier_result: null, exception_info, reward_valid: false });
+    }
+    if (behaviour === "crash") return write("smoke-error");
+    if (behaviour === "blip") {
+      llama.next({ prompt: 1, cached: 0, output: 1, status: 503 });
+      await ask();
     }
     await ask();
     during(call, jobDir);
@@ -116,7 +128,10 @@ function fakeHarbor(configPath: string): HarborJob {
         await Bun.sleep(5);
       }
     }
-    write(({ pass: "smoke-ok", fail: "smoke-error", timeout: "smoke-hang", oom: "oom" } as const)[behaviour]);
+    const fixture = { pass: "smoke-ok", fail: "smoke-error", timeout: "smoke-hang", oom: "oom", blip: "smoke-error" } as const;
+    // The tests ran just now.
+    const now = new Date().toISOString();
+    write(fixture[behaviour], { verifier: { started_at: now, finished_at: now } });
   };
   return {
     exited: work(),
@@ -189,10 +204,12 @@ function go(setup: Setup = {}) {
     {
       docker: new Docker(docker.command),
       startHarbor: fakeHarbor,
+      networkProblem: async () => network,
       freeBytes: () => free,
       log: (line) => lines.push(line),
       serverWaitMs: 50,
       pollMs: 10,
+      networkPollMs: 10,
     },
     stop.signal,
   );
@@ -291,6 +308,43 @@ describe("trials without a valid result", () => {
     behave = () => "pass";
     expect(await go({ tasks: 4, batchSize: 2 })).toBeUndefined();
     expect(rows()).toHaveLength(4);
+  });
+});
+
+describe("what is a result and what is not", () => {
+  test("an outage that the harness got past does not give its failure another try", async () => {
+    behave = () => "blip";
+    await go({ tasks: 1 });
+    expect(calls).toHaveLength(1);
+    expect(rows()).toMatchObject([{ passed: false, error: "NonZeroAgentExitCodeError" }]);
+  });
+
+  test("a crash before the first request is the harness's own, unless its container could not get out", async () => {
+    behave = () => "crash";
+    await go({ tasks: 1, harnesses: [pi] });
+    expect(rows()).toMatchObject([{ passed: false, input_tokens: 0, error: "NonZeroAgentExitCodeError" }]);
+    rmSync(rowsPath(join(root, "results"), name));
+    docker.reach = "monad-bench:no-answer";
+    await go({ tasks: 1, harnesses: [pi] });
+    expect(rows()).toMatchObject([{ error: "infrastructure: the container could not reach the model server" }]);
+  });
+
+  test("tests that ran without a network are repeated, whatever they said", async () => {
+    for (const behaviour of ["pass", "fail"] as const) {
+      rmSync(rowsPath(join(root, "results"), name), { force: true });
+      rmSync(join(root, "jobs"), { recursive: true, force: true });
+      behave = () => behaviour;
+      calls = [];
+      during = () => {
+        network = calls.length === 1 ? "the network is down (no answer from pypi.org)" : undefined;
+      };
+      await go({ tasks: 1 });
+      const attempts = readLines<{ outcome: Row }>(join(root, "jobs", name, "attempts.jsonl"));
+      expect(attempts.map((attempt) => attempt.outcome.error)).toEqual([
+        "infrastructure: the network was down while the tests ran",
+        behaviour === "pass" ? null : "NonZeroAgentExitCodeError",
+      ]);
+    }
   });
 });
 

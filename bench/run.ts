@@ -16,6 +16,7 @@ import { Docker, realDocker } from "./lib/docker.ts";
 import { startHarborJob } from "./lib/harbor.ts";
 import { type Harness, readHarnessDefinitions, selectHarness } from "./lib/harnesses.ts";
 import { effectiveTimeoutSec } from "./lib/job.ts";
+import { networkProblem } from "./lib/network.ts";
 import {
   type Plan,
   RESULTS_DIR,
@@ -288,6 +289,7 @@ async function main(): Promise<number> {
     {
       docker,
       startHarbor: startHarborJob,
+      networkProblem,
       freeBytes: () => {
         const disk = statfsSync(BENCH_DIR);
         return disk.bavail * disk.bsize;
@@ -295,6 +297,7 @@ async function main(): Promise<number> {
       log: (line) => console.log(line),
       serverWaitMs: 300_000,
       pollMs: 500,
+      networkPollMs: 30_000,
     },
     stop.signal,
   );

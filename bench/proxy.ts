@@ -32,8 +32,17 @@ export interface TrialUsage {
   uncounted: number;
   /** Requests answered with an error before any token was generated. */
   refused: number;
-  /** Times the server was unreachable, still loading, or gone in the middle of an answer. */
+  /** Requests the server failed on (an error 500), for its own reasons or over what the model wrote. */
+  failed: number;
+  /** Times the server was unreachable, still loading, unable to compute, or gone in the middle of an answer. */
   server_down: number;
+  /**
+   * The part of `server_down` since the server last answered anything. Above zero
+   * when the trial ended in an outage, zero when the harness got past it.
+   */
+  down_at_end: number;
+  /** Requests since then that got no answer, and the server did not show that it was working on them. */
+  open_at_end: number;
   /** Requests that came after the trial was over. Refused, and in no other number. */
   late: number;
 }
@@ -132,12 +141,24 @@ export function readCount(message: Json): Count | undefined {
   return undefined;
 }
 
+/**
+ * What llama-server says when the computation itself fails, on a Mac mostly
+ * because the GPU is out of memory (tools/server/server-context.cpp,
+ * update_slots). It comes with the same status as a complaint about the model's
+ * own output, and no harness can do anything about it.
+ */
+const COMPUTE_ERROR = "Compute error.";
+const isComputeError = (message: Json | undefined): boolean =>
+  (message?.error ?? message?.response?.error)?.message === COMPUTE_ERROR;
+
 const LAST_EVENTS = ["response.completed", "response.incomplete", "response.failed", "error"];
 
 /** Follows a server-sent event stream for its count and its proper end. */
 class StreamReader {
   count: Count | undefined;
   ended = false;
+  /** Set when the stream ended with an error in place of the rest of an answer. */
+  failure: Json | undefined;
   private line = "";
   private decoder = new TextDecoder();
 
@@ -160,6 +181,7 @@ class StreamReader {
     }
     if (message === null || typeof message !== "object") return;
     if (message.error || LAST_EVENTS.includes(message.type)) this.ended = true;
+    if (message.error || message.type === "error" || message.type === "response.failed") this.failure = message;
     // The last one wins: some servers repeat a running total in every event.
     this.count = readCount(message) ?? this.count;
   }
@@ -203,7 +225,7 @@ export function startProxy(options: ProxyOptions): CountingProxy {
     readonly key = randomBytes(12).toString("hex");
     readonly path = `/t/${this.key}/v1`;
     private total = { input: 0, cached: 0 as number | null, output: 0 };
-    private tally = { requests: 0, uncounted: 0, refused: 0, server_down: 0, late: 0 };
+    private tally = { requests: 0, uncounted: 0, refused: 0, failed: 0, server_down: 0, down_at_end: 0, open_at_end: 0, late: 0 };
     private flights = new Set<Flight>();
     private closed = false;
     private deadline: Timer | undefined;
@@ -223,9 +245,34 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         output_tokens: known ? this.total.output : null,
         uncounted: this.tally.uncounted,
         refused: this.tally.refused,
+        failed: this.tally.failed,
         server_down: this.tally.server_down,
+        down_at_end: this.tally.down_at_end,
+        open_at_end: this.tally.open_at_end,
         late: this.tally.late,
       };
+    }
+
+    /** The server is up: it answered, if only that it will not do this, or it was busy answering. */
+    private answered(): void {
+      this.tally.down_at_end = 0;
+      this.tally.open_at_end = 0;
+    }
+
+    private down(): void {
+      this.tally.server_down++;
+      this.tally.down_at_end++;
+      this.tally.open_at_end++;
+    }
+
+    /** The server failed on one request. Its tokens, if there were any, are unknown. */
+    private failed(error: Json | undefined, count?: Count): void {
+      this.add(count);
+      if (isComputeError(error)) this.down();
+      else {
+        this.tally.failed++;
+        this.tally.open_at_end++;
+      }
     }
 
     private add(count: Count | undefined): void {
@@ -274,7 +321,7 @@ export function startProxy(options: ProxyOptions): CountingProxy {
       };
       const serverDied = (count?: Count): void =>
         settle(() => {
-          this.tally.server_down++;
+          this.down();
           this.add(count);
         });
       const flight: Flight = {
@@ -284,7 +331,12 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         cut: async () => {
           if (settled) return connection.abort();
           cutting ??= unfinishedCount(this.flights.size).then((count) => {
-            settle(() => this.add(count));
+            settle(() => {
+              this.add(count);
+              // With a count, the server was at work on it.
+              if (count) this.answered();
+              else this.tally.open_at_end++;
+            });
             connection.abort();
           });
           return cutting;
@@ -307,7 +359,7 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         } as RequestInit);
       } catch (error) {
         if (!cutting) {
-          if ((error as { code?: string }).code === "ConnectionRefused") settle(() => this.tally.server_down++);
+          if ((error as { code?: string }).code === "ConnectionRefused") settle(() => this.down());
           else serverDied();
         }
         return refusal(502, "the model server does not answer");
@@ -327,14 +379,19 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         return refusal(502, "the model server closed the connection");
       }
       if (answer.ok) {
-        settle(() => this.add(parseCount(text)));
+        settle(() => {
+          this.add(readCount(parse(text) ?? {}));
+          this.answered();
+        });
         return new Response(text, { headers: { "content-type": type } });
       }
       settle(() => {
-        if ([502, 503, 504].includes(answer.status)) this.tally.server_down++;
-        // It may have failed on what the model wrote, after it was written.
-        else if (answer.status >= 500) this.add(undefined);
-        else this.tally.refused++;
+        if ([502, 503, 504].includes(answer.status)) this.down();
+        else if (answer.status >= 500) this.failed(parse(text));
+        else {
+          this.tally.refused++;
+          this.answered();
+        }
       });
       if (answer.status < 400) return refusal(502, "the model server sent a redirect");
       return new Response(text, { status: answer.status, headers: { "content-type": type } });
@@ -357,7 +414,15 @@ export function startProxy(options: ProxyOptions): CountingProxy {
             for await (const bytes of source) {
               reader.push(bytes);
               // Before the client sees the end: it may hang up on it at once.
-              if (reader.ended) settle(() => this.add(reader.count));
+              if (reader.ended) {
+                settle(() => {
+                  if (reader.failure) this.failed(reader.failure, reader.count);
+                  else {
+                    this.add(reader.count);
+                    this.answered();
+                  }
+                });
+              }
               if (!clientGone) client.enqueue(bytes);
             }
           } catch {
@@ -376,9 +441,10 @@ export function startProxy(options: ProxyOptions): CountingProxy {
     }
   }
 
-  function parseCount(text: string): Count | undefined {
+  function parse(text: string): Json | undefined {
     try {
-      return readCount(JSON.parse(text));
+      const message: unknown = JSON.parse(text);
+      return message !== null && typeof message === "object" ? (message as Json) : undefined;
     } catch {
       return undefined;
     }
