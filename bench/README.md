@@ -60,9 +60,17 @@ bun bench/report.ts                  # run.ts does this itself at the start and 
 `--exclude codex="the server has no /v1/responses"`, and the report will say why. Commit the `results/` files
 together with `REPORT.md`.
 
-**To go on after a stop, a crash or a reboot, give the same command again.** Exit code 3 means it stopped early
-and says why: Ctrl-C, too little disk, no Docker, no model server, or nothing in a whole batch worked. A trial
-with a row is never repeated. Only one run can be active.
+**To go on after a stop, a crash or a reboot, give the same command again.** A trial with a row is never
+repeated. Only one run can be active on a machine.
+
+Before every trial the runner checks the disk, Docker, the network and the model server, which has to complete a
+request and not only answer. It waits up to 30 minutes for what is missing and then stops with exit code 3 and the
+reason. It also stops when nothing in a whole batch worked, and after Ctrl-C (a second one stops at once). It can be
+started again as often as needed: that does not use up any trial's tries. `--notify <program>` is called with one
+line of text when a run finishes or stops.
+
+**When a finished run has trials without a valid result,** give the same command with `--repair <run>`. It runs
+those trials again and no others.
 
 Remove old builds from `bench/dist/` and old transcripts from `bench/.jobs/` by hand. Both are ignored by git.
 
@@ -76,25 +84,47 @@ Remove old builds from `bench/dist/` and old transcripts from `bench/.jobs/` by 
 - **The proxy.** All model requests go through `proxy.ts`. It counts tokens from the server's own answers and
   sets the same model name, sampling and output limit on every request. Each trial has its own path, which
   stops working when the trial's time is up. It stores numbers only.
+- **The machine is watched.** During a trial the runner asks five public package hosts every 30 seconds for any
+  answer, listens to Docker, and checks once whether the task's container can reach the proxy.
 - **One time cap for all.** Set in Harbor's job configuration, never in a task.
 
 ## How a trial ends
 
-Every trial gets exactly one row. `collect.ts` decides which of three it is:
+Every trial gets exactly one row. `collect.ts` first decides whether the trial was a fair try, **without looking
+at whether the tests passed**. If only failures were looked at, every fault of the machine would turn some of them
+into passes. A doubt is a result: a try is repeated only when there is a sign that the machine was at fault.
 
 | End | Row | Repeated? |
 |---|---|---|
-| Tests passed | `passed: true`, also after a timeout or an error | no |
-| Tests failed, agent timed out or crashed, tests ended without a verdict | `passed: false`, `error` names what happened | no |
-| No fair try: the environment or the harness did not start, the agent was killed for lack of memory, the model server went away, the model was never called | `error` starts with `infrastructure: ` | yes, at the end of the batch, up to three tries in all |
+| Fair try, tests passed | `passed: true`, also after a timeout or an error | no |
+| Fair try, tests failed, agent timed out or crashed (also before its first request), tests ended without a verdict | `passed: false`, `error` names what happened | no |
+| No fair try, see below | `error` starts with `infrastructure: ` | yes, up to three tries in all |
 
-A trial that is still without a valid result after three tries counts as not passed and has its own column in
-the report. An unknown token count is `null`, never zero.
+A try is not fair when:
+
+- the environment or the harness did not start, the tests could not be copied in, Docker was restarted, or Harbor
+  itself hung or died;
+- the model server answered no request, or the trial **ended** in an outage of it: no answer came after it, or the
+  last request was left open and the server cannot complete one right after. An outage that the harness got past
+  is part of the result;
+- the agent itself was killed for lack of memory: Docker reports it and the exit code is 137. A command of the
+  agent that runs out of memory is part of the work;
+- the network was down while the tests ran. Tests that cannot download their tools fail like any others. An outage
+  while the agent works is not looked at, because long trials would be repeated more often than short ones;
+- the harness ended normally and never called the model, or its container could not reach the proxy;
+- the disk ran full.
+
+Repeats come at the end of the batch. When only they are left, the runner waits 5 minutes before the second try and
+15 before the third. If several tasks were tried and nothing was valid, the run stops, and those tries do not count.
+Tries that a person cut short do not count either. A trial that is still without a valid result after three tries
+counts as not passed and has its own column in the report, next to the number of repeated tries. An unknown token
+count is `null`, never zero.
 
 ## Rows
 
 `results/<day>.jsonl` holds one row per trial, and `results/<day>.run.json` the plan, the model settings and the
-machine in general terms. A second run on the same day is `<day>-2`.
+machine in general terms. A second run on the same day is `<day>-2`. The run file also counts the tries that were
+repeated, per harness, and lists the repairs.
 
 | Field | Meaning |
 |---|---|

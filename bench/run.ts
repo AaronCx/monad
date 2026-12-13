@@ -6,7 +6,7 @@
  *       --harness monad-native@<commit> --harness pi --harness terminus-2
  *
  * Exit codes: 0 finished, 1 an error, 3 stopped early (run the same command to
- * go on).
+ * go on; that is safe to do again and again).
  */
 import { mkdirSync, statfsSync } from "node:fs";
 import { cpus, release, totalmem } from "node:os";
@@ -16,15 +16,19 @@ import { Docker, realDocker } from "./lib/docker.ts";
 import { endOrphans, startHarborJob } from "./lib/harbor.ts";
 import { type Harness, readHarnessDefinitions, selectHarness } from "./lib/harnesses.ts";
 import { effectiveTimeoutSec } from "./lib/job.ts";
+import { lockRunner } from "./lib/lock.ts";
 import { networkProblem } from "./lib/network.ts";
 import {
   type Plan,
   RESULTS_DIR,
+  type Run,
   type RunManifest,
   harnessName,
+  isInfrastructure,
   manifestPath,
   nextRunName,
   readRuns,
+  reopen,
   writeJson,
 } from "./lib/results.ts";
 import { runPlan } from "./lib/runner.ts";
@@ -47,12 +51,16 @@ const USAGE = `usage: bun bench/run.ts --endpoint <url> --model <name> --harness
   --limit N           only the first N dev tasks, for trying things out; cannot be compared
   --batch N           tasks whose images are on disk at the same time, default 3
   --min-free-gb N     stop when less disk is free, default 6
-  --port N            of the counting proxy, default 18390. Only one run can hold it
+  --port N            of the counting proxy, default 18390
   --new               start over although an unfinished run has the same settings
+  --repair RUN        run the trials of a finished run again that never got a valid result. The other
+                      arguments are those the run was started with
+  --notify PROGRAM    called with one line of text when the run finishes or stops
   --dry-run           print the plan and stop`;
 
 const DEFAULT_SAMPLING = { temperature: 0.6, top_p: 0.95, top_k: 20 };
 const MAX_ATTEMPTS = 3;
+const MINUTE_MS = 60_000;
 
 export interface Arguments {
   endpoint: URL;
@@ -70,6 +78,8 @@ export interface Arguments {
   minFreeGb: number;
   port: number;
   startNew: boolean;
+  repair: string | undefined;
+  notify: string | undefined;
   dryRun: boolean;
 }
 
@@ -94,6 +104,8 @@ export function parseArguments(argv: string[], budgetPath?: string): Arguments {
       "min-free-gb": one,
       port: one,
       new: { type: "boolean" },
+      repair: one,
+      notify: one,
       "dry-run": { type: "boolean" },
     },
   });
@@ -108,6 +120,7 @@ export function parseArguments(argv: string[], budgetPath?: string): Arguments {
   if (!values.harness) throw new Error("--harness is missing");
   const split = values.suite ?? "dev";
   if (split !== "dev" && split !== "holdout") throw new Error("--suite must be dev or holdout");
+  if (values.new && values.repair !== undefined) throw new Error("--new and --repair are opposites");
   const limit = whole("limit");
   if (limit !== undefined && split === "holdout") throw new Error("the holdout runs whole or not at all");
 
@@ -150,6 +163,8 @@ export function parseArguments(argv: string[], budgetPath?: string): Arguments {
     minFreeGb: whole("min-free-gb", 6)!,
     port: whole("port", 18390)!,
     startNew: values.new ?? false,
+    repair: values.repair,
+    notify: values.notify,
     dryRun: values["dry-run"] ?? false,
   };
 }
@@ -206,12 +221,35 @@ export function findUnfinished(plan: Plan, resultsDir: string): { name: string; 
   return undefined;
 }
 
-/** The proxy's port is what keeps two runs from measuring each other. Asked before anything is written. */
+/** The finished run to take up again, if it is the one these arguments describe. */
+export function findRepairable(plan: Plan, name: string, resultsDir: string): Run {
+  const run = readRuns(resultsDir).find((candidate) => candidate.name === name);
+  if (!run) throw new Error(`there is no run ${name}`);
+  if (run.manifest.finished_at === null) throw new Error(`run ${name} is not finished; go on with it without --repair`);
+  if (!isDeepStrictEqual(run.manifest.plan, plan)) {
+    throw new Error(`run ${name} was made with other settings or on another server; see bench/results/${name}.run.json`);
+  }
+  if (!run.rows.some(isInfrastructure)) throw new Error(`every trial of run ${name} has a valid result`);
+  return run;
+}
+
+/** The lock says that no other run is active, so this is some other program. Asked before anything is written. */
 function requireFreePort(port: number): void {
   try {
     void Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() }).stop(true);
   } catch {
-    throw new Error(`port ${port} is in use: another run is active, or choose another --port`);
+    throw new Error(`another program uses port ${port}; choose a free one with --port`);
+  }
+}
+
+/** Tells whoever is not watching. A hook that fails must not change how the run ended. */
+function notify(program: string | undefined, text: string): void {
+  if (!program) return;
+  try {
+    const { exitCode } = Bun.spawnSync([program, `monad bench: ${text}`], { timeout: MINUTE_MS, stdio: ["ignore", "ignore", "ignore"] });
+    if (exitCode !== 0) console.error(`run: ${program} failed`);
+  } catch {
+    console.error(`run: ${program} could not be started`);
   }
 }
 
@@ -228,8 +266,7 @@ function describePlan(plan: Plan, tasks: Task[]): string {
   ].join("\n");
 }
 
-async function main(): Promise<number> {
-  const args = parseArguments(process.argv.slice(2));
+async function main(args: Arguments): Promise<number> {
   const dataset = readDataset();
   const tasks = suiteTasks(args.split).slice(0, args.limit);
   const harnesses = args.harnesses.map((spec) => selectHarness(spec));
@@ -239,11 +276,22 @@ async function main(): Promise<number> {
   if (args.dryRun) return 0;
 
   const docker = new Docker(realDocker);
+  const workDir = join(BENCH_DIR, ".jobs");
+  // Held until this process ends.
+  const lock = lockRunner([workDir, taskCacheDir()]);
   mkdirSync(RESULTS_DIR, { recursive: true });
   requireFreePort(args.port);
-  let run = args.startNew ? undefined : findUnfinished(plan, RESULTS_DIR);
-  if (run) console.log(`run ${run.name}: going on where it stopped`);
-  else {
+  let run: { name: string; manifest: RunManifest } | undefined;
+  if (args.repair !== undefined) {
+    const broken = findRepairable(plan, args.repair, RESULTS_DIR);
+    const trials = reopen(broken, RESULTS_DIR, new Date());
+    console.log(`run ${broken.name}: ${trials} trials without a valid result are run again`);
+    run = broken;
+  } else if (!args.startNew) {
+    run = findUnfinished(plan, RESULTS_DIR);
+    if (run) console.log(`run ${run.name}: going on where it stopped`);
+  }
+  if (!run) {
     const commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: BENCH_DIR }).stdout.toString().trim();
     const manifest: RunManifest = {
       plan,
@@ -268,7 +316,11 @@ async function main(): Promise<number> {
   const stop = new AbortController();
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(name, () => {
-      if (!stop.signal.aborted) console.log("stopping; this can take a minute");
+      if (stop.signal.aborted) {
+        console.log("stopped at once; the next start cleans up what is left");
+        process.exit(3);
+      }
+      console.log("stopping; this can take a minute. Once more stops at once");
       stop.abort();
     });
   }
@@ -283,8 +335,9 @@ async function main(): Promise<number> {
       minFreeBytes: args.minFreeGb * 1e9,
       proxyPort: args.port,
       resultsDir: RESULTS_DIR,
-      workDir: join(BENCH_DIR, ".jobs"),
+      workDir,
       taskCacheDir: taskCacheDir(),
+      lock,
     },
     {
       docker,
@@ -296,19 +349,25 @@ async function main(): Promise<number> {
         return disk.bavail * disk.bsize;
       },
       log: (line) => console.log(line),
-      waitMs: 30 * 60_000,
-      pausesMs: [5 * 60_000, 15 * 60_000],
+      waitMs: 30 * MINUTE_MS,
+      pausesMs: [5 * MINUTE_MS, 15 * MINUTE_MS],
       pollMs: 500,
       networkPollMs: 30_000,
     },
     stop.signal,
   );
   if (stopped) {
-    console.log(`run ${run.name}: stopped, because ${stopped}. The same command goes on from here`);
+    const text = `run ${run.name}: stopped, because ${stopped}. The same command goes on from here`;
+    console.log(text);
+    if (!stop.signal.aborted) notify(args.notify, text);
     return 3;
   }
   writeReport();
-  console.log(`run ${run.name}: finished; see bench/REPORT.md`);
+  const invalid = readRuns().find(({ name }) => name === run.name)!.rows.filter(isInfrastructure).length;
+  const rest = invalid === 0 ? "" : `. ${invalid} trials have no valid result; the same command with --repair ${run.name} runs them again`;
+  const text = `run ${run.name}: finished; see bench/REPORT.md${rest}`;
+  console.log(text);
+  notify(args.notify, text);
   return 0;
 }
 
@@ -317,10 +376,14 @@ if (import.meta.main) {
     console.error(USAGE);
     process.exit(1);
   }
+  let args: Arguments | undefined;
   try {
-    process.exit(await main());
+    args = parseArguments(process.argv.slice(2));
+    process.exit(await main(args));
   } catch (error) {
-    console.error(`run: ${(error as Error).message}`);
+    const text = `run: ${(error as Error).message}`;
+    console.error(text);
+    notify(args?.notify, text);
     process.exit(1);
   }
 }

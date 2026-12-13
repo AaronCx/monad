@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Harness, readHarnessDefinitions } from "../lib/harnesses.ts";
 import { readDataset, suiteTasks } from "../lib/suites.ts";
-import { findUnfinished, makePlan, parseArguments } from "../run.ts";
-import { BASELINE, CHANGE, codeOf, run } from "./rows.ts";
+import { findRepairable, findUnfinished, makePlan, parseArguments } from "../run.ts";
+import { BASELINE, CHANGE, codeOf, row, run } from "./rows.ts";
 
 const root = mkdtempSync(join(tmpdir(), "monad-run-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -45,6 +45,7 @@ describe("arguments", () => {
     expect(() => parse("--trials", "0")).toThrow("above zero");
     expect(() => parse("--cap", "900s")).toThrow("above zero");
     expect(() => parse("--nope")).toThrow();
+    expect(() => parse("--new", "--repair", "2026-12-20")).toThrow("opposites");
     const paid = [...needed];
     paid[1] = "https://api.openai.com/v1";
     expect(() => parseArguments(paid, noBudget)).toThrow("needs bench/budget.json");
@@ -94,5 +95,24 @@ describe("the plan", () => {
     // The same settings on a rebuilt server are not the same run.
     const moved = plan([monad(BASELINE)], [], { ...server, build: "b2" });
     expect(() => findUnfinished(moved, results)).toThrow("run 2026-12-03 has the same settings but was started on another server");
+  });
+
+  test("takes up a finished run only for its invalid trials, and only with the same settings", () => {
+    const results = join(root, "repair");
+    mkdirSync(results);
+    const wanted = plan([monad(BASELINE)]);
+    const save = (name: string, error: string | null, finished = true) => {
+      writeFileSync(join(results, `${name}.run.json`), JSON.stringify(run(name, [], wanted, finished).manifest));
+      writeFileSync(join(results, `${name}.jsonl`), `${JSON.stringify(row({ error }))}\n`);
+    };
+    save("2026-12-01", "infrastructure: x");
+    save("2026-12-02", "AgentTimeoutError");
+    save("2026-12-03", "infrastructure: x", false);
+    expect(findRepairable(wanted, "2026-12-01", results).name).toBe("2026-12-01");
+    expect(() => findRepairable(wanted, "2026-12-02", results)).toThrow("every trial of run 2026-12-02 has a valid result");
+    expect(() => findRepairable(wanted, "2026-12-03", results)).toThrow("go on with it without --repair");
+    expect(() => findRepairable(wanted, "2026-12-04", results)).toThrow("there is no run 2026-12-04");
+    const longer = plan([monad(BASELINE)], ["--cap", "1800"]);
+    expect(() => findRepairable(longer, "2026-12-01", results)).toThrow("other settings or on another server");
   });
 });
