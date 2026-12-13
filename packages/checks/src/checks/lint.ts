@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import type { ChangedFile, CheckResult, LintCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
 const LINTABLE_EXTENSIONS = new Set([
@@ -37,6 +37,11 @@ async function runCommand(argv: string[], cwd?: string): Promise<{ stdout: strin
 
 type LinterKind = "biome" | "eslint" | "ruff" | "swiftlint";
 
+/**
+ * The linter `cwd` is set up for. An untrusted tree gets only one whose
+ * configuration can neither carry code nor name a file to write (decision
+ * record 0009), or null.
+ */
 export function detectLinter(
   cwd: string,
   trust: TrustLevel = "trusted",
@@ -63,9 +68,18 @@ export function detectLinter(
     }
   }
   if (existsSync(join(cwd, "pyproject.toml"))) {
-    return { kind: "ruff", commandPrefix: "ruff check" };
+    // ruff rewrites the files it checks when its config sets `fix` or
+    // `fix-only`, each of which has an option of its own to turn it off, and
+    // writes a cache where `cache-dir` says.
+    const readOnly = trust === "untrusted" ? " --no-fix --no-fix-only --no-cache" : "";
+    return { kind: "ruff", commandPrefix: `ruff check${readOnly}` };
   }
   if (existsSync(join(cwd, ".swiftlint.yml"))) {
+    // Its config overwrites any file with `write_baseline`, which no option
+    // turns off, and downloads another config with `parent_config`.
+    if (trust === "untrusted") {
+      return null;
+    }
     return { kind: "swiftlint", commandPrefix: "swiftlint lint --path" };
   }
   return null;
@@ -76,6 +90,22 @@ export interface LintError {
   line?: number;
   rule?: string;
   message: string;
+}
+
+/**
+ * Whether `path` is, or goes through, a symlink in `cwd`, which may lead to
+ * any file of the machine. Where letter case does not count, git may check out
+ * `a -> ..` and `A/b.ts` as that one link, so a file can go through one too.
+ */
+function goesThroughLink(cwd: string, path: string): boolean {
+  const names = path.split("/");
+  try {
+    return names.some((_, i) =>
+      lstatSync(join(cwd, ...names.slice(0, i + 1)), { throwIfNoEntry: false })?.isSymbolicLink(),
+    );
+  } catch {
+    return true; // Below a file, or too long: nothing a linter could read.
+  }
 }
 
 /**
@@ -160,7 +190,7 @@ export async function checkLint(
   const lintableFiles = files
     .filter((f) => f.status !== "removed")
     .map((f) => f.path)
-    .filter(isLintable);
+    .filter((path) => isLintable(path) && (trust === "trusted" || !goesThroughLink(cwd, path)));
 
   if (lintableFiles.length === 0) {
     return {
@@ -180,11 +210,14 @@ export async function checkLint(
   } else {
     const detected = detectLinter(cwd, trust);
     if (!detected) {
+      const refused = detectLinter(cwd, "trusted");
       return {
         type: "lint",
         status: "pass",
         title: "Lint & Type Check",
-        summary: "No linter configuration detected, skipping",
+        summary: refused
+          ? `Lint skipped: ${refused.kind} is not run on an untrusted tree, whose config could misuse it`
+          : "No linter configuration detected, skipping",
         details: { skipped: true },
       };
     }
