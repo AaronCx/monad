@@ -64,6 +64,9 @@
  *                  way the real vendor reports a mode other than the one
  *                  asked for
  *   --refuse-mode-after=<n>  fail every session/set_mode after the first n
+ *   --report-mode-after-set=<id>  a misbehaving vendor: a moment after
+ *                  acknowledging every session/set_mode but the first, send
+ *                  a current_mode_update naming <id>
  *
  * Without --review, a prompt containing "fake-agent:plan-approval" plays a
  * plan the human approves: the session switches to plan (as after an
@@ -105,6 +108,7 @@ const refusedModeId = flagValue("refuse-mode");
 const reportedModeId = flagValue("report-mode");
 const refuseModeAfterFlag = flagValue("refuse-mode-after");
 const refuseModeAfter = refuseModeAfterFlag === undefined ? undefined : Number(refuseModeAfterFlag);
+const reportModeAfterSet = flagValue("report-mode-after-set");
 let setModeCalls = 0;
 
 /**
@@ -637,6 +641,14 @@ const app = agent({ name: "fake-agent" })
         sessionUpdate: "current_mode_update",
         currentModeId: reportedModeId,
       });
+    }
+    if (reportModeAfterSet !== undefined && setModeCalls > 1) {
+      setTimeout(() => {
+        void notifyUpdate(ctx.client, sessionId, {
+          sessionUpdate: "current_mode_update",
+          currentModeId: reportModeAfterSet,
+        });
+      }, 2);
     }
     // Client-initiated set_mode acks empty and emits no current_mode_update
     // when it took (decision 0007 fact 4); the real vendor does the same.

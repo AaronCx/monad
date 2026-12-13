@@ -289,6 +289,62 @@ describe("a vendor mode the session does not allow", () => {
     backends[1]!.pendingTurns[0]!.resolve({ stopReason: "end_turn" });
     expect((await turn).stopReason).toBe("end_turn");
   });
+
+  const SET_AGAIN = `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`;
+  const STOPPED = `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow, after monad had already set the session's mode again 2 times in this turn, so the session's vendor process was stopped`;
+
+  test("past two in one turn, the backend is stopped with one error event instead", async () => {
+    // Verify finding FX-5: a vendor that leaves the mode after every
+    // set_mode made monad set it again forever.
+    const { store, manager, backends } = makeModalManager();
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const backend = backends[0]!;
+
+    for (let report = 0; report < 5; report += 1) {
+      backend.hooks.onVendorModeChange("auto");
+      await Bun.sleep(1);
+    }
+    expect(backend.modesSet).toEqual(["interactive", "interactive"]);
+    expect(backend.closed).toBe(true);
+    expect(manager.activeBackends()).toEqual([]);
+    expect(errorPayloads(store.replay(record.id))).toEqual([
+      { message: SET_AGAIN, reportedModeId: "auto" },
+      { message: SET_AGAIN, reportedModeId: "auto" },
+      { message: STOPPED, reportedModeId: "auto" },
+    ]);
+
+    // The next prompt starts a backend of its own, with a count of its own.
+    const turn = manager.prompt(record.id, makePrompt(record.id));
+    await Bun.sleep(1);
+    expect(backends).toHaveLength(2);
+    backends[1]!.hooks.onVendorModeChange("auto");
+    await Bun.sleep(1);
+    expect(backends[1]!.modesSet).toEqual(["interactive"]);
+    backends[1]!.pendingTurns[0]!.resolve({ stopReason: "end_turn" });
+    expect((await turn).stopReason).toBe("end_turn");
+  });
+
+  test("the count starts again with every turn", async () => {
+    const { store, manager, backends } = makeModalManager();
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const backend = backends[0]!;
+
+    for (let turn = 0; turn < 3; turn += 1) {
+      const running = manager.prompt(record.id, makePrompt(record.id));
+      await Bun.sleep(1);
+      for (let report = 0; report < 2; report += 1) {
+        backend.hooks.onVendorModeChange("auto");
+        await Bun.sleep(1);
+      }
+      backend.pendingTurns[turn]!.resolve({ stopReason: "end_turn" });
+      await running;
+    }
+    expect(backend.modesSet).toHaveLength(6);
+    expect(backend.closed).toBe(false);
+    expect(errorPayloads(store.replay(record.id)).map((payload) => payload.message)).toEqual(
+      Array(6).fill(SET_AGAIN),
+    );
+  });
 });
 
 /**

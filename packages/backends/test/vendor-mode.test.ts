@@ -340,6 +340,35 @@ describe("a mode the vendor switches to on its own", () => {
     );
     expect(recordedModes(cwd)).toEqual(["default", "default"]);
   });
+
+  test("a vendor that leaves the mode after every set_mode is stopped after two, with one error event", async () => {
+    // Verify finding FX-5: before the cap this looped forever, about 280
+    // set_mode calls and error events a second.
+    const { manager, store, cwd } = makeHarness("--report-mode-after-set=auto");
+    const record = await manager.create({ cwd, mode: "interactive" });
+    const human = humanChoosing("exit-plan-auto");
+    manager.attach(record.id, human.client);
+
+    // The stop can land before or after the turn's own answer arrives.
+    await manager
+      .prompt(record.id, textPrompt(record.id, "fake-agent:plan-approval"), human.client)
+      .catch(() => undefined);
+    await until(() => manager.activeBackends().length === 0, "the backend to stop");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    // The session's own set_mode, then two more, and nothing after them.
+    expect(recordedModes(cwd)).toEqual(["default", "default", "default"]);
+    const messages = errorMessages(store.replay(record.id));
+    expect(messages.filter((text) => text.includes("monad set the session's mode again"))).toHaveLength(2);
+    expect(messages.filter((text) => text.includes("so the session's vendor process was stopped"))).toEqual([
+      `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow, after monad had already set the session's mode again 2 times in this turn, so the session's vendor process was stopped`,
+    ]);
+
+    // The next prompt is served by a new vendor process.
+    const next = await manager.prompt(record.id, textPrompt(record.id, "after the stop"));
+    expect(next.stopReason).toBe("end_turn");
+    expect(recordedOpens(cwd)).toEqual(["session/new", "session/load"]);
+  });
 });
 
 describe("a session whose vendor mode cannot be set does not run", () => {

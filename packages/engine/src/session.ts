@@ -129,6 +129,14 @@ class PromptLock {
   }
 }
 
+/**
+ * How many times, within one turn, monad sets a session's mode again on one
+ * backend after the vendor left it (SessionManager.restoreVendorMode). An
+ * honest plan approval needs one, and a late report of the mode it left one
+ * more. A vendor that leaves the mode again past this is stopped instead.
+ */
+const MAX_VENDOR_MODE_RESTORES_PER_TURN = 2;
+
 interface LiveSession {
   id: SessionId;
   backend?: SessionBackend;
@@ -136,6 +144,12 @@ interface LiveSession {
   subscribers: Set<SessionClient>;
   lastActive?: SessionClient;
   promptLock: PromptLock;
+  /**
+   * How many times restoreVendorMode has set the mode again on `backend`
+   * since the current turn began, and whether it has stopped that backend.
+   * Cleared when a prompt starts; a different backend starts from zero.
+   */
+  vendorModeRestores?: { backend: SessionBackend; count: number; stopped: boolean };
 }
 
 export interface SessionManagerOptions {
@@ -540,6 +554,8 @@ export class SessionManager {
       );
     }
     try {
+      // A new turn: the vendor may leave the mode and be set back again.
+      session.vendorModeRestores = undefined;
       this.appendAndPublish(id, "prompt", params);
       this.store.setStatus(id, "running");
       const backend = await this.ensureBackend(id);
@@ -607,16 +623,42 @@ export class SessionManager {
    * setMode stops it, and the next prompt starts one that sets the stored
    * mode or fails. The update that reported the switch is already in the
    * log, just before this event.
+   *
+   * Bounded: within one turn monad sets the mode again on one backend at
+   * most MAX_VENDOR_MODE_RESTORES_PER_TURN times. The next report after
+   * that stops the backend with one error event saying why, and reports
+   * from that backend after it are ignored. Without the bound, a vendor that
+   * reports a disallowed mode after every set_mode keeps monad sending
+   * set_mode and appending events for as long as it runs.
    */
   private async restoreVendorMode(id: SessionId, reportedModeId: string): Promise<void> {
     const session = this.live.get(id);
     const backend =
       session?.backend ?? (await session?.backendStarting?.catch(() => undefined));
     const record = this.store.get(id);
-    if (!backend?.setSessionMode || !record) {
+    if (!session || !backend?.setSessionMode || !record) {
       return;
     }
     const left = `the vendor switched this session to its "${reportedModeId}" mode, which monad's ${record.mode} mode does not allow`;
+    if (session.vendorModeRestores?.backend !== backend) {
+      session.vendorModeRestores = { backend, count: 0, stopped: false };
+    }
+    const restores = session.vendorModeRestores;
+    if (restores.stopped) {
+      return;
+    }
+    if (restores.count >= MAX_VENDOR_MODE_RESTORES_PER_TURN) {
+      restores.stopped = true;
+      if (this.live.get(id)?.backend === backend) {
+        await this.dropBackend(id);
+      }
+      this.appendAndPublish(id, "error", {
+        message: `${left}, after monad had already set the session's mode again ${restores.count} times in this turn, so the session's vendor process was stopped`,
+        reportedModeId,
+      });
+      return;
+    }
+    restores.count += 1;
     try {
       await backend.setSessionMode(record.mode);
       this.appendAndPublish(id, "error", {
