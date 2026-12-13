@@ -99,9 +99,49 @@ export interface WorktreeReadyPayload {
   warnings?: string[];
 }
 
+/**
+ * The git settings that keep git from running what the directory it works
+ * in supplies (decision record 0009), as [key, value] pairs:
+ *
+ * - core.hooksPath names a directory that cannot exist, because its parent
+ *   is the file of the program running monad, so git finds no hook. The
+ *   user's own value may be relative (husky v9 sets `.husky/_`), and git
+ *   resolves that in the worktree, where a pull request commits the hooks;
+ *   a hook of the user's own may read its task list from there.
+ * - core.fsmonitor can name a command, relative in the same way.
+ * - safe.bareRepository=explicit (git 2.38 on) keeps git from taking a
+ *   directory that only looks like a bare repository for one. A pull request
+ *   can commit such a directory, config file included, and a config file
+ *   names commands.
+ *
+ * Given on the command line (SAFE_GIT_ARGS) or through the environment
+ * (packages/backends), they win over every config file. They do not cover a
+ * filter or diff driver: those are commands from the user's own config, and a
+ * pull request's .gitattributes selects one by name, so a driver the user
+ * configured with a relative path runs the pull request's file.
+ */
+export const SAFE_GIT_CONFIG: readonly (readonly [key: string, value: string])[] = [
+  ["core.hooksPath", join(process.execPath, "no-hooks")],
+  ["core.fsmonitor", "false"],
+  ["safe.bareRepository", "explicit"],
+];
+
+/** SAFE_GIT_CONFIG as the options that go between `git` and its subcommand. */
+export const SAFE_GIT_ARGS: readonly string[] = SAFE_GIT_CONFIG.flatMap(([key, value]) => [
+  "-c",
+  `${key}=${value}`,
+]);
+
+/**
+ * Runs one of monad's own git commands, for a trusted and an untrusted
+ * session alike: it is bookkeeping, which needs no hook of the user's and
+ * must run none of a pull request's (`git worktree add` and `git checkout -b`
+ * both fire hooks).
+ */
 function git(args: string[], cwd: string): Promise<string> {
+  const argv = [...SAFE_GIT_ARGS, ...args];
   return new Promise((resolvePromise, rejectPromise) => {
-    execFile("git", args, { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile("git", argv, { cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) {
         rejectPromise(new Error(`git ${args.join(" ")} failed: ${String(stderr).trim()}`));
       } else {
