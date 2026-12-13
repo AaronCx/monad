@@ -32,11 +32,18 @@ jobs:
         run: bun run lint
       - name: Typecheck (tsc --noEmit per package)
         run: bun run typecheck
-      # The runner's default shell, which is pwsh on Windows and not Git Bash,
-      # so the step itself puts none of Git's coreutils (echo, sleep, sh) on
-      # PATH. Tests must not depend on them: a normal Windows PC has none.
       - name: Test
+        if: runner.os != 'Windows'
         run: bun test
+      # GitHub's Windows image has Git's Unix tools (sh, echo, sleep, touch) on
+      # PATH in every shell. A normal Windows PC has only git, so they are taken
+      # off here: a test, or monad itself, that needs one fails in this step.
+      - name: Test (without Git's Unix tools on PATH)
+        if: runner.os == 'Windows'
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Git\\(usr\\|mingw64\\)?bin' }) -join ';'
+          if (Get-Command sh -CommandType Application -ErrorAction SilentlyContinue) { throw "sh is still on PATH" }
+          bun test
       - name: Build single binaries
         run: bun run build
       - name: Smoke test the binaries
