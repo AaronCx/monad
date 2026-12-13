@@ -311,17 +311,17 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
         if (backend.supportsLoadSession()) {
           try {
             // The mcpServers array (URL and mount token included) is part of the
-            // vendor's session fingerprint (decision record 0006 fact 3), so
-            // the restore MUST pass the same entry the original session/new
-            // did. Sharing checksMcpServerEntry with the fresh path keeps
-            // them identical while the daemon's port and token are stable.
-            // Honest limitation: if the daemon restarts on a DIFFERENT port
-            // (or with a rotated daemon token, which changes every derived
-            // mount token), the entry changes, the
-            // fingerprint no longer matches, and the vendor recreates its
-            // Claude Code subprocess instead of resuming it, so restored
-            // context may be rebuilt rather than resumed. The default fixed
-            // port 7331 makes this the exception, not the rule.
+            // vendor's session fingerprint (decision record 0006 fact 3).
+            // Sharing checksMcpServerEntry with the fresh path hands the
+            // restore the same entry the original session/new got while the
+            // daemon's port and token are stable. If the daemon restarts on
+            // a DIFFERENT port (or with a rotated daemon token, which changes
+            // every derived mount token), the entry differs. Measured on
+            // adapter 0.117.1 (Unit 1 probe S7): session/load in a new
+            // adapter process restored the conversation with a different
+            // array too, replaying the history before its response, and the
+            // model recalled it. Not measured: whether the restored session
+            // then reaches the new server's URL.
             await backend.loadSession(record.agentSessionId, mcpServers);
             restored = true;
           } catch (error) {
