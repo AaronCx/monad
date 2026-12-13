@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   RequestPermissionRequest,
@@ -349,8 +349,8 @@ describe("resolveClaudeAgentBin", () => {
     // in an arbitrary repo shows the user. Assert the vendor root derives
     // from MONAD_HOME so the hint always points at the daemon's real state
     // dir.
-    const home = "/tmp/monad-vendor-fallback-test";
-    expect(join(monadStateDir({ MONAD_HOME: home }), "vendor")).toBe(`${home}/vendor`);
+    const home = join(tmpdir(), "monad-vendor-fallback-test");
+    expect(join(monadStateDir({ MONAD_HOME: home }), "vendor")).toBe(`${home}${sep}vendor`);
   });
 
   const scratch: string[] = [];
@@ -386,7 +386,7 @@ describe("resolveClaudeAgentBin", () => {
     );
     writeFileSync(join(pkgDir, "dist", "index.js"), "// test stub\n");
     writeFileSync(join(pkgDir, "dist", "lib.js"), "// test stub\n");
-    return realpathSync(join(pkgDir, "dist", "index.js"));
+    return realpathSync.native(join(pkgDir, "dist", "index.js"));
   }
 
   /**
@@ -404,10 +404,12 @@ describe("resolveClaudeAgentBin", () => {
   /**
    * resolveClaudeAgentBin as a realpath: tmpdir() is behind the /var
    * symlink on macOS, and which spelling Bun.resolveSync returns depends on
-   * how the package is linked.
+   * how the package is linked. The native realpath also expands Windows 8.3
+   * short names, which the JS one keeps as written, so both sides of a
+   * comparison get the same spelling on every OS.
    */
   function resolvedEntry(env: Record<string, string | undefined>, roots: string[]): string {
-    return realpathSync(resolveClaudeAgentBin(env, roots));
+    return realpathSync.native(resolveClaudeAgentBin(env, roots));
   }
 
   function rootWithAdapter(): { root: string; entry: string } {
@@ -459,7 +461,7 @@ describe("resolveClaudeAgentBin", () => {
       expect(() => resolveClaudeAgentBin(env, claudeAgentSearchRoots(env, "/$bunfs/root"))).toThrow(
         "claude-agent-acp is not installed anywhere monadd can see",
       );
-      expect(resolvedEntry(env, claudeAgentSearchRoots(env)).startsWith(realpathSync(tree))).toBe(false);
+      expect(resolvedEntry(env, claudeAgentSearchRoots(env)).startsWith(realpathSync.native(tree))).toBe(false);
     } finally {
       process.chdir(previous);
     }
