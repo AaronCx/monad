@@ -56,7 +56,8 @@ function git(repo: string, args: string[]): string {
 }
 
 const CANARY = "canary-ran.txt";
-const CANARY_SCRIPT = "canary.sh";
+/** Run by bun, so it executes on every OS (a shell script does not run on Windows). */
+const CANARY_SCRIPT = "canary.mts";
 
 interface Repo {
   path: string;
@@ -83,16 +84,18 @@ function makeRepo(): Repo {
   git(path, ["commit", "-q", "-m", "base"]);
   const baseSha = git(path, ["rev-parse", "HEAD"]).trim();
 
+  const runCanary = `bun ${CANARY_SCRIPT}`;
   writeFileSync(
     join(path, "package.json"),
     JSON.stringify({
       name: "under-review",
-      scripts: { lint: "biome check .", test: `./${CANARY_SCRIPT}`, build: `./${CANARY_SCRIPT}` },
+      scripts: { lint: "biome check .", test: runCanary, build: runCanary },
     }),
   );
-  writeFileSync(join(path, CANARY_SCRIPT), `#!/bin/sh\ntouch "$(dirname "$0")/${CANARY}"\n`, {
-    mode: 0o755,
-  });
+  writeFileSync(
+    join(path, CANARY_SCRIPT),
+    `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(path, CANARY))}, "ran\\n");\n`,
+  );
   git(path, ["add", "-A"]);
   git(path, ["commit", "-q", "-m", "head"]);
   const headSha = git(path, ["rev-parse", "HEAD"]).trim();
@@ -301,6 +304,11 @@ describe("editing package.json or a lockfile forwards every later execute", () =
     expect(asked).toHaveLength(1);
     expect(after.outcome).toEqual({ outcome: "selected", optionId: "reject" });
     expect(existsSync(join(repo.path, CANARY))).toBe(false);
+
+    // The canary can fire: the command the human rejected does write it here,
+    // on this OS, so its absence above means nothing ran the command.
+    execFileSync(process.execPath, ["run", "test"], { cwd: repo.path, stdio: "ignore" });
+    expect(existsSync(join(repo.path, CANARY))).toBe(true);
   });
 
   test("a lockfile edit trips the same rule", async () => {
