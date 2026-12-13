@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { makeFixtureRepo, type FixtureRepo } from "../../../packages/checks/test/fixtures/make-repo";
 
 /**
@@ -11,7 +12,7 @@ import { makeFixtureRepo, type FixtureRepo } from "../../../packages/checks/test
  * test; packages/checks owns the per-check assertions.
  */
 
-const CLI_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
+const CLI_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 interface RunResult {
   code: number;

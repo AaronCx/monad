@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import {
   type ClientConnection,
@@ -21,11 +22,10 @@ import { REPLAY_COUNT_META_KEY, SESSION_STATUS_META_KEY } from "@aaroncx/protoco
  * per client. No Claude auth anywhere.
  */
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-const FAKE_AGENT = new URL(
-  "../../../packages/backends/test/fixtures/fake-agent.ts",
-  import.meta.url,
-).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
+);
 
 let home: string;
 let port = 0;
@@ -380,7 +380,7 @@ describe("monadd over the HTTP transport", () => {
       // SIGKILL sends no DELETE: only the SSE/TCP sockets die, which the
       // SDK's AcpServer never treats as connection death. The transport's
       // liveness reaper must notice and run the DELETE teardown itself.
-      const fixture = new URL("./fixtures/doomed-client.ts", import.meta.url).pathname;
+      const fixture = fileURLToPath(new URL("./fixtures/doomed-client.ts", import.meta.url));
       const doomed = Bun.spawn([process.execPath, fixture], {
         env: {
           ...process.env,

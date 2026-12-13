@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import {
   type ClientConnection,
@@ -23,11 +24,10 @@ import type { SessionRecord } from "@aaroncx/protocol";
  * <cwd>/fake-agent-mcp.jsonl.
  */
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-const FAKE_AGENT = new URL(
-  "../../../packages/backends/test/fixtures/fake-agent.ts",
-  import.meta.url,
-).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
+);
 
 /** The options a plain interactive session in the user's own directory gets. */
 const USER_CONFIG_META = {

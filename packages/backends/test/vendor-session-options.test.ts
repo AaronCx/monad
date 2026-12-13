@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import {
@@ -23,7 +24,7 @@ import {
  * in <cwd>/fake-agent-mcp.jsonl, `_meta` included.
  */
 
-const FIXTURE = new URL("./fixtures/fake-agent.ts", import.meta.url).pathname;
+const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
 
 const PR: SessionPr = {
   repo: "example/repo",

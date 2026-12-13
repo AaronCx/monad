@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import { createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
@@ -24,7 +25,7 @@ import { createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
  * session/load in <cwd>/fake-agent-mcp.jsonl.
  */
 
-const FIXTURE = new URL("./fixtures/fake-agent.ts", import.meta.url).pathname;
+const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
 
 const PR: SessionPr = {
   repo: "example/repo",

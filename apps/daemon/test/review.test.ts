@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import { deriveMountToken, PLAN_REJECTED_FOLLOW_UP_PROMPT } from "@aaroncx/engine";
 import type { EventRecord, ReviewReport, SessionRecord } from "@aaroncx/protocol";
@@ -25,11 +26,10 @@ import {
  * idle in review mode. Then flips the session to fix over the control API.
  */
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-const FAKE_AGENT = new URL(
-  "../../../packages/backends/test/fixtures/fake-agent.ts",
-  import.meta.url,
-).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
+);
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -217,7 +217,7 @@ async function postReviewRequest(
   return out;
 }
 
-const CLI_MAIN = new URL("../../cli/src/main.ts", import.meta.url).pathname;
+const CLI_MAIN = fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url));
 
 function promptEvents(home: string, sessionId: string): Array<{ text: string }> {
   // The daemon owns the live DB, so read it read-only rather than opening a

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import {
   client,
@@ -23,7 +24,7 @@ import { createHttpStream } from "@aaroncx/engine/transport";
 
 const E2E = process.env.MONAD_E2E === "1";
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 let home = "";
 let cwd = "";

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ChangedFile } from "@aaroncx/checks";
 import type { ReviewReport } from "@aaroncx/protocol";
 import {
@@ -19,7 +20,7 @@ import {
  * idempotence path.
  */
 
-const FAKE_GH = new URL("./fixtures/fake-gh.ts", import.meta.url).pathname;
+const FAKE_GH = fileURLToPath(new URL("./fixtures/fake-gh.ts", import.meta.url));
 const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
 
 const PATCH = [

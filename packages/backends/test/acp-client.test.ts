@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -27,7 +28,7 @@ import {
   resolveClaudeAgentBin,
 } from "../src/index.ts";
 
-const FIXTURE = new URL("./fixtures/fake-agent.ts", import.meta.url).pathname;
+const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
 
 /** The fake agent runs under the same bun binary driving the tests. */
 function fakeCommand(...flags: string[]): string[] {
