@@ -39,6 +39,9 @@ const ProvidersFileSchema = z.strictObject({
   loop: LoopEntry.optional(),
 });
 export type ProvidersConfig = z.infer<typeof ProvidersFileSchema>;
+/** The names an error may quote. Any other was typed by the user, who may have put a key there. */
+const SETTINGS = [ProvidersFileSchema, ProviderEntry, ModelEntry, LoopEntry].flatMap(({ shape }) => Object.keys(shape));
+const QUOTABLE = new Set<PropertyKey>([...NATIVE_PROVIDERS, ...SETTINGS]);
 
 const providersPath = (env: Env) => join(monadStateDir(env), "providers.json");
 
@@ -67,7 +70,8 @@ export function loadProvidersConfig(env: Env, fstat: typeof fstatSync = fstatSyn
     }
     const { data, error } = ProvidersFileSchema.safeParse(parseJson(readFileSync(fd, "utf8"), path));
     if (error) {
-      const issues = error.issues.map(({ path: at, code }) => `${at.join(".") || "the top level"} (${code})`);
+      const where = (at: PropertyKey[]) => at.map((name) => (QUOTABLE.has(name) ? name : "<name>")).join(".");
+      const issues = error.issues.map(({ path: at, code }) => `${where(at) || "the top level"} (${code})`);
       throw new Error(`${path} has settings monad does not understand: ${issues.join(", ")}`);
     }
     if (posix && (mode & 0o077) !== 0 && Object.values(data.providers ?? {}).some((entry) => entry?.apiKey)) {
