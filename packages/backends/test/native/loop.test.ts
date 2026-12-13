@@ -643,6 +643,18 @@ describe("what one step can add to the log", () => {
     expect(JSON.stringify(run.log()).length).toBeLessThan(5 * 1024 * 1024);
   });
 
+  const whole = (args: object, id: string) => call("write_file", args, id).filter(({ type }) => type === "tool-call");
+  test.each([
+    ["calls that were not announced", Array.from({ length: 5000 }, (_, at) => whole({}, `call-${at}`)).flat()],
+    ["arguments that came without deltas", whole({ path: "a.txt", content: "x".repeat(5 * 1024 * 1024) }, "c")],
+    ["deltas, more than by their characters", [...say("x".repeat(4 * 1024 * 1024 - 65_536)), ...say(...Array(5000).fill("y"))]],
+  ])("%s count", async (_name, parts) => {
+    const run = await session([[...parts, finish()]]);
+    expect(await run.prompt("go").catch(String)).toBe(TOO_MUCH);
+    expect(run.client.requests).toEqual([]);
+    expect(JSON.stringify(run.log()).length).toBeLessThan(6 * 1024 * 1024);
+  });
+
   test("the session goes on after a step that ran away, in this backend and in the next", async () => {
     const flood = Array.from({ length: 5 }, () => "x😀".repeat(350_000)); // Three of these fit.
     const run = await session([[...say("ab", ...flood), finish()], [...say("ok"), finish()]]);

@@ -13,6 +13,8 @@ import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.t
 const STEP_SIZE_LIMIT = 4 * 1024 * 1024;
 /** What a call counts for in that besides its arguments: about the size of the rows that start and end it. */
 const CALL_SIZE = 1024;
+/** What a part counts for besides its text: a row is far larger than a delta of one character. */
+const PART_SIZE = 16;
 /** The least a token count is taken to be. A server that cuts a long prompt reports fewer than it got. */
 const TOKENS_PER_CHAR = 0.25;
 
@@ -308,8 +310,10 @@ export class Turn {
           allow(limits.chunkMs);
         }
         const delta = "text" in part ? part.text : "delta" in part ? part.delta : "";
-        size += delta.length + (part.type === "tool-input-start" ? CALL_SIZE : 0);
-        if (size > STEP_SIZE_LIMIT) {
+        // A provider may send a call without deltas, or without announcing it.
+        const late = part.type === "tool-call" && !argued.has(part.toolCallId) ? JSON.stringify(part.input) : "";
+        size += PART_SIZE + delta.length + late.length;
+        if (size + calls.length * CALL_SIZE > STEP_SIZE_LIMIT) {
           calls.forEach((call) => Object.assign(call, { made: undefined })); // Nothing of such a step runs.
           fail("the model sent more than 4 MiB in one step; the step was stopped");
           break;
