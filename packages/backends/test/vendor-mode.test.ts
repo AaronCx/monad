@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import { createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
  * Decision 0007 vendor layering: every session gets session/set_mode right
@@ -75,6 +76,11 @@ function recordedOpens(cwd: string): string[] {
     .map((line) => (JSON.parse(line) as { method: string }).method);
 }
 
+/**
+ * Run in reverse order of registration. A session's cwd must be registered
+ * before the manager whose vendor process runs in it, so the vendor is
+ * stopped first: Windows refuses to remove a live process's cwd.
+ */
 const cleanups: Array<() => Promise<void> | void> = [];
 
 afterEach(async () => {
@@ -85,7 +91,7 @@ afterEach(async () => {
 
 function tempCwd(): string {
   const cwd = mkdtempSync(join(tmpdir(), "monad-vendor-mode-"));
-  cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
+  cleanups.push(() => removeDir(cwd));
   return cwd;
 }
 
@@ -110,7 +116,8 @@ function makeHarness(...flags: string[]): {
   cwd: string;
 } {
   const store = memoryStore();
-  return { manager: managerOver(store, ...flags), store, cwd: tempCwd() };
+  const cwd = tempCwd();
+  return { manager: managerOver(store, ...flags), store, cwd };
 }
 
 function textPrompt(id: string, text: string) {
