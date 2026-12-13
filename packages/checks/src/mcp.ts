@@ -66,8 +66,7 @@ export interface ChecksMcpBinding {
   trust?: TrustLevel;
   /**
    * The ref an untrusted session's config is read from, normally the PR's
-   * base sha. Without it an untrusted session falls back to the worktree
-   * file, sanitized, which is strictly weaker but still safe.
+   * base sha. Without it that is the commit the session's diff starts from.
    */
   configRef?: string;
 }
@@ -175,20 +174,19 @@ function bindingTrust(binding: ChecksMcpBinding): TrustLevel {
 
 /**
  * The session's effective config. A trusted session reads its worktree, as
- * before. An untrusted session reads the pinned ref instead (the PR base,
- * the last state a maintainer approved) and then has every executing field
- * stripped, so nothing in the reviewed tree can decide what runs (decision
- * record 0009).
+ * before. An untrusted session reads the base of its diff instead (the PR
+ * base, the last state a maintainer approved) and then has every executing
+ * field stripped, so nothing in the reviewed tree can decide what runs or
+ * what is let pass (decision record 0009). Only where there is no diff to
+ * judge, and so no base, is it the worktree's file, sanitized.
  *
  * The per-session override (binding.config) is monad's own, not the
  * worktree's, so it is merged AFTER sanitizing and is never stripped.
  */
 async function resolveConfig(binding: ChecksMcpBinding): Promise<EffectiveConfig> {
   const untrusted = bindingTrust(binding) === "untrusted";
-  const loaded =
-    untrusted && binding.configRef
-      ? await loadConfigAtRef(binding.cwd, binding.configRef)
-      : await loadConfig(binding.cwd);
+  const ref = untrusted ? (binding.configRef ?? (await resolveBounds(binding))?.base) : undefined;
+  const loaded = ref ? await loadConfigAtRef(binding.cwd, ref) : await loadConfig(binding.cwd);
   let base = loaded.config;
   let dropped: string[] = [];
   if (untrusted) {
@@ -205,41 +203,38 @@ async function resolveConfig(binding: ChecksMcpBinding): Promise<EffectiveConfig
   const droppedNote = describeDroppedConfigFields(dropped);
   return {
     config,
-    source: untrusted && binding.configRef ? `${loaded.source}@${binding.configRef}` : loaded.source,
+    source: ref ? `${loaded.source}@${ref}` : loaded.source,
     warnings: droppedNote ? [...loaded.warnings, droppedNote] : loaded.warnings,
     dropped,
   };
 }
 
 /**
- * The session's diff: exactly base..head when the binding pins them (review
- * sessions), otherwise HEAD against the default-branch merge-base, computed
- * fresh on every call so interactive sessions see their latest commits.
- * Returns the bounds too so agent_patterns gets its commit range.
+ * What the session's diff compares: exactly base..head when the binding pins
+ * them (review sessions), otherwise HEAD against the default-branch
+ * merge-base, computed fresh on every call so interactive sessions see their
+ * latest commits. Undefined where there is no default branch to compare with.
  */
+async function resolveBounds(
+  binding: ChecksMcpBinding,
+): Promise<{ base: string; head: string } | undefined> {
+  if (binding.base && binding.head) {
+    return { base: binding.base, head: binding.head };
+  }
+  const branch = await detectDefaultBranch(binding.cwd);
+  const base =
+    branch && (await tryRunGit(["merge-base", branch, "HEAD"], binding.cwd))?.trim();
+  return base ? { base, head: "HEAD" } : undefined;
+}
+
+/** The session's diff, with its bounds so agent_patterns gets its commit range. */
 async function resolveDiff(
   binding: ChecksMcpBinding,
 ): Promise<{ files: ChangedFile[]; base?: string; head?: string }> {
-  if (binding.base && binding.head) {
-    return {
-      files: await diffBetween(binding.base, binding.head, binding.cwd),
-      base: binding.base,
-      head: binding.head,
-    };
-  }
-  const branch = await detectDefaultBranch(binding.cwd);
-  if (!branch) {
-    return { files: [] };
-  }
-  const mergeBase = (await tryRunGit(["merge-base", branch, "HEAD"], binding.cwd))?.trim();
-  if (!mergeBase) {
-    return { files: [] };
-  }
-  return {
-    files: await diffBetween(mergeBase, "HEAD", binding.cwd),
-    base: mergeBase,
-    head: "HEAD",
-  };
+  const bounds = await resolveBounds(binding);
+  return bounds
+    ? { files: await diffBetween(bounds.base, bounds.head, binding.cwd), ...bounds }
+    : { files: [] };
 }
 
 interface ToolResult {

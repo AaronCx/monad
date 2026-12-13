@@ -1,6 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -188,6 +188,20 @@ describe("loadConfigAtRef", () => {
     expect(loaded.source).toBe(".monad.yml");
     expect(loaded.config.review?.max_findings).toBe(7);
     expect((await loadConfig(dir)).source).toBe("defaults");
+  });
+
+  test("reads the file of the directory it is asked for, like loadConfig", async () => {
+    const { dir, git } = gitRepo();
+    const sub = join(dir, "packages", "a");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(dir, ".monad.yml"), "review:\n  max_findings: 3\n");
+    writeFileSync(join(sub, ".monad.yml"), "review:\n  max_findings: 4\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    for (const [cwd, expected] of [[dir, 3], [sub, 4]] as const) {
+      expect((await loadConfig(cwd)).config.review?.max_findings).toBe(expected);
+      expect((await loadConfigAtRef(cwd, "HEAD")).config.review?.max_findings).toBe(expected);
+    }
   });
 
   test("falls back to .lastgate.yml at the ref, with the rename notice", async () => {

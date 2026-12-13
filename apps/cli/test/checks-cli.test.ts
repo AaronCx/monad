@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +104,19 @@ describe("monad checks", () => {
     );
     execFileSync("git", ["reset", "-q"], { cwd: repo.dir });
     rmSync(join(repo.dir, "src/staged-secret.ts"), { force: true });
+  });
+
+  test("--untrusted takes the config from the base, not from the branch it judges", () => {
+    const config = join(repo.dir, ".monad.yml");
+    const before = readFileSync(config);
+    writeFileSync(config, 'allow: ["src/**"]\n');
+    try {
+      const args = ["checks", "--base", "main", "--only", "secrets", "--json"];
+      expect(runCli(repo.dir, args).code).toBe(0);
+      expect(runCli(repo.dir, [...args, "--untrusted"]).code).toBe(1);
+    } finally {
+      writeFileSync(config, before);
+    }
   });
 
   test("a bad flag fails with a message, not a stack trace", () => {

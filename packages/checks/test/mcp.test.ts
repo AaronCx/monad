@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -226,6 +227,23 @@ describe("tools over the MCP client", () => {
     }
   }, 30_000);
 
+  // An untrusted session with no pull request: `monad run` in a review worktree.
+  test("without base/head the tree's own config cannot silence an untrusted session", async () => {
+    const config = join(repo.dir, ".monad.yml");
+    writeFileSync(config, 'allow: ["src/**"]\nchecks:\n  secrets:\n    enabled: false\n');
+    const client = await connectClient("interactive");
+    try {
+      const run = await client.callTool({ name: "run_checks", arguments: { only: ["secrets"] } });
+      const { checks } = run.structuredContent as unknown as CheckRunResults;
+      expect(checks.map((check) => [check.type, check.status])).toEqual([["secrets", "fail"]]);
+      const { structuredContent } = await client.callTool({ name: "check_config", arguments: {} });
+      expect((structuredContent as { source: string }).source).toBe(`defaults@${repo.baseSha}`);
+    } finally {
+      rmSync(config);
+      await client.close();
+    }
+  }, 30_000);
+
   test("list_checks reports all eight checks and the config source", async () => {
     const client = await connectClient(SESSION_ID);
     try {
@@ -235,7 +253,7 @@ describe("tools over the MCP client", () => {
         source: string;
       };
       expect(structured.checks).toHaveLength(8);
-      expect(structured.source).toBe("defaults");
+      expect(structured.source).toBe(`defaults@${repo.baseSha}`);
       const lint = structured.checks.find((c) => c.key === "lint");
       expect(lint?.enabled).toBe(true);
       expect(lint?.severity).toBe("fail");
@@ -253,7 +271,7 @@ describe("tools over the MCP client", () => {
         source: string;
         warnings: string[];
       };
-      expect(structured.source).toBe("defaults");
+      expect(structured.source).toBe(`defaults@${repo.baseSha}`);
       expect(Array.isArray(structured.warnings)).toBe(true);
       // The session override made it into the effective config.
       expect(structured.config.checks.lint?.command).toContain("biome");

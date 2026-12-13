@@ -105,8 +105,8 @@ async function assertRefResolves(cwd: string, ref: string): Promise<void> {
 }
 
 /**
- * The file `path` of the commit `ref`, distinguishing "the commit has no such
- * file" from every other failure. A missing path returns undefined; a
+ * The file `path` below `cwd` as the commit `ref` has it, distinguishing "the
+ * commit has no such file" from every other failure. A missing path returns undefined; a
  * non-repository or a broken git throws, because silently falling back to
  * defaults there would hide the fact that monad never read the rules it
  * claimed to read. cat-file, because `git show <ref>:<path>` also fails when
@@ -114,7 +114,7 @@ async function assertRefResolves(cwd: string, ref: string): Promise<void> {
  */
 async function showAtRef(cwd: string, ref: string, path: string): Promise<string | undefined> {
   try {
-    return await runGit(["cat-file", "blob", `${ref}:${path}`], cwd);
+    return await runGit(["cat-file", "blob", `${ref}:./${path}`], cwd);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (isMissingPathError(message)) {
@@ -125,7 +125,7 @@ async function showAtRef(cwd: string, ref: string, path: string): Promise<string
 }
 
 /**
- * Load the check configuration as it exists at a git ref rather than in the
+ * Load `cwd`'s check configuration as it exists at a git ref rather than in the
  * working tree. This is how an untrusted review reads its rules: the PR base
  * is the last state a repo maintainer approved, so a PR cannot change the
  * config that judges it (decision record 0009).

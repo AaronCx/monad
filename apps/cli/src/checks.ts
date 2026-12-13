@@ -7,6 +7,7 @@ import {
   getStagedDiff,
   LASTGATE_RENAME_NOTICE,
   loadConfig,
+  loadConfigAtRef,
   runChecks,
   sanitizeUntrustedConfig,
   type ChangedFile,
@@ -29,9 +30,10 @@ export interface ChecksFlags {
   json: boolean;
   /**
    * --untrusted: treat this checkout as somebody else's code (decision
-   * record 0009). Drops the config's command fields, custom secret patterns,
-   * and review.prompt, and refuses to run build and test. The default is
-   * trusted, because you cd'd here.
+   * record 0009). Reads the config from the base, not from this checkout,
+   * drops its command fields, custom secret patterns, and review.prompt, and
+   * refuses to run build and test. The default is trusted, because you cd'd
+   * here.
    */
   untrusted?: boolean;
 }
@@ -122,8 +124,13 @@ export interface ChecksOutcome {
 }
 
 export async function runChecksCommand(flags: ChecksFlags, cwd: string): Promise<ChecksOutcome> {
-  const loaded = await loadConfig(cwd);
+  const scope = await resolveScope(flags, cwd);
   const trust = flags.untrusted ? "untrusted" : "trusted";
+  // A staged run has no base: its config is the checkout's, sanitized.
+  const loaded =
+    flags.untrusted && scope.base !== undefined
+      ? await loadConfigAtRef(cwd, scope.base)
+      : await loadConfig(cwd);
   const sanitized = flags.untrusted
     ? sanitizeUntrustedConfig(loaded.config)
     : { config: loaded.config, dropped: [] as string[] };
@@ -136,7 +143,6 @@ export async function runChecksCommand(flags: ChecksFlags, cwd: string): Promise
   ]) {
     console.error(`monad checks: ${warning}`);
   }
-  const scope = await resolveScope(flags, cwd);
   const results = await runChecks({
     cwd,
     files: scope.files,
