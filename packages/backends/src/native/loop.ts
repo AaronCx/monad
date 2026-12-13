@@ -383,6 +383,8 @@ function repairText(toolName: string, error: unknown, tools: NativeTool<any>[], 
   }
   // The SDK wraps the reason twice, and its own message starts with everything the model sent.
   const wrapped = InvalidToolInputError.isInstance(error) ? (error.cause as Error).cause : undefined;
-  const reason = wrapped instanceof z.ZodError ? z.prettifyError(wrapped) : String(wrapped ?? error);
+  // The engine quotes a name it did not expect, and cuts a long one, which can leave part of a key.
+  const other = String(wrapped ?? error).replace(/ "[^"]*\.\.\."$/, "");
+  const reason = wrapped instanceof z.ZodError ? z.prettifyError(wrapped) : other;
   return `Invalid arguments for ${toolName}: ${secrets.scrub(reason).slice(0, 1000)}\nCall it again with arguments that match the schema.`;
 }

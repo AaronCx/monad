@@ -1097,6 +1097,30 @@ describe("keys", () => {
     await turn;
   });
 
+  test("one that the end of the answer cuts off is redacted, unless only a few letters had come", async () => {
+    for (const [at, shown] of [[SECRET.length - 1, "[redacted]"], [8, "[redacted]"], [7, "sk-test"]] as const) {
+      const parts = [...think(`it is ${SECRET.slice(0, at)}`), ...say(`so ${SECRET.slice(0, at)}`)];
+      const run = await session([[...parts, finish("length")]], { config });
+      await run.prompt("go");
+      expect(said(run.log(), "agent_thought_chunk")).toBe(`it is ${shown}`);
+      expect(said(run.log())).toBe(`so ${shown}`);
+    }
+  });
+
+  test("one in arguments that are not JSON does not show in part in the reason", async () => {
+    const key = `gsk_${"Ab1cD2eF3g".repeat(5)}`;
+    const broken = (name: string) => call("read_file", `{"path": ${name}}`);
+    const run = await session(
+      [[...broken(`${"x".repeat(170)}${key}`), ...broken("True"), finish("tool-calls")], [...say("ok"), finish()]],
+      { config: { providers: { openai: { apiKey: key } } } },
+    );
+    await run.prompt("go");
+    expect(JSON.stringify(run.log())).not.toContain(key.slice(0, 8));
+    const [long, short] = results(run.log());
+    expect(long).toStartWith("Invalid arguments for read_file: SyntaxError: ");
+    expect(short).toContain('"True"');
+  });
+
   test("one in the name of a tool that does not exist is redacted before the name is cut", async () => {
     const key = `sk-long-${"0123456789".repeat(10)}`;
     const run = await session([[...call(`my ${key}`, {}), finish()], [...say("ok"), finish()]], {

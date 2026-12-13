@@ -52,8 +52,9 @@ export class AcpOutlet {
       tail = text.slice(end);
       sent = Math.max(0, from - end);
     };
+    /** An answer can stop in the middle of a key. */
     const end = () => {
-      send(tail.slice(sent));
+      send(tail.length < 8 ? tail.slice(sent) : "[redacted]");
       sent = tail.length;
     };
     /** Before something else is logged: ordinary text often ends in a letter or two that could start a key. */
