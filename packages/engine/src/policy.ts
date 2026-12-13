@@ -6,7 +6,12 @@ import type {
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
 import type { PermissionResolutionMeta, SessionId, SessionMode } from "@aaroncx/protocol";
-import { type ContainmentHost, fileNamesOf, isPathInside } from "./containment.ts";
+import {
+  type ContainmentHost,
+  componentsInside,
+  fileNamesOf,
+  normalizeFileName,
+} from "./containment.ts";
 
 /** A client able to answer a permission request (an attached CLI, editor, ...). */
 export interface PermissionClient {
@@ -859,9 +864,10 @@ export interface FixPolicyContext {
    */
   execAllowlist: string[];
   /**
-   * True when the session has already been granted an edit to package.json or
-   * a lockfile, or when what a granted edit touched cannot be determined. The
-   * frozen allowlist names SCRIPTS, not the command lines they run, so once
+   * True when the session has already been granted an edit to package.json,
+   * a lockfile or git metadata (isExecAllowlistInput), or when what a granted
+   * edit touched cannot be determined. The frozen allowlist names SCRIPTS,
+   * not the command lines they run, so once
    * package.json is writable by the agent `bun run test` no longer means what
    * it meant when the list was frozen. Every execute forwards to the human
    * from that point on, whatever the allowlist says.
@@ -871,19 +877,25 @@ export interface FixPolicyContext {
 
 /**
  * `git commit` is on the allowlist, and git commit runs the repo's hooks
- * (`.git/hooks`, or wherever `core.hooksPath` points). That is safe under
- * monad's CURRENT worktree layout and only under it: a fix session works in a
- * detached worktree whose `.git` is a file pointing at
- * `<main repo>/.git/worktrees/<name>`, so both the hooks directory and the
- * config that could repoint it live OUTSIDE the session worktree, where the
- * fix policy rejects every edit. The agent can commit but cannot install a
- * hook, and the hooks it triggers are the user's own.
+ * (`.git/hooks`, or wherever `core.hooksPath` points). A review fix session
+ * works in a detached worktree whose `.git` is a file pointing at
+ * `<main repo>/.git/worktrees/<name>`, so the hooks directory and the config
+ * that could repoint it live OUTSIDE the session worktree, where the fix
+ * policy rejects every edit. The `.git` entry itself is inside, and so is a
+ * whole `.git` directory when a session in the user's own clone switches to
+ * fix: until R1 Unit 2 the fix policy granted edits of both (status.md
+ * finding 7: repointing the file at a git dir with core.fsmonitor ran code on
+ * `git status`). Now the fix policy rejects every edit, delete or move with
+ * a `.git` component inside the worktree, and a granted one by any other
+ * route stops the allowlist like a package.json edit (GIT_METADATA_NAME).
+ * The agent can commit but cannot install a hook, and the hooks it triggers
+ * are the user's own.
  *
- * If the worktree layout ever changes so that a session can write inside its
- * own `.git` (an in-place checkout, a bare clone per session, a container
- * mount that includes the git dir), this entry becomes arbitrary code
- * execution and must be revisited: either drop `git commit` from the list or
- * gate it on the hooks directory resolving outside the worktree.
+ * If the worktree layout ever changes so that a session can write the git
+ * dir by another name (a bare clone per session, a container mount, a
+ * gitdir outside `.git`), this entry becomes arbitrary code execution and
+ * must be revisited: either drop `git commit` from the list or gate it on
+ * the hooks directory resolving outside the worktree.
  *
  * On `--no-verify`: monad deliberately does NOT add it implicitly, and cannot.
  * A permission response carries an optionId, nothing else (see
@@ -968,15 +980,27 @@ const EXEC_ALLOWLIST_INPUT_FILES = new Set([
 ]);
 
 /**
+ * The git metadata entry of a worktree: a directory in a clone, a file
+ * pointing at the real git directory in a `git worktree add` worktree.
+ * Whoever writes it decides what every later git command there runs: a
+ * gitdir repointed at a directory holding its own config (core.fsmonitor,
+ * core.hooksPath) turns an allowlisted `git status` or `git commit` into
+ * arbitrary code. So it is an input of the exec allowlist like package.json,
+ * and the fix policy never grants an edit of it (decision record 0009).
+ */
+const GIT_METADATA_NAME = ".git";
+
+/**
  * True when this path is, or may be, one of the files the exec allowlist
- * depends on. The basename is compared the way Windows matches names, on
- * every OS (containment.ts, fileNamesOf): case folded, so `Package.json`
- * counts, which is the same file on a case-insensitive filesystem (macOS
- * and Windows by default); an alternate data stream suffix and trailing
- * dots and spaces removed, which Windows strips; and a name that looks like
- * an 8.3 alias (`PACKAG~1.JSO`) compared by the long name realpath gives it,
- * or counted when it does not resolve. Stricter than one filesystem needs,
- * on purpose.
+ * depends on: package.json or a lockfile by basename, or anything with a
+ * `.git` component (GIT_METADATA_NAME). Names are compared the way Windows
+ * matches them, on every OS (containment.ts, fileNamesOf): case folded, so
+ * `Package.json` counts, which is the same file on a case-insensitive
+ * filesystem (macOS and Windows by default); an alternate data stream
+ * suffix and trailing dots and spaces removed, which Windows strips; and a
+ * name that looks like an 8.3 alias (`PACKAG~1.JSO`, `GIT~1`) compared by
+ * the long name realpath gives it, or counted when it does not resolve.
+ * Stricter than one filesystem needs, on purpose.
  */
 export function isExecAllowlistInput(path: string): boolean {
   return isExecAllowlistInputOn(path, undefined);
@@ -984,8 +1008,13 @@ export function isExecAllowlistInput(path: string): boolean {
 
 /** isExecAllowlistInput with containment's host injected (tests). */
 function isExecAllowlistInputOn(path: string, host: ContainmentHost | undefined): boolean {
-  const name = fileNamesOf(path, host).at(-1);
-  return name === null || (name !== undefined && EXEC_ALLOWLIST_INPUT_FILES.has(name));
+  const names = fileNamesOf(path, host);
+  // .git anywhere in the path, or a short alias that may be .git's.
+  if (names.some((name) => name === null || name === GIT_METADATA_NAME)) {
+    return true;
+  }
+  const name = names.at(-1);
+  return typeof name === "string" && EXEC_ALLOWLIST_INPUT_FILES.has(name);
 }
 
 /**
@@ -1252,15 +1281,26 @@ function fixVerdictFor(
       // will resolve it (containment.ts); relative ones are resolved against
       // the worktree, which is the session directory.
       for (const location of locations) {
-        const inside = isPathInside(context.worktree, location.path, {
+        const below = componentsInside(context.worktree, location.path, {
           ...context.containment,
           base: context.worktree,
         });
-        if (!inside) {
+        if (below === undefined) {
           return {
             kind: "reject",
             message:
               `${location.path} resolves outside the session worktree ${context.worktree}; ` +
+              `${kind} was blocked by policy:fix`,
+          };
+        }
+        if (below.some((name) => normalizeFileName(name) === GIT_METADATA_NAME)) {
+          // Never forwarded either: once granted, the edited metadata decides
+          // what the next git command runs, including ones nobody asks about
+          // (the vendor's read-only `git status`, monad's own ensureFixBranch).
+          return {
+            kind: "reject",
+            message:
+              `${location.path} is git metadata (.git) inside the session worktree; ` +
               `${kind} was blocked by policy:fix`,
           };
         }

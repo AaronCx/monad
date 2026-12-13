@@ -280,13 +280,33 @@ export function containmentOf(
  * must be absolute.
  */
 export function isPathInside(root: string, path: string, options: ContainmentOptions = {}): boolean {
+  return componentsInside(root, path, options) !== undefined;
+}
+
+/**
+ * When `path` is surely `root` or inside it (isPathInside), the components
+ * of where it resolves below the root, as the operating system spells the
+ * ones that exist ([] for the root itself). Undefined otherwise.
+ */
+export function componentsInside(
+  root: string,
+  path: string,
+  options: ContainmentOptions = {},
+): string[] | undefined {
   const rootReal = resolvePhysicalPath(root, { ...options, base: undefined });
   const resolved = resolvePhysicalPath(path, options);
-  return (
-    rootReal !== undefined &&
-    resolved !== undefined &&
-    containmentOf(rootReal, resolved, options) === "inside"
-  );
+  if (
+    rootReal === undefined ||
+    resolved === undefined ||
+    containmentOf(rootReal, resolved, options) !== "inside"
+  ) {
+    return undefined;
+  }
+  const { sep } = hostFrom(options).path;
+  return resolved
+    .slice(rootReal.length)
+    .split(sep)
+    .filter((name) => name.length > 0);
 }
 
 /**
