@@ -240,8 +240,22 @@ function upperDrive(path: string): string {
   return /^[a-z]:/.test(path) ? path.charAt(0).toUpperCase() + path.slice(1) : path;
 }
 
-function foldAsciiCase(path: string): string {
-  return path.replace(/[A-Z]/g, (char) => char.toLowerCase());
+/**
+ * A path folded further than any filesystem monad runs on folds names:
+ * NFD (APFS, HFS+ and Linux casefold directories ignore normalization), the
+ * ignorable code points removed (IGNORABLE_CODE_POINTS), and each code
+ * point lower-, upper- then lower-cased, so ß, ẞ and ss, ſ and s, the Kelvin
+ * sign and k, σ and ς each fold together. Per code point, so the result
+ * does not depend on the letters around one (toLowerCase picks ς or σ by
+ * position). Only for the unsure band (containmentOf), where folding too
+ * much turns an outside into unsure and never anything into inside.
+ */
+function foldLoosely(path: string): string {
+  return Array.from(path.normalize("NFD").replace(IGNORABLE_CODE_POINTS, ""), (char) =>
+    char.toLowerCase().toUpperCase().toLowerCase(),
+  )
+    .join("")
+    .normalize("NFD");
 }
 
 function sameOrBelow(root: string, path: string, host: Host): boolean {
@@ -258,20 +272,24 @@ function sameOrBelow(root: string, path: string, host: Host): boolean {
  * Compares two resolvePhysicalPath results, on the component boundary
  * (/a/bc is not inside /a/b).
  *
- * On POSIX, darwin included, the comparison is exact, as before: realpath
- * gives the on-disk case for everything that exists.
+ * "inside" is the exact comparison, on every OS (after a win32 drive
+ * letter, which is never case sensitive): realpath (realpathSync.native)
+ * spells what exists as it is on disk, so a path really inside the root
+ * matches it exactly. Folding never makes a path inside: toLowerCase folds
+ * names a filesystem keeps apart (NTFS keeps the Kelvin sign and k apart),
+ * and in a directory with per-directory case sensitivity (WSL creates them
+ * on win32) C:\proj\WT and C:\proj\wt are two directories.
  *
- * On win32 it is case-insensitive, and a case-only difference is never a
- * sure answer either way. Both sides come from realpathSync.native, so what
- * exists is spelled as it is on disk and a path really inside the root
- * matches it exactly (after the drive letter, which is never case
- * sensitive). When the two differ only in letter case, that means either a
- * root that does not exist yet, or a directory with per-directory case
- * sensitivity turned on (WSL creates them), where C:\proj\WT and C:\proj\wt
- * are two directories. So exact is "inside", equal ignoring ASCII case is
- * "unsure", and anything else is "outside". Only ASCII letters are folded:
- * String.prototype.toLowerCase folds characters NTFS keeps apart (the Kelvin
- * sign to k), which would make a path that is not inside look inside.
+ * Two paths that are not exactly one, but are once folded as loosely as
+ * any filesystem might fold them (foldLoosely), are "unsure": they may be
+ * one directory. That happens for a root that does not exist yet, since
+ * realpath appends a missing component as written: on win32 (NTFS ignores
+ * case) and on darwin (APFS ignores case and normalization by default). On
+ * Linux a casefold directory makes it happen for one that exists, since
+ * realpath keeps the input's spelling there (inferred, not run). Anything
+ * else is "outside". A caller for which inside is the less trusted answer
+ * (default trust) treats unsure as inside; containment for an edit needs
+ * "inside".
  */
 export function containmentOf(
   rootReal: string,
@@ -279,15 +297,12 @@ export function containmentOf(
   host: ContainmentHost = {},
 ): Containment {
   const h = hostFrom(host);
-  if (!h.win32) {
-    return sameOrBelow(rootReal, resolved, h) ? "inside" : "outside";
-  }
-  const root = upperDrive(rootReal);
-  const path = upperDrive(resolved);
+  const root = h.win32 ? upperDrive(rootReal) : rootReal;
+  const path = h.win32 ? upperDrive(resolved) : resolved;
   if (sameOrBelow(root, path, h)) {
     return "inside";
   }
-  return sameOrBelow(foldAsciiCase(root), foldAsciiCase(path), h) ? "unsure" : "outside";
+  return sameOrBelow(foldLoosely(root), foldLoosely(path), h) ? "unsure" : "outside";
 }
 
 /**

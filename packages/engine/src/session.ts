@@ -400,8 +400,8 @@ export class SessionManager {
    * win32 a drive-relative, root-relative, UNC or `\\?\` one, or one with a
    * component Windows would not take as written; on any OS one under a
    * dangling link. And when the worktrees root cannot be placed, or the cwd
-   * and a root differ only in letter case on win32, the cwd may be inside
-   * it: untrusted.
+   * is inside a root only once both are folded (containmentOf's "unsure":
+   * case, normalization, on any OS), the cwd may be inside it: untrusted.
    *
    * A pull request row whose directory cannot be placed on disk (a dangling
    * link or an unreadable directory on the way, a drive that is gone) is

@@ -250,9 +250,11 @@ describe("containment on win32: comparing", () => {
     expect(containmentOf("C:\\proj\\wt", "C:\\proj\\other", host)).toBe("outside");
   });
 
-  test("only ASCII letters fold: the Kelvin sign is not k", () => {
+  test("folding never makes a path inside: the Kelvin sign is not k", () => {
     // NTFS keeps U+212A and k apart, while toLowerCase folds one to the other.
-    expect(containmentOf("C:\\k", "C:\\\u212a\\x", host)).toBe("outside");
+    // Verify pass V2-4: the unsure band folds loosely, so this is unsure (was
+    // outside), which default trust treats as inside; it is never inside.
+    expect(containmentOf("C:\\k", "C:\\\u212a\\x", host)).toBe("unsure");
     expect(isPathInside("C:\\k", "C:\\\u212a\\x", host)).toBe(false);
   });
 
@@ -263,13 +265,15 @@ describe("containment on win32: comparing", () => {
   });
 });
 
-describe("containmentOf on POSIX is the exact comparison it was", () => {
+describe("containmentOf on POSIX: inside is the exact comparison it was", () => {
   const host: ContainmentHost = { platform: "linux" };
   test("exact, on the component boundary, and nothing is below /", () => {
     expect(containmentOf("/a/b", "/a/b", host)).toBe("inside");
     expect(containmentOf("/a/b", "/a/b/c", host)).toBe("inside");
     expect(containmentOf("/a/b", "/a/bc", host)).toBe("outside");
-    expect(containmentOf("/a/b", "/a/B/c", host)).toBe("outside");
+    // Verify pass V2-4: a case-only difference is unsure (was outside), not
+    // inside: on APFS and in a Linux casefold directory it may be one.
+    expect(containmentOf("/a/b", "/a/B/c", host)).toBe("unsure");
     expect(containmentOf("/", "/x", host)).toBe("outside");
     expect(containmentOf("/", "/", host)).toBe("inside");
   });
