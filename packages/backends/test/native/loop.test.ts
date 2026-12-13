@@ -518,6 +518,21 @@ describe("what one step can add to the log", () => {
     expect(await run.prompt("go").catch(String)).toBe(TOO_MUCH);
     expect(JSON.stringify(run.log()).length).toBeLessThan(5 * 1024 * 1024);
   });
+
+  test("the session goes on after a step that ran away, in this backend and in the next", async () => {
+    const flood = Array.from({ length: 5 }, () => "x😀".repeat(350_000)); // Three of these fit.
+    const run = await session([[...say("ab", ...flood), finish()], [...say("ok"), finish()]]);
+    expect(await run.prompt("go").catch(String)).toBe(TOO_MUCH);
+    expect((await run.prompt("again")).stopReason).toBe("end_turn");
+    const [, assistant] = sent(run.model.doStreamCalls[1]);
+    const { text } = assistant?.content[0] as { text: string };
+    expect(text).toStartWith("abx😀x😀");
+    expect(text).toEndWith("x\ufffd\n[... 3086002 characters cut]"); // Not half an emoji.
+    expect(text.length).toBeLessThan(64_100);
+    const next = await restart(run, [[...say("ok"), finish()]]);
+    expect((await next.prompt("and again")).stopReason).toBe("end_turn");
+    expect(sent(next.model.doStreamCalls[0])[1]).toEqual(assistant as never);
+  });
 });
 
 describe("the context window", () => {

@@ -20,6 +20,9 @@ export function historyName(acpName: string): string {
   return NATIVE_TOOLS_BY_ACP_NAME.get(acpName)?.modelName ?? "unknown_tool";
 }
 
+/** The most of one step's text a request holds. A model that ran away would fill every later one with it. */
+const TEXT_LIMIT = 64_000;
+
 /** One model step as messages. The loop and the rebuild both use this, so the two cannot differ. */
 export function stepMessages(text: string, calls: HistoryCall[]): ModelMessage[] {
   const asked = calls.map(({ id, name, input }) => {
@@ -32,7 +35,9 @@ export function stepMessages(text: string, calls: HistoryCall[]): ModelMessage[]
     return { type: "tool-result", toolCallId: id, toolName: name, output };
   });
   // Anthropic refuses a text block of whitespace only, which models like to send before a call.
-  const said = text.trim() === "" ? [] : [{ type: "text", text }];
+  const rest = text.length - TEXT_LIMIT;
+  const kept = rest > 0 ? `${Buffer.from(text.slice(0, TEXT_LIMIT))}\n[... ${rest} characters cut]` : text;
+  const said = text.trim() === "" ? [] : [{ type: "text", text: kept }];
   const messages = [{ role: "assistant", content: [...said, ...asked] }, { role: "tool", content: results }];
   return messages.filter(({ content }) => content.length > 0) as ModelMessage[];
 }
