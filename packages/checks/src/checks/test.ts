@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, delimiter } from "node:path";
+import { join } from "node:path";
 import type { CheckResult, TestCheckConfig } from "../types";
+import { isOnPath } from "./on-path";
 
 const DEFAULT_TIMEOUT_SECONDS = 600;
 
@@ -34,11 +35,6 @@ function runCommand(command: string, cwd: string, timeoutMs: number): Promise<Ru
       },
     );
   });
-}
-
-function isOnPath(binary: string): boolean {
-  const pathVar = process.env.PATH ?? "";
-  return pathVar.split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, binary)));
 }
 
 function readScripts(cwd: string): Record<string, string> | undefined {
