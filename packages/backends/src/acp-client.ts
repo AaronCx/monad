@@ -32,6 +32,25 @@ export const VENDOR_MODE_FOR: Record<SessionMode, string> = {
 };
 
 /**
+ * Whether a vendor mode the vendor switched to on its own (a
+ * current_mode_update monad did not ask for) is one a session in monad's
+ * `mode` may run in: the mode monad sets for it (VENDOR_MODE_FOR), or plan in
+ * an interactive session. In interactive mode a human answers the vendor's
+ * plan approvals, so entering plan mode and leaving it for default are both
+ * a human's honest choice. Every other mode (auto, acceptEdits,
+ * bypassPermissions, dontAsk, or plan outside interactive) lets the vendor
+ * decide requests that monad's policy and a human must see.
+ *
+ * claude-agent-acp 0.117.1 maps the plan approval's options to modes in
+ * permissions/effects.js: exit-plan-default to default, exit-plan-auto to
+ * auto, exit-plan-accept-edits to acceptEdits, exit-plan-bypass to
+ * bypassPermissions.
+ */
+export function vendorModeAllowed(mode: SessionMode, vendorModeId: string): boolean {
+  return vendorModeId === VENDOR_MODE_FOR[mode] || (mode === "interactive" && vendorModeId === "plan");
+}
+
+/**
  * Wraps a Bun.spawn stdin FileSink into the WritableStream ndJsonStream
  * expects. Bun's spawn gives a FileSink, not a web WritableStream, so every
  * write is flushed immediately and close maps to end (decision record 0005).
@@ -123,6 +142,10 @@ export class AcpClientBackend implements SessionBackend {
   private offeredModes?: string[];
   /** The last current_mode_update the vendor sent, reset by setSessionMode. */
   private reportedModeId?: string;
+  /** The monad mode the last successful setSessionMode applied. */
+  private appliedMode?: SessionMode;
+  /** True while a session/set_mode request is in flight. */
+  private settingMode = false;
 
   private constructor(
     options: AcpClientBackendOptions,
@@ -254,18 +277,22 @@ export class AcpClientBackend implements SessionBackend {
       );
     }
     this.reportedModeId = undefined;
+    this.settingMode = true;
     try {
       await this.connection.agent.request(methods.agent.session.setMode, { sessionId, modeId });
     } catch (error) {
       throw new Error(
         `vendor session/set_mode "${modeId}" for monad's ${mode} mode failed: ${errorMessage(error)}`,
       );
+    } finally {
+      this.settingMode = false;
     }
     if (this.reportedModeId !== undefined && this.reportedModeId !== modeId) {
       throw new Error(
         `vendor reports mode "${this.reportedModeId}" after session/set_mode "${modeId}" for monad's ${mode} mode`,
       );
     }
+    this.appliedMode = mode;
   }
 
   /** See AcpClientBackendOptions.needsReopenFor. */
@@ -310,8 +337,9 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   private handleUpdate(params: SessionNotification): void {
-    if (params.update.sessionUpdate === "current_mode_update") {
-      this.reportedModeId = params.update.currentModeId;
+    const update = params.update;
+    if (update.sessionUpdate === "current_mode_update") {
+      this.reportedModeId = update.currentModeId;
     }
     if (this.restoring) {
       return;
@@ -319,6 +347,18 @@ export class AcpClientBackend implements SessionBackend {
     // Verbatim payload, monad's session id. available_commands_update and
     // usage_update pass through untouched like every other kind.
     this.options.hooks.onUpdate({ ...params, sessionId: this.options.monadSessionId });
+    // A mode switch monad did not ask for (a human approving a plan with an
+    // option that moves to auto, say): once monad has set the session's mode,
+    // and outside its own set_mode (which checks reports itself), a mode the
+    // session may not run in goes to the engine, which sets the mode again.
+    if (
+      update.sessionUpdate === "current_mode_update" &&
+      !this.settingMode &&
+      this.appliedMode !== undefined &&
+      !vendorModeAllowed(this.appliedMode, update.currentModeId)
+    ) {
+      this.options.hooks.onVendorModeChange(update.currentModeId);
+    }
   }
 
   private handlePermission(

@@ -214,6 +214,82 @@ describe("SessionManager fan-out", () => {
   });
 });
 
+describe("a vendor mode the session does not allow", () => {
+  /** A backend whose vendor mode monad can set, or that refuses to. */
+  class ModalBackend extends FakeBackend {
+    modesSet: string[] = [];
+    refuse = false;
+
+    async setSessionMode(mode: string): Promise<void> {
+      this.modesSet.push(mode);
+      if (this.refuse) {
+        throw new Error("vendor refused");
+      }
+    }
+  }
+
+  function makeModalManager() {
+    const store = openStore();
+    const backends: ModalBackend[] = [];
+    const manager = new SessionManager({
+      store,
+      createBackend: (_record, hooks) => {
+        const backend = new ModalBackend(hooks);
+        backends.push(backend);
+        return backend;
+      },
+    });
+    return { store, manager, backends };
+  }
+
+  function errorPayloads(events: EventRecord[]): Array<{ message: string; reportedModeId?: string }> {
+    return events
+      .filter((event) => event.kind === "error")
+      .map((event) => event.payload as { message: string; reportedModeId?: string });
+  }
+
+  test("monad sets the session's own mode again and says so", async () => {
+    const { store, manager, backends } = makeModalManager();
+    const record = await manager.create({ cwd: "/tmp/repo", mode: "review", trust: "untrusted" });
+    const backend = backends[0]!;
+
+    backend.hooks.onVendorModeChange("default");
+    await Bun.sleep(1);
+    expect(backend.modesSet).toEqual(["review"]);
+    expect(errorPayloads(store.replay(record.id))).toEqual([
+      {
+        message: `the vendor switched this session to its "default" mode, which monad's review mode does not allow; monad set the session's mode again`,
+        reportedModeId: "default",
+      },
+    ]);
+    expect(backend.closed).toBe(false);
+    expect(manager.activeBackends()).toHaveLength(1);
+  });
+
+  test("when that fails the backend is stopped, and the next prompt starts a new one", async () => {
+    const { store, manager, backends } = makeModalManager();
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const backend = backends[0]!;
+    backend.refuse = true;
+
+    backend.hooks.onVendorModeChange("auto");
+    await Bun.sleep(1);
+    expect(backend.closed).toBe(true);
+    expect(manager.activeBackends()).toEqual([]);
+    const [payload] = errorPayloads(store.replay(record.id));
+    expect(payload?.reportedModeId).toBe("auto");
+    expect(payload?.message).toContain(
+      "setting its mode again failed, so the session's vendor process was stopped: vendor refused",
+    );
+
+    const turn = manager.prompt(record.id, makePrompt(record.id));
+    await Bun.sleep(1);
+    expect(backends).toHaveLength(2);
+    backends[1]!.pendingTurns[0]!.resolve({ stopReason: "end_turn" });
+    expect((await turn).stopReason).toBe("end_turn");
+  });
+});
+
 /**
  * Decision record 0009: a session whose caller names no trust level is
  * trusted only in a directory monad does not already know holds someone

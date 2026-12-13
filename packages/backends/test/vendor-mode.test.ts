@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionManager, SessionStore } from "@aaroncx/engine";
+import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
-import { createClaudeBackend } from "../src/index.ts";
+import { createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
 
 /**
  * Decision 0007 vendor layering: every session gets session/set_mode right
@@ -203,6 +203,143 @@ describe("the mode on create and on restore, before any prompt", () => {
       ]);
     });
   }
+});
+
+describe("vendorModeAllowed", () => {
+  test("a mode the vendor switches to itself is allowed only where monad would put it, or plan in interactive", () => {
+    const table: Array<[SessionMode, string, boolean]> = [
+      ["interactive", "default", true],
+      ["interactive", "plan", true],
+      ["interactive", "auto", false],
+      ["interactive", "acceptEdits", false],
+      ["interactive", "bypassPermissions", false],
+      ["interactive", "dontAsk", false],
+      ["review", "plan", true],
+      ["review", "default", false],
+      ["review", "auto", false],
+      ["fix", "default", true],
+      ["fix", "plan", false],
+      ["fix", "auto", false],
+      ["fix", "acceptEdits", false],
+    ];
+    for (const [mode, vendorMode, allowed] of table) {
+      expect([mode, vendorMode, vendorModeAllowed(mode, vendorMode)]).toEqual([
+        mode,
+        vendorMode,
+        allowed,
+      ]);
+    }
+  });
+});
+
+/**
+ * A human answering the vendor's plan approval in an interactive session.
+ * The fake agent's "fake-agent:plan-approval" prompt switches the session to
+ * plan, then asks to leave it with the options the real adapter builds; the
+ * chosen option switches the session to the mode it names, reported with a
+ * current_mode_update like any switch the vendor makes itself.
+ */
+describe("a mode the vendor switches to on its own", () => {
+  function humanChoosing(optionId: string): { client: SessionClient; offered: string[][] } {
+    const offered: string[][] = [];
+    const client: SessionClient = {
+      onEvent() {},
+      requestPermission: (params) => {
+        offered.push(params.options.map((option) => option.optionId));
+        return Promise.resolve({ outcome: { outcome: "selected", optionId } });
+      },
+    };
+    return { client, offered };
+  }
+
+  function reportedModes(events: EventRecord[]): string[] {
+    return events
+      .filter((event) => event.kind === "update")
+      .map((event) => (event.payload as { update: { sessionUpdate: string; currentModeId?: string } }).update)
+      .filter((update) => update.sessionUpdate === "current_mode_update")
+      .map((update) => update.currentModeId as string);
+  }
+
+  async function until(condition: () => boolean, label: string): Promise<void> {
+    for (let i = 0; i < 200 && !condition(); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    if (!condition()) {
+      throw new Error(`timed out waiting for ${label}`);
+    }
+  }
+
+  test("a plan approved for default leaves the session in default, untouched", async () => {
+    const { manager, store, cwd } = makeHarness();
+    const record = await manager.create({ cwd, mode: "interactive" });
+    const human = humanChoosing("exit-plan-default");
+    manager.attach(record.id, human.client);
+
+    const response = await manager.prompt(
+      record.id,
+      textPrompt(record.id, "fake-agent:plan-approval"),
+      human.client,
+    );
+    expect(response.stopReason).toBe("end_turn");
+    // The options the human saw: no bypassPermissions in a monad session.
+    expect(human.offered).toEqual([["exit-plan-default", "exit-plan-auto", "reject"]]);
+    const events = store.replay(record.id);
+    expect(reportedModes(events)).toEqual(["plan", "default"]);
+    expect(recordedModes(cwd)).toEqual(["default"]);
+    expect(errorMessages(events)).toEqual([]);
+  });
+
+  test("a plan approved with auto: monad sets default again at once and says so", async () => {
+    const { manager, store, cwd } = makeHarness();
+    const record = await manager.create({ cwd, mode: "interactive" });
+    const human = humanChoosing("exit-plan-auto");
+    manager.attach(record.id, human.client);
+
+    await manager.prompt(record.id, textPrompt(record.id, "fake-agent:plan-approval"), human.client);
+    await until(() => recordedModes(cwd).length === 2, "monad's second set_mode");
+    expect(recordedModes(cwd)).toEqual(["default", "default"]);
+    await until(() => errorMessages(store.replay(record.id)).length === 1, "the error event");
+
+    const events = store.replay(record.id);
+    expect(reportedModes(events)).toEqual(["plan", "auto"]);
+    expect(errorMessages(events)).toEqual([
+      `the vendor switched this session to its "auto" mode, which monad's interactive mode does not allow; monad set the session's mode again`,
+    ]);
+    // The report comes first in the log, then monad's answer to it.
+    const reportSeq = events.find(
+      (event) =>
+        event.kind === "update" &&
+        (event.payload as { update: { currentModeId?: string } }).update.currentModeId === "auto",
+    )?.seq;
+    const errorSeq = events.find((event) => event.kind === "error")?.seq;
+    expect(errorSeq).toBeGreaterThan(reportSeq as number);
+    // Same vendor process, still serving the session.
+    expect(manager.activeBackends()).toHaveLength(1);
+    const next = await manager.prompt(record.id, textPrompt(record.id, "after the plan"));
+    expect(next.stopReason).toBe("end_turn");
+    expect(recordedOpens(cwd)).toEqual(["session/new"]);
+  });
+
+  test("when setting the mode again fails, the vendor process is stopped", async () => {
+    const { manager, store, cwd } = makeHarness("--refuse-mode-after=1");
+    const record = await manager.create({ cwd, mode: "interactive" });
+    const human = humanChoosing("exit-plan-auto");
+    manager.attach(record.id, human.client);
+
+    // The stop can land before or after the turn's own answer arrives.
+    await manager
+      .prompt(record.id, textPrompt(record.id, "fake-agent:plan-approval"), human.client)
+      .catch(() => undefined);
+    await until(() => manager.activeBackends().length === 0, "the backend to stop");
+    await until(
+      () =>
+        errorMessages(store.replay(record.id)).some((text) =>
+          text.includes("setting its mode again failed, so the session's vendor process was stopped"),
+        ),
+      "the error event",
+    );
+    expect(recordedModes(cwd)).toEqual(["default", "default"]);
+  });
 });
 
 describe("a session whose vendor mode cannot be set does not run", () => {

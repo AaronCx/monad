@@ -96,6 +96,14 @@ export interface BackendHooks {
    * session/load after a daemon restart (context not restored).
    */
   onError(payload: ErrorPayload): void;
+  /**
+   * The vendor switched the session, on its own, to a mode the session's
+   * monad mode does not allow (`reportedModeId` is the vendor's id), for
+   * example after a human approved a plan with an option that moves to auto.
+   * The manager sets the session's mode again on the live backend and says
+   * so in the log, or stops the backend when that fails.
+   */
+  onVendorModeChange(reportedModeId: string): void;
 }
 
 export type BackendFactory = (
@@ -565,6 +573,43 @@ export class SessionManager {
     await backend?.close().catch(() => {});
   }
 
+  /**
+   * Answers BackendHooks.onVendorModeChange: puts the live backend back in
+   * the session's own mode at once, with an error event saying the vendor
+   * left it and monad set it again, so the next request the vendor would
+   * have decided itself reaches monad's policy instead. When setting the
+   * mode fails, the backend is stopped with an error event, the way a failed
+   * setMode stops it, and the next prompt starts one that sets the stored
+   * mode or fails. The update that reported the switch is already in the
+   * log, just before this event.
+   */
+  private async restoreVendorMode(id: SessionId, reportedModeId: string): Promise<void> {
+    const session = this.live.get(id);
+    const backend =
+      session?.backend ?? (await session?.backendStarting?.catch(() => undefined));
+    const record = this.store.get(id);
+    if (!backend?.setSessionMode || !record) {
+      return;
+    }
+    const left = `the vendor switched this session to its "${reportedModeId}" mode, which monad's ${record.mode} mode does not allow`;
+    try {
+      await backend.setSessionMode(record.mode);
+      this.appendAndPublish(id, "error", {
+        message: `${left}; monad set the session's mode again`,
+        reportedModeId,
+      });
+    } catch (error) {
+      // A backend a mode switch has replaced meanwhile is not this one.
+      if (this.live.get(id)?.backend === backend) {
+        await this.dropBackend(id);
+      }
+      this.appendAndPublish(id, "error", {
+        message: `${left}, and setting its mode again failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+        reportedModeId,
+      });
+    }
+  }
+
   /** Daemon shutdown: closes every live backend without closing sessions. */
   async shutdown(): Promise<void> {
     for (const session of this.live.values()) {
@@ -682,6 +727,16 @@ export class SessionManager {
         },
         onError: (payload) => {
           this.appendAndPublish(id, "error", payload);
+        },
+        onVendorModeChange: (reportedModeId) => {
+          // Not awaited by the backend's update handler. Every vendor
+          // failure is handled inside; what can still throw is the store
+          // itself (closed at shutdown), which goes to the daemon log.
+          this.restoreVendorMode(id, reportedModeId).catch((error) => {
+            console.error(
+              `monadd: answering the vendor's switch to "${reportedModeId}" for session ${id} failed: ${errorMessage(error)}`,
+            );
+          });
         },
       };
       session.backendStarting = Promise.resolve(this.createBackend(record, hooks));
