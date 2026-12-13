@@ -150,14 +150,26 @@ function isBinaryContent(bytes: Buffer): boolean {
 }
 
 /**
+ * Whether git printed "Binary files ... differ" where a patch's hunks go. A
+ * line of file content starts with "+", "-" or a space, so it never matches.
+ */
+function saysBinary(patch: string): boolean {
+  return patch.includes("\nBinary files ");
+}
+
+/**
  * Build the ChangedFile list for a given diff, each file with its real
  * post-change content. `readUnmerged` gives the content of a path that has
  * no blob.
  *
- * A file without a patch is scanned from its content, so when that cannot be
- * read in full there is nothing to scan: the whole diff fails, as it does when
- * git prints a patch too large to read. Only content git would call binary is
- * let through empty.
+ * git calls a file binary because the worktree's .gitattributes says so
+ * ("-diff", "binary"), or because the old content was. When the new content is
+ * not, that patch is dropped: it hides the added lines, and a file without a
+ * patch is scanned whole from its content.
+ *
+ * So when such a file's content cannot be read in full there is nothing to
+ * scan, and the whole diff fails, as it does when git prints a patch too large
+ * to read. Only content git would call binary is let through empty.
  */
 async function buildChangedFiles(
   entries: DiffEntry[],
@@ -168,11 +180,15 @@ async function buildChangedFiles(
   const out: ChangedFile[] = [];
   for (const { path, status: code, blob } of entries) {
     const status = statusFromCode(code);
-    const patch = patches.get(path) ?? "";
+    let patch = patches.get(path) ?? "";
     let content = "";
     if (blob !== undefined) {
       const { stdout, error } = await readBlob(blob, cwd);
-      if (error && patch === "" && !isBinaryContent(stdout)) {
+      const binary = isBinaryContent(stdout);
+      if (!binary && saysBinary(patch)) {
+        patch = "";
+      }
+      if (!binary && error && patch === "") {
         throw new Error(`cannot read ${path}, which has no patch to check instead: ${error.message}`);
       }
       content = error ? "" : stdout.toString("utf8");

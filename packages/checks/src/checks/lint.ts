@@ -265,21 +265,20 @@ export async function checkLint(
 }
 
 function filterToAddedLines(errors: LintError[], files: ChangedFile[]): LintError[] {
-  const addedLineMap = new Map<string, Set<number>>();
+  // Every file, also one without added lines, so that its errors are not
+  // judged by another file whose path happens to match.
+  const addedLineMap = new Map<string, Set<number> | undefined>();
   for (const file of files) {
-    if (!file.addedLines) continue;
-    addedLineMap.set(
-      file.path,
-      new Set(file.addedLines.map((l) => l.lineNo)),
-    );
+    addedLineMap.set(file.path, file.addedLines && new Set(file.addedLines.map((l) => l.lineNo)));
   }
 
   return errors.filter((e) => {
     // Findings without file/line cannot be scoped — keep them (e.g., command-level failures).
     if (!e.file || e.line === undefined) return true;
-    const lines = addedLineMap.get(e.file)
-      // Fallback: linter output may include "./path" or absolute paths — match by basename suffix.
-      ?? [...addedLineMap.entries()].find(([p]) => e.file === p || e.file?.endsWith(`/${p}`) || p.endsWith(`/${e.file}`))?.[1];
+    const lines = addedLineMap.has(e.file)
+      ? addedLineMap.get(e.file)
+      // Fallback: linter output may include "./path" or absolute paths; match by basename suffix.
+      : [...addedLineMap.entries()].find(([p]) => e.file === p || e.file?.endsWith(`/${p}`) || p.endsWith(`/${e.file}`))?.[1];
     if (!lines) {
       // We don't have addedLines for this file — be permissive (could be a config-level finding).
       return true;
