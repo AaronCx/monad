@@ -754,6 +754,56 @@ describe("the context window", () => {
     expect(errors(run.log())[0]).toMatch(/^the conversation no longer fits in the model's context window \(\d+ tokens\)$/);
   });
 
+  const ok = () => [...say("ok"), finish("stop", {})];
+  /** How long a text was before it was cut, by what is left of it and what it says. */
+  const lengthOf = (text: string) => {
+    const [kept, cut] = text.split("\n[... ") as [string, string];
+    expect(cut).toEndWith(" characters cut]");
+    return kept.length + Number.parseInt(cut);
+  };
+
+  test.each([8192, 16_384, 32_768])("with room for %i tokens, answers that ran away do not end the session", async (room) => {
+    const ranAway = () => [...say("ab", ...Array(5).fill("x😀".repeat(350_000))), finish()];
+    const run = await session([ranAway(), ok(), ranAway(), ranAway(), ok(), ok()], config(room, room / 4));
+    for (const fails of [true, false, true, true, false, false]) {
+      const ending = await run.prompt("go").then(({ stopReason }) => stopReason, String);
+      expect(ending).toContain(fails ? "more than 4 MiB" : "end_turn");
+    }
+    const requests = run.model.doStreamCalls.map(sent);
+    const { text } = requests[5]?.[1]?.content[0] as { text: string };
+    expect(lengthOf(text)).toBe(3_150_002); // Right also after several cuts.
+    expect(requests[5]?.slice(0, requests[4]?.length)).toEqual(requests[4] as never);
+    const next = await restart(run, [ok()]);
+    expect((await next.prompt("go")).stopReason).toBe("end_turn");
+  });
+
+  test("nor does a call with long arguments, which runs whole", async () => {
+    const long = "0123456789".repeat(20_000);
+    const run = await session(
+      [
+        [...write("a.txt", long), finish("tool-calls", { input: 1500, output: 60_000 })],
+        ...[[{ type: "error", error: "down" } as const], [...say("ok"), finish("stop", { input: 10, output: 1 })]],
+        ...[[...write("b.txt", long.slice(0, 4500)), finish("tool-calls", {})], ok(), ok()],
+      ],
+      config(8192, 4096),
+    );
+    expect(await run.prompt("go").catch(String)).toContain("down");
+    expect(readFileSync(join(run.cwd, "a.txt"), "utf8")).toBe(long);
+    // That count was for a request with more of it, and must not make what is left seem too large.
+    expect((await run.prompt("again")).stopReason).toBe("end_turn");
+    await run.prompt("write another");
+    await run.prompt("and now?");
+    const requests = run.model.doStreamCalls.map(sent);
+    for (const at of [1, 2, 3, 4]) {
+      // A later step is cut to the same limit at once, so the server has every request's beginning in its cache.
+      expect(requests[at + 1]?.slice(0, requests[at]?.length)).toEqual(requests[at] as never);
+    }
+    const { input } = requests[1]?.[1]?.content[0] as { input: { path: string; content: string } };
+    expect(input.path).toBe("a.txt");
+    expect(input.content.length).toBeWithin(500, 10_000);
+    expect(lengthOf(input.content)).toBe(long.length);
+  });
+
   test("what the provider last counted still holds after a restart", async () => {
     const steps = [read(), read(), read(), [...say("ok"), finish("stop", { input: 5000, output: 500 })]];
     const run = await session(steps, config(7000, 1000));

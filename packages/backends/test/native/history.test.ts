@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import type { EventRecord } from "@aaroncx/protocol";
-import { messagesFromLog } from "../../src/native/history.ts";
+import type { ModelMessage } from "ai";
+import { cutSaid, messagesFromLog } from "../../src/native/history.ts";
 
 const event = (kind: EventRecord["kind"], payload: unknown): EventRecord => ({
   seq: 1,
@@ -43,6 +44,37 @@ const answered = (...outputs: [id: string, name: string, value: string, type?: s
     toolName,
     output: { type, value },
   })),
+});
+
+describe("cutSaid", () => {
+  const message = (said: string, input: object) =>
+    rebuild(text(said), started("c1", "edit_file"), refined("c1", input))[0] as ModelMessage;
+
+  test("shortens the text and every long argument, and says by how much", () => {
+    const input = { path: "a", old: "o".repeat(30), edits: [1, 2, { x: "y".repeat(30) }], all: true };
+    expect(cutSaid(message("t".repeat(25), input), 20)).toEqual({
+      role: "assistant",
+      content: [
+        { type: "text", text: `${"t".repeat(20)}\n[... 5 characters cut]` },
+        ...asked(["c1", "edit_file", { ...input, old: `${"o".repeat(20)}\n[... 10 characters cut]`, edits: '[1,2,{"x":"yyyyyyyyy\n[... 24 characters cut]' }]),
+      ],
+    } as never);
+  });
+
+  test("twice is the same as once to the lower limit", () => {
+    const whole = message("0123456789".repeat(20), { content: "abcdefghij".repeat(20) });
+    for (const [first, second] of [[100, 50], [50, 50], [199, 7], [200, 100]] as const) {
+      expect(cutSaid(cutSaid(whole, first), second)).toEqual(cutSaid(whole, second));
+    }
+    expect(cutSaid(whole, 200)).toEqual(whole);
+  });
+
+  test("leaves what others wrote alone", () => {
+    const [prompted, , result] = rebuild(prompt("p".repeat(50)), started("c1"), ended("c1", "r".repeat(50)));
+    for (const other of [prompted, result] as ModelMessage[]) {
+      expect(cutSaid(other, 10)).toEqual(other);
+    }
+  });
 });
 
 describe("messagesFromLog", () => {

@@ -20,11 +20,40 @@ export function historyName(acpName: string): string {
   return NATIVE_TOOLS_BY_ACP_NAME.get(acpName)?.modelName ?? "unknown_tool";
 }
 
-/** The most of one step's text a request holds. A model that ran away would fill every later one with it. */
-const TEXT_LIMIT = 64_000;
+/**
+ * The most of one step's text, and of each argument of its calls, that a request holds. A model that ran away
+ * would fill every later one with it. The loop goes lower when a conversation does not fit.
+ */
+export const SAID_LIMIT = 64_000;
+
+/** A text's first `limit` characters and how many more it had, also if it was cut before. */
+function cut(text: string, limit: number): string {
+  const before = /\n\[\.\.\. (\d+) characters cut\]$/.exec(text);
+  const kept = text.slice(0, before?.index);
+  const rest = kept.length - limit + Number(before?.[1] ?? 0);
+  return kept.length > limit ? `${Buffer.from(kept.slice(0, limit))}\n[... ${rest} characters cut]` : text;
+}
+
+/** The message with what the model wrote in it cut to `limit`. To cut it twice is to cut it to the lower one. */
+export function cutSaid(message: ModelMessage, limit: number): ModelMessage {
+  if (message.role !== "assistant" || typeof message.content === "string") {
+    return message;
+  }
+  const argument = ([name, value]: [string, unknown]) => {
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    return [name, text.length > limit ? cut(text, limit) : value];
+  };
+  const content = message.content.map((part) => {
+    if (part.type === "tool-call") {
+      return { ...part, input: Object.fromEntries(Object.entries(part.input as object).map(argument)) };
+    }
+    return part.type === "text" ? { ...part, text: cut(part.text, limit) } : part;
+  });
+  return { ...message, content };
+}
 
 /** One model step as messages. The loop and the rebuild both use this, so the two cannot differ. */
-export function stepMessages(text: string, calls: HistoryCall[]): ModelMessage[] {
+export function stepMessages(text: string, calls: HistoryCall[], limit: number): ModelMessage[] {
   const asked = calls.map(({ id, name, input }) => {
     const isObject = typeof input === "object" && input !== null && !Array.isArray(input);
     return { type: "tool-call", toolCallId: id, toolName: name, input: isObject ? input : {} };
@@ -35,11 +64,10 @@ export function stepMessages(text: string, calls: HistoryCall[]): ModelMessage[]
     return { type: "tool-result", toolCallId: id, toolName: name, output };
   });
   // Anthropic refuses a text block of whitespace only, which models like to send before a call.
-  const rest = text.length - TEXT_LIMIT;
-  const kept = rest > 0 ? `${Buffer.from(text.slice(0, TEXT_LIMIT))}\n[... ${rest} characters cut]` : text;
-  const said = text.trim() === "" ? [] : [{ type: "text", text: kept }];
+  const said = text.trim() === "" ? [] : [{ type: "text", text }];
   const messages = [{ role: "assistant", content: [...said, ...asked] }, { role: "tool", content: results }];
-  return messages.filter(({ content }) => content.length > 0) as ModelMessage[];
+  const filled = messages.filter(({ content }) => content.length > 0) as ModelMessage[];
+  return filled.map((message) => cutSaid(message, limit));
 }
 
 const type = <T extends string>(value: T) => ({ type: z.literal(value) });
@@ -84,9 +112,9 @@ export interface History {
 /**
  * The conversation, rebuilt from a session's prompt and update events, which are its only store. `ownCalls`
  * are the calls the running backend made: what any other left in the background is gone, and the model is
- * told so.
+ * told so. `limit` is for what the model wrote, as in SAID_LIMIT.
  */
-export function messagesFromLog(events: EventRecord[], ownCalls: ReadonlySet<string>): History {
+export function messagesFromLog(events: EventRecord[], ownCalls: ReadonlySet<string>, limit = SAID_LIMIT): History {
   const messages: ModelMessage[] = [];
   const history: History = { messages, unreadable: 0 };
   type Step = { text: string; calls: Map<string, HistoryCall>; messageId?: string; tokens?: number };
@@ -95,7 +123,7 @@ export function messagesFromLog(events: EventRecord[], ownCalls: ReadonlySet<str
     if (step.tokens !== undefined) {
       history.measured = { tokens: step.tokens, messages: messages.length + 1 };
     }
-    messages.push(...stepMessages(step.text, [...step.calls.values()]));
+    messages.push(...stepMessages(step.text, [...step.calls.values()], limit));
     step = { text: "", calls: new Map() };
   };
 

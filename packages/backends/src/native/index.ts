@@ -6,6 +6,7 @@ import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
 import { tool } from "ai";
 import { z } from "zod";
 import { AcpOutlet } from "./acp.ts";
+import { SAID_LIMIT } from "./history.ts";
 import { type Agent, type Limits, Turn, type TurnStats } from "./loop.ts";
 import { Secrets } from "./output.ts";
 import prompt from "./prompt.md" with { type: "text" };
@@ -108,6 +109,7 @@ export class NativeBackend implements SessionBackend {
       onStats: options.onStats ?? (() => {}),
       ownCalls: new Set(),
       elided: new Set(),
+      saidLimit: SAID_LIMIT,
     };
   }
 

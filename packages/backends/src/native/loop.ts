@@ -4,7 +4,7 @@ import { type FinishReason, InvalidToolInputError, type LanguageModelUsage, type
 import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart, type ToolSet } from "ai";
 import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
-import { type HistoryCall, historyName, messagesFromLog, stepMessages } from "./history.ts";
+import { cutSaid, type HistoryCall, historyName, messagesFromLog, stepMessages } from "./history.ts";
 import type { Secrets } from "./output.ts";
 import type { NativeModel } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
@@ -15,6 +15,8 @@ const STEP_SIZE_LIMIT = 4 * 1024 * 1024;
 const CALL_SIZE = 1024;
 /** What a part counts for besides its text: a row is far larger than a delta of one character. */
 const PART_SIZE = 16;
+/** How far SAID_LIMIT may go down. */
+const LEAST_SAID = 500;
 /** The least a token count is taken to be. A server that cuts a long prompt reports fewer than it got. */
 const TOKENS_PER_CHAR = 0.25;
 
@@ -62,6 +64,10 @@ export interface Agent extends Pick<NativeModel, "model" | "settings"> {
   /** Every call this backend has made, and those whose output it has elided. */
   ownCalls: Set<string>;
   elided: Set<string>;
+  /** The most that requests now hold of what the model wrote in one step: SAID_LIMIT or lower. */
+  saidLimit: number;
+  /** As last measured; undefined until then. */
+  tokensPerChar?: number;
 }
 
 interface Call {
@@ -95,7 +101,6 @@ export class Turn {
   private readonly stats: TurnStats = { steps: 0, ...NO_TOKENS, stop: "running" };
   private stopped: { ending: Ending; message?: string } | undefined;
   private messages: ModelMessage[] = [];
-  private tokensPerChar = TOKENS_PER_CHAR;
   private timeLeft: number;
   private runningSince = 0;
   private timer: Timer | undefined;
@@ -147,11 +152,12 @@ export class Turn {
   }
 
   private load(log: EventRecord[]): void {
-    const { ownCalls, elided, onError } = this.agent;
-    const { messages, measured, unreadable } = messagesFromLog(log, ownCalls);
+    const { ownCalls, elided, saidLimit, tokensPerChar, onError } = this.agent;
+    const { messages, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit);
     this.messages = messages;
     resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
-    if (measured !== undefined) {
+    // Once this backend has its own count it keeps that: the log does not say what was cut from the messages.
+    if (measured !== undefined && tokensPerChar === undefined) {
       this.measure(measured.tokens, messages.slice(0, measured.messages));
     }
     if (unreadable > 0) {
@@ -161,7 +167,7 @@ export class Turn {
 
   /** Learns how many tokens a character is from what the provider counted. */
   private measure(tokens: number, messages: ModelMessage[]): void {
-    this.tokensPerChar = Math.max(TOKENS_PER_CHAR, tokens / (this.agent.scaffoldChars + charsOf(messages)));
+    this.agent.tokensPerChar = Math.max(TOKENS_PER_CHAR, tokens / (this.agent.scaffoldChars + charsOf(messages)));
   }
 
   /** Why no further step may start, if so. A limit is also named in the log. */
@@ -184,11 +190,13 @@ export class Turn {
 
   /**
    * The size of the next request in tokens, an estimate. Near the budget the oldest tool outputs are first
-   * cut to a line each, well below it, because every such change makes the server read the prompt anew.
+   * cut to a line each, well below it, because every such change makes the server read the prompt anew. If that
+   * is not enough, so is what the model wrote, or one answer that ran away would end the session.
    */
   private shrink(budget: number): number {
-    const { scaffoldChars, elided } = this.agent;
-    const size = () => Math.ceil(this.tokensPerChar * (scaffoldChars + charsOf(this.messages)));
+    const { agent } = this;
+    const { scaffoldChars, elided, tokensPerChar = TOKENS_PER_CHAR } = agent;
+    const size = () => Math.ceil(tokensPerChar * (scaffoldChars + charsOf(this.messages)));
     const old = size() > 0.9 * budget ? resultsIn(toolMessages(this.messages).slice(0, -2)) : [];
     for (const result of old.filter(({ toolCallId }) => !elided.has(toolCallId))) {
       if (size() <= 0.6 * budget) {
@@ -196,6 +204,10 @@ export class Turn {
       }
       elide(result);
       elided.add(result.toolCallId);
+    }
+    while (size() > budget && agent.saidLimit > LEAST_SAID) {
+      agent.saidLimit /= 2;
+      this.messages = this.messages.map((message) => cutSaid(message, agent.saidLimit));
     }
     return size();
   }
@@ -215,7 +227,7 @@ export class Turn {
       const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
       finished.push({ id, name, input, result });
     }
-    messages.push(...stepMessages(text, finished));
+    messages.push(...stepMessages(text, finished, agent.saidLimit));
     if (failure !== undefined && !signal.aborted) {
       // After a whole call there is something to go on with: local servers end streams without a finish reason.
       // Arguments that are not JSON, which come as a string, were cut off by the failure.
