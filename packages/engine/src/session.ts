@@ -133,6 +133,13 @@ export interface BackendHooks {
    * fails or the vendor keeps leaving the mode.
    */
   onVendorModeChange(reportedModeId: string): void;
+  /**
+   * The session's prompt and update events in seq order. A backend that keeps
+   * no state of its own (the native loop) rebuilds its conversation from this
+   * at the start of every turn, which is what makes it survive a daemon restart
+   * or a dropped backend.
+   */
+  replayLog(): EventRecord[];
 }
 
 /**
@@ -342,13 +349,16 @@ export class SessionManager {
             if (!record) {
               return undefined;
             }
+            const native = parseBackendId(record.backend)?.kind === "native";
+            const backendKind = native ? "native" : "vendor";
             if (record.mode !== "fix") {
-              return { mode: record.mode, cwd: record.cwd };
+              return { mode: record.mode, cwd: record.cwd, backendKind };
             }
             return {
               mode: record.mode,
               cwd: record.cwd,
               trust: record.trust,
+              backendKind,
               // Frozen at fix-mode entry (decision record 0009). Reading it
               // off the record rather than off the worktree is the whole
               // point: the worktree is what the agent edits. Only fix mode
@@ -1099,6 +1109,7 @@ export class SessionManager {
             );
           });
         },
+        replayLog: () => this.store.replayKinds(id, ["prompt", "update"]),
       };
       const abort = new AbortController();
       const start = Promise.resolve(this.createBackend(record, hooks, abort.signal));
