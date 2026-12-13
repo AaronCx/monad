@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { daemonInfoPath, monadStateDir } from "@aaroncx/engine";
+import { daemonInfoPath, daemonPidPath, monadStateDir } from "@aaroncx/engine";
 import {
   DaemonInfoSchema,
   DaemonStatusSchema,
@@ -188,11 +188,18 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
   // vendor node child dies on SIGHUP by default, which killed an in-flight
   // turn during acceptance testing.
   const [bin, ...args] = command;
-  const proc = spawn(bin as string, [...args, "--port", String(port), "--foreground"], {
-    detached: true,
-    stdio: ["ignore", logFd, logFd],
-    env: process.env,
-  });
+  let proc: ReturnType<typeof spawn>;
+  try {
+    proc = spawn(bin as string, [...args, "--port", String(port), "--foreground"], {
+      detached: true,
+      stdio: ["ignore", logFd, logFd],
+      env: process.env,
+    });
+  } finally {
+    // monadd has its own handle now. Holding this one open would keep
+    // monadd.log in use on Windows for as long as this process lives.
+    closeSync(logFd);
+  }
   proc.unref();
   let exited: number | null = null;
   proc.on("exit", (code) => {
@@ -228,22 +235,187 @@ export async function ensureDaemon(): Promise<DaemonHandle> {
   return await startDaemon();
 }
 
-/** SIGTERMs the daemon and waits for it to exit. Returns false if none ran. */
-export async function stopDaemon(): Promise<boolean> {
-  const info = readDaemonInfo();
-  if (!info || !pidAlive(info.pid)) {
-    if (info) {
-      rmSync(daemonInfoPath(), { force: true });
-    }
-    return false;
-  }
-  process.kill(info.pid, "SIGTERM");
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    if (!pidAlive(info.pid)) {
+/** What `monad daemon stop` did. */
+export type StopResult =
+  /** The daemon shut down gracefully (or was already on its way out). */
+  | { outcome: "stopped" }
+  /** The daemon did not take the shutdown request and was signalled. */
+  | { outcome: "forced"; pid: number; reason: string }
+  /** No daemon was running; stale discovery files, if any, were removed. */
+  | { outcome: "not_running" };
+
+export interface StopOptions {
+  /**
+   * How long POST /v1/shutdown may take to answer. Generous because Windows
+   * reports a refused loopback connection only after retrying for about two
+   * seconds, and a refusal must not be mistaken for a daemon that hangs.
+   */
+  requestTimeoutMs?: number;
+  /** How long the daemon may take to exit once asked or signalled. */
+  exitTimeoutMs?: number;
+  /** After a refused connection, how long a live pid has to go away. */
+  refusedGraceMs?: number;
+}
+
+async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (!pidAlive(pid)) {
       return true;
+    }
+    if (Date.now() >= deadline) {
+      return false;
     }
     await sleep(100);
   }
-  throw new Error(`monadd (pid ${info.pid}) did not exit within 10s after SIGTERM`);
+}
+
+/**
+ * Removes monadd.json and monadd.pid if they still name `pid`. A daemon
+ * started after the one being stopped writes its own files, and those stay.
+ */
+function removeDiscoveryFiles(pid: number): void {
+  if (readDaemonInfo()?.pid === pid) {
+    rmSync(daemonInfoPath(), { force: true });
+  }
+  try {
+    if (readFileSync(daemonPidPath(), "utf8").trim() === String(pid)) {
+      rmSync(daemonPidPath(), { force: true });
+    }
+  } catch {
+    // No pid file.
+  }
+}
+
+function errorCode(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : undefined;
+}
+
+/** Nothing listens on the port (Bun's fetch says ConnectionRefused). */
+function isRefused(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === "ConnectionRefused" || code === "ECONNREFUSED";
+}
+
+/** Something accepted the connection and then never answered or hung up. */
+function notAnsweringReason(error: unknown, timeoutMs: number): string | undefined {
+  const name = (error as { name?: unknown } | null)?.name;
+  if (name === "TimeoutError") {
+    return `POST /v1/shutdown got no answer within ${timeoutMs / 1000}s`;
+  }
+  const code = errorCode(error);
+  if (code === "ECONNRESET" || code === "ConnectionClosed" || code === "EPIPE") {
+    return "the connection closed before POST /v1/shutdown was answered";
+  }
+  return undefined;
+}
+
+/**
+ * The fallback for a daemon that will not take the shutdown request:
+ * SIGTERM, which is the graceful path on POSIX and TerminateProcess on
+ * Windows. A hard kill leaves the discovery files behind, so they are
+ * removed here once the pid is gone.
+ */
+async function forceStop(pid: number, reason: string, exitTimeoutMs: number): Promise<StopResult> {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // Gone between the check and the signal.
+  }
+  if (!(await waitForExit(pid, exitTimeoutMs))) {
+    throw new Error(
+      `monadd (pid ${pid}) did not exit within ${exitTimeoutMs / 1000}s after SIGTERM (${reason})`,
+    );
+  }
+  removeDiscoveryFiles(pid);
+  return { outcome: "forced", pid, reason };
+}
+
+/**
+ * Stops the daemon. It asks first, on every OS: POST /v1/shutdown with the
+ * daemon token runs the daemon's graceful shutdown. A signal is the
+ * fallback only for a daemon that is there but not answering, because on
+ * Windows the signal is TerminateProcess, and the recorded pid may by now
+ * belong to an unrelated process.
+ *
+ * - 2xx: wait for the pid to exit, then remove any discovery file left.
+ * - 401 or 403: a daemon is listening that this token does not open (another
+ *   MONAD_HOME, or a rotated token). Never signalled; throws.
+ * - Any other answer: the transport checks the token before every route,
+ *   so this is a daemon that took the token and has no shutdown route (an
+ *   older monadd). Signalled, reported forced.
+ * - A timeout or a closed connection: something holds the port but does
+ *   not answer. Signalled, reported forced.
+ * - Refused (nothing listens on the recorded port) with the pid alive: the
+ *   pid gets a short grace to exit, as a daemon already shutting down
+ *   would. If it does, the files are removed and the stop reported. If it
+ *   does not, it is never signalled, nothing is removed, and this throws.
+ * - A dead pid: the files are removed and nothing is reported running.
+ */
+export async function stopDaemon(options: StopOptions = {}): Promise<StopResult> {
+  const requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
+  const exitTimeoutMs = options.exitTimeoutMs ?? 30_000;
+  const refusedGraceMs = options.refusedGraceMs ?? 3_000;
+  const info = readDaemonInfo();
+  if (!info) {
+    return { outcome: "not_running" };
+  }
+  if (!pidAlive(info.pid)) {
+    removeDiscoveryFiles(info.pid);
+    return { outcome: "not_running" };
+  }
+  const token = readToken();
+  let answer: Response;
+  try {
+    answer = await fetch(`${daemonUrl(info)}/v1/shutdown`, {
+      method: "POST",
+      headers: token ? authHeaders(token) : {},
+      signal: AbortSignal.timeout(requestTimeoutMs),
+    });
+  } catch (error) {
+    if (isRefused(error)) {
+      if (await waitForExit(info.pid, refusedGraceMs)) {
+        removeDiscoveryFiles(info.pid);
+        return { outcome: "stopped" };
+      }
+      throw new Error(
+        `nothing is listening on port ${info.port}, where ${daemonInfoPath()} says monadd serves, ` +
+          `yet its pid ${info.pid} is alive. Pids get reused, so that process may not be monadd: ` +
+          `it was not signalled and no file was removed. If pid ${info.pid} is monadd, end it yourself; ` +
+          `if it is not, delete ${daemonInfoPath()}.`,
+      );
+    }
+    const reason = notAnsweringReason(error, requestTimeoutMs);
+    if (reason !== undefined) {
+      return await forceStop(info.pid, reason, exitTimeoutMs);
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `could not reach monadd (pid ${info.pid}) on port ${info.port}: ${message}; it was not signalled`,
+    );
+  }
+  await answer.body?.cancel();
+  if (answer.ok) {
+    if (!(await waitForExit(info.pid, exitTimeoutMs))) {
+      throw new Error(
+        `monadd (pid ${info.pid}) took POST /v1/shutdown but did not exit within ${exitTimeoutMs / 1000}s`,
+      );
+    }
+    removeDiscoveryFiles(info.pid);
+    return { outcome: "stopped" };
+  }
+  if (answer.status === 401 || answer.status === 403) {
+    const tokenPath = join(monadStateDir(), "token");
+    const sent = token ? `the token in ${tokenPath}` : `a request without a token (${tokenPath} is missing)`;
+    const hint = "Is MONAD_HOME set to the state directory of the daemon you mean to stop?";
+    throw new Error(
+      `the daemon on port ${info.port} answered HTTP ${answer.status} to ${sent}, so it was not stopped or signalled. ${hint}`,
+    );
+  }
+  return await forceStop(
+    info.pid,
+    `POST /v1/shutdown answered HTTP ${answer.status}`,
+    exitTimeoutMs,
+  );
 }

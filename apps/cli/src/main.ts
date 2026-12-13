@@ -218,8 +218,20 @@ async function cmdDaemon(argv: string[]): Promise<void> {
       return;
     }
     case "stop": {
-      const stopped = await stopDaemon();
-      console.log(stopped ? "monadd stopped" : "monadd is not running");
+      const result = await stopDaemon();
+      switch (result.outcome) {
+        case "stopped":
+          console.log("monadd stopped");
+          break;
+        case "forced":
+          console.log(
+            `monadd stopped (forced): ${result.reason}, so pid ${result.pid} was signalled and its discovery files removed`,
+          );
+          break;
+        case "not_running":
+          console.log("monadd is not running");
+          break;
+      }
       return;
     }
     case "status": {
