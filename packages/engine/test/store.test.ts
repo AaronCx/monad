@@ -78,6 +78,9 @@ describe("SessionStore trust column", () => {
 });
 
 describe("SessionStore events", () => {
+  // Every append is its own transaction, synced to disk before it returns: 6 ms
+  // each on GitHub's Windows runner, so 6.3 s for this test there (0.1 s on a
+  // Mac mini), past bun's default timeout of 5 s.
   test("append then replay keeps ordering across 1000 events", () => {
     const store = openStore();
     const record = store.create(makeRecord());
@@ -92,7 +95,7 @@ describe("SessionStore events", () => {
         expect(events[i]!.seq).toBeGreaterThan(events[i - 1]!.seq);
       }
     }
-  });
+  }, 60_000);
 
   test("replay from a sequence number is inclusive", () => {
     const store = openStore();

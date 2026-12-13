@@ -56,6 +56,13 @@ describe("Lint & Type Checker", () => {
     }
   });
 
+  // The two tests that run the real bunx wait while it downloads a package
+  // this repo does not hold (docs/status.md, "Found while establishing the
+  // baseline", item 1; Unit 3 replaces that resolution). On GitHub's Windows
+  // runner that took 8.4 s for biome and 4.6 s for eslint, against bun's
+  // default timeout of 5 s.
+  const BUNX_DOWNLOAD_TIMEOUT_MS = 60_000;
+
   test("auto-detects biome.json", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
     try {
@@ -70,7 +77,7 @@ describe("Lint & Type Checker", () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, BUNX_DOWNLOAD_TIMEOUT_MS);
 
   // Trust is explicit here because checkLint now defaults to "untrusted"
   // (decision record 0009), and eslint is the one detected linter that loads
@@ -87,7 +94,7 @@ describe("Lint & Type Checker", () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, BUNX_DOWNLOAD_TIMEOUT_MS);
 
   test("does not run eslint on an untrusted tree", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));

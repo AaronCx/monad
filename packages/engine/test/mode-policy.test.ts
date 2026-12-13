@@ -1923,6 +1923,9 @@ describe("the request's own kind is a floor under every name claim", () => {
     }
   }
 
+  // 106,722 requests, most decided four times, and fix resolves paths on disk
+  // for the edit kinds: 2 s on a Mac mini, 16.5 s on GitHub's Windows runner,
+  // past bun's default of 5 s. The timeout only says when to call it hung.
   test("review and fix never trust a request more than the same request without its names", () => {
     const moreTrusted: string[] = [];
     let compared = 0;
@@ -1948,7 +1951,7 @@ describe("the request's own kind is a floor under every name claim", () => {
       count: 0,
       first: [],
     });
-  });
+  }, 120_000);
 
   test("a request of kind switch_mode is answered with the plan reject option whatever it is named", () => {
     const notASwitch: string[] = [];
