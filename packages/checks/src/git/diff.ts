@@ -50,27 +50,51 @@ function statusFromCode(code: string): ChangedFile["status"] {
 }
 
 /**
- * Splits `git diff` output into one patch per file, keyed by the b/ path.
+ * The path in a "diff --git" line whose two halves name the same path,
+ * "a/P b/P". The line alone is ambiguous when a name holds " b/": "a/x b/q
+ * b/x b/q" also reads as a rename from "x" to "q b/x b/q". With both halves
+ * equal its length fixes P, so a crafted name cannot make it name another
+ * file. Undefined for any other line.
+ */
+function samePathHeader(line: string): string | undefined {
+  const half = (line.length - "a/ b/".length) / 2;
+  const path = line.slice("a/".length, "a/".length + half);
+  return half > 0 && line === `a/${path} b/${path}` ? path : undefined;
+}
+
+/**
+ * Splits `git diff` output into one patch per file, keyed by its path.
  * A file boundary is "diff --git " at the start of the output or right after
  * an LF, and the header is read from the chunk's first line only. A regex
  * with the m flag would also take a bare CR as a line start, and file
  * content can hold one: "+x\rdiff --git a/real b/real" inside another file
  * would forge a later chunk for `real` and replace its patch, so its added
  * lines would never be scanned.
+ *
+ * A chunk is keyed only when samePathHeader reads its header. A path two
+ * chunks claim (a type change prints a deletion and an addition) keeps
+ * neither, and a file left without a patch has its whole content scanned.
  */
 export function splitPatchByFile(diffOutput: string): Map<string, string> {
   const map = new Map<string, string>();
+  const claimedTwice = new Set<string>();
   const header = "diff --git ";
   // Split right after an LF, keeping it on the chunk it ends.
   for (const chunk of diffOutput.split(/(?<=\n)(?=diff --git )/)) {
     if (!chunk.startsWith(header)) {
       continue;
     }
-    const headerMatch = chunk.slice(header.length).match(/^a\/(.+?) b\/(.+)/);
-    if (headerMatch) {
-      const filePath = headerMatch[2] ?? "";
-      map.set(filePath, chunk);
+    const end = chunk.indexOf("\n");
+    const filePath = samePathHeader(chunk.slice(header.length, end === -1 ? undefined : end).replace(/\r$/, ""));
+    if (filePath === undefined || claimedTwice.has(filePath)) {
+      continue;
     }
+    if (map.has(filePath)) {
+      map.delete(filePath);
+      claimedTwice.add(filePath);
+      continue;
+    }
+    map.set(filePath, chunk);
   }
   return map;
 }

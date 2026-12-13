@@ -299,4 +299,37 @@ describe("splitPatchByFile", () => {
     const crlf = `${realChunk.split("\n").join("\r\n")}\r\n`;
     expect([...splitPatchByFile(crlf).keys()]).toEqual(["real.ts"]);
   });
+
+  test("a name holding ' b/' cannot take another file's patch", () => {
+    // What git prints for "q b/x b/q" and "x b/q": each header could also be
+    // split as a rename between the other's names.
+    const secret = [
+      "diff --git a/q b/x b/q b/q b/x b/q",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/q b/x b/q\t",
+      "@@ -0,0 +1 @@",
+      '+export const api_key = "synthetic-fixture-credential-000";',
+    ].join("\n");
+    const harmless = [
+      "diff --git a/x b/q b/x b/q",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/x b/q\t",
+      "@@ -0,0 +1 @@",
+      "+harmless",
+    ].join("\n");
+    const map = splitPatchByFile(`${secret}\n${harmless}\n`);
+    expect([...map.keys()].sort()).toEqual(["q b/x b/q", "x b/q"]);
+    expect(map.get("q b/x b/q")).toBe(`${secret}\n`);
+    expect(map.get("x b/q")).toBe(`${harmless}\n`);
+  });
+
+  test("two patches for one path are both dropped, so the file is scanned whole", () => {
+    // A type change (file to symlink) prints a deletion and an addition.
+    const deletion = ["diff --git a/tc b/tc", "deleted file mode 100644", "--- a/tc", "+++ /dev/null", "@@ -1 +0,0 @@", "-t"].join("\n");
+    const addition = ["diff --git a/tc b/tc", "new file mode 120000", "--- /dev/null", "+++ b/tc", "@@ -0,0 +1 @@", "+x"].join("\n");
+    const map = splitPatchByFile(`${realChunk}\n${deletion}\n${addition}\n${deletion}\n`);
+    expect([...map.keys()]).toEqual(["real.ts"]);
+  });
 });
