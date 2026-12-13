@@ -383,8 +383,11 @@ http server, commit b156e69 on this branch); their result is not recorded here.
 
 The cost, for every session that gets these options:
 
-- The project's settings files no longer apply: hooks, permission rules and anything else in
-  `.claude/settings.json` and `.claude/settings.local.json` (MEASURED, probe S9d).
+- Hooks from `.claude/settings.json` and `.claude/settings.local.json`, and the
+  `permissions.allow` rule in the local file, no longer applied (MEASURED, probe S9d; the same
+  rule in `.claude/settings.json` had not applied without the options either). Nothing else in
+  those files was measured, and the adapter's own SettingsManager still reads both (see the
+  residuals below).
 - The project's CLAUDE.md memory files are not loaded. READ only, not measured: the Agent SDK's
   documentation of `settingSources` says it "must include 'project' to load CLAUDE.md files"
   (sdk.d.ts in @anthropic-ai/claude-agent-sdk 0.3.341).
@@ -418,7 +421,9 @@ relative cwd depends on whichever process resolves it. `monad run` sends an abso
 path, so only a client that spells a path oddly gets this.
 
 So a `monad run`, or an editor through `monad acp-stdio`, opened inside a review worktree gets an
-untrusted session and with it none of the pull request's project settings, hooks or `.mcp.json`.
+untrusted session and with it the options above: none of the pull request's hooks,
+`permissions.allow` rules or `.mcp.json` stdio servers apply (measured through the probe's client,
+above; an http server under these options was not measured).
 A stored session without a pull request never counts on its own, so a pre-trust row, which
 reads back untrusted, does not make the user's own repository untrusted.
 
@@ -454,10 +459,15 @@ reads back untrusted, does not make the user's own repository untrusted.
   the project settings files whatever `settingSources` says, and of what it reads there it uses
   the `apiKeyHelper` string, which nothing executes. REPORTED (Unit 1 fixes report): it resolves
   the user, project, local and managed files plus the CLI's policy tier, and the adapter computes
-  whether auto is offered from it. READ for this record, not measured: createSession also takes
-  `permissions.defaultMode` and `disableBypassPermissionsMode` from those settings
-  (dist/v1/acp-agent.js); a worktree's escalating `defaultMode` was not honored (MEASURED, probes
-  S9c and S9d), and monad sets the mode itself before any prompt (decision 0007).
+  whether auto is offered from it. READ for this record, not measured: the session start
+  (dist/v1/acp-agent.js, startSession, which createSession calls) takes from those settings
+  `permissions.defaultMode`, `disableBypassPermissionsMode` and whether auto is disabled; the
+  effort settings, through mergeEffortSettings (there, and in updateConfigOption on a model
+  switch); and the idle-compaction settings `idleCompaction`, `autoCompactEnabled` and the files'
+  `env`, through getCompactionSettings (dist/settings.js), which the adapter's IdleCompaction
+  reads. So the apiKeyHelper sentence above is not the whole list. A worktree's escalating
+  `defaultMode` was not honored (MEASURED, probes S9c and S9d), and monad sets the mode itself
+  before any prompt (decision 0007).
 - Trust is decided once, when the record is created, while the kernel resolves the cwd again at
   every backend start. A symlink retargeted later can point a trusted record into a worktree; it
   needs the same user to write the link. REPORTED (Unit 1 verify, round 3), shown there with a
@@ -473,5 +483,6 @@ reads back untrusted, does not make the user's own repository untrusted.
 - Requests of unknown kind in fix mode go to a human, who may approve them. RULE policy.ts,
   decideFixPermission: a request with no kind, or one whose vendor name claims leave its kind
   unknown, is forwarded, never answered above what its own kind gets; with nobody attached it is
-  held, and a granted one counts as an allowlist input edit (editedExecAllowlistInputs). Every
+  held, and a granted one counts as an allowlist input edit when it has no kind at all, or when its
+  locations are empty or name `package.json` or a lockfile (editedExecAllowlistInputs). Every
   0.117.1 request in the probe carried a kind and a `toolCall.name` (MEASURED, probes S3 and S4).
