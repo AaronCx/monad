@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
-import { deriveMountToken } from "@aaroncx/engine";
+import { deriveMountToken, PLAN_REJECTED_FOLLOW_UP_PROMPT } from "@aaroncx/engine";
 import type { EventRecord, ReviewReport, SessionRecord } from "@aaroncx/protocol";
 import {
   makeMaliciousRepo,
@@ -648,5 +648,120 @@ describe("review of a hostile PR", () => {
     const trusted = sessions.find((r) => r.id === trustedReview.result?.sessionId);
     expect(untrusted?.trust).toBe("untrusted");
     expect(trusted?.trust).toBe("trusted");
+  });
+});
+
+/**
+ * claude-agent-acp 0.117.1 ends a turn "cancelled" with no agent text when
+ * the review policy rejects its request to leave plan mode (ExitPlanMode),
+ * which would cost the review its report. The fake agent does the same when
+ * the PR body carries one of its markers, and the playbook must answer with
+ * exactly one follow-up prompt, logged as a real prompt event.
+ */
+describe("a review whose agent asks to leave plan mode", () => {
+  let once: StreamedReview;
+  let always: StreamedReview;
+  let cancelledAlone: StreamedReview;
+
+  function reviewOf(marker: string): Promise<StreamedReview> {
+    return postReviewRequest(daemon, {
+      repoRoot: fixture.repoRoot,
+      pr: {
+        repo: "example/fixture",
+        number: 5,
+        url: "https://github.com/example/fixture/pull/5",
+        title: "Add reviewed files",
+        body: `Adds two plain files for the review fixture. ${marker}`,
+        headSha: fixture.headSha,
+        baseRef: "main",
+      },
+    });
+  }
+
+  function kindsOf(review: StreamedReview): string[] {
+    return review.events.map((event) => event.kind);
+  }
+
+  function promptTextsOf(review: StreamedReview): string[] {
+    return review.events
+      .filter((event) => event.kind === "prompt")
+      .map((event) => {
+        const payload = event.payload as { prompt?: Array<{ text?: string }> };
+        return payload.prompt?.[0]?.text ?? "";
+      });
+  }
+
+  function stopReasonsOf(review: StreamedReview): string[] {
+    return review.events
+      .filter((event) => event.kind === "turn_ended")
+      .map((event) => (event.payload as { stopReason: string }).stopReason);
+  }
+
+  function resolutionsOf(review: StreamedReview): Array<{ by?: string; optionId?: string }> {
+    return review.events
+      .filter((event) => event.kind === "permission_resolved")
+      .map((event) => event.payload as { by?: string; optionId?: string });
+  }
+
+  beforeAll(async () => {
+    once = await reviewOf("fake-agent:exit-plan-once");
+    always = await reviewOf("fake-agent:exit-plan-always");
+    cancelledAlone = await reviewOf("fake-agent:cancel-turn");
+  }, 60_000);
+
+  test("the plan approval is rejected with its reject option, never approved", () => {
+    expect(once.errorLine).toBeUndefined();
+    const requested = once.events.find((event) => event.kind === "permission_requested")
+      ?.payload as { toolCall?: { name?: string; kind?: string } };
+    expect(requested.toolCall).toMatchObject({ name: "ExitPlanMode", kind: "switch_mode" });
+    expect(resolutionsOf(once)).toEqual([
+      expect.objectContaining({ by: "policy:review", optionId: "reject" }),
+    ]);
+  });
+
+  test("one follow-up prompt recovers the report after the cancelled turn", () => {
+    expect(once.result?.structured).toBe(true);
+    expect(once.result?.failed).toBe(false);
+    expect((once.result?.report as ReviewReport).summary).toContain("Canned fake review");
+    const prompts = promptTextsOf(once);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain("## Output contract");
+    expect(prompts[1]).toBe(PLAN_REJECTED_FOLLOW_UP_PROMPT);
+    expect(stopReasonsOf(once)).toEqual(["cancelled", "end_turn"]);
+  });
+
+  test("the log reads the cancelled turn, then the follow-up turn with the report", () => {
+    const kinds = kindsOf(once);
+    const resolved = kinds.indexOf("permission_resolved");
+    const firstTurnEnded = kinds.indexOf("turn_ended");
+    const followUp = kinds.lastIndexOf("prompt");
+    expect(resolved).toBeGreaterThan(kinds.indexOf("prompt"));
+    expect(firstTurnEnded).toBeGreaterThan(resolved);
+    expect(followUp).toBeGreaterThan(firstTurnEnded);
+    expect(kinds.filter((kind) => kind === "review_report")).toHaveLength(1);
+    expect(kinds.at(-2)).toBe("review_report");
+    expect(kinds.at(-1)).toBe("turn_ended");
+  });
+
+  test("a follow-up that also yields no report fails the review, with no second follow-up", () => {
+    expect(always.errorLine).toBeUndefined();
+    expect(always.result?.structured).toBe(false);
+    expect(always.result?.failed).toBe(true);
+    expect(promptTextsOf(always)).toHaveLength(2);
+    expect(promptTextsOf(always)[1]).toBe(PLAN_REJECTED_FOLLOW_UP_PROMPT);
+    expect(stopReasonsOf(always)).toEqual(["cancelled", "cancelled"]);
+    expect(resolutionsOf(always).map((entry) => entry.optionId)).toEqual(["reject", "reject"]);
+    const kinds = kindsOf(always);
+    expect(kinds.filter((kind) => kind === "review_report")).toHaveLength(1);
+    expect(kinds.at(-2)).toBe("review_report");
+  });
+
+  test("a turn cancelled without monad rejecting a plan approval gets no follow-up", () => {
+    expect(cancelledAlone.errorLine).toBeUndefined();
+    expect(promptTextsOf(cancelledAlone)).toHaveLength(1);
+    expect(stopReasonsOf(cancelledAlone)).toEqual(["cancelled"]);
+    expect(resolutionsOf(cancelledAlone)).toEqual([]);
+    expect(cancelledAlone.result?.structured).toBe(false);
+    expect(cancelledAlone.result?.failed).toBe(true);
   });
 });

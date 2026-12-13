@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import {
   type ChangedFile,
   type CheckRunResults,
@@ -50,14 +51,23 @@ import defaultPromptTemplate from "./review-prompt.md" with { type: "text" };
  *    plan mode layered by the backend per decision 0007), monad-checks
  *    injected by the daemon's backend factory.
  * 4. prompt: built from review-prompt.md (repo override via review.prompt).
- * 5. review_report: the last fenced json block of the final agent message
- *    parsed against ReviewReport; on parse failure { structured: false, raw }
- *    is stored and no retry happens in M2.
+ * 5. review_report: the last fenced json block of the agent's text parsed
+ *    against ReviewReport; on parse failure { structured: false, raw } is
+ *    stored.
  *
  * The report event lands before turn_ended (the manager's beforeTurnEnded
  * seam), so the log reads worktree_ready, checks, session_created, prompt,
  * update..., review_report, turn_ended. The session is left idle in review
  * mode; monad attach <id> --mode fix is "fix it".
+ *
+ * One recovery: when the agent asks to leave plan mode, the review policy
+ * rejects it, and claude-agent-acp 0.117.1 then ends the turn "cancelled"
+ * with no agent text at all. If that turn produced no report, the playbook
+ * sends exactly one follow-up prompt (PLAN_REJECTED_FOLLOW_UP_PROMPT) and
+ * takes the report from that turn; the log then reads ..., prompt, update...,
+ * permission_requested, permission_resolved, turn_ended (cancelled), prompt,
+ * update..., review_report, turn_ended. A follow-up that also yields no
+ * report is stored unstructured, as any other missing report is.
  */
 
 export interface ReviewPlaybookInput {
@@ -242,10 +252,34 @@ export function buildReviewPrompt(
   return template.replace(/\{\{([A-Z_]+)\}\}/g, (match, name: string) => vars[name] ?? match);
 }
 
-/** A subscriber that forwards events and accumulates agent message text. */
+/**
+ * The one follow-up prompt a review gets when its turn ended "cancelled"
+ * after monad's review policy rejected the agent's request to leave plan
+ * mode. claude-agent-acp 0.117.1 ends the turn on that reject with no agent
+ * text (Unit 1 live probe), which would cost the review its report.
+ */
+export const PLAN_REJECTED_FOLLOW_UP_PROMPT = [
+  "monad declined your request to leave plan mode. This session is a read-only code review",
+  "and it stays in plan mode: do not ask to leave plan mode again, do not edit files, and do",
+  "not run shell commands. Answer now with your review of the pull request, and end your final",
+  "message with the fenced json block that the output contract above describes.",
+].join(" ");
+
+/**
+ * A subscriber that forwards events, accumulates agent message text, and
+ * notes when monad's review policy rejected a plan approval.
+ */
 class PlaybookClient implements SessionClient {
   private readonly forward?: (event: EventRecord) => void;
   agentText = "";
+  /** Plan approvals (switch_mode requests) the agent sent, by toolCallId. */
+  private readonly planApprovals = new Map<string, RequestPermissionRequest>();
+  /**
+   * True once the review policy answered a plan approval with one of its
+   * reject_once options. Read from the permission events in the log, so it
+   * says what monad decided, not what the agent claims.
+   */
+  planApprovalRejected = false;
 
   constructor(forward?: (event: EventRecord) => void) {
     this.forward = forward;
@@ -259,6 +293,31 @@ class PlaybookClient implements SessionClient {
         const content = update.content as { type?: string; text?: string } | undefined;
         if (content?.type === "text" && typeof content.text === "string") {
           this.agentText += content.text;
+        }
+      }
+    } else if (event.kind === "permission_requested") {
+      const params = event.payload as RequestPermissionRequest | null;
+      const toolCallId = params?.toolCall?.toolCallId;
+      if (params?.toolCall?.kind === "switch_mode" && typeof toolCallId === "string") {
+        this.planApprovals.set(toolCallId, params);
+      }
+    } else if (event.kind === "permission_resolved") {
+      const resolved = event.payload as {
+        by?: unknown;
+        toolCallId?: unknown;
+        outcome?: { outcome?: unknown; optionId?: unknown };
+      } | null;
+      if (
+        resolved?.by === "policy:review" &&
+        resolved.outcome?.outcome === "selected" &&
+        typeof resolved.toolCallId === "string"
+      ) {
+        const optionId = resolved.outcome.optionId;
+        const option = this.planApprovals
+          .get(resolved.toolCallId)
+          ?.options.find((entry) => entry.optionId === optionId);
+        if (option?.kind === "reject_once") {
+          this.planApprovalRejected = true;
         }
       }
     }
@@ -423,6 +482,14 @@ export async function runReviewPlaybook(
   }
 
   let report: ReviewReport | UnstructuredReport | undefined;
+  const recordReport = () => {
+    const parsed = parseReviewReport(client.agentText);
+    report = parsed
+      ? { ...parsed, findings: capFindings(parsed.findings, maxFindings) }
+      : { structured: false as const, raw: client.agentText };
+    manager.appendEvent(sessionId, "review_report", report);
+  };
+  let askAgain = false;
   try {
     await manager.activate(sessionId);
     await manager.prompt(
@@ -430,15 +497,31 @@ export async function runReviewPlaybook(
       { sessionId, prompt: [{ type: "text", text: promptText }] },
       client,
       {
-        beforeTurnEnded: () => {
-          const parsed = parseReviewReport(client.agentText);
-          report = parsed
-            ? { ...parsed, findings: capFindings(parsed.findings, maxFindings) }
-            : { structured: false as const, raw: client.agentText };
-          manager.appendEvent(sessionId, "review_report", report);
+        beforeTurnEnded: (stopReason) => {
+          if (
+            stopReason === "cancelled" &&
+            client.planApprovalRejected &&
+            parseReviewReport(client.agentText) === undefined
+          ) {
+            // monad's own reject of a plan approval ended this turn with no
+            // report; the follow-up turn below is where it comes from.
+            askAgain = true;
+            return;
+          }
+          recordReport();
         },
       },
     );
+    if (askAgain) {
+      // Exactly one follow-up, sent through the manager like any prompt, so
+      // it is a real prompt event in the log.
+      await manager.prompt(
+        sessionId,
+        { sessionId, prompt: [{ type: "text", text: PLAN_REJECTED_FOLLOW_UP_PROMPT }] },
+        client,
+        { beforeTurnEnded: recordReport },
+      );
+    }
   } finally {
     manager.detach(sessionId, client);
   }

@@ -620,7 +620,9 @@ export function decideReviewPermission(params: RequestPermissionRequest): Policy
     case "switch_mode":
       // Decision 0007: answer ExitPlanMode with its reject_once option
       // ("reject", or "plan" before adapter 0.71.0). Never auto-approve; the
-      // request dangles allow_always options up to bypassPermissions.
+      // request dangles allow_always options up to bypassPermissions. On
+      // 0.117.1 this reject ends the turn "cancelled" with no agent text, and
+      // the review playbook asks once more for the report (review.ts).
       return {
         kind: "reject",
         preferOptionIds: PLAN_MODE_REJECT_OPTION_IDS,

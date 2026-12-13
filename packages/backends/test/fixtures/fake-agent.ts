@@ -38,7 +38,17 @@
  *   --review       review behavior: on every prompt, call the run_checks
  *                  tool over the injected monad-checks http entry (real
  *                  fetch with the bearer header), then end the message with
- *                  a canned ReviewReport json block
+ *                  a canned ReviewReport json block. A marker in a session's
+ *                  first prompt (the review prompt carries the PR body)
+ *                  changes that session's turns:
+ *                  "fake-agent:exit-plan-once" asks to leave plan mode on the
+ *                  first turn, the way claude-agent-acp 0.117.1 does
+ *                  (ExitPlanMode, its real options); a reject ends that turn
+ *                  "cancelled" with no agent text, as the real vendor does,
+ *                  and later turns review normally.
+ *                  "fake-agent:exit-plan-always" does that on every turn.
+ *                  "fake-agent:cancel-turn" ends every turn "cancelled" with
+ *                  no text and no permission request.
  *   --modes=a,b    offer exactly these mode ids instead of the real five
  *   --no-modes     answer session/new and session/load without `modes`
  *   --refuse-mode=<id>  fail every session/set_mode to that mode
@@ -185,15 +195,107 @@ export const CANNED_REVIEW_REPORT = {
   checks_acknowledged: true,
 } as const;
 
-async function runReviewTurn(cx: AgentContext, params: PromptRequest): Promise<void> {
+type ReviewTurnBehavior = "exit-plan-once" | "exit-plan-always" | "cancel-turn";
+
+/** Per-session turn behavior for --review, read from the session's first prompt. */
+const reviewBehaviorBySession = new Map<string, ReviewTurnBehavior | undefined>();
+
+/** Sessions that already asked to leave plan mode. */
+const askedToExitPlan = new Set<string>();
+let exitPlanAsks = 0;
+
+function reviewBehaviorFor(sessionId: string, text: string): ReviewTurnBehavior | undefined {
+  if (!reviewBehaviorBySession.has(sessionId)) {
+    const behavior = (["exit-plan-once", "exit-plan-always", "cancel-turn"] as const).find(
+      (name) => text.includes(`fake-agent:${name}`),
+    );
+    reviewBehaviorBySession.set(sessionId, behavior);
+  }
+  return reviewBehaviorBySession.get(sessionId);
+}
+
+/**
+ * Asks to leave plan mode the way claude-agent-acp 0.117.1 does: an
+ * ExitPlanMode tool_call, then session/request_permission with the real
+ * options in their real order (the first one is an allow). The real vendor
+ * answers a "reject" by failing the tool call and ending the turn
+ * "cancelled" with no agent text; any other answer is reported as text so a
+ * test sees it.
+ */
+async function askToExitPlanMode(
+  cx: AgentContext,
+  sessionId: string,
+): Promise<"cancelled" | "end_turn"> {
+  exitPlanAsks += 1;
+  const toolCallId = `exit_plan_${exitPlanAsks}`;
+  askedToExitPlan.add(sessionId);
+  const meta = { claudeCode: { toolName: "ExitPlanMode" } };
+  await notifyUpdate(cx, sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    name: "ExitPlanMode",
+    title: "Approve Plan",
+    kind: "switch_mode",
+    status: "pending",
+    _meta: meta,
+  });
+  const permission = await cx.request(methods.client.session.requestPermission, {
+    sessionId,
+    toolCall: {
+      toolCallId,
+      name: "ExitPlanMode",
+      title: "Approve Plan",
+      kind: "switch_mode",
+      status: "pending",
+    },
+    options: [
+      { optionId: "exit-plan-default", name: "Yes, manually approve edits", kind: "allow_once" },
+      { optionId: "exit-plan-auto", name: "Yes, and use auto mode", kind: "allow_always" },
+      { optionId: "exit-plan-bypass", name: "Yes, and bypass permissions", kind: "allow_always" },
+      { optionId: "reject", name: "No, keep planning", kind: "reject_once" },
+    ],
+  });
+  const answer =
+    permission.outcome.outcome === "selected" ? permission.outcome.optionId : "cancelled";
+  if (answer === "reject") {
+    await notifyUpdate(cx, sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "failed",
+      rawOutput: "The user doesn't want to proceed with this tool use.",
+      _meta: { claudeCode: { toolName: "ExitPlanMode", nonExecutionKind: "user-rejected" } },
+    });
+    return "cancelled";
+  }
+  await notifyUpdate(cx, sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: `plan approval answered with ${answer}` },
+  });
+  return "end_turn";
+}
+
+async function runReviewTurn(
+  cx: AgentContext,
+  params: PromptRequest,
+): Promise<"end_turn" | "cancelled"> {
   const sessionId = params.sessionId;
+  const behavior = reviewBehaviorFor(sessionId, promptText(params));
+  if (behavior === "cancel-turn") {
+    return "cancelled";
+  }
+  if (
+    behavior === "exit-plan-always" ||
+    (behavior === "exit-plan-once" && !askedToExitPlan.has(sessionId))
+  ) {
+    return askToExitPlanMode(cx, sessionId);
+  }
   const entry = mcpEntryBySession.get(sessionId);
   if (!entry) {
     await notifyUpdate(cx, sessionId, {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "run_checks failed: no monad-checks entry was injected" },
     });
-    return;
+    return "end_turn";
   }
   await notifyUpdate(cx, sessionId, {
     sessionUpdate: "tool_call",
@@ -232,6 +334,7 @@ async function runReviewTurn(cx: AgentContext, params: PromptRequest): Promise<v
       text: `\u0060\u0060\u0060json\n${JSON.stringify(CANNED_REVIEW_REPORT, null, 2)}\n\u0060\u0060\u0060\n`,
     },
   });
+  return "end_turn";
 }
 
 /**
@@ -410,10 +513,9 @@ const app = agent({ name: "fake-agent" })
     }
     recordCall(ctx.params.sessionId, "session/prompt");
     if (reviewBehavior) {
-      await runReviewTurn(ctx.client, ctx.params);
-    } else {
-      await runTurn(ctx.client, ctx.params);
+      return { stopReason: await runReviewTurn(ctx.client, ctx.params) };
     }
+    await runTurn(ctx.client, ctx.params);
     return { stopReason: "end_turn" as const };
   })
   .onNotification(methods.agent.session.cancel, () => {
