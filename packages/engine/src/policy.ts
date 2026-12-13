@@ -906,6 +906,14 @@ export interface FixPolicyContext {
  * happened. The agent may pass `--no-verify` itself and it still matches the
  * `git commit` prefix, so the safer spelling is available without monad
  * forging it.
+ *
+ * `git diff`, `git log` and `git show` take diff options, and one of them
+ * writes: `--output=<file>` (or `--output <file>`) puts the output, which the
+ * agent shapes freely with --format, in any file it names. That made these
+ * reads a write primitive with no human, of `.git`, of package.json (which the
+ * allowlist inputs rule never sees, since it is not an edit), and of anything
+ * outside the worktree, until R1 Unit 2's verify pass (F1). A git command
+ * that may carry it forwards (mayPassGitOutputOption).
  */
 const FIX_GIT_ALLOWLIST = ["git status", "git diff", "git add", "git commit", "git log", "git show"];
 
@@ -1222,12 +1230,122 @@ function stripSafeGitGlobals(normalized: string): string {
  */
 const ALLOWLIST_SHELL_TOOL = "Bash";
 
+/** The git option that writes a file the caller names (FIX_GIT_ALLOWLIST). */
+const GIT_OUTPUT_OPTION = "--output";
+
+/**
+ * True when git may read this word as `--output`: the option itself, with or
+ * without `=<file>`, or an abbreviation of it down to `--o`. Git refuses
+ * abbreviations of diff options today; counting them costs nothing.
+ */
+function isGitOutputOption(word: string): boolean {
+  const equals = word.indexOf("=");
+  const name = equals === -1 ? word : word.slice(0, equals);
+  return name.length >= 3 && GIT_OUTPUT_OPTION.startsWith(name);
+}
+
+/** True when a word whose literal text starts with `prefix` may expand to one. */
+function mayBecomeGitOutputOption(prefix: string): boolean {
+  if (GIT_OUTPUT_OPTION.startsWith(prefix)) {
+    return true;
+  }
+  const equals = prefix.indexOf("=");
+  return equals !== -1 && isGitOutputOption(prefix.slice(0, equals));
+}
+
+/**
+ * Unquoted characters that begin an expansion whose words monad does not
+ * compute: sh globs, tilde, and zsh's extended glob operators (the vendor's
+ * shell may be zsh). Brace expansion and the extended globs that need a
+ * parenthesis are already control syntax.
+ */
+const SHELL_EXPANSION_CHARS = new Set(["*", "?", "[", "~", "^", "#"]);
+
+/**
+ * True when some word of a command already free of control syntax
+ * (hasShellControlSyntax) may reach git as `--output`, after the shell's quote
+ * removal and expansions. Quotes and backslashes are removed the way sh
+ * removes them, so `--out''put=.git` is that word. A `$` outside single quotes
+ * (a parameter, `$'...'`, `$"..."`) counts wherever it is: its value, and how
+ * it splits into words, is the environment's. A glob, tilde or zsh operator
+ * counts when the literal text before it may still begin the option: `*` may
+ * expand to a file the agent created named `--output=.git`, while `HEAD~1`
+ * cannot become an option.
+ */
+function mayPassGitOutputOption(command: string): boolean {
+  let word = "";
+  let inWord = false;
+  let expanded = false;
+  let quote: '"' | "'" | undefined;
+  const take = (char: string) => {
+    inWord = true;
+    if (!expanded) {
+      word += char;
+    }
+  };
+  const wordMayBeOption = () => {
+    const may = inWord && (expanded ? mayBecomeGitOutputOption(word) : isGitOutputOption(word));
+    word = "";
+    inWord = false;
+    expanded = false;
+    return may;
+  };
+  for (let i = 0; i < command.length; i += 1) {
+    const char = command[i] as string;
+    const next = command[i + 1];
+    if (quote === "'") {
+      if (char === "'") {
+        quote = undefined;
+      } else {
+        take(char);
+      }
+      continue;
+    }
+    if (char === "$") {
+      return true;
+    }
+    if (quote === '"') {
+      if (char === '"') {
+        quote = undefined;
+      } else if (char === "\\" && next !== undefined && '$`"\\'.includes(next)) {
+        take(next);
+        i += 1;
+      } else {
+        take(char);
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      inWord = true;
+    } else if (char === "\\") {
+      if (next !== undefined) {
+        take(next);
+        i += 1;
+      }
+    } else if (char === " " || char === "\t") {
+      if (wordMayBeOption()) {
+        return true;
+      }
+    } else if (SHELL_EXPANSION_CHARS.has(char)) {
+      inWord = true;
+      expanded = true;
+    } else {
+      take(char);
+    }
+  }
+  return wordMayBeOption();
+}
+
 function matchesAllowlist(command: string, allowlist: string[]): boolean {
   const normalized = command.trim().replace(/[ \t]+/g, " ");
   if (hasShellControlSyntax(normalized)) {
     return false;
   }
   const candidate = stripSafeGitGlobals(normalized);
+  if (candidate.startsWith("git ") && mayPassGitOutputOption(candidate)) {
+    return false;
+  }
   return allowlist.some(
     (prefix) => candidate === prefix || candidate.startsWith(`${prefix} `),
   );
