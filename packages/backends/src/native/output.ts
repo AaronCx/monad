@@ -8,15 +8,23 @@ export const OUTPUT_LIMIT = 16_000;
  */
 export class Secrets {
   private readonly values: string[];
+  /** Every proper beginning of every key. */
+  private readonly starts: string[];
   readonly longest: number;
 
   constructor(values: readonly string[]) {
     this.values = values.filter((value) => value.length >= 8).sort((a, b) => b.length - a.length);
     this.longest = this.values[0]?.length ?? 0;
+    this.starts = this.values.flatMap((value) => value.split("").map((_, length) => value.slice(0, length)));
   }
 
   scrub(text: string): string {
     return this.values.reduce((rest, value) => rest.replaceAll(value, "[redacted]"), text);
+  }
+
+  /** How many characters at the end of `text` could be the start of a key that goes on in what follows. */
+  unfinished(text: string): number {
+    return Math.max(0, ...this.starts.filter((start) => text.endsWith(start)).map(({ length }) => length));
   }
 
   /** `value` with every string in it scrubbed, object keys included. */

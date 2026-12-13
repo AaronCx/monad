@@ -739,6 +739,14 @@ describe("keys", () => {
   const ENV_KEY = "sk-env-fedcba9876543210";
   const env = { OPENAI_API_KEY: ENV_KEY, MONAD_OPENAI_COMPATIBLE_API_KEY: "" };
 
+  /** What the model said, as a client puts it together. */
+  const said = (events: EventRecord[]): string =>
+    events
+      .filter(({ kind }) => kind === "update")
+      .map(updateOf)
+      .map((update) => (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? update.content.text : ""))
+      .join("");
+
   function expectNoKeys(events: EventRecord[], requests: Request[], asked: RequestPermissionRequest[]): void {
     const everything = JSON.stringify([events, asked, requests.map(({ prompt, tools, providerOptions }) => [prompt, tools, providerOptions])]);
     expect(everything).not.toContain(SECRET);
@@ -765,8 +773,42 @@ describe("keys", () => {
       expect(shell).toBe(DENIED);
       expect(run.client.requests).toEqual([]);
     }
-    expect(JSON.stringify(run.log())).toContain("your key is [redacted]");
+    expect(said(run.log())).toBe("your key is [redacted]");
     expectNoKeys(run.log(), run.model.doStreamCalls, run.client.requests);
+  });
+
+  test.each([
+    ["a thought", think("hm")],
+    ["a call", call("read_file", { path: "a.txt" })],
+  ])("one that %s splits in the model's text is redacted everywhere", async (_name, between) => {
+    const at = 11;
+    const run = await session(
+      [
+        [...say(`it is ${SECRET.slice(0, at)}`), ...between, ...say(`${SECRET.slice(at)}.`), ...write("b.txt"), finish()],
+        [...say("ok"), finish()],
+      ],
+      { config, env },
+    );
+    await run.prompt("go");
+    expect(said(run.log())).toBe("it is [redacted].ok");
+    const [, assistant] = sent(run.model.doStreamCalls[1]);
+    expect(assistant?.content[0]).toMatchObject({ type: "text", text: "it is [redacted]." });
+    expectNoKeys(run.log(), run.model.doStreamCalls, run.client.requests);
+  });
+
+  test("looking out for one does not hold up or reorder what has nothing of it", async () => {
+    const run = await session([[...think("hm"), ...say("Hel", "lo"), ...write("a.txt"), ...say("!"), "hang"]], { config });
+    const turn = run.prompt("go");
+    await until(() => run.log().length === 7, "all of it is logged while the model still writes");
+    expect(shape(run.log()).slice(2)).toEqual([
+      "agent_thought_chunk",
+      "agent_message_chunk",
+      "agent_message_chunk",
+      "tool_call",
+      "agent_message_chunk",
+    ]);
+    await run.manager.cancel(run.id);
+    await turn;
   });
 
   test("one that a command prints anyway is redacted everywhere", async () => {

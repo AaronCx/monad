@@ -250,8 +250,6 @@ export class Turn {
     const thoughts = outlet.chunks("agent_thought_chunk", messageId);
     const calls = new Map<string, Call>();
     const callFor = (providerId: string, toolName: string): Call => {
-      text.end();
-      thoughts.end();
       const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
       const call = calls.get(providerId) ?? { id: outlet.announce(toolName), name };
       calls.set(providerId, call);
@@ -291,11 +289,9 @@ export class Turn {
         }
         if (part.type === "text-delta") {
           size += part.text.length;
-          thoughts.end();
           text.push(part.text);
         } else if (part.type === "reasoning-delta") {
           size += part.text.length;
-          text.end();
           thoughts.push(part.text);
         } else if (part.type === "tool-input-start") {
           callFor(part.id, part.toolName);

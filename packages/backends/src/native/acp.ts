@@ -30,27 +30,22 @@ export class AcpOutlet {
   }
 
   /**
-   * One step's agent text or thoughts. One character fewer than the longest key has is held back, so a key
-   * split across deltas is still caught; end() releases it, and more may follow.
+   * One step's agent text or thoughts. What could be the start of a key is held back, whatever else the model
+   * sends in between, so a key split across deltas is still caught; end() releases it.
    */
   chunks(sessionUpdate: "agent_message_chunk" | "agent_thought_chunk", messageId: string) {
     let held = "";
     const release = (keep: number) => {
-      held = this.secrets.scrub(held);
-      let cut = Math.max(0, held.length - keep);
-      if (cut > 0 && cut < held.length && /[\uD800-\uDBFF]/.test(held.charAt(cut - 1))) {
-        cut -= 1; // Not between the halves of a surrogate pair.
-      }
-      const text = held.slice(0, cut);
-      held = held.slice(cut);
+      const text = held.slice(0, held.length - keep);
+      held = held.slice(held.length - keep);
       if (text !== "") {
         stream.text += text;
         this.send({ sessionUpdate, messageId, content: { type: "text", text } });
       }
     };
     const push = (delta: string) => {
-      held += delta;
-      release(Math.max(0, this.secrets.longest - 1));
+      held = this.secrets.scrub(held + delta);
+      release(this.secrets.unfinished(held));
     };
     /** `text` is everything sent so far: what the log, and so the history, holds. */
     const stream = { text: "", push, end: () => release(0) };
