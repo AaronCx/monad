@@ -5,8 +5,11 @@
  *     bun bench/prune-holdout.ts
  */
 import { pruneHoldout } from "./lib/cache.ts";
+import { lockRunner } from "./lib/lock.ts";
 import { readDataset, readSuite, taskCacheDir } from "./lib/suites.ts";
 
+// A holdout run has tasks in the cache that it is using.
+lockRunner([taskCacheDir()]);
 const result = pruneHoldout({
   cacheDir: taskCacheDir(),
   org: readDataset().task_org,
