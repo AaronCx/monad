@@ -54,7 +54,9 @@ describe("an unresolved name counts as a possible 8.3 alias on win32 only", () =
     const host = new FakeFs("posix").dir("/wt/src").file("/wt/package.json").host();
     // At d2ea918 each of these answered true: one grant stopped the
     // allowlist for the session.
-    for (const path of ["/wt/chunk~2.js", "/wt/backup~1.txt", "/wt/~1/notes.md", "/wt/PACKAG~1.JSO", "GIT~1"]) {
+    // "/wt/GIT~1" was "GIT~1": verify pass V2-2 counts every relative
+    // location, whatever its name, since its target is unknown.
+    for (const path of ["/wt/chunk~2.js", "/wt/backup~1.txt", "/wt/~1/notes.md", "/wt/PACKAG~1.JSO", "/wt/GIT~1"]) {
       expect([path, edited(path, host), edited(path, host, "delete")]).toEqual([path, false, false]);
     }
   });

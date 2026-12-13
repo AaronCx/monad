@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import type { ContainmentHost } from "../src/containment.ts";
+import { type ContainmentHost, fileNamesOf } from "../src/containment.ts";
 import {
   decideFixPermission,
   editedExecAllowlistInputs,
@@ -121,9 +121,14 @@ describe("an allowlist input under a name the filesystem matches to it", () => {
     for (const path of ["D:package.json", "c:bun.lock", "D:.git", "d:.GIT\\config", "E:yarn.lock."]) {
       expect([path, isExecAllowlistInput(path), edited(path)]).toEqual([path, true, true]);
     }
-    for (const path of ["D:src\\a.ts", "D:", "C:\\wt\\a.ts"]) {
-      expect([path, isExecAllowlistInput(path), edited(path)]).toEqual([path, false, false]);
+    // Verify pass V2-2: monad cannot place a drive-relative location (nor, on
+    // POSIX, any relative one), so it now counts whatever its name (was
+    // false). Its name is still read after the drive.
+    for (const path of ["D:src\\a.ts", "D:"]) {
+      expect([path, isExecAllowlistInput(path), edited(path)]).toEqual([path, true, true]);
     }
+    expect(fileNamesOf("D:src\\a.ts")).toEqual(["src", "a.ts"]);
+    expect(edited("C:\\wt\\a.ts", new FakeFs("win32").dir("C:\\wt").host())).toBe(false);
   });
 
   test.if(process.platform !== "win32")("a real symlink named otherwise stops the allowlist", () => {

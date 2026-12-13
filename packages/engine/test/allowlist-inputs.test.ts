@@ -73,18 +73,23 @@ describe("allowlist input names are normalized", () => {
   });
 
   test("names that are not inputs stay out", () => {
-    for (const path of [
+    // Absolute, since verify pass V2-2 counts every relative location
+    // whatever its name (its target is unknown); these were relative.
+    const dir = mkdtempSync(join(tmpdir(), "monad-input-names-"));
+    for (const name of [
       "src/package.json.ts",
       "README.md",
       "tsconfig.json",
       "lock.json",
       "package.jsonx",
       "Package.json/inner.ts",
-      "C:\\wt\\package.json\\x.ts",
     ]) {
+      const path = join(dir, name);
       expect([path, isExecAllowlistInput(path)]).toEqual([path, false]);
       expect([path, editedExecAllowlistInputs(grantedEdit(path))]).toEqual([path, false]);
     }
+    const win = new FakeFs("win32").dir("C:\\wt").host();
+    expect(editedExecAllowlistInputs(grantedEdit("C:\\wt\\package.json\\x.ts"), win)).toBe(false);
   });
 
   test("normalizeFileName", () => {

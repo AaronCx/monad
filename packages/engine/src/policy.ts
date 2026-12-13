@@ -1012,10 +1012,16 @@ const GIT_METADATA_NAME = ".git";
  * the long name realpath gives it, or counted when it does not resolve.
  * Stricter than one filesystem needs, on purpose.
  *
- * An absolute path is also judged by where it resolves now
- * (resolvePhysicalPath), when it does: a link named otherwise, or a name the
- * filesystem matches to an input some other way (a custom 8.3 name), counts
- * by its target. A relative path has no base here, so only its name counts.
+ * A path is also judged by where it resolves now (resolvePhysicalPath): a
+ * link named otherwise, or a name the filesystem matches to an input some
+ * other way (a custom 8.3 name), counts by its target. And it counts
+ * whenever monad cannot place it as the vendor's file tool will open it: a
+ * spelling the tool rewrites first (not vendorOpensAsWritten: relative,
+ * "~", white space at either end, not NFC), since the tool resolves a
+ * relative one against its own cwd and no base is known here, or an
+ * absolute one that does not resolve (a dangling link or an unreadable
+ * directory on the way). Its target is unknown, like an edit with no
+ * locations.
  */
 export function isExecAllowlistInput(path: string): boolean {
   return isExecAllowlistInputOn(path, undefined);
@@ -1023,12 +1029,12 @@ export function isExecAllowlistInput(path: string): boolean {
 
 /** isExecAllowlistInput with containment's host injected (tests). */
 function isExecAllowlistInputOn(path: string, host: ContainmentHost | undefined): boolean {
-  if (namesAnExecAllowlistInput(fileNamesOf(path, host))) {
+  if (!vendorOpensAsWritten(path, host) || namesAnExecAllowlistInput(fileNamesOf(path, host))) {
     return true;
   }
   const physical = resolvePhysicalPath(path, host);
   return (
-    physical !== undefined &&
+    physical === undefined ||
     namesAnExecAllowlistInput(
       physical
         .split(/[\\/]/)

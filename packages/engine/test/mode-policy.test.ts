@@ -413,8 +413,12 @@ describe("the frozen exec allowlist (finding 3)", () => {
     ]) {
       expect(isExecAllowlistInput(path)).toBe(true);
     }
-    for (const path of ["src/package.json.ts", "README.md", "tsconfig.json", "lock.json"]) {
-      expect(isExecAllowlistInput(path)).toBe(false);
+    // R1 Unit 2, verify pass V2-2: an absolute path, since a relative one now
+    // counts whatever its name (the vendor resolves it against its own cwd,
+    // so its target is unknown here).
+    for (const name of ["src/package.json.ts", "README.md", "tsconfig.json", "lock.json"]) {
+      expect(isExecAllowlistInput(join(tmpdir(), name))).toBe(false);
+      expect(isExecAllowlistInput(name)).toBe(true);
     }
   });
 });
