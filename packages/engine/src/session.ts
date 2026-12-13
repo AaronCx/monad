@@ -1,4 +1,3 @@
-import { isAbsolute, sep } from "node:path";
 import {
   type PromptRequest,
   type PromptResponse,
@@ -18,16 +17,15 @@ import type {
   SessionRecord,
   TrustLevel,
 } from "@aaroncx/protocol";
+import { type ContainmentHost, containmentOf, resolvePhysicalPath } from "./containment.ts";
 import {
   editedExecAllowlistInputs,
   execAllowlistFromManifest,
   fixExecAllowlist,
-  isSameOrInside,
   ModeAwarePermissionPolicy,
   type PermissionClient,
   type PermissionPolicy,
   type PermissionPolicyHooks,
-  realpathDeep,
 } from "./policy.ts";
 import type { SessionStore } from "./store.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
@@ -193,6 +191,12 @@ export interface SessionManagerOptions {
    * tests.
    */
   env?: Record<string, string | undefined>;
+  /**
+   * The platform, path flavor and filesystem calls default trust compares
+   * directories with (containment.ts). The real ones when absent; tests
+   * inject win32.
+   */
+  containment?: ContainmentHost;
 }
 
 export interface CreateSessionParams {
@@ -257,11 +261,13 @@ export class SessionManager {
    */
   private readonly allowlistInputsEdited = new Set<SessionId>();
   private readonly env: Record<string, string | undefined>;
+  private readonly containment: ContainmentHost | undefined;
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
     this.createBackend = options.createBackend;
     this.env = options.env ?? process.env;
+    this.containment = options.containment;
     const hooks: PermissionPolicyHooks = {
       persistRequested: (id, params) => {
         this.appendAndPublish(id, "permission_requested", params);
@@ -370,35 +376,46 @@ export class SessionManager {
    * all, which every M1 and M2 row has and which reads back untrusted.
    * Counting it would make the user's own repository untrusted for good.
    *
-   * Paths are compared after realpathDeep, so a symlink into a worktree
-   * counts as the worktree, and a cwd that does not exist yet resolves
-   * through its longest existing ancestor. A level the caller names is its
-   * own decision and is kept: the review playbook names the level it
-   * resolved for its PR, from the PR's origin or the human's --trust.
+   * Paths are compared as the operating system resolves them
+   * (containment.ts), so a symlink into a worktree counts as the worktree,
+   * and a cwd that does not exist yet resolves through its longest existing
+   * ancestor. A level the caller names is its own decision and is kept: the
+   * review playbook names the level it resolved for its PR, from the PR's
+   * origin or the human's --trust.
    *
    * A cwd that is relative or has a "." or ".." segment is never trusted by
    * default. monad must judge the directory the vendor process will actually
-   * run in, and for those spellings it cannot: realpathDeep resolves ".."
-   * lexically before it follows symlinks, while the kernel follows them
-   * first, so `<symlink into a worktree subdirectory>/..` would be judged as
-   * the directory beside the link and opened in the worktree. A relative cwd
+   * run in, and for those spellings it cannot: a lexical normalize resolves
+   * ".." before it follows symlinks, while the kernel follows them first, so
+   * `<symlink into a worktree subdirectory>/..` would be judged as the
+   * directory beside the link and opened in the worktree. A relative cwd
    * depends on whichever process resolves it. `monad run` sends an absolute
-   * physical path, so only a client that spells a path oddly gets this.
+   * physical path, so only a client that spells a path oddly gets this. The
+   * same goes for every other cwd containment cannot place for sure: on
+   * win32 a drive-relative, root-relative, UNC or `\\?\` one, or one with a
+   * component Windows would not take as written; on any OS one under a
+   * dangling link. And when a root (the worktrees root, a pull request's
+   * directory) cannot be placed, or the cwd and a root differ only in letter
+   * case on win32, the cwd may be inside it: untrusted.
    */
   private defaultTrust(mode: SessionMode, cwd: string): TrustLevel {
     if (mode !== "interactive") {
       return "untrusted";
     }
-    if (!isAbsolute(cwd) || cwd.split(sep).some((segment) => segment === "." || segment === "..")) {
+    const real = resolvePhysicalPath(cwd, this.containment);
+    if (real === undefined) {
       return "untrusted";
     }
-    const real = realpathDeep(cwd);
-    if (isSameOrInside(realpathDeep(worktreesRoot(this.env)), real)) {
+    const mayHold = (root: string): boolean => {
+      const rootReal = resolvePhysicalPath(root, this.containment);
+      return rootReal === undefined || containmentOf(rootReal, real, this.containment) !== "outside";
+    };
+    if (mayHold(worktreesRoot(this.env))) {
       return "untrusted";
     }
     const insidePullRequest = this.store
       .list()
-      .some((record) => record.pr !== undefined && isSameOrInside(realpathDeep(record.cwd), real));
+      .some((record) => record.pr !== undefined && mayHold(record.cwd));
     return insidePullRequest ? "untrusted" : "trusted";
   }
 

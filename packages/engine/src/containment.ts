@@ -1,0 +1,290 @@
+import { lstatSync, realpathSync } from "node:fs";
+import { posix, win32 } from "node:path";
+
+/** node:path's posix or win32 (the two have one type). */
+export type PathFlavor = typeof posix;
+
+/**
+ * Path containment, the security boundary under the fix policy's edit rule,
+ * default trust, and the trusted review prompt override: "is this path the
+ * root or inside it, as the operating system will resolve both". Every
+ * answer fails closed. When the helper cannot be sure where the operating
+ * system will put a path, that path is not inside anything, and a caller for
+ * which "inside" is the less trusted answer (default trust) treats "unsure"
+ * as inside.
+ *
+ * Everything the answer depends on is injectable, with the real one as the
+ * default, so the Windows rules run on every OS against a fake filesystem.
+ */
+export interface ContainmentHost {
+  /** Whose rules apply. Defaults to process.platform. */
+  platform?: NodeJS.Platform;
+  /** node:path's win32 or posix. Defaults to the one for `platform`. */
+  path?: PathFlavor;
+  /**
+   * realpathSync.native: on win32 that is GetFinalPathNameByHandleW, which
+   * gives the on-disk case and long names and follows every reparse point it
+   * can open; node's JS realpathSync keeps the input's spelling instead.
+   * Throws for a path that does not exist.
+   */
+  realpath?: (path: string) => string;
+  /** lstatSync. Throws an error whose code is ENOENT when nothing is there. */
+  lstat?: (path: string) => unknown;
+}
+
+export interface ContainmentOptions extends ContainmentHost {
+  /**
+   * The directory a relative path is resolved against (the session
+   * directory). Without it a relative path is never resolved.
+   */
+  base?: string;
+}
+
+/** The answer for one path against one root. */
+export type Containment = "inside" | "outside" | "unsure";
+
+interface Host {
+  win32: boolean;
+  path: PathFlavor;
+  realpath: (path: string) => string;
+  lstat: (path: string) => unknown;
+}
+
+function hostFrom(host: ContainmentHost = {}): Host {
+  const platform = host.platform ?? process.platform;
+  return {
+    win32: platform === "win32",
+    path: host.path ?? (platform === "win32" ? win32 : posix),
+    realpath: host.realpath ?? realpathSync.native,
+    lstat: host.lstat ?? lstatSync,
+  };
+}
+
+/**
+ * Win32 device names. Opening one reaches the device, not a file, in any
+ * case and with any extension (`nul.txt`). COM and LPT with a superscript
+ * digit are reserved too, by the Windows naming documentation.
+ */
+const WIN32_DEVICE_NAMES = new Set([
+  "CON",
+  "PRN",
+  "AUX",
+  "NUL",
+  "CONIN$",
+  "CONOUT$",
+  ...["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u00b9", "\u00b2", "\u00b3"].flatMap(
+    (digit) => [`COM${digit}`, `LPT${digit}`],
+  ),
+]);
+
+const WIN32_FORBIDDEN_CHARS = new Set([":", "*", "?", '"', "<", ">", "|"]);
+
+/**
+ * False for a component Windows would not take as written: a colon (an
+ * alternate data stream, or a drive in the middle of a path), a wildcard or
+ * other reserved character, a control character, a trailing dot or space
+ * (Win32 strips them, so `package.json.` opens `package.json`), or a device
+ * name.
+ */
+function win32ComponentAccepted(name: string): boolean {
+  for (const char of name) {
+    if (WIN32_FORBIDDEN_CHARS.has(char) || char.charCodeAt(0) < 0x20) {
+      return false;
+    }
+  }
+  if (name.endsWith(".") || name.endsWith(" ")) {
+    return false;
+  }
+  const stem = (name.split(".")[0] ?? "").replace(/ +$/, "");
+  return !WIN32_DEVICE_NAMES.has(stem.toUpperCase());
+}
+
+/**
+ * The form of a path as written, before anything resolves it: absolute or
+ * relative, or undefined for a form monad never judges.
+ *
+ * Both platforms: a "." or ".." segment is never judged. The kernel resolves
+ * `link/..` physically (the parent of the link's target) while every lexical
+ * normalize, node's path.resolve included, drops the pair, so the two can
+ * name different directories.
+ *
+ * win32: only a fully qualified drive path (a letter, a colon, a separator)
+ * or a plain relative path (no drive, no leading separator) is judged. Not a
+ * drive-relative path (`D:foo` names the current directory of drive D), a
+ * root-relative one (`\foo`, on whichever drive is current), UNC
+ * (`\\server\share`), or the device and long-path forms (`\\?\`, `\\.\`).
+ * Every component must pass win32ComponentAccepted.
+ */
+function pathForm(path: string, host: Host): "absolute" | "relative" | undefined {
+  if (path.length === 0) {
+    return undefined;
+  }
+  let form: "absolute" | "relative";
+  let rest = path;
+  if (host.win32) {
+    if (path.startsWith("\\") || path.startsWith("/")) {
+      return undefined;
+    }
+    if (/^[A-Za-z]:/.test(path)) {
+      if (!/^[A-Za-z]:[\\/]/.test(path)) {
+        return undefined;
+      }
+      form = "absolute";
+      rest = path.slice(3);
+    } else {
+      form = "relative";
+    }
+  } else {
+    form = path.startsWith("/") ? "absolute" : "relative";
+  }
+  for (const component of rest.split(host.win32 ? /[\\/]/ : "/")) {
+    if (component === "." || component === "..") {
+      return undefined;
+    }
+    if (host.win32 && component.length > 0 && !win32ComponentAccepted(component)) {
+      return undefined;
+    }
+  }
+  return form;
+}
+
+function errorCode(error: unknown): unknown {
+  return typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+}
+
+/**
+ * Where an absolute path is on disk. The longest existing ancestor goes
+ * through realpath; each component below it must truly not exist (lstat
+ * fails with ENOENT) and is then appended as written. If lstat finds
+ * anything there (a dangling link, a reparse point realpath could not
+ * follow) or cannot tell (an unreadable directory, a file used as a
+ * directory), the operating system's answer is unknown: undefined.
+ */
+function physicalPath(absolute: string, host: Host): string | undefined {
+  const { path } = host;
+  let prefix = absolute;
+  const missing: string[] = [];
+  let real: string;
+  for (;;) {
+    try {
+      real = host.realpath(prefix);
+      break;
+    } catch {
+      const parent = path.dirname(prefix);
+      if (parent === prefix) {
+        return undefined;
+      }
+      missing.unshift(path.basename(prefix));
+      prefix = parent;
+    }
+  }
+  let current = real;
+  for (const name of missing) {
+    current = path.join(current, name);
+    try {
+      host.lstat(current);
+      return undefined; // Something is there that realpath could not resolve.
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") {
+        return undefined; // Whether something is there is unknown.
+      }
+    }
+  }
+  return current;
+}
+
+/**
+ * The location the operating system will use for `path`, or undefined when
+ * monad cannot be sure of it (pathForm and physicalPath say when). A
+ * relative path is resolved against `options.base`, which must itself be
+ * absolute and judged; since no "." or ".." segment is accepted, a relative
+ * path can only ever land under the base.
+ */
+export function resolvePhysicalPath(
+  path: string,
+  options: ContainmentOptions = {},
+): string | undefined {
+  const host = hostFrom(options);
+  const form = pathForm(path, host);
+  if (form === undefined) {
+    return undefined;
+  }
+  if (form === "absolute") {
+    return physicalPath(host.path.resolve(path), host);
+  }
+  const base = options.base;
+  if (base === undefined || pathForm(base, host) !== "absolute") {
+    return undefined;
+  }
+  return physicalPath(host.path.resolve(base, path), host);
+}
+
+/** A win32 drive letter is never case sensitive. */
+function upperDrive(path: string): string {
+  return /^[a-z]:/.test(path) ? path.charAt(0).toUpperCase() + path.slice(1) : path;
+}
+
+function foldAsciiCase(path: string): string {
+  return path.replace(/[A-Z]/g, (char) => char.toLowerCase());
+}
+
+function sameOrBelow(root: string, path: string, host: Host): boolean {
+  if (path === root) {
+    return true;
+  }
+  // A drive root (C:\) already ends with the separator. On POSIX "/" keeps
+  // today's answer: nothing is below it.
+  const prefix = host.win32 && root.endsWith(host.path.sep) ? root : root + host.path.sep;
+  return path.startsWith(prefix);
+}
+
+/**
+ * Compares two resolvePhysicalPath results, on the component boundary
+ * (/a/bc is not inside /a/b).
+ *
+ * On POSIX, darwin included, the comparison is exact, as before: realpath
+ * gives the on-disk case for everything that exists.
+ *
+ * On win32 it is case-insensitive, and a case-only difference is never a
+ * sure answer either way. Both sides come from realpathSync.native, so what
+ * exists is spelled as it is on disk and a path really inside the root
+ * matches it exactly (after the drive letter, which is never case
+ * sensitive). When the two differ only in letter case, that means either a
+ * root that does not exist yet, or a directory with per-directory case
+ * sensitivity turned on (WSL creates them), where C:\proj\WT and C:\proj\wt
+ * are two directories. So exact is "inside", equal ignoring ASCII case is
+ * "unsure", and anything else is "outside". Only ASCII letters are folded:
+ * String.prototype.toLowerCase folds characters NTFS keeps apart (the Kelvin
+ * sign to k), which would make a path that is not inside look inside.
+ */
+export function containmentOf(
+  rootReal: string,
+  resolved: string,
+  host: ContainmentHost = {},
+): Containment {
+  const h = hostFrom(host);
+  if (!h.win32) {
+    return sameOrBelow(rootReal, resolved, h) ? "inside" : "outside";
+  }
+  const root = upperDrive(rootReal);
+  const path = upperDrive(resolved);
+  if (sameOrBelow(root, path, h)) {
+    return "inside";
+  }
+  return sameOrBelow(foldAsciiCase(root), foldAsciiCase(path), h) ? "unsure" : "outside";
+}
+
+/**
+ * True only when `path` (relative ones against `options.base`) is surely
+ * `root` or inside it, as the operating system will resolve both. `root`
+ * must be absolute.
+ */
+export function isPathInside(root: string, path: string, options: ContainmentOptions = {}): boolean {
+  const rootReal = resolvePhysicalPath(root, { ...options, base: undefined });
+  const resolved = resolvePhysicalPath(path, options);
+  return (
+    rootReal !== undefined &&
+    resolved !== undefined &&
+    containmentOf(rootReal, resolved, options) === "inside"
+  );
+}

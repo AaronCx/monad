@@ -1,11 +1,12 @@
 import { readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
+import { basename, dirname, join, normalize } from "node:path";
 import type {
   PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
 import type { PermissionResolutionMeta, SessionId, SessionMode } from "@aaroncx/protocol";
+import { type ContainmentHost, isPathInside } from "./containment.ts";
 
 /** A client able to answer a permission request (an attached CLI, editor, ...). */
 export interface PermissionClient {
@@ -814,11 +815,11 @@ function reviewVerdictFor(kind: string, params: RequestPermissionRequest): Polic
 }
 
 /**
- * Resolves a path the way the fix policy needs it: symlinks and .. resolved
- * against the real filesystem, tolerating not-yet-existing leaf components
- * (an edit may create the file). The longest existing ancestor is
- * realpath-resolved, then the remaining lexically-normalized components are
- * appended.
+ * Resolves a path lexically first (.. included), then through realpath for
+ * the longest existing ancestor, appending the rest as written. NOT a
+ * containment check: the kernel resolves `link/..` physically, which this
+ * does not, and on win32 it keeps drive-relative and other forms Windows
+ * resolves elsewhere. Containment decisions use containment.ts.
  */
 export function realpathDeep(path: string): string {
   let prefix = normalize(path);
@@ -838,24 +839,15 @@ export function realpathDeep(path: string): string {
   }
 }
 
-/**
- * True when `resolved` is `rootReal` or lies inside it. Both must already be
- * realpathDeep results. The comparison is by path component, so /a/bc is not
- * inside /a/b.
- */
-export function isSameOrInside(rootReal: string, resolved: string): boolean {
-  return resolved === rootReal || resolved.startsWith(rootReal + sep);
-}
-
-function resolvesInsideWorktree(worktreeReal: string, path: string, cwd: string): boolean {
-  const absolute = isAbsolute(path) ? path : join(cwd, path);
-  return isSameOrInside(worktreeReal, realpathDeep(absolute));
-}
-
 /** Context the fix policy decides against. */
 export interface FixPolicyContext {
   /** The session's worktree (its cwd). Boundary for edit/delete/move. */
   worktree: string;
+  /**
+   * The platform, path flavor and filesystem calls the boundary is checked
+   * with (containment.ts). The real ones when absent; tests inject win32.
+   */
+  containment?: ContainmentHost;
   /**
    * Execute prefixes allowed without a human: git status/diff/add/commit/
    * log/show plus the repo's lint/typecheck/test/build scripts.
@@ -1188,8 +1180,9 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
 
 /**
  * The fix policy verdict for one request. Allowed: read, search, think,
- * monad-checks tools, and edit/delete/move whose every location realpath
- * resolves inside the worktree. Allowlisted executes run without a human;
+ * monad-checks tools, and edit/delete/move whose every location surely
+ * resolves inside the worktree as the OS will resolve it (containment.ts;
+ * one it cannot place is rejected). Allowlisted executes run without a human;
  * every other execute (git push included) forwards to the attached human
  * exactly as interactive does, and is held when nobody is attached.
  * An allowlisted prefix only counts on a single unchained command: anything
@@ -1237,9 +1230,15 @@ function fixVerdictFor(
         // No locations means the boundary cannot be verified; a human decides.
         return { kind: "forward" };
       }
-      const worktreeReal = realpathDeep(context.worktree);
+      // Each location must surely be the worktree or inside it as the OS
+      // will resolve it (containment.ts); relative ones are resolved against
+      // the worktree, which is the session directory.
       for (const location of locations) {
-        if (!resolvesInsideWorktree(worktreeReal, location.path, context.worktree)) {
+        const inside = isPathInside(context.worktree, location.path, {
+          ...context.containment,
+          base: context.worktree,
+        });
+        if (!inside) {
           return {
             kind: "reject",
             message:

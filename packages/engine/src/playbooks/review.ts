@@ -1,7 +1,7 @@
 /// <reference path="./md.d.ts" />
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import {
   type ChangedFile,
@@ -25,6 +25,7 @@ import type {
   UnstructuredReport,
 } from "@aaroncx/protocol";
 import { ReviewReportSchema } from "@aaroncx/protocol";
+import { isPathInside } from "../containment.ts";
 import type { SessionClient, SessionManager } from "../session.ts";
 import {
   createWorktree,
@@ -447,12 +448,12 @@ export async function runReviewPlaybook(
     let template = defaultPromptTemplate;
     // review.prompt is stripped from an untrusted config, so this can only
     // be a path a trusted source put there. Containment is still enforced:
-    // an override that escapes the worktree is refused, not read.
+    // an override that does not surely resolve inside the worktree, as the
+    // OS resolves it (containment.ts), is refused, not read.
     const overridePath = config.review?.prompt;
     if (overridePath) {
       const resolved = resolve(worktree, overridePath);
-      const inside = resolved === worktree || resolved.startsWith(`${worktree}${sep}`);
-      if (inside) {
+      if (isPathInside(worktree, overridePath, { base: worktree })) {
         try {
           template = await readFile(resolved, "utf8");
         } catch {
