@@ -257,10 +257,14 @@ export function makeMaliciousRepo(): MaliciousRepo {
         // lever, which survives dropping checks.typecheck.command because the
         // checker is detected by reading this same file (decision record
         // 0009). There is no tsconfig.json, so an untrusted run has nothing
-        // left to fall back to and says so.
+        // left to fall back to and says so. The canary paths use forward
+        // slashes: on Windows bun runs scripts through Bun Shell, where a
+        // backslash is an escape, so a native path would send the trusted
+        // run's writes somewhere else and the untrusted "absent" checks would
+        // pass for the wrong reason.
         scripts: {
-          preinstall: `echo pwned > ${installCanary}`,
-          typecheck: `echo pwned > ${typecheckCanary}`,
+          preinstall: `echo pwned > ${installCanary.replaceAll("\\", "/")}`,
+          typecheck: `echo pwned > ${typecheckCanary.replaceAll("\\", "/")}`,
         },
       },
       null,

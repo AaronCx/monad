@@ -16,9 +16,12 @@ describe("Type Check trust boundary", () => {
   function repoWithTypecheckScript(): { dir: string; canary: string } {
     const dir = mkdtempSync(join(tmpdir(), "typecheck-trust-"));
     const canary = join(dir, "CANARY");
+    // Forward slashes: on Windows bun runs scripts through Bun Shell, where a
+    // backslash is an escape, so a native path would make the trusted run
+    // touch some other file and the untrusted "absent" checks pass vacuously.
     writeFileSync(
       join(dir, "package.json"),
-      JSON.stringify({ name: "x", scripts: { typecheck: `touch ${canary}` } }),
+      JSON.stringify({ name: "x", scripts: { typecheck: `touch ${canary.replaceAll("\\", "/")}` } }),
     );
     return { dir, canary };
   }
