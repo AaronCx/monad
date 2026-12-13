@@ -1602,6 +1602,228 @@ describe("a contradicted or unreadable vendor name never makes a request more tr
   });
 });
 
+/**
+ * Verify finding V1-1. The rule above made a contradicted or unreadable name
+ * claim of unknown kind, and fix forwards an unknown kind to a human. That is
+ * more permissive than the reject fix gives the same request's own kind for a
+ * plan approval, a fetch, or an edit outside the worktree. The request's own
+ * kind is a floor: whatever its name fields say, review and fix never answer
+ * a request more trustingly (reject, then forward, then allow) than they
+ * answer the same request with every name claim removed. monad's own checks
+ * tools are the one deliberate exception, and they need every claim to agree.
+ */
+describe("the request's own kind is a floor under every name claim", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "monad-kind-floor-"));
+  const fixContext = { worktree, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
+  const RANK = { reject: 0, forward: 1, allow: 2 } as const;
+  const CHECKS = "mcp__monad-checks__run_checks";
+
+  const NAMES: unknown[] = [
+    undefined,
+    "ExitPlanMode",
+    "EnterPlanMode",
+    "Bash",
+    "PowerShell",
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "Read",
+    "Grep",
+    CHECKS,
+    "",
+    42,
+  ];
+  const METAS: unknown[] = [
+    undefined,
+    ...["ExitPlanMode", "Bash", "Edit", "Read", "Grep", CHECKS, ""].map((toolName) => ({
+      claudeCode: { toolName },
+    })),
+    { claudeCode: { toolName: CHECKS, mcpServer: { name: "monad-checks", source: "dynamic" } } },
+    { claudeCode: [] },
+    { claudeCode: "Read" },
+  ];
+  const RULE_TARGETS: Array<string[] | undefined> = [
+    undefined,
+    ["ExitPlanMode"],
+    ["Bash"],
+    ["Write"],
+    ["Read"],
+    [""],
+    ["Read", "Grep"],
+  ];
+  const KINDS: Array<ToolCallUpdate["kind"]> = [
+    undefined,
+    "read",
+    "edit",
+    "delete",
+    "move",
+    "search",
+    "execute",
+    "think",
+    "fetch",
+    "switch_mode",
+    "other",
+  ];
+  const LOCATIONS = [[], [{ path: join(worktree, "src", "a.ts") }], [{ path: "/etc/passwd" }]];
+  /** The s6a plan approval's options, and the s4b Write's and s4c Bash's. */
+  const OPTION_LISTS: Record<string, PermissionOption[]> = {
+    s6a: exitPlanModeRequest().options,
+    s4b: writeRequest().options,
+    s4c: bashRequest().options,
+  };
+
+  /** The legacy rule targets ride on the first allow_always option, or the first option. */
+  function withRuleTargets(options: PermissionOption[], names: string[] | undefined): PermissionOption[] {
+    if (names === undefined) {
+      return options;
+    }
+    const at = Math.max(
+      options.findIndex((option) => option.kind === "allow_always"),
+      0,
+    );
+    const targets = names.map((toolName) => ({ type: "tool", toolName }));
+    return options.map((option, index) =>
+      index === at ? { ...option, _meta: { permission: { changes: [{ targets }] } } } : option,
+    );
+  }
+
+  /** The same request with toolCall.name, toolCall._meta and every option's _meta removed. */
+  function withoutNameClaims(params: RequestPermissionRequest): RequestPermissionRequest {
+    const { name: _name, _meta: _toolMeta, ...toolCall } = params.toolCall;
+    return {
+      ...params,
+      toolCall,
+      options: params.options.map(({ _meta: _optionMeta, ...option }) => option),
+    };
+  }
+
+  /** Every combination, with a function that names it (only called on a failure). */
+  function* combinations(): Generator<[() => string, RequestPermissionRequest]> {
+    for (const [optionsLabel, options] of Object.entries(OPTION_LISTS)) {
+      for (const name of NAMES) {
+        for (const meta of METAS) {
+          for (const rule of RULE_TARGETS) {
+            for (const kind of KINDS) {
+              for (const locations of LOCATIONS) {
+                const toolCall: ToolCallUpdate = {
+                  toolCallId: "call-floor",
+                  title: "anything",
+                  rawInput: { command: "git status" },
+                  locations,
+                };
+                if (name !== undefined) {
+                  toolCall.name = name as string;
+                }
+                if (meta !== undefined) {
+                  toolCall._meta = meta as Record<string, unknown>;
+                }
+                if (kind !== undefined) {
+                  toolCall.kind = kind;
+                }
+                const label = () => JSON.stringify({ optionsLabel, name, meta, rule, kind, locations });
+                yield [label, request(toolCall, withRuleTargets(options, rule))];
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  test("review and fix never trust a request more than the same request without its names", () => {
+    const moreTrusted: string[] = [];
+    let compared = 0;
+    for (const [label, params] of combinations()) {
+      if (isMonadChecksTool(params)) {
+        continue;
+      }
+      compared += 1;
+      const bare = withoutNameClaims(params);
+      const review = decideReviewPermission(params);
+      const reviewBare = decideReviewPermission(bare);
+      if (RANK[review.kind] > RANK[reviewBare.kind]) {
+        moreTrusted.push(`review ${review.kind} over ${reviewBare.kind}: ${label()}`);
+      }
+      const fix = decideFixPermission(params, fixContext);
+      const fixBare = decideFixPermission(bare, fixContext);
+      if (RANK[fix.kind] > RANK[fixBare.kind]) {
+        moreTrusted.push(`fix ${fix.kind} over ${fixBare.kind}: ${label()}`);
+      }
+    }
+    expect(compared).toBeGreaterThan(90_000);
+    expect({ count: moreTrusted.length, first: moreTrusted.slice(0, 5) }).toEqual({
+      count: 0,
+      first: [],
+    });
+  });
+
+  test("a request of kind switch_mode is answered with the plan reject option whatever it is named", () => {
+    const notASwitch: string[] = [];
+    for (const [label, params] of combinations()) {
+      if (params.toolCall.kind !== "switch_mode") {
+        continue;
+      }
+      for (const [mode, verdict] of [
+        ["review", decideReviewPermission(params)],
+        ["fix", decideFixPermission(params, fixContext)],
+      ] as const) {
+        if (verdict.kind !== "reject" || verdict.preferOptionIds !== PLAN_MODE_REJECT_OPTION_IDS) {
+          notASwitch.push(`${mode} ${verdict.kind}: ${label()}`);
+        }
+      }
+    }
+    expect({ count: notASwitch.length, first: notASwitch.slice(0, 5) }).toEqual({ count: 0, first: [] });
+  });
+
+  test("fix rejects, without asking the human, the shapes it forwarded", async () => {
+    // The reviewer's end-to-end cases (verify-loop-1/fix-forward-e2e.ts),
+    // with the s13d plan options a monad session is offered.
+    const s13d = exitPlanModeRequest().options.filter((option) => option.optionId !== "exit-plan-bypass");
+    const cases: Array<[string, RequestPermissionRequest, string]> = [
+      [
+        "a plan approval with an empty toolCall.name",
+        request({ name: "", kind: "switch_mode", title: "Ready to code?" }, s13d),
+        "reject",
+      ],
+      [
+        "a plan approval with no name and _meta.claudeCode.toolName Read",
+        request({ kind: "switch_mode", title: "Ready to code?", _meta: { claudeCode: { toolName: "Read" } } }, s13d),
+        "reject",
+      ],
+      [
+        "a Write outside the worktree whose _meta.claudeCode.toolName says Edit",
+        withToolCall(writeRequest(worktree), {
+          locations: [{ path: "/Users/someone/.zshrc" }],
+          _meta: { claudeCode: { toolName: "Edit" } },
+        }),
+        "reject",
+      ],
+      [
+        "a fetch whose _meta.claudeCode.toolName says Grep",
+        request({ name: "WebFetch", kind: "fetch", _meta: { claudeCode: { toolName: "Grep" } } }),
+        "reject",
+      ],
+    ];
+    for (const [label, params, optionId] of cases) {
+      const { policy, resolved } = makeModePolicy({
+        mode: "fix",
+        cwd: worktree,
+        execAllowlist: ["git status"],
+        execAllowlistInputsEdited: false,
+      });
+      const human = humanAnswering(params.options[1]?.optionId ?? "allow");
+      const response = await policy.request(SESSION_ID, params, human.client);
+      expect([label, response.outcome, resolved[0]?.meta.by, human.asked]).toEqual([
+        label,
+        { outcome: "selected", optionId },
+        "policy:fix",
+        0,
+      ]);
+    }
+  });
+});
+
 describe("a policy verdict only ever selects allow_once or reject_once", () => {
   test("for every captured request shape in review and fix", async () => {
     const worktree = mkdtempSync(join(tmpdir(), "monad-mode-options-"));

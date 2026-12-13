@@ -665,6 +665,12 @@ const VENDOR_MUTATING_TOOL_KINDS = new Map([
  * its own kind, exactly as before names were read here. A trusted name that
  * is neither a plan mode tool nor a mutating built-in on another kind keeps
  * the request's kind too.
+ *
+ * An unknown kind is not always the least trusted answer (fix forwards it,
+ * where it rejects a plan approval, a fetch or an edit outside the
+ * worktree), so the policies never decide on this kind alone: they take the
+ * less trusted of the verdict for this kind and the verdict for the
+ * request's own kind (lessTrusted).
  */
 function decisionKind(params: RequestPermissionRequest): string | undefined {
   const kind = params.toolCall?.kind ?? undefined;
@@ -685,6 +691,26 @@ function decisionKind(params: RequestPermissionRequest): string | undefined {
   return permissionToolNameTrusted(params) === undefined ? undefined : kind;
 }
 
+/** How far each verdict trusts a request, least first. */
+const VERDICT_TRUST = { reject: 0, forward: 1, allow: 2 } as const;
+
+/**
+ * The less trusted of two verdicts: reject, then forward, then allow.
+ * Between two rejects, one that prefers the plan reject option wins, so a
+ * request of kind switch_mode is answered with that option whatever its
+ * names say. Any other tie keeps the first, the decision kind's verdict and
+ * its message.
+ */
+function lessTrusted(first: PolicyVerdict, second: PolicyVerdict): PolicyVerdict {
+  if (VERDICT_TRUST[second.kind] !== VERDICT_TRUST[first.kind]) {
+    return VERDICT_TRUST[second.kind] < VERDICT_TRUST[first.kind] ? second : first;
+  }
+  if (first.kind === "reject" && second.kind === "reject" && first.preferOptionIds === undefined) {
+    return second.preferOptionIds === undefined ? first : second;
+  }
+  return first;
+}
+
 /**
  * The review policy verdict for one request. Total: review never forwards.
  * Allowed: read, search, think, and any monad-checks tool. Everything else
@@ -693,12 +719,20 @@ function decisionKind(params: RequestPermissionRequest): string | undefined {
  * recognize and replaced with undefined) takes the default branch, the
  * least trusted one: rejected. The kind decided on is decisionKind's: a plan
  * mode tool is a mode switch, and a mutating built-in is never read-only.
+ * The request's own kind is a floor: the answer is never more trusting than
+ * the one that kind gets.
  */
 export function decideReviewPermission(params: RequestPermissionRequest): PolicyVerdict {
   if (isMonadChecksTool(params)) {
     return { kind: "allow" };
   }
-  const kind = decisionKind(params) ?? "other";
+  return lessTrusted(
+    reviewVerdictFor(decisionKind(params) ?? "other", params),
+    reviewVerdictFor(params.toolCall?.kind ?? "other", params),
+  );
+}
+
+function reviewVerdictFor(kind: string, params: RequestPermissionRequest): PolicyVerdict {
   switch (kind) {
     case "read":
     case "search":
@@ -1130,6 +1164,9 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
  * replaced with undefined) takes the default branch: it forwards to a human.
  * The kind decided on is decisionKind's: a plan mode tool is a mode switch
  * (rejected), and a mutating built-in carrying another tool's kind forwards.
+ * The request's own kind is a floor: the answer is never more trusting than
+ * the one that kind gets, so a fetch, an edit outside the worktree and a plan
+ * approval stay rejected however they are named.
  */
 export function decideFixPermission(
   params: RequestPermissionRequest,
@@ -1138,7 +1175,17 @@ export function decideFixPermission(
   if (isMonadChecksTool(params)) {
     return { kind: "allow" };
   }
-  const kind = decisionKind(params) ?? "other";
+  return lessTrusted(
+    fixVerdictFor(decisionKind(params) ?? "other", params, context),
+    fixVerdictFor(params.toolCall?.kind ?? "other", params, context),
+  );
+}
+
+function fixVerdictFor(
+  kind: string,
+  params: RequestPermissionRequest,
+  context: FixPolicyContext,
+): PolicyVerdict {
   switch (kind) {
     case "read":
     case "search":
