@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -25,10 +25,22 @@ afterEach(() => {
 });
 
 describe("ensureAuthToken", () => {
-  test("creates a 32-byte hex token with mode 0600 on first start", () => {
+  test("creates a 32-byte hex token on first start", () => {
     const tokenPath = tempTokenPath();
     const token = ensureAuthToken(tokenPath);
     expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(readFileSync(tokenPath, "utf8")).toBe(`${token}\n`);
+  });
+
+  // POSIX only. Windows has no permission bits: stat reports 0o666 for any
+  // writable file and chmod only sets or clears the read-only attribute, so
+  // this assertion cannot hold there. On Windows the token is kept private by
+  // the per-user profile directory's ACL instead. The test above runs on
+  // every OS and covers creating the token, its content, and ensureAuthToken's
+  // chmod not throwing.
+  test.skipIf(process.platform === "win32")("writes the token with mode 0600", () => {
+    const tokenPath = tempTokenPath();
+    ensureAuthToken(tokenPath);
     expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
   });
 
