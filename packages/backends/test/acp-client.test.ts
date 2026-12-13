@@ -363,6 +363,30 @@ describe("resolveBackendCommand", () => {
       rmSync(scratchDir, { recursive: true, force: true });
     }
   });
+
+  test("never finds node through a PATH entry relative to the working directory", () => {
+    // monadd's working directory is wherever the CLI started it, which can
+    // be a cloned repo or a pull request's worktree carrying its own node.
+    const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-relative-"));
+    const previousCwd = process.cwd();
+    try {
+      const emptyDir = join(scratchDir, "empty");
+      mkdirSync(emptyDir);
+      mkdirSync(join(scratchDir, "rel"));
+      const windows = process.platform === "win32";
+      const shim = join(scratchDir, "rel", windows ? "node.cmd" : "node");
+      writeFileSync(shim, windows ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+      chmodSync(shim, 0o755);
+      process.chdir(scratchDir);
+      const delimiter = windows ? ";" : ":";
+      expect(() =>
+        resolveBackendCommand({ PATH: ["rel", "", "."].join(delimiter) }, emptyDir),
+      ).toThrow(/node >= 22/);
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("defaultChildEnv", () => {
@@ -417,6 +441,13 @@ describe("defaultChildEnv", () => {
     expect(env).toEqual({ PATH: "C:\\node;C:\\bin" });
   });
 
+  test("Windows: the vendor's PATH keeps no entry that resolves inside its working directory", () => {
+    // The vendor runs with the session's worktree as its working directory.
+    const env = defaultChildEnv({}, "win32", { Path: ".;node_modules\\.bin;;C:\\x" });
+    expect(env).toEqual({ PATH: "C:\\x" });
+    expect(defaultChildEnv({}, "win32", { Path: ".;relative" })).toEqual({});
+  });
+
   test("macOS and Linux: exactly HOME and the node PATH, as before", () => {
     for (const platform of ["darwin", "linux"] as const) {
       const env = defaultChildEnv({ logDir: "/logs" }, platform, {
@@ -455,6 +486,34 @@ describe("nodeSearchPath", () => {
     );
     expect(nodeSearchPath({ PATH: "C:\\b" }, "C:\\node", "win32")).toBe("C:\\node;C:\\b");
     expect(nodeSearchPath({}, undefined, "win32")).toBe("");
+  });
+
+  test("Windows: only fully qualified PATH entries, drive paths and UNC paths, unquoted", () => {
+    const path = [
+      ".",
+      "node_modules\\.bin",
+      "",
+      '""',
+      "relative\\bin",
+      // Rooted on whatever drive the working directory is on.
+      "\\rooted",
+      // Relative to that drive's working directory.
+      "C:drive-relative",
+      '"C:\\Program Files\\nodejs"',
+      "C:\\x",
+      "D:/forward",
+      "\\\\server\\share\\bin",
+    ].join(";");
+    expect(nodeSearchPath({ Path: path }, undefined, "win32")).toBe(
+      "C:\\Program Files\\nodejs;C:\\x;D:/forward;\\\\server\\share\\bin",
+    );
+  });
+
+  test("POSIX: only absolute PATH entries", () => {
+    expect(nodeSearchPath({ PATH: ".:node_modules/.bin::bin:/usr/bin" }, DEFAULT_NODE_DIR, "linux")).toBe(
+      `${DEFAULT_NODE_DIR}:/usr/bin`,
+    );
+    expect(nodeSearchPath({ PATH: "" }, DEFAULT_NODE_DIR, "darwin")).toBe(DEFAULT_NODE_DIR);
   });
 
   test("the not-found error names the node dir only where there is one", () => {

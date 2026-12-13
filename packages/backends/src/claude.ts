@@ -51,10 +51,26 @@ export function envValue(
 }
 
 /**
+ * Whether a PATH entry names the same directory from any working directory:
+ * on POSIX an absolute path; on Windows a drive path (`C:\`, `C:/`) or a UNC
+ * path (`\\server\share`), but not a path rooted on the current drive
+ * (`\bin`) or relative to a drive's working directory (`C:bin`).
+ */
+function fixedPathEntry(entry: string, windows: boolean): boolean {
+  return windows ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(entry) : entry.startsWith("/");
+}
+
+/**
  * The PATH searched for node: `nodeDir` first when there is one, then the
  * environment's PATH (on POSIX, /usr/bin:/bin when there is none), joined
  * with the platform's delimiter. On Windows that is ";", since ":" is part
  * of every drive path.
+ *
+ * Only the PATH entries fixedPathEntry accepts are kept (on Windows after
+ * the double quotes around an entry are taken off). An empty, "." or other
+ * relative entry is searched from the working directory, and that is
+ * whatever directory started monadd, or for the vendor the session's
+ * worktree: either can be a repo or a pull request carrying its own node.
  */
 export function nodeSearchPath(
   env: Record<string, string | undefined>,
@@ -62,9 +78,12 @@ export function nodeSearchPath(
   platform: NodeJS.Platform = process.platform,
 ): string {
   const windows = platform === "win32";
-  const path = envValue(env, "PATH", platform) ?? (windows ? "" : "/usr/bin:/bin");
   const delimiter = windows ? win32.delimiter : posix.delimiter;
-  return nodeDir === undefined ? path : `${nodeDir}${delimiter}${path}`;
+  const entries = (envValue(env, "PATH", platform) ?? (windows ? "" : "/usr/bin:/bin"))
+    .split(delimiter)
+    .map((entry) => (windows ? entry.replace(/^"(.*)"$/, "$1") : entry))
+    .filter((entry) => fixedPathEntry(entry, windows));
+  return (nodeDir === undefined ? entries : [nodeDir, ...entries]).join(delimiter);
 }
 
 /**
@@ -378,8 +397,9 @@ export const WINDOWS_CHILD_ENV_NAMES = [
  *   PATH that contains node >= 22.
  * - Windows: each of WINDOWS_CHILD_ENV_NAMES the parent has, looked up by
  *   any capitalization, plus the parent's PATH (behind `nodeDir` when one is
- *   given), so the vendor finds node, git and Git Bash where the user
- *   installed them.
+ *   given, and only its fully qualified entries, as nodeSearchPath keeps),
+ *   so the vendor finds node, git and Git Bash where the user installed
+ *   them.
  *
  * Both add CLAUDE_AGENT_LOGS when `logDir` is set. The platform and the
  * parent environment are parameters for tests.

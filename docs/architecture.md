@@ -181,7 +181,10 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
   `COMPUTERNAME`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS` and
   `CLAUDE_CODE_GIT_BASH_PATH` (`WINDOWS_CHILD_ENV_NAMES` in packages/backends/src/claude.ts).
   None is a credential; monad passes no tokens on any OS. node is looked for on PATH alone
-  (no Homebrew directory), split on ";".
+  (no Homebrew directory), split on ";". Of the user's PATH, the vendor gets and the node
+  search reads only the fully qualified entries (`C:\...`, `\\server\share\...`): an empty,
+  `.` or other relative entry would be searched from the session's worktree or from wherever
+  monadd was started. The node search drops relative entries on macOS and Linux too.
 - **Console windows.** monadd runs detached with no console, so every process it starts (the
   vendor agent, git, check commands) is spawned with `windowsHide`, or each would open a
   console window of its own.
