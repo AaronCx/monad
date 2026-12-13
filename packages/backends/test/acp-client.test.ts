@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -363,11 +363,13 @@ describe("resolveClaudeAgentBin", () => {
    * An adapter installed under `root` with the package shape claude-agent-acp
    * has had since 0.103.0: exports hold only "." and "./package.json", so the
    * entry is reachable through the manifest's bin and not as a deep import.
-   * Returns the entry's realpath; compare with resolvedEntry().
+   * The version is the pinned one unless given. Returns the entry's realpath;
+   * compare with resolvedEntry().
    */
   function installAdapter(
     root: string,
     bin: unknown = { "claude-agent-acp": "dist/index.js" },
+    version: string = CLAUDE_AGENT_ACP_VERSION,
   ): string {
     const pkgDir = join(root, "node_modules", "@agentclientprotocol", "claude-agent-acp");
     mkdirSync(join(pkgDir, "dist"), { recursive: true });
@@ -375,7 +377,7 @@ describe("resolveClaudeAgentBin", () => {
       join(pkgDir, "package.json"),
       JSON.stringify({
         name: "@agentclientprotocol/claude-agent-acp",
-        version: "0.0.0-test",
+        version,
         type: "module",
         bin,
         exports: { ".": { import: "./dist/lib.js" }, "./package.json": "./package.json" },
@@ -470,6 +472,36 @@ describe("resolveClaudeAgentBin", () => {
     const roots = [rootWithoutAdapter(), rootWithoutAdapter(), vendorRoot];
     expect(() => resolveClaudeAgentBin({ MONAD_HOME: home }, roots)).toThrow(
       `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add @agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
+    );
+  });
+
+  test("an adapter of another version is passed over for the pinned one in a later root", () => {
+    // Verify finding V1-3: a vendor tree provisioned for an older monad
+    // (decision record 0007 records 0.70.0 there) was run with no version
+    // check, and its permission requests are not the shapes the policy was
+    // verified against.
+    const stale = rootWithoutAdapter();
+    installAdapter(stale, undefined, "0.70.0");
+    const pinned = rootWithAdapter();
+    expect(resolvedEntry({ MONAD_HOME: rootWithoutAdapter() }, [stale, pinned.root])).toBe(
+      pinned.entry,
+    );
+  });
+
+  test("only other versions anywhere: refused, naming what was found and how to provision", () => {
+    const home = rootWithoutAdapter();
+    const vendorRoot = join(home, "vendor");
+    mkdirSync(join(vendorRoot, "node_modules"), { recursive: true });
+    installAdapter(vendorRoot, undefined, "0.70.0");
+    const cwdRoot = rootWithoutAdapter();
+    installAdapter(cwdRoot, "dist/index.js", "0.118.0");
+    // The package directory as module resolution spells it.
+    const found = (root: string) =>
+      dirname(Bun.resolveSync("@agentclientprotocol/claude-agent-acp/package.json", root));
+    expect(() =>
+      resolveClaudeAgentBin({ MONAD_HOME: home }, [rootWithoutAdapter(), cwdRoot, vendorRoot]),
+    ).toThrow(
+      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only 0.118.0 at ${found(cwdRoot)}, 0.70.0 at ${found(vendorRoot)}. Provision it with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add @agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
     );
   });
 

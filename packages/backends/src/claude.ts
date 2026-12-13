@@ -148,33 +148,49 @@ export function vendorSessionMeta(session: VendorSessionTraits): Record<string, 
 const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
 
 /**
- * The adapter version bun.lock pins. The provisioning hint names it, so a
- * vendor tree provisioned from the hint runs the version the checkout is
- * tested against. A backends test keeps it equal to the installed version.
+ * The adapter version bun.lock pins, and the only one monadd runs. The
+ * permission policy reads the shapes this version sends and the session
+ * options are what this version honors, so another version (an older vendor
+ * tree, or a project's own install found through the working directory) is
+ * never used. The provisioning hint names it. A backends test keeps it equal
+ * to the installed version.
  */
 export const CLAUDE_AGENT_ACP_VERSION = "0.117.1";
 
 /**
- * The adapter entry installed for `root`, read from the package's own
- * manifest. Since 0.103.0 the package exports only "." and "./package.json",
- * so the entry cannot be resolved as a deep import; the manifest's "bin"
- * names it instead (a string, or an object keyed by command name).
+ * What `root` holds: the pinned adapter's entry, read from the package's own
+ * manifest, or the version and directory of an adapter that is not the
+ * pinned one, or nothing. Since 0.103.0 the package exports only "." and
+ * "./package.json", so the entry cannot be resolved as a deep import; the
+ * manifest's "bin" names it instead (a string, or an object keyed by command
+ * name).
  */
-function claudeAgentEntryFrom(root: string): string | undefined {
+function claudeAgentAt(
+  root: string,
+): { entry: string } | { otherVersion: string; dir: string } | undefined {
   let manifestPath: string;
   try {
     manifestPath = Bun.resolveSync(`${CLAUDE_AGENT_ACP_PACKAGE}/package.json`, root);
   } catch {
     return undefined;
   }
-  const { bin } = JSON.parse(readFileSync(manifestPath, "utf8")) as { bin?: unknown };
+  const { bin, version } = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    bin?: unknown;
+    version?: unknown;
+  };
+  if (version !== CLAUDE_AGENT_ACP_VERSION) {
+    return {
+      otherVersion: typeof version === "string" ? version : "an unknown version",
+      dir: dirname(manifestPath),
+    };
+  }
   const relative =
     typeof bin === "string" ? bin : (bin as Record<string, unknown> | undefined)?.["claude-agent-acp"];
   if (typeof relative !== "string") {
     return undefined;
   }
   const entry = join(dirname(manifestPath), relative);
-  return existsSync(entry) ? entry : undefined;
+  return existsSync(entry) ? { entry } : undefined;
 }
 
 /**
@@ -192,23 +208,35 @@ export function claudeAgentSearchRoots(
 /**
  * Absolute path of the pinned local claude-agent-acp entry (the file the
  * node_modules/.bin shim points at), from the first of `roots` that has the
- * package installed. Resolving the package directly keeps startup fast and
- * offline-safe; no bunx, no network. `roots` is injectable for tests. With
- * no adapter anywhere, the error says how to provision the vendor tree.
+ * pinned version installed. A root holding another version is passed over.
+ * Resolving the package directly keeps startup fast and offline-safe; no
+ * bunx, no network. `roots` is injectable for tests. With no pinned adapter
+ * anywhere, the error names any other versions found and says how to
+ * provision the vendor tree.
  */
 export function resolveClaudeAgentBin(
   env: Record<string, string | undefined> = process.env,
   roots: string[] = claudeAgentSearchRoots(env),
 ): string {
+  const others: string[] = [];
   for (const root of roots) {
-    const entry = claudeAgentEntryFrom(root);
-    if (entry !== undefined) {
-      return entry;
+    const found = claudeAgentAt(root);
+    if (found !== undefined && "entry" in found) {
+      return found.entry;
+    }
+    if (found !== undefined) {
+      others.push(`${found.otherVersion} at ${found.dir}`);
     }
   }
   const vendorRoot = join(monadStateDir(env), "vendor");
+  const provision = `mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add ${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`;
+  if (others.length > 0) {
+    throw new Error(
+      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only ${others.join(", ")}. Provision it with: ${provision}`,
+    );
+  }
   throw new Error(
-    `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add ${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`,
+    `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: ${provision}`,
   );
 }
 
