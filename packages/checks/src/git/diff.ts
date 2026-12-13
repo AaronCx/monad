@@ -2,25 +2,45 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseAddedLines } from "../diff/parse";
 import type { ChangedFile, CommitInfo } from "../types";
-import { runGit, tryRunGit } from "./run";
+import { readBlob, runGit, tryRunGit } from "./run";
+
+interface DiffEntry {
+  status: string;
+  path: string;
+  /**
+   * The object id of the file's new content. Undefined where there is none to
+   * read: a removal, a submodule, an unmerged path.
+   */
+  blob?: string;
+}
+
+/** The listing parseRaw reads: the blob ids whole, the paths as stored. */
+const RAW = ["--raw", "-z", "--no-abbrev"];
 
 /**
- * Entries of `git diff --name-status -z`. Its fields end in NUL, so paths
- * arrive as stored, never quoted, whatever bytes they hold. A rename or a
- * copy ("R093", "C075") carries its source and then its destination; the
- * entry's path is the destination, the file the head commit holds.
+ * Entries of `git diff --raw -z`, each ":<old mode> <new mode> <old id>
+ * <new id> <status>" and then its path. Fields end in NUL, so paths arrive as
+ * stored, never quoted, whatever bytes they hold. A rename or a copy ("R093",
+ * "C075") carries its source and then its destination; the entry's path is
+ * the destination, the file the head commit holds.
+ *
+ * The blob id is what names the content. A path is bytes to git and text
+ * here, so one that is not valid UTF-8 cannot be handed back to git, and may
+ * read the same as another file's.
  */
-function parseNameStatus(output: string): { status: string; path: string }[] {
+function parseRaw(output: string): DiffEntry[] {
   const fields = output.split("\0");
-  const entries: { status: string; path: string }[] = [];
+  const entries: DiffEntry[] = [];
   for (let i = 0; fields[i]; ) {
-    const status = fields[i] as string;
+    const [, mode = "", , id, status = ""] = (fields[i] as string).split(" ");
     const moved = status.startsWith("R") || status.startsWith("C");
     const path = fields[i + (moved ? 2 : 1)];
     if (path === undefined) {
       break;
     }
-    entries.push({ status, path });
+    // A regular file (100644, 100755) or a symlink; a submodule is 160000.
+    const hasBlob = mode.startsWith("100") || mode === "120000";
+    entries.push({ status, path, blob: hasBlob ? id : undefined });
     i += moved ? 3 : 2;
   }
   return entries;
@@ -124,47 +144,60 @@ export function splitPatchByFile(diffOutput: string): Map<string, string> {
   return map;
 }
 
+/** git's own test for binary content: a NUL in the first 8000 bytes. */
+function isBinaryContent(bytes: Buffer): boolean {
+  return bytes.subarray(0, 8000).includes(0);
+}
+
 /**
- * Build the ChangedFile list for a given diff. `readContent` resolves the real
- * post-change file content for a path.
+ * Build the ChangedFile list for a given diff, each file with its real
+ * post-change content. `readUnmerged` gives the content of a path that has
+ * no blob.
+ *
+ * A file without a patch is scanned from its content, so when that cannot be
+ * read in full there is nothing to scan: the whole diff fails, as it does when
+ * git prints a patch too large to read. Only content git would call binary is
+ * let through empty.
  */
 async function buildChangedFiles(
-  nameStatusEntries: { status: string; path: string }[],
+  entries: DiffEntry[],
   patches: Map<string, string>,
-  readContent: (path: string) => Promise<string>,
+  cwd: string,
+  readUnmerged: (path: string) => Promise<string> = async () => "",
 ): Promise<ChangedFile[]> {
   const out: ChangedFile[] = [];
-  for (const entry of nameStatusEntries) {
-    const status = statusFromCode(entry.status);
-    const patch = patches.get(entry.path) ?? "";
-    const content = status === "removed" ? "" : await readContent(entry.path);
+  for (const { path, status: code, blob } of entries) {
+    const status = statusFromCode(code);
+    const patch = patches.get(path) ?? "";
+    let content = "";
+    if (blob !== undefined) {
+      const { stdout, error } = await readBlob(blob, cwd);
+      if (error && patch === "" && !isBinaryContent(stdout)) {
+        throw new Error(`cannot read ${path}, which has no patch to check instead: ${error.message}`);
+      }
+      content = error ? "" : stdout.toString("utf8");
+    } else if (status !== "removed") {
+      content = await readUnmerged(path);
+    }
     const addedLines = patch ? parseAddedLines(patch) : undefined;
-    out.push({
-      path: entry.path,
-      status,
-      content,
-      patch,
-      addedLines,
-    });
+    out.push({ path, status, content, patch, addedLines });
   }
   return out;
 }
 
 export async function getStagedDiff(cwd: string): Promise<ChangedFile[]> {
-  const [nameStatusOutput, diffOutput] = await Promise.all([
-    runGit([...DIFF, "--cached", "--name-status", "-z"], cwd),
+  const [rawOutput, diffOutput] = await Promise.all([
+    runGit([...DIFF, "--cached", ...RAW], cwd),
     runGit([...DIFF, "--cached"], cwd),
   ]);
 
-  const entries = parseNameStatus(nameStatusOutput);
+  const entries = parseRaw(rawOutput);
   if (entries.length === 0) return [];
 
   const patches = splitPatchByFile(diffOutput);
-  return buildChangedFiles(entries, patches, async (path) => {
-    // For staged content, prefer the staged blob (`git show :path`). Falls back to the
-    // working-tree file if the blob isn't readable (rare; e.g., partial stage on a new file).
-    const staged = await tryRunGit(["show", `:${path}`], cwd);
-    if (staged !== undefined) return staged;
+  // An unmerged path has no staged content; its working-tree file is what
+  // will be staged.
+  return buildChangedFiles(entries, patches, cwd, async (path) => {
     try {
       return await readFile(join(cwd, path), "utf8");
     } catch {
@@ -184,19 +217,15 @@ export async function diffBetween(
   headSha: string,
   cwd: string,
 ): Promise<ChangedFile[]> {
-  const [nameStatusOutput, diffOutput] = await Promise.all([
-    runGit([...DIFF, "--name-status", "-z", baseSha, headSha], cwd),
+  const [rawOutput, diffOutput] = await Promise.all([
+    runGit([...DIFF, ...RAW, baseSha, headSha], cwd),
     runGit([...DIFF, baseSha, headSha], cwd),
   ]);
 
-  const entries = parseNameStatus(nameStatusOutput);
+  const entries = parseRaw(rawOutput);
   if (entries.length === 0) return [];
 
-  const patches = splitPatchByFile(diffOutput);
-  return buildChangedFiles(entries, patches, async (path) => {
-    const head = await tryRunGit(["show", `${headSha}:${path}`], cwd);
-    return head ?? "";
-  });
+  return buildChangedFiles(entries, splitPatchByFile(diffOutput), cwd);
 }
 
 /** Diff of HEAD against the merge base with `branch`. Thin wrapper over diffBetween. */

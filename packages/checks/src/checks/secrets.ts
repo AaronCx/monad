@@ -61,10 +61,12 @@ function redact(value: string): string {
 
 interface Finding {
   file: string;
-  line: number;
+  /** Absent on a finding about the file's name. */
+  line?: number;
   pattern: string;
   match: string;
   severity: FindingSeverity;
+  message?: string;
 }
 
 export async function checkSecrets(
@@ -118,6 +120,20 @@ export async function checkSecrets(
 
   for (const file of files) {
     if (file.status === "removed") continue;
+
+    // U+FFFD stands for bytes that are not valid UTF-8, so another file of the
+    // diff may carry the same path, and no finding here, nor the lack of one,
+    // says which file it is about. Two names that decode alike always hold one.
+    if (file.path.includes("\uFFFD") && !isPathAllowed(file.path, allowGlobs)) {
+      findings.push({
+        file: file.path,
+        pattern: "Ambiguous File Name",
+        match: "",
+        severity: "high",
+        message: "this name is not valid UTF-8, or holds U+FFFD, so it may stand for more than one file",
+      });
+    }
+
     if (isBinaryFile(file.path)) continue;
 
     // Scan only added lines, with REAL file line numbers. Never scan the patch as content —

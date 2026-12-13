@@ -24,9 +24,14 @@ afterAll(() => {
 });
 
 function git(dir: string, ...args: string[]): string {
+  return gitWithInput(dir, undefined, ...args);
+}
+
+function gitWithInput(dir: string, input: string | Buffer | undefined, ...args: string[]): string {
   return execFileSync("git", ["-c", "core.autocrlf=false", ...args], {
     cwd: dir,
     encoding: "utf8",
+    input,
     env: {
       ...process.env,
       GIT_AUTHOR_NAME: "fixture",
@@ -65,6 +70,29 @@ function repo(
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", "head");
   return { dir, baseSha, headSha: git(dir, "rev-parse", "HEAD") };
+}
+
+/**
+ * A repo built from trees alone, with no checkout: names no file system here
+ * has to accept, as raw bytes, each with its content.
+ */
+function treeRepo(
+  base: Array<[name: string | Buffer, content: string | Buffer]>,
+  head: Array<[name: string | Buffer, content: string | Buffer]>,
+): { dir: string; baseSha: string; headSha: string } {
+  const dir = mkdtempSync(join(tmpdir(), "monad-diff-trees-"));
+  dirs.push(dir);
+  git(dir, "init", "-q", "-b", "main");
+  const commit = (files: typeof base, ...parents: string[]) => {
+    const lines = files.map(([name, content]) => {
+      const blob = gitWithInput(dir, content, "hash-object", "-w", "--stdin");
+      return Buffer.concat([Buffer.from(`100644 blob ${blob}\t`), Buffer.from(name), Buffer.from("\0")]);
+    });
+    const tree = gitWithInput(dir, Buffer.concat(lines), "mktree", "-z");
+    return git(dir, "commit-tree", tree, "-m", "c", ...parents.flatMap((p) => ["-p", p]));
+  };
+  const baseSha = commit(base);
+  return { dir, baseSha, headSha: commit(head, baseSha) };
 }
 
 async function secretFindings(dir: string, baseSha: string, headSha: string): Promise<string[]> {
@@ -140,7 +168,132 @@ describe("a name git would print quoted", () => {
   );
 });
 
+// git hands names over as bytes, and decoding one that is not valid UTF-8 puts
+// U+FFFD where the bytes were: another name may decode to the same string.
+describe("a name that does not say which file it is", () => {
+  const invalid = (byte: number) => Buffer.from([0x61, byte, 0x2e, 0x74, 0x73]);
+  const literal = "a\uFFFD.ts";
+  const HARMLESS = "export const ok = 1;\n";
+
+  test("two invalid names that decode alike are each scanned from their own content", async () => {
+    const { dir, baseSha, headSha } = treeRepo(
+      [],
+      [
+        [invalid(0xfe), HARMLESS],
+        [invalid(0xff), `${SECRET_LINE}\n`],
+      ],
+    );
+    const files = await diffBetween(baseSha, headSha, dir);
+    expect(files.map((f) => [f.path, f.content])).toEqual([
+      [literal, HARMLESS],
+      [literal, `${SECRET_LINE}\n`],
+    ]);
+    const { status, details } = await checkSecrets(files, config);
+    expect(status).toBe("fail");
+    expect((details.findings as Array<{ pattern: string }>).map((f) => f.pattern)).toEqual([
+      "Ambiguous File Name",
+      "Ambiguous File Name",
+      "Generic API Key Assignment",
+    ]);
+  });
+
+  test("a valid name holding U+FFFD cannot answer for an invalid one", async () => {
+    const { dir, baseSha, headSha } = treeRepo(
+      [],
+      [
+        [literal, HARMLESS],
+        [invalid(0xff), `${SECRET_LINE}\n`],
+      ],
+    );
+    const files = await diffBetween(baseSha, headSha, dir);
+    expect(files.map((f) => f.content)).toEqual([HARMLESS, `${SECRET_LINE}\n`]);
+  });
+
+  test("one such name is never a clean pass, whatever the file holds", async () => {
+    const { dir, baseSha, headSha } = treeRepo([], [[invalid(0xff), HARMLESS]]);
+    const result = await checkSecrets(await diffBetween(baseSha, headSha, dir), config);
+    expect(result.status).toBe("fail");
+    expect(result.details.findings).toEqual([
+      expect.objectContaining({ file: literal, pattern: "Ambiguous File Name", severity: "high" }),
+    ]);
+  });
+});
+
+describe("a file whose content cannot be read", () => {
+  // One line over 64 MiB, the most monad reads from one git command.
+  const tooBig = Buffer.alloc(64 * 1024 * 1024 + 2, "x\n");
+  const quoted = 'a"b.ts';
+
+  test("is scanned from its patch when it has one", async () => {
+    const { dir, baseSha, headSha } = treeRepo(
+      [["a.ts", tooBig]],
+      [["a.ts", Buffer.concat([tooBig, Buffer.from(`${SECRET_LINE}\n`)])]],
+    );
+    const files = await diffBetween(baseSha, headSha, dir);
+    expect(files.map((f) => [f.content, f.addedLines?.map((line) => line.text)])).toEqual([
+      ["", [SECRET_LINE]],
+    ]);
+  }, 60_000);
+
+  test("fails the diff when it has none, instead of passing unscanned", async () => {
+    const { dir, baseSha, headSha } = treeRepo(
+      [[quoted, tooBig]],
+      [[quoted, Buffer.concat([tooBig, Buffer.from(`${SECRET_LINE}\n`)])]],
+    );
+    await expect(diffBetween(baseSha, headSha, dir)).rejects.toThrow(`cannot read ${quoted}`);
+  }, 60_000);
+
+  test("passes unscanned when git would call it binary", async () => {
+    const binary = Buffer.from(tooBig);
+    binary[7999] = 0;
+    const { dir, baseSha, headSha } = treeRepo([["README.md", "base\n"]], [[quoted, binary]]);
+    const files = await diffBetween(baseSha, headSha, dir);
+    expect(files.filter((f) => f.status === "added").map((f) => [f.path, f.content])).toEqual([
+      [quoted, ""],
+    ]);
+  }, 60_000);
+});
+
+test("the content of a file that became a symlink is the link's target", async () => {
+  const { dir } = baseRepo({ "a.ts": "export const a = 1;\n" });
+  const blob = gitWithInput(dir, "elsewhere", "hash-object", "-w", "--stdin");
+  git(dir, "update-index", "--cacheinfo", `120000,${blob},a.ts`);
+  // git prints a type change as two patches, which leaves the file without one.
+  expect((await getStagedDiff(dir)).map((f) => [f.path, f.patch, f.content])).toEqual([
+    ["a.ts", "", "elsewhere"],
+  ]);
+});
+
+test("a removed file and a submodule have no content to read, with or without a patch", async () => {
+  const removal = treeRepo([['a"b.ts', "gone\n"]], []);
+  const removed = await diffBetween(removal.baseSha, removal.headSha, removal.dir);
+  expect(removed.map((f) => [f.path, f.status, f.patch, f.content])).toEqual([
+    ['a"b.ts', "removed", "", ""],
+  ]);
+
+  const { dir } = baseRepo({});
+  git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},sub`);
+  expect((await getStagedDiff(dir)).map((f) => [f.path, f.content])).toEqual([["sub", ""]]);
+  // With this setting git prints a summary where the patch would be.
+  git(dir, "config", "diff.submodule", "log");
+  expect((await getStagedDiff(dir)).map((f) => [f.path, f.patch, f.content])).toEqual([["sub", "", ""]]);
+});
+
 describe("the staged diff", () => {
+  test("reads an unmerged path, which has no staged content, from the working tree", async () => {
+    const { dir } = baseRepo({ "a.ts": "export const a = 1;\n" });
+    git(dir, "checkout", "-q", "-b", "theirs");
+    write(dir, { "a.ts": "export const a = 2;\n" });
+    git(dir, "commit", "-q", "-a", "-m", "theirs");
+    git(dir, "checkout", "-q", "main");
+    write(dir, { "a.ts": "export const a = 3;\n" });
+    git(dir, "commit", "-q", "-a", "-m", "ours");
+    expect(() => git(dir, "merge", "-q", "theirs")).toThrow();
+    write(dir, { "a.ts": `${SECRET_LINE}\n` });
+    const files = await getStagedDiff(dir);
+    expect(files.map((f) => [f.path, f.patch, f.content])).toEqual([["a.ts", "", `${SECRET_LINE}\n`]]);
+  });
+
   test("names a staged rename by its destination, with its own patch", async () => {
     const { dir } = baseRepo({ "src/config.ts": FORTY_LINES });
     git(dir, "mv", "src/config.ts", "src/settings.ts");

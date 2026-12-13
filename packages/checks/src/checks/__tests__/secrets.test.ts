@@ -11,6 +11,40 @@ function file(path: string, content: string, status: "added" | "modified" = "add
   return { path, content, status };
 }
 
+describe("a path holding U+FFFD", () => {
+  const CLEAN = "export const ok = 1;";
+  const patterns = async (files: ChangedFile[], config: SecretCheckConfig) => {
+    const result = await checkSecrets(files, config);
+    return [result.status, (result.details.findings as any[]).map((f) => f.pattern)];
+  };
+
+  test("is reported even when the file is clean or skipped for its extension", async () => {
+    const ambiguous = ["Ambiguous File Name"];
+    expect(await patterns([file("a\uFFFD.ts", CLEAN)], defaultConfig)).toEqual(["fail", ambiguous]);
+    expect(await patterns([file("a\uFFFD.png", "")], defaultConfig)).toEqual(["fail", ambiguous]);
+    expect(await patterns([file("a\uFFFD.ts", CLEAN)], { ...defaultConfig, severity: "warn" })).toEqual([
+      "warn",
+      ambiguous,
+    ]);
+  });
+
+  test("does not stand in for what the file's first line holds", async () => {
+    const entropic = 'x = "aB3$kL9!mN2@pQ5#rS8^tU1&vW4*xY7";';
+    expect((await patterns([file("plain.ts", entropic)], defaultConfig))[1]).toEqual(["High Entropy String"]);
+    expect(await patterns([file("a\uFFFD.ts", entropic)], defaultConfig)).toEqual([
+      "fail",
+      ["Ambiguous File Name", "High Entropy String"],
+    ]);
+  });
+
+  test("is not reported for a removed file or a path the config allows", async () => {
+    const removed: ChangedFile = { path: "a\uFFFD.ts", content: "", status: "removed" };
+    expect(await patterns([removed], defaultConfig)).toEqual(["pass", []]);
+    const allow = { ...defaultConfig, allow: ["vendor/**"] };
+    expect(await patterns([file("vendor/a\uFFFD.ts", CLEAN)], allow)).toEqual(["pass", []]);
+  });
+});
+
 describe("Secret Scanner", () => {
   // === Should FAIL ===
 

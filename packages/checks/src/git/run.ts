@@ -35,28 +35,45 @@ export const SAFE_GIT_ARGS: readonly string[] = SAFE_GIT_CONFIG.flatMap(([key, v
   `${key}=${value}`,
 ]);
 
+/** What a git command printed, and the error that cut it short, if any. */
+export interface GitOutput {
+  stdout: Buffer;
+  error?: Error;
+}
+
 /**
- * Runs one git command with SAFE_GIT_ARGS and resolves with its stdout. Every
- * git command in this package goes through here, whatever the session's trust:
- * the checks read a repository, which needs no hook of the user's.
+ * Runs one git command with SAFE_GIT_ARGS. Every git command in this package
+ * goes through here, whatever the session's trust: the checks read a
+ * repository, which needs no hook of the user's.
  *
  * node child_process (works under both node and bun): a published CLI may run
  * under node, where Bun.spawn does not exist.
  */
-export function runGit(args: string[], cwd: string): Promise<string> {
+function execGit(args: string[], cwd: string): Promise<GitOutput> {
   const argv = [...SAFE_GIT_ARGS, ...args];
-  return new Promise((resolve, reject) => {
-    execFile("git", argv, { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+  const options = { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true, encoding: "buffer" } as const;
+  return new Promise((resolve) => {
+    execFile("git", argv, options, (error, stdout, stderr) => {
       if (error) {
         // Named by its subcommand, which follows a leading "-c name=value".
         // A git that could not start, or printed too much, left no stderr.
         const name = args[args[0] === "-c" ? 2 : 0];
-        reject(new Error(`git ${name} failed: ${String(stderr).trim() || String(error)}`));
+        const reason = String(stderr).trim() || String(error);
+        resolve({ stdout, error: new Error(`git ${name} failed: ${reason}`) });
       } else {
-        resolve(stdout);
+        resolve({ stdout });
       }
     });
   });
+}
+
+/** One git command's stdout as text; rejects when it fails. */
+export async function runGit(args: string[], cwd: string): Promise<string> {
+  const { stdout, error } = await execGit(args, cwd);
+  if (error) {
+    throw error;
+  }
+  return stdout.toString("utf8");
 }
 
 export async function tryRunGit(args: string[], cwd: string): Promise<string | undefined> {
@@ -65,4 +82,13 @@ export async function tryRunGit(args: string[], cwd: string): Promise<string | u
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A blob's bytes, by the object id git gave it. Never rejects: an unreadable
+ * blob, or one over the 64 MiB read here, comes back with `error` set and
+ * `stdout` holding what arrived.
+ */
+export function readBlob(oid: string, cwd: string): Promise<GitOutput> {
+  return execGit(["cat-file", "blob", oid], cwd);
 }
