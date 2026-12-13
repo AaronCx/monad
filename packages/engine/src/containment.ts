@@ -123,6 +123,14 @@ function win32ComponentAccepted(name: string): boolean {
  * root-relative one (`\foo`, on whichever drive is current), UNC
  * (`\\server\share`), or the device and long-path forms (`\\?\`, `\\.\`).
  * Every component must pass win32ComponentAccepted.
+ *
+ * Every other platform: not a path with a backslash in it. There a backslash
+ * is part of a name, and a pull request can commit a symlink called `evil\x`
+ * beside a directory `evil/x`. Bun's realpath reads the backslash as a
+ * separator on POSIX too, and answers for the directory while the kernel
+ * follows the link (Bun 1.3.10; node's does not). Only the spelling asked
+ * about matters: what a link without one resolves to comes back as the
+ * kernel has it.
  */
 function pathForm(path: string, host: Host): "absolute" | "relative" | undefined {
   if (path.length === 0) {
@@ -144,6 +152,9 @@ function pathForm(path: string, host: Host): "absolute" | "relative" | undefined
       form = "relative";
     }
   } else {
+    if (path.includes("\\")) {
+      return undefined;
+    }
     form = path.startsWith("/") ? "absolute" : "relative";
   }
   for (const component of rest.split(host.win32 ? /[\\/]/ : "/")) {

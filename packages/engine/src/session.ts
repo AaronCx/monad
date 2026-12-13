@@ -399,10 +399,11 @@ export class SessionManager {
    * physical path, so only a client that spells a path oddly gets this. The
    * same goes for every other cwd containment cannot place for sure: on
    * win32 a drive-relative, root-relative, UNC or `\\?\` one, or one with a
-   * component Windows would not take as written; on any OS one under a
-   * dangling link. And when the worktrees root cannot be placed, or the cwd
-   * is inside a root only once both are folded (containmentOf's "unsure":
-   * case, normalization, on any OS), the cwd may be inside it: untrusted.
+   * component Windows would not take as written; on every other OS one with a
+   * backslash in it; on any OS one under a dangling link. And when the
+   * worktrees root cannot be placed, or the cwd is inside a root only once
+   * both are folded (containmentOf's "unsure": case, normalization, on any
+   * OS), the cwd may be inside it: untrusted.
    *
    * A pull request row whose directory cannot be placed on disk (a dangling
    * link or an unreadable directory on the way, a drive that is gone) is
@@ -411,8 +412,8 @@ export class SessionManager {
    * cannot be placed either, so that is untrusted already; counting such a
    * row as holding everything would distrust every later session for good,
    * since rows are kept after they close. A row in a form containment never
-   * judges (relative, or with a ".." segment, which only an odd MONAD_HOME
-   * produces) still holds every cwd.
+   * judges (relative, with a ".." segment, or on POSIX with a backslash, which
+   * only an odd MONAD_HOME produces) still holds every cwd.
    */
   private defaultTrust(mode: SessionMode, cwd: string): TrustLevel {
     if (mode !== "interactive") {
