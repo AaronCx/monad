@@ -107,7 +107,9 @@ vendor in it.
   settings files, then `auto` when the session offers it, otherwise `default`; and
   SessionModeManager.initialize starts in `default` instead when the model does not support
   auto and auto was only that built-in default. This Mac's user settings name no default mode
-  (facts.md). A loaded session resumed its transcript's mode, `auto` (MEASURED, probe S7). A
+  (facts.md). A loaded session reported `auto` (MEASURED, probe S7), but that session had never
+  left `auto`, so the probe cannot tell the transcript's mode from the default; that a load takes
+  the transcript's mode is READ only (the order above). A
   worktree's `defaultMode: "bypassPermissions"` was not honored from the project or the local
   settings file (MEASURED, probes S9c and S9d), where 0.70.0 did start in `bypassPermissions`
   from the local file (MEASURED, captures-0.70.0/s9-perms-local.jsonl:7).
@@ -130,8 +132,8 @@ These add to the Decision above; they are RULEs unless marked otherwise.
    the request runs. The factory then closes the vendor process and rethrows,
    SessionManager.activate appends an error event, and the session does not start; a set_mode
    failure after a successful load does not fall back to a fresh session. The empty
-   acknowledgment is still success: MEASURED, set_mode answered `{}` followed by a
-   `config_option_update` (probes S4b, S6a, S13a).
+   acknowledgment is still success: MEASURED, the `config_option_update` with the new mode
+   arrived during the request and set_mode then answered `{}` (probes S4b, S6a, S13a).
 2. Every vendor session/new and session/load carries the same options (claude.ts,
    vendorSessionMeta):
    - `settings.remoteControlAtStartup: false`. MEASURED, probe S8: no Remote Control (decision
@@ -258,9 +260,9 @@ RULE policy.ts, decisionKind and lessTrusted, at 9f64ddd:
 - Unknown kind: review rejects it. Fix forwards it to a human, but never above what its own kind
   gets, so a fetch, an edit outside the worktree and a plan approval stay rejected. Interactive
   forwards every request to a human anyway; only monad's checks tool is allowed ahead of that
-  (ModeAwarePermissionPolicy.request). A granted request of unknown kind counts as an edit of an
-  allowlist input when its locations name one or are empty (editedExecAllowlistInputs, decision
-  0009).
+  (ModeAwarePermissionPolicy.request). A granted request with no kind always counts as an edit of
+  an allowlist input; one whose kind is present but left unknown by its names counts when its
+  locations name an allowlist input or are empty (editedExecAllowlistInputs, decision 0009).
 - REPORTED: on every captured 0.117.1 request the verdicts and selected options are the same at
   origin/main and at every later commit the Unit 1 verify passes checked (their regression
   runs). A real 0.70.0 request has no `toolCall.name`
