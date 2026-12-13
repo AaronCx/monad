@@ -1626,6 +1626,175 @@ describe("a contradicted or unreadable vendor name never makes a request more tr
 });
 
 /**
+ * Verify finding F3-1. A legacy rule that was there but not in its shape (a
+ * `changes` or `targets` that is not an array, a target that is not an
+ * object) was skipped as if it were absent, so the checks call beside it kept
+ * its trusted name and was allowed in review, fix and interactive, though the
+ * unreadable rule may name another tool. Once an option's `_meta` holds a
+ * `permission` key, the whole shape is required, and anything else is a
+ * malformed claim: no trusted name, so not monad's checks tool, and the
+ * request is decided like any other whose name claims disagree.
+ */
+describe("a legacy rule that is present but not in its shape is a malformed claim", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "monad-malformed-rule-"));
+  const bash = { type: "tool", toolName: "Bash" };
+  const WELL_FORMED = { permission: { changes: [{ targets: [bash] }] } };
+  /** Option `_meta` values no rule can be read from, naming Bash wherever they name a tool. */
+  const MALFORMED: Array<[string, unknown]> = [
+    ["changes is an object", { permission: { changes: { targets: [bash] } } }],
+    ["targets is an object", { permission: { changes: [{ targets: bash }] } }],
+    ["a target is a string", { permission: { changes: [{ targets: ["Bash"] }] } }],
+    ["permission is an array", { permission: [bash] }],
+    ["permission is null", { permission: null }],
+    ["changes is null", { permission: { changes: null } }],
+    ["a change is an array", { permission: { changes: [[{ targets: [bash] }]] } }],
+    ["a change is null", { permission: { changes: [null] } }],
+    ["targets is null", { permission: { changes: [{ targets: null }] } }],
+    ["a target is null", { permission: { changes: [{ targets: [null] }] } }],
+    ["a target has no type", { permission: { changes: [{ targets: [{ toolName: "Bash" }] }] } }],
+    [
+      "a target's type is not a string",
+      { permission: { changes: [{ targets: [{ type: ["tool"], toolName: "Bash" }] }] } },
+    ],
+    ["the option's _meta is an array", [WELL_FORMED]],
+    ["the option's _meta is a string", "Bash"],
+  ];
+
+  /** The request with `meta` on its first allow_always option, or its first option. */
+  function withOptionMeta(params: RequestPermissionRequest, meta: unknown): RequestPermissionRequest {
+    const at = Math.max(
+      params.options.findIndex((option) => option.kind === "allow_always"),
+      0,
+    );
+    return {
+      ...params,
+      options: params.options.map((option, index) =>
+        index === at ? { ...option, _meta: meta as Record<string, unknown> } : option,
+      ),
+    };
+  }
+
+  /** The request with one more options entry that is not an option at all. */
+  function withStrayOption(params: RequestPermissionRequest, stray: unknown): RequestPermissionRequest {
+    return { ...params, options: [...params.options, stray as PermissionOption] };
+  }
+
+  /** The live checks call, and the s6a plan approval, each with every malformed rule. */
+  function malformedCases(): Array<[string, "checks" | "plan", RequestPermissionRequest]> {
+    const cases: Array<[string, "checks" | "plan", RequestPermissionRequest]> = [];
+    for (const [request, base] of [
+      ["checks", checksToolRequest()],
+      ["plan", exitPlanModeRequest()],
+    ] as const) {
+      for (const [label, meta] of MALFORMED) {
+        cases.push([`${request}: ${label}`, request, withOptionMeta(base, meta)]);
+      }
+    }
+    return cases;
+  }
+
+  async function decide(mode: "review" | "fix" | "interactive", params: RequestPermissionRequest) {
+    const { policy, resolved } = makeModePolicy({
+      mode,
+      cwd: worktree,
+      execAllowlist: ["git status"],
+      execAllowlistInputsEdited: false,
+    });
+    const human = humanAnswering("reject");
+    const response = await policy.request(SESSION_ID, params, human.client);
+    return { outcome: response.outcome, by: resolved[0]?.meta.by, asked: human.asked };
+  }
+
+  test("the well-formed rule naming Bash is the contradiction it is compared with", () => {
+    const checks = withOptionMeta(checksToolRequest(), WELL_FORMED);
+    expect(permissionToolNameTrusted(checks)).toBeUndefined();
+    expect(isMonadChecksTool(checks)).toBe(false);
+  });
+
+  test("no malformed rule leaves a trusted name, so the checks call is not monad's", () => {
+    for (const [label, , params] of malformedCases()) {
+      expect([label, permissionToolNameTrusted(params), isMonadChecksTool(params)]).toEqual([
+        label,
+        undefined,
+        false,
+      ]);
+    }
+    // An options entry that is not an option at all says nothing monad can read either.
+    for (const stray of [null, "Bash", [bash]]) {
+      const params = withStrayOption(checksToolRequest(), stray);
+      expect([stray, permissionToolNameTrusted(params), isMonadChecksTool(params)]).toEqual([
+        stray,
+        undefined,
+        false,
+      ]);
+      expect([stray, decideReviewPermission(params).kind]).toEqual([stray, "reject"]);
+      expect([stray, decideFixPermission(params, { worktree, execAllowlist: [] })]).toEqual([
+        stray,
+        { kind: "forward" },
+      ]);
+    }
+  });
+
+  test("review rejects each with the reject option, by policy:review", async () => {
+    for (const [label, , params] of malformedCases()) {
+      expect([label, decideReviewPermission(params).kind]).toEqual([label, "reject"]);
+      expect([label, await decide("review", params)]).toEqual([
+        label,
+        { outcome: { outcome: "selected", optionId: "reject" }, by: "policy:review", asked: 0 },
+      ]);
+    }
+  });
+
+  test("fix and interactive answer each as they answer the well-formed rule naming Bash", async () => {
+    const expected = {
+      // The checks call goes to the human; the plan approval is still a mode switch.
+      checks: {
+        fix: { outcome: { outcome: "selected", optionId: "reject" }, by: "human", asked: 1 },
+        interactive: { outcome: { outcome: "selected", optionId: "reject" }, by: "human", asked: 1 },
+      },
+      plan: {
+        fix: { outcome: { outcome: "selected", optionId: "reject" }, by: "policy:fix", asked: 0 },
+        interactive: { outcome: { outcome: "selected", optionId: "reject" }, by: "human", asked: 1 },
+      },
+    } as const;
+    for (const request of ["checks", "plan"] as const) {
+      const wellFormed = withOptionMeta(request === "checks" ? checksToolRequest() : exitPlanModeRequest(), WELL_FORMED);
+      for (const mode of ["fix", "interactive"] as const) {
+        expect([request, mode, await decide(mode, wellFormed)]).toEqual([request, mode, expected[request][mode]]);
+      }
+    }
+    for (const [label, request, params] of malformedCases()) {
+      for (const mode of ["fix", "interactive"] as const) {
+        expect([label, mode, await decide(mode, params)]).toEqual([label, mode, expected[request][mode]]);
+      }
+    }
+  });
+
+  test("a granted checks call with a malformed rule counts as an edit of the allowlist inputs", () => {
+    const granted = (params: RequestPermissionRequest, optionId: string) => [
+      { kind: "permission_requested", payload: params },
+      {
+        kind: "permission_resolved",
+        payload: {
+          outcome: { outcome: "selected", optionId },
+          by: "human",
+          toolCallId: params.toolCall.toolCallId,
+        },
+      },
+    ];
+    // Recognized, it is monad's own tool and touches nothing.
+    expect(editedExecAllowlistInputs(granted(checksToolRequest(), "allow-once"))).toBe(false);
+    for (const [label, request, params] of malformedCases()) {
+      if (request !== "checks") {
+        continue;
+      }
+      expect([label, editedExecAllowlistInputs(granted(params, "allow-once"))]).toEqual([label, true]);
+      expect([label, editedExecAllowlistInputs(granted(params, "reject"))]).toEqual([label, false]);
+    }
+  });
+});
+
+/**
  * Verify finding V1-1. The rule above made a contradicted or unreadable name
  * claim of unknown kind, and fix forwards an unknown kind to a human. That is
  * more permissive than the reject fix gives the same request's own kind for a

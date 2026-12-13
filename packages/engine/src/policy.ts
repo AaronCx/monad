@@ -426,25 +426,56 @@ function claudeCodeToolNameClaim(params: RequestPermissionRequest): ToolNameClai
  * What each `type: "tool"` target of the 0.70.0 "always allow" rule metadata
  * says, one claim per target: a name, or malformed when its `toolName` is not
  * a non-empty string.
+ *
+ * Once an option's `_meta` holds a `permission` key, the whole shape is
+ * required: `permission` an object, `changes` (when there) an array of
+ * objects, each one's `targets` (when there) an array of objects with a
+ * string `type`. Anything else there is one malformed claim, and so is an
+ * options entry or an option `_meta` that is not an object: an unreadable
+ * rule may name any tool, so it can never count as no rule at all. A target
+ * of another type names no tool and claims nothing.
  */
 function permissionRuleTargetClaims(params: RequestPermissionRequest): ToolNameClaim[] {
   const claims: ToolNameClaim[] = [];
   for (const option of params.options ?? []) {
-    const meta = option._meta as
-      | { permission?: { changes?: { targets?: { type?: unknown; toolName?: unknown }[] }[] } }
-      | null
-      | undefined;
-    const changes = meta?.permission?.changes;
+    if (!isRecord(option)) {
+      claims.push(MALFORMED_CLAIM);
+      continue;
+    }
+    const meta: unknown = option._meta;
+    if (meta === undefined || meta === null) {
+      continue;
+    }
+    if (!isRecord(meta)) {
+      claims.push(MALFORMED_CLAIM);
+      continue;
+    }
+    if (meta.permission === undefined) {
+      continue;
+    }
+    const changes = isRecord(meta.permission) ? meta.permission.changes : null;
+    if (changes === undefined) {
+      continue;
+    }
     if (!Array.isArray(changes)) {
+      claims.push(MALFORMED_CLAIM);
       continue;
     }
     for (const change of changes) {
-      const targets = change?.targets;
+      const targets: unknown = isRecord(change) ? change.targets : null;
+      if (targets === undefined) {
+        continue;
+      }
       if (!Array.isArray(targets)) {
+        claims.push(MALFORMED_CLAIM);
         continue;
       }
       for (const target of targets) {
-        if (target?.type !== "tool") {
+        if (!isRecord(target) || typeof target.type !== "string") {
+          claims.push(MALFORMED_CLAIM);
+          continue;
+        }
+        if (target.type !== "tool") {
           continue;
         }
         const name = target.toolName;
