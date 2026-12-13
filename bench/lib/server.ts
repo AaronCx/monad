@@ -1,0 +1,100 @@
+/** The model server under every harness: where it may be, and what it is. */
+import { existsSync } from "node:fs";
+import { BlockList, isIP } from "node:net";
+import { join } from "node:path";
+import { BENCH_DIR } from "./suites.ts";
+
+export const BUDGET_PATH = join(BENCH_DIR, "budget.json");
+
+const ours = new BlockList();
+ours.addSubnet("127.0.0.0", 8, "ipv4");
+ours.addSubnet("10.0.0.0", 8, "ipv4");
+ours.addSubnet("172.16.0.0", 12, "ipv4");
+ours.addSubnet("192.168.0.0", 16, "ipv4");
+// Tailscale's range.
+ours.addSubnet("100.64.0.0", 10, "ipv4");
+ours.addAddress("::1", "ipv6");
+// Private IPv6, which includes Tailscale's.
+ours.addSubnet("fc00::", 7, "ipv6");
+
+const LOOPBACK_NAMES = ["localhost", "host.docker.internal"];
+
+/**
+ * The model server's base URL, if it is one that cannot send a bill. Other names
+ * are refused even when they point to a private address, because what a name
+ * points to can change.
+ */
+export function checkEndpoint(input: string, budgetPath: string = BUDGET_PATH): URL {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    throw new Error("--endpoint must be a URL, such as http://127.0.0.1:8081/v1");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("--endpoint must be http or https");
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error("--endpoint must be a plain base URL, without a user, a query or a fragment");
+  }
+  url.pathname = url.pathname.replace(/\/+$/, "");
+  if (!url.pathname.endsWith("/v1")) throw new Error("--endpoint must end in /v1");
+
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const version = isIP(host);
+  const allowed = version ? ours.check(host, version === 6 ? "ipv6" : "ipv4") : LOOPBACK_NAMES.includes(host);
+  if (!allowed) {
+    const rule = "only a loopback, private or tailnet address, or host.docker.internal, is free to use";
+    throw new Error(
+      existsSync(budgetPath)
+        ? `${rule}. bench/budget.json is there, but this runner cannot count money yet, so it could not keep to it`
+        : `${rule}. A paid endpoint needs bench/budget.json, which a person has to write`,
+    );
+  }
+  // The proxy runs on this machine, where Docker's name for it does not resolve.
+  if (host === "host.docker.internal") url.hostname = "127.0.0.1";
+  return url;
+}
+
+export interface ServerInfo {
+  /** "llama-server", or "openai-compatible" when the server does not say what it is. */
+  kind: string;
+  build: string | null;
+  /** The window of one slot, in tokens. */
+  context_window: number | null;
+  slots: number | null;
+  /** In general terms. The address stays out of every file. */
+  where: "this machine" | "another machine on the private network";
+}
+
+const get = async (url: string): Promise<any> => {
+  const answer = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: "manual" });
+  if (!answer.ok) throw new Error(`status ${answer.status}`);
+  return answer.json();
+};
+
+/** Whether the server is up and has finished loading its model. */
+export async function serverAnswers(endpoint: URL): Promise<boolean> {
+  return get(`${endpoint.href}/models`).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** Asks the server what it is, and checks that it serves the model the rows will name. */
+export async function inspectServer(endpoint: URL, model: string): Promise<ServerInfo> {
+  const models = (await get(`${endpoint.href}/models`)) as { data?: { id: string }[] };
+  const ids = (models.data ?? []).map((entry) => entry.id);
+  if (!ids.includes(model)) throw new Error(`the server does not list ${model}; it has ${ids.join(", ") || "no model"}`);
+  const local = LOOPBACK_NAMES.includes(endpoint.hostname) || /^127\.|^\[::1\]$/.test(endpoint.hostname);
+  const where = local ? "this machine" : "another machine on the private network";
+  const props = await get(endpoint.href.replace(/\/v1$/, "/props")).catch(() => undefined);
+  if (typeof props?.build_info !== "string") {
+    return { kind: "openai-compatible", build: null, context_window: null, slots: null, where };
+  }
+  return {
+    kind: "llama-server",
+    build: props.build_info,
+    context_window: props.default_generation_settings?.n_ctx ?? null,
+    slots: props.total_slots ?? null,
+    where,
+  };
+}

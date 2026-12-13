@@ -1,0 +1,186 @@
+/**
+ * What a run leaves behind, in bench/results/:
+ *
+ * - `<run>.jsonl`, one row per trial. The run is named after the day it started,
+ *   with a number after the second run of a day.
+ * - `<run>.run.json`, what was run and on what, so that rows can be read later.
+ */
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  truncateSync,
+  writeSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { ServerInfo } from "./server.ts";
+import { BENCH_DIR, type SuiteName } from "./suites.ts";
+
+export const RESULTS_DIR = join(BENCH_DIR, "results");
+
+/** Starts the `error` of a trial that has no valid result. Nothing else may start with it. */
+export const INFRASTRUCTURE = "infrastructure: ";
+
+/** The fields are fixed by the R1 brief. */
+export interface Row {
+  dataset: string;
+  dataset_version: string;
+  split: SuiteName;
+  /** For holdout rows an opaque label, see rowTaskId. */
+  task_id: string;
+  harness: string;
+  harness_version: string;
+  monad_commit: string | null;
+  model: string;
+  endpoint_kind: string;
+  trial: number;
+  passed: boolean;
+  /** Includes cached tokens. Null when it is not known, never zero. */
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+  /** The agent's own time: no setup, no tests. */
+  wall_ms: number | null;
+  scaffold_tokens: number | null;
+  error: string | null;
+  /** The cap that was set for every harness; null is no cap. */
+  agent_timeout_cap_s: number | null;
+}
+
+export const isInfrastructure = (row: Pick<Row, "error">): boolean => row.error?.startsWith(INFRASTRUCTURE) ?? false;
+
+/**
+ * A holdout row does not name its task. The label is stable, so rows still group
+ * by task, and whoever opens a results file learns nothing about which holdout
+ * tasks fail. It keeps people and agents from reading it by accident; it is not a
+ * secret.
+ */
+export function rowTaskId(split: SuiteName, id: string): string {
+  if (split === "dev") return id;
+  return `holdout-${createHash("sha256").update(`holdout row:${id}`).digest("hex").slice(0, 12)}`;
+}
+
+/** Everything that has to be equal for two parts of a run to be one run. */
+export interface Plan {
+  split: SuiteName;
+  /** Fewer than the suite has only in a try-out (`--limit`). */
+  tasks: number;
+  trials: number;
+  agent_timeout_cap_s: number | null;
+  max_attempts: number;
+  dataset: string;
+  dataset_version: string;
+  dataset_release: string;
+  model: string;
+  context_window: number;
+  max_output_tokens: number;
+  sampling: Record<string, number>;
+  server: ServerInfo;
+  harnesses: { id: string; version: string }[];
+  /** Harness id to the reason it is not in this run. */
+  excluded: Record<string, string>;
+}
+
+/** The machine in general terms: nothing that tells whose it is. */
+export interface Machine {
+  processor: string;
+  memory_gb: number;
+  system: string;
+  docker: string;
+}
+
+export interface RunManifest {
+  plan: Plan;
+  machine: Machine;
+  /** Commit of this repo that the runner came from. */
+  tooling_commit: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface Run {
+  name: string;
+  manifest: RunManifest;
+  rows: Row[];
+}
+
+export const rowsPath = (resultsDir: string, run: string): string => join(resultsDir, `${run}.jsonl`);
+export const manifestPath = (resultsDir: string, run: string): string => join(resultsDir, `${run}.run.json`);
+
+function writeAndSync(path: string, flag: "a" | "w", text: string): void {
+  const file = openSync(path, flag);
+  try {
+    writeSync(file, text);
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** Appends one line and waits until it is on the disk, so that a power cut costs at most one trial. */
+export function appendLine(path: string, value: object): void {
+  writeAndSync(path, "a", `${JSON.stringify(value)}\n`);
+}
+
+/** Replaces a JSON file in one step: after a power cut there is the old one or the new one. */
+export function writeJson(path: string, value: object): void {
+  writeAndSync(`${path}.tmp`, "w", `${JSON.stringify(value, null, 2)}\n`);
+  renameSync(`${path}.tmp`, path);
+}
+
+/** Cuts off a last line that was not written to its end. Returns whether there was one. */
+export function repairTail(path: string): boolean {
+  if (!existsSync(path)) return false;
+  const bytes = readFileSync(path);
+  const end = bytes.lastIndexOf(0x0a) + 1;
+  if (end === bytes.length) return false;
+  truncateSync(path, end);
+  return true;
+}
+
+/** Every line counts: one that cannot be read is an error, not a trial less. */
+export function readLines<T>(path: string): T[] {
+  if (!existsSync(path)) return [];
+  const lines = readFileSync(path, "utf8").split(/\r?\n/);
+  return lines
+    .filter((line) => line !== "")
+    .map((line, index) => {
+      try {
+        return JSON.parse(line) as T;
+      } catch {
+        throw new Error(`line ${index + 1} of ${path} is not JSON`);
+      }
+    });
+}
+
+const RUN_NAME = /^(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.run\.json$/;
+
+/** All runs, oldest first. */
+export function readRuns(resultsDir: string = RESULTS_DIR): Run[] {
+  const names = existsSync(resultsDir) ? readdirSync(resultsDir) : [];
+  return names
+    .flatMap((file) => {
+      const [, day, number] = RUN_NAME.exec(file) ?? [];
+      return day ? [{ name: file.slice(0, -".run.json".length), day, number: Number(number ?? 1) }] : [];
+    })
+    .sort((a, b) => a.day.localeCompare(b.day) || a.number - b.number)
+    .map(({ name }) => ({
+      name,
+      manifest: JSON.parse(readFileSync(manifestPath(resultsDir, name), "utf8")) as RunManifest,
+      rows: readLines<Row>(rowsPath(resultsDir, name)),
+    }));
+}
+
+export function nextRunName(resultsDir: string, now: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  for (let number = 1; ; number++) {
+    const name = number === 1 ? day : `${day}-${number}`;
+    if (!existsSync(manifestPath(resultsDir, name))) return name;
+  }
+}
