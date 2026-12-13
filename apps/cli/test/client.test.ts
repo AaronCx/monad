@@ -211,5 +211,8 @@ describe("claudeAgentBinHint", () => {
         expect([name, existsSync(join(scratchRoot, "HINT-CANARY"))]).toEqual([name, false]);
       }
     },
+    // Three PowerShell starts, the first one cold: 5.9 s on one of GitHub's
+    // Ubuntu runners, past bun's default timeout of 5 s.
+    60_000,
   );
 });
