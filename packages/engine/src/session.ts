@@ -644,7 +644,9 @@ export class SessionManager {
    * mode fails, the backend is stopped with an error event, the way a failed
    * setMode stops it, and the next prompt starts one that sets the stored
    * mode or fails. The update that reported the switch is already in the
-   * log, just before this event.
+   * log, just before this event. When the store fails while answering
+   * (reading the record, or writing any of these events), the backend is
+   * stopped too, and the store's error goes to the daemon log.
    *
    * Bounded: within one turn monad sets the mode again on one backend at
    * most MAX_VENDOR_MODE_RESTORES_PER_TURN times. The next report after
@@ -657,8 +659,22 @@ export class SessionManager {
     const session = this.live.get(id);
     const backend =
       session?.backend ?? (await session?.backendStarting?.catch(() => undefined));
-    const record = this.store.get(id);
-    if (!session || !backend?.setSessionMode || !record) {
+    if (!session || !backend?.setSessionMode) {
+      return;
+    }
+    let record: SessionRecord | undefined;
+    try {
+      record = this.store.get(id);
+    } catch (error) {
+      // Without the record monad cannot set the session's own mode again,
+      // so the vendor does not keep running in the one it switched to. The
+      // store's error goes to the daemon log (onVendorModeChange).
+      if (this.live.get(id)?.backend === backend) {
+        await this.dropBackend(id);
+      }
+      throw error;
+    }
+    if (!record) {
       return;
     }
     const left = `the vendor switched this session to its "${reportedModeId}" mode, which monad's ${record.mode} mode does not allow`;
@@ -695,10 +711,6 @@ export class SessionManager {
       stillReported = await backend.setSessionMode(record.mode, {
         leavingVendorModeId: reportedModeId,
       });
-      this.appendAndPublish(id, "error", {
-        message: `${left}; monad set the session's mode again`,
-        reportedModeId,
-      });
     } catch (error) {
       // The reason first, then the stop whether or not it was written, as
       // above.
@@ -714,6 +726,21 @@ export class SessionManager {
         }
       }
       return;
+    }
+    try {
+      this.appendAndPublish(id, "error", {
+        message: `${left}; monad set the session's mode again`,
+        reportedModeId,
+      });
+    } catch (error) {
+      // The set_mode took, but the log cannot say so. The backend is
+      // stopped rather than run on with a transcript that does not show
+      // what monad did to it; nothing claims the set_mode failed, and the
+      // store's error goes to the daemon log (onVendorModeChange).
+      if (this.live.get(id)?.backend === backend) {
+        await this.dropBackend(id);
+      }
+      throw error;
     }
     // The vendor's last report during that set_mode still named a mode the
     // session does not allow. It is answered here, after the event above,

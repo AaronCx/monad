@@ -490,6 +490,74 @@ describe("a vendor mode the session does not allow", () => {
       expect([label, messages]).toEqual([label, [...logged, "ACP connection closed"]]);
     }
   });
+
+  /** A store whose record read can be made to fail, and that cannot write "set again". */
+  class AnsweringFailsStore extends SessionStore {
+    failGet = false;
+
+    override get(id: string) {
+      if (this.failGet) {
+        throw new Error("database is locked");
+      }
+      return super.get(id);
+    }
+
+    override append(sessionId: string, kind: EventRecord["kind"], payload: unknown): EventRecord {
+      const message = (payload as { message?: unknown } | null)?.message;
+      if (kind === "error" && String(message).includes("monad set the session's mode again")) {
+        throw new Error("database or disk is full");
+      }
+      return super.append(sessionId, kind, payload);
+    }
+  }
+
+  test("a store that fails while monad answers the vendor's switch never leaves the vendor in that mode", async () => {
+    // A failed read of the record before setting the mode again returned
+    // with only a daemon log line, leaving the vendor in the mode it
+    // switched to. A failed write of "set again" after a set_mode that took
+    // was logged as a failed set_mode.
+    const cases = [
+      { label: "the record cannot be read", failGet: true, modesSet: [], daemonLog: "database is locked" },
+      {
+        label: "setting the mode again cannot be written",
+        failGet: false,
+        modesSet: ["interactive"],
+        daemonLog: "database or disk is full",
+      },
+    ];
+    for (const { label, failGet, modesSet, daemonLog } of cases) {
+      const dir = mkdtempSync(join(tmpdir(), "monad-session-"));
+      dirs.push(dir);
+      const store = new AnsweringFailsStore({ dbPath: join(dir, "monad.db") });
+      stores.push(store);
+      const { manager, backends } = makeModalManager(store);
+      const record = await manager.create({ cwd: "/tmp/repo" });
+      const backend = backends[0]!;
+
+      const log = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        store.failGet = failGet;
+        backend.hooks.onVendorModeChange("auto");
+        await Bun.sleep(5);
+        store.failGet = false;
+        expect([label, log.mock.calls.map(([line]) => String(line))]).toEqual([
+          label,
+          [expect.stringContaining(daemonLog)],
+        ]);
+      } finally {
+        store.failGet = false;
+        log.mockRestore();
+      }
+      expect([label, backend.modesSet, backend.closed, manager.activeBackends()]).toEqual([
+        label,
+        modesSet,
+        true,
+        [],
+      ]);
+      // Nothing in the log says a set_mode failed: none did.
+      expect([label, errorPayloads(store.replay(record.id))]).toEqual([label, []]);
+    }
+  });
 });
 
 /**
