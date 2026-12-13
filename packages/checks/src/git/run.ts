@@ -178,14 +178,15 @@ async function execGit(
   safeEnv?: Record<string, string>,
 ): Promise<GitOutput> {
   const argv = [...SAFE_GIT_ARGS, ...args];
-  const env = { ...process.env, ...(safeEnv ?? (await safeGitEnv(cwd))) };
+  // GIT_DIFF_OPTS wins over the --unified a diff is asked for with.
+  const env = { ...process.env, ...(safeEnv ?? (await safeGitEnv(cwd))), GIT_DIFF_OPTS: "" };
   const options = { cwd, env, maxBuffer: 64 * 1024 * 1024, windowsHide: true, encoding: "buffer" } as const;
   return new Promise((resolve) => {
     execFile("git", argv, options, (error, stdout, stderr) => {
       if (error) {
-        // Named by its subcommand, which follows a leading "-c name=value".
+        // Named by its subcommand, which follows any "-c name=value" pairs.
         // A git that could not start, or printed too much, left no stderr.
-        const name = args[args[0] === "-c" ? 2 : 0];
+        const name = args.find((arg, i) => arg !== "-c" && args[i - 1] !== "-c");
         const reason = String(stderr).trim() || String(error);
         resolve({ stdout, error: new Error(`git ${name} failed: ${reason}`) });
       } else {

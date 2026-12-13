@@ -19,6 +19,9 @@ interface DiffEntry {
 /** The listing parseRaw reads: the blob ids whole, the paths as stored. */
 const RAW = ["--raw", "-z", "--no-abbrev"];
 
+/** The patches splitPatchByFile reads. Not in DIFF: it makes --raw print them too. */
+const PATCH = ["--unified=3"];
+
 /** A regular file (100644, 100755) or a symlink; a submodule is 160000. */
 function isBlobMode(mode: string): boolean {
   return mode.startsWith("100") || mode === "120000";
@@ -59,17 +62,43 @@ function parseRaw(output: string): DiffEntry[] {
 }
 
 /**
- * `git diff` by git itself, with the file names in its patch printed raw.
+ * `git diff` by git itself, printed the way the parsers here read it, which is
+ * git's own default, whatever the user's config says.
  *
  * No external diff and no textconv driver: the worktree's .gitattributes
  * picks one of the user's drivers for any file, git runs it, and what it
  * prints takes the place of the added lines.
  *
+ * Each option after those overrides a setting (diff.noprefix,
+ * diff.mnemonicPrefix, color.ui and so on) that changes what is printed. Under
+ * some no patch is recognized, and every changed file is scanned whole. Others
+ * move the hunks away from those GitHub shows, where a review comment has to
+ * sit. A submodule's `ignore`, which the pull request sets in .gitmodules too,
+ * leaves its entry out.
+ *
  * Names come as the -z entries have them. git still quotes a name holding a
  * double quote, a backslash or a control character, and splitPatchByFile
  * leaves those unkeyed.
  */
-const DIFF = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv"];
+const DIFF = [
+  "-c",
+  "core.quotePath=false",
+  "-c",
+  "diff.suppressBlankEmpty=false",
+  "diff",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-color",
+  "--no-relative",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+  "--find-renames",
+  "--inter-hunk-context=0",
+  "--diff-algorithm=default",
+  "--indent-heuristic",
+  "--submodule=short",
+  "--ignore-submodules=none",
+];
 
 function statusFromCode(code: string): ChangedFile["status"] {
   switch (code[0]) {
@@ -182,7 +211,7 @@ async function linesAddedTo(
   if (oldBlob === undefined) {
     return undefined;
   }
-  const patch = await tryRunGit([...DIFF, "--text", oldBlob, blob], cwd);
+  const patch = await tryRunGit([...DIFF, ...PATCH, "--text", oldBlob, blob], cwd);
   return patch === undefined ? undefined : parseAddedLines(patch);
 }
 
@@ -235,7 +264,7 @@ async function buildChangedFiles(
 export async function getStagedDiff(cwd: string): Promise<ChangedFile[]> {
   const [rawOutput, diffOutput] = await Promise.all([
     runGit([...DIFF, "--cached", ...RAW], cwd),
-    runGit([...DIFF, "--cached"], cwd),
+    runGit([...DIFF, ...PATCH, "--cached"], cwd),
   ]);
 
   const entries = parseRaw(rawOutput);
@@ -266,7 +295,7 @@ export async function diffBetween(
 ): Promise<ChangedFile[]> {
   const [rawOutput, diffOutput] = await Promise.all([
     runGit([...DIFF, ...RAW, baseSha, headSha], cwd),
-    runGit([...DIFF, baseSha, headSha], cwd),
+    runGit([...DIFF, ...PATCH, baseSha, headSha], cwd),
   ]);
 
   const entries = parseRaw(rawOutput);
@@ -284,15 +313,17 @@ export async function getBranchDiff(branch: string, cwd: string): Promise<Change
 /**
  * Commits in baseSha..headSha, oldest first. Feeds the agent_patterns check;
  * uses NUL-separated fields so commit subjects with any printable characters
- * survive parsing.
+ * survive parsing. log.showSignature would print lines of its own between
+ * them.
  */
 export async function commitsBetween(
   baseSha: string,
   headSha: string,
   cwd: string,
 ): Promise<CommitInfo[]> {
+  const format = "--format=%H%x00%s%x00%an%x00%cI";
   const output = await runGit(
-    ["log", "--reverse", "--format=%H%x00%s%x00%an%x00%cI", `${baseSha}..${headSha}`],
+    ["log", "--no-show-signature", "--reverse", format, `${baseSha}..${headSha}`],
     cwd,
   );
   return output

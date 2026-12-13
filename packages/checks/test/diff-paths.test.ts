@@ -264,7 +264,7 @@ test("the content of a file that became a symlink is the link's target", async (
   ]);
 });
 
-test("a removed file and a submodule have no content to read, with or without a patch", async () => {
+test("a removed file and a submodule have no content to read", async () => {
   const removal = treeRepo([['a"b.ts', "gone\n"]], []);
   const removed = await diffBetween(removal.baseSha, removal.headSha, removal.dir);
   expect(removed.map((f) => [f.path, f.status, f.patch, f.content])).toEqual([
@@ -273,10 +273,12 @@ test("a removed file and a submodule have no content to read, with or without a 
 
   const { dir } = baseRepo({});
   git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},sub`);
-  expect((await getStagedDiff(dir)).map((f) => [f.path, f.content])).toEqual([["sub", ""]]);
-  // With this setting git prints a summary where the patch would be.
+  const staged = await getStagedDiff(dir);
+  expect(staged.map((f) => [f.path, f.content])).toEqual([["sub", ""]]);
+  expect(staged[0]?.patch).toContain("+Subproject commit 1111");
+  // git's own diff has a summary where the patch is, with this setting.
   git(dir, "config", "diff.submodule", "log");
-  expect((await getStagedDiff(dir)).map((f) => [f.path, f.patch, f.content])).toEqual([["sub", "", ""]]);
+  expect(await getStagedDiff(dir)).toEqual(staged);
 });
 
 describe("the staged diff", () => {
