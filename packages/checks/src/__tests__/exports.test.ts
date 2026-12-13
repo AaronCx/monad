@@ -80,6 +80,9 @@ describe("Engine public exports", () => {
       "splitPatchByFile",
       "commitsBetween",
       "detectDefaultBranch",
+      // The engine's git commands and an untrusted vendor's carry them too.
+      "SAFE_GIT_ARGS",
+      "SAFE_GIT_CONFIG",
       "createChecksMcpServer",
       "formatChecksTable",
       "formatChecksMarkdown",

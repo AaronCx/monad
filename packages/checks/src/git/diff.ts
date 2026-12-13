@@ -1,28 +1,8 @@
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseAddedLines } from "../diff/parse";
 import type { ChangedFile, CommitInfo } from "../types";
-
-// node child_process (works under both node and bun): a published CLI may run
-// under node, where Bun.spawn does not exist.
-function runGit(args: string[], cwd: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      // Named by its subcommand, which follows a leading "-c name=value".
-      if (error) reject(new Error(`git ${args[args[0] === "-c" ? 2 : 0]} failed: ${String(stderr).trim()}`));
-      else resolve(stdout);
-    });
-  });
-}
-
-async function tryRunGit(args: string[], cwd: string): Promise<string | undefined> {
-  try {
-    return await runGit(args, cwd);
-  } catch {
-    return undefined;
-  }
-}
+import { runGit, tryRunGit } from "./run";
 
 /**
  * Entries of `git diff --name-status -z`. Its fields end in NUL, so paths
@@ -47,11 +27,17 @@ function parseNameStatus(output: string): { status: string; path: string }[] {
 }
 
 /**
- * `git diff` with the file names in its patch printed raw, as the -z entries
- * have them. git still quotes a name holding a double quote, a backslash or
- * a control character, and splitPatchByFile leaves those unkeyed.
+ * `git diff` by git itself, with the file names in its patch printed raw.
+ *
+ * No external diff and no textconv driver: the worktree's .gitattributes
+ * picks one of the user's drivers for any file, git runs it, and what it
+ * prints takes the place of the added lines.
+ *
+ * Names come as the -z entries have them. git still quotes a name holding a
+ * double quote, a backslash or a control character, and splitPatchByFile
+ * leaves those unkeyed.
  */
-const RAW_NAMES_DIFF = ["-c", "core.quotePath=false", "diff"];
+const DIFF = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv"];
 
 function statusFromCode(code: string): ChangedFile["status"] {
   switch (code[0]) {
@@ -166,8 +152,8 @@ async function buildChangedFiles(
 
 export async function getStagedDiff(cwd: string): Promise<ChangedFile[]> {
   const [nameStatusOutput, diffOutput] = await Promise.all([
-    runGit(["diff", "--cached", "--name-status", "-z"], cwd),
-    runGit([...RAW_NAMES_DIFF, "--cached"], cwd),
+    runGit([...DIFF, "--cached", "--name-status", "-z"], cwd),
+    runGit([...DIFF, "--cached"], cwd),
   ]);
 
   const entries = parseNameStatus(nameStatusOutput);
@@ -199,8 +185,8 @@ export async function diffBetween(
   cwd: string,
 ): Promise<ChangedFile[]> {
   const [nameStatusOutput, diffOutput] = await Promise.all([
-    runGit(["diff", "--name-status", "-z", baseSha, headSha], cwd),
-    runGit([...RAW_NAMES_DIFF, baseSha, headSha], cwd),
+    runGit([...DIFF, "--name-status", "-z", baseSha, headSha], cwd),
+    runGit([...DIFF, baseSha, headSha], cwd),
   ]);
 
   const entries = parseNameStatus(nameStatusOutput);

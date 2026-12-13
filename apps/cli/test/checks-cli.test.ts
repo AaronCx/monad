@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeFixtureRepo, type FixtureRepo } from "../../../packages/checks/test/fixtures/make-repo";
@@ -111,4 +112,67 @@ describe("monad checks", () => {
     expect(result.stderr).toContain("monad: unknown check semantic");
     expect(result.stderr).not.toContain("at ");
   });
+});
+
+/**
+ * The pre-commit hook of docs/checks.md, fired by a real `git commit`. The
+ * checks' own git commands run no hook (decision record 0009), and that must
+ * not reach the commit that started them: the user's hook still runs, and
+ * what it checks is the index being committed.
+ */
+describe("monad checks --staged as the user's pre-commit hook", () => {
+  const SECRET = 'export const api_key = "synthetic-fixture-credential-002";\n';
+  let root: string;
+  let main: string;
+
+  const gitIn = (cwd: string, ...args: string[]) => {
+    const proc = Bun.spawnSync(["git", "-c", "user.name=f", "-c", "user.email=f@example.invalid", ...args], {
+      cwd,
+      env: { ...process.env },
+    });
+    return { code: proc.exitCode, output: `${proc.stdout}${proc.stderr}` };
+  };
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "monad-pre-commit-"));
+    main = join(root, "main");
+    mkdirSync(join(main, ".husky"), { recursive: true });
+    gitIn(main, "init", "-q", "-b", "main");
+    gitIn(main, "config", "core.autocrlf", "false");
+    writeFileSync(join(main, "a.ts"), "export const a = 1;\n");
+    // sh runs it on every OS: quoted, with forward slashes.
+    const command = [process.execPath, CLI_MAIN].map((p) => `'${p.replaceAll("\\", "/")}'`).join(" ");
+    const hook = join(main, ".husky", "pre-commit");
+    writeFileSync(hook, `#!/bin/sh\nexec ${command} checks --staged --only secrets,file_patterns\n`);
+    chmodSync(hook, 0o755);
+    gitIn(main, "add", "-A");
+    gitIn(main, "update-index", "--chmod=+x", ".husky/pre-commit");
+    expect(gitIn(main, "commit", "-q", "-m", "base").code).toBe(0);
+    // Relative, as husky sets it, so a linked worktree has the hook too.
+    gitIn(main, "config", "core.hooksPath", ".husky");
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test.each(["the main checkout", "a linked worktree"])("in %s", (where) => {
+    let cwd = main;
+    if (where === "a linked worktree") {
+      cwd = join(root, "linked");
+      expect(gitIn(main, "worktree", "add", "-q", "-b", "linked", cwd).code).toBe(0);
+    }
+    writeFileSync(join(cwd, "b.ts"), `// ${where}\n`);
+    gitIn(cwd, "add", "b.ts");
+    const clean = gitIn(cwd, "commit", "-m", "clean");
+    expect(clean.output).toContain("No secrets detected");
+    expect(clean.code).toBe(0);
+
+    // -a commits from an index of its own, which only the hook's environment names.
+    writeFileSync(join(cwd, "b.ts"), SECRET);
+    const blocked = gitIn(cwd, "commit", "-a", "-m", "secret");
+    expect(blocked.output).toContain("b.ts:1");
+    expect(blocked.code).not.toBe(0);
+    expect(gitIn(cwd, "log", "--format=%s", "-1").output.trim()).toBe("clean");
+  }, 60_000);
 });

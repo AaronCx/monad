@@ -57,6 +57,7 @@ export {
   commitsBetween,
   detectDefaultBranch,
 } from "./git/diff";
+export { SAFE_GIT_ARGS, SAFE_GIT_CONFIG } from "./git/run";
 
 // Session-bound MCP surface and shared rendering
 export { createChecksMcpServer } from "./mcp";

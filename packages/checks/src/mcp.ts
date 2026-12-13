@@ -17,6 +17,7 @@ import {
 } from "./config/loader";
 import { deepMerge } from "./config/merge";
 import { detectDefaultBranch, diffBetween } from "./git/diff";
+import { tryRunGit } from "./git/run";
 import { formatChecksMarkdown } from "./render";
 import type { ChangedFile, CheckType, PipelineConfig } from "./types";
 
@@ -230,12 +231,7 @@ async function resolveDiff(
   if (!branch) {
     return { files: [] };
   }
-  const { execFile } = await import("node:child_process");
-  const mergeBase = await new Promise<string | undefined>((resolve) => {
-    execFile("git", ["merge-base", branch, "HEAD"], { cwd: binding.cwd, windowsHide: true }, (error, stdout) => {
-      resolve(error ? undefined : stdout.trim());
-    });
-  });
+  const mergeBase = (await tryRunGit(["merge-base", branch, "HEAD"], binding.cwd))?.trim();
   if (!mergeBase) {
     return { files: [] };
   }

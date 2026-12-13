@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
+import { runGit } from "../git/run";
 import type { PipelineConfig } from "../types";
 import { getDefaultConfig } from "./defaults";
 import { parseConfigWithWarnings } from "./parser";
@@ -80,23 +81,8 @@ function isMissingPathError(stderr: string): boolean {
   return (
     /does not exist in/.test(stderr) ||
     /exists on disk, but not in/.test(stderr) ||
-    /^fatal: path .* does not exist/m.test(stderr)
+    /fatal: path .* does not exist/.test(stderr)
   );
-}
-
-/** Runs git and resolves with stdout, or rejects with the trimmed stderr. */
-function runGit(cwd: string, args: string[]): Promise<{ stdout: string }> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    void import("node:child_process").then(({ execFile }) => {
-      execFile("git", args, { cwd, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-        if (error) {
-          rejectPromise(new Error(String(stderr).trim() || String(error)));
-        } else {
-          resolvePromise({ stdout });
-        }
-      });
-    });
-  });
 }
 
 /**
@@ -108,7 +94,7 @@ function runGit(cwd: string, args: string[]): Promise<{ stdout: string }> {
  */
 async function assertRefResolves(cwd: string, ref: string): Promise<void> {
   try {
-    await runGit(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    await runGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd);
   } catch (error) {
     throw new Error(
       `cannot read config at ${ref}: the ref does not resolve in ${cwd} (${String(
@@ -125,26 +111,15 @@ async function assertRefResolves(cwd: string, ref: string): Promise<void> {
  * hide the fact that monad never read the rules it claimed to read.
  */
 async function showAtRef(cwd: string, ref: string, path: string): Promise<string | undefined> {
-  const { execFile } = await import("node:child_process");
-  return await new Promise<string | undefined>((resolve, reject) => {
-    execFile(
-      "git",
-      ["show", `${ref}:${path}`],
-      { cwd, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
-      (error, stdout, stderr) => {
-        if (!error) {
-          resolve(stdout);
-          return;
-        }
-        const message = String(stderr).trim();
-        if (isMissingPathError(message)) {
-          resolve(undefined);
-          return;
-        }
-        reject(new Error(`git show ${ref}:${path} failed: ${message || String(error)}`));
-      },
-    );
-  });
+  try {
+    return await runGit(["show", `${ref}:${path}`], cwd);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (isMissingPathError(message)) {
+      return undefined;
+    }
+    throw new Error(`cannot read ${path} at ${ref}: ${message}`);
+  }
 }
 
 /**

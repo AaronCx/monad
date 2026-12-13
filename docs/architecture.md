@@ -60,14 +60,15 @@ Decision record 0009 has the reasoning.
 
 git executes code too, and takes part of it from the directory it runs in: hooks under a relative
 `core.hooksPath` (husky v9 sets one), a `core.fsmonitor` command, the config of a directory built
-like a bare repository. The git commands the engine runs for itself (fetching, `worktree add`, the
-fix branch) therefore run no hook and no fsmonitor, the user's own included, and refuse such a
-directory, in every session. The vendor of an untrusted session gets the same three settings in its
-environment, because it runs read-only git such as `git status` without asking monad; a commit a
-human approves in such a session runs no hook either. A trusted session gets none of them. Its
-worktree already runs code with no human (the install, the checks, `bun run test`), so there code
-the agent or the pull request wrote can also run through git, and the user's own hooks run on its
-commits.
+like a bare repository. The git commands monad runs for itself (fetching, `worktree add`, the fix
+branch, the diffs the checks read) therefore run no hook and no fsmonitor, the user's own included,
+and refuse such a directory, in every session; the checks' diffs also use no external diff and no
+textconv driver, which the pull request's `.gitattributes` could pick. The vendor of an untrusted
+session gets the same three settings in its environment, because it runs read-only git such as
+`git status` without asking monad; a commit a human approves in such a session runs no hook either.
+A trusted session gets none of them. Its worktree already runs code with no human (the install, the
+checks, `bun run test`), so there code the agent or the pull request wrote can also run through
+git, and the user's own hooks run on its commits.
 
 The vendor agent is a second boundary. It runs monad's prompt but it is a process monad does not
 control, and whatever monad puts in its `mcpServers` config is handed to that process. (Up to
