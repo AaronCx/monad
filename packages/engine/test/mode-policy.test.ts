@@ -1185,7 +1185,7 @@ describe("a missing tool kind is the least trusted kind", () => {
     }
   });
 
-  test("fix forwards every request with no kind, even an in-worktree write or an allowlisted command", () => {
+  test("fix forwards every request with no kind but a named plan approval, even an in-worktree write or an allowlisted command", () => {
     const worktree = mkdtempSync(join(tmpdir(), "monad-fix-kindless-"));
     const context = { worktree, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
     // With their kinds, these two would be allowed without a human.
@@ -1194,6 +1194,15 @@ describe("a missing tool kind is the least trusted kind", () => {
       kind: "allow",
     });
     for (const params of kindlessFixtures(worktree)) {
+      if (params.toolCall.name === "ExitPlanMode") {
+        // Its vendor name says what it is, so it is answered as the mode
+        // switch it is: rejected, never handed to a human as an unknown.
+        expect(decideFixPermission(params, context)).toMatchObject({
+          kind: "reject",
+          preferOptionIds: PLAN_MODE_REJECT_OPTION_IDS,
+        });
+        continue;
+      }
       expect(decideFixPermission(params, context)).toEqual({ kind: "forward" });
     }
   });
@@ -1213,7 +1222,14 @@ describe("a missing tool kind is the least trusted kind", () => {
           execAllowlistInputsEdited: false,
         });
         const human = humanAnswering("reject");
-        await policy.request(SESSION_ID, params, human.client);
+        const response = await policy.request(SESSION_ID, params, human.client);
+        if (mode === "fix" && params.toolCall.name === "ExitPlanMode") {
+          // fix answers a named plan approval itself, with its reject option.
+          expect(human.asked).toBe(0);
+          expect(response.outcome).toEqual({ outcome: "selected", optionId: "reject" });
+          expect(resolved[0]?.meta.by).toBe("policy:fix");
+          continue;
+        }
         expect(human.asked).toBe(1);
         expect(resolved[0]?.meta.by).toBe("human");
       }
@@ -1239,6 +1255,126 @@ describe("a missing tool kind is the least trusted kind", () => {
     // The same request with its kind is a plain source edit and does not count.
     const withKind = { kind: "permission_requested", payload: writeRequest("/wt") };
     expect(editedExecAllowlistInputs([withKind, resolution("allow-once")])).toBe(false);
+  });
+});
+
+/**
+ * Verify finding F2. The review and fix policies allowed every read, search
+ * or think request and recognized a plan approval by kind alone. The kind is
+ * a label the adapter computes; toolCall.name is the vendor-anchored identity,
+ * and where the two disagree the name decides, in the denying direction.
+ */
+describe("the trusted tool name outranks a contradicting kind", () => {
+  const worktree = mkdtempSync(join(tmpdir(), "monad-name-over-kind-"));
+  const fixContext = { worktree, execAllowlist: ["git status"], execAllowlistInputsEdited: false };
+
+  /** The s6a ExitPlanMode request, real options in their real order, relabeled. */
+  function exitPlanAs(kind: ToolCallUpdate["kind"] | "missing"): RequestPermissionRequest {
+    const params = exitPlanModeRequest();
+    return kind === "missing" ? withoutKind(params) : withToolCall(params, { kind });
+  }
+
+  /** A mode-aware policy in `mode` and a human who would decline if asked. */
+  async function decide(mode: "review" | "fix" | "interactive", params: RequestPermissionRequest) {
+    const { policy, resolved } = makeModePolicy({
+      mode,
+      cwd: worktree,
+      execAllowlist: ["git status"],
+      execAllowlistInputsEdited: false,
+    });
+    const human = humanAnswering("reject");
+    const response = await policy.request(SESSION_ID, params, human.client);
+    return { response, by: resolved[0]?.meta.by, asked: human.asked };
+  }
+
+  test("ExitPlanMode labeled think or with no kind is answered as a mode switch", () => {
+    for (const kind of ["think", "missing"] as const) {
+      const params = exitPlanAs(kind);
+      const switchVerdict = { kind: "reject", preferOptionIds: PLAN_MODE_REJECT_OPTION_IDS };
+      expect(decideReviewPermission(params)).toMatchObject(switchVerdict);
+      expect(decideFixPermission(params, fixContext)).toMatchObject(switchVerdict);
+    }
+  });
+
+  test("review, fix and interactive: ExitPlanMode labeled think or with no kind never leaves plan mode", async () => {
+    for (const kind of ["think", "missing"] as const) {
+      for (const mode of ["review", "fix"] as const) {
+        const { response, by, asked } = await decide(mode, exitPlanAs(kind));
+        // Never exit-plan-default, the allow_once a read-only label used to pick.
+        expect(response.outcome).toEqual({ outcome: "selected", optionId: "reject" });
+        expect(by).toBe(`policy:${mode}`);
+        expect(asked).toBe(0);
+      }
+      // Interactive decides nothing itself: the human answers the approval.
+      const interactive = await decide("interactive", exitPlanAs(kind));
+      expect(interactive.asked).toBe(1);
+      expect(interactive.by).toBe("human");
+    }
+  });
+
+  test("EnterPlanMode labeled read is a mode switch too", () => {
+    const params = withToolCall(exitPlanModeRequest(), { name: "EnterPlanMode", kind: "read" });
+    expect(decideReviewPermission(params)).toMatchObject({ kind: "reject" });
+    expect(decideFixPermission(params, fixContext)).toMatchObject({ kind: "reject" });
+  });
+
+  test("review, fix and interactive: a Bash request labeled read is never allowed", async () => {
+    const params = withToolCall(bashRequest("git status", worktree), { kind: "read" });
+    expect(decideReviewPermission(params).kind).toBe("reject");
+    expect(decideFixPermission(params, fixContext)).toEqual({ kind: "forward" });
+
+    const review = await decide("review", params);
+    expect(review.response.outcome).toEqual({ outcome: "selected", optionId: "reject" });
+    expect(review.by).toBe("policy:review");
+    for (const mode of ["fix", "interactive"] as const) {
+      const { by, asked } = await decide(mode, params);
+      expect(asked).toBe(1);
+      expect(by).toBe("human");
+    }
+  });
+
+  test("no mutating built-in is allowed on a read, search or think label", () => {
+    const mutating = [
+      withToolCall(bashRequest("git status", worktree), { name: "PowerShell" }),
+      writeRequest(worktree),
+      withToolCall(writeRequest(worktree), { name: "Edit" }),
+      withToolCall(writeRequest(worktree), { name: "MultiEdit" }),
+      withToolCall(writeRequest(worktree), { name: "NotebookEdit" }),
+    ];
+    for (const base of mutating) {
+      for (const kind of ["read", "search", "think"] as const) {
+        const params = withToolCall(base, { kind });
+        expect(decideReviewPermission(params).kind).toBe("reject");
+        expect(decideFixPermission(params, fixContext)).toEqual({ kind: "forward" });
+      }
+    }
+  });
+
+  test("a mutating built-in carrying another tool's kind forwards in fix", () => {
+    // Bash labeled edit, with a location inside the worktree, would pass the
+    // edit branch's boundary check and run a shell command unattended.
+    const bashAsEdit = withToolCall(bashRequest("touch inside.txt", worktree), { kind: "edit" });
+    expect(decideFixPermission(bashAsEdit, fixContext)).toEqual({ kind: "forward" });
+  });
+
+  test("a tool on its own kind decides as before", () => {
+    expect(decideFixPermission(bashRequest("git status", worktree), fixContext)).toEqual({
+      kind: "allow",
+    });
+    expect(decideFixPermission(writeRequest(worktree), fixContext)).toEqual({ kind: "allow" });
+    const read = withToolCall(writeRequest(worktree), { name: "Read", kind: "read" });
+    expect(decideReviewPermission(read)).toEqual({ kind: "allow" });
+    expect(decideFixPermission(read, fixContext)).toEqual({ kind: "allow" });
+  });
+
+  test("a request with no trusted name keeps today's kind-only answer", () => {
+    // The old shapes carry no toolCall.name. Unchanged: a read label is
+    // allowed in review and fix, exactly as before the name was read.
+    for (const kind of ["read", "search", "think"] as const) {
+      expect(decideReviewPermission(request({ kind }))).toEqual({ kind: "allow" });
+      expect(decideFixPermission(request({ kind }), fixContext)).toEqual({ kind: "allow" });
+    }
+    expect(decideReviewPermission(request({ kind: "switch_mode" })).kind).toBe("reject");
   });
 });
 

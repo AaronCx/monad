@@ -584,18 +584,73 @@ export function isMonadChecksTool(params: RequestPermissionRequest): boolean {
 export const PLAN_MODE_REJECT_OPTION_IDS: readonly string[] = ["reject", "plan"];
 
 /**
+ * The vendor's plan mode tools. Approving ExitPlanMode can switch a session
+ * to auto or bypassPermissions, so a request with one of these trusted names
+ * is answered as a mode switch whatever kind it carries. claude-agent-acp
+ * 0.117.1 gives both kind switch_mode (tool-calls/reporters/interaction.js).
+ */
+const PLAN_MODE_TOOL_NAMES = new Set(["ExitPlanMode", "EnterPlanMode"]);
+
+/**
+ * The vendor's built-in tools that run commands or write files, by the name
+ * claude-agent-acp 0.117.1 puts on toolCall.name, with the one kind it gives
+ * each (tool-calls/reporters): its shell tools Bash and PowerShell are
+ * execute, its file editors edit. MultiEdit has no reporter of its own (the
+ * adapter lists it among its file editors in file-change-audit.js), and
+ * NotebookEdit arrives as "other" to a client like monad; both are listed so
+ * that no label can make them read-only.
+ */
+const VENDOR_MUTATING_TOOL_KINDS = new Map([
+  ["Bash", "execute"],
+  ["PowerShell", "execute"],
+  ["Write", "edit"],
+  ["Edit", "edit"],
+  ["MultiEdit", "edit"],
+  ["NotebookEdit", "edit"],
+]);
+
+/**
+ * The kind the review and fix policies decide a request on. The kind is a
+ * label the adapter computes; the trusted name (permissionToolNameTrusted) is
+ * identity, so where the two disagree the name wins, in the denying
+ * direction:
+ *
+ * - a plan mode tool is a mode switch, whatever its kind says;
+ * - a mutating built-in carrying any kind but its own (read, search or think
+ *   included) has no kind monad believes, so it takes the missing-kind path:
+ *   review rejects it and fix forwards it to a human. It is never allowed on
+ *   the strength of a read-only label.
+ *
+ * A request with no trusted name (an older adapter's shape) keeps its own
+ * kind, exactly as before the name was read here.
+ */
+function decisionKind(params: RequestPermissionRequest): string | undefined {
+  const kind = params.toolCall?.kind ?? undefined;
+  const name = permissionToolNameTrusted(params);
+  if (name === undefined) {
+    return kind;
+  }
+  if (PLAN_MODE_TOOL_NAMES.has(name)) {
+    return "switch_mode";
+  }
+  const ownKind = VENDOR_MUTATING_TOOL_KINDS.get(name);
+  return ownKind !== undefined && kind !== ownKind ? undefined : kind;
+}
+
+/**
  * The review policy verdict for one request. Total: review never forwards.
  * Allowed: read, search, think, and any monad-checks tool. Everything else
  * is rejected, with a message naming what was blocked so the transcript
  * shows it. A missing kind (absent, or one the SDK's schema did not
  * recognize and replaced with undefined) takes the default branch, the
- * least trusted one: rejected.
+ * least trusted one: rejected. The kind decided on is decisionKind's: a plan
+ * mode tool is a mode switch, and a mutating built-in is never read-only.
  */
 export function decideReviewPermission(params: RequestPermissionRequest): PolicyVerdict {
   if (isMonadChecksTool(params)) {
     return { kind: "allow" };
   }
-  const kind = params.toolCall?.kind ?? "other";
+  const kind = decisionKind(params) ?? "other";
   switch (kind) {
     case "read":
     case "search":
@@ -1021,6 +1076,8 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
  * lockfile (decision record 0009).
  * A missing kind (absent, or one the SDK's schema did not recognize and
  * replaced with undefined) takes the default branch: it forwards to a human.
+ * The kind decided on is decisionKind's: a plan mode tool is a mode switch
+ * (rejected), and a mutating built-in carrying another tool's kind forwards.
  */
 export function decideFixPermission(
   params: RequestPermissionRequest,
@@ -1029,7 +1086,7 @@ export function decideFixPermission(
   if (isMonadChecksTool(params)) {
     return { kind: "allow" };
   }
-  const kind = params.toolCall?.kind ?? "other";
+  const kind = decisionKind(params) ?? "other";
   switch (kind) {
     case "read":
     case "search":
