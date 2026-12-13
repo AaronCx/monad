@@ -151,27 +151,30 @@ const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
  * The adapter version bun.lock pins, and the only one monadd runs. The
  * permission policy reads the shapes this version sends and the session
  * options are what this version honors, so another version (an older vendor
- * tree, or a project's own install found through the working directory) is
- * never used. The provisioning hint names it. A backends test keeps it equal
- * to the installed version.
+ * tree, say) is never used. The provisioning hint names it. A backends test
+ * keeps it equal to the installed version. A version is only what a
+ * package's manifest says about itself, so this check picks between installs
+ * monad controls; claudeAgentSearchRoots is what keeps every other install
+ * out.
  */
 export const CLAUDE_AGENT_ACP_VERSION = "0.117.1";
 
 /**
  * What `root` holds: the pinned adapter's entry, read from the package's own
  * manifest, or the version and directory of an adapter that is not the
- * pinned one, or nothing. Since 0.103.0 the package exports only "." and
- * "./package.json", so the entry cannot be resolved as a deep import; the
- * manifest's "bin" names it instead (a string, or an object keyed by command
- * name).
+ * pinned one, or nothing. Only `<root>/node_modules/<package>` is read. Module
+ * resolution is not used: it walks up into every ancestor's node_modules, and
+ * from a directory with none it answers from Bun's global install cache, so
+ * it can find a package in a directory monad does not control. Since 0.103.0
+ * the package exports only "." and "./package.json", so the entry cannot be
+ * resolved as a deep import; the manifest's "bin" names it instead (a string,
+ * or an object keyed by command name).
  */
 function claudeAgentAt(
   root: string,
 ): { entry: string } | { otherVersion: string; dir: string } | undefined {
-  let manifestPath: string;
-  try {
-    manifestPath = Bun.resolveSync(`${CLAUDE_AGENT_ACP_PACKAGE}/package.json`, root);
-  } catch {
+  const manifestPath = join(root, "node_modules", CLAUDE_AGENT_ACP_PACKAGE, "package.json");
+  if (!existsSync(manifestPath)) {
     return undefined;
   }
   const { bin, version } = JSON.parse(readFileSync(manifestPath, "utf8")) as {
@@ -194,23 +197,36 @@ function claudeAgentAt(
 }
 
 /**
- * Where monadd looks for the adapter, in order: a checkout (import.meta.dir
- * works there), the process working directory, then the provisioned vendor
- * tree under the monad state dir. A compiled monadd running in an arbitrary
- * repo hits the last one.
+ * Where monadd looks for the adapter, in order, and the only places it
+ * looks: the checkout's backends package when monadd runs from a checkout,
+ * then the provisioned vendor tree under the monad state dir. Each root's own
+ * node_modules is read and nothing above it (claudeAgentAt). This workspace
+ * installs with Bun's isolated linker, which links each workspace package's
+ * dependencies into that package's own node_modules, so in a checkout the
+ * adapter is under packages/backends/node_modules.
+ *
+ * The daemon's working directory is never searched: the CLI starts monadd in
+ * whatever directory the shell is in, which can be a cloned repo or a pull
+ * request's worktree, and an adapter installed there would answer every
+ * Claude session. A compiled monadd has no checkout: its import.meta.dir is
+ * inside the binary (`/$bunfs/root`), where resolving goes through the
+ * working directory as well, so it searches the vendor tree alone.
+ * `moduleDir` is injectable for tests.
  */
 export function claudeAgentSearchRoots(
   env: Record<string, string | undefined> = process.env,
+  moduleDir: string = import.meta.dir,
 ): string[] {
-  return [import.meta.dir, process.cwd(), join(monadStateDir(env), "vendor")];
+  const vendor = join(monadStateDir(env), "vendor");
+  return moduleDir.startsWith("/$bunfs/") ? [vendor] : [dirname(moduleDir), vendor];
 }
 
 /**
  * Absolute path of the pinned local claude-agent-acp entry (the file the
  * node_modules/.bin shim points at), from the first of `roots` that has the
  * pinned version installed. A root holding another version is passed over.
- * Resolving the package directly keeps startup fast and offline-safe; no
- * bunx, no network. `roots` is injectable for tests. With no pinned adapter
+ * Reading the installed package directly keeps startup fast and offline-safe;
+ * no bunx, no network. `roots` is injectable for tests. With no pinned adapter
  * anywhere, the error names any other versions found and says how to
  * provision the vendor tree.
  */
