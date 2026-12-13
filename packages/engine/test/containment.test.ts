@@ -70,9 +70,12 @@ for (const { name, p } of PLATFORMS) {
       expect(containmentOf(p("wt"), p("wt-other/x.ts"), host)).toBe("outside");
     });
 
-    test("a . or .. segment is never judged, even when it would land inside", () => {
+    test("a .. segment is never judged, even when it would land inside; a . segment is dropped", () => {
       expect(resolvePhysicalPath(p("wt/src/../src/a.ts"), host)).toBeUndefined();
-      expect(resolvePhysicalPath(p("wt/./src/a.ts"), host)).toBeUndefined();
+      // Verify pass F6: "." names the directory it is in, so it is dropped.
+      expect(resolvePhysicalPath(p("wt/./src/a.ts"), host)).toBe(p("wt/src/a.ts"));
+      // A link before it is still followed.
+      expect(inside(p("wt/out-link/./secret.txt"))).toBe(false);
       expect(inside(p("wt/src/../a.ts"))).toBe(false);
       // The kernel resolves link/.. physically: up-link points at
       // outside/deep, so up-link/.. is outside, not the worktree.

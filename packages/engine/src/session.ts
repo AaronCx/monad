@@ -417,6 +417,11 @@ export class SessionManager {
     if (mode !== "interactive") {
       return "untrusted";
     }
+    // Containment drops a "." segment (it names the same directory), but a
+    // cwd spelled with one stays untrusted, as it was before containment.ts.
+    if (cwd.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) {
+      return "untrusted";
+    }
     const real = resolvePhysicalPath(cwd, this.containment);
     if (real === undefined) {
       return "untrusted";

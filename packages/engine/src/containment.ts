@@ -103,10 +103,12 @@ function win32ComponentAccepted(name: string): boolean {
  * The form of a path as written, before anything resolves it: absolute or
  * relative, or undefined for a form monad never judges.
  *
- * Both platforms: a "." or ".." segment is never judged. The kernel resolves
+ * Both platforms: a ".." segment is never judged. The kernel resolves
  * `link/..` physically (the parent of the link's target) while every lexical
  * normalize, node's path.resolve included, drops the pair, so the two can
- * name different directories.
+ * name different directories. A "." segment is dropped: it names the
+ * directory it is in, after any link before it is followed, for the kernel
+ * and for Win32 path normalization alike, so `link/./x` is `link/x`.
  *
  * win32: only a fully qualified drive path (a letter, a colon, a separator)
  * or a plain relative path (no drive, no leading separator) is judged. Not a
@@ -138,8 +140,11 @@ function pathForm(path: string, host: Host): "absolute" | "relative" | undefined
     form = path.startsWith("/") ? "absolute" : "relative";
   }
   for (const component of rest.split(host.win32 ? /[\\/]/ : "/")) {
-    if (component === "." || component === "..") {
+    if (component === "..") {
       return undefined;
+    }
+    if (component === ".") {
+      continue;
     }
     if (host.win32 && component.length > 0 && !win32ComponentAccepted(component)) {
       return undefined;
@@ -197,8 +202,8 @@ function physicalPath(absolute: string, host: Host): string | undefined {
  * The location the operating system will use for `path`, or undefined when
  * monad cannot be sure of it (pathForm and physicalPath say when). A
  * relative path is resolved against `options.base`, which must itself be
- * absolute and judged; since no "." or ".." segment is accepted, a relative
- * path can only ever land under the base.
+ * absolute and judged; since no ".." segment is accepted, a relative path
+ * can only ever land under the base.
  */
 export function resolvePhysicalPath(
   path: string,
