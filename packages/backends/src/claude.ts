@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
 import { monadStateDir } from "@aaroncx/engine";
+import type { SessionRecord } from "@aaroncx/protocol";
 import { AcpClientBackend } from "./acp-client.ts";
 
 /**
@@ -69,6 +70,59 @@ export function checksMcpServerEntry(input: {
     url: `http://127.0.0.1:${input.port}/mcp/${input.sessionId}`,
     headers: [{ name: "Authorization", value: `Bearer ${input.mountToken}` }],
   };
+}
+
+/** The session fields that decide what a vendor session may load. */
+export type VendorSessionTraits = Pick<SessionRecord, "mode" | "trust" | "pr">;
+
+/**
+ * Whether the vendor may load configuration from the session's own
+ * directory: the project and local settings files (their hooks, permission
+ * allow rules and the MCP servers they enable) and the project `.mcp.json`.
+ *
+ * Only a plain interactive session in the user's own directory may: mode
+ * interactive, trust "trusted", no pull request. What it loads is the user's
+ * own Claude Code configuration. Every other session loads the user tier
+ * only: a review or fix session whatever its trust level, a session that
+ * carries a pull request in any mode, and a session whose trust is not
+ * "trusted" (a record written before the trust field reads back untrusted).
+ *
+ * Decision record 0009: content in a directory monad does not own the trust
+ * of may be read and shown to a model but may never decide what runs, and
+ * these files decide exactly that. A SessionStart hook or a stdio server in
+ * them runs the moment the vendor session opens, before any prompt, and an
+ * allow rule lets a command run without a permission request reaching
+ * monad's policy.
+ */
+export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolean {
+  return session.mode === "interactive" && session.trust === "trusted" && session.pr === undefined;
+}
+
+/**
+ * The `_meta` every vendor session/new and session/load carries, the same on
+ * both paths so a restore cannot reopen what a create kept shut.
+ * claude-agent-acp 0.117.1 spreads `_meta.claudeCode.options` over its own
+ * query defaults in createSession (dist/v1/acp-agent.js), and session/load
+ * reaches createSession with the request's `_meta` too (loadAndReplay and
+ * createSessionWhileReplaying, or getOrCreateSession for a session the
+ * process already holds).
+ *
+ * - `settings.remoteControlAtStartup: false` is flag-tier settings. It keeps
+ *   a user setting from connecting every monad session to Remote Control,
+ *   which puts a session URL into the agent text and so the event log.
+ * - Unless vendorMayLoadProjectConfig allows it, `settingSources: ["user"]`
+ *   stops the project and local settings files and `strictMcpConfig: true`
+ *   stops every MCP server monad did not pass in mcpServers, the project
+ *   `.mcp.json` included. monad-checks arrives through mcpServers and keeps
+ *   working (its permission requests still name source "dynamic").
+ */
+export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
+  const options: Record<string, unknown> = { settings: { remoteControlAtStartup: false } };
+  if (!vendorMayLoadProjectConfig(session)) {
+    options.settingSources = ["user"];
+    options.strictMcpConfig = true;
+  }
+  return { claudeCode: { options } };
 }
 
 /** npm name of the vendor adapter package. */
@@ -186,9 +240,9 @@ function errorMessage(error: unknown): string {
 
 /**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
- * and either creates a fresh vendor session (session/new with
- * { cwd, mcpServers: [] }) or, when the record carries an agentSessionId
- * from before a daemon restart, restores it via vendor session/load.
+ * and either creates a fresh vendor session (session/new) or, when the
+ * record carries an agentSessionId from before a daemon restart, restores it
+ * via vendor session/load. Both carry vendorSessionMeta(record).
  *
  * A failed or unsupported restore is never silent: an error event is
  * appended through hooks.onError saying context was not restored, then a
@@ -205,6 +259,9 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,
+      // Read off the record this start was handed, the same one the fresh
+      // and restore paths below open with, so both carry identical options.
+      sessionMeta: vendorSessionMeta(record),
     });
     try {
       // monad-checks injection is gated on the vendor advertising HTTP MCP

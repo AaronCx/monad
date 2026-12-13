@@ -68,6 +68,12 @@ export interface AcpClientBackendOptions {
   env?: Record<string, string | undefined>;
   /** Where child stderr goes. The vendor keeps stdout pure ACP. */
   stderr?: "inherit" | "ignore";
+  /**
+   * The `_meta` sent on every session/new and session/load this backend
+   * makes, verbatim. Required, so no vendor session opens or restores
+   * without it; packages/backends/src/claude.ts builds it (vendorSessionMeta).
+   */
+  sessionMeta: Record<string, unknown>;
 }
 
 const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
@@ -166,6 +172,7 @@ export class AcpClientBackend implements SessionBackend {
     const response = await this.connection.agent.request(methods.agent.session.new, {
       cwd: this.options.cwd,
       mcpServers,
+      _meta: this.options.sessionMeta,
     });
     this.vendorSessionId = response.sessionId;
     this.options.hooks.setAgentSessionId(response.sessionId);
@@ -185,6 +192,7 @@ export class AcpClientBackend implements SessionBackend {
         sessionId: agentSessionId,
         cwd: this.options.cwd,
         mcpServers,
+        _meta: this.options.sessionMeta,
       });
       this.vendorSessionId = agentSessionId;
     } finally {

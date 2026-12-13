@@ -18,9 +18,10 @@
  *   response, like a vendor restoring context.
  *
  * MCP observability for the daemon tests: session/new and session/load
- * append { method, mcpServers } as one JSON line to fake-agent-mcp.jsonl in
- * the session cwd, so tests can assert exactly which mcpServers entries the
- * vendor was handed (including the empty array when injection is skipped).
+ * append { method, mcpServers, _meta } as one JSON line to
+ * fake-agent-mcp.jsonl in the session cwd, so tests can assert exactly which
+ * mcpServers entries the vendor was handed (including the empty array when
+ * injection is skipped) and which session options rode along in _meta.
  *
  * Flags:
  *   --no-load      advertise loadSession: false
@@ -197,14 +198,14 @@ async function runReviewTurn(cx: AgentContext, params: PromptRequest): Promise<v
  * real repo as cwd, and the recording must not leave droppings there); the
  * daemon MCP tests use plain temp-dir cwds, which are recorded.
  */
-function recordMcpServers(cwd: string, method: string, mcpServers: unknown): void {
+function recordMcpServers(cwd: string, method: string, mcpServers: unknown, meta: unknown): void {
   try {
     if (existsSync(join(cwd, ".git"))) {
       return;
     }
     appendFileSync(
       join(cwd, "fake-agent-mcp.jsonl"),
-      `${JSON.stringify({ method, mcpServers: mcpServers ?? [] })}\n`,
+      `${JSON.stringify({ method, mcpServers: mcpServers ?? [], _meta: meta ?? null })}\n`,
     );
   } catch {
     // Recording must never break the protocol flow.
@@ -311,7 +312,7 @@ const app = agent({ name: "fake-agent" })
     sessions.add(sessionId);
     cwdBySession.set(sessionId, ctx.params.cwd);
     rememberChecksEntry(sessionId, ctx.params.mcpServers);
-    recordMcpServers(ctx.params.cwd, "session/new", ctx.params.mcpServers);
+    recordMcpServers(ctx.params.cwd, "session/new", ctx.params.mcpServers, ctx.params._meta);
     // The real vendor fires this right after session/new.
     await notifyUpdate(ctx.client, sessionId, {
       sessionUpdate: "available_commands_update",
@@ -327,7 +328,7 @@ const app = agent({ name: "fake-agent" })
     sessions.add(sessionId);
     cwdBySession.set(sessionId, ctx.params.cwd);
     rememberChecksEntry(sessionId, ctx.params.mcpServers);
-    recordMcpServers(ctx.params.cwd, "session/load", ctx.params.mcpServers);
+    recordMcpServers(ctx.params.cwd, "session/load", ctx.params.mcpServers, ctx.params._meta);
     // Vendor-side context replay: these must NOT be double-appended to
     // monad's event log (the adapter drops updates while restoring).
     await notifyUpdate(ctx.client, sessionId, {
