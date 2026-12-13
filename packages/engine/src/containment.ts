@@ -288,3 +288,69 @@ export function isPathInside(root: string, path: string, options: ContainmentOpt
     containmentOf(rootReal, resolved, options) === "inside"
   );
 }
+
+/**
+ * A file name the way Windows matches it, for comparing a name with a fixed
+ * one on every OS (where stricter is the safe direction): everything from
+ * the first ":" removed (an alternate data stream, `package.json::$DATA`),
+ * trailing dots and spaces removed (`package.json.`), and the case folded.
+ * Upper-casing before lower-casing also catches characters that fold onto
+ * an ASCII letter only when upper-cased (U+017F long s, U+0131 dotless i).
+ */
+export function normalizeFileName(name: string): string {
+  const colon = name.indexOf(":");
+  const stream = colon === -1 ? name : name.slice(0, colon);
+  return stream.replace(/[. ]+$/, "").toUpperCase().toLowerCase();
+}
+
+/** A name that may be an 8.3 alias of another (PACKAG~1.JSO): "~" then a digit. */
+function looksLikeShortName(name: string): boolean {
+  return /~\d/.test(name);
+}
+
+/** The last component of what realpath gives an absolute `path`, if it resolves. */
+function longName(path: string, host: Host): string | undefined {
+  if (pathForm(path, host) !== "absolute") {
+    return undefined;
+  }
+  try {
+    return host
+      .realpath(path)
+      .split(/[\\/]/)
+      .filter((part) => part.length > 0)
+      .at(-1);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The components of `path` (split on both / and \ on every OS), each as
+ * normalizeFileName gives it. A component that looks like an 8.3 alias is
+ * replaced by the long name realpath gives for the path up to it, when it
+ * resolves, and is null when it does not: an alias that cannot be looked up
+ * may name anything in its directory.
+ */
+export function fileNamesOf(path: string, host: ContainmentHost = {}): (string | null)[] {
+  const h = hostFrom(host);
+  const names: (string | null)[] = [];
+  const separator = /[\\/]/g;
+  let start = 0;
+  for (;;) {
+    const match = separator.exec(path);
+    const end = match ? match.index : path.length;
+    const component = path.slice(start, end);
+    if (component.length > 0) {
+      if (looksLikeShortName(component)) {
+        const long = longName(path.slice(0, end), h);
+        names.push(long === undefined ? null : normalizeFileName(long));
+      } else {
+        names.push(normalizeFileName(component));
+      }
+    }
+    if (!match) {
+      return names;
+    }
+    start = end + 1;
+  }
+}

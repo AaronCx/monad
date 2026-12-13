@@ -6,7 +6,7 @@ import type {
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
 import type { PermissionResolutionMeta, SessionId, SessionMode } from "@aaroncx/protocol";
-import { type ContainmentHost, isPathInside } from "./containment.ts";
+import { type ContainmentHost, fileNamesOf, isPathInside } from "./containment.ts";
 
 /** A client able to answer a permission request (an attached CLI, editor, ...). */
 export interface PermissionClient {
@@ -955,7 +955,7 @@ export function fixExecAllowlist(worktree: string): string[] {
  * executes: the manifest holding the script bodies, and the lockfiles that
  * decide which dependency code a script pulls in. Matched by basename, so a
  * nested workspace manifest counts too; that is stricter than necessary and
- * deliberately so.
+ * deliberately so. Lower case: names are compared after normalizeFileName.
  */
 const EXEC_ALLOWLIST_INPUT_FILES = new Set([
   "package.json",
@@ -967,9 +967,25 @@ const EXEC_ALLOWLIST_INPUT_FILES = new Set([
   "yarn.lock",
 ]);
 
-/** True when this path is one of the files the exec allowlist depends on. */
+/**
+ * True when this path is, or may be, one of the files the exec allowlist
+ * depends on. The basename is compared the way Windows matches names, on
+ * every OS (containment.ts, fileNamesOf): case folded, so `Package.json`
+ * counts, which is the same file on a case-insensitive filesystem (macOS
+ * and Windows by default); an alternate data stream suffix and trailing
+ * dots and spaces removed, which Windows strips; and a name that looks like
+ * an 8.3 alias (`PACKAG~1.JSO`) compared by the long name realpath gives it,
+ * or counted when it does not resolve. Stricter than one filesystem needs,
+ * on purpose.
+ */
 export function isExecAllowlistInput(path: string): boolean {
-  return EXEC_ALLOWLIST_INPUT_FILES.has(basename(path));
+  return isExecAllowlistInputOn(path, undefined);
+}
+
+/** isExecAllowlistInput with containment's host injected (tests). */
+function isExecAllowlistInputOn(path: string, host: ContainmentHost | undefined): boolean {
+  const name = fileNamesOf(path, host).at(-1);
+  return name === null || (name !== undefined && EXEC_ALLOWLIST_INPUT_FILES.has(name));
 }
 
 /**
@@ -989,10 +1005,12 @@ export function isExecAllowlistInput(path: string): boolean {
  * request counts, and a selected option monad cannot find in the request's
  * options counts. A request labeled as an edit still counts whatever its
  * names say. A pending request does not count, because it has not happened
- * yet.
+ * yet. Locations are matched with isExecAllowlistInput; `host` is
+ * containment's, injectable for tests.
  */
 export function editedExecAllowlistInputs(
   events: { kind: string; payload: unknown }[],
+  host?: ContainmentHost,
 ): boolean {
   const requests: { toolCallId?: string; params: RequestPermissionRequest }[] = [];
   const resolutions = new Map<string, { outcome?: string; optionId?: string }>();
@@ -1033,7 +1051,7 @@ export function editedExecAllowlistInputs(
     const touchesInputs =
       kindMissing ||
       locations.length === 0 ||
-      locations.some((location) => isExecAllowlistInput(location.path));
+      locations.some((location) => isExecAllowlistInputOn(location.path, host));
     if (!touchesInputs) {
       continue;
     }
