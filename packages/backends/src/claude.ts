@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
@@ -20,6 +20,54 @@ import { AcpClientBackend } from "./acp-client.ts";
 export const DEFAULT_NODE_DIR = "/opt/homebrew/bin";
 
 /**
+ * The directory searched for node ahead of PATH unless one is given:
+ * DEFAULT_NODE_DIR on macOS and Linux, none on Windows, where node is found
+ * on PATH alone.
+ */
+export function defaultNodeDir(platform: NodeJS.Platform = process.platform): string | undefined {
+  return platform === "win32" ? undefined : DEFAULT_NODE_DIR;
+}
+
+/**
+ * An environment variable read the way the OS reads it: by exact name on
+ * POSIX, by any capitalization on Windows, where the system spells PATH
+ * "Path" and process.env copies keep that spelling.
+ */
+export function envValue(
+  env: Record<string, string | undefined>,
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (platform !== "win32") {
+    return env[name];
+  }
+  const wanted = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === wanted && value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The PATH searched for node: `nodeDir` first when there is one, then the
+ * environment's PATH (on POSIX, /usr/bin:/bin when there is none), joined
+ * with the platform's delimiter. On Windows that is ";", since ":" is part
+ * of every drive path.
+ */
+export function nodeSearchPath(
+  env: Record<string, string | undefined>,
+  nodeDir: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const windows = platform === "win32";
+  const path = envValue(env, "PATH", platform) ?? (windows ? "" : "/usr/bin:/bin");
+  const delimiter = windows ? win32.delimiter : posix.delimiter;
+  return nodeDir === undefined ? path : `${nodeDir}${delimiter}${path}`;
+}
+
+/**
  * Environment variable that overrides the whole backend command line, split
  * on whitespace. The daemon and its tests use it to swap in a fake agent
  * ("bun /path/to/fake-agent.ts"); paths with spaces need the programmatic
@@ -32,7 +80,10 @@ export interface ClaudeBackendOptions {
   command?: string[];
   /** Child environment override. Default: minimal HOME + PATH (plus logDir). */
   env?: Record<string, string | undefined>;
-  /** Directory prepended to PATH searches for node >= 22. */
+  /**
+   * Directory prepended to PATH searches for node >= 22. Default:
+   * defaultNodeDir() (DEFAULT_NODE_DIR, or none on Windows).
+   */
   nodeDir?: string;
   /** Sets CLAUDE_AGENT_LOGS so the adapter appends to <logDir>/agent.log. */
   logDir?: string;
@@ -260,20 +311,24 @@ export function resolveClaudeAgentBin(
  * Resolves the backend argv: MONAD_BACKEND_CMD if set, otherwise an
  * absolutely resolved node >= 22 running the pinned local adapter entry.
  * Running `<abs node> <abs entry>` sidesteps the shebang's env lookup, so a
- * launchd-started daemon works even with a bare PATH.
+ * launchd-started daemon works even with a bare PATH. `nodeDir` defaults to
+ * defaultNodeDir(platform).
  */
 export function resolveBackendCommand(
   env: Record<string, string | undefined> = process.env,
-  nodeDir: string = DEFAULT_NODE_DIR,
+  nodeDir?: string,
+  platform: NodeJS.Platform = process.platform,
 ): string[] {
   const override = env[BACKEND_CMD_ENV]?.trim();
   if (override) {
     return override.split(/\s+/);
   }
-  const node = Bun.which("node", { PATH: `${nodeDir}:${env.PATH ?? "/usr/bin:/bin"}` });
+  const dir = nodeDir ?? defaultNodeDir(platform);
+  const node = Bun.which("node", { PATH: nodeSearchPath(env, dir, platform) });
   if (!node) {
+    const where = dir === undefined ? "on PATH" : `in ${dir} or on PATH`;
     throw new Error(
-      `claude-agent-acp needs node >= 22 and none was found in ${nodeDir} or on PATH; ` +
+      `claude-agent-acp needs node >= 22 and none was found ${where}; ` +
         `install node or set ${BACKEND_CMD_ENV}`,
     );
   }
@@ -315,8 +370,7 @@ function errorMessage(error: unknown): string {
  */
 export function createClaudeBackend(options: ClaudeBackendOptions = {}): BackendFactory {
   return async (record, hooks: BackendHooks) => {
-    const command =
-      options.command ?? resolveBackendCommand(process.env, options.nodeDir ?? DEFAULT_NODE_DIR);
+    const command = options.command ?? resolveBackendCommand(process.env, options.nodeDir);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
     const sessionMeta = vendorSessionMeta(record);

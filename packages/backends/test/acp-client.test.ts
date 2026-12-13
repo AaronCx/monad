@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -24,6 +25,8 @@ import {
   claudeAgentSearchRoots,
   createClaudeBackend,
   DEFAULT_NODE_DIR,
+  defaultNodeDir,
+  nodeSearchPath,
   resolveBackendCommand,
   resolveClaudeAgentBin,
 } from "../src/index.ts";
@@ -327,9 +330,7 @@ describe("resolveBackendCommand", () => {
   });
 
   test("resolves the pinned local adapter entry with an absolute node", () => {
-    const node = Bun.which("node", {
-      PATH: `${DEFAULT_NODE_DIR}:${process.env.PATH ?? ""}`,
-    });
+    const node = Bun.which("node", { PATH: nodeSearchPath(process.env, defaultNodeDir()) });
     if (!node) {
       // Environment without node: covered by the throw test above.
       return;
@@ -339,6 +340,59 @@ describe("resolveBackendCommand", () => {
     expect(command[0]).toBe(node);
     expect(command[1]).toContain("claude-agent-acp");
     expect(existsSync(command[1] as string)).toBe(true);
+  });
+
+  test("searches PATH split the way this OS splits it, node dir first", () => {
+    // node only in PATH's FIRST entry, behind an empty node dir. Joining the
+    // two with ":" on Windows fuses them into one entry and loses it.
+    const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-path-"));
+    try {
+      const emptyDir = join(scratchDir, "empty");
+      const binDir = join(scratchDir, "bin");
+      mkdirSync(emptyDir);
+      mkdirSync(binDir);
+      const windows = process.platform === "win32";
+      const shim = join(binDir, windows ? "node.cmd" : "node");
+      writeFileSync(shim, windows ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+      chmodSync(shim, 0o755);
+      const command = resolveBackendCommand({ PATH: binDir }, emptyDir);
+      expect(realpathSync.native(command[0] as string)).toBe(realpathSync.native(shim));
+    } finally {
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("nodeSearchPath", () => {
+  test("POSIX: the node dir, then PATH or /usr/bin:/bin, joined with ':'", () => {
+    expect(defaultNodeDir("darwin")).toBe(DEFAULT_NODE_DIR);
+    expect(defaultNodeDir("linux")).toBe(DEFAULT_NODE_DIR);
+    expect(nodeSearchPath({ PATH: "/a:/b" }, DEFAULT_NODE_DIR, "darwin")).toBe(
+      `${DEFAULT_NODE_DIR}:/a:/b`,
+    );
+    expect(nodeSearchPath({}, DEFAULT_NODE_DIR, "linux")).toBe(`${DEFAULT_NODE_DIR}:/usr/bin:/bin`);
+    // POSIX names are case-sensitive: "Path" is not PATH there.
+    expect(nodeSearchPath({ Path: "/a" }, DEFAULT_NODE_DIR, "linux")).toBe(
+      `${DEFAULT_NODE_DIR}:/usr/bin:/bin`,
+    );
+  });
+
+  test("Windows: no macOS node dir, PATH under any spelling, joined with ';'", () => {
+    expect(defaultNodeDir("win32")).toBeUndefined();
+    expect(nodeSearchPath({ Path: "C:\\a;C:\\b" }, defaultNodeDir("win32"), "win32")).toBe(
+      "C:\\a;C:\\b",
+    );
+    expect(nodeSearchPath({ PATH: "C:\\b" }, "C:\\node", "win32")).toBe("C:\\node;C:\\b");
+    expect(nodeSearchPath({}, undefined, "win32")).toBe("");
+  });
+
+  test("the not-found error names the node dir only where there is one", () => {
+    expect(() => resolveBackendCommand({ PATH: "" }, undefined, "win32")).toThrow(
+      "none was found on PATH;",
+    );
+    expect(() => resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir", "linux")).toThrow(
+      "none was found in /nonexistent-dir or on PATH;",
+    );
   });
 });
 
