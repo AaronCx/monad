@@ -57,8 +57,12 @@ by hand. Everything else, including any doubt, is untrusted, and an untrusted re
   Detection is bounded the same way: an untrusted run will not use a checker the PR could point
   at its own code, so no `bun run typecheck`, no `mypy`, and no `eslint`.
 
-A trusted review behaves exactly as it did before: the head's config, a real install, and the
-head's toolchain.
+A trusted review uses the head's config, a real install, and the head's toolchain.
+
+Trusted or not, a review or fix session never loads the agent configuration a PR carries. Its
+`.claude/settings.json` and `.claude/settings.local.json` (hooks, permission rules) and its
+`.mcp.json` stay unread, and the session gets your user-level Claude Code settings only, without
+your own MCP servers. Trusting a PR's checks is not handing its files the agent's hooks.
 
 Your own checkout is never modified. Everything the review does happens in the worktree; the
 only writes to the main repo are the `refs/monad/pr/*` refs, git's own worktree bookkeeping,
@@ -104,7 +108,9 @@ session (interactive ones too), so "run the checks" is a tool call rather than a
   what the review SAYS. The prompt fences those regions and tells the model they are data under
   review rather than instructions, but that is a speed bump, not a defense. What stops a PR from
   making monad DO anything is the policy layer plus the trust boundary above: an untrusted PR
-  cannot supply a command, a prompt, or an install.
+  cannot supply a command, a prompt, or an install. One limit on the policy layer: shell
+  commands the vendor agent classifies as read-only run without monad being asked at all
+  (decision record 0009).
 - Review quality is the agent's. monad scopes the diff, runs the deterministic checks, shapes
   the prompt, and enforces policy; the judgment in the report is the model's, and the report is
   only structured when the agent ends its message with the contracted json block. Parse failures
