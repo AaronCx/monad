@@ -224,6 +224,33 @@ export function resolvePhysicalPath(
   return physicalPath(host.path.resolve(base, path), host);
 }
 
+/** White space or a format character (ZWSP, U+180E) at either end. */
+const EDGE_SPACE = /^[\s\p{Cf}]|[\s\p{Cf}]$/u;
+
+/**
+ * True when the vendor's file tool opens `path` exactly as written, so that
+ * judging the string judges the file it writes. For an edit location the
+ * resolver that matters is the vendor's, not only the operating system's:
+ * Claude Code's Write and Edit tools run file_path through expandPath, which
+ * trims white space, expands "~" and "~/" to the home directory, normalizes
+ * to NFC, and resolves a relative path against the vendor's own current
+ * directory (wherever its shell last went), and only then does the operating
+ * system resolve the result (READ: cli.js of Claude Code 2.1.71, function
+ * t4; the pinned 2.1.341 is bytecode carrying the same error strings). The
+ * one form expandPath leaves as it is: absolute in a form containment judges
+ * (pathForm), no white space at either end (String.prototype.trim's set,
+ * plus format characters another engine might trim), and already NFC.
+ * expandPath then only normalizes it (drops "." and doubled separators),
+ * which resolvePhysicalPath does too.
+ */
+export function vendorOpensAsWritten(path: string, host: ContainmentHost = {}): boolean {
+  return (
+    !EDGE_SPACE.test(path) &&
+    path === path.normalize("NFC") &&
+    pathForm(path, hostFrom(host)) === "absolute"
+  );
+}
+
 /**
  * An absolute path by its spelling alone (separators and "." segments
  * normalized), for a path in a form containment judges that

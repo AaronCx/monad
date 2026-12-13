@@ -297,15 +297,14 @@ describe("the fix policy's edit rule uses containment", () => {
     }
   });
 
-  test("on win32 an inside location spelled with another drive case, mixed separators, or relative is allowed", () => {
-    for (const path of [
-      "c:\\Users\\u\\wt\\src\\a.ts",
-      "C:/Users/u/wt/src/a.ts",
-      "C:\\Users/u\\wt/new.ts",
-      "src\\a.ts",
-      "src/new.ts",
-    ]) {
+  test("on win32 an inside location spelled with another drive case or mixed separators is allowed, a relative one asks", () => {
+    for (const path of ["c:\\Users\\u\\wt\\src\\a.ts", "C:/Users/u/wt/src/a.ts", "C:\\Users/u\\wt/new.ts"]) {
       expect([path, decideFixPermission(editRequest(path), winContext).kind]).toEqual([path, "allow"]);
+    }
+    // Verify pass V2-1: the vendor resolves a relative file_path against its
+    // own cwd, not the worktree, so a human decides (was allowed).
+    for (const path of ["src\\a.ts", "src/new.ts"]) {
+      expect([path, decideFixPermission(editRequest(path), winContext).kind]).toEqual([path, "forward"]);
     }
   });
 

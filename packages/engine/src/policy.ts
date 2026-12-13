@@ -12,6 +12,7 @@ import {
   fileNamesOf,
   normalizeFileName,
   resolvePhysicalPath,
+  vendorOpensAsWritten,
 } from "./containment.ts";
 
 /** A client able to answer a permission request (an attached CLI, editor, ...). */
@@ -1377,7 +1378,10 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
  * The fix policy verdict for one request. Allowed: read, search, think,
  * monad-checks tools, and edit/delete/move whose every location surely
  * resolves inside the worktree as the OS will resolve it (containment.ts;
- * one it cannot place is rejected). Allowlisted executes run without a human;
+ * one it cannot place is rejected) and is spelled in the one form the
+ * vendor's file tool opens as written (vendorOpensAsWritten: absolute,
+ * trimmed, NFC; another spelling inside forwards to the human, since the
+ * tool rewrites it first). Allowlisted executes run without a human;
  * every other execute (git push included) forwards to the attached human
  * exactly as interactive does, and is held when nobody is attached.
  * An allowlisted prefix only counts on a single unchained command: anything
@@ -1427,7 +1431,13 @@ function fixVerdictFor(
       }
       // Each location must surely be the worktree or inside it as the OS
       // will resolve it (containment.ts); relative ones are resolved against
-      // the worktree, which is the session directory.
+      // the worktree, which is the session directory. And the vendor's file
+      // tool must open it as written (vendorOpensAsWritten): it trims, expands
+      // "~", normalizes to NFC and resolves a relative path against its own
+      // cwd first, so for any other spelling where monad placed it is not
+      // surely where the write lands. Those go to a human, unless another
+      // location is rejected.
+      let forward = false;
       for (const location of locations) {
         const below = componentsInside(context.worktree, location.path, {
           ...context.containment,
@@ -1452,8 +1462,11 @@ function fixVerdictFor(
               `${kind} was blocked by policy:fix`,
           };
         }
+        if (!vendorOpensAsWritten(location.path, context.containment)) {
+          forward = true;
+        }
       }
-      return { kind: "allow" };
+      return forward ? { kind: "forward" } : { kind: "allow" };
     }
     case "execute": {
       if (context.execAllowlistInputsEdited) {

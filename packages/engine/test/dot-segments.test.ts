@@ -89,7 +89,9 @@ describe('a "." segment is dropped, a ".." segment is still refused', () => {
     const fs = new FakeFs("posix").dir("/home/u/wt/src").file("/home/u/wt/.git");
     const host = fs.host();
     expect(fixVerdict("/home/u/wt", "/home/u/wt/./src/a.ts", host)).toBe("allow");
-    expect(fixVerdict("/home/u/wt", "./src/a.ts", host)).toBe("allow");
+    // Verify pass V2-1: a relative location goes to a human (was allowed, at
+    // 085e590 too): the vendor resolves it against its own cwd.
+    expect(fixVerdict("/home/u/wt", "./src/a.ts", host)).toBe("forward");
     for (const path of ["/home/u/wt/./.git", "/home/u/wt/src/../.git", "/home/u/wt/src/./../x"]) {
       expect([path, fixVerdict("/home/u/wt", path, host)]).toEqual([path, "reject"]);
     }
