@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -229,8 +229,7 @@ describe("a vendor mode the session does not allow", () => {
     }
   }
 
-  function makeModalManager() {
-    const store = openStore();
+  function makeModalManager(store: SessionStore = openStore()) {
     const backends: ModalBackend[] = [];
     const manager = new SessionManager({
       store,
@@ -344,6 +343,61 @@ describe("a vendor mode the session does not allow", () => {
     expect(errorPayloads(store.replay(record.id)).map((payload) => payload.message)).toEqual(
       Array(6).fill(SET_AGAIN),
     );
+  });
+
+  /** A store that cannot write the event saying why a backend is stopped. */
+  class StopReasonFailingStore extends SessionStore {
+    append(sessionId: string, kind: EventRecord["kind"], payload: unknown): EventRecord {
+      const message = (payload as { message?: unknown } | null)?.message;
+      if (kind === "error" && String(message).includes("vendor process was stopped")) {
+        throw new Error("database or disk is full");
+      }
+      return super.append(sessionId, kind, payload);
+    }
+  }
+
+  test("the backend is stopped even when the reason cannot be written", async () => {
+    // Verify finding V2-1: the stop waited on that event, so a full disk
+    // left the vendor running in a mode monad does not allow.
+    const cases = [
+      {
+        stop: "past the cap",
+        refuse: false,
+        reports: 3,
+        modesSet: ["interactive", "interactive"],
+        logged: [SET_AGAIN, SET_AGAIN],
+      },
+      { stop: "a failed set_mode", refuse: true, reports: 1, modesSet: ["interactive"], logged: [] },
+    ];
+    for (const { stop, refuse, reports, modesSet, logged } of cases) {
+      const dir = mkdtempSync(join(tmpdir(), "monad-session-"));
+      dirs.push(dir);
+      const store = new StopReasonFailingStore({ dbPath: join(dir, "monad.db") });
+      stores.push(store);
+      const { manager, backends } = makeModalManager(store);
+      const record = await manager.create({ cwd: "/tmp/repo" });
+      const backend = backends[0]!;
+      backend.refuse = refuse;
+
+      const daemonLog = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        for (let report = 0; report < reports; report += 1) {
+          backend.hooks.onVendorModeChange("auto");
+          await Bun.sleep(1);
+        }
+        expect([stop, daemonLog.mock.calls.map(([line]) => String(line))]).toEqual([
+          stop,
+          [expect.stringContaining("database or disk is full")],
+        ]);
+      } finally {
+        daemonLog.mockRestore();
+      }
+      expect([stop, backend.modesSet]).toEqual([stop, modesSet]);
+      expect([stop, backend.closed]).toEqual([stop, true]);
+      expect([stop, manager.activeBackends()]).toEqual([stop, []]);
+      const messages = errorPayloads(store.replay(record.id)).map((payload) => payload.message);
+      expect([stop, messages]).toEqual([stop, logged]);
+    }
   });
 });
 

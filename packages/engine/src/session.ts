@@ -662,12 +662,17 @@ export class SessionManager {
       restores.stopped = true;
       // The reason goes in the log before the stop: closing the connection
       // fails a running turn, and its own error event must come after this.
-      this.appendAndPublish(id, "error", {
-        message: `${left}, after monad had already set the session's mode again ${restores.count} times in this turn, so the session's vendor process was stopped`,
-        reportedModeId,
-      });
-      if (this.live.get(id)?.backend === backend) {
-        await this.dropBackend(id);
+      // The stop does not depend on that write: a store that cannot append
+      // must not leave the vendor running in a mode monad does not allow.
+      try {
+        this.appendAndPublish(id, "error", {
+          message: `${left}, after monad had already set the session's mode again ${restores.count} times in this turn, so the session's vendor process was stopped`,
+          reportedModeId,
+        });
+      } finally {
+        if (this.live.get(id)?.backend === backend) {
+          await this.dropBackend(id);
+        }
       }
       return;
     }
@@ -681,14 +686,18 @@ export class SessionManager {
         reportedModeId,
       });
     } catch (error) {
-      // The reason first, then the stop, as above.
-      this.appendAndPublish(id, "error", {
-        message: `${left}, and setting its mode again failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
-        reportedModeId,
-      });
-      // A backend a mode switch has replaced meanwhile is not this one.
-      if (this.live.get(id)?.backend === backend) {
-        await this.dropBackend(id);
+      // The reason first, then the stop whether or not it was written, as
+      // above.
+      try {
+        this.appendAndPublish(id, "error", {
+          message: `${left}, and setting its mode again failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+          reportedModeId,
+        });
+      } finally {
+        // A backend a mode switch has replaced meanwhile is not this one.
+        if (this.live.get(id)?.backend === backend) {
+          await this.dropBackend(id);
+        }
       }
     }
   }
