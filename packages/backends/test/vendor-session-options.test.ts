@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
@@ -243,6 +243,45 @@ describe("a restored session never comes back with the vendor's default sources"
     await restore(store, record.id);
     const load = recordedOpens(cwd).find((open) => open.method === "session/load");
     expect(load?._meta).toEqual(USER_TIER_ONLY_META);
+  });
+});
+
+describe("a session opened inside a review worktree (decision record 0009)", () => {
+  /** A manager whose worktrees root is under a scratch MONAD_HOME. */
+  function managerWithHome(store: SessionStore): { manager: SessionManager; home: string } {
+    const home = tempDir("monad-vendor-options-home-");
+    const manager = new SessionManager({
+      store,
+      createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE] }),
+      env: { MONAD_HOME: home },
+    });
+    cleanups.push(() => manager.shutdown());
+    return { manager, home };
+  }
+
+  test("in the cwd of a stored PR review, session/new carries the user tier only", async () => {
+    const cwd = tempDir("monad-vendor-options-");
+    const { manager } = managerWithHome(memoryStore());
+    // The record runReviewPlaybook makes for an untrusted PR, then the call
+    // apps/daemon/src/acp-agent.ts session/new makes for any ACP client.
+    manager.createRecord({ cwd, mode: "review", trust: "untrusted", pr: PR });
+    const run = await manager.create({ cwd });
+
+    expect(run.trust).toBe("untrusted");
+    expect(run.pr).toBeUndefined();
+    const opens = recordedOpens(cwd);
+    expect(opens.map((open) => open.method)).toEqual(["session/new"]);
+    expect(opens[0]?._meta).toEqual(USER_TIER_ONLY_META);
+  });
+
+  test("under the worktrees root, session/new carries the user tier only", async () => {
+    const { manager, home } = managerWithHome(memoryStore());
+    const worktree = join(home, "worktrees", "0123456789ab", "a-session-id");
+    mkdirSync(worktree, { recursive: true });
+    const run = await manager.create({ cwd: worktree });
+
+    expect(run.trust).toBe("untrusted");
+    expect(recordedOpens(worktree)[0]?._meta).toEqual(USER_TIER_ONLY_META);
   });
 });
 

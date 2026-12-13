@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
 import { RequestError } from "@agentclientprotocol/sdk";
-import type { EventRecord } from "@aaroncx/protocol";
+import type { EventRecord, SessionPr } from "@aaroncx/protocol";
 import {
   type BackendHooks,
   PROMPT_IN_FLIGHT_ERROR_CODE,
@@ -95,7 +95,7 @@ function collectorClient(events: EventRecord[]): SessionClient {
   };
 }
 
-function makeManager() {
+function makeManager(env?: Record<string, string | undefined>) {
   const store = openStore();
   const backends: FakeBackend[] = [];
   const manager = new SessionManager({
@@ -105,6 +105,7 @@ function makeManager() {
       backends.push(backend);
       return backend;
     },
+    env,
   });
   return { store, manager, backends };
 }
@@ -210,5 +211,114 @@ describe("SessionManager fan-out", () => {
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "after" } },
     });
     expect(seen).toHaveLength(0);
+  });
+});
+
+/**
+ * Decision record 0009: a session whose caller names no trust level is
+ * trusted only in a directory monad does not already know holds someone
+ * else's code. acp-agent.ts session/new (a `monad run`, or an editor through
+ * `monad acp-stdio`) creates sessions exactly this way.
+ */
+describe("the trust level of a session created without one", () => {
+  const PR: SessionPr = {
+    repo: "example/repo",
+    number: 7,
+    url: "https://github.com/example/repo/pull/7",
+    headSha: "1111111111111111111111111111111111111111",
+    baseRef: "main",
+    baseSha: "2222222222222222222222222222222222222222",
+    title: "a pull request",
+  };
+
+  /** A scratch MONAD_HOME and a manager whose worktrees root lives under it. */
+  function managerWithHome() {
+    const home = mkdtempSync(join(tmpdir(), "monad-trust-home-"));
+    dirs.push(home);
+    return { home, ...makeManager({ MONAD_HOME: home }) };
+  }
+
+  function scratchDir(prefix: string): string {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    dirs.push(dir);
+    return dir;
+  }
+
+  test("an interactive session in a plain directory is trusted", async () => {
+    const { manager } = managerWithHome();
+    const record = await manager.create({ cwd: scratchDir("monad-trust-plain-") });
+    expect(record.trust).toBe("trusted");
+  });
+
+  test("a session inside monad's worktrees root is untrusted, existing or not", async () => {
+    const { home, manager } = managerWithHome();
+    const worktree = join(home, "worktrees", "0123456789ab", "session-one");
+    mkdirSync(worktree, { recursive: true });
+    expect((await manager.create({ cwd: worktree })).trust).toBe("untrusted");
+    expect((await manager.create({ cwd: join(worktree, "src") })).trust).toBe("untrusted");
+    // Nothing under the root exists yet for this one.
+    const missing = join(home, "worktrees", "fedcba987654", "session-two", "deep");
+    expect((await manager.create({ cwd: missing })).trust).toBe("untrusted");
+  });
+
+  test("a symlink into the worktrees root counts as the worktree", async () => {
+    const { home, manager } = managerWithHome();
+    const worktree = join(home, "worktrees", "0123456789ab", "session-one");
+    mkdirSync(worktree, { recursive: true });
+    const link = join(scratchDir("monad-trust-link-"), "looks-like-my-repo");
+    symlinkSync(worktree, link);
+    expect((await manager.create({ cwd: link })).trust).toBe("untrusted");
+    expect((await manager.create({ cwd: join(link, "not-yet") })).trust).toBe("untrusted");
+  });
+
+  test("the cwd of a stored session with a pull request, or inside it, is untrusted", async () => {
+    const { manager } = managerWithHome();
+    const prTree = scratchDir("monad-trust-pr-");
+    // Trusted, but it carries a PR: the directory holds the PR's head.
+    manager.createRecord({ cwd: prTree, mode: "review", trust: "trusted", pr: PR });
+    expect((await manager.create({ cwd: prTree })).trust).toBe("untrusted");
+    expect((await manager.create({ cwd: join(prTree, "nested", "dir") })).trust).toBe("untrusted");
+  });
+
+  test("the cwd of a stored session that is not trusted is untrusted", async () => {
+    const { manager } = managerWithHome();
+    const untrustedTree = scratchDir("monad-trust-untrusted-");
+    manager.createRecord({ cwd: untrustedTree, mode: "review", trust: "untrusted" });
+    expect((await manager.create({ cwd: untrustedTree })).trust).toBe("untrusted");
+    // A symlink to it resolves to it.
+    const link = join(scratchDir("monad-trust-link-"), "alias");
+    symlinkSync(untrustedTree, link);
+    expect((await manager.create({ cwd: link })).trust).toBe("untrusted");
+  });
+
+  test("a trusted session's directory, a parent, and a name-prefix sibling stay trusted", async () => {
+    const { manager } = managerWithHome();
+    const parent = scratchDir("monad-trust-parent-");
+    const prTree = join(parent, "pr");
+    const sibling = join(parent, "pr-other");
+    const mine = join(parent, "mine");
+    for (const dir of [prTree, sibling, mine]) {
+      mkdirSync(dir);
+    }
+    manager.createRecord({ cwd: prTree, mode: "review", trust: "untrusted", pr: PR });
+    manager.createRecord({ cwd: mine, mode: "interactive", trust: "trusted" });
+    expect((await manager.create({ cwd: mine })).trust).toBe("trusted");
+    expect((await manager.create({ cwd: parent })).trust).toBe("trusted");
+    expect((await manager.create({ cwd: sibling })).trust).toBe("trusted");
+  });
+
+  test("a level the caller names is kept: a trusted review in its own worktree stays trusted", () => {
+    const { home, manager } = managerWithHome();
+    const worktree = join(home, "worktrees", "0123456789ab", "session-one");
+    const record = manager.createRecord({ cwd: worktree, mode: "review", trust: "trusted", pr: PR });
+    expect(record.trust).toBe("trusted");
+    expect(manager.get(record.id)?.trust).toBe("trusted");
+  });
+
+  test("review and fix sessions without a level are untrusted anywhere", () => {
+    const { manager } = managerWithHome();
+    const plain = scratchDir("monad-trust-plain-");
+    expect(manager.createRecord({ cwd: plain, mode: "review" }).trust).toBe("untrusted");
+    expect(manager.createRecord({ cwd: plain, mode: "fix" }).trust).toBe("untrusted");
   });
 });

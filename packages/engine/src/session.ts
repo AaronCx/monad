@@ -21,13 +21,15 @@ import {
   editedExecAllowlistInputs,
   execAllowlistFromManifest,
   fixExecAllowlist,
+  isSameOrInside,
   ModeAwarePermissionPolicy,
   type PermissionClient,
   type PermissionPolicy,
   type PermissionPolicyHooks,
+  realpathDeep,
 } from "./policy.ts";
 import type { SessionStore } from "./store.ts";
-import { ensureFixBranch, fixBranchName, readFileAtRef } from "./worktree.ts";
+import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 
 /**
  * JSON-RPC error code returned when a prompt is already in flight.
@@ -138,6 +140,13 @@ export interface SessionManagerOptions {
    * fix sessions); injectable for tests.
    */
   createPolicy?: (hooks: PermissionPolicyHooks) => PermissionPolicy;
+  /**
+   * Environment the monad state directory is resolved from, which places
+   * the review worktrees root (worktreesRoot). Defaults to process.env, the
+   * same one the review playbook creates worktrees under; injectable for
+   * tests.
+   */
+  env?: Record<string, string | undefined>;
 }
 
 export interface CreateSessionParams {
@@ -149,9 +158,10 @@ export interface CreateSessionParams {
    * Decision record 0009. Interactive sessions from `monad run` are trusted
    * (you own the repo you are sitting in); review sessions carry whatever
    * the review playbook resolved, and a fix session is the same record, so
-   * it inherits that level. Absent means trusted for an interactive session
-   * and untrusted for a review or fix one, so a caller that forgets never
-   * gets the permissive answer on a PR.
+   * it inherits that level. Absent means untrusted for a review or fix one,
+   * so a caller that forgets never gets the permissive answer on a PR, and
+   * trusted for an interactive session unless its directory holds code monad
+   * already knows is not the user's (SessionManager.createRecord).
    */
   trust?: TrustLevel;
   base?: string;
@@ -193,10 +203,12 @@ export class SessionManager {
    * never the source of a permissive answer.
    */
   private readonly allowlistInputsEdited = new Set<SessionId>();
+  private readonly env: Record<string, string | undefined>;
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
     this.createBackend = options.createBackend;
+    this.env = options.env ?? process.env;
     const hooks: PermissionPolicyHooks = {
       persistRequested: (id, params) => {
         this.appendAndPublish(id, "permission_requested", params);
@@ -258,16 +270,20 @@ export class SessionManager {
    * event. The review playbook uses this to get a session id (worktree paths
    * embed it) and append its pre-session events (worktree_ready, checks)
    * before the vendor session exists; plain create() wraps this + activate.
+   *
+   * Every session is created here, so this is where a caller that names no
+   * trust level gets one (defaultTrust).
    */
   createRecord(params: CreateSessionParams): SessionRecord {
     const now = new Date().toISOString();
+    const mode = params.mode ?? "interactive";
     const record: SessionRecord = {
       id: params.id ?? Bun.randomUUIDv7(),
       cwd: params.cwd,
       backend: "claude-acp",
-      mode: params.mode ?? "interactive",
+      mode,
       status: "idle",
-      trust: params.trust ?? ((params.mode ?? "interactive") === "interactive" ? "trusted" : "untrusted"),
+      trust: params.trust ?? this.defaultTrust(mode, params.cwd),
       // Review sessions pin the checks diff to the PR's shas; interactive
       // sessions leave both unset.
       base: params.base,
@@ -278,6 +294,41 @@ export class SessionManager {
     };
     this.store.create(record);
     return record;
+  }
+
+  /**
+   * The trust level of a session whose caller named none (decision record
+   * 0009). A review or fix session is untrusted. An interactive one is
+   * trusted, because you own the directory you are sitting in, unless monad
+   * knows the directory holds someone else's code: its real path is inside
+   * monad's worktrees root, or is the cwd (or inside the cwd) of a stored
+   * session that carries a pull request or is not trusted. That is how a
+   * `monad run`, or an editor through `monad acp-stdio`, opened inside a
+   * review worktree still gets an untrusted session, and with it no project
+   * settings, hooks or `.mcp.json` from the PR.
+   *
+   * Paths are compared after realpathDeep, so a symlink into a worktree
+   * counts as the worktree, and a cwd that does not exist yet resolves
+   * through its longest existing ancestor. A level the caller names is its
+   * own decision and is kept: the review playbook names the level it
+   * resolved for its PR, from the PR's origin or the human's --trust.
+   */
+  private defaultTrust(mode: SessionMode, cwd: string): TrustLevel {
+    if (mode !== "interactive") {
+      return "untrusted";
+    }
+    const real = realpathDeep(cwd);
+    if (isSameOrInside(realpathDeep(worktreesRoot(this.env)), real)) {
+      return "untrusted";
+    }
+    const insideUntrusted = this.store
+      .list()
+      .some(
+        (record) =>
+          (record.pr !== undefined || record.trust !== "trusted") &&
+          isSameOrInside(realpathDeep(record.cwd), real),
+      );
+    return insideUntrusted ? "untrusted" : "trusted";
   }
 
   /**

@@ -663,10 +663,18 @@ export function realpathDeep(path: string): string {
   }
 }
 
+/**
+ * True when `resolved` is `rootReal` or lies inside it. Both must already be
+ * realpathDeep results. The comparison is by path component, so /a/bc is not
+ * inside /a/b.
+ */
+export function isSameOrInside(rootReal: string, resolved: string): boolean {
+  return resolved === rootReal || resolved.startsWith(rootReal + sep);
+}
+
 function resolvesInsideWorktree(worktreeReal: string, path: string, cwd: string): boolean {
   const absolute = isAbsolute(path) ? path : join(cwd, path);
-  const resolved = realpathDeep(absolute);
-  return resolved === worktreeReal || resolved.startsWith(worktreeReal + sep);
+  return isSameOrInside(worktreeReal, realpathDeep(absolute));
 }
 
 /** Context the fix policy decides against. */
