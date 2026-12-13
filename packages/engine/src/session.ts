@@ -410,8 +410,8 @@ export class SessionManager {
    * cannot be placed either, so that is untrusted already; counting such a
    * row as holding everything would distrust every later session for good,
    * since rows are kept after they close. A row in a form containment never
-   * judges (relative, or with a "." or ".." segment, which only an odd
-   * MONAD_HOME produces) still holds every cwd.
+   * judges (relative, or with a ".." segment, which only an odd MONAD_HOME
+   * produces) still holds every cwd.
    */
   private defaultTrust(mode: SessionMode, cwd: string): TrustLevel {
     if (mode !== "interactive") {

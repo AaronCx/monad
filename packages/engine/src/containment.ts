@@ -328,7 +328,7 @@ export function componentsInside(
 /**
  * Code points a filesystem may leave out when it compares names. HFS+ ignores
  * sixteen of them (U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and
- * U+FEFF), so there `pack‌age.json` opens package.json (measured on an
+ * U+FEFF), so there `pack\u200Cage.json` opens package.json (measured on an
  * HFS+ image, R1 Unit 2 verify pass F2). Linux casefold directories dropped
  * every default ignorable code point in the kernels before the change that
  * stopped it (inferred from the kernel history, not run). All of them go.
