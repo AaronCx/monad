@@ -111,6 +111,12 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  * - `settings.remoteControlAtStartup: false` is flag-tier settings. It keeps
  *   a user setting from connecting every monad session to Remote Control,
  *   which puts a session URL into the agent text and so the event log.
+ * - `allowDangerouslySkipPermissions: false` takes bypassPermissions out of
+ *   the session: the adapter leaves it out of the session's modes and of the
+ *   plan approval's options, and refuses a set_mode to it (createSession,
+ *   where allowBypass reads this option, and the mode catalog built from
+ *   allowBypass). monad's policy and a human decide every request; a session
+ *   monad manages must never reach a mode where the vendor stops asking.
  * - Unless vendorMayLoadProjectConfig allows it, `settingSources: ["user"]`
  *   stops the project and local settings files and `strictMcpConfig: true`
  *   stops every MCP server monad did not pass in mcpServers, the project
@@ -118,7 +124,10 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  *   working (its permission requests still name source "dynamic").
  */
 export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
-  const options: Record<string, unknown> = { settings: { remoteControlAtStartup: false } };
+  const options: Record<string, unknown> = {
+    settings: { remoteControlAtStartup: false },
+    allowDangerouslySkipPermissions: false,
+  };
   if (!vendorMayLoadProjectConfig(session)) {
     options.settingSources = ["user"];
     options.strictMcpConfig = true;

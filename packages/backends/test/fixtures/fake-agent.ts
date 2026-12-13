@@ -25,8 +25,11 @@
  *
  * Modes, like claude-agent-acp 0.117.1: session/new and session/load answer
  * with `modes` (currentModeId "auto", the five modes the real vendor
- * offers), set_mode rejects a mode it did not offer, and a client-initiated
- * set_mode acks empty with no current_mode_update. Every set_mode and every
+ * offers, less bypassPermissions when the request's `_meta` sets
+ * claudeCode.options.allowDangerouslySkipPermissions to false), set_mode
+ * rejects a mode the session does not offer, a plan approval offers options
+ * built from the session's modes, and a client-initiated set_mode acks empty
+ * with no current_mode_update. Every set_mode and every
  * prompt appends one JSON line to fake-agent-modes.jsonl in the session cwd,
  * so tests can assert which mode was asked for and that it came first.
  *
@@ -68,6 +71,7 @@ import {
   type AgentContext,
   methods,
   ndJsonStream,
+  type PermissionOption,
   PROTOCOL_VERSION,
   type PromptRequest,
   RequestError,
@@ -94,17 +98,57 @@ const offeredModeIds = (
 const refusedModeId = flagValue("refuse-mode");
 const reportedModeId = flagValue("report-mode");
 
+/**
+ * The mode ids one session offers. Like claude-agent-acp 0.117.1, a session
+ * opened with `_meta.claudeCode.options.allowDangerouslySkipPermissions:
+ * false` offers no bypassPermissions (createSession's allowBypass).
+ */
+function modeIdsFor(meta: unknown): string[] {
+  const options = (meta as { claudeCode?: { options?: Record<string, unknown> } } | null)
+    ?.claudeCode?.options;
+  return options?.allowDangerouslySkipPermissions === false
+    ? offeredModeIds.filter((id) => id !== "bypassPermissions")
+    : offeredModeIds;
+}
+
+/** The modes each session offers, set by its session/new or session/load. */
+const modeIdsBySession = new Map<string, string[]>();
+
 /** The `modes` field of a session/new or session/load response. */
-function sessionModes() {
+function sessionModes(modeIds: string[]) {
   if (noModes) {
     return {};
   }
   return {
     modes: {
       currentModeId: "auto",
-      availableModes: offeredModeIds.map((id) => ({ id, name: id })),
+      availableModes: modeIds.map((id) => ({ id, name: id })),
     },
   };
+}
+
+/**
+ * ExitPlanMode's options the way claude-agent-acp 0.117.1 builds them from
+ * the session's modes (permissions/options/tools.js), in the order it sends
+ * them (allow_once, then allow_always, then reject_once): leave plan mode for
+ * default; for auto and bypassPermissions where offered, or for acceptEdits
+ * when neither is; or keep planning.
+ */
+function exitPlanModeOptions(sessionId: string): PermissionOption[] {
+  const modeIds = new Set(modeIdsBySession.get(sessionId) ?? []);
+  const elevated = [
+    { optionId: "exit-plan-auto", name: "Yes, and use auto mode", mode: "auto" },
+    { optionId: "exit-plan-bypass", name: "Yes, and bypass permissions", mode: "bypassPermissions" },
+  ].filter((option) => modeIds.has(option.mode));
+  const always: PermissionOption[] =
+    elevated.length > 0
+      ? elevated.map(({ optionId, name }) => ({ optionId, name, kind: "allow_always" }))
+      : [{ optionId: "exit-plan-accept-edits", name: "Yes, auto-accept edits", kind: "allow_always" }];
+  return [
+    { optionId: "exit-plan-default", name: "Yes, manually approve edits", kind: "allow_once" },
+    ...always,
+    { optionId: "reject", name: "No, keep planning", kind: "reject_once" },
+  ];
 }
 
 interface HttpMcpEntry {
@@ -242,8 +286,9 @@ function reviewBehaviorFor(sessionId: string, text: string): ReviewTurnBehavior 
 
 /**
  * Asks to leave plan mode the way claude-agent-acp 0.117.1 does: an
- * ExitPlanMode tool_call, then session/request_permission with the real
- * options in their real order (the first one is an allow). The real vendor
+ * ExitPlanMode tool_call, then session/request_permission with the options
+ * the real vendor builds from the session's modes, in its order (the first
+ * one is an allow). The real vendor
  * answers a "reject" by failing the tool call and ending the turn
  * "cancelled" with no agent text; any other answer is reported as text so a
  * test sees it.
@@ -274,12 +319,7 @@ async function askToExitPlanMode(
       kind: "switch_mode",
       status: "pending",
     },
-    options: [
-      { optionId: "exit-plan-default", name: "Yes, manually approve edits", kind: "allow_once" },
-      { optionId: "exit-plan-auto", name: "Yes, and use auto mode", kind: "allow_always" },
-      { optionId: "exit-plan-bypass", name: "Yes, and bypass permissions", kind: "allow_always" },
-      { optionId: "reject", name: "No, keep planning", kind: "reject_once" },
-    ],
+    options: exitPlanModeOptions(sessionId),
   });
   const answer =
     permission.outcome.outcome === "selected" ? permission.outcome.optionId : "cancelled";
@@ -505,12 +545,13 @@ const app = agent({ name: "fake-agent" })
     cwdBySession.set(sessionId, ctx.params.cwd);
     rememberChecksEntry(sessionId, ctx.params.mcpServers);
     recordMcpServers(ctx.params.cwd, "session/new", ctx.params.mcpServers, ctx.params._meta);
+    modeIdsBySession.set(sessionId, modeIdsFor(ctx.params._meta));
     // The real vendor fires this right after session/new.
     await notifyUpdate(ctx.client, sessionId, {
       sessionUpdate: "available_commands_update",
       availableCommands: [{ name: "compact", description: "Compact the conversation" }],
     });
-    return { sessionId, ...sessionModes() };
+    return { sessionId, ...sessionModes(modeIdsBySession.get(sessionId) ?? []) };
   })
   .onRequest(methods.agent.session.load, async (ctx) => {
     if (failLoad || noLoad) {
@@ -521,6 +562,7 @@ const app = agent({ name: "fake-agent" })
     cwdBySession.set(sessionId, ctx.params.cwd);
     rememberChecksEntry(sessionId, ctx.params.mcpServers);
     recordMcpServers(ctx.params.cwd, "session/load", ctx.params.mcpServers, ctx.params._meta);
+    modeIdsBySession.set(sessionId, modeIdsFor(ctx.params._meta));
     // Vendor-side context replay: these must NOT be double-appended to
     // monad's event log (the adapter drops updates while restoring).
     await notifyUpdate(ctx.client, sessionId, {
@@ -531,12 +573,12 @@ const app = agent({ name: "fake-agent" })
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "replayed agent reply from before" },
     });
-    return sessionModes();
+    return sessionModes(modeIdsBySession.get(sessionId) ?? []);
   })
   .onRequest(methods.agent.session.setMode, async (ctx) => {
     const { sessionId, modeId } = ctx.params;
     recordCall(sessionId, "session/set_mode", modeId);
-    if (noModes || !offeredModeIds.includes(modeId)) {
+    if (noModes || !(modeIdsBySession.get(sessionId) ?? []).includes(modeId)) {
       // The real vendor's wording (session-mode.js selectMode).
       throw RequestError.invalidParams(undefined, `Mode ${modeId} is not available in this session`);
     }

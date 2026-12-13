@@ -209,9 +209,11 @@ describe("a session whose vendor mode cannot be set does not run", () => {
   const failures: Array<{ label: string; flags: string[]; mode: SessionMode; message: string }> = [
     {
       label: "the vendor does not offer the mode",
+      // Every monad session asks the vendor to leave bypassPermissions out,
+      // so the vendor offers the rest of the list.
       flags: ["--modes=default,acceptEdits,auto,bypassPermissions"],
       mode: "review",
-      message: `vendor does not offer mode "plan" (offered: default, acceptEdits, auto, bypassPermissions), which monad's review mode needs`,
+      message: `vendor does not offer mode "plan" (offered: default, acceptEdits, auto), which monad's review mode needs`,
     },
     {
       label: "the vendor offers no modes at all",
