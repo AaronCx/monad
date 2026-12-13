@@ -41,6 +41,12 @@ reading the worktree, and a detected `bun run typecheck` runs whatever the PR pu
 command line and the tool's configuration format cannot carry code. Decision record 0009 has
 the table.
 
+It also includes monad's own binaries, which can be started inside a pull request's tree. A
+standalone executable made by Bun loads the `bunfig.toml` (whose `preload` is code) and the `.env`
+of the directory it starts in unless the build turns that off, so both apps' `build` scripts do.
+monad run from source with `bun` still loads them: do not run it that way in a tree you do not
+trust.
+
 Every session therefore carries a trust level, `trusted` or `untrusted`, stored on the session
 record. The caller resolves it (the review playbook does, from the pull request's origin or the
 human's `--trust`). When the caller names none, the session manager decides from the mode and

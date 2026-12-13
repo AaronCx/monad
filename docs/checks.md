@@ -25,7 +25,9 @@ monad checks [--staged | --base <ref>] [--only a,b] [--full] [--json]
 - `--untrusted` treats the checkout as somebody else's code, the way a review of an outside PR
   is treated (decision record 0009): the config's `command` fields, its custom secret patterns,
   and `review.prompt` are dropped with a warning naming them, and `build` and `test` never run.
-  Use it on a branch someone else pushed.
+  Use it on a branch someone else pushed, and with the compiled `monad`: run from source
+  (`bun apps/cli/src/main.ts`), bun itself loads the checkout's `bunfig.toml`, whose `preload` is
+  code, and its `.env`, before monad starts.
 - Exit code is 1 when any check fails, 0 otherwise. Warnings do not fail the run.
 
 Configuration comes from `.monad.yml` in the current directory, else `.lastgate.yml` with a
