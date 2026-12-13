@@ -72,14 +72,28 @@ export function detectLinter(
   return null;
 }
 
-interface LintError {
+export interface LintError {
   file?: string;
   line?: number;
   rule?: string;
   message: string;
 }
 
-function parseOutput(stdout: string, stderr: string): LintError[] {
+/**
+ * A linter on Windows may print `src\a.ts`, while the changed files it is
+ * matched against carry git paths, which always use "/". Elsewhere a
+ * backslash can be part of a file name, so it is left alone.
+ */
+function lintPath(path: string, platform: NodeJS.Platform): string {
+  return platform === "win32" ? path.replaceAll("\\", "/") : path;
+}
+
+/** Findings from linter output. The platform is a parameter for tests. */
+export function parseOutput(
+  stdout: string,
+  stderr: string,
+  platform: NodeJS.Platform = process.platform,
+): LintError[] {
   const errors: LintError[] = [];
   const output = `${stdout}\n${stderr}`;
   const lines = output.split("\n");
@@ -92,7 +106,7 @@ function parseOutput(stdout: string, stderr: string): LintError[] {
     const biomeMatch = line.match(/^(.+?):(\d+):(\d+)\s+((?:lint|assist|syntax|format)\/[\w/.-]+)\b/);
     if (biomeMatch) {
       errors.push({
-        file: biomeMatch[1] ?? "",
+        file: lintPath(biomeMatch[1] ?? "", platform),
         line: Number.parseInt(biomeMatch[2] ?? "0", 10),
         rule: biomeMatch[4],
         message: biomeMatch[4] ?? "",
@@ -106,7 +120,7 @@ function parseOutput(stdout: string, stderr: string): LintError[] {
       // Try to extract rule name from message (e.g. "no-unused-vars" or "(no-unused-vars)")
       const ruleMatch = msg.match(/\(?([\w-]+\/[\w-]+|[\w-]{3,})\)?$/);
       errors.push({
-        file: match[1] ?? "",
+        file: lintPath(match[1] ?? "", platform),
         line: Number.parseInt(match[2] ?? "0", 10),
         rule: ruleMatch ? ruleMatch[1] : undefined,
         message: ruleMatch ? msg.replace(ruleMatch[0], '').trim() : msg,

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { checkLint, detectLinter } from "../lint";
+import { checkLint, detectLinter, parseOutput } from "../lint";
 import type { ChangedFile, LintCheckConfig } from "../../types";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -142,5 +142,26 @@ describe("Lint & Type Checker", () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("parseOutput file paths", () => {
+  const biome = "src\\sub\\a.ts:2:7 lint/suspicious/noDoubleEquals  FIXABLE";
+  const eslint = "C:\\repo\\src\\b.ts:3:1: error Unexpected var (no-var)";
+
+  test("on Windows, backslashes become the forward slashes git paths use", () => {
+    expect(parseOutput(`${biome}\r\n${eslint}\r\n`, "", "win32")).toEqual([
+      {
+        file: "src/sub/a.ts",
+        line: 2,
+        rule: "lint/suspicious/noDoubleEquals",
+        message: "lint/suspicious/noDoubleEquals",
+      },
+      { file: "C:/repo/src/b.ts", line: 3, rule: "no-var", message: "Unexpected var" },
+    ]);
+  });
+
+  test("elsewhere a backslash is part of the name and stays", () => {
+    expect(parseOutput(biome, "", "linux").map((e) => e.file)).toEqual(["src\\sub\\a.ts"]);
   });
 });
