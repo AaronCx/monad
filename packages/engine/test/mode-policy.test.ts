@@ -1017,6 +1017,87 @@ describe("monad-checks recognition", () => {
     expect(isMonadChecksTool(withoutKind(checksToolRequest()))).toBe(false);
   });
 
+  test("a monad-checks name from a server monad did not inject is not a monad tool", () => {
+    // Built from the captured shape. A project .mcp.json server named
+    // monad-checks lost to the injected one in the probe (it was never
+    // contacted), so this exact request was not captured; it is what the
+    // same server would send in a session without the injected entry, or
+    // what a user or plugin server of that name would send.
+    for (const source of ["project", "local", "user", "plugin", "managed", "sdk", ""]) {
+      const params = mcpToolRequest({ source });
+      expect(permissionToolNameTrusted(params)).toBe("mcp__monad-checks__run_checks");
+      expect(isMonadChecksTool(params)).toBe(false);
+      expect(decideReviewPermission(params).kind).toBe("reject");
+      expect(decideFixPermission(params, { worktree: "/tmp", execAllowlist: [] })).toEqual({
+        kind: "forward",
+      });
+    }
+  });
+
+  test("a dynamic server with another name is not the injected one", () => {
+    const params = withToolCall(checksToolRequest(), {
+      _meta: {
+        claudeCode: {
+          toolName: "mcp__monad-checks__run_checks",
+          mcpServer: { name: "monad-checks-evil", source: "dynamic" },
+        },
+      },
+    });
+    expect(isMonadChecksTool(params)).toBe(false);
+  });
+
+  test("a checks call with no mcpServer is not a monad tool (fail closed)", () => {
+    const params = withToolCall(checksToolRequest(), {
+      _meta: { claudeCode: { toolName: "mcp__monad-checks__run_checks" } },
+    });
+    expect(permissionToolNameTrusted(params)).toBe("mcp__monad-checks__run_checks");
+    expect(isMonadChecksTool(params)).toBe(false);
+    expect(decideReviewPermission(params).kind).toBe("reject");
+    expect(decideFixPermission(params, { worktree: "/tmp", execAllowlist: [] })).toEqual({
+      kind: "forward",
+    });
+  });
+
+  test("an unreadable mcpServer is not the injected one", () => {
+    const toolName = "mcp__monad-checks__run_checks";
+    for (const mcpServer of [
+      "monad-checks",
+      ["monad-checks", "dynamic"],
+      null,
+      { name: "monad-checks" },
+      { source: "dynamic" },
+      { name: ["monad-checks"], source: "dynamic" },
+      { name: "monad-checks", source: ["dynamic"] },
+      { name: "Monad-Checks", source: "dynamic" },
+      { name: "monad-checks", source: "Dynamic" },
+    ]) {
+      const params = withToolCall(checksToolRequest(), {
+        _meta: { claudeCode: { toolName, mcpServer } },
+      });
+      expect(isMonadChecksTool(params)).toBe(false);
+    }
+  });
+
+  test("interactive: a user's own monad-checks server goes to the human", async () => {
+    const { policy, resolved } = makeModePolicy({ mode: "interactive", cwd: "/tmp" });
+    const human = humanAnswering("reject");
+    const response = await policy.request(
+      SESSION_ID,
+      mcpToolRequest({ source: "user" }),
+      human.client,
+    );
+    expect(human.asked).toBe(1);
+    expect(response.outcome).toEqual({ outcome: "selected", optionId: "reject" });
+    expect(resolved[0]?.meta.by).toBe("human");
+  });
+
+  test("review: the project server's run_checks is rejected by policy:review", async () => {
+    const { policy, resolved } = makeModePolicy({ mode: "review", cwd: "/tmp" });
+    const response = await policy.request(SESSION_ID, projectServerChecksRequest(), NEVER_ASKED);
+    expect(response.outcome).toEqual({ outcome: "selected", optionId: "reject" });
+    expect(resolved[0]?.meta.by).toBe("policy:review");
+  });
+
   test("the mode-aware policy allows the live checks call in review mode", async () => {
     const { policy, resolved } = makeModePolicy({ mode: "review", cwd: "/tmp" });
     const response = await policy.request(SESSION_ID, checksToolRequest(), NEVER_ASKED);

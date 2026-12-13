@@ -459,7 +459,24 @@ function permissionRuleNameClaim(params: RequestPermissionRequest): ToolNameClai
   return found === undefined ? ABSENT_CLAIM : { kind: "name", name: found };
 }
 
-const MONAD_CHECKS_TOOL_PREFIX = "mcp__monad-checks__";
+/**
+ * The name monad gives the checks server it injects into every vendor
+ * session's mcpServers (checksMcpServerEntry in packages/backends). If the
+ * two ever drift apart, checks calls stop being recognized, which fails
+ * closed.
+ */
+const MONAD_CHECKS_SERVER_NAME = "monad-checks";
+
+/**
+ * The `mcpServer.source` claude-agent-acp 0.117.1 reports for a server the
+ * ACP client passed in session/new mcpServers (the Agent SDK's `dynamic`
+ * tier), measured live for the injected monad-checks. A server from the
+ * worktree's `.mcp.json` reports `project`; the user's own servers and
+ * plugins report other values.
+ */
+const INJECTED_MCP_SERVER_SOURCE = "dynamic";
+
+const MONAD_CHECKS_TOOL_PREFIX = `mcp__${MONAD_CHECKS_SERVER_NAME}__`;
 
 /**
  * The complete set of tools the monad-checks MCP server serves. The suffix
@@ -469,11 +486,12 @@ const MONAD_CHECKS_TOOL_PREFIX = "mcp__monad-checks__";
 const MONAD_CHECKS_TOOL_NAMES = new Set(["run_checks", "list_checks", "check_config"]);
 
 /**
- * Tool call kinds an MCP call can arrive as. The adapter maps every tool it
- * does not know by name (which is every `mcp__server__tool`) through
- * `toolInfoFromToolUse`'s default branch to `kind: "other"`, and all three
- * live monad-checks permission requests in this machine's event log are
- * `other`, as was the `ping_check` capture in decision record 0006. `fetch`
+ * Tool call kinds an MCP call can arrive as. The adapter gives every
+ * `mcp__server__tool` `kind: "other"` (0.70.0 through `toolInfoFromToolUse`'s
+ * default branch, 0.117.1 through its generic reporter); all three live
+ * monad-checks permission requests in this machine's event log are `other`,
+ * as was the `ping_check` capture in decision record 0006 and every MCP
+ * request in the 0.117.1 probe. `fetch`
  * is tolerated so a future adapter that classifies fetch-shaped MCP tools
  * does not break the checks plane; `execute` and `edit` are not, which is
  * what stops a shell call from being mistaken for a checks call.
@@ -495,21 +513,41 @@ function byForMode(
 /**
  * True only for a call monad can prove is one of its own checks tools. Every
  * mode allows these unconditionally, ahead of mode dispatch, so identity here
- * has to be trustworthy: three conditions, all of them from the vendor.
+ * has to be trustworthy: four conditions, all of them from the vendor.
  *
  * 1. The kind is one an MCP call actually arrives as. A shell call is
- *    `execute` and can never pass, however it is titled.
+ *    `execute` and can never pass, however it is titled, and a missing kind
+ *    (absent, or one the SDK did not recognize) never passes either.
  * 2. The name comes from permissionToolNameTrusted, never from `title`.
  * 3. The suffix after `mcp__monad-checks__` is a tool monad actually serves.
+ * 4. The vendor says the call goes to the server monad injected:
+ *    `toolCall._meta.claudeCode.mcpServer` is `{ name: "monad-checks",
+ *    source: "dynamic" }`.
  *
- * Any of the three failing means this is not a monad tool, and the request
+ * Any of the four failing means this is not a monad tool, and the request
  * falls through to the mode's own policy, which is the denying direction.
  *
- * Note the server NAME is not proof of origin on its own: a session inherits
- * the user's global `~/.claude` configuration (decision record 0006 fact 8),
- * so a user MCP server also called monad-checks would produce the same
- * prefix. The suffix set narrows that to three read-only tools of monad's
- * own design, and the checks mount itself is authenticated separately.
+ * Why the server matters: the tool name only says which server NAME serves
+ * the call, and a name is text someone authored in a config file. A plain
+ * interactive session in the user's own directory still loads the user's
+ * and the project's MCP servers, so one of them called monad-checks would
+ * produce exactly `mcp__monad-checks__run_checks`. The Agent SDK documents
+ * `source` as what to key trust on. Measured on 0.117.1: the injected server
+ * reports `dynamic`, a worktree `.mcp.json` server reports `project`, and
+ * when both are named monad-checks the injected one serves the call and the
+ * project one is never contacted. A second ACP-injected server would also
+ * report `dynamic`, but monad injects exactly one.
+ *
+ * When `mcpServer` is absent the answer is no. On 0.117.1 it is present on
+ * every MCP permission request (the SDK omits it only for non-MCP tools and
+ * on CLIs that predate the field), so a checks-named request without it
+ * comes from an adapter or CLI older than the one monad pins, and monad
+ * cannot tell which server it would reach. Every session but a plain
+ * interactive one opens the vendor with strictMcpConfig, so no other server
+ * exists there, but a plain interactive session keeps the user's own
+ * servers, and there "probably ours" would be a guess that skips the human.
+ * Failing closed costs a rejected run_checks in review (the prompt already
+ * carries the checks table) or one keypress in fix and interactive.
  */
 export function isMonadChecksTool(params: RequestPermissionRequest): boolean {
   const kind = params.toolCall?.kind;
@@ -520,7 +558,15 @@ export function isMonadChecksTool(params: RequestPermissionRequest): boolean {
   if (name === undefined || !name.startsWith(MONAD_CHECKS_TOOL_PREFIX)) {
     return false;
   }
-  return MONAD_CHECKS_TOOL_NAMES.has(name.slice(MONAD_CHECKS_TOOL_PREFIX.length));
+  if (!MONAD_CHECKS_TOOL_NAMES.has(name.slice(MONAD_CHECKS_TOOL_PREFIX.length))) {
+    return false;
+  }
+  const server = claudeCodeMeta(params)?.mcpServer;
+  return (
+    isRecord(server) &&
+    server.name === MONAD_CHECKS_SERVER_NAME &&
+    server.source === INJECTED_MCP_SERVER_SOURCE
+  );
 }
 
 /**
