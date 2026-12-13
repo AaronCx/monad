@@ -1,0 +1,274 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { type CountingProxy, type OpenTrial, normalize, readCount, startProxy } from "../proxy.ts";
+import { type FakeLlama, busySlot, startFakeLlama } from "./fake-llama.ts";
+
+let llama: FakeLlama;
+let proxy: CountingProxy;
+let trial: OpenTrial;
+
+const open = (upstream: string, timeoutSec = 600) => {
+  proxy = startProxy({
+    upstream,
+    port: 0,
+    model: "test-model",
+    sampling: { temperature: 0.6, top_p: 0.95 },
+    maxOutputTokens: 8192,
+  });
+  trial = proxy.open(timeoutSec);
+};
+beforeEach(() => {
+  llama = startFakeLlama();
+  open(llama.url);
+});
+afterEach(async () => {
+  await proxy.stop();
+  llama.stop();
+});
+
+const post = (body: object, path = "chat/completions", init: RequestInit = {}, base = trial.path) =>
+  fetch(`http://127.0.0.1:${proxy.port}${base}/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer something" },
+    body: JSON.stringify({ model: "harness/name", messages: [{ role: "user", content: "a question" }], ...body }),
+    ...init,
+  });
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 400 && !done(); i++) await Bun.sleep(10);
+  expect(done()).toBe(true);
+};
+const nothingWrong = { uncounted: 0, refused: 0, server_down: 0, late: 0 };
+
+describe("counting", () => {
+  test("adds up chat answers, whether streamed and whether the client asked for usage", async () => {
+    llama.next({ prompt: 1000, cached: 0, output: 50 });
+    llama.next({ prompt: 1100, cached: 1000, output: 7 });
+    llama.next({ prompt: 1200, cached: 1100, output: 3 });
+    expect(await (await post({})).json()).toMatchObject({ usage: { prompt_tokens: 1000 } });
+    const asked = await (await post({ stream: true, stream_options: { include_usage: true } })).text();
+    expect(asked).toContain('"usage":{"completion_tokens":7');
+    // This client gets no usage object, only llama-server's timings.
+    const notAsked = await (await post({ stream: true })).text();
+    expect(notAsked).not.toContain('"usage":{');
+    expect(notAsked.endsWith("data: [DONE]\n\n")).toBe(true);
+    expect(await trial.close()).toEqual({
+      requests: 3,
+      input_tokens: 3300,
+      cached_tokens: 2100,
+      output_tokens: 60,
+      ...nothingWrong,
+    });
+  });
+
+  test("adds up the Responses API, streamed and not", async () => {
+    llama.next({ prompt: 500, cached: 100, output: 20 });
+    llama.next({ prompt: 600, cached: 500, output: 30 });
+    await (await post({ input: "hi" }, "responses")).json();
+    const stream = await (await post({ input: "hi", stream: true }, "responses")).text();
+    expect(stream).toContain("event: response.completed");
+    expect(await trial.close()).toEqual({
+      requests: 2,
+      input_tokens: 1100,
+      cached_tokens: 600,
+      output_tokens: 50,
+      ...nothingWrong,
+    });
+  });
+
+  test("passes a stream on as it arrives, not at the end", async () => {
+    llama.next({ prompt: 1, cached: 0, output: 1, ending: "hang" });
+    const reader = (await post({ stream: true })).body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('"role":"assistant"');
+    await reader.cancel();
+  });
+
+  test("counts a complete answer also when the client hangs up on its last event", async () => {
+    llama.next({ prompt: 70, cached: 0, output: 5, ending: "linger" });
+    const client = new AbortController();
+    const reader = (await post({ stream: true }, "chat/completions", { signal: client.signal })).body!.getReader();
+    let text = "";
+    while (!text.includes("[DONE]")) text += new TextDecoder().decode((await reader.read()).value);
+    client.abort();
+    await until(() => llama.dropped === 1);
+    expect(await trial.close()).toMatchObject({ input_tokens: 70, output_tokens: 5, uncounted: 0 });
+  });
+
+  test("a missing cached count is unknown, the rest still counts", () => {
+    expect(readCount({ usage: { prompt_tokens: 5, completion_tokens: 2 } })).toEqual({
+      input: 5,
+      output: 2,
+      cached: null,
+    });
+    expect(readCount({ usage: null })).toBeUndefined();
+    expect(readCount({ usage: { prompt_tokens: "5", completion_tokens: 2 } })).toBeUndefined();
+    expect(readCount({ choices: [] })).toBeUndefined();
+  });
+
+  test("keeps no text", async () => {
+    await (await post({ stream: true })).text();
+    const usage = await trial.close();
+    for (const value of Object.values(usage)) expect(typeof value).toBe("number");
+  });
+});
+
+describe("a harness that goes away", () => {
+  for (const stream of [true, false]) {
+    test(`counts what the server had done (${stream ? "streamed" : "not streamed"})`, async () => {
+      llama.slots = [busySlot(300, 4000, 25)];
+      llama.next({ prompt: 9999, cached: 0, output: 9999, ending: "hang" });
+      const client = new AbortController();
+      const request = post({ stream }, "chat/completions", { signal: client.signal }).catch(() => undefined);
+      await until(() => llama.requests.length === 1);
+      if (stream) await request;
+      client.abort();
+      await request;
+      await until(() => llama.dropped === 1);
+      expect(await trial.close()).toMatchObject({
+        requests: 1,
+        input_tokens: 4300,
+        cached_tokens: 4000,
+        output_tokens: 25,
+        ...nothingWrong,
+      });
+    });
+  }
+
+  test("is unknown, not zero, when the server cannot tell", async () => {
+    await (await post({})).json();
+    llama.next({ prompt: 9999, cached: 0, output: 9999, ending: "hang" });
+    const request = post({ stream: true });
+    await request;
+    // The trial ends with the request still running.
+    expect(await trial.close()).toEqual({
+      requests: 2,
+      input_tokens: null,
+      cached_tokens: null,
+      output_tokens: null,
+      ...nothingWrong,
+      uncounted: 1,
+    });
+    await until(() => llama.dropped === 1);
+  });
+
+  test("is unknown with two requests in flight, because a slot has no name", async () => {
+    llama.slots = [busySlot(1, 1, 1)];
+    for (let i = 0; i < 2; i++) {
+      llama.next({ prompt: 1, cached: 0, output: 1, ending: "hang" });
+      await post({ stream: true });
+    }
+    expect(await trial.close()).toMatchObject({ requests: 2, input_tokens: null, uncounted: 2 });
+  });
+});
+
+describe("a server in trouble", () => {
+  test("unreachable", async () => {
+    llama.stop();
+    expect((await post({})).status).toBe(502);
+    expect(await trial.close()).toMatchObject({ requests: 1, server_down: 1 });
+  });
+
+  test("still loading", async () => {
+    llama.next({ prompt: 1, cached: 0, output: 1, status: 503 });
+    expect((await post({})).status).toBe(503);
+    expect(await trial.close()).toMatchObject({ requests: 1, server_down: 1, refused: 0, uncounted: 0 });
+  });
+
+  test("gone in the middle of a stream", async () => {
+    llama.next({ prompt: 1, cached: 0, output: 1, ending: "die" });
+    await post({ stream: true })
+      .then((answer) => answer.text())
+      .catch(() => undefined);
+    expect(await trial.close()).toMatchObject({ requests: 1, server_down: 1, uncounted: 1, input_tokens: null });
+  });
+
+  test("an error after generating is not an outage, but its tokens are unknown", async () => {
+    llama.next({ prompt: 1, cached: 0, output: 1, ending: "error" });
+    llama.next({ prompt: 1, cached: 0, output: 1, status: 500 });
+    await (await post({ stream: true })).text();
+    await (await post({})).text();
+    expect(await trial.close()).toMatchObject({ requests: 2, server_down: 0, uncounted: 2 });
+  });
+
+  test("a refused request costs nothing and is passed on", async () => {
+    llama.next({ prompt: 1, cached: 0, output: 1, status: 400 });
+    const answer = await post({});
+    expect(answer.status).toBe(400);
+    expect(await answer.text()).toContain("exceed_context_size_error");
+    expect(await trial.close()).toMatchObject({ requests: 1, refused: 1, uncounted: 0, input_tokens: 0 });
+  });
+});
+
+describe("one trial at a time", () => {
+  test("a trial's path dies with it, and the next one starts at zero", async () => {
+    await (await post({})).json();
+    const old = trial;
+    expect((await old.close()).requests).toBe(1);
+    trial = proxy.open(600);
+    expect((await post({}, "chat/completions", {}, old.path)).status).toBe(410);
+    expect((await post({}, "chat/completions", {}, "/t/00/v1")).status).toBe(404);
+    expect(llama.requests).toHaveLength(1);
+    expect(await old.close()).toMatchObject({ requests: 1, late: 1 });
+    expect(await trial.close()).toMatchObject({ requests: 0, late: 0 });
+  });
+
+  test("two at once is an error", () => {
+    expect(() => proxy.open(600)).toThrow("open already");
+  });
+
+  test("the time limit ends it even if nobody closes it", async () => {
+    await trial.close();
+    trial = proxy.open(0.2);
+    llama.next({ prompt: 1, cached: 0, output: 1, ending: "hang" });
+    const request = post({ stream: false });
+    await until(() => llama.dropped === 1);
+    expect((await request).status).toBe(502);
+    expect((await post({})).status).toBe(410);
+  });
+});
+
+describe("the same request for every harness", () => {
+  const options = { model: "m", sampling: { temperature: 0.6, top_k: 20 }, maxOutputTokens: 8192 };
+
+  test("sets model, sampling and output limit, and drops what a harness chose", () => {
+    const body = {
+      model: "other",
+      messages: ["kept"],
+      tools: ["kept"],
+      stop: ["kept"],
+      temperature: 0,
+      top_p: 0.1,
+      seed: 1,
+      reasoning_effort: "none",
+      chat_template_kwargs: { enable_thinking: false },
+      max_completion_tokens: 64000,
+    };
+    expect(normalize(body, "chat/completions", options)).toEqual({
+      model: "m",
+      messages: ["kept"],
+      tools: ["kept"],
+      stop: ["kept"],
+      temperature: 0.6,
+      top_k: 20,
+      max_tokens: 8192,
+    });
+    expect(body.temperature).toBe(0);
+  });
+
+  test("adds the limit where a harness has none, in the field of its API, and keeps a lower one", () => {
+    expect(normalize({ input: "x" }, "responses", options)).toMatchObject({ max_output_tokens: 8192 });
+    expect(normalize({ max_tokens: 100 }, "chat/completions", options)).toMatchObject({ max_tokens: 100 });
+  });
+
+  test("is what reaches the server, without the client's headers", async () => {
+    await (await post({ temperature: 0, max_tokens: 99999 })).json();
+    expect(llama.requests[0]).toMatchObject({ model: "test-model", temperature: 0.6, top_p: 0.95, max_tokens: 8192 });
+    expect(llama.headers!.get("authorization")).toBeNull();
+  });
+
+  test("refuses what it cannot count", async () => {
+    expect((await post({}, "completions")).status).toBe(404);
+    expect((await post({}, "embeddings")).status).toBe(404);
+    expect((await fetch(`http://127.0.0.1:${proxy.port}${trial.path}/models`)).status).toBe(200);
+    expect(llama.requests).toHaveLength(0);
+    expect(await trial.close()).toMatchObject({ requests: 2, refused: 2 });
+  });
+});

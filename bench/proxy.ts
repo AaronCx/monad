@@ -1,0 +1,415 @@
+/**
+ * The counting proxy: every model request of every harness goes through it.
+ *
+ * It exists for two promises of the report. Tokens are counted by one method for
+ * all harnesses, from what the model server itself reports. And every request
+ * carries the same model name, sampling settings and output limit, whatever the
+ * harness sent.
+ *
+ * A trial gets its own random path, so a request is counted for the trial that
+ * made it and for no other. The path stops working when the trial is over: Harbor
+ * does not stop a timed out agent inside its container, and without this it would
+ * go on using the model while the tests run.
+ *
+ * Request and response text passes through and is never kept, only numbers are.
+ */
+import { randomBytes } from "node:crypto";
+
+/** What one request cost, as the server reported it. `cached` is part of `input`. */
+interface Count {
+  input: number;
+  cached: number | null;
+  output: number;
+}
+
+/** Totals of one trial. A token total is null when the server left any part of it out. */
+export interface TrialUsage {
+  requests: number;
+  input_tokens: number | null;
+  cached_tokens: number | null;
+  output_tokens: number | null;
+  /** Requests that used the model without the server saying how much. */
+  uncounted: number;
+  /** Requests answered with an error before any token was generated. */
+  refused: number;
+  /** Times the server was unreachable, still loading, or gone in the middle of an answer. */
+  server_down: number;
+  /** Requests that came after the trial was over. Refused, and in no other number. */
+  late: number;
+}
+
+export interface ProxyOptions {
+  /** The model server's base URL, ending in /v1. */
+  upstream: string;
+  port: number;
+  model: string;
+  sampling: Record<string, number>;
+  maxOutputTokens: number;
+}
+
+export interface OpenTrial {
+  /** The base path of this trial's endpoint. It ends in /v1. */
+  path: string;
+  /**
+   * Ends the trial: cuts what is still running and refuses everything after. Can
+   * be called again; `late` then includes what came since.
+   */
+  close(): Promise<TrialUsage>;
+}
+
+export interface CountingProxy {
+  port: number;
+  /** One trial at a time. `timeoutSec` is its agent timeout. */
+  open(timeoutSec: number): OpenTrial;
+  stop(): Promise<void>;
+}
+
+const API = { "chat/completions": "max_tokens", responses: "max_output_tokens" } as const;
+
+/** Removed from every request, because they change how the model answers. */
+const MODEL_SETTINGS = [
+  "temperature",
+  "top_p",
+  "top_k",
+  "min_p",
+  "top_a",
+  "typical_p",
+  "presence_penalty",
+  "frequency_penalty",
+  "repeat_penalty",
+  "repetition_penalty",
+  "mirostat",
+  "samplers",
+  // A fixed seed would turn three trials into one trial counted three times.
+  "seed",
+  // Thinking is a server setting here. A harness that turns it off or down would
+  // run a different model.
+  "reasoning",
+  "reasoning_effort",
+  "reasoning_budget",
+  "thinking_budget_tokens",
+  "enable_thinking",
+  "chat_template_kwargs",
+];
+const OUTPUT_LIMITS = ["max_tokens", "max_completion_tokens", "max_output_tokens", "n_predict"];
+
+type Json = Record<string, any>;
+
+/** Makes a request equal to every other harness's in all but its content. */
+export function normalize(body: Json, api: keyof typeof API, options: Omit<ProxyOptions, "upstream" | "port">): Json {
+  const result: Json = { ...body };
+  // A request for less output than the limit stays: it is part of how a harness
+  // works (a short title, say) and gives it no advantage.
+  const asked = OUTPUT_LIMITS.map((name) => body[name]).filter((value) => typeof value === "number" && value > 0);
+  for (const name of [...MODEL_SETTINGS, ...OUTPUT_LIMITS]) delete result[name];
+  return {
+    ...result,
+    ...options.sampling,
+    model: options.model,
+    [API[api]]: Math.min(options.maxOutputTokens, ...asked),
+  };
+}
+
+const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+
+/**
+ * The count in one answer, or in one event of a stream. Both APIs have a `usage`
+ * object under different names. llama-server also adds `timings` to the last
+ * event, and that is all a chat client gets that did not ask for usage.
+ */
+export function readCount(message: Json): Count | undefined {
+  const usage: Json | undefined = (message.response ?? message).usage;
+  if (usage) {
+    const input = usage.prompt_tokens ?? usage.input_tokens;
+    const output = usage.completion_tokens ?? usage.output_tokens;
+    const cached = (usage.prompt_tokens_details ?? usage.input_tokens_details)?.cached_tokens;
+    if (isCount(input) && isCount(output)) return { input, output, cached: isCount(cached) ? cached : null };
+  }
+  const timings: Json | undefined = message.timings;
+  if (timings && isCount(timings.prompt_n) && isCount(timings.cache_n) && isCount(timings.predicted_n)) {
+    return { input: timings.prompt_n + timings.cache_n, cached: timings.cache_n, output: timings.predicted_n };
+  }
+  return undefined;
+}
+
+const LAST_EVENTS = ["response.completed", "response.incomplete", "response.failed", "error"];
+
+/** Follows a server-sent event stream for its count and its proper end. */
+class StreamReader {
+  count: Count | undefined;
+  ended = false;
+  private line = "";
+  private decoder = new TextDecoder();
+
+  push(bytes: Uint8Array): void {
+    const lines = (this.line + this.decoder.decode(bytes, { stream: true })).split("\n");
+    this.line = lines.pop()!;
+    for (const line of lines) if (line.startsWith("data:")) this.event(line.slice(5).trim());
+  }
+
+  private event(data: string): void {
+    if (data === "[DONE]") {
+      this.ended = true;
+      return;
+    }
+    let message: Json;
+    try {
+      message = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (message === null || typeof message !== "object") return;
+    if (message.error || LAST_EVENTS.includes(message.type)) this.ended = true;
+    // The last one wins: some servers repeat a running total in every event.
+    this.count = readCount(message) ?? this.count;
+  }
+}
+
+/** A request the proxy has passed on and the server has not finished. */
+interface Flight {
+  cut(): Promise<void>;
+}
+
+const refusal = (status: number, message: string): Response =>
+  Response.json({ error: { message: `monad bench proxy: ${message}`, type: "proxy_error", code: status } }, { status });
+
+export function startProxy(options: ProxyOptions): CountingProxy {
+  const upstream = options.upstream.replace(/\/+$/, "");
+  const root = upstream.replace(/\/v1$/, "");
+  let trial: Trial | undefined;
+
+  /**
+   * How far the server got with the request it is working on. llama-server tells
+   * at /slots, and only while the request runs. With more than one request in
+   * flight there is no telling which slot is whose.
+   */
+  async function unfinishedCount(inFlight: number): Promise<Count | undefined> {
+    if (inFlight !== 1) return undefined;
+    try {
+      const answer = await fetch(`${root}/slots`, { signal: AbortSignal.timeout(15_000), redirect: "manual" });
+      const slots = (await answer.json()) as Json[];
+      const busy = slots.filter((slot) => slot.is_processing === true);
+      if (busy.length !== 1) return undefined;
+      const { n_prompt_tokens_processed: read, n_prompt_tokens_cache: cached, next_token } = busy[0]!;
+      const output = (Array.isArray(next_token) ? next_token[0] : next_token)?.n_decoded;
+      if (!isCount(read) || !isCount(cached) || !isCount(output)) return undefined;
+      return { input: read + cached, cached, output };
+    } catch {
+      return undefined;
+    }
+  }
+
+  class Trial implements OpenTrial {
+    readonly key = randomBytes(12).toString("hex");
+    readonly path = `/t/${this.key}/v1`;
+    private total = { input: 0, cached: 0 as number | null, output: 0 };
+    private tally = { requests: 0, uncounted: 0, refused: 0, server_down: 0, late: 0 };
+    private flights = new Set<Flight>();
+    private closed = false;
+    private deadline: Timer | undefined;
+
+    constructor(private timeoutSec: number) {}
+
+    async close(): Promise<TrialUsage> {
+      this.closed = true;
+      clearTimeout(this.deadline);
+      await Promise.all([...this.flights].map((flight) => flight.cut()));
+      if (trial === this) trial = undefined;
+      const known = this.tally.uncounted === 0;
+      return {
+        requests: this.tally.requests,
+        input_tokens: known ? this.total.input : null,
+        cached_tokens: known ? this.total.cached : null,
+        output_tokens: known ? this.total.output : null,
+        uncounted: this.tally.uncounted,
+        refused: this.tally.refused,
+        server_down: this.tally.server_down,
+        late: this.tally.late,
+      };
+    }
+
+    private add(count: Count | undefined): void {
+      if (!count) {
+        this.tally.uncounted++;
+        return;
+      }
+      this.total.input += count.input;
+      this.total.output += count.output;
+      this.total.cached = this.total.cached === null || count.cached === null ? null : this.total.cached + count.cached;
+    }
+
+    async handle(request: Request, resource: string): Promise<Response> {
+      const body: unknown = request.method === "POST" ? await request.json().catch(() => undefined) : undefined;
+      // Nothing may wait between this check and the request joining `flights`,
+      // or it could slip past close().
+      if (this.closed) {
+        this.tally.late++;
+        return refusal(410, "this trial is over");
+      }
+      if (request.method === "GET" && resource === "models") {
+        const answer = await fetch(`${upstream}/models`, { redirect: "manual" }).catch(() => undefined);
+        return answer?.ok ? Response.json(await answer.json()) : refusal(502, "the model server does not answer");
+      }
+      this.tally.requests++;
+      // A backstop, a little late because it starts at the first request. The
+      // runner closes the trial as soon as Harbor reports the timeout.
+      this.deadline ??= setTimeout(() => void this.close(), this.timeoutSec * 1000);
+      if (!Object.hasOwn(API, resource) || body === null || typeof body !== "object") {
+        // Anything else could use the model without being counted.
+        this.tally.refused++;
+        return refusal(404, `only ${Object.keys(API).join(" and ")} can be counted`);
+      }
+      return this.forward(request, resource as keyof typeof API, body);
+    }
+
+    private async forward(request: Request, api: keyof typeof API, body: Json): Promise<Response> {
+      const connection = new AbortController();
+      let cutting: Promise<void> | undefined;
+      let settled = false;
+      const settle = (record: () => void): void => {
+        if (settled) return;
+        settled = true;
+        this.flights.delete(flight);
+        record();
+      };
+      const serverDied = (count?: Count): void =>
+        settle(() => {
+          this.tally.server_down++;
+          this.add(count);
+        });
+      const flight: Flight = {
+        // The server is asked first and the connection dropped after, because a
+        // dropped request is gone from the server. An answer that completes in
+        // between is counted as usual.
+        cut: async () => {
+          if (settled) return connection.abort();
+          cutting ??= unfinishedCount(this.flights.size).then((count) => {
+            settle(() => this.add(count));
+            connection.abort();
+          });
+          return cutting;
+        },
+      };
+      this.flights.add(flight);
+      request.signal.addEventListener("abort", () => void flight.cut());
+
+      let answer: Response;
+      try {
+        answer = await fetch(`${upstream}/${api}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(normalize(body, api, options)),
+          signal: connection.signal,
+          // A redirect could lead to a server that was never checked.
+          redirect: "manual",
+          // Bun gives up after five minutes by default. A slow model may need more.
+          timeout: false,
+        } as RequestInit);
+      } catch (error) {
+        if (!cutting) {
+          if ((error as { code?: string }).code === "ConnectionRefused") settle(() => this.tally.server_down++);
+          else serverDied();
+        }
+        return refusal(502, "the model server does not answer");
+      }
+
+      const type = answer.headers.get("content-type") ?? "application/json";
+      if (answer.ok && type.includes("event-stream")) {
+        return new Response(this.follow(answer.body!, flight, settle, serverDied, () => cutting !== undefined), {
+          headers: { "content-type": type, "cache-control": "no-cache" },
+        });
+      }
+      let text: string;
+      try {
+        text = await answer.text();
+      } catch {
+        if (!cutting) serverDied();
+        return refusal(502, "the model server closed the connection");
+      }
+      if (answer.ok) {
+        settle(() => this.add(parseCount(text)));
+        return new Response(text, { headers: { "content-type": type } });
+      }
+      settle(() => {
+        if ([502, 503, 504].includes(answer.status)) this.tally.server_down++;
+        // It may have failed on what the model wrote, after it was written.
+        else if (answer.status >= 500) this.add(undefined);
+        else this.tally.refused++;
+      });
+      if (answer.status < 400) return refusal(502, "the model server sent a redirect");
+      return new Response(text, { status: answer.status, headers: { "content-type": type } });
+    }
+
+    /** Passes a stream on byte for byte and reads along. */
+    private follow(
+      source: ReadableStream<Uint8Array>,
+      flight: Flight,
+      settle: (record: () => void) => void,
+      serverDied: (count?: Count) => void,
+      isCut: () => boolean,
+    ): ReadableStream<Uint8Array> {
+      const reader = new StreamReader();
+      let clientGone = false;
+      return new ReadableStream<Uint8Array>({
+        start: async (client) => {
+          let broken = false;
+          try {
+            for await (const bytes of source) {
+              reader.push(bytes);
+              // Before the client sees the end: it may hang up on it at once.
+              if (reader.ended) settle(() => this.add(reader.count));
+              if (!clientGone) client.enqueue(bytes);
+            }
+          } catch {
+            broken = true;
+          }
+          if (!reader.ended && !isCut()) serverDied(reader.count);
+          if (clientGone) return;
+          if (broken) client.error(new Error("the model server closed the connection"));
+          else client.close();
+        },
+        cancel: () => {
+          clientGone = true;
+          return flight.cut();
+        },
+      });
+    }
+  }
+
+  function parseCount(text: string): Count | undefined {
+    try {
+      return readCount(JSON.parse(text));
+    } catch {
+      return undefined;
+    }
+  }
+
+  // Trials that are over, so that a late request is told apart from a wrong path.
+  const over = new Map<string, Trial>();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: options.port,
+    // A connection may stay silent for as long as the model thinks.
+    idleTimeout: 0,
+    async fetch(request) {
+      const [, key, resource] = /^\/t\/([0-9a-f]+)\/v1\/(.+)$/.exec(new URL(request.url).pathname) ?? [];
+      const target = trial && trial.key === key ? trial : over.get(key ?? "");
+      return target && resource ? target.handle(request, resource) : refusal(404, "no such trial");
+    },
+    error: () => refusal(500, "internal error"),
+  });
+
+  return {
+    port: server.port!,
+    open(timeoutSec) {
+      if (trial) throw new Error("a trial is open already");
+      trial = new Trial(timeoutSec);
+      over.set(trial.key, trial);
+      return trial;
+    },
+    stop: async () => {
+      await trial?.close();
+      await server.stop(true);
+    },
+  };
+}
