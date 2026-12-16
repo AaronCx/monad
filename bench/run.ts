@@ -333,7 +333,12 @@ async function dockerMemory(docker: Docker, signal: AbortSignal): Promise<number
 }
 
 /** Waits, as long as it takes, until the model server is ready, and says so every 30 minutes. */
-async function firstReady(server: ModelServer, signal: AbortSignal): Promise<Upstream | string> {
+async function firstReady(
+  server: ModelServer,
+  signal: AbortSignal,
+  aborted: Promise<void>,
+  log: (line: string) => void,
+): Promise<Upstream | string> {
   const since = clock(new Date());
   let told = 0;
   while (!server.current()) {
@@ -341,13 +346,44 @@ async function firstReady(server: ModelServer, signal: AbortSignal): Promise<Ups
     if (ended) return ended;
     if (signal.aborted) return "it was asked to stop";
     if (Date.now() - told >= 30 * MINUTE_MS) {
-      console.log(`${told ? "still waiting, since" : "waiting since"} ${since}: the model server ${server.why()}`);
+      log(`${told ? "still waiting, since" : "waiting since"} ${since}: the model server ${server.why()}`);
       told = Date.now();
     }
-    const aborted = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
     await Promise.race([server.changed(), Bun.sleep(30 * MINUTE_MS), aborted]);
   }
   return server.current()!;
+}
+
+/**
+ * What the model server is, asked when a run starts as the runner asks before
+ * every trial: a server that is not ready, or that is taken away while it is
+ * asked, is waited for without a limit, and one that does not answer as it should
+ * for up to `waitMs`. Gives the reason when it does not come.
+ */
+export async function serverAtStart(
+  server: ModelServer,
+  model: string,
+  signal: AbortSignal,
+  { waitMs = 30 * MINUTE_MS, log = (line: string) => console.log(line) } = {},
+): Promise<ServerInfo | string> {
+  const aborted = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+  let wait: { since: number; generation: number } | undefined;
+  for (;;) {
+    const ready = await firstReady(server, signal, aborted, log);
+    if (typeof ready === "string") return ready;
+    const generation = server.generation();
+    const info = await inspectServer(ready, model, server.managed).catch((error: Error) => error);
+    if (!(info instanceof Error)) return info;
+    // Taken away or moved while it was asked: it is waited for again, without a limit.
+    if (server.generation() !== generation) continue;
+    const problem = `the model server does not answer as a run needs: ${info.message}`;
+    if (wait?.generation !== generation) {
+      wait = { since: Date.now(), generation };
+      log(`waiting since ${clock(new Date(wait.since))}: ${problem}`);
+    } else if (Date.now() - wait.since > waitMs) return problem;
+    if (signal.aborted) return "it was asked to stop";
+    await Promise.race([server.changed(), Bun.sleep(Math.min(5000, waitMs / 10)), aborted]);
+  }
 }
 
 async function main(args: Arguments, stop: AbortSignal): Promise<number> {
@@ -372,14 +408,13 @@ async function main(args: Arguments, stop: AbortSignal): Promise<number> {
       ? fixedServer(args.endpoint!)
       : startServerCommand(args.serverCmd, (line) => console.log(line));
   try {
-    const ready = await firstReady(server, stop);
-    if (typeof ready === "string") {
-      const text = `run: stopped, because ${ready}. ${goOn(process.argv.slice(2))}`;
+    const info = await serverAtStart(server, args.model.served_name, stop);
+    if (typeof info === "string") {
+      const text = `run: stopped, because ${info}. ${goOn(process.argv.slice(2))}`;
       console.log(text);
       if (!stop.aborted) notify(args.notify, text);
       return stopCode(server);
     }
-    const info = await inspectServer(ready, args.model.served_name, server.managed);
     const cpus = process.platform === "win32" ? null : availableParallelism();
     const plan = makePlan(args, { dataset, tasks, leftOut, harnesses, server: info, cpus });
     console.log(describePlan(plan, tasks));

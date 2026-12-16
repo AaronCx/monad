@@ -6,8 +6,6 @@ import { Docker, composeProject } from "../lib/docker.ts";
 import type { HarborJob } from "../lib/harbor.ts";
 import { type Harness, readHarnessDefinitions } from "../lib/harnesses.ts";
 import { lockRunner } from "../lib/lock.ts";
-import type { ModelServer } from "../lib/model-server.ts";
-import type { Upstream } from "../lib/server.ts";
 import {
   type Plan,
   type Row,
@@ -23,6 +21,7 @@ import {
 import { batches, runPlan } from "../lib/runner.ts";
 import { type Task, readDataset, suiteTasks } from "../lib/suites.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { FakeServer } from "./fake-model-server.ts";
 import { type FakeLlama, startFakeLlama } from "./fake-llama.ts";
 import fixtures from "./fixtures/trials.json";
 import { BASELINE, CHANGE, codeOf } from "./rows.ts";
@@ -71,43 +70,6 @@ let load: number;
 let loadWaitMs: number;
 let remindMs: number;
 let server: FakeServer;
-
-/** A model server that a server command manages, told by the test what it does. */
-class FakeServer implements ModelServer {
-  managed = false;
-  private upstream: Upstream | undefined;
-  private reason = "";
-  private count = 0;
-  private given = 0;
-  private gone: string | undefined;
-  private waiters: (() => void)[] = [];
-  constructor(url: string) {
-    this.upstream = { url: new URL(url) };
-  }
-  current = () => this.upstream;
-  generation = () => this.count;
-  yields = () => this.given;
-  why = () => this.reason;
-  /** Taken down for someone else. */
-  yieldTo(why: string): void {
-    this.given++;
-    this.set(undefined, `was taken down for someone else: ${why}`);
-  }
-  changed = () => new Promise<void>((resolve) => this.waiters.push(resolve));
-  ended = () => this.gone;
-  stop = async () => {};
-  /** Ready at `url`, or not ready because of `why`. */
-  set(url: string | undefined, why = ""): void {
-    this.upstream = url ? { url: new URL(url) } : undefined;
-    this.reason = why;
-    this.count++;
-    for (const resolve of this.waiters.splice(0)) resolve();
-  }
-  end(why: string): void {
-    this.gone = why;
-    this.set(undefined, "is gone with its command");
-  }
-}
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "monad-runner-"));

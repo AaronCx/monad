@@ -5,8 +5,11 @@ import { join } from "node:path";
 import { type Harness, readHarnessDefinitions } from "../lib/harnesses.ts";
 import { type Task, readDataset, suiteTasks, tooLarge } from "../lib/suites.ts";
 import { rowTaskId } from "../lib/results.ts";
+import type { ServerInfo } from "../lib/server.ts";
 import { fixedServer } from "../lib/model-server.ts";
-import { findRepairable, findUnfinished, goOn, makePlan, parseArguments, stopCode } from "../run.ts";
+import { findRepairable, findUnfinished, goOn, makePlan, parseArguments, serverAtStart, stopCode } from "../run.ts";
+import { startFakeLlama } from "./fake-llama.ts";
+import { FakeServer } from "./fake-model-server.ts";
 import { BASELINE, CHANGE, codeOf, row, run } from "./rows.ts";
 
 const root = mkdtempSync(join(tmpdir(), "monad-run-"));
@@ -199,5 +202,48 @@ describe("the plan", () => {
     expect(goOn([...needed, "--new", "--exclude", "codex=it's slow"])).toBe(
       "To go on from here: bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model m --harness pi --exclude 'codex=it'\\''s slow'",
     );
+  });
+});
+
+describe("the model server when a run starts", () => {
+  const info: ServerInfo = { kind: "llama-server", build: "b13171-abcdef", context_window: 32768, slots: 1, where: "this machine" };
+
+  test("is waited for while it does not answer as a run needs, and said once", async () => {
+    const llama = startFakeLlama();
+    // Still loading: llama-server answers /props with 503 for a while.
+    llama.propsFailure = 503;
+    const lines: string[] = [];
+    const server = fixedServer(new URL(llama.url));
+    const options = { waitMs: 2000, log: (line: string) => lines.push(line) };
+    expect(await serverAtStart(server, "test-model", new AbortController().signal, options)).toEqual(info);
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^waiting since \d{4}-\d\d-\d\d \d\d:\d\d: the model server does not answer as a run needs: the server answered \/props with status 503$/,
+      ),
+    ]);
+    llama.stop();
+  });
+
+  test("gives the reason when it does not answer in time, for a run that stops with exit code 3", async () => {
+    const llama = startFakeLlama();
+    llama.stop();
+    const options = { waitMs: 100, log: () => {} };
+    const reason = await serverAtStart(fixedServer(new URL(llama.url)), "test-model", new AbortController().signal, options);
+    expect(reason).toStartWith("the model server does not answer as a run needs: ");
+  });
+
+  test("is waited for without a limit when it is taken away while it is asked", async () => {
+    const llama = startFakeLlama();
+    const gone = startFakeLlama();
+    gone.stop();
+    // Ready at an address that does not answer yet, and then taken away.
+    const server = new FakeServer(gone.url);
+    const started = Date.now();
+    setTimeout(() => server.yieldTo("a game"), 50);
+    setTimeout(() => server.set(llama.url), 400);
+    const options = { waitMs: 100, log: () => {} };
+    expect(await serverAtStart(server, "test-model", new AbortController().signal, options)).toEqual(info);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(400);
+    llama.stop();
   });
 });
