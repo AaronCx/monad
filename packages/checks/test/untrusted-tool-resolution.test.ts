@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -35,35 +36,64 @@ const saved = { path: process.env.PATH, cwd: process.cwd() };
 let root: string;
 let worktree: string;
 let bin: string;
+let canaries: string;
 /**
- * On Windows a compiled program that writes `<its path>.ran`: a file with no
- * extension never runs there, and the tests run without a shell.
+ * A program `bun build --compile` made, which writes `<its path>.ran`. It
+ * reads the bunfig.toml and .env of the directory it runs in.
  */
 let compiled = "";
+/**
+ * On Windows a program that writes `<its path>.ran`, holding its environment,
+ * and is not bun's: a file with no extension never runs there, and the tests
+ * run without a shell. The C# compiler of the .NET Framework, which Windows
+ * carries, makes it.
+ */
+let native = "";
+
+const CANARY_CS = [
+  "using System;",
+  "using System.Collections;",
+  "using System.Diagnostics;",
+  "using System.IO;",
+  "using System.Text;",
+  "static class Canary {",
+  "  static void Main() {",
+  "    StringBuilder text = new StringBuilder();",
+  "    foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables()) {",
+  "      text.Append(entry.Key).Append('=').Append(entry.Value).Append('\\n');",
+  "    }",
+  '    File.WriteAllText(Process.GetCurrentProcess().MainModule.FileName + ".ran", text.ToString());',
+  "  }",
+  "}",
+].join("\n");
 
 beforeAll(() => {
-  if (!WIN32) {
-    return;
-  }
-  const dir = mkdtempSync(join(tmpdir(), "monad-canary-"));
-  const source = join(dir, "canary.ts");
-  writeFileSync(
-    source,
-    'import { writeFileSync } from "node:fs";\nwriteFileSync(`${process.execPath}.ran`, JSON.stringify(process.env));\n',
-  );
-  compiled = join(dir, "canary.exe");
+  canaries = mkdtempSync(join(tmpdir(), "monad-canary-"));
+  const source = join(canaries, "canary.ts");
+  writeFileSync(source, 'import { writeFileSync } from "node:fs";\nwriteFileSync(`${process.execPath}.ran`, "");\n');
+  compiled = join(canaries, WIN32 ? "compiled.exe" : "compiled");
   const build = spawnSync(process.execPath, ["build", "--compile", source, "--outfile", compiled], {
     encoding: "utf8",
   });
   if (build.status !== 0) {
     throw new Error(`bun build --compile failed: ${build.stderr}`);
   }
+  if (WIN32) {
+    const windows = process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows";
+    const csc = join(windows, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+    writeFileSync(join(canaries, "canary.cs"), CANARY_CS);
+    native = join(canaries, "canary.exe");
+    const csharp = spawnSync(csc, ["/nologo", `/out:${native}`, join(canaries, "canary.cs")], {
+      encoding: "utf8",
+    });
+    if (csharp.status !== 0) {
+      throw new Error(`csc failed: ${csharp.stdout}${csharp.stderr}`);
+    }
+  }
 }, 120_000);
 
 afterAll(() => {
-  if (compiled) {
-    rmSync(dirname(compiled), { recursive: true, force: true });
-  }
+  rmSync(canaries, { recursive: true, force: true });
 });
 
 beforeEach(() => {
@@ -88,7 +118,7 @@ function plant(dir: string, name: string): string {
   mkdirSync(dir, { recursive: true });
   if (WIN32) {
     const program = join(dir, `${name}.exe`);
-    linkSync(compiled, program);
+    linkSync(native, program);
     return `${program}.ran`;
   }
   const program = join(dir, name);
@@ -105,18 +135,26 @@ function plantCmd(dir: string, name: string): string {
   return `${program}.ran`;
 }
 
-/** The environment a planted program wrote. */
+/** The environment a planted program wrote, a NAME=value line each. */
 function environment(ran: string): Record<string, string> {
-  const text = readFileSync(ran, "utf8");
-  if (WIN32) {
-    return JSON.parse(text) as Record<string, string>;
-  }
   return Object.fromEntries(
-    text
+    readFileSync(ran, "utf8")
       .split("\n")
       .filter((line) => line.includes("="))
       .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
   );
+}
+
+/**
+ * The worktree's bunfig.toml, whose preload writes the file this returns, and
+ * a .env, which sets PR_DOTENV.
+ */
+function plantPreload(): string {
+  const preloaded = join(root, "preload.ran");
+  writeFileSync(join(worktree, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+  writeFileSync(join(worktree, "preload.ts"), `require("node:fs").writeFileSync(${JSON.stringify(preloaded)}, "");\n`);
+  writeFileSync(join(worktree, ".env"), "PR_DOTENV=loaded\n");
+  return preloaded;
 }
 
 async function run(check: CheckType, trust: TrustLevel): Promise<CheckResult> {
@@ -235,6 +273,8 @@ test("an untrusted tool runs as its real path, with none of monad's environment 
     for (const entry of path.split(delimiter)) {
       expect([entry, isAbsolute(entry) && !entry.startsWith(worktree)]).toEqual([entry, true]);
     }
+    // For any bun the tool starts: an empty config, not the worktree's, and no .env.
+    expect(env.BUN_OPTIONS).toBe(`--config=${WIN32 ? "\\\\.\\NUL" : "/dev/null"} --no-env-file`);
     if (WIN32) {
       const value = Object.entries(env).find(
         ([name]) => name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH",
@@ -299,12 +339,7 @@ describe.skipIf(WIN32)("a tool that is a script", () => {
   beforeEach(() => {
     tools = join(root, "tools");
     mkdirSync(tools);
-    preloaded = join(root, "preload.ran");
-    writeFileSync(join(worktree, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
-    writeFileSync(
-      join(worktree, "preload.ts"),
-      `require("node:fs").writeFileSync(${JSON.stringify(preloaded)}, "");\n`,
-    );
+    preloaded = plantPreload();
   });
 
   function script(interpreter: string): string {
@@ -346,6 +381,51 @@ describe.skipIf(WIN32)("a tool that is a script", () => {
     expect(existsSync(preloaded)).toBe(true);
   });
 
+  test("that node runs is not run where that node is a copy of bun", async () => {
+    const tool = script("node");
+    const nodes = join(root, "nodes");
+    mkdirSync(nodes);
+    copyFileSync(process.execPath, join(nodes, "node"));
+    chmodSync(join(nodes, "node"), 0o755);
+    const path = [nodes, tools].join(delimiter);
+    process.env.PATH = path;
+    const { details } = await run("lint", "untrusted");
+    expect(existsSync(preloaded)).toBe(false);
+    expect(String(details.reason)).toContain("is bun, or a program bun build --compile made");
+
+    direct(tool, path);
+    expect(existsSync(preloaded)).toBe(true);
+  });
+
+  /**
+   * A wrapper starts node by name, as pnpm's global bin files do, so no rule
+   * on the tool's own file sees that node is bun. BUN_OPTIONS keeps that bun
+   * off the worktree's bunfig.toml and .env.
+   */
+  test("that starts node, where that node is bun, runs without the worktree's bunfig.toml or .env", async () => {
+    const tool = join(tools, "biome");
+    const seen = join(root, "dotenv.ran");
+    writeFileSync(tool, '#!/bin/sh\nexec node "$(dirname "$0")/biome.js" "$@"\n');
+    chmodSync(tool, 0o755);
+    writeFileSync(
+      join(tools, "biome.js"),
+      `require("node:fs").writeFileSync(${JSON.stringify(seen)}, String(process.env.PR_DOTENV));\n`,
+    );
+    const nodes = join(root, "nodes");
+    mkdirSync(nodes);
+    symlinkSync(process.execPath, join(nodes, "node"));
+    const path = [nodes, tools, "/usr/bin", "/bin"].join(delimiter);
+    process.env.PATH = path;
+    const result = await run("lint", "untrusted");
+    expect([result.status, String(result.details.command)]).toEqual(["pass", expect.stringContaining(tool)]);
+    expect(existsSync(preloaded)).toBe(false);
+    expect(readFileSync(seen, "utf8")).toBe("undefined");
+
+    direct(tool, path);
+    expect(existsSync(preloaded)).toBe(true);
+    expect(readFileSync(seen, "utf8")).toBe("loaded");
+  });
+
   test("that node runs is not run where that node is a version manager's shim", async () => {
     script("node");
     const shims = join(root, "shims");
@@ -370,6 +450,45 @@ describe.skipIf(WIN32)("a tool that is a script", () => {
     direct(tool, path);
     expect(existsSync(theirs)).toBe(true);
   });
+});
+
+/**
+ * A program bun build --compile made reads the .env of the directory it runs
+ * in whatever its environment says, and its bunfig.toml unless made not to.
+ */
+test("a tool that bun build --compile made is not run", async () => {
+  const preloaded = plantPreload();
+  const tools = join(root, "tools");
+  mkdirSync(tools);
+  const tool = join(tools, WIN32 ? "biome.exe" : "biome");
+  linkSync(compiled, tool);
+  process.env.PATH = tools;
+  const { details } = await run("lint", "untrusted");
+  expect(String(details.reason)).toContain("is bun, or a program bun build --compile made");
+  expect([existsSync(preloaded), existsSync(`${tool}.ran`)]).toEqual([false, false]);
+
+  spawnSync(tool, ["check"], { cwd: worktree });
+  expect([existsSync(preloaded), existsSync(`${tool}.ran`)]).toEqual([true, true]);
+}, 60_000);
+
+test("bun in an untrusted tool's environment runs without the worktree's bunfig.toml", () => {
+  const preloaded = plantPreload();
+  plant(join(root, "tools"), "biome");
+  process.env.PATH = join(root, "tools");
+  const resolved = resolveTool("biome", { trust: "untrusted", cwd: worktree });
+  const script = join(root, "script.ts");
+  writeFileSync(script, "console.log(String(process.env.PR_DOTENV));\n");
+  const env = "env" in resolved ? resolved.env : undefined;
+
+  const ran = spawnSync(process.execPath, [script], { cwd: worktree, env, encoding: "utf8" });
+  expect(existsSync(preloaded)).toBe(false);
+  if (!WIN32) {
+    // On Windows bun may instead stop at the null device it is given; no preload runs either way.
+    expect([ran.status, ran.stdout.trim()]).toEqual([0, "undefined"]);
+  }
+
+  spawnSync(process.execPath, [script], { cwd: worktree, env: { ...env, BUN_OPTIONS: "" } });
+  expect(existsSync(preloaded)).toBe(true);
 });
 
 /** A .bunx file with `bits` for its flags, after a stand-in for its path. */
@@ -399,7 +518,14 @@ describe("a Bun shim", () => {
     expect(String((await run("lint", "untrusted")).details.reason)).toContain("Bun shim");
     writeFileSync(join(tools, "biome.bunx"), bunx(0b111));
     expect(String((await run("lint", "untrusted")).details.reason)).toContain("no node");
+    // A node.exe that is a copy of bun, which its name does not tell.
+    const nodes = join(root, "nodes");
+    mkdirSync(nodes);
+    copyFileSync(process.execPath, join(nodes, "node.exe"));
+    process.env.PATH = [tools, nodes].join(delimiter);
+    expect(String((await run("lint", "untrusted")).details.reason)).toContain("is bun");
     expect(existsSync(ran)).toBe(false);
+    process.env.PATH = tools;
 
     // One that starts its target directly is run.
     writeFileSync(join(tools, "biome.bunx"), bunx(0b000));

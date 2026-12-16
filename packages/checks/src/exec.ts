@@ -97,9 +97,11 @@ export type ToolResolution = { argv: string[]; env?: Record<string, string> } | 
  * it runs with untrustedEnv. A script that bun runs is refused, and so is one
  * that node runs when no node is found the same way or that node is bun: bun
  * runs the preload of the bunfig.toml where it runs, which is the pull
- * request's. So is a version manager's shim, as a tool or as its node
- * (versionManagerShim). Without such a tool the answer is a skip that says
- * why, never a fallback.
+ * request's. So is bun, or a program bun build --compile made, as a tool or as
+ * its node (bunProgram), and a version manager's shim (versionManagerShim).
+ * For a bun these rules cannot see, such as one a wrapper script starts,
+ * untrustedEnv sets BUN_OPTIONS. Without such a tool the answer is a skip that
+ * says why, never a fallback.
  */
 export function resolveTool(name: string, { trust, cwd }: { trust: TrustLevel; cwd: string }): ToolResolution {
   if (trust === "trusted") {
@@ -124,6 +126,10 @@ export function resolveTool(name: string, { trust, cwd }: { trust: TrustLevel; c
   }
   if (versionManagerShim(found, tool)) {
     return { skip: `untrusted PR: ${name} (${found}) ${SHIM_REASON}` };
+  }
+  const bun = bunProgram(tool);
+  if (bun !== undefined) {
+    return { skip: `untrusted PR: ${name} (${tool}) ${bun}` };
   }
   const refusal = WIN32 ? bunShimRefusal(name, tool, path, worktree) : scriptRefusal(name, tool, path, worktree);
   return refusal === undefined ? { argv: [tool], env: untrustedEnv(path) } : { skip: refusal };
@@ -205,8 +211,9 @@ function untrustedPath(worktree: string): string[] {
 /**
  * The variables an untrusted tool gets from this process: what finding the
  * home directory and temporary files and reading text takes, and on Windows
- * what its programs need to start. No credential, no NODE_OPTIONS, BUN_* or
- * npm_config_*, and no variable that picks a program, such as BIOME_BINARY.
+ * what its programs need to start. No credential, no NODE_OPTIONS, BUN_* (but
+ * monad's own BUN_OPTIONS) or npm_config_*, and no variable that picks a
+ * program, such as BIOME_BINARY.
  */
 const KEPT_ENV = WIN32
   ? [
@@ -226,9 +233,21 @@ const KEPT_ENV = WIN32
   : ["HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"];
 
 /**
- * KEPT_ENV, with PATH made of `path`. On Windows NoDefaultCurrentDirectoryInExePath
- * keeps a program that starts another by its bare name, as a Bun shim starts
- * node, from looking in the current directory, the worktree, first.
+ * What every bun that an untrusted tool ends up in reads first (BUN_OPTIONS,
+ * Bun 1.2.15 and later): an empty config in place of the bunfig.toml where it
+ * runs, the worktree's, whose `preload` is code, and no .env (Bun 1.3.3 and
+ * later), which could set NODE_OPTIONS for what it starts. A wrapper script
+ * can start bun under any name, node included, so the name rules below cannot
+ * see every one. The value cannot hold a space, so it names the null device,
+ * which on Windows Bun opens for any path ending in \NUL.
+ */
+const BUN_OPTIONS = `--config=${WIN32 ? "\\\\.\\NUL" : "/dev/null"} --no-env-file`;
+
+/**
+ * KEPT_ENV, with PATH made of `path`, and BUN_OPTIONS. On Windows
+ * NoDefaultCurrentDirectoryInExePath keeps a program that starts another by
+ * its bare name, as a Bun shim starts node, from looking in the current
+ * directory, the worktree, first.
  */
 function untrustedEnv(path: string[]): Record<string, string> {
   const env: Record<string, string> = {};
@@ -239,6 +258,7 @@ function untrustedEnv(path: string[]): Record<string, string> {
     }
   }
   env.PATH = path.join(delimiter);
+  env.BUN_OPTIONS = BUN_OPTIONS;
   if (WIN32) {
     env.NoDefaultCurrentDirectoryInExePath = "1";
   }
@@ -267,6 +287,60 @@ function versionManagerShim(found: string, real: string): boolean {
 
 const BUN_NAME = /^bunx?(-[\w.-]+)?(\.exe)?$/i;
 const NODE_NAME = /^node(js)?(\.exe)?$/i;
+
+/**
+ * The line that ends the module graph `bun build --compile` puts in a program
+ * (src/StandaloneModuleGraph.zig). bun holds it as a constant, so a file that
+ * holds it is bun or such a program, whatever its name.
+ */
+const BUN_MARKER = Buffer.from("\n---- Bun! ----\n");
+
+/** Whether `file` holds BUN_MARKER; undefined when it cannot be read. */
+function holdsBunMarker(file: string): boolean | undefined {
+  const buffer = Buffer.alloc(1 << 20);
+  let fd: number;
+  try {
+    fd = openSync(file, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    // Each read keeps the end of the last, so a marker across two is found.
+    let kept = 0;
+    for (;;) {
+      const length = readSync(fd, buffer, kept, buffer.length - kept, null);
+      if (length === 0) {
+        return false;
+      }
+      const filled = kept + length;
+      if (buffer.subarray(0, filled).includes(BUN_MARKER)) {
+        return true;
+      }
+      kept = Math.min(BUN_MARKER.length - 1, filled);
+      buffer.copyWithin(0, filled - kept, filled);
+    }
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Why `file` is not run, if it may be bun or a program `bun build --compile`
+ * made. Such a program reads the .env where it runs, the worktree's, whatever
+ * BUN_OPTIONS says, and a bun older than BUN_OPTIONS reads its bunfig.toml.
+ * A file that cannot be read may still be run, so it is refused too.
+ */
+function bunProgram(file: string): string | undefined {
+  const bun = holdsBunMarker(file);
+  if (bun === false) {
+    return undefined;
+  }
+  return bun
+    ? "is bun, or a program bun build --compile made, which may read the worktree's bunfig.toml or .env"
+    : "cannot be read to see whether it is bun";
+}
 
 /** The line after "#!" that `file` starts with, which the system runs it by. */
 function shebang(file: string): string | undefined {
@@ -323,7 +397,11 @@ function nodeRefusal(name: string, tool: string, path: string[], worktree: strin
   if (versionManagerShim(found, node)) {
     return `untrusted PR: ${name} (${tool}) is a script node runs, and the node on monad's PATH, ${found}, ${SHIM_REASON}`;
   }
-  return undefined;
+  // A copy of bun named node, which the rule above cannot tell by its name.
+  const bun = bunProgram(node);
+  return bun === undefined
+    ? undefined
+    : `untrusted PR: ${name} (${tool}) is a script node runs, and the node on monad's PATH, ${found}, ${bun}`;
 }
 
 /** The .bunx format versions read here: v4 and v5 (Bun 1.3.10). */
