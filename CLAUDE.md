@@ -13,5 +13,5 @@ Rules:
   API next to it. Wrap the SDK's experimental transport exports behind packages/engine/src/transport.
 - Local-first: SQLite under ~/.monad, loopback only, no telemetry, no cloud dependency.
 - Never store or log vendor auth tokens. Vendor agents authenticate inside their own binaries.
-- Out of scope until its milestone: checks, review mode, GitHub App, native loop, desktop,
-  web, phone. Do not scaffold them early.
+- Out of scope until its milestone: checks, review mode, GitHub App, desktop, web, phone. Do
+  not scaffold them early. The native loop is in scope since R1 Unit 4 (decision record 0011).
