@@ -104,7 +104,8 @@ describe.skipIf(!posix)("a server command", () => {
     const pid = fakePid();
     expect(alive(pid)).toBe(true);
     await own.stop();
-    expect(alive(pid)).toBe(false);
+    // Killed, it can still be exiting for a moment after the guard has gone.
+    await until(() => !alive(pid), 2000);
   }, 30_000);
 
   test("the command ends with the runner, also after kill -9 of the runner", async () => {
