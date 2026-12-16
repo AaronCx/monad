@@ -221,6 +221,7 @@ export class Turn {
       this.measure(usage.inputTokens, messages);
       this.count(usage, usage.inputTokens);
     }
+    agent.onStats({ ...this.stats }); // Now: the calls can run for minutes.
     const finished: HistoryCall[] = [];
     for (const { id, toolName, made } of calls) {
       const { input, ...result } = await this.finish(id, made, finishReason === "length");

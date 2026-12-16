@@ -284,6 +284,30 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "the summary file has a step as soon as its answer is in, while its call runs, and SIGINT cancels",
+  async () => {
+    const where = place();
+    const summaryFile = join(where.cwd, "..", "summary.json");
+    const read = () => (existsSync(summaryFile) ? JSON.parse(readFileSync(summaryFile, "utf8")) : {});
+    const command = "shell sleep 30";
+    // 100 reported for the first request, less the instruction counted as ceil(14 / 4).
+    const first = { steps: 1, input_tokens: 100, output_tokens: 10, scaffold_tokens: 96 };
+    const run = await exec(["--backend", fake.backend, "--policy", "sandbox", "--summary-file", summaryFile, command], {
+      ...where,
+      env: { MONAD_SANDBOX: "1" },
+      kill: async (pid) => {
+        await until(() => read().steps === 1, "the first step is in the summary file");
+        expect(read()).toMatchObject({ status: "running", ...first });
+        process.kill(pid, "SIGINT");
+      },
+    });
+    expect([run.code, run.summary]).toEqual([130, { ...run.summary, status: "cancelled", ...first }]);
+    expect(run.stdout).toEndWith(`(cancelled)\n${JSON.stringify(run.summary)}\n`);
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
   "a sandbox command sees the environment, less the provider keys",
   async () => {
     const where = place();

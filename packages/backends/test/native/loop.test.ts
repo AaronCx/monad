@@ -5,6 +5,7 @@ import type { RequestPermissionRequest, RequestPermissionResponse } from "@agent
 import type { EventRecord } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { TURN_ENDED } from "../../src/native/acp.ts";
+import type { TurnStats } from "../../src/native/index.ts";
 import { alive, SECRET, until } from "./helpers.ts";
 import {
   ALLOW,
@@ -157,6 +158,27 @@ describe("a turn", () => {
     expect(await run.prompt("go")).toEqual({ stopReason: "end_turn" });
     expect(shape(run.log())).not.toContain("usage_update");
     expect(run.stats.at(-1)).toMatchObject({ steps: 1, firstInputTokens: null, inputTokens: null, outputTokens: null });
+  });
+
+  test("a step's stats are reported once its answer is in, before its calls run", async () => {
+    let stats: TurnStats[] = [];
+    let seen: TurnStats | undefined;
+    const asker = client(async () => {
+      seen = stats.at(-1);
+      return ALLOW;
+    });
+    const run = await session([[...write("a.txt"), finish("tool-calls")], [...say("ok"), finish()]], {}, asker);
+    stats = run.stats;
+    await run.prompt("go");
+    expect(seen).toEqual({
+      steps: 1,
+      firstInputTokens: 100,
+      inputTokens: 100,
+      outputTokens: 10,
+      cacheTokens: null,
+      cacheWriteTokens: null,
+      stop: "running",
+    });
   });
 
   test("the size of the first request is not taken from a later one", async () => {
