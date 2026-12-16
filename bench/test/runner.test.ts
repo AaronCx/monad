@@ -78,6 +78,7 @@ class FakeServer implements ModelServer {
   private upstream: Upstream | undefined;
   private reason = "";
   private count = 0;
+  private given = 0;
   private gone: string | undefined;
   private waiters: (() => void)[] = [];
   constructor(url: string) {
@@ -85,7 +86,13 @@ class FakeServer implements ModelServer {
   }
   current = () => this.upstream;
   generation = () => this.count;
+  yields = () => this.given;
   why = () => this.reason;
+  /** Taken down for someone else. */
+  yieldTo(why: string): void {
+    this.given++;
+    this.set(undefined, `was taken down for someone else: ${why}`);
+  }
   changed = () => new Promise<void>((resolve) => this.waiters.push(resolve));
   ended = () => this.gone;
   stop = async () => {};
@@ -885,11 +892,12 @@ describe("a model server that a server command manages", () => {
   const voidKinds = () => attemptLog().map((attempt) => (attempt as { void?: string }).void ?? null);
 
   test("a try that it was taken from is void, whatever it did, and voids do not use up tries", async () => {
-    // Taken away and back four times, more than the three tries a trial has.
+    // Taken away and back four times, more than the three tries a trial has, and
+    // more than the voids a loss of the server may cause.
     behave = () => (calls.length <= 4 ? "asked" : "pass");
     during = () => {
       if (calls.length > 4) return;
-      server.set(undefined, "was taken down for someone else: a game");
+      server.yieldTo("a game");
       setTimeout(() => server.set(llama.url), 30);
     };
     expect(await go({ tasks: 1 })).toBeUndefined();
@@ -902,6 +910,48 @@ describe("a model server that a server command manages", () => {
     const waits = lines.filter((line) => line.includes("waiting since"));
     expect(waits).toHaveLength(4);
     expect(waits[0]).toMatch(/^waiting since \d{4}-\d\d-\d\d \d\d:\d\d: the model server was taken down for someone else: a game$/);
+  });
+
+  test("a trial that brings the server down at every try ends with a row, not in a loop, also across a restart", async () => {
+    let cut = true;
+    // Its own request crashes the server, and the command brings it back at once.
+    const third = () => cut && calls.length === 3;
+    during = () => {
+      // A person stops the run in the third try, which leaves no trace.
+      if (third()) return void setTimeout(() => stop.abort(), 20);
+      server.set(undefined, "was lost: it crashed");
+      setTimeout(() => server.set(llama.url), 15);
+    };
+    behave = () => {
+      // Far more tries than any limit, so that a run without one ends here.
+      if (calls.length > 12) stop.abort();
+      return third() ? "asked" : "pass";
+    };
+    expect(await go({ tasks: 1 })).toBe("it was asked to stop");
+    expect(voidKinds()).toEqual(["server", "server"]);
+    cut = false;
+    stop = new AbortController();
+    expect(await go({ tasks: 1 })).toBeUndefined();
+    // Three voids, then three tries that count, and a row without a result, although the harness passed.
+    expect(calls).toHaveLength(7);
+    expect(voidKinds()).toEqual(["server", "server", "server", null, null, null]);
+    expect(rows()).toMatchObject([
+      { passed: false, error: "infrastructure: the model server was lost during the try, also after 3 void tries" },
+    ]);
+    expect(runFile().voids).toEqual({ server: 3, load: 0 });
+    expect(runFile().repeats).toEqual({ "pi 1.10.0": 2 });
+  });
+
+  test("a try it was taken from is void also after three losses", async () => {
+    during = () => {
+      if (calls.length > 4) return;
+      if (calls.length === 4) server.yieldTo("a game");
+      else server.set(undefined, "was lost: it crashed");
+      setTimeout(() => server.set(llama.url), 15);
+    };
+    expect(await go({ tasks: 1 })).toBeUndefined();
+    expect(voidKinds()).toEqual(["server", "server", "server", "server", null]);
+    expect(rows()).toMatchObject([{ passed: true, error: null }]);
   });
 
   test("a pass is void too when the server went away and came back during the try", async () => {

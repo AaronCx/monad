@@ -52,15 +52,19 @@ describe.skipIf(!posix)("a server command", () => {
     await until(() => own.current() !== undefined);
     expect(own.current()).toEqual({ url: new URL("http://127.0.0.1:8081/v1"), key: "key-one-secret" });
     const first = own.generation();
+    expect(own.yields()).toBe(0);
     say({ state: "yielded", why: "someone needs the machine; key-one-secret" });
     await until(() => own.current() === undefined);
     expect(own.generation()).toBe(first + 1);
+    expect(own.yields()).toBe(1);
     expect(own.why()).toBe("was taken down for someone else: someone needs the machine; <key>");
     say({ state: "ready", url: "http://100.64.0.9:9000/v1", key: "key-two-secret" });
     await until(() => own.current()?.key === "key-two-secret");
     say({ state: "gone", why: "the tunnel broke" });
     await until(() => own.current() === undefined);
     expect(own.why()).toBe("was lost: the tunnel broke");
+    // A loss is no yield: it may come from the trial itself.
+    expect(own.yields()).toBe(1);
     say("stderr starting again with key-two-secret");
     await until(() => logged.some((line) => line.startsWith("server command:")));
     expect(logged).toEqual([

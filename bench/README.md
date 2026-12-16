@@ -91,10 +91,14 @@ a server on a machine that is sometimes needed for other work. The command print
 {"state":"gone","why":"..."}         lost
 ```
 
-After `yielded` or `gone` it may print `ready` again, with another url and key. The url has to be a loopback,
-private or tailnet address. The runner waits for `ready` before every trial, as long as it takes, and says what it
-waits for with the time. A try during which the server was not ready from start to end is void whatever its result:
-it is stopped, not counted, and made again later. Such voids do not use up a trial's tries.
+After `yielded` or `gone` it may print `ready` again, with another url and key. A line is printed only when the state
+changes. The url has to be a loopback, private or tailnet address. The runner waits for `ready` before every trial, as
+long as it takes, and says what it waits for with the time. A try during which the server was not ready from start
+to end is void whatever its result: it is stopped, not counted, and made again later. Such voids do not use up a
+trial's tries. There is one limit: when the server was lost during a try (`gone`, or another `ready`, without
+`yielded`) for the fourth time in one trial, that try counts as one that failed for the infrastructure. The trial's
+own requests may be what brings the server down, and it would be made again for ever. So print `yielded` only when
+the machine is taken for someone else, and `gone` for everything else, a crash included.
 
 The key goes to the server in a header and nowhere else: not into a log, a row, a report, a file that stays or a
 command line. What the command writes to its standard error is printed with every key it gave replaced. Lines that
@@ -162,7 +166,7 @@ into passes. A doubt is a result: a try is repeated only when there is a sign th
 | Fair try, tests passed | `passed: true`, also after a timeout or an error | no |
 | Fair try, tests failed, agent timed out or crashed (also before its first request), tests ended without a verdict | `passed: false`, `error` names what happened | no |
 | No fair try, see below | `error` starts with `infrastructure: ` | yes, up to three tries in all |
-| Void: the model server was not ready throughout, or this machine was too busy | none; the try is not counted at all | yes, later; for the load at most three times |
+| Void: the model server was not ready throughout, or this machine was too busy | none; the try is not counted at all | yes, later; for the load, and for a server that was lost rather than taken for someone else, at most three times |
 
 A try is not fair when:
 

@@ -21,9 +21,10 @@
  *
  * Two kinds of try are void: not counted at all, and made again later. One during
  * which the model server was not ready from start to end, because its machine was
- * needed by someone else or it was lost. And one during which this machine, which
- * runs the tools, containers and tests of every trial, was too busy (see
- * RunnerDeps.loadAverage); that one at most three times.
+ * needed by someone else or it was lost; for a loss at most three times, because
+ * the trial's own requests may be what brings the server down. And one during
+ * which this machine, which runs the tools, containers and tests of every trial,
+ * was too busy (see RunnerDeps.loadAverage); that one at most three times.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -104,6 +105,14 @@ export interface RunnerDeps {
 /** How often a trial is void because this machine was too busy, before its next try counts whatever the load. */
 export const MAX_LOAD_VOIDS = 3;
 
+/**
+ * How often a trial is void because the model server was lost during it, before
+ * such a try counts as a failure of the infrastructure. A server that crashes on
+ * the trial's own requests would otherwise have it made again for ever. A server
+ * taken down for someone else voids a try as often as it happens.
+ */
+export const MAX_LOST_VOIDS = 3;
+
 /** Below this a trial may fail for want of disk, so it is given up and repeated later. */
 const DISK_FLOOR_BYTES = 1e9;
 
@@ -130,11 +139,19 @@ interface Attempt {
   stop?: string;
   /** Set when the try does not count at all and is made again later. */
   void?: VoidKind;
+  /** Set when the model server was lost during the try, and not taken down for someone else. */
+  lost?: true;
   /** The 1-minute load average sampled during the try, or null without a load rule. */
   load: { mean: number; max: number } | null;
 }
 
 export type VoidKind = "server" | "load";
+
+/** What the model server was when a try began. */
+interface ServerMark {
+  generation: number;
+  yields: number;
+}
 
 /** The run cannot go on now. Nothing is lost, and the same command goes on later. */
 class Stop extends Error {}
@@ -487,27 +504,30 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
    * Waits until a trial can start and get a fair run, and gives the state of the
    * model server it starts with. Throws when that does not come.
    */
-  async function checkMachine(): Promise<number> {
+  async function checkMachine(): Promise<ServerMark> {
     for (;;) {
       stopIfAsked();
       await waitForServer();
-      const generation = server.generation();
-      const moved = (): boolean => server.generation() !== generation;
+      // A yield is also a change of generation, so the two are taken together.
+      const mark = { generation: server.generation(), yields: server.yields() };
+      const moved = (): boolean => server.generation() !== mark.generation;
       const problem = await outwait(async () => (moved() ? undefined : machineProblem()));
       if (moved()) continue;
       if (problem) throw new Stop(problem);
       await waitForLoad();
       if (moved()) continue;
       stopIfAsked();
-      return generation;
+      return mark;
     }
   }
 
-  /** Load voids of a trial since the last repair. */
-  const loadVoids = (key: string): number => {
+  /** Voids of a trial since the last repair that `which` picks. */
+  const voidsOf = (key: string, which: (attempt: Attempt) => boolean): number => {
     const since = manifest.repairs.at(-1)?.at ?? "";
-    return attempts.filter((attempt) => attempt.void === "load" && attempt.ended_at > since && trialKey(attempt) === key).length;
+    return attempts.filter((attempt) => which(attempt) && attempt.ended_at > since && trialKey(attempt) === key).length;
   };
+  const loadVoids = (key: string): number => voidsOf(key, (attempt) => attempt.void === "load");
+  const lostVoids = (key: string): number => voidsOf(key, (attempt) => attempt.void === "server" && attempt.lost === true);
 
   /**
    * One try at one trial. `stop` is set when the run has to end with it. A try
@@ -517,7 +537,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
   async function attempt(
     spec: TrialSpec<Task>,
     round: Pick<Attempt, "round" | "repeat">,
-    generation: number,
+    mark: ServerMark,
   ): Promise<{ done: Attempt; stop: string | undefined }> {
     const job = String(++jobNumber).padStart(5, "0");
     const jobDir = join(runDir, job);
@@ -571,8 +591,8 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     });
     let stop: string | undefined;
     let asked = false;
-    // A try that the model server was taken from is void whatever happens next.
-    const serverLost = (): boolean => server.generation() !== generation || !server.current();
+    // A try that the model server was taken from, or lost during, is never a result.
+    const serverLost = (): boolean => server.generation() !== mark.generation || !server.current();
     while (running) {
       await Promise.race([exited, Bun.sleep(deps.pollMs)]);
       if (!running) break;
@@ -610,10 +630,16 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     }
     // A try that stopped the run counts, see countTries; any other may be void.
     const busy = load !== null && plan.load !== null && load.mean > plan.load.void * plan.load.cpus;
+    const moved = serverLost();
+    // Taken down for someone else, the server says nothing about the trial. Lost,
+    // it may have been brought down by the trial's own requests.
+    const lost = moved && server.yields() === mark.yields;
     const voided: VoidKind | undefined = stop
       ? undefined
-      : serverLost()
-        ? "server"
+      : moved
+        ? !lost || lostVoids(specKey(spec)) < MAX_LOST_VOIDS
+          ? "server"
+          : undefined
         : busy && loadVoids(specKey(spec)) < MAX_LOAD_VOIDS
           ? "load"
           : undefined;
@@ -653,7 +679,13 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       harness: spec.harness.id,
       harness_version: spec.harness.version,
       trial: spec.trial,
-      outcome: stop ? spoiled(stop) : voided ? spoiled(voidReason[voided]) : outcome(evidence),
+      outcome: stop
+        ? spoiled(stop)
+        : voided
+          ? spoiled(voidReason[voided])
+          : moved
+            ? spoiled(`the model server was lost during the try, also after ${MAX_LOST_VOIDS} void tries`)
+            : outcome(evidence),
       proxy: usage,
       harness_count: own
         ? { input: own.n_input_tokens, cached: own.n_cache_tokens, output: own.n_output_tokens }
@@ -661,6 +693,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       ended_at: new Date().toISOString(),
       ...(stop ? { stop } : {}),
       ...(voided ? { void: voided } : {}),
+      ...(lost ? { lost: true as const } : {}),
       load,
     };
     tellStatus({ trial_since: null });
@@ -757,8 +790,8 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       const round = String(jobNumber + 1).padStart(5, "0");
       let counted = false;
       for (const spec of repeat ? left : fresh) {
-        const generation = await checkMachine();
-        const { done, stop } = await attempt(spec, { round, repeat }, generation);
+        const mark = await checkMachine();
+        const { done, stop } = await attempt(spec, { round, repeat }, mark);
         const final =
           !done.void && (!isInfrastructure(done.outcome) || (tries.get(specKey(spec)) ?? 0) + 1 >= plan.max_attempts);
         if (final) record(spec, done);

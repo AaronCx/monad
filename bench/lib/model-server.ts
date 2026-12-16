@@ -26,6 +26,11 @@ export interface ModelServer {
   current(): Upstream | undefined;
   /** Grows with every change of state. A trial in which it grew did not have one server throughout. */
   generation(): number;
+  /**
+   * How often it was taken down for someone else. Every one of these is also a
+   * change of state. Any other change is a loss, which a trial may cause itself.
+   */
+  yields(): number;
   /** Why it is not ready, in words that follow "the model server". */
   why(): string;
   /** Settles at the next change of state. */
@@ -42,6 +47,7 @@ export function fixedServer(url: URL): ModelServer {
   return {
     current: () => ({ url }),
     generation: () => 0,
+    yields: () => 0,
     why: () => "",
     changed: () => new Promise(() => {}),
     ended: () => undefined,
@@ -87,6 +93,7 @@ export function startServerCommand(command: string, log: (line: string) => void,
   let upstream: Upstream | undefined;
   let reason = "is not ready yet";
   let generation = 0;
+  let yields = 0;
   let ended: string | undefined;
   let waiters: (() => void)[] = [];
   const change = (): void => {
@@ -133,6 +140,7 @@ export function startServerCommand(command: string, log: (line: string) => void,
       }
     } else {
       upstream = undefined;
+      if (line.state === "yielded") yields++;
       reason = `${line.state === "yielded" ? "was taken down for someone else" : "was lost"}${line.why ? `: ${scrub(line.why)}` : ""}`;
       log(`the model server ${reason}`);
     }
@@ -143,6 +151,7 @@ export function startServerCommand(command: string, log: (line: string) => void,
   return {
     current: () => upstream,
     generation: () => generation,
+    yields: () => yields,
     why: () => (upstream ? "" : reason),
     changed: () => new Promise((resolve) => waiters.push(resolve)),
     ended: () => ended,
