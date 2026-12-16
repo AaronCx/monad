@@ -236,4 +236,35 @@ describe("an old git first on the vendor's PATH alone", () => {
     // monadd's own git, first on this process's PATH, is new enough.
     expect(await vendorGitEnv("untrusted", repo.main, process.env)).toHaveProperty("GIT_CONFIG_COUNT");
   });
+
+  test("and an old git first on monadd's own PATH keeps it from starting too", async () => {
+    const real = Bun.which("git") ?? "git";
+    const saved = {
+      path: process.env[PATH_KEY],
+      log: process.env.FAKE_GIT_LOG,
+      real: process.env.FAKE_GIT_REAL,
+      version: process.env.FAKE_GIT_VERSION,
+    };
+    // The vendor's own PATH finds the real git first; monadd's finds the old one.
+    const env = { ...process.env, [PATH_KEY]: `${dirname(real)}${delimiter}${process.env[PATH_KEY] ?? ""}` };
+    process.env[PATH_KEY] = `${bin}${delimiter}${saved.path ?? ""}`;
+    process.env.FAKE_GIT_LOG = join(bin, "monadd-git-calls.jsonl");
+    process.env.FAKE_GIT_REAL = real;
+    process.env.FAKE_GIT_VERSION = "2.30.0";
+    try {
+      await expect(vendorGitEnv("untrusted", repo.main, env)).rejects.toThrow(
+        "untrusted code needs git 2.38 or later, and this is git 2.30.0",
+      );
+    } finally {
+      process.env[PATH_KEY] = saved.path;
+      for (const [key, value] of [
+        ["FAKE_GIT_LOG", saved.log],
+        ["FAKE_GIT_REAL", saved.real],
+        ["FAKE_GIT_VERSION", saved.version],
+      ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
 });

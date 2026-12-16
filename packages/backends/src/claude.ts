@@ -518,8 +518,11 @@ export async function vendorGitEnv(
   const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
   const gitEnv = { ...env, PATH: paths.join(delimiter) };
   // On a git that ignores them, the session does not start: the git this PATH
-  // finds, which can be another than monadd's (on Linux, /usr/bin/git).
+  // finds, which can be another than monadd's (on Linux, /usr/bin/git), and
+  // monadd's own, which makes the fix branch in this worktree when a session
+  // restored after a restart gets its first edit.
   await requireUntrustedGit(gitEnv);
+  await requireUntrustedGit();
   return await safeGitEnv(cwd, gitEnv);
 }
 
