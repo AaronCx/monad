@@ -188,6 +188,27 @@ describe("a Git LFS pointer", () => {
     });
   });
 
+  // Its object id is no entropy hit, so the finding stands in for one: a
+  // config that makes those fail (the secrets-strict and agent-safety packs
+  // do) fails on a pointer too, as it would on the oid of a text file.
+  test.each([
+    [undefined, "low", "warn"],
+    ["low", "low", "warn"],
+    ["medium", "medium", "warn"],
+    ["high", "high", "fail"],
+    ["critical", "critical", "fail"],
+  ] as const)("counts at an entropy_severity of %p as %s, so the check says %s", async (entropy, severity, status) => {
+    const strict: SecretCheckConfig = { ...config, entropy_severity: entropy };
+    const names = ["src/wallet.ts", "keys/aws.bin"];
+    const base = commit({ "README.md": "base\n" });
+    const head = commit(Object.fromEntries(names.map((name) => [name, pointer(name)])));
+    const result = await checkSecrets(await diffBetween(base, head, dir), strict, untrusted);
+    expect([result.status, result.details.findings]).toEqual([
+      status,
+      names.sort().map((file) => expect.objectContaining({ file, pattern: NOT_SCANNED, severity })),
+    ]);
+  });
+
   test("with anything more in it is no pointer, and is scanned", async () => {
     const { status, found } = await scan({ "keys/aws.bin": `${pointer("x")}aws=${KEY}\n` });
     expect([status, found]).toEqual(["fail", ["keys/aws.bin:4:AWS Access Key ID"]]);

@@ -72,8 +72,9 @@ const LFS_POINTER = new RegExp(
  * Whether git-lfs takes `content` for a pointer, and so its smudge filter puts
  * an object from the LFS server in its place: content under LFS_POINTER_MAX
  * bytes that is LFS_POINTER once the white space around it, each line's last
- * CR and the empty lines are gone. Where it is unsure it says yes, which costs
- * no more than a warning.
+ * CR and the empty lines are gone. Where it is unsure it says yes: a finding
+ * about a file that is no pointer after all costs less than a pass for one
+ * that is.
  */
 function isLfsPointer(content: string): boolean {
   // A UTF-16 unit stands for one byte or more.
@@ -207,7 +208,10 @@ export async function checkSecrets(
     }
 
     // What a Git LFS file holds is not in git, so nothing here saw it: a
-    // warning under every name, and the pointer's object id is no entropy hit.
+    // finding under every name, so the check never passes, and the pointer's
+    // object id is no entropy hit. The finding stands in for that hit, at the
+    // severity a config sets for those when it is above low (secrets-strict
+    // and agent-safety set one), so a strict config fails on it.
     const lfsPointer = isLfsPointer(file.content);
     if (lfsPointer) {
       count++;
@@ -215,7 +219,7 @@ export async function checkSecrets(
         file: file.path,
         pattern: "Git LFS Pointer",
         match: "",
-        severity: "low",
+        severity: config.entropy_severity ?? "low",
         message: "stored in Git LFS, content not scanned",
       });
     }
