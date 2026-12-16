@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { type Harness, readHarnessDefinitions } from "../lib/harnesses.ts";
 import { type Task, readDataset, suiteTasks, tooLarge } from "../lib/suites.ts";
 import { rowTaskId } from "../lib/results.ts";
-import { findRepairable, findUnfinished, goOn, makePlan, parseArguments } from "../run.ts";
+import { fixedServer } from "../lib/model-server.ts";
+import { findRepairable, findUnfinished, goOn, makePlan, parseArguments, stopCode } from "../run.ts";
 import { BASELINE, CHANGE, codeOf, row, run } from "./rows.ts";
 
 const root = mkdtempSync(join(tmpdir(), "monad-run-"));
@@ -184,6 +185,12 @@ describe("the plan", () => {
     save("2026-12-05", null, false, true);
     expect(findRepairable(wanted, "2026-12-05", results).manifest.finished_at).toBeNull();
     expect(() => findRepairable(longer, "2026-12-05", results)).toThrow("other settings or on another server");
+  });
+
+  test("stops with exit code 4, not 3, when the server command will not stay up", () => {
+    const fixed = fixedServer(new URL("http://127.0.0.1:8081/v1"));
+    expect(stopCode(fixed)).toBe(3);
+    expect(stopCode({ ...fixed, ended: () => "the server command ended 3 times within an hour" })).toBe(4);
   });
 
   test("says which command goes on with a run that stopped early", () => {

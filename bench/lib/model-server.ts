@@ -8,7 +8,8 @@
  *     {"state":"yielded","why":"..."}   taken down, because its machine is needed by someone else
  *     {"state":"gone","why":"..."}      lost
  *
- * After yielded or gone it may say ready again, with another url and key. The
+ * After yielded or gone it may say ready again, with another url and key. A
+ * ready line with the url and key it has already is no change. The
  * url has to be a loopback, private or tailnet address, as for --endpoint. The
  * key goes to the server in a header and nowhere else: not into a log, a row, a
  * report, a file that stays or a command line. Lines the runner does not
@@ -17,10 +18,11 @@
  * there before any ready line has told the runner what to hide.
  *
  * The child ends with the runner, also after kill -9 of the runner: see
- * server-guard.ts.
+ * server-guard.ts. A child that ends by itself is started again after a pause.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { join } from "node:path";
+import { clock } from "./results.ts";
 import { type Upstream, checkEndpoint } from "./server.ts";
 
 export interface ModelServer {
@@ -84,8 +86,24 @@ function parseLine(text: string): Line | undefined {
   return undefined;
 }
 
-/** Starts the server command through the guard. `log` gets every change of state, with every key it ever gave replaced. */
-export function startServerCommand(command: string, log: (line: string) => void, budgetPath?: string): ModelServer {
+/** The pauses before a command that ended is started again: after its first end, its second, and every later one. */
+export const RESTART_PAUSES_MS = [60_000, 300_000, 900_000];
+/** A command that ends this often within an hour does not work, and the run stops. */
+const ENDS_PER_HOUR = 3;
+const HOUR_MS = 3_600_000;
+
+/**
+ * Starts the server command through the guard. `log` gets every change of state,
+ * with every key it ever gave replaced. A command that ends by itself is started
+ * again after a pause, see RESTART_PAUSES_MS, until it has ended three times
+ * within an hour. Then ended() says so.
+ */
+export function startServerCommand(
+  command: string,
+  log: (line: string) => void,
+  budgetPath?: string,
+  pausesMs: number[] = RESTART_PAUSES_MS,
+): ModelServer {
   const keys = new Set<string>();
   const scrub = (text: string): string => [...keys].reduce((rest, key) => rest.replaceAll(key, "<key>"), text);
   let upstream: Upstream | undefined;
@@ -99,17 +117,48 @@ export function startServerCommand(command: string, log: (line: string) => void,
     for (const resolve of waiters.splice(0)) resolve();
   };
 
-  // A session of its own, so that a signal for the runner's group does not reach it.
-  const guard: ChildProcess = spawn(process.execPath, [GUARD, command], { stdio: ["pipe", "pipe", "ignore"], detached: true });
-  const exited = new Promise<void>((resolve) => {
-    guard.on("exit", (code) => {
-      ended = `the server command ended (exit code ${code ?? "none"})`;
-      upstream = undefined;
-      reason = "is gone with its command";
-      change();
-      resolve();
+  const ends: number[] = [];
+  let stopping = false;
+  let running = false;
+  let restart: Timer | undefined;
+  let guard: ChildProcess;
+  let exited: Promise<void> = Promise.resolve();
+
+  function launch(): void {
+    // A session of its own, so that a signal for the runner's group does not reach it.
+    const child = spawn(process.execPath, [GUARD, command], { stdio: ["pipe", "pipe", "ignore"], detached: true });
+    guard = child;
+    running = true;
+    exited = new Promise<void>((resolve) => {
+      child.on("exit", (code) => {
+        running = false;
+        onEnd(`exit code ${code ?? "none"}`);
+        resolve();
+      });
     });
-  });
+    // What an ended command printed last is not about the server any more.
+    lines(child.stdout!, (text) => {
+      if (running && guard === child) onLine(text);
+    });
+  }
+
+  function onEnd(how: string): void {
+    upstream = undefined;
+    reason = "is gone with its command";
+    const now = Date.now();
+    ends.push(now);
+    const recent = ends.filter((at) => now - at < HOUR_MS).length;
+    if (stopping) ended = `the server command ended (${how})`;
+    else if (recent >= ENDS_PER_HOUR) ended = `the server command ended ${recent} times within an hour, the last time with ${how}`;
+    else {
+      const pause = pausesMs[Math.min(ends.length, pausesMs.length) - 1]!;
+      const at = clock(new Date(now + pause));
+      reason = `is gone with its command, which is started again at ${at}`;
+      log(`the server command ended (${how}); it is started again at ${at}`);
+      restart = setTimeout(launch, pause);
+    }
+    change();
+  }
 
   const lines = (stream: NodeJS.ReadableStream, onLine: (line: string) => void): void => {
     let rest = "";
@@ -120,7 +169,7 @@ export function startServerCommand(command: string, log: (line: string) => void,
       for (const part of parts) if (part.trim() !== "") onLine(part);
     });
   };
-  lines(guard.stdout!, (text) => {
+  const onLine = (text: string): void => {
     const line = parseLine(text);
     if (!line) {
       log("the server command printed a line that is not part of the protocol; it is ignored");
@@ -146,7 +195,8 @@ export function startServerCommand(command: string, log: (line: string) => void,
       log(`the model server ${reason}`);
     }
     change();
-  });
+  };
+  launch();
 
   return {
     current: () => upstream,
@@ -157,6 +207,9 @@ export function startServerCommand(command: string, log: (line: string) => void,
     ended: () => ended,
     managed: true,
     stop: async () => {
+      stopping = true;
+      clearTimeout(restart);
+      if (!running) return;
       // Closing the pipe is the guard's sign to end the command.
       guard.stdin!.end();
       if (await Promise.race([exited.then(() => true), Bun.sleep(STOP_MS).then(() => false)])) return;

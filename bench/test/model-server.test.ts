@@ -25,8 +25,9 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const start = (mode = ""): ModelServer => {
-  server = startServerCommand(`${quote(process.execPath)} ${quote(FAKE)} ${quote(control)} ${mode}`, (line) => logged.push(line));
+const start = (mode = "", pausesMs?: number[]): ModelServer => {
+  const command = `${quote(process.execPath)} ${quote(FAKE)} ${quote(control)} ${mode}`;
+  server = startServerCommand(command, (line) => logged.push(line), undefined, pausesMs);
   return server;
 };
 const say = (line: object | string) => appendFileSync(control, `${typeof line === "string" ? line : JSON.stringify(line)}\n`);
@@ -116,15 +117,36 @@ describe.skipIf(!posix)("a server command", () => {
     expect(own.current()).toBeUndefined();
   }, 20_000);
 
-  test("an ended command ends the run's server for good", async () => {
-    const own = start();
-    await until(() => existsSync(`${control}.pid`));
+  test("a command that ends is started again after a pause that grows, and ends the server for good at its third end in an hour", async () => {
+    const pauses = [150, 400, 5000];
+    const own = start("", pauses);
+    say({ state: "ready", url: "http://127.0.0.1:8081/v1" });
+    await until(() => own.current() !== undefined);
+    for (const pause of pauses.slice(0, 2)) {
+      const pid = fakePid();
+      const changed = own.changed();
+      const killed = Date.now();
+      process.kill(pid, "SIGKILL");
+      await changed;
+      expect(own.ended()).toBeUndefined();
+      expect(own.current()).toBeUndefined();
+      expect(own.why()).toMatch(/^is gone with its command, which is started again at \d{4}-\d\d-\d\d \d\d:\d\d$/);
+      // Started again, the fake prints its lines again, the ready line too.
+      await until(() => own.current() !== undefined);
+      expect(Date.now() - killed).toBeGreaterThanOrEqual(pause - 5);
+      expect(fakePid()).not.toBe(pid);
+    }
     const changed = own.changed();
     process.kill(fakePid(), "SIGKILL");
     await changed;
-    expect(own.ended()).toMatch(/^the server command ended \(exit code \d+\)$/);
+    expect(own.ended()).toMatch(/^the server command ended 3 times within an hour, the last time with exit code \d+$/);
     expect(own.current()).toBeUndefined();
-  }, 20_000);
+    // Each end is said once, and the third is told to the runner through ended().
+    expect(logged.filter((line) => line.startsWith("the server command ended"))).toEqual([
+      expect.stringMatching(/^the server command ended \(exit code \d+\); it is started again at /),
+      expect.stringMatching(/^the server command ended \(exit code \d+\); it is started again at /),
+    ]);
+  }, 30_000);
 
   test("stop ends the command, also one that ignores SIGTERM", async () => {
     const own = start("stubborn");

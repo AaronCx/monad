@@ -8,9 +8,11 @@
  * In place of --endpoint, --server-cmd <command> starts a child that owns the
  * model server and says where it is (lib/model-server.ts).
  *
- * Exit codes: 0 finished, 1 an error, 3 stopped early. After 3 the message says
+ * Exit codes: 0 finished, 1 an error, 3 stopped early, 4 stopped because the
+ * server command ended three times within an hour. After 3 the message says
  * which command goes on: the same one, or for a run started with --new the same
- * one without it. Doing that again and again is safe.
+ * one without it. Doing that again and again is safe. After 4 the server command
+ * has to be mended first.
  */
 import { mkdirSync, statfsSync } from "node:fs";
 import { availableParallelism, cpus, loadavg, release, totalmem } from "node:os";
@@ -288,6 +290,9 @@ function requireFreePort(port: number): void {
   }
 }
 
+/** The exit code of a run that stopped early: 4 when its server command will not stay up, else 3. */
+export const stopCode = (server: ModelServer): number => (server.ended() ? 4 : 3);
+
 /** Tells whoever is not watching. A hook that fails must not change how the run ended. */
 function notify(program: string | undefined, text: string): void {
   if (!program) return;
@@ -372,7 +377,7 @@ async function main(args: Arguments, stop: AbortSignal): Promise<number> {
       const text = `run: stopped, because ${ready}. ${goOn(process.argv.slice(2))}`;
       console.log(text);
       if (!stop.aborted) notify(args.notify, text);
-      return 3;
+      return stopCode(server);
     }
     const info = await inspectServer(ready, args.model.served_name, server.managed);
     const cpus = process.platform === "win32" ? null : availableParallelism();
@@ -476,7 +481,7 @@ async function runIt(
     const text = `run ${run.name}: stopped, because ${stopped}. ${goOn(process.argv.slice(2))}`;
     console.log(text);
     if (!stop.aborted) notify(args.notify, text);
-    return 3;
+    return stopCode(server);
   }
   writeReport();
   const invalid = readRuns().find(({ name }) => name === run.name)!.rows.filter(isInfrastructure).length;
