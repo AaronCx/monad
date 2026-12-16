@@ -9,7 +9,8 @@
  * command's whole process group: first politely, then with SIGKILL. A terminal's
  * Ctrl-C or hangup does not reach it, because the runner decides when to stop.
  *
- * The command's output is this process's output, which the runner reads.
+ * The command's output is this process's output: the runner reads the standard
+ * output and throws the standard error away, because it may hold the key.
  */
 import { spawn, spawnSync } from "node:child_process";
 

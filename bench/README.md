@@ -101,8 +101,9 @@ own requests may be what brings the server down, and it would be made again for 
 the machine is taken for someone else, and `gone` for everything else, a crash included.
 
 The key goes to the server in a header and nowhere else: not into a log, a row, a report, a file that stays or a
-command line. What the command writes to its standard error is printed with every key it gave replaced. Lines that
-are not the protocol are ignored and never printed.
+command line. What the command writes to its standard error is thrown away, because a key may be in it (a shell's
+`set -x` prints one). Lines on its standard output that are not the protocol are ignored and never printed. Run the
+command by hand to see them. A `why` is printed, so it must never hold a key.
 
 The command ends with the runner, however the runner ends, `kill -9` included. It is started by
 `lib/server-guard.ts` in a session of its own, which holds a pipe from the runner. When the runner is gone, the

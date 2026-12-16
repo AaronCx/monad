@@ -12,7 +12,9 @@
  * url has to be a loopback, private or tailnet address, as for --endpoint. The
  * key goes to the server in a header and nowhere else: not into a log, a row, a
  * report, a file that stays or a command line. Lines the runner does not
- * understand are ignored and never printed, because they may hold the key.
+ * understand are ignored and never printed, because they may hold the key. The
+ * command's standard error is not read at all, for the same reason: a key may be
+ * there before any ready line has told the runner what to hide.
  *
  * The child ends with the runner, also after kill -9 of the runner: see
  * server-guard.ts.
@@ -82,11 +84,7 @@ function parseLine(text: string): Line | undefined {
   return undefined;
 }
 
-/**
- * Starts the server command through the guard. `log` gets every change of state
- * and what the command writes to its standard error, with every key it ever gave
- * replaced.
- */
+/** Starts the server command through the guard. `log` gets every change of state, with every key it ever gave replaced. */
 export function startServerCommand(command: string, log: (line: string) => void, budgetPath?: string): ModelServer {
   const keys = new Set<string>();
   const scrub = (text: string): string => [...keys].reduce((rest, key) => rest.replaceAll(key, "<key>"), text);
@@ -102,7 +100,7 @@ export function startServerCommand(command: string, log: (line: string) => void,
   };
 
   // A session of its own, so that a signal for the runner's group does not reach it.
-  const guard: ChildProcess = spawn(process.execPath, [GUARD, command], { stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const guard: ChildProcess = spawn(process.execPath, [GUARD, command], { stdio: ["pipe", "pipe", "ignore"], detached: true });
   const exited = new Promise<void>((resolve) => {
     guard.on("exit", (code) => {
       ended = `the server command ended (exit code ${code ?? "none"})`;
@@ -146,7 +144,6 @@ export function startServerCommand(command: string, log: (line: string) => void,
     }
     change();
   });
-  lines(guard.stderr!, (text) => log(`server command: ${scrub(text)}`));
 
   return {
     current: () => upstream,

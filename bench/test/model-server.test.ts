@@ -65,15 +65,25 @@ describe.skipIf(!posix)("a server command", () => {
     expect(own.why()).toBe("was lost: the tunnel broke");
     // A loss is no yield: it may come from the trial itself.
     expect(own.yields()).toBe(1);
-    say("stderr starting again with key-two-secret");
-    await until(() => logged.some((line) => line.startsWith("server command:")));
     expect(logged).toEqual([
       "the model server is ready",
       "the model server was taken down for someone else: someone needs the machine; <key>",
       "the model server is ready",
       "the model server was lost: the tunnel broke",
-      "server command: starting again with <key>",
     ]);
+  }, 20_000);
+
+  test("never prints what the command writes to its standard error, where a key may come before any ready line", async () => {
+    const own = start();
+    // As a shell script with set -x would print it.
+    say("stderr + llama-server --api-key s3cr3t-key-777");
+    say({ state: "ready", url: "http://127.0.0.1:8081/v1", key: "s3cr3t-key-777" });
+    say("stderr + curl -H 'Authorization: Bearer s3cr3t-key-777' http://127.0.0.1:8081/health");
+    say({ state: "gone", why: "the health check failed" });
+    await until(() => own.current() === undefined && own.generation() === 2);
+    // The other pipe has had time to arrive too.
+    await Bun.sleep(300);
+    expect(logged).toEqual(["the model server is ready", "the model server was lost: the health check failed"]);
   }, 20_000);
 
   test("refuses a url that could send a bill, and never prints a line it does not understand", async () => {
