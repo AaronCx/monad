@@ -243,13 +243,15 @@ describe("native tools in review and fix", () => {
 
   test("fix: a native shell command always reaches a human, allowlisted or not", async () => {
     const { cwd } = makeDirs();
-    const fix = context("fix", cwd, "native");
+    // Trusted, where the allowlist applies at all: an untrusted session has none, whatever its backend.
+    const trusted = (kind: "vendor" | "native" | undefined) =>
+      ({ ...context("fix", cwd, kind), trust: "trusted" }) as const;
     for (const command of ["git status", "git status && git push", "bun run test", "git log --output=x"]) {
-      expect((await decide(nativeShell(command), fix)).decision).toBe("forward");
+      expect((await decide(nativeShell(command), trusted("native"))).decision).toBe("forward");
     }
     // The vendor's Bash keeps its allowlist: nothing here changed for it.
     for (const kind of ["vendor", undefined] as const) {
-      const vendor = await decide(bashRequest("git status", cwd), context("fix", cwd, kind));
+      const vendor = await decide(bashRequest("git status", cwd), trusted(kind));
       expect(vendor).toMatchObject({ decision: "allow", by: "policy:fix" });
     }
   });
