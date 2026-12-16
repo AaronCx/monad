@@ -2,7 +2,7 @@
  * Runs harnesses on a suite against one model server, and goes on with an
  * unfinished run when it is given the same arguments again.
  *
- *     bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <name> \
+ *     bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <file> \
  *       --harness monad-native@<commit> --harness pi --harness terminus-2
  *
  * Exit codes: 0 finished, 1 an error, 3 stopped early. After 3 the message says
@@ -18,6 +18,7 @@ import { endOrphans, startHarborJob } from "./lib/harbor.ts";
 import { type Harness, readHarnessDefinitions, selectHarness } from "./lib/harnesses.ts";
 import { effectiveTimeoutSec } from "./lib/job.ts";
 import { lockRunner } from "./lib/lock.ts";
+import { type ModelFile, readModel } from "./lib/models.ts";
 import { networkProblem } from "./lib/network.ts";
 import {
   type Plan,
@@ -37,18 +38,17 @@ import { type ServerInfo, checkEndpoint, inspectServer } from "./lib/server.ts";
 import { BENCH_DIR, type Dataset, type SuiteName, type Task, readDataset, suiteTasks, taskCacheDir } from "./lib/suites.ts";
 import { writeReport } from "./report.ts";
 
-const USAGE = `usage: bun bench/run.ts --endpoint <url> --model <name> --harness <id[@commit]> [--harness ...]
+const USAGE = `usage: bun bench/run.ts --endpoint <url> --model <file> --harness <id[@commit]> [--harness ...]
 
   --endpoint URL      the model server, ending in /v1; only loopback, private and tailnet addresses
-  --model NAME        as the server lists it
+  --model FILE        bench/models/FILE.json: the name the server lists, the window, the output limit
+                      and the settings every request is sent
   --harness ID        an entry of bench/harnesses.json; monad-native@<commit> for a build. Repeat it
   --exclude ID=WHY    a harness left out, and the reason the report will give. Repeat it
   --suite NAME        dev (default) or holdout
   --trials N          per task and harness; default 3 for dev, 5 for holdout
   --cap SECONDS       agent time cap for every harness, default 900; "none" for the tasks' own timeouts
-  --context N         the model's window, if the server does not say
-  --max-output N      output limit of one request, default 8192
-  --sampling JSON     default {"temperature":0.6,"top_p":0.95,"top_k":20}
+  --parallel-requests pass two requests of one trial on together, also to a server with one slot
   --limit N           only the first N dev tasks, for trying things out; cannot be compared
   --batch N           tasks whose images are on disk at the same time, default 3
   --min-free-gb N     stop when less disk is free, default 6
@@ -59,21 +59,18 @@ const USAGE = `usage: bun bench/run.ts --endpoint <url> --model <name> --harness
   --notify PROGRAM    called with one line of text when the run finishes or stops
   --dry-run           print the plan and stop`;
 
-const DEFAULT_SAMPLING = { temperature: 0.6, top_p: 0.95, top_k: 20 };
 const MAX_ATTEMPTS = 3;
 const MINUTE_MS = 60_000;
 
 export interface Arguments {
   endpoint: URL;
-  model: string;
+  model: ModelFile;
   harnesses: string[];
   excluded: Record<string, string>;
   split: SuiteName;
   trials: number;
   capSec: number | null;
-  contextWindow: number | undefined;
-  maxOutputTokens: number;
-  sampling: Record<string, number>;
+  serialRequests: boolean;
   limit: number | undefined;
   batchSize: number;
   minFreeGb: number;
@@ -84,7 +81,7 @@ export interface Arguments {
   dryRun: boolean;
 }
 
-export function parseArguments(argv: string[], budgetPath?: string): Arguments {
+export function parseArguments(argv: string[], budgetPath?: string, modelsDir?: string): Arguments {
   const many = { type: "string", multiple: true } as const;
   const one = { type: "string" } as const;
   const { values } = parseArgs({
@@ -97,9 +94,7 @@ export function parseArguments(argv: string[], budgetPath?: string): Arguments {
       suite: one,
       trials: one,
       cap: one,
-      context: one,
-      "max-output": one,
-      sampling: one,
+      "parallel-requests": { type: "boolean" },
       limit: one,
       batch: one,
       "min-free-gb": one,
@@ -133,32 +128,15 @@ export function parseArguments(argv: string[], budgetPath?: string): Arguments {
     if (reason.join("=").trim() === "") throw new Error(`--exclude ${id} needs a reason: ${id}=<reason>`);
     excluded[id] = reason.join("=").trim();
   }
-  let sampling: unknown = DEFAULT_SAMPLING;
-  if (values.sampling !== undefined) {
-    try {
-      sampling = JSON.parse(values.sampling);
-    } catch {
-      throw new Error("--sampling must be JSON");
-    }
-  }
-  const plainNumbers =
-    typeof sampling === "object" &&
-    sampling !== null &&
-    !Array.isArray(sampling) &&
-    Object.values(sampling).every((value) => typeof value === "number");
-  if (!plainNumbers) throw new Error("--sampling must be an object of numbers");
-  if ("seed" in (sampling as object)) throw new Error("--sampling: with a fixed seed, trials would repeat each other");
   return {
     endpoint: checkEndpoint(values.endpoint, budgetPath),
-    model: values.model,
+    model: readModel(values.model, modelsDir),
     harnesses: values.harness,
     excluded,
     split,
     trials: whole("trials", split === "dev" ? 3 : 5)!,
     capSec: values.cap === "none" ? null : whole("cap", 900)!,
-    contextWindow: whole("context"),
-    maxOutputTokens: whole("max-output", 8192)!,
-    sampling: sampling as Record<string, number>,
+    serialRequests: !values["parallel-requests"],
     limit,
     batchSize: whole("batch", 3)!,
     minFreeGb: whole("min-free-gb", 6)!,
@@ -179,10 +157,9 @@ export function makePlan(
   if (new Set(versions.map(harnessName)).size !== versions.length) {
     throw new Error("a harness is listed twice with the same version");
   }
-  const window = args.contextWindow ?? server.context_window;
-  if (!window) throw new Error("the server does not say how large its context window is; give --context");
+  const { served_name, context_length: window, output_limit, settings } = args.model;
   if (server.context_window && window > server.context_window) {
-    throw new Error(`--context ${window} is more than the server's ${server.context_window}`);
+    throw new Error(`the model file's context_length ${window} is more than the server's ${server.context_window}`);
   }
   return {
     split: args.split,
@@ -193,10 +170,11 @@ export function makePlan(
     dataset: dataset.name,
     dataset_version: dataset.ref,
     dataset_release: `${dataset.release}, revision ${dataset.revision}`,
-    model: args.model,
+    model: served_name,
     context_window: window,
-    max_output_tokens: args.maxOutputTokens,
-    sampling: args.sampling,
+    max_output_tokens: output_limit,
+    settings,
+    serial_requests: args.serialRequests,
     server,
     harnesses: versions,
     excluded: args.excluded,
@@ -285,7 +263,7 @@ async function main(args: Arguments): Promise<number> {
   const dataset = readDataset();
   const tasks = suiteTasks(args.split).slice(0, args.limit);
   const harnesses = args.harnesses.map((spec) => selectHarness(spec));
-  const server = await inspectServer(args.endpoint, args.model);
+  const server = await inspectServer(args.endpoint, args.model.served_name);
   const plan = makePlan(args, { dataset, tasks, harnesses, server });
   console.log(describePlan(plan, tasks));
   if (args.dryRun) return 0;

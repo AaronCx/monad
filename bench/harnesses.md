@@ -11,17 +11,18 @@ involved, so the table says what a harness asks for, not how well it works.
 
 ## What is the same for all
 
-- The model name, the context window and (except codex) the output limit of one request. The proxy then sets
-  the model name and the output limit on every request again, codex included.
+- The model name, the context window and (except codex) the output limit of one request, from
+  `models/<file>.json`. The proxy then sets the model name and the output limit on every request again, codex
+  included.
 - The endpoint: the counting proxy (`proxy.ts`). Harnesses in a container reach it at `host.docker.internal`, and
   terminus-2, which runs inside Harbor, at `127.0.0.1`. A proxy that listens on `127.0.0.1` only is
   reachable both ways under Docker Desktop. Docker on Linux has no such name by default; pass the bridge
   address as `containerHost`.
 - The agent time cap (`max_timeout_sec`). It lowers a longer task timeout and never raises a shorter one.
 - 20 minutes to install. Installing is not part of the timed run.
-- No sampling setting in any entry. The proxy sets temperature, top_p and the rest on every request, and
-  removes what a harness chose itself. That includes the settings for thinking: whether and how long the
-  model thinks is decided on the server, for all.
+- No sampling setting in any entry. The proxy sets the `settings` of the model file on every request: sampling,
+  reasoning effort and thinking budget. It removes what a harness chose itself for any of these, so whether and
+  how long the model thinks is the same for all.
 - No API key. Clients that insist on one get a dummy value.
 - No native web search or fetch tool. Every harness has a shell in a container with network access.
 - One grading rule. Harbor scans what an agent printed for phrases such as "rate limit" and then voids

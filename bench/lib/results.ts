@@ -18,6 +18,7 @@ import {
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { Json } from "./harnesses.ts";
 import type { ServerInfo } from "./server.ts";
 import { BENCH_DIR, type SuiteName } from "./suites.ts";
 
@@ -50,6 +51,8 @@ export interface Row {
   error: string | null;
   /** The cap that was set for every harness; null is no cap. */
   agent_timeout_cap_s: number | null;
+  /** How long its requests waited in the proxy for an earlier one of the same trial. */
+  queue_ms: number;
 }
 
 export const isInfrastructure = (row: Pick<Row, "error">): boolean => row.error?.startsWith(INFRASTRUCTURE) ?? false;
@@ -87,10 +90,14 @@ export interface Plan {
   dataset: string;
   dataset_version: string;
   dataset_release: string;
+  /** As the server lists it. */
   model: string;
   context_window: number;
   max_output_tokens: number;
-  sampling: Record<string, number>;
+  /** What bench/models/<file>.json sends on every request. */
+  settings: Record<string, Json>;
+  /** A trial's requests are passed on one after the other when the server has one slot. */
+  serial_requests: boolean;
   server: ServerInfo;
   harnesses: PlannedHarness[];
   /** Harness id to the reason it is not in this run. */

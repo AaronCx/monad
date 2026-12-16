@@ -157,8 +157,9 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     upstream: endpoint.href,
     port: options.proxyPort,
     model: plan.model,
-    sampling: plan.sampling,
+    settings: plan.settings,
     maxOutputTokens: plan.max_output_tokens,
+    oneAtATime: plan.serial_requests && plan.server.slots === 1,
   });
 
   const runDir = join(options.workDir, options.name);
@@ -499,7 +500,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     return { done, stop };
   }
 
-  function record(spec: TrialSpec<Task>, { outcome }: Attempt): void {
+  function record(spec: TrialSpec<Task>, { outcome, proxy: usage }: Attempt): void {
     const row: Row = {
       dataset: plan.dataset,
       dataset_version: plan.dataset_version,
@@ -520,6 +521,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       scaffold_tokens: outcome.scaffold_tokens,
       error: outcome.error,
       agent_timeout_cap_s: plan.agent_timeout_cap_s,
+      queue_ms: usage.queue_ms,
     };
     // From the file, because that is what everybody else reads.
     if (readLines<Row>(rowsFile).some((other) => trialKey(other) === trialKey(row))) {

@@ -3,8 +3,13 @@
  *
  * It exists for two promises of the report. Tokens are counted by one method for
  * all harnesses, from what the model server itself reports. And every request
- * carries the same model name, sampling settings and output limit, whatever the
- * harness sent.
+ * carries the same model name, settings (sampling, reasoning effort, thinking
+ * budget) and output limit, from bench/models/<name>.json, whatever the harness
+ * sent.
+ *
+ * A server with one slot works on one request at a time and queues the rest
+ * itself, where nobody can tell which request is whose. So by default the proxy
+ * passes a trial's requests on one after the other, and counts the waiting.
  *
  * A trial gets its own random path, so a request is counted for the trial that
  * made it and for no other. The path stops working when the trial is over: Harbor
@@ -14,6 +19,8 @@
  * Request and response text passes through and is never kept, only numbers are.
  */
 import { randomBytes } from "node:crypto";
+import type { Json } from "./lib/harnesses.ts";
+import { OUTPUT_LIMITS } from "./lib/models.ts";
 
 /** What one request cost, as the server reported it. `cached` is part of `input`. */
 interface Count {
@@ -45,6 +52,9 @@ export interface TrialUsage {
   open_at_end: number;
   /** Requests that came after the trial was over. Refused, and in no other number. */
   late: number;
+  /** Requests that waited for an earlier one of the same trial to finish, and how long in all. */
+  queued: number;
+  queue_ms: number;
 }
 
 export interface ProxyOptions {
@@ -52,8 +62,11 @@ export interface ProxyOptions {
   upstream: string;
   port: number;
   model: string;
-  sampling: Record<string, number>;
+  /** Sent on every request. */
+  settings: Record<string, Json>;
   maxOutputTokens: number;
+  /** Pass a trial's requests on one after the other. */
+  oneAtATime: boolean;
 }
 
 export interface OpenTrial {
@@ -75,7 +88,7 @@ export interface CountingProxy {
 
 const API = { "chat/completions": "max_tokens", responses: "max_output_tokens" } as const;
 
-/** Removed from every request, because they change how the model answers. */
+/** Removed from every request, because they change how the model answers. The model's own settings are added. */
 const MODEL_SETTINGS = [
   "temperature",
   "top_p",
@@ -98,22 +111,30 @@ const MODEL_SETTINGS = [
   "reasoning_budget",
   "thinking_budget_tokens",
   "enable_thinking",
+  "thinking",
   "chat_template_kwargs",
 ];
-const OUTPUT_LIMITS = ["max_tokens", "max_completion_tokens", "max_output_tokens", "n_predict"];
 
-type Json = Record<string, any>;
+type Body = Record<string, any>;
 
 /** Makes a request equal to every other harness's in all but its content. */
-export function normalize(body: Json, api: keyof typeof API, options: Omit<ProxyOptions, "upstream" | "port">): Json {
-  const result: Json = { ...body };
+export function normalize(
+  body: Body,
+  api: keyof typeof API,
+  options: Pick<ProxyOptions, "model" | "settings" | "maxOutputTokens">,
+): Body {
+  const result: Body = { ...body };
   // A request for less output than the limit stays: it is part of how a harness
   // works (a short title, say) and gives it no advantage.
   const asked = OUTPUT_LIMITS.map((name) => body[name]).filter((value) => typeof value === "number" && value > 0);
-  for (const name of [...MODEL_SETTINGS, ...OUTPUT_LIMITS]) delete result[name];
+  for (const name of [...MODEL_SETTINGS, ...OUTPUT_LIMITS, ...Object.keys(options.settings)]) delete result[name];
+  const { reasoning_effort: effort, ...settings } = options.settings;
+  // The Responses API has its own field for the effort.
+  const reasoning = effort === undefined ? {} : api === "responses" ? { reasoning: { effort } } : { reasoning_effort: effort };
   return {
     ...result,
-    ...options.sampling,
+    ...settings,
+    ...reasoning,
     model: options.model,
     [API[api]]: Math.min(options.maxOutputTokens, ...asked),
   };
@@ -126,15 +147,15 @@ const isCount = (value: unknown): value is number => Number.isInteger(value) && 
  * object under different names. llama-server also adds `timings` to the last
  * event, and that is all a chat client gets that did not ask for usage.
  */
-export function readCount(message: Json): Count | undefined {
-  const usage: Json | undefined = (message.response ?? message).usage;
+export function readCount(message: Body): Count | undefined {
+  const usage: Body | undefined = (message.response ?? message).usage;
   if (usage) {
     const input = usage.prompt_tokens ?? usage.input_tokens;
     const output = usage.completion_tokens ?? usage.output_tokens;
     const cached = (usage.prompt_tokens_details ?? usage.input_tokens_details)?.cached_tokens;
     if (isCount(input) && isCount(output)) return { input, output, cached: isCount(cached) ? cached : null };
   }
-  const timings: Json | undefined = message.timings;
+  const timings: Body | undefined = message.timings;
   if (timings && isCount(timings.prompt_n) && isCount(timings.cache_n) && isCount(timings.predicted_n)) {
     return { input: timings.prompt_n + timings.cache_n, cached: timings.cache_n, output: timings.predicted_n };
   }
@@ -148,7 +169,7 @@ export function readCount(message: Json): Count | undefined {
  * own output, and no harness can do anything about it.
  */
 const COMPUTE_ERROR = "Compute error.";
-const isComputeError = (message: Json | undefined): boolean =>
+const isComputeError = (message: Body | undefined): boolean =>
   (message?.error ?? message?.response?.error)?.message === COMPUTE_ERROR;
 
 const LAST_EVENTS = ["response.completed", "response.incomplete", "response.failed", "error"];
@@ -157,8 +178,10 @@ const LAST_EVENTS = ["response.completed", "response.incomplete", "response.fail
 class StreamReader {
   count: Count | undefined;
   ended = false;
+  /** The chat API's last line came. A server may hold the connection open after it. */
+  done = false;
   /** Set when the stream ended with an error in place of the rest of an answer. */
-  failure: Json | undefined;
+  failure: Body | undefined;
   private line = "";
   private decoder = new TextDecoder();
 
@@ -171,9 +194,10 @@ class StreamReader {
   private event(data: string): void {
     if (data === "[DONE]") {
       this.ended = true;
+      this.done = true;
       return;
     }
-    let message: Json;
+    let message: Body;
     try {
       message = JSON.parse(data);
     } catch {
@@ -209,7 +233,7 @@ export function startProxy(options: ProxyOptions): CountingProxy {
     if (inFlight !== 1) return undefined;
     try {
       const answer = await fetch(`${root}/slots`, { signal: AbortSignal.timeout(15_000), redirect: "manual" });
-      const slots = (await answer.json()) as Json[];
+      const slots = (await answer.json()) as Body[];
       const busy = slots.filter((slot) => slot.is_processing === true);
       if (busy.length !== 1) return undefined;
       const { n_prompt_tokens_processed: read, n_prompt_tokens_cache: cached, next_token } = busy[0]!;
@@ -225,8 +249,15 @@ export function startProxy(options: ProxyOptions): CountingProxy {
     readonly key = randomBytes(12).toString("hex");
     readonly path = `/t/${this.key}/v1`;
     private total = { input: 0, cached: 0 as number | null, output: 0 };
-    private tally = { requests: 0, uncounted: 0, refused: 0, failed: 0, server_down: 0, down_at_end: 0, open_at_end: 0, late: 0 };
+    private tally = {
+      ...{ requests: 0, uncounted: 0, refused: 0, failed: 0, server_down: 0, down_at_end: 0, open_at_end: 0, late: 0 },
+      ...{ queued: 0, queue_ms: 0 },
+    };
     private flights = new Set<Flight>();
+    /** Settles when the request that has the turn is finished. */
+    private turn: Promise<void> = Promise.resolve();
+    /** Requests that have the turn or wait for it. */
+    private waiting = 0;
     private closed = false;
     private deadline: Timer | undefined;
 
@@ -250,6 +281,31 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         down_at_end: this.tally.down_at_end,
         open_at_end: this.tally.open_at_end,
         late: this.tally.late,
+        queued: this.tally.queued,
+        queue_ms: Math.round(this.tally.queue_ms),
+      };
+    }
+
+    /** Waits until no earlier request of this trial is in flight. Returns what gives the turn on. */
+    private async takeTurn(): Promise<() => void> {
+      if (!options.oneAtATime) return () => {};
+      const before = this.turn;
+      let release = (): void => {};
+      this.turn = new Promise((resolve) => {
+        release = resolve;
+      });
+      if (this.waiting++ > 0) {
+        const since = performance.now();
+        this.tally.queued++;
+        await before;
+        this.tally.queue_ms += performance.now() - since;
+      }
+      let given = false;
+      return () => {
+        if (given) return;
+        given = true;
+        this.waiting--;
+        release();
       };
     }
 
@@ -266,7 +322,7 @@ export function startProxy(options: ProxyOptions): CountingProxy {
     }
 
     /** The server failed on one request. Its tokens, if there were any, are unknown. */
-    private failed(error: Json | undefined, count?: Count): void {
+    private failed(error: Body | undefined, count?: Count): void {
       this.add(count);
       if (isComputeError(error)) this.down();
       else {
@@ -287,8 +343,6 @@ export function startProxy(options: ProxyOptions): CountingProxy {
 
     async handle(request: Request, resource: string): Promise<Response> {
       const body: unknown = request.method === "POST" ? await request.json().catch(() => undefined) : undefined;
-      // Nothing may wait between this check and the request joining `flights`,
-      // or it could slip past close().
       if (this.closed) {
         this.tally.late++;
         return refusal(410, "this trial is over");
@@ -297,19 +351,33 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         const answer = await fetch(`${upstream}/models`, { redirect: "manual" }).catch(() => undefined);
         return answer?.ok ? Response.json(await answer.json()) : refusal(502, "the model server does not answer");
       }
+      const countable = Object.hasOwn(API, resource) && body !== null && typeof body === "object";
+      const release = countable ? await this.takeTurn() : () => {};
+      // A client that gave up while it waited sent nothing.
+      if (request.signal.aborted) {
+        release();
+        return refusal(499, "the client went away");
+      }
+      // Nothing may wait between this check and the request joining `flights`,
+      // or it could slip past close().
+      if (this.closed) {
+        release();
+        this.tally.late++;
+        return refusal(410, "this trial is over");
+      }
       this.tally.requests++;
       // A backstop, a little late because it starts at the first request. The
       // runner closes the trial as soon as Harbor reports the timeout.
       this.deadline ??= setTimeout(() => void this.close(), this.timeoutSec * 1000);
-      if (!Object.hasOwn(API, resource) || body === null || typeof body !== "object") {
+      if (!countable) {
         // Anything else could use the model without being counted.
         this.tally.refused++;
         return refusal(404, `only ${Object.keys(API).join(" and ")} can be counted`);
       }
-      return this.forward(request, resource as keyof typeof API, body);
+      return this.forward(request, resource as keyof typeof API, body as Body, release);
     }
 
-    private async forward(request: Request, api: keyof typeof API, body: Json): Promise<Response> {
+    private async forward(request: Request, api: keyof typeof API, body: Body, release: () => void): Promise<Response> {
       const connection = new AbortController();
       let cutting: Promise<void> | undefined;
       let settled = false;
@@ -318,6 +386,7 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         settled = true;
         this.flights.delete(flight);
         record();
+        release();
       };
       const serverDied = (count?: Count): void =>
         settle(() => {
@@ -424,9 +493,16 @@ export function startProxy(options: ProxyOptions): CountingProxy {
                 });
               }
               if (!clientGone) client.enqueue(bytes);
+              // Some servers hold the connection open after the last line, and some
+              // clients wait for it to close.
+              if (reader.done) {
+                await flight.cut();
+                break;
+              }
             }
           } catch {
-            broken = true;
+            // Dropping the connection on purpose is no break.
+            broken = !reader.done;
           }
           if (!reader.ended && !isCut()) serverDied(reader.count);
           if (clientGone) return;
@@ -441,10 +517,10 @@ export function startProxy(options: ProxyOptions): CountingProxy {
     }
   }
 
-  function parse(text: string): Json | undefined {
+  function parse(text: string): Body | undefined {
     try {
       const message: unknown = JSON.parse(text);
-      return message !== null && typeof message === "object" ? (message as Json) : undefined;
+      return message !== null && typeof message === "object" ? (message as Body) : undefined;
     } catch {
       return undefined;
     }

@@ -23,6 +23,8 @@ const usage: TrialUsage = {
   down_at_end: 0,
   open_at_end: 0,
   late: 0,
+  queued: 0,
+  queue_ms: 0,
 };
 type Over = Partial<Omit<Evidence, "result" | "usage">> & { usage?: Partial<TrialUsage> };
 const judge = (

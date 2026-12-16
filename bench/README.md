@@ -40,21 +40,35 @@ bun bench/build.ts                   # monad for linux, about 400 MB per commit;
 bun bench/smoke.ts                   # Harbor and the adapter with a stub, about 2 minutes
 
 # The baseline: every harness in one run. Try it with --limit 1 --trials 1 first.
-bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <name> \
+bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <file> \
   --harness monad-native@<commit> --harness terminus-2 --harness opencode \
   --harness pi --harness mini-swe-agent --harness codex
 
 # An experiment: two builds of monad in one run, then the verdict.
-bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <name> \
+bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <file> \
   --harness monad-native@<baseline> --harness monad-native@<change>
 bun bench/compare.ts <run> --baseline <baseline> --change <change>
 
 # The weekly holdout: 64 tasks, 5 trials.
-bun bench/run.ts --suite holdout --endpoint http://127.0.0.1:8081/v1 --model <name> \
+bun bench/run.ts --suite holdout --endpoint http://127.0.0.1:8081/v1 --model <file> \
   --harness monad-native@<commit>
 
 bun bench/report.ts                  # run.ts does this itself at the start and the end
 ```
+
+`--model <file>` names `bench/models/<file>.json`, one per model:
+
+```
+{
+  "served_name": "the name the server lists",
+  "context_length": 32768,
+  "output_limit": 8192,
+  "settings": { "temperature": 0.6, "top_p": 0.95, "top_k": 20, "reasoning_effort": "high" }
+}
+```
+
+`settings` goes on every request of every harness, in the server's own names: sampling, reasoning effort,
+thinking budget. A seed is refused, because trials would repeat each other. The plan and the report keep a copy.
 
 `bun bench/run.ts` without arguments lists the options. Leave a harness out with
 `--exclude codex="the server has no /v1/responses"`, and the report will say why. Commit the `results/` files
@@ -83,8 +97,11 @@ Remove old builds from `bench/dist/` and old transcripts from `bench/.jobs/` by 
 - **Taking turns.** Within a task, every harness runs once before any runs a second time, and the first turn
   rotates. One trial runs at a time.
 - **The proxy.** All model requests go through `proxy.ts`. It counts tokens from the server's own answers and
-  sets the same model name, sampling and output limit on every request. Each trial has its own path, which
-  stops working when the trial's time is up. It stores numbers only.
+  sets the same model name, settings and output limit on every request, removing whatever of these a harness
+  sent. It ends a stream right after `data: [DONE]`, also when the server holds the connection open. When the
+  server has one slot, it passes the requests of a trial on one after the other and counts the waiting
+  (`--parallel-requests` turns that off). Each trial has its own path, which stops working when the trial's
+  time is up. It stores numbers only.
 - **The machine is watched.** During a trial the runner asks five public package hosts every 30 seconds for any
   answer, listens to Docker, and checks once whether the task's container can reach the proxy.
 - **One time cap for all.** Set in Harbor's job configuration, never in a task.
@@ -144,6 +161,7 @@ repeated, per harness, and lists the repairs.
 | `scaffold_tokens` | monad's own system prompt and tool definitions; `null` for others |
 | `error` | `null`, the name of what went wrong, or `infrastructure: ` and a reason |
 | `agent_timeout_cap_s` | The cap, or `null` for none |
+| `queue_ms` | How long the trial's requests waited in the proxy for an earlier one of the same trial |
 
 ## Layout
 
@@ -154,6 +172,7 @@ repeated, per harness, and lists the repairs.
 | `suites/` | `dev.txt` (25 tasks), `holdout.txt` (64), `tasks.json` (limits and image names) |
 | `harbor_monad/agent.py` | Harbor's adapter for `monad exec` |
 | `harnesses.json` | Every harness, pinned |
+| `models/` | One settings file per model |
 | `build.ts` | Compiles the CLI of one commit into `dist/<commit>/` |
 | `run.ts`, `lib/runner.ts` | The runner |
 | `proxy.ts` | Counts tokens and makes requests equal |

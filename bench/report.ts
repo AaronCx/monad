@@ -152,7 +152,8 @@ function runSection(run: Run): string[] {
     plan.server.slots === null ? null : `${plan.server.slots} slot${plan.server.slots === 1 ? "" : "s"}`,
     `on ${plan.server.where}`,
   ];
-  const sampling = Object.entries(plan.sampling).map(([setting, value]) => `${setting} ${value}`);
+  const settings = Object.entries(plan.settings).map(([setting, value]) => `${setting} ${JSON.stringify(value)}`);
+  const serial = plan.serial_requests && plan.server.slots === 1;
   return [
     title,
     "",
@@ -162,7 +163,8 @@ function runSection(run: Run): string[] {
     `- Tasks and trials: ${plan.tasks} tasks, ${plan.trials} trials each.`,
     `- Agent time cap: ${cap}`,
     `- Dataset: ${plan.dataset}, release ${plan.dataset_release}, \`${plan.dataset_version}\`.`,
-    `- Model settings for every harness: window ${thousands(plan.context_window)} tokens, output at most ${thousands(plan.max_output_tokens)} per request, ${sampling.join(", ")}.`,
+    `- Model settings for every harness: window ${thousands(plan.context_window)} tokens, output at most ${thousands(plan.max_output_tokens)} per request, ${settings.join(", ")}.`,
+    `- Requests of one trial: ${serial ? "passed on one after the other, because the server has one slot" : "passed on as they came"}.`,
     `- Model server: ${server.filter((part) => part !== null).join(", ")}.`,
     `- Machine: ${machine.processor}, ${machine.memory_gb} GB, ${machine.system}. ${machine.docker}. One trial at a time.`,
     `- Dates: ${manifest.started_at.slice(0, 10)} to ${manifest.finished_at.slice(0, 10)}.`,

@@ -24,6 +24,7 @@ export function row(over: Partial<Row> = {}): Row {
     scaffold_tokens: 700,
     error: null,
     agent_timeout_cap_s: 900,
+    queue_ms: 0,
     ...over,
   };
 }
@@ -75,7 +76,8 @@ export function run(name: string, rows: Row[], plan: Partial<Plan> = {}, finishe
         model: "test-model",
         context_window: 32768,
         max_output_tokens: 8192,
-        sampling: { temperature: 0.6 },
+        settings: { temperature: 0.6 },
+        serial_requests: true,
         server: { kind: "llama-server", build: "b1-abc", context_window: 32768, slots: 1, where: "this machine" },
         harnesses,
         excluded: {},

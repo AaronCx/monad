@@ -10,9 +10,16 @@ import { BASELINE, CHANGE, codeOf, row, run } from "./rows.ts";
 const root = mkdtempSync(join(tmpdir(), "monad-run-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const noBudget = join(root, "none.json");
+const models = join(root, "models");
+mkdirSync(models);
+const settings = { temperature: 0.6, top_p: 0.95, top_k: 20, reasoning_effort: "high" };
+writeFileSync(
+  join(models, "m.json"),
+  JSON.stringify({ served_name: "org/m:9b", context_length: 32768, output_limit: 8192, settings }),
+);
 
 const needed = ["--endpoint", "http://127.0.0.1:8081/v1", "--model", "m", "--harness", "pi"];
-const parse = (...more: string[]) => parseArguments([...needed, ...more], noBudget);
+const parse = (...more: string[]) => parseArguments([...needed, ...more], noBudget, models);
 
 describe("arguments", () => {
   test("defaults", () => {
@@ -20,13 +27,14 @@ describe("arguments", () => {
       split: "dev",
       trials: 3,
       capSec: 900,
-      maxOutputTokens: 8192,
       batchSize: 3,
       harnesses: ["pi"],
       excluded: {},
-      sampling: { temperature: 0.6, top_p: 0.95, top_k: 20 },
+      model: { served_name: "org/m:9b", context_length: 32768, output_limit: 8192, settings },
+      serialRequests: true,
       dryRun: false,
     });
+    expect(parse("--parallel-requests").serialRequests).toBe(false);
     expect(parse("--suite", "holdout").trials).toBe(5);
     expect(parse("--cap", "none").capSec).toBeNull();
     expect(parse("--exclude", "codex=no /v1/responses, a=b").excluded).toEqual({ codex: "no /v1/responses, a=b" });
@@ -39,9 +47,12 @@ describe("arguments", () => {
     expect(() => parse("--exclude", "codex")).toThrow("needs a reason");
     expect(() => parse("--exclude", "pi=slow")).toThrow("both in and excluded");
     expect(() => parse("--exclude", "nope=x")).toThrow("no such harness");
-    expect(() => parse("--sampling", '{"seed":1}')).toThrow("repeat each other");
-    expect(() => parse("--sampling", '{"temperature":"hot"}')).toThrow("object of numbers");
-    expect(() => parse("--sampling", "hot")).toThrow("must be JSON");
+    // Settings come only from the model's file, which models.test.ts checks.
+    expect(() => parse("--sampling", '{"temperature":0}')).toThrow();
+    expect(() => parse("--context", "65536")).toThrow();
+    expect(() => parseArguments([...needed.slice(0, 3), "nope", "--harness", "pi"], noBudget, models)).toThrow(
+      "there is no bench/models/nope.json",
+    );
     expect(() => parse("--trials", "0")).toThrow("above zero");
     expect(() => parse("--cap", "900s")).toThrow("above zero");
     expect(() => parse("--nope")).toThrow();
@@ -74,11 +85,19 @@ describe("the plan", () => {
     expect(() => plan([monad(BASELINE), monad(BASELINE)])).toThrow("listed twice");
   });
 
-  test("takes the window from the server, and not more than it has", () => {
-    expect(plan([monad(BASELINE)]).context_window).toBe(32768);
-    expect(plan([monad(BASELINE)], ["--context", "16384"]).context_window).toBe(16384);
-    expect(() => plan([monad(BASELINE)], ["--context", "65536"])).toThrow("more than the server's 32768");
-    expect(() => plan([monad(BASELINE)], [], { ...server, context_window: null })).toThrow("give --context");
+  test("takes the window and settings from the model file, and not more window than the server has", () => {
+    expect(plan([monad(BASELINE)])).toMatchObject({
+      model: "org/m:9b",
+      context_window: 32768,
+      max_output_tokens: 8192,
+      settings,
+      serial_requests: true,
+    });
+    expect(plan([monad(BASELINE)], [], { ...server, context_window: 65536 }).context_window).toBe(32768);
+    expect(plan([monad(BASELINE)], [], { ...server, context_window: null }).context_window).toBe(32768);
+    expect(() => plan([monad(BASELINE)], [], { ...server, context_window: 16384 })).toThrow(
+      "context_length 32768 is more than the server's 16384",
+    );
   });
 
   test("finds its own unfinished run, and only that", () => {

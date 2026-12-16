@@ -6,13 +6,14 @@ let llama: FakeLlama;
 let proxy: CountingProxy;
 let trial: OpenTrial;
 
-const open = (upstream: string, timeoutSec = 600) => {
+const open = (upstream: string, timeoutSec = 600, oneAtATime = true) => {
   proxy = startProxy({
     upstream,
     port: 0,
     model: "test-model",
-    sampling: { temperature: 0.6, top_p: 0.95 },
+    settings: { temperature: 0.6, top_p: 0.95 },
     maxOutputTokens: 8192,
+    oneAtATime,
   });
   trial = proxy.open(timeoutSec);
 };
@@ -36,7 +37,10 @@ const until = async (done: () => boolean) => {
   for (let i = 0; i < 400 && !done(); i++) await Bun.sleep(10);
   expect(done()).toBe(true);
 };
-const nothingWrong = { uncounted: 0, refused: 0, failed: 0, server_down: 0, down_at_end: 0, open_at_end: 0, late: 0 };
+const nothingWrong = {
+  ...{ uncounted: 0, refused: 0, failed: 0, server_down: 0, down_at_end: 0, open_at_end: 0, late: 0 },
+  ...{ queued: 0, queue_ms: 0 },
+};
 
 describe("counting", () => {
   test("adds up chat answers, whether streamed and whether the client asked for usage", async () => {
@@ -79,6 +83,14 @@ describe("counting", () => {
     const reader = (await post({ stream: true })).body!.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toContain('"role":"assistant"');
     await reader.cancel();
+  });
+
+  test("ends a stream after its last line, also when the server holds the connection open", async () => {
+    llama.next({ prompt: 70, cached: 0, output: 5, ending: "linger" });
+    const text = await (await post({ stream: true })).text();
+    expect(text.endsWith("data: [DONE]\n\n")).toBe(true);
+    await until(() => llama.dropped === 1);
+    expect(await trial.close()).toMatchObject({ input_tokens: 70, output_tokens: 5, ...nothingWrong });
   });
 
   test("counts a complete answer also when the client hangs up on its last event", async () => {
@@ -151,6 +163,10 @@ describe("a harness that goes away", () => {
   });
 
   test("is unknown with two requests in flight, because a slot has no name", async () => {
+    await trial.close();
+    await proxy.stop();
+    // Only when requests are passed on together, which the proxy does not do by default.
+    open(llama.url, 600, false);
     llama.slots = [busySlot(1, 1, 1)];
     for (let i = 0; i < 2; i++) {
       llama.next({ prompt: 1, cached: 0, output: 1, ending: "hang" });
@@ -267,8 +283,51 @@ describe("one trial at a time", () => {
   });
 });
 
+describe("one request of a trial at a time", () => {
+  const hangThenAsk = async () => {
+    llama.next({ prompt: 1, cached: 0, output: 1, ending: "hang" });
+    const client = new AbortController();
+    const first = post({ stream: true }, "chat/completions", { signal: client.signal }).catch(() => undefined);
+    await until(() => llama.requests.length === 1);
+    await first;
+    const second = post({}).then((answer) => answer.status);
+    await Bun.sleep(150);
+    return { client, second };
+  };
+
+  test("the second waits until the first is done, and the waiting is counted", async () => {
+    const { client, second } = await hangThenAsk();
+    expect(llama.requests).toHaveLength(1);
+    client.abort();
+    expect(await second).toBe(200);
+    expect(llama.requests).toHaveLength(2);
+    const usage = await trial.close();
+    expect(usage).toMatchObject({ requests: 2, queued: 1 });
+    expect(usage.queue_ms).toBeGreaterThanOrEqual(140);
+  });
+
+  test("not when it is turned off", async () => {
+    await trial.close();
+    await proxy.stop();
+    open(llama.url, 600, false);
+    const { client, second } = await hangThenAsk();
+    expect(llama.requests).toHaveLength(2);
+    expect(await second).toBe(200);
+    client.abort();
+    expect(await trial.close()).toMatchObject({ requests: 2, queued: 0, queue_ms: 0 });
+  });
+
+  test("a request that waits when the trial ends never reaches the server", async () => {
+    const { second } = await hangThenAsk();
+    await trial.close();
+    expect(await second).toBe(410);
+    expect(llama.requests).toHaveLength(1);
+    expect(await trial.close()).toMatchObject({ requests: 1, queued: 1, late: 1 });
+  });
+});
+
 describe("the same request for every harness", () => {
-  const options = { model: "m", sampling: { temperature: 0.6, top_k: 20 }, maxOutputTokens: 8192 };
+  const options = { model: "m", settings: { temperature: 0.6, top_k: 20 }, maxOutputTokens: 8192 };
 
   test("sets model, sampling and output limit, and drops what a harness chose", () => {
     const body = {
@@ -293,6 +352,29 @@ describe("the same request for every harness", () => {
       max_tokens: 8192,
     });
     expect(body.temperature).toBe(0);
+  });
+
+  test("sets the reasoning effort and thinking budget of the model file, in the field of each API", () => {
+    const settings = { temperature: 0.6, reasoning_effort: "high", thinking_budget_tokens: 4096 };
+    const asked = { reasoning_effort: "none", reasoning: { effort: "low", summary: "auto" }, thinking: { type: "disabled" } };
+    expect(normalize(asked, "chat/completions", { ...options, settings })).toEqual({
+      model: "m",
+      temperature: 0.6,
+      reasoning_effort: "high",
+      thinking_budget_tokens: 4096,
+      max_tokens: 8192,
+    });
+    expect(normalize(asked, "responses", { ...options, settings })).toEqual({
+      model: "m",
+      temperature: 0.6,
+      reasoning: { effort: "high" },
+      thinking_budget_tokens: 4096,
+      max_output_tokens: 8192,
+    });
+    // Whatever name the file uses, a harness's own value of it goes.
+    expect(normalize({ custom_knob: 1 }, "chat/completions", { ...options, settings: { custom_knob: 2 } })).toMatchObject({
+      custom_knob: 2,
+    });
   });
 
   test("adds the limit where a harness has none, in the field of its API, and keeps a lower one", () => {
