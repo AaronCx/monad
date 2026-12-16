@@ -783,11 +783,13 @@ A pull request may not decide what the checks see, nor what they keep quiet abou
   packages/checks/test/diff-settings.test.ts), and ends what is compared with `--`, so a file
   named like a revision cannot make the diff fail.
 - What the check did not see. A file git-lfs reads as a pointer gets one "Git LFS Pointer"
-  finding, "stored in Git LFS, content not scanned", whatever its name, and the entropy rule
-  leaves its lines alone. git-lfs's smudge filter decides on a blob's first 1024 bytes alone,
-  whatever follows, and reads more shapes than it writes (READ by the verify pass, git-lfs's
-  lfs/pointer.go, DecodeFrom). RULE secrets.ts, isLfsPointer, does the same: on the first 1024
-  bytes, with the white space around them, each line's last CR and the empty lines dropped, the
+  finding, "stored in Git LFS, content not scanned", whatever its name, and the entropy rule is
+  off for the whole file, lines past the first 1024 bytes included. git-lfs's smudge filter
+  decides on a blob's first 1024 bytes alone, whatever follows, and reads more shapes than it
+  writes (READ by the verify pass, git-lfs's lfs/pointer.go, DecodeFrom). RULE secrets.ts,
+  isLfsPointer, does the same, on the first 1024 bytes of the content as decoded from UTF-8 (not
+  quite the blob's bytes; docs/status.md defers that gap and the entropy one to a later checks
+  unit): with the white space around them, each line's last CR and the empty lines dropped, the
   lines are a version line naming the spec or either URL from before git-lfs's launch (hawser,
   git-media), an `oid sha256` line and a `size` line with an optional sign, in that order, with
   extension lines anywhere before the size. Where unsure it says pointer, which costs a finding,
@@ -831,8 +833,8 @@ A pull request may not decide what the checks see, nor what they keep quiet abou
   --untrusted` stops before any other git (apps/cli/src/checks.ts), every tool of an untrusted
   session's checks mount refuses (packages/checks/src/mcp.ts), and an untrusted session's vendor
   does not start (vendorGitEnv in packages/backends/src/claude.ts). vendorGitEnv checks two gits:
-  the one first on the PATH the vendor is started with, where the entries monad builds for it come
-  before monadd's own (on Linux usually `/usr/bin/git`), and monadd's own, which makes the fix
+  the one the vendor finds first, looked up on the PATH monad starts it with and then on monadd's
+  own (on Linux usually `/usr/bin/git`), and monadd's own, which makes the fix
   branch in the worktree when a session restored after a restart gets its first edit. MEASURED by
   a later recheck before the first of those: with git 2.53 on monadd's PATH and 2.30.2 where a
   Linux `/usr/bin/git` sits, the check passed and a `git status` with the vendor's environment ran
