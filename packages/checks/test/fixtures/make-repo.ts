@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -79,6 +79,18 @@ export function resolveBiome(): string {
     // its `#!/usr/bin/env node` line makes runnable everywhere but Windows.
     return join(dirname(biome), "bin", "biome");
   }
+}
+
+/**
+ * A program named `name` in `dir`, for a test that needs some tool found on
+ * PATH without the npm registry, which bunx asks for a tool it cannot find:
+ * biome's own binary (resolveBiome) under that name, `.exe` on Windows. It
+ * exits non-zero on a command line it does not know. Returns its path.
+ */
+export function fakeTool(dir: string, name: string): string {
+  const path = join(dir, process.platform === "win32" ? `${name}.exe` : name);
+  copyFileSync(resolveBiome(), path);
+  return path;
 }
 
 export function makeFixtureRepo(): FixtureRepo {

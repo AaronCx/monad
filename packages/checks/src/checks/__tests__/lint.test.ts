@@ -2,8 +2,9 @@ import { describe, test, expect } from "bun:test";
 import { checkLint, detectLinter, parseOutput } from "../lint";
 import type { ChangedFile, LintCheckConfig } from "../../types";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { fakeTool, resolveBiome } from "../../../test/fixtures/make-repo";
 
 const defaultConfig: LintCheckConfig = {
   enabled: true,
@@ -56,25 +57,27 @@ describe("Lint & Type Checker", () => {
     }
   });
 
-  // The two tests that run the real bunx wait while it downloads a package
-  // this repo does not hold (docs/status.md, "Found while establishing the
-  // baseline", item 1; Unit 3 replaces that resolution). On GitHub's Windows
-  // runner that took 8.4 s for biome and 4.6 s for eslint, against bun's
-  // default timeout of 5 s.
+  // The two tests that run bunx put a tool on PATH for it to find, outside the
+  // linted directory. Without one bunx asks the npm registry, which for
+  // `biome` is an unrelated package (docs/status.md, "Found while
+  // establishing the baseline", item 1). bunx took seconds on GitHub's
+  // Windows runner, against bun's default timeout of 5 s.
   const BUNX_DOWNLOAD_TIMEOUT_MS = 60_000;
+  const path = process.env.PATH;
 
   test("auto-detects biome.json", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
     try {
       writeFileSync(join(tmpDir, "biome.json"), '{}');
+      process.env.PATH = `${dirname(resolveBiome())}${delimiter}${path}`;
       const config = { ...defaultConfig, cwd: tmpDir } as any;
       const files = [file("src/index.ts", "const x = 1;")];
       const result = await checkLint(files, config);
-      // It will try to run biome, which may or may not be installed.
       // The key thing is it didn't skip — it attempted to run biome.
       expect(result.type).toBe("lint");
       expect((result.details as any).skipped).toBeUndefined();
     } finally {
+      process.env.PATH = path;
       rmSync(tmpDir, { recursive: true, force: true });
     }
   }, BUNX_DOWNLOAD_TIMEOUT_MS);
@@ -84,15 +87,20 @@ describe("Lint & Type Checker", () => {
   // code from the tree it is linting.
   test("auto-detects .eslintrc.json when trusted", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
+    const tools = mkdtempSync(join(tmpdir(), "lint-tools-"));
     try {
       writeFileSync(join(tmpDir, ".eslintrc.json"), '{}');
+      fakeTool(tools, "eslint");
+      process.env.PATH = `${tools}${delimiter}${path}`;
       const config = { ...defaultConfig, cwd: tmpDir, trust: "trusted" } as any;
       const files = [file("src/index.ts", "const x = 1;")];
       const result = await checkLint(files, config);
       expect(result.type).toBe("lint");
       expect((result.details as any).skipped).toBeUndefined();
     } finally {
+      process.env.PATH = path;
       rmSync(tmpDir, { recursive: true, force: true });
+      rmSync(tools, { recursive: true, force: true });
     }
   }, BUNX_DOWNLOAD_TIMEOUT_MS);
 
