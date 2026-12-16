@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, readlinkSync, readSync, realpathSync } from "node:fs";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, parse } from "node:path";
 import type { TrustLevel } from "./config/loader";
 
 /** What one command did. */
@@ -217,30 +217,52 @@ function within(root: string, path: string): boolean {
 const MAX_LINKS = 40;
 
 /**
- * Whether following `path` (plainAbsolute) touches the real directory
- * `worktree` anywhere: it or a directory above it lies there, or a link on
- * the way does, however far outside the last one ends. A link the pull
- * request committed would otherwise choose which program outside is run.
+ * Whether following the absolute `path` touches the real directory `worktree`
+ * anywhere, however far outside it ends. A link the pull request committed
+ * would otherwise choose which program outside is run.
+ *
+ * It goes the way the system does, one name at a time from the root: a link's
+ * target takes the link's place, and ".." is the parent of where the names
+ * before it led, not of what was written. Anything read off the path as a
+ * whole (dirname, resolve) answers for another path as soon as it has a
+ * doubled separator or a ".." behind a link.
  */
-function leadsThrough(worktree: string, path: string, links = 0): boolean {
-  for (let current = path; ; current = dirname(current)) {
-    const real = realPath(current);
-    if (real !== undefined && within(worktree, real)) {
+function leadsThrough(worktree: string, path: string): boolean {
+  let { root: at } = parse(path);
+  const names = pathNames(path.slice(at.length)).reverse();
+  for (let links = 0; names.length > 0; ) {
+    const name = names.pop() as string;
+    if (name === "..") {
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, name);
+    if (within(worktree, realPath(next) ?? next)) {
       return true;
     }
-    const parent = dirname(current);
-    if (parent === current) {
-      return false;
+    const target = linkTarget(next);
+    if (target === undefined) {
+      at = next;
+      continue;
     }
-    const target = linkTarget(current);
-    if (target !== undefined) {
-      // A relative target is read from the directory the link really is in.
-      const next = resolve(realPath(parent) ?? parent, target);
-      if (links >= MAX_LINKS || leadsThrough(worktree, next, links + 1)) {
-        return true;
-      }
+    links += 1;
+    const { root } = parse(target);
+    // A backslash is a name's on POSIX and Bun's separator; a Windows target
+    // with a root but no drive is read against a drive not known here.
+    if (links > MAX_LINKS || (WIN32 ? root !== "" && !/^[A-Za-z]:[\\/]/.test(root) : target.includes("\\"))) {
+      return true;
     }
+    if (root !== "") {
+      at = root;
+    }
+    names.push(...pathNames(target.slice(root.length)).reverse());
   }
+  return false;
+}
+
+/** The names in `path` as the system walks them: none for a doubled separator or a ".". */
+function pathNames(path: string): string[] {
+  return path.split(WIN32 ? /[\\/]/ : "/").filter((name) => name !== "" && name !== ".");
 }
 
 /** Where the link `path` points, as written, or undefined when it is none. */

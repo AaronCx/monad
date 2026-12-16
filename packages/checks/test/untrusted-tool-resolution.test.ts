@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { bunShimLauncher, resolveTool } from "../src/exec";
 import { runChecks } from "../src/index";
 import type { CheckResult, CheckType, TrustLevel } from "../src/index";
@@ -259,7 +259,12 @@ test("a directory on PATH that a link in the worktree leads to is not used", asy
   const ran = plant(join(elsewhere, ".bin"), "tsc");
   symlinkSync(elsewhere, join(worktree, "node_modules"), "junction");
   symlinkSync(join(worktree, "node_modules"), join(root, "outside-link"), "junction");
-  for (const entry of [bin, join(root, "outside-link", ".bin")]) {
+  symlinkSync(bin, join(root, "outside-bin"), "junction");
+  const spellings = [bin, join(root, "outside-link", ".bin"), join(root, "outside-bin")];
+  // The same directories as a PATH often has them, with a separator at the end or twice.
+  spellings.push(...spellings.map((dir) => dir + sep), ...spellings.map((dir) => dir + sep + sep));
+  spellings.push(`${join(root, "outside-link")}${sep}${sep}.bin`, `${join(root, "outside-link")}${sep}.${sep}.bin`);
+  for (const entry of spellings) {
     process.env.PATH = entry;
     // Looked up as the system does, this PATH finds it.
     expect(Bun.which("tsc", { PATH: entry })).not.toBeNull();
@@ -272,6 +277,40 @@ test("a directory on PATH that a link in the worktree leads to is not used", asy
   await run("typecheck", "untrusted");
   expect(existsSync(ran)).toBe(true);
 }, 60_000);
+
+test.skipIf(WIN32)("a link whose target goes through the worktree and back out by .. is not used", async () => {
+  // The system follows nm first and takes .. from where it ends: deep/e2, not e2.
+  mkdirSync(join(root, "deep", "p", "q"), { recursive: true });
+  const ran = plant(join(root, "deep", "e2", ".bin"), "tsc");
+  symlinkSync(join(root, "deep", "p", "q"), join(worktree, "nm"));
+  symlinkSync(`${worktree}/nm/../../e2/.bin`, join(root, "outside-link"));
+  process.env.PATH = join(root, "outside-link");
+  expect(Bun.which("tsc", { PATH: process.env.PATH })).not.toBeNull();
+  expect(String((await run("typecheck", "untrusted")).details.reason)).toContain("no tsc");
+  expect(existsSync(ran)).toBe(false);
+});
+
+test.skipIf(WIN32)("links that stay outside the worktree are followed, however they are written", () => {
+  // Homebrew's bin/x -> ../Cellar/..., a linked PATH entry, a target with .. in the middle.
+  const cellar = join(root, "Cellar", "ruff", "1", "bin");
+  plant(cellar, "ruff");
+  mkdirSync(join(root, "brew", "bin"), { recursive: true });
+  symlinkSync("../../Cellar/ruff/../ruff/1/bin/ruff", join(root, "brew", "bin", "ruff"));
+  symlinkSync("brew/bin", join(root, "linked"));
+  for (const entry of [join(root, "brew", "bin"), join(root, "linked"), `${join(root, "linked")}/`]) {
+    process.env.PATH = entry;
+    const resolved = resolveTool("ruff", { trust: "untrusted", cwd: worktree });
+    expect([entry, "argv" in resolved && resolved.argv]).toEqual([entry, [join(cellar, "ruff")]]);
+  }
+});
+
+test.skipIf(WIN32)("links that never end are not followed for ever", () => {
+  symlinkSync("b", join(root, "a"));
+  symlinkSync("a", join(root, "b"));
+  process.env.PATH = join(root, "a");
+  const resolved = resolveTool("ruff", { trust: "untrusted", cwd: worktree });
+  expect("skip" in resolved && resolved.skip).toContain("no ruff");
+});
 
 test.skipIf(WIN32)("a tool, or its node, that a link in the worktree leads to is not run", () => {
   const elsewhere = join(root, "elsewhere");
