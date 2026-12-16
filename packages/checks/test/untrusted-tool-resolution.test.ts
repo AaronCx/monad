@@ -251,6 +251,51 @@ test.skipIf(WIN32)("a tool on PATH that leads into the worktree is not run", asy
 });
 
 /**
+ * A link the pull request commits may lead outside the checkout. The program
+ * at its end is not the pull request's, but the pull request chose it.
+ */
+test("a directory on PATH that a link in the worktree leads to is not used", async () => {
+  const elsewhere = join(root, "elsewhere");
+  const ran = plant(join(elsewhere, ".bin"), "tsc");
+  symlinkSync(elsewhere, join(worktree, "node_modules"), "junction");
+  symlinkSync(join(worktree, "node_modules"), join(root, "outside-link"), "junction");
+  for (const entry of [bin, join(root, "outside-link", ".bin")]) {
+    process.env.PATH = entry;
+    // Looked up as the system does, this PATH finds it.
+    expect(Bun.which("tsc", { PATH: entry })).not.toBeNull();
+    const { details } = await run("typecheck", "untrusted");
+    expect([entry, existsSync(ran)]).toEqual([entry, false]);
+    expect(String(details.reason)).toContain("no tsc");
+  }
+  // Named by a path that never enters the worktree, the same one runs.
+  process.env.PATH = join(elsewhere, ".bin");
+  await run("typecheck", "untrusted");
+  expect(existsSync(ran)).toBe(true);
+}, 60_000);
+
+test.skipIf(WIN32)("a tool, or its node, that a link in the worktree leads to is not run", () => {
+  const elsewhere = join(root, "elsewhere");
+  const tools = join(root, "tools");
+  plant(elsewhere, "ruff");
+  plant(elsewhere, "node");
+  mkdirSync(tools);
+  mkdirSync(bin, { recursive: true });
+  for (const name of ["ruff", "node"]) {
+    symlinkSync(join("..", "..", "..", "elsewhere", name), join(bin, name));
+    symlinkSync(join(bin, name), join(tools, name));
+  }
+  writeFileSync(join(tools, "biome"), "#!/usr/bin/env node\n");
+  chmodSync(join(tools, "biome"), 0o755);
+  process.env.PATH = tools;
+  const skipped = (name: string) => {
+    const resolved = resolveTool(name, { trust: "untrusted", cwd: worktree });
+    return "skip" in resolved ? resolved.skip : "runs";
+  };
+  expect(skipped("ruff")).toContain("leads into the worktree");
+  expect(skipped("biome")).toContain("no node is on monad's PATH outside the worktree");
+});
+
+/**
  * A version manager's shim picks the program it starts from files in the
  * directory it runs in, the worktree (asdf's .tool-versions takes a path:).
  */

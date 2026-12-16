@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
-import { basename, delimiter, dirname, join } from "node:path";
+import { closeSync, existsSync, openSync, readFileSync, readlinkSync, readSync, realpathSync } from "node:fs";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import type { TrustLevel } from "./config/loader";
 
 /** What one command did. */
@@ -92,15 +92,15 @@ export type ToolResolution = { argv: string[]; env?: Record<string, string> } | 
  * bunx looks first or anywhere a relative PATH entry leads. So no bunx and
  * nothing from there. The worktree below is the top of that checkout
  * (checkoutRoot), not `cwd`. The tool is looked up only in the PATH
- * directories untrustedPath keeps, must itself be outside the worktree once
- * its links are followed, and on Windows must be a program (.exe), since a
- * .cmd or .bat runs in cmd.exe, which looks in the current directory first.
- * argv[0] is its real path, and
- * it runs with untrustedEnv. A script that bun runs is refused, and so is one
- * that node runs when no node is found the same way or that node is bun: bun
- * runs the preload of the bunfig.toml where it runs, which is the pull
- * request's. So is bun, or a program bun build --compile made, as a tool or as
- * its node (bunProgram), and a version manager's shim (versionManagerShim).
+ * directories untrustedPath keeps, must itself be reached without passing
+ * through the worktree (leadsThrough), and on Windows must be a program
+ * (.exe), since a .cmd or .bat runs in cmd.exe, which looks in the current
+ * directory first. argv[0] is its real path, and it runs with untrustedEnv. A
+ * script that bun runs is refused, and so is one that node runs when no node
+ * is found the same way or that node is bun: bun runs the preload of the
+ * bunfig.toml where it runs, which is the pull request's. So is bun, or a
+ * program bun build --compile made, as a tool or as its node (bunProgram), and
+ * a version manager's shim (versionManagerShim).
  * For a bun these rules cannot see, such as one a wrapper script starts,
  * untrustedEnv sets BUN_OPTIONS. Without such a tool the answer is a skip that
  * says why, never a fallback.
@@ -122,7 +122,7 @@ export function resolveTool(name: string, { trust, cwd }: { trust: TrustLevel; c
     };
   }
   const tool = realPath(found);
-  if (tool === undefined || within(worktree, tool) || (WIN32 && !tool.toLowerCase().endsWith(".exe"))) {
+  if (tool === undefined || leadsThrough(worktree, found) || (WIN32 && !tool.toLowerCase().endsWith(".exe"))) {
     return {
       skip: `untrusted PR: ${name} is not run: ${found} on monad's PATH leads into the worktree${WIN32 ? " or to no .exe" : ""}, or cannot be followed`,
     };
@@ -213,17 +213,56 @@ function within(root: string, path: string): boolean {
   return folded === top || folded.startsWith(top.endsWith(sep) ? top : top + sep);
 }
 
+/** Links followed before a path counts as leading anywhere, as the system gives up too. */
+const MAX_LINKS = 40;
+
+/**
+ * Whether following `path` (plainAbsolute) touches the real directory
+ * `worktree` anywhere: it or a directory above it lies there, or a link on
+ * the way does, however far outside the last one ends. A link the pull
+ * request committed would otherwise choose which program outside is run.
+ */
+function leadsThrough(worktree: string, path: string, links = 0): boolean {
+  for (let current = path; ; current = dirname(current)) {
+    const real = realPath(current);
+    if (real !== undefined && within(worktree, real)) {
+      return true;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return false;
+    }
+    const target = linkTarget(current);
+    if (target !== undefined) {
+      // A relative target is read from the directory the link really is in.
+      const next = resolve(realPath(parent) ?? parent, target);
+      if (links >= MAX_LINKS || leadsThrough(worktree, next, links + 1)) {
+        return true;
+      }
+    }
+  }
+}
+
+/** Where the link `path` points, as written, or undefined when it is none. */
+function linkTarget(path: string): string | undefined {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The directories of this process's PATH an untrusted tool may come from, as
  * real paths: each entry plainly absolute (an empty entry is the current
  * directory, and a relative one is read against it, which for a tool is the
- * worktree), existing, and outside `worktree`.
+ * worktree), existing, and reached without passing through `worktree`.
  */
 function untrustedPath(worktree: string): string[] {
   const dirs: string[] = [];
   for (const entry of (envValue("PATH") ?? "").split(delimiter)) {
     const real = plainAbsolute(entry) ? realPath(entry) : undefined;
-    if (real !== undefined && !within(worktree, real) && !dirs.includes(real)) {
+    if (real !== undefined && !leadsThrough(worktree, entry) && !dirs.includes(real)) {
       dirs.push(real);
     }
   }
@@ -410,7 +449,7 @@ function scriptRefusal(name: string, tool: string, path: string[], worktree: str
 function nodeRefusal(name: string, tool: string, path: string[], worktree: string): string | undefined {
   const found = Bun.which(WIN32 ? "node.exe" : "node", { PATH: path.join(delimiter) });
   const node = found === null ? undefined : realPath(found);
-  if (found === null || node === undefined || within(worktree, node)) {
+  if (found === null || node === undefined || leadsThrough(worktree, found)) {
     return `untrusted PR: ${name} (${tool}) is a script node runs, and no node is on monad's PATH outside the worktree`;
   }
   if (BUN_NAME.test(basename(node)) || basename(dirname(node)).toLowerCase().startsWith("bun-node")) {
