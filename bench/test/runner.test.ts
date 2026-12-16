@@ -1155,10 +1155,11 @@ describe("a busy machine", () => {
       load = 100;
       await Bun.sleep(100);
       load = 1;
-      // So that no sample of the install has the same time as the agent's start.
-      await Bun.sleep(5);
+      // So that no sample of the install has the same time as the agent's start,
+      // also where the clock moves in steps of 16 ms (Windows).
+      await Bun.sleep(40);
     };
-    testsMs = 50;
+    agentMs = 100;
     expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();
     expect(loads()).toEqual([null]);
     expect(rows()).toMatchObject([{ passed: true, load_mean: 1, load_max: 1, load_over_limit: false }]);
