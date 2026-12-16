@@ -347,6 +347,18 @@ export async function runReviewPlaybook(
   // strict one (decision record 0009).
   const trust: TrustLevel = input.trust ?? "untrusted";
   const { headSha } = await fetchPullRequestHead({ repoRoot, number: pr.number });
+  // The trust level was resolved for the pull request the caller describes,
+  // whose head is pr.headSha, and origin's refs/pull/<n>/head can be another
+  // one: in a fork's checkout origin is the fork, where anyone can open a pull
+  // request with the same number. A commit id names its content, so the
+  // review goes on only with the commit the trust was resolved for.
+  if (headSha !== pr.headSha) {
+    throw new Error(
+      `origin's refs/pull/${pr.number}/head is ${headSha}, but ${pr.repo}#${pr.number} ` +
+        `(${pr.url}) has its head at ${pr.headSha}. origin may be another repository than ` +
+        `${pr.repo}, or the pull request changed since it was read; nothing was checked out`,
+    );
+  }
   const { baseSha } = await resolveBaseSha({ repoRoot, baseRef: pr.baseRef, headSha });
 
   const sessionId = Bun.randomUUIDv7();
