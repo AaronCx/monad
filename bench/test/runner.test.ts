@@ -942,6 +942,29 @@ describe("a model server that a server command manages", () => {
     expect(runFile().repeats).toEqual({ "pi 1.10.0": 2 });
   });
 
+  test("a harness that brings the server down at every try, on several tasks, gets rows and does not hold up the others", async () => {
+    // One harness's requests crash the server, and the command brings it back at once.
+    during = (call) => {
+      if (!call.harness.startsWith("pi")) return;
+      server.set(undefined, "was lost: it crashed");
+      setTimeout(() => server.set(llama.url), 15);
+    };
+    behave = () => {
+      // Far more tries than any limit, so that a run that never ends stops here.
+      if (calls.length > 40) stop.abort();
+      return "pass";
+    };
+    expect(await go({ tasks: 2, batchSize: 2, harnesses: [pi, harness(BASELINE)] })).toBeUndefined();
+    const lost = "infrastructure: the model server was lost during the try, also after 3 void tries";
+    expect(rows().map((row) => [row.harness, row.passed, row.error]).toSorted()).toEqual([
+      ["monad-native", true, null],
+      ["monad-native", true, null],
+      ["pi", false, lost],
+      ["pi", false, lost],
+    ]);
+    expect(runFile().repeats).toEqual({ "pi 1.10.0": 4 });
+  });
+
   test("a try it was taken from is void also after three losses", async () => {
     during = () => {
       if (calls.length > 4) return;

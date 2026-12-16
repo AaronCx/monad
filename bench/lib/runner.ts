@@ -256,8 +256,11 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
    * every start, and nothing after it would ever be tried.
    */
   function countTries(): { tries: Map<string, number>; machineFailed: boolean } {
-    // An agent that ran out of memory had everything it needed up to then.
-    const worked = ({ outcome }: Attempt): boolean => !isInfrastructure(outcome) || outcome.error === OUT_OF_MEMORY;
+    // An agent that ran out of memory had everything it needed up to then. So did
+    // a try that counted because the server was lost during it: the machine
+    // passed its checks before it, and the server came back after it.
+    const worked = ({ outcome, lost, stop }: Attempt): boolean =>
+      (lost === true && stop === undefined) || !isInfrastructure(outcome) || outcome.error === OUT_OF_MEMORY;
     const since = manifest.repairs.at(-1)?.at ?? "";
     const rounds = new Map<string, Attempt[]>();
     for (const attempt of attempts) {
