@@ -10,7 +10,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { RESULTS_DIR, type RunManifest, manifestPath, rowsPath } from "./lib/results.ts";
+import { RESULTS_DIR, type RunManifest, clock, manifestPath, rowsPath } from "./lib/results.ts";
 import { BENCH_DIR } from "./lib/suites.ts";
 
 const RUN_NAME = /^(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.run\.json$/;
@@ -49,11 +49,6 @@ const alive = (pid: number): boolean => {
   }
 };
 
-const clock = (iso: string): string => {
-  const at = new Date(iso);
-  return `${at.toISOString().slice(0, 10)} ${at.toTimeString().slice(0, 5)}`;
-};
-
 interface Attempt {
   started_at?: string;
   ended_at: string;
@@ -87,7 +82,7 @@ export function describeRun(resultsDir: string, workDir: string, wanted?: string
   const running = status !== undefined && alive(status.pid);
   const state =
     manifest.finished_at !== null
-      ? `finished ${clock(manifest.finished_at)}`
+      ? `finished ${clock(new Date(manifest.finished_at))}`
       : running
         ? `running (process ${status.pid})`
         : "not running; the same command goes on with it";
@@ -98,8 +93,8 @@ export function describeRun(resultsDir: string, workDir: string, wanted?: string
     `run ${name}, ${plan.split}: ${planned} trials (${plan.tasks} tasks, ${plan.trials} trials, ${plan.harnesses.length} harnesses), ${state}`,
     `done ${done}, left ${planned - done}; tries made again after a fault: ${repeated}; void tries: ${voids.server} for the model server, ${voids.load} for a busy machine`,
   ];
-  if (running && status.waiting) out.push(`now: waiting since ${clock(status.waiting.since)}: ${status.waiting.for}`);
-  else if (running && status.trial_since) out.push(`now: a trial, since ${clock(status.trial_since)}`);
+  if (running && status.waiting) out.push(`now: waiting since ${clock(new Date(status.waiting.since))}: ${status.waiting.for}`);
+  else if (running && status.trial_since) out.push(`now: a trial, since ${clock(new Date(status.trial_since))}`);
 
   const spent = lines<Attempt>(join(runDir, "attempts.jsonl"))
     .filter((attempt) => attempt.started_at !== undefined)

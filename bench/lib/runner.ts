@@ -42,6 +42,7 @@ import {
   type Row,
   type RunManifest,
   appendLine,
+  clock,
   harnessName,
   isInfrastructure,
   manifestPath,
@@ -290,7 +291,6 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     Object.assign(status, change);
     if (existsSync(runDir)) writeJson(statusPath, status);
   };
-  const clock = (at: Date): string => `${at.toISOString().slice(0, 10)} ${at.toTimeString().slice(0, 5)}`;
 
   /**
    * Says once what the run waits for, with the time, and again every `remindMs`

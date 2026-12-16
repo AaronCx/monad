@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   type Row,
   appendLine,
+  clock,
   nextRunName,
   readLines,
   readRuns,
@@ -107,4 +108,10 @@ test("the committed results and report name no holdout task", () => {
   expect(rows.filter((row) => holdout.includes(row.task_id)).length).toBe(0);
   const words = new Set(readFileSync(join(import.meta.dir, "..", "REPORT.md"), "utf8").split(/[^A-Za-z0-9._-]+/));
   expect(holdout.filter((id) => words.has(id)).length).toBe(0);
+});
+
+test("a moment is told in local time, the day with it", () => {
+  // Built from local parts, so the test holds in every time zone.
+  expect(clock(new Date(2026, 11, 16, 9, 5, 59))).toBe("2026-12-16 09:05");
+  expect(clock(new Date(2027, 0, 1, 0, 0))).toBe("2027-01-01 00:00");
 });

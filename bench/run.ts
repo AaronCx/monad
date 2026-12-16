@@ -29,6 +29,7 @@ import {
   RESULTS_DIR,
   type Run,
   type RunManifest,
+  clock,
   harnessName,
   isInfrastructure,
   manifestPath,
@@ -320,7 +321,7 @@ async function dockerMemory(docker: Docker): Promise<number | undefined> {
   for (let told = false; Date.now() < giveUp; told = true) {
     const memory = await docker.memoryBytes().catch(() => undefined);
     if (memory !== undefined) return memory;
-    if (!told) console.log(`waiting since ${new Date().toTimeString().slice(0, 5)} for Docker, which does not answer`);
+    if (!told) console.log(`waiting since ${clock(new Date())}: Docker does not answer`);
     await Bun.sleep(5000);
   }
   return undefined;
@@ -328,15 +329,14 @@ async function dockerMemory(docker: Docker): Promise<number | undefined> {
 
 /** Waits, as long as it takes, until the model server is ready, and says so every 30 minutes. */
 async function firstReady(server: ModelServer, signal: AbortSignal): Promise<Upstream | string> {
-  const since = new Date();
-  const clock = `${since.toISOString().slice(0, 10)} ${since.toTimeString().slice(0, 5)}`;
+  const since = clock(new Date());
   let told = 0;
   while (!server.current()) {
     const ended = server.ended();
     if (ended) return ended;
     if (signal.aborted) return "it was asked to stop";
     if (Date.now() - told >= 30 * MINUTE_MS) {
-      console.log(`${told ? "still waiting, since" : "waiting since"} ${clock}: the model server ${server.why()}`);
+      console.log(`${told ? "still waiting, since" : "waiting since"} ${since}: the model server ${server.why()}`);
       told = Date.now();
     }
     const aborted = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
@@ -361,11 +361,11 @@ async function main(args: Arguments, stop: AbortSignal): Promise<number> {
   // Held until this process ends. A server command is started only by the one run
   // that may be active.
   let lock: RunnerLock | undefined;
-  let server: ModelServer = fixedServer(args.endpoint!);
-  if (args.serverCmd !== undefined) {
-    lock = lockRunner([workDir, taskCacheDir()]);
-    server = startServerCommand(args.serverCmd, (line) => console.log(line));
-  }
+  if (args.serverCmd !== undefined) lock = lockRunner([workDir, taskCacheDir()]);
+  const server: ModelServer =
+    args.serverCmd === undefined
+      ? fixedServer(args.endpoint!)
+      : startServerCommand(args.serverCmd, (line) => console.log(line));
   try {
     const ready = await firstReady(server, stop);
     if (typeof ready === "string") {

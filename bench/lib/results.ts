@@ -275,8 +275,13 @@ export function readRuns(resultsDir: string = RESULTS_DIR): Run[] {
     }));
 }
 
+const pad = (value: number) => String(value).padStart(2, "0");
+
+/** A moment as a person here reads it: the local day and time to the minute. */
+export const clock = (at: Date): string =>
+  `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+
 export function nextRunName(resultsDir: string, now: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
   const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   for (let number = 1; ; number++) {
     const name = number === 1 ? day : `${day}-${number}`;
