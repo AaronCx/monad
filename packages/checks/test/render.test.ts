@@ -100,6 +100,25 @@ describe("formatChecksTable and formatChecksMarkdown", () => {
     ]);
   });
 
+  test("a check that passed without running is shown as skipped, with its reason", () => {
+    const skipped = (details: Record<string, unknown>, summary?: string): CheckRunResults => ({
+      ...RESULTS,
+      checks: [{ type: "lint", status: "pass", title: "Lint & Type Check", summary, details }],
+    });
+    const row = (results: CheckRunResults) => formatChecksTable(results).split("\n")[2];
+    expect(row(skipped({ skipped: true, reason: "untrusted PR: no biome | on\nPATH" }, "Lint skipped"))).toBe(
+      "| Lint & Type Check | skipped: untrusted PR: no biome \\| on PATH | 0 |",
+    );
+    expect(row(skipped({ skipped: true }, "No dependency files changed"))).toBe(
+      "| Lint & Type Check | skipped: No dependency files changed | 0 |",
+    );
+    expect(row(skipped({ skipped: true }))).toBe("| Lint & Type Check | skipped | 0 |");
+    // What the MCP tool and `monad checks` print starts with the same table.
+    expect(formatChecksMarkdown(skipped({ skipped: true, reason: "no biome" }))).toContain(
+      "| Lint & Type Check | skipped: no biome | 0 |",
+    );
+  });
+
   test("the markdown adds the findings list and the summary", () => {
     const markdown = formatChecksMarkdown(RESULTS);
     expect(markdown).toContain("| Secret Scanner | FAIL | 1 |");
