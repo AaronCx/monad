@@ -913,7 +913,7 @@ from source with `bun` still loads both.
 R1 Unit 3 closed the hole that "Detection is a decision" left open: an untrusted run started the
 allowed detections through `bunx`, and bunx runs a program the pull request commits. Labels:
 MEASURED names a run with a canary file on the development Mac (macOS 27.2.1, bun 1.3.10,
-2026-12-16), by the unit's implementer, its fixer, its three reviewers or the writer of these
+2026-12-16), by the unit's implementer, its fixer, its four reviewers or the writer of these
 docs, or a test in the repository; READ names Bun's source; RULE names the monad file and
 function; INFERRED is a reading of code that was not run. Owner decisions are numbered as in
 docs/status.md, Unit 3.
@@ -957,7 +957,11 @@ MEASURED, on Unit 2's code unless said otherwise:
    and A2). With `node_modules` committed as a link to a directory outside the checkout and
    `<checkout>/node_modules/.bin` on PATH, the entry's real path lay outside, so it was kept, and
    the tsc at the link's target ran. This worked from the checkout's top as well.
-7. windows-latest: WINDOWS-RESULT.
+7. windows-latest, in Unit 3's CI run 49872290211 (bun 1.3.14), at the last code commit before
+   the final review: the control test's planted `node_modules/.bin/biome.cmd` and
+   `node_modules/.bin/biome.exe` each ran under bunx itself and under monad's trusted run, and a
+   planted `node_modules/.bin/tsc.exe` ran for the trusted typecheck. The untrusted run's side is
+   under "After the fix".
 
 ### The rule
 
@@ -972,13 +976,15 @@ for every tool they detect:
     path named `.git`, so the pull request cannot put one lower.
   - The tool is looked up only in the PATH entries that are absolute (on Windows a drive path,
     elsewhere one with no backslash), have no `..` segment, exist, and are reached without
-    passing through the worktree (leadsThrough). That is: the entry, and each directory above it
-    as written, lies outside the worktree once resolved, and so does every link on the way. A
-    link's target is read from the real directory the link is in and walked the same way, up to
-    40 links; more counts as through. The comparison is folded as loosely as a filesystem may
-    fold names, so the engine's "unsure" counts as inside. (The walk goes up with `dirname` from
-    the entry as written, so a link whose name a trailing or doubled separator follows is never
-    read as a link: the final review's F1, below.)
+    passing through the worktree (leadsThrough). The entry is followed as the system follows
+    it, one name at a time from the root, and every place it reaches must lie outside the
+    worktree once resolved. An empty name (a separator at the end or twice) and `.` are
+    skipped. A link's target takes the link's place in the walk: an absolute target starts again
+    at its root, and a later `..` is the parent of where the names before it led, not of what
+    was written. More than 40 links counts as through, and so does a link target that holds a
+    backslash (on Windows, one with a root but no drive). The comparison is folded as loosely as
+    a filesystem may fold names, so the engine's "unsure" counts as inside. (Until the final
+    review's F1 and F2, below, the walk read the entry and each link's target as a whole.)
   - The tool must be reached the same way, and on Windows its real path must end in `.exe`.
   - A script whose `#!` line names bun is refused. One that names node is refused when no node
     is found the same way, or when that node is bun (its real name is bun, it lies in a
@@ -1007,9 +1013,10 @@ for every tool they detect:
   table, which the review report, its PR comment, the review prompt, `monad checks` and MCP
   run_checks all print, shows "skipped: <reason>" (RULE packages/checks/src/render.ts,
   formatChecksTable).
-- pyright is refused (table above). A command that cannot start fails its check with the system's
-  reason, at every trust level. For a test check with `severity: warn` that was a warning before
-  this unit (the final review's F3, below).
+- pyright is refused (table above). A command that cannot start gives the system's reason, at
+  every trust level, with the status it had before this unit: lint, typecheck and build fail, and
+  a test check takes its `severity` (warn by default), as when its tests fail (the final review's
+  F3, below).
 
 ### After the fix
 
@@ -1042,15 +1049,25 @@ and needs no network:
 - A check run in a subdirectory, with the checkout's `node_modules/.bin` on PATH, does not run
   the committed tsc either.
 - A PATH directory reached through a link in the worktree, named from inside the worktree or from
-  outside it, is not used, while the same directory named by a path that never enters the
-  worktree is (on Windows the links are junctions). On POSIX a tool, or its node, reached through
-  such a link is refused too.
+  outside it, with or without one or two separators at the end, is not used, while the same
+  directory named by a path that never enters the worktree is (on Windows the links are
+  junctions). On POSIX a tool, or its node, reached through such a link is refused too, and so is
+  a directory a user's link reaches by entering the worktree and leaving it with `..`; links that
+  stay outside are followed however they are written, and a loop of links ends.
 - On POSIX, the routes where bun runs the script, where node is bun, where node is a copy of bun,
   where a wrapper starts node and that node is bun, and where only the worktree has a node, are
   each paired with a direct run that shows the planted code running without monad.
 - On every OS, a `bun build --compile` tool is refused (and run directly, it runs the preload),
   and bun started with the untrusted environment runs no preload.
-- windows-latest: WINDOWS-RESULT.
+- windows-latest, in Unit 3's CI run 49872290211 (bun 1.3.14), at the last code commit before
+  the final review: the control test file passed, 19 pass, 8 skip (the POSIX-only tests), 0
+  fail. With both planted forms of biome, the `.cmd` and the C# `.exe`, bunx itself and monad's
+  trusted run started the committed program and the untrusted run started neither; the committed
+  `tsc.exe` ran for the trusted typecheck and not for the untrusted one. The junction test held.
+  "a tool that bun build --compile made is not run" passed: refused, and run directly it ran the
+  preload. So did "bun in an untrusted tool's environment runs without the worktree's
+  bunfig.toml": with `--config=\\.\NUL` no preload ran, and with BUN_OPTIONS emptied it did. On
+  Windows that test does not tell an empty config from a bun that stops at the null device.
 
 The cost: none of biome, tsc, ruff, pyright, mypy, eslint or swiftlint is on the development
 Mac's PATH. Untrusted lint and typecheck therefore skip there, and on any machine without them
@@ -1092,19 +1109,67 @@ test was weakened, and nothing ships that should not. It filed 4 findings:
   and a link the pull request commits below it picks the directory outside that an untrusted tool,
   or its node, comes from. With a user link to `<checkout>/node_modules/.bin` on PATH written as
   `<link>/`, the tsc at the end of the pull request's `node_modules` link resolved (measured again
-  while these docs were checked). The suggested fix walks `resolve(entry)` instead of the entry as
-  written. TODO-FINAL-A.
+  while these docs were checked). Fixed after the final review: the walk now goes one name at a
+  time from the root (the rule, above), so an empty name is skipped as the system skips it and the
+  link in front of it is followed. The control test's junction case now also runs each PATH
+  spelling with one and with two separators at the end, and with two separators or a `.` between
+  the link and `.bin`, on every OS.
 - F2, level B, reproduced: a link target is joined as written, so `name/..` folds before `name` is
   followed, where the system follows `name` first. A user link whose target enters the checkout
   through the pull request's link and leaves it with `..` reaches a directory the pull request
   chose, and the walk never sees the checkout. It needs such a link of the user's own; links the
-  pull request commits alone cannot use it. Deferred, below.
+  pull request commits alone cannot use it. Fixed by the same change, since `..` is now the parent
+  of where the names before it led. Test: "a link whose target goes through the worktree and back
+  out by .. is not used" (POSIX).
 - F3, level A, reproduced: a test check whose command cannot start now fails whatever
   `severity` says. Before this unit it went down the exit 1 path, which gives a warning under
   `severity: warn`, so a trusted `monad checks` with that setting and a missing runner now exits
-  1 where it exited 0. The commit that made the change did not say so. TODO-FINAL-A.
+  1 where it exited 0. The commit that made the change did not say so. Fixed after the final
+  review: such a check takes its `severity` again, and still gives the reason. In
+  not-started.test.ts the test row now expects warn, the default's status before this unit, and
+  a new case checks both severities for a command that cannot start and for one that fails.
 - F4, level B: docs/checks.md still said "outside the worktree once links are followed". Fixed
   in these docs.
+
+The fixes for F1, F2 and F3 are two commits, one for the walk and one for the test check. While
+the walk was written, it was compared with macOS's own resolution of 19,487 random paths through
+random links, 2,634 of them with a link target holding `..`: no difference, no route through the
+checkout missed and no needless refusal. A copy with a deliberate bug showed 46 differences, so
+the comparison could see one. Two more POSIX tests came with it: links that stay outside the
+worktree are followed however they are written (a Homebrew-style target with `..` in the middle,
+a linked PATH entry with and without a separator at the end), and links that never end are not
+followed for ever.
+
+Then a fourth reviewer, who wrote none of the unit, checked both commits against the kernel's own
+answer, not against another walk: a path goes through the checkout if, with the worktree set to
+mode 0, stat of it fails with EACCES, or its real path is the worktree. Held: trailing, doubled
+and leading `//` separators; `.` names; `..` above `/`; link targets `/` and `.`; the F2 shape; a
+file where a directory is expected; directories without search or without read permission;
+loops, `x -> x/x` and `y -> y/../y/../y`; chains of 31 to 41 links (macOS stops at 32, the walk
+past 40, and none ran a tool); other letter case; the `/tmp`, `/System/Volumes/Data` and
+`/.vol/<dev>/<ino>` spellings; and the final review's own attack script. 72,000 random paths
+(5,005 resolvable, 654 of them through the checkout) gave no miss, no needless refusal and no
+throw, and 2,104 ordinary tool paths (every PATH directory on the development Mac as written, with
+`/` and with `//`, and every file in them) gave no refusal. The only new refusal is a link target
+that holds a backslash, which fails closed. For F3 it compared the test check with main's over 60
+cases (6 severities, a present and a missing directory, 5 kinds of command): every status was the
+same, and only the summary text differs. No test was weakened. It found nothing at level A and
+filed 3 findings at level B, named C1 to C3 here:
+
+- C1, level B, reproduced: on macOS the walk still reads `..` from the path as written. Under
+  `/System/Volumes/Data`, the parent of a firmlinked directory (`private`, `Users`, `opt`,
+  `usr/local`) is `/` to the kernel, not `/System/Volumes/Data`. A user's own link whose target
+  climbs out of such a directory with `..` sends the walk into a directory that does not exist,
+  the walk misses the checkout, and the pull request's link picks the tool again. Like F2, it
+  needs the user's own link with `..`. Of the two shapes reproduced, the walk before the F1 fix
+  caught one. Deferred, below.
+- C2, level B, read only, not run (no Windows here): on Windows the walk follows a name in a
+  relative link target before a `..` after it, as on POSIX, while Windows most likely folds `..`
+  in a reparsed name as text. If so, for a user's link with a target like `sub\..\x\bin`, where
+  `sub` is itself a link, the walk visits `sub`'s target and never `<link dir>\x`, where Windows
+  goes. No Windows test follows such a link. Deferred, below.
+- C3, level B: these docs still described the old walk and the old state of F1 to F3. Fixed in
+  these docs.
 
 ### Residuals
 
@@ -1125,17 +1190,25 @@ Each names the unit or owner decision that takes it.
   the worktree as its directory. Bun looks a relative PATH entry up in the daemon's directory but
   runs it in the child's, and with such an entry the worktree's copy ran. It needs a relative
   entry on the daemon's PATH. R2 hardening.
-- MEASURED (the final review's F2, also found on its own while these docs were written): a link's
-  target is joined to the real directory the link is in before it is walked, so a target that
-  names a link and then `..` (`x/../y`, where `x` is a link into the worktree) is judged by where
-  it lands, not by `x`. With such a link of the user's own outside the worktree on PATH, the tool
-  at the end, in a directory the pull request's link chose, was resolved. A pull request cannot
-  make a link outside the worktree, so it needs a link of the user's own that enters the checkout
-  and leaves it with `..`. The suggested fix: refuse a link target with a `..` after a named
-  segment (a leading `..`, as Homebrew's and pnpm's links have, stays allowed). R2 hardening.
-- READ, same class (final review): on Windows a junction whose target is a volume GUID path
-  cannot be read as a link, so that step is not followed; the real-path check still covers where
-  it ends. Git cannot commit a junction. R2 hardening.
+- MEASURED (C1, from the check of the fixes): on macOS the walk takes `..` as the parent of the
+  path as written, while under `/System/Volumes/Data` the kernel takes the parent of a firmlinked
+  directory (`private`, `Users`, `opt`, `usr/local`) to be `/`. A user's own link whose target
+  climbs out of such a directory with `..` sends the walk into a directory that does not exist,
+  and the tool at the end of the pull request's link was resolved. A pull request cannot make a
+  link outside the worktree, so, as with F2, it needs a link of the user's own with `..`. The
+  suggested fix: keep the walk at real paths, so that a name that is not a link moves the walk to
+  its real path. In a scratch copy that caught both shapes and, on the same random and ordinary
+  paths, missed nothing and refused nothing more. R2 hardening, with a macOS-only test.
+- READ, not run (C2, from the check of the fixes): on Windows the walk follows a name in a
+  relative link target before the `..` after it, while Windows most likely folds `..` in the new
+  name as text, since NT names have no `..`. If so, a user's link with a target like
+  `sub\..\x\bin`, where `sub` is a link, and a link from `<link dir>\x` into the checkout reach a
+  directory the pull request chose, and the walk never sees the checkout. The suggested fix: on
+  Windows, fold the new name as Windows does and walk it again from its root, with a Windows test
+  that shows what Windows resolves. R2 hardening.
+- READ (final review): on Windows a junction whose target is a volume GUID path cannot be read as
+  a link, so that step is not followed; the real-path check still covers where it ends. Git
+  cannot commit a junction. R2 hardening.
 - Inferred, not realistic (verify pass): a Linux bind mount, or any other alias a real path
   cannot see, makes a PATH entry into the worktree look outside. It needs the daemon's PATH to
   name a fresh review worktree through such an alias. R2 hardening.
@@ -1164,10 +1237,13 @@ Each names the unit or owner decision that takes it.
   script finds on PATH are checked, so an absolute interpreter in a `#!` line (`#!/opt/x/node`)
   that is bun or such a program has only BUN_OPTIONS against it. Owner decision 2, else R2
   hardening.
-- Not measured: on Windows, whether Bun reads `\\.\NUL` as an empty config. READ: Bun maps any
-  absolute path ending in `\NUL` to the device, and with an explicit `--config` it exits 1 if it
-  cannot read the file, so such a bun stops before it runs anything. Unit 3's Windows CI run:
-  WINDOWS-RESULT.
+- Not measured: on Windows, whether Bun reads `\\.\NUL` as an empty config or stops at it.
+  READ: Bun maps any absolute path ending in `\NUL` to the device, and with an explicit
+  `--config` it exits 1 if it cannot read the file, so such a bun stops before it runs anything.
+  MEASURED in Unit 3's Windows CI run 49872290211: a bun started with the untrusted environment
+  ran no preload, and with BUN_OPTIONS emptied it did, so the worktree's `bunfig.toml` is not read
+  either way. Which of the two happens decides only whether a tool that starts bun works on
+  Windows. R2 hardening.
 - Inferred: the checkout's top is found by its `.git` entry. A checkout whose `.git` lives
   elsewhere (GIT_DIR and GIT_WORK_TREE) is bounded by the directory the check runs in, and a run
   inside an initialized submodule by the submodule's top. R2 hardening.

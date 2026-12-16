@@ -162,10 +162,11 @@ nothing from the worktree:
   either.
 - The tool is looked up only in the directories of the PATH of the process running the checks
   (monadd, or `monad checks --untrusted`) that are absolute (on Windows a drive path), have no
-  `..` segment, exist, and are reached without passing through the worktree: neither the entry,
-  nor a directory above it, nor any link on the way lies in the worktree. A link the PR commits,
-  such as `node_modules` pointing out of the checkout, so cannot pick the directory. An empty or
-  relative PATH entry is dropped: for the tool it would name the worktree.
+  `..` segment, exist, and are reached without passing through the worktree. The entry is
+  followed as the system follows it, one name at a time from the root, each link's target in the
+  link's place, and no place on the way may lie in the worktree. A link the PR commits, such as
+  `node_modules` pointing out of the checkout, so cannot pick the directory, however the entry is
+  spelled. An empty or relative PATH entry is dropped: for the tool it would name the worktree.
 - The tool's own file must be reached the same way, and on Windows it must be a `.exe`: a `.cmd`
   or `.bat` runs in `cmd.exe`, which looks in the worktree first.
 - A script that bun runs is not run, since bun runs the `preload` of the worktree's
@@ -189,8 +190,9 @@ are therefore always skipped. The checks table, wherever it is printed (the revi
 PR comment, the review prompt, `monad checks`, MCP `run_checks`), shows a skipped check as
 "skipped: <reason>", never a bare pass. In `monad checks` and MCP `run_checks` the run summary
 under the table says the check was skipped and why, but it still gives it a check mark and counts
-it among the passed ones. A command that could not start at all (no such program) fails its check
-with the system's reason.
+it among the passed ones. A command that could not start at all (no such program) gives the
+system's reason. It fails a lint, typecheck or build check; a test check takes its `severity`, as
+when its tests fail, so with the default (`warn`) it warns.
 
 ## Untrusted reviews
 
