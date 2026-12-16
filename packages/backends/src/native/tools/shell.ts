@@ -112,9 +112,11 @@ function signalShell(child: Shell, signal: Signal): void {
 
 /** The shells of one session's live calls, each leading its own process group. */
 export class ProcessTable {
-  private readonly foreground = new Set<Shell>();
   /** With the time each was started. */
+  private readonly foreground = new Map<Shell, number>();
   private readonly background = new Map<Shell, number>();
+  /** Until a background shell starts, procs.json goes when the last call ends, so a call leaves no file. */
+  private keepRecord = false;
 
   constructor(private readonly scratchDir: string) {}
 
@@ -127,18 +129,14 @@ export class ProcessTable {
    * is certainly still ours. A process that called setsid has left it.
    */
   add(child: Shell, background: boolean): void {
-    if (background) {
-      this.background.set(child, Date.now());
-      this.save();
-    } else {
-      this.foreground.add(child);
-    }
+    (background ? this.background : this.foreground).set(child, Date.now());
+    this.keepRecord ||= background;
+    this.save();
     void child.exited.then(() => {
       signalShell(child, "SIGKILL");
       this.foreground.delete(child);
-      if (this.background.delete(child)) {
-        this.save();
-      }
+      this.background.delete(child);
+      this.save();
     });
   }
 
@@ -163,18 +161,25 @@ export class ProcessTable {
   }
 
   private tracked(background: boolean): Shell[] {
-    return [...this.foreground, ...(background ? this.background.keys() : [])];
+    return [...this.foreground.keys(), ...(background ? this.background.keys() : [])];
   }
 
-  /** What reapNativeLeftovers reads if monadd dies first. */
+  /**
+   * What reapNativeLeftovers reads if monadd dies first: every live group. A foreground one is detached as
+   * well, and its timeout dies with monadd.
+   */
   private save(): void {
     const file = join(this.scratchDir, "procs.json");
-    const procs = [...this.background].map(([{ pid }, startedAt]) => ({ pid, startedAt }));
+    const procs = [...this.foreground, ...this.background].map(([{ pid }, startedAt]) => ({ pid, startedAt }));
     try {
+      if (procs.length === 0 && !this.keepRecord) {
+        rmSync(file, { force: true });
+        return;
+      }
       writeFileSync(`${file}.tmp`, JSON.stringify(procs), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
     } catch (error) {
-      console.error(`monad native: could not record background processes in ${file}: ${error}`);
+      console.error(`monad native: could not record running processes in ${file}: ${error}`);
     }
   }
 }
@@ -182,7 +187,7 @@ export class ProcessTable {
 const Procs = z.array(z.object({ pid: z.int().min(2), startedAt: z.number() })).catch([]);
 
 /**
- * Kills the background groups a crashed monadd left running, which would outlive it for good. Only a group
+ * Kills the process groups a crashed monadd left running, which would outlive it for good. Only a group
  * whose leader started when the record says is killed, so a reused pid never is. Not on win32.
  */
 export function reapNativeLeftovers(scratchRoot: string): void {

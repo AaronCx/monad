@@ -258,6 +258,20 @@ describe("leftovers of a crashed monadd", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  posix("a foreground command is recorded too: its group is detached, and its timeout dies with monadd", async () => {
+    const { ctx, stateDir } = makeSession();
+    const file = join(ctx.scratchDir, "procs.json");
+    const before = Date.now();
+    const foreground = run(ctx, "sleep 30");
+    await until(() => existsSync(file), "the command is recorded");
+    const [record] = JSON.parse(readFileSync(file, "utf8"));
+    expect(record.startedAt).toBeWithin(before, Date.now() + 1);
+    expect(alive(record.pid)).toBe(true);
+    reapNativeLeftovers(join(stateDir, "scratch"));
+    expect(await foreground).toEqual({ ok: false, text: "[killed by SIGKILL]" });
+    expect(existsSync(file)).toBe(false);
+  });
 });
 
 describe("the environment", () => {
