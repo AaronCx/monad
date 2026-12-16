@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
@@ -611,27 +611,33 @@ describe("a model that fails", () => {
     ["in the middle, while it holds back a call it has not finished", say("so")],
   ])("by default a server may be silent for 600 s: %s", async (_name, parts) => {
     const run = await session([[...parts, "hang"]]);
-    jest.useFakeTimers(); // These stop Bun.sleep too, but not setImmediate.
+    // Not bun's fake timers: on a machine that started less than 600 s ago, as CI's did, moving them that far
+    // ahead stops the event loop for good. The limit's own timer is caught instead, and fired by hand.
+    const real = globalThis.setTimeout;
+    const limits: (() => void)[] = [];
+    const caught = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms: number) => {
+      if (ms === 600_000) {
+        limits.push(run);
+      }
+      return real(run, ms);
+    }) as typeof setTimeout);
     try {
       let failure: string | undefined;
       const turn = run.prompt("go").catch((error) => {
         failure = String(error);
       });
-      const settle = async () => {
-        for (let round = 0; round < 50; round += 1) {
-          await new Promise(setImmediate);
-        }
-      };
-      await settle();
-      expect(shape(run.log())).toEqual(["session_created", "prompt", ...(parts.length > 0 ? ["agent_message_chunk"] : [])]);
-      jest.advanceTimersByTime(599_000);
-      await settle();
-      expect(failure).toBeUndefined();
-      jest.advanceTimersByTime(1000);
+      const log = ["session_created", "prompt", ...(parts.length > 0 ? ["agent_message_chunk"] : [])];
+      // One timer from the start of the step, and one more from each part that came.
+      while (shape(run.log()).length < log.length || limits.length < 1 + parts.length) {
+        await Bun.sleep(1);
+      }
+      await Bun.sleep(20);
+      expect([shape(run.log()), limits.length, failure]).toEqual([log, 1 + parts.length, undefined]);
+      limits.at(-1)?.();
       await turn;
       expect(failure).toBe("Error: the model server sent nothing for 600 s");
     } finally {
-      jest.useRealTimers();
+      caught.mockRestore();
     }
   });
 
