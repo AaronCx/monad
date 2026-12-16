@@ -93,6 +93,8 @@ function execSummary(result: CommandResult): { status: string; transcript: strin
     ...(status in EXIT_CODES ? [] : [`unknown status ${JSON.stringify(fields.status)}`]),
     ...(status in EXIT_CODES && EXIT_CODES[status] !== result.code ? [`exit ${result.code} for status ${status}`] : []),
     ...(transcript.trim() === "" ? ["no transcript before the JSON line"] : []),
+    // Nobody can answer here, so a question means the sandbox policy did not decide.
+    ...(transcript.includes("permission requested:") ? ["monad asked a question in the sandbox"] : []),
     // A run that broke or was stopped is not one in which monad did its part; a limit is the model's.
     ...(status === "error" || status === "cancelled" ? [`status ${status}`] : []),
   ];

@@ -50,6 +50,9 @@ function contentText(block: ContentBlock): string {
 }
 
 export class Renderer {
+  /** Settles once the whole replay is on the screen, or at beginLive without one. */
+  readonly live: Promise<void>;
+  private wentLive: () => void = () => {};
   private readonly thoughts: boolean;
   private readonly divider: boolean;
   private readonly agentLabel: string;
@@ -66,6 +69,9 @@ export class Renderer {
     this.divider = options.divider ?? false;
     this.agentLabel = parseBackendId(options.backend ?? "")?.kind === "native" ? "agent" : "claude";
     this.useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
+    this.live = new Promise((resolve) => {
+      this.wentLive = resolve;
+    });
   }
 
   /** Handles one incoming session/update notification. */
@@ -141,6 +147,7 @@ export class Renderer {
       this.ensureLine();
       process.stdout.write("--- live ---\n");
     }
+    this.wentLive();
   }
 
   private renderUpdate(params: SessionNotification): void {

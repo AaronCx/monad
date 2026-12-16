@@ -206,7 +206,10 @@ export class InteractiveSession implements PermissionPrompter {
       }
       rl.close();
     });
-    rl.prompt();
+    // attach can bring a held question, and the prompt would clear the line that says which keys answer it.
+    if (this.permissionsWaiting === 0) {
+      rl.prompt();
+    }
     let currentTurn: Promise<unknown> | undefined;
     await new Promise<void>((resolve) => {
       rl.on("line", (raw) => {
@@ -271,6 +274,8 @@ export class InteractiveSession implements PermissionPrompter {
 
   /** Asks one permission question: options plus one choice. */
   private async askOne(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+    // A held question arrives with the replay of what led to it: it belongs under that, not above it.
+    await this.renderer.live;
     if (this.closing) {
       // stdin is gone; nobody can answer, so do not hang the vendor's turn.
       return { outcome: { outcome: "cancelled" } };

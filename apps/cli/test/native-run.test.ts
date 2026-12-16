@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agent, methods, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
-import { bootDaemon, type TestDaemon } from "../../daemon/test/helpers.ts";
+import { bootDaemon, control, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
@@ -82,6 +82,58 @@ test("a permission question in the line loop is answered with a key, and the cal
   expect(code).toBe(0);
   expect(existsSync(join(cwd, "held.txt"))).toBe(true);
 }, 30_000);
+
+/** The CLI in a terminal of its own. bun has none for Windows. */
+function inTerminal(args: string[]) {
+  let screen = "";
+  const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
+    cwd,
+    env: { ...process.env, TERM: "xterm", MONAD_HOME: daemon.home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
+    terminal: {
+      cols: 100,
+      rows: 40,
+      data: (_terminal, data) => {
+        screen += Buffer.from(data).toString();
+      },
+    },
+  });
+  return { proc, screen: () => screen, press: (key: string) => proc.terminal?.write(key) };
+}
+
+test.skipIf(process.platform === "win32")("attach to a held question leaves the keys to press on the screen", async () => {
+  const HINT = "press 1-2, or q to cancel: ";
+  // More than once: the question can come before or after the line loop starts.
+  for (let round = 0; round < 5; round += 1) {
+    const first = inTerminal(["run", "--backend", fake.backend]);
+    await waitFor(() => first.screen().includes("> "), "the prompt");
+    first.press("perm please\r");
+    await waitFor(() => first.screen().includes(HINT), "the question");
+    const id = /session: (\S+)/.exec(first.screen())?.[1] as string;
+    first.proc.kill("SIGKILL"); // As a closed window: the question stays held.
+    await waitFor(async () => {
+      const { sessions } = await control<{ sessions: { id: string; status: string }[] }>(daemon, "/v1/sessions");
+      return sessions.find((session) => session.id === id)?.status === "waiting_for_permission";
+    }, "monadd to hold the question");
+
+    const next = inTerminal(["attach", id]);
+    await waitFor(() => next.screen().includes(HINT), "the question again");
+    await Bun.sleep(100);
+    // The history first, then the question, and nothing after its hint: readline's own prompt begins by
+    // clearing the line it is on.
+    const [history = "", question = "", ...more] = next.screen().split("--- live ---\r\n");
+    expect(more).toEqual([]);
+    expect(history).toContain("you: perm please");
+    expect(question).toBe(`permission requested: Write held.txt\r\n  [1] Yes (allow_once)\r\n  [2] No (reject_once)\r\n${HINT}`);
+    next.press("1");
+    await waitFor(() => next.screen().includes("chose: Yes"), "the answer to be taken");
+    await waitFor(() => next.screen().includes("permission outcome: allowed"), "the turn to go on");
+    // The line loop still takes a prompt afterwards.
+    next.press("hello again\r");
+    await waitFor(() => next.screen().includes("echo: hello again"), "the next turn");
+    next.proc.kill("SIGKILL");
+    await next.proc.exited;
+  }
+}, 60_000);
 
 test("a command cannot redraw the question about it, and a question nobody can answer is a no", async () => {
   const command = "echo one\n\u001b[1A\u001b[2Kecho two";
