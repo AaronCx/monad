@@ -3,7 +3,7 @@ import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { monadStateDir, safeGitEnv } from "@aaroncx/engine";
+import { monadStateDir, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend } from "./acp-client.ts";
 
@@ -515,6 +515,8 @@ export async function vendorGitEnv(
   if (trust === "trusted") {
     return {};
   }
+  // On a git that ignores them, the session does not start.
+  await requireUntrustedGit();
   const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
   return await safeGitEnv(cwd, { ...env, PATH: paths.join(delimiter) });
 }

@@ -29,7 +29,8 @@ monad checks [--staged | --base <ref>] [--only a,b] [--full] [--json]
   and `test` never run. With `--staged` they are read at HEAD, the commit the staged changes go on
   top of, since a staged pull request (`git merge --squash`) brings its own `.monad.yml` into the
   checkout; before the first commit the defaults hold and no baseline counts. So HEAD has to be a
-  commit of yours: on the pull request's branch, use `--base`.
+  commit of yours: on the pull request's branch, use `--base`. It needs git 2.38 or later
+  (docs/architecture.md); on an older git it refuses to start, naming the version it found.
   Use it on a branch someone else pushed, and with the compiled `monad`: run from source
   (`bun apps/cli/src/main.ts`), bun itself loads the checkout's `bunfig.toml`, whose `preload` is
   code, and its `.env`, before monad starts.
@@ -157,6 +158,7 @@ the first.
 
 | | trusted | untrusted |
 |---|---|---|
+| git | any version | 2.38 or later; on an older one the review, the session and the checks run are refused before any git runs |
 | config and baseline read from | the worktree | the PR base commit |
 | `monad-ignore` comments | count | do not count |
 | `command`, `custom_patterns`, `review.prompt`, `extends` | honored | dropped, each named in a warning |

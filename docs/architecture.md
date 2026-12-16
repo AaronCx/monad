@@ -110,6 +110,14 @@ The vendor of a trusted session gets none of these settings. Its worktree alread
 checks, `bun run test`), so there code the agent or the pull request wrote can also run through
 git, and the user's own hooks run on its commits.
 
+Untrusted work therefore needs git 2.38 or later. monad hands these settings to its own git and to
+the vendor's through `GIT_CONFIG_COUNT`, which git reads from 2.31 on, and `safe.bareRepository`
+is 2.38's; an older git ignores them and runs the filters, drivers and bare repository config they
+turn off. monad reads `git --version` once per process and, below 2.38, refuses to start an
+untrusted review, an untrusted session's vendor, or an untrusted checks run (`monad checks
+--untrusted`, and every tool of an untrusted session's checks mount), with a message that names
+the version it found and the one it needs. Trusted work and plain `monad checks` run on any git.
+
 The vendor agent is a second boundary. It runs monad's prompt but it is a process monad does not
 control, and whatever monad puts in its `mcpServers` config is handed to that process. (Up to
 adapter 0.70.0 the config also sat in the process table, as a command line argument of the

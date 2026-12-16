@@ -17,7 +17,7 @@ import {
 } from "./config/loader";
 import { deepMerge } from "./config/merge";
 import { detectDefaultBranch, diffBetween } from "./git/diff";
-import { tryRunGit } from "./git/run";
+import { requireUntrustedGit, tryRunGit } from "./git/run";
 import { formatChecksMarkdown } from "./render";
 import type { ChangedFile, CheckType, PipelineConfig } from "./types";
 
@@ -277,6 +277,11 @@ async function callTool(
   name: string,
   args: Record<string, unknown> | undefined,
 ): Promise<ToolResult> {
+  // Every tool runs git in the checkout, and a git too old for monad's
+  // settings runs what an untrusted one supplies.
+  if (bindingTrust(binding) === "untrusted") {
+    await requireUntrustedGit();
+  }
   switch (name) {
     case "run_checks": {
       const { only, profile } = parseRunChecksArgs(args);

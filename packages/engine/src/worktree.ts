@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import nodePath, { dirname, join, resolve } from "node:path";
-import { SAFE_GIT_ARGS, safeGitEnv } from "@aaroncx/checks";
+import { requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "@aaroncx/checks";
 import type { TrustLevel } from "@aaroncx/protocol";
 import type { PathFlavor } from "./containment.ts";
 import { monadStateDir } from "./paths.ts";
@@ -104,6 +104,9 @@ export interface WorktreeReadyPayload {
 // What every git command of monad's own carries (decision record 0009).
 // Defined in packages/checks, the lowest package that runs git.
 export { SAFE_GIT_ARGS, safeGitEnv };
+// The git those need, which untrusted work checks for first, and what tests
+// answer for its version.
+export { requireUntrustedGit, setGitVersion };
 
 /**
  * Runs one of monad's own git commands, for a trusted and an untrusted

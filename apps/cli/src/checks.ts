@@ -10,6 +10,7 @@ import {
   LASTGATE_RENAME_NOTICE,
   loadConfig,
   loadConfigAtRef,
+  requireUntrustedGit,
   runChecks,
   SAFE_GIT_ARGS,
   sanitizeUntrustedConfig,
@@ -148,6 +149,10 @@ function headCommit(cwd: string): Promise<string | undefined> {
 }
 
 export async function runChecksCommand(flags: ChecksFlags, cwd: string): Promise<ChecksOutcome> {
+  // Before any git: one too old for monad's settings runs what the checkout supplies.
+  if (flags.untrusted) {
+    await requireUntrustedGit();
+  }
   const scope = await resolveScope(flags, cwd);
   const trust = flags.untrusted ? "untrusted" : "trusted";
   // An untrusted run reads its config and its baseline at a commit, never in

@@ -12,6 +12,7 @@ import {
   formatChecksTable,
   loadConfig,
   loadConfigAtRef,
+  requireUntrustedGit,
   runChecks,
   sanitizeUntrustedConfig,
 } from "@aaroncx/checks";
@@ -346,6 +347,11 @@ export async function runReviewPlaybook(
   // Default deny: a caller that did not resolve a trust level gets the
   // strict one (decision record 0009).
   const trust: TrustLevel = input.trust ?? "untrusted";
+  // Before any git: on a git too old for its settings, the worktree's
+  // checkout alone could run the pull request's code.
+  if (trust !== "trusted") {
+    await requireUntrustedGit();
+  }
   const { headSha } = await fetchPullRequestHead({ repoRoot, number: pr.number });
   // The trust level was resolved for the pull request the caller describes,
   // whose head is pr.headSha, and origin's refs/pull/<n>/head can be another

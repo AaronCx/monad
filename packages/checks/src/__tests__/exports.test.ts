@@ -83,6 +83,9 @@ describe("Engine public exports", () => {
       // The engine's git commands and an untrusted vendor's carry them too.
       "SAFE_GIT_ARGS",
       "safeGitEnv",
+      // The git those need, and what tests answer for its version.
+      "requireUntrustedGit",
+      "setGitVersion",
       "createChecksMcpServer",
       "formatChecksTable",
       "formatChecksMarkdown",

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createWorktree, SessionManager, SessionStore } from "@aaroncx/engine";
+import { createWorktree, SessionManager, SessionStore, setGitVersion } from "@aaroncx/engine";
 import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import {
   defineConfigHooks,
@@ -172,4 +172,29 @@ test("vendorGitEnv: numbered settings for an untrusted session, nothing for a tr
   expect(isAbsolute(hooksPath)).toBe(true);
   expect(existsSync(hooksPath)).toBe(false);
   expect(dirname(hooksPath)).toBe(process.execPath);
+});
+
+// Below git 2.38 the numbered settings, or safe.bareRepository, do nothing
+// (docs/architecture.md). setGitVersion stands in for `git --version`.
+describe("on git older than 2.38", () => {
+  const REFUSAL = "untrusted code needs git 2.38 or later, and this is git 2.34.1";
+
+  beforeEach(() => {
+    setGitVersion("2.34.1");
+  });
+  afterEach(() => {
+    setGitVersion(undefined);
+  });
+
+  test("an untrusted session's vendor does not start", async () => {
+    await expect(open({ mode: "interactive", trust: "untrusted", withPr: false })).rejects.toThrow(REFUSAL);
+    expect(repo.ran()).toEqual([]);
+    await expect(vendorGitEnv("untrusted", repo.main, process.env)).rejects.toThrow(REFUSAL);
+  });
+
+  test("a trusted session's vendor starts as before", async () => {
+    const { answers } = await open({ mode: "fix", trust: "trusted", withPr: true });
+    expect(answers.root.code).toBe(0);
+    expect(await vendorGitEnv("trusted", repo.main, process.env)).toEqual({});
+  });
 });

@@ -171,6 +171,53 @@ export async function safeGitEnv(
   return added;
 }
 
+/**
+ * The oldest git that keeps every setting above: safeGitEnv's reach git through
+ * GIT_CONFIG_COUNT, which git reads from 2.31 on, and safe.bareRepository is
+ * 2.38's. An older git ignores them and runs the filters, drivers and bare
+ * repository config they turn off, which is the code a pull request supplies.
+ */
+const UNTRUSTED_GIT_FLOOR = [2, 38] as const;
+
+let versionRead: Promise<string | undefined> | undefined;
+
+/**
+ * The version `git --version` prints ("2.39.5"), read once per process.
+ * Undefined when no git answers.
+ */
+export function gitVersion(): Promise<string | undefined> {
+  versionRead ??= new Promise((resolve) => {
+    execFile("git", ["--version"], { windowsHide: true }, (error, stdout) => {
+      resolve(error ? undefined : /\d+\.\d+(?:\.\d+)?/.exec(String(stdout))?.[0]);
+    });
+  });
+  return versionRead;
+}
+
+/** For tests: what gitVersion answers from now on. Undefined reads git again. */
+export function setGitVersion(version: string | undefined): void {
+  versionRead = version === undefined ? undefined : Promise.resolve(version);
+}
+
+/**
+ * Rejects when git is older than UNTRUSTED_GIT_FLOOR, with a message that names
+ * the version found and the version needed. Work on untrusted code (a review,
+ * a session's vendor, a checks run) calls it before it runs any git. Trusted
+ * work needs none of those settings and runs on any git.
+ */
+export async function requireUntrustedGit(): Promise<void> {
+  const found = await gitVersion();
+  const [major = 0, minor = 0] = (found ?? "").split(".").map(Number);
+  const [needMajor, needMinor] = UNTRUSTED_GIT_FLOOR;
+  if (major > needMajor || (major === needMajor && minor >= needMinor)) {
+    return;
+  }
+  const what = found === undefined ? "no git answered `git --version`" : `this is git ${found}`;
+  throw new Error(
+    `untrusted code needs git ${needMajor}.${needMinor} or later, and ${what}: an older git ignores the settings that keep the code it checks out from running. Update git; trusted work runs on this one`,
+  );
+}
+
 /** What a git command printed, and the error that cut it short, if any. */
 export interface GitOutput {
   stdout: Buffer;
