@@ -166,8 +166,8 @@ export function daemon(scripts: Script[], setup: Setup = {}) {
   const manager = new SessionManager({
     store,
     env,
-    createBackend: (record, hooks) => {
-      const backend = factory(record, hooks);
+    createBackend: async (record, hooks) => {
+      const backend = await factory(record, hooks);
       backends.push(backend);
       return backend;
     },

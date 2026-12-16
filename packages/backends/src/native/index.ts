@@ -5,6 +5,7 @@ import { type BackendHooks, monadStateDir, type SessionBackend } from "@aaroncx/
 import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
 import { tool } from "ai";
 import { z } from "zod";
+import { vendorGitEnv } from "../claude.ts";
 import { AcpOutlet } from "./acp.ts";
 import { SAID_LIMIT } from "./history.ts";
 import { type Agent, type Limits, Turn, type TurnStats } from "./loop.ts";
@@ -58,12 +59,23 @@ export class NativeBackend implements SessionBackend {
   private readonly agent: Agent;
   private readonly secrets: Secrets;
   private readonly procs: ProcessTable;
+  private readonly shellEnv: Record<string, string | undefined>;
   private turn: Turn | undefined;
   private running: Promise<unknown> = Promise.resolve();
   private closing: Promise<void> | undefined;
 
-  /** Throws what is wrong with the id, providers.json or the key. Sends and writes nothing. */
-  constructor(
+  /**
+   * Throws what is wrong with the id, providers.json or the key. Sends and writes nothing. In an untrusted
+   * session the shell gets the git settings the vendor gets, so that a command a human allows runs no hook of
+   * the worktree's; on a git that ignores them there is no session.
+   */
+  static async start(record: SessionRecord, hooks: BackendHooks, options: NativeBackendOptions): Promise<NativeBackend> {
+    const backend = new NativeBackend(record, hooks, options);
+    Object.assign(backend.shellEnv, await vendorGitEnv(record.trust, record.cwd, backend.shellEnv));
+    return backend;
+  }
+
+  private constructor(
     record: SessionRecord,
     private readonly hooks: BackendHooks,
     private readonly options: NativeBackendOptions,
@@ -79,11 +91,12 @@ export class NativeBackend implements SessionBackend {
     this.secrets = new Secrets(secrets);
     const scratchDir = join(scratchRoot, id);
     this.procs = new ProcessTable(scratchDir);
+    this.shellEnv = shellEnvironment(options.shellEnv, env, cwd, this.secrets);
     const context = {
       cwd,
       stateDir: monadStateDir(env),
       scratchDir,
-      env: shellEnvironment(options.shellEnv, env, cwd, this.secrets),
+      env: this.shellEnv,
       secrets: this.secrets,
       checks: options.checks?.(record),
       procs: this.procs,
@@ -174,11 +187,11 @@ export class NativeBackend implements SessionBackend {
 /** Serves sessions whose backend id is native:<provider>/<model>. */
 export function createNativeBackend(
   options: NativeBackendOptions,
-): (record: SessionRecord, hooks: BackendHooks) => NativeBackend {
+): (record: SessionRecord, hooks: BackendHooks) => Promise<NativeBackend> {
   // monad passes model instances, never ids, which the SDK would resolve through its vendor's gateway.
   const languageModel = () => {
     throw new Error("monad never resolves model ids through a gateway");
   };
   globalThis.AI_SDK_DEFAULT_PROVIDER = { languageModel } as unknown as typeof globalThis.AI_SDK_DEFAULT_PROVIDER;
-  return (record, hooks) => new NativeBackend(record, hooks, options);
+  return (record, hooks) => NativeBackend.start(record, hooks, options);
 }

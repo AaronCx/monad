@@ -207,8 +207,8 @@ export async function cmdExec(argv: string[]): Promise<void> {
     });
     manager = new SessionManager({
       store,
-      createBackend: (record, hooks) => {
-        backend = native(record, hooks);
+      createBackend: async (record, hooks) => {
+        backend = await native(record, hooks);
         return backend;
       },
       createPolicy: sandbox ? (hooks) => createSandboxPolicy(hooks, process.env) : undefined,
