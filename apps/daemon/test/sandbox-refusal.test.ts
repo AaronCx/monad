@@ -27,20 +27,28 @@ function stateDir(): string {
   return join(root, "home");
 }
 
-test.each(["1", "0"])("monadd does not start with MONAD_SANDBOX=%s in its environment", (value) => {
+test.each(["1", "0"])("monadd does not start with MONAD_SANDBOX=%s in its environment", async (value) => {
   const home = stateDir();
-  const run = (...args: string[]) =>
-    Bun.spawnSync([process.execPath, DAEMON_MAIN, ...args], {
+  // Not spawnSync with a timeout: on Windows the first such call came back after 6 ms, before the program ran.
+  const run = async (...args: string[]) => {
+    const proc = Bun.spawn([process.execPath, DAEMON_MAIN, ...args], {
       env: { ...process.env, MONAD_HOME: home, MONAD_SANDBOX: value },
-      timeout: 15_000, // One that does start would never end.
+      stdout: "ignore",
+      stderr: "pipe",
     });
-  const { exitCode, stderr } = run("--port", "0", "--foreground");
-  expect(stderr.toString()).toBe(
-    "monadd: refusing to start: MONAD_SANDBOX is set. The sandbox policy runs only inside monad exec, never through the daemon.\n",
-  );
-  expect(exitCode).toBe(2);
+    const stop = setTimeout(() => proc.kill("SIGKILL"), 15_000); // One that does start would never end.
+    const stderr = await new Response(proc.stderr).text();
+    const exitCode = await proc.exited;
+    clearTimeout(stop);
+    return { exitCode, stderr };
+  };
+  expect(await run("--port", "0", "--foreground")).toEqual({
+    exitCode: 2,
+    stderr:
+      "monadd: refusing to start: MONAD_SANDBOX is set. The sandbox policy runs only inside monad exec, never through the daemon.\n",
+  });
   expect(existsSync(home)).toBe(false);
-  expect(run("--version").exitCode).toBe(0);
+  expect((await run("--version")).exitCode).toBe(0);
 }, 30_000);
 
 test("session/new refuses any permission policy a client names, and stores nothing", async () => {
