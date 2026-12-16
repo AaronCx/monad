@@ -1,27 +1,43 @@
 import { Database } from "bun:sqlite";
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hasShellControlSyntax } from "@aaroncx/engine";
+import { parseBackendId } from "@aaroncx/protocol";
 
 /**
  * Shared plumbing for the live acceptance scripts in this directory. They
- * drive the binaries built from this checkout against the real vendor
- * adapter, with an isolated MONAD_HOME, so they spend real usage and are
- * local only: gated by MONAD_E2E=1, never run in CI. They need tmux (the
+ * drive the binaries built from this checkout against a real agent, with an
+ * isolated MONAD_HOME: the vendor adapter by default, which spends real
+ * usage, or the model server a native --backend id names. They are local
+ * only: gated by MONAD_E2E=1, never run in CI. They need tmux (the
  * permission questions are answered with real keypresses on a TTY), so they
  * run on macOS and Linux.
+ *
+ * --backend <id> goes to every `monad run`. For a native id the vendor
+ * adapter is not provisioned. --providers <file> is copied into the run's
+ * own MONAD_HOME as providers.json, mode 600, before the daemon starts: a
+ * server that wants an API key gets it from there, bound to the base URL the
+ * file names.
+ *
+ * A step that checks what the agent answered says which side failed: FAIL
+ * (monad) when a part monad owns broke, FAIL (content) when monad did its
+ * part and the model's answer was wrong. The exit code is 1 when monad
+ * failed, 3 when only the model's answers did, 0 otherwise.
  *
  * Nothing here touches ~/.monad. The daemon is started through the CLI, as a
  * user would, which means it binds the CLI's default port for the length of
@@ -44,6 +60,8 @@ export const REPO_ROOT = join(import.meta.dir, "..", "..", "..", "..");
 export interface StepResult {
   name: string;
   outcome: "pass" | "fail" | "not-run";
+  /** For a fail: monad broke, or monad did its part and only the model's answer was wrong. */
+  cause?: "monad" | "content";
   detail: string;
 }
 
@@ -64,16 +82,32 @@ export interface Harness {
   monad: string;
   env: Record<string, string | undefined>;
   path: string;
+  /** Empty for a native backend, which uses no vendor adapter. */
   adapterVersion: string;
+  /** The --backend id, when one was given. */
+  backend: string | undefined;
+  /** True for a native:... backend. */
+  native: boolean;
+  /** The flags every `monad run` gets: --backend <id>, or nothing. */
+  runFlags: string[];
   tmuxName: string;
   results: StepResult[];
+  /** A failure recorded here is monad's. */
   record(name: string, pass: boolean, detail: string): void;
+  /**
+   * For a step that also checks what the model said: a failure is monad's
+   * when monadOk is false, and the model's (content) when only answerOk is.
+   */
+  judge(name: string, monadOk: boolean, answerOk: boolean, detail: string): void;
   /**
    * For a step whose rule was not exercised (the agent chose not to do the
    * thing). Never a pass: the summary and the exit code keep it apart.
    */
   notRun(name: string, why: string): void;
-  sh(cmd: string[], opts?: { cwd?: string; timeoutMs?: number; quiet?: boolean }): Promise<CommandResult>;
+  sh(
+    cmd: string[],
+    opts?: { cwd?: string; timeoutMs?: number; quiet?: boolean; env?: Record<string, string | undefined> },
+  ): Promise<CommandResult>;
   /**
    * Starts monadd through the CLI. Every other CLI call runs with
    * MONAD_DAEMON_BIN pointing at a command that fails, so nothing but this
@@ -321,6 +355,65 @@ export function toolCallsFrom(dbPath: string, sessionId: string): ToolCall[] {
   return [...calls.values()];
 }
 
+/** One prompt of a session and what the agent said to it, from the event log. */
+export interface Turn {
+  /** The agent's text, all of it. */
+  text: string;
+  /** The same text in the runs that no other update interrupted: a client prints each one whole. */
+  pieces: string[];
+  /** Undefined while the turn has not ended, or when it failed. */
+  stopReason: string | undefined;
+  /** usage_update "used" of each model request (native sessions): input plus output tokens. */
+  used: number[];
+}
+
+/** A session's turns in order. Read only. */
+export function turnsFrom(dbPath: string, sessionId: string): Turn[] {
+  const turns: Turn[] = [];
+  let inPiece = false;
+  for (const row of eventsFrom(dbPath, sessionId, ["prompt", "update", "turn_ended"])) {
+    if (row.kind === "prompt") {
+      turns.push({ text: "", pieces: [], stopReason: undefined, used: [] });
+      inPiece = false;
+      continue;
+    }
+    const turn = turns.at(-1);
+    if (!turn) {
+      continue;
+    }
+    if (row.kind === "turn_ended") {
+      turn.stopReason = (JSON.parse(row.payload) as { stopReason?: string }).stopReason;
+      continue;
+    }
+    const update = (
+      JSON.parse(row.payload) as {
+        update?: { sessionUpdate?: string; content?: { type?: string; text?: string }; used?: number };
+      }
+    ).update;
+    if (update?.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
+      const text = update.content.text ?? "";
+      turn.text += text;
+      if (inPiece) {
+        turn.pieces[turn.pieces.length - 1] += text;
+      } else {
+        turn.pieces.push(text);
+      }
+      inPiece = true;
+      continue;
+    }
+    if (update?.sessionUpdate === "usage_update" && typeof update.used === "number") {
+      turn.used.push(update.used);
+    }
+    inPiece = false;
+  }
+  return turns;
+}
+
+/** Whether a client's output shows everything the turn's agent text holds. */
+export function shownIn(output: string, turn: Turn | undefined): boolean {
+  return turn?.pieces.every((piece) => piece.trim() === "" || output.includes(piece.trim())) === true;
+}
+
 export const describeDecisions = (list: Decision[]): string =>
   list
     .map((d) => `${d.kind} ${JSON.stringify((d.command || d.title).slice(0, 90))} -> ${d.answer} by ${d.by}`)
@@ -448,7 +541,21 @@ export function keypressPrompts(text: string): number {
 
 export async function setup(label: string, args: Record<string, string>): Promise<Harness> {
   if (process.env.MONAD_E2E !== "1") {
-    die("set MONAD_E2E=1 to run; this drives the real vendor agent and spends real usage");
+    die("set MONAD_E2E=1 to run; this drives a real agent: the vendor's, which spends real usage, or a model server");
+  }
+  const backend = args["--backend"];
+  const spec = backend === undefined ? undefined : parseBackendId(backend);
+  if (backend !== undefined && (spec === undefined || !/^[\w:/@.~+-]+$/.test(backend))) {
+    // The id is typed into a shell in tmux, so it may hold no quote, space or other shell character.
+    die(`--backend takes claude-acp or native:<provider>/<model>[@<base url>] with no quotes or spaces, not ${backend}`);
+  }
+  const native = spec?.kind === "native";
+  if (native && args["--vendor-model"] !== undefined) {
+    die("--vendor-model picks the vendor's model; a native backend names its model in the --backend id");
+  }
+  const providersFile = args["--providers"];
+  if (providersFile !== undefined && !existsSync(providersFile)) {
+    die(`--providers: no file at ${providersFile}`);
   }
   const cliBuilt = join(REPO_ROOT, "apps", "cli", "dist", "monad");
   const daemonBuilt = join(REPO_ROOT, "apps", "daemon", "dist", "monadd");
@@ -499,20 +606,36 @@ export async function setup(label: string, args: Record<string, string>): Promis
     chmodSync(join(bin, name), 0o755);
   }
 
+  // The daemon reads providers.json at each session start. Written with
+  // mode 600 from the first byte, as it may hold a key; no part of it is printed.
+  if (providersFile !== undefined) {
+    const fd = openSync(join(home, "providers.json"), "wx", 0o600);
+    try {
+      writeSync(fd, readFileSync(providersFile));
+    } finally {
+      closeSync(fd);
+    }
+  }
+
   // A compiled monadd resolves the vendor adapter from $MONAD_HOME/vendor.
   // Point that at the adapter this checkout is pinned to, so the run always
-  // tests the version in the lockfile.
+  // tests the version in the lockfile. A native backend uses none.
   const adapterDir = realpathSync(
     join(REPO_ROOT, "packages", "backends", "node_modules", "@agentclientprotocol", "claude-agent-acp"),
   );
-  const vendorScope = join(home, "vendor", "node_modules", "@agentclientprotocol");
-  mkdirSync(vendorScope, { recursive: true });
-  symlinkSync(adapterDir, join(vendorScope, "claude-agent-acp"));
   const adapterManifest = JSON.parse(readFileSync(join(adapterDir, "package.json"), "utf8")) as {
     version: string;
     bin?: string | Record<string, string>;
   };
-  const adapterVersion = adapterManifest.version;
+  if (!native) {
+    const vendorScope = join(home, "vendor", "node_modules", "@agentclientprotocol");
+    mkdirSync(vendorScope, { recursive: true });
+    symlinkSync(adapterDir, join(vendorScope, "claude-agent-acp"));
+  }
+  const adapterVersion = native ? "" : adapterManifest.version;
+  const underTest = native
+    ? `backend ${backend}`
+    : `claude-agent-acp ${adapterVersion}${args["--vendor-model"] ? `, vendor model ${args["--vendor-model"]}` : ""}`;
 
   const path = [
     "/opt/homebrew/bin",
@@ -617,18 +740,26 @@ export async function setup(label: string, args: Record<string, string>): Promis
     if (existsSync(log)) {
       console.log(`--- monadd.log (tail) ---\n${readFileSync(log, "utf8").slice(-3000)}`);
     }
-    console.log(
-      `\n=== SUMMARY (${label}, claude-agent-acp ${adapterVersion}${vendorModel ? `, vendor model ${vendorModel}` : ""}) ===`,
-    );
+    console.log(`\n=== SUMMARY (${label}, ${underTest}) ===`);
     for (const result of results) {
       const tag = result.outcome === "pass" ? "PASS   " : result.outcome === "fail" ? "FAIL   " : "NOT RUN";
-      console.log(`${tag}  ${result.name}${result.outcome === "not-run" ? ` (${result.detail})` : ""}`);
+      const why =
+        result.outcome === "not-run"
+          ? ` (${result.detail})`
+          : result.cause === "content"
+            ? " [content: monad did its part, the model's answer was wrong]"
+            : result.cause === "monad"
+              ? " [monad]"
+              : "";
+      console.log(`${tag}  ${result.name}${why}`);
     }
-    const count = (outcome: StepResult["outcome"]): number =>
-      results.filter((result) => result.outcome === outcome).length;
-    console.log(`${count("pass")} passed, ${count("fail")} failed, ${count("not-run")} not run`);
+    const count = (outcome: StepResult["outcome"], cause?: StepResult["cause"]): number =>
+      results.filter((result) => result.outcome === outcome && (cause === undefined || result.cause === cause)).length;
+    console.log(
+      `${count("pass")} passed, ${count("fail")} failed (${count("fail", "monad")} monad, ${count("fail", "content")} content), ${count("not-run")} not run`,
+    );
     console.log(`work directory kept for inspection: ${workDir}`);
-    return count("fail") > 0 ? 1 : 0;
+    return count("fail", "monad") > 0 ? 1 : count("fail") > 0 ? 3 : 0;
   };
 
   const harness: Harness = {
@@ -640,11 +771,22 @@ export async function setup(label: string, args: Record<string, string>): Promis
     env,
     path,
     adapterVersion,
+    backend,
+    native,
+    runFlags: backend === undefined ? [] : ["--backend", backend],
     tmuxName,
     results,
     record(name, pass, detail) {
-      results.push({ name, outcome: pass ? "pass" : "fail", detail });
-      console.log(`\n### ${pass ? "PASS" : "FAIL"}: ${name}\n${detail}\n`);
+      results.push({ name, outcome: pass ? "pass" : "fail", ...(!pass && { cause: "monad" as const }), detail });
+      console.log(`\n### ${pass ? "PASS" : "FAIL (monad)"}: ${name}\n${detail}\n`);
+    },
+    judge(name, monadOk, answerOk, detail) {
+      if (!monadOk || answerOk) {
+        harness.record(name, monadOk, detail);
+        return;
+      }
+      results.push({ name, outcome: "fail", cause: "content", detail });
+      console.log(`\n### FAIL (content: monad did its part, the model's answer was wrong): ${name}\n${detail}\n`);
     },
     notRun(name, why) {
       results.push({ name, outcome: "not-run", detail: why });
@@ -749,8 +891,13 @@ export async function setup(label: string, args: Record<string, string>): Promis
     quiet: true,
   });
   console.log(`work directory: ${workDir}`);
-  console.log(`vendor adapter under test: claude-agent-acp ${adapterVersion}`);
-  console.log(`vendor model: ${vendorModel ?? "the user's default"}`);
+  if (native) {
+    console.log(`backend under test: ${backend}`);
+    console.log(`providers.json: ${providersFile === undefined ? "none" : "copied into the run's MONAD_HOME, mode 600"}`);
+  } else {
+    console.log(`vendor adapter under test: claude-agent-acp ${adapterVersion}`);
+    console.log(`vendor model: ${vendorModel ?? "the user's default"}`);
+  }
   await sh([monad, "--version"]);
   await sh([join(bin, "monadd"), "--version"]);
   const started = await harness.daemonStart();

@@ -1,20 +1,25 @@
 import { randomInt } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { decisionsFrom, keypressPrompts, parseArgs, setup } from "./lib.ts";
+import { decisionsFrom, keypressPrompts, parseArgs, setup, shownIn, toolCallsFrom, turnsFrom } from "./lib.ts";
 
 /**
  * Milestone 1 live acceptance: run, attach, a second attached client,
  * restart, and the permission hold, with the compiled binaries against the
- * real vendor adapter.
+ * real vendor adapter, or with --backend against the model server a native
+ * id names (the same steps, so a native session must pass them as a Claude
+ * session does).
  *
  *   bun run build && MONAD_E2E=1 bun apps/cli/test/acceptance/m1.ts \
- *     [--work <dir>] [--tmux <name>] [--vendor-model <name>]
+ *     [--work <dir>] [--tmux <name>] [--vendor-model <name>] \
+ *     [--backend <id>] [--providers <providers.json>]
  *
- * See lib.ts for what it needs and what it leaves alone.
+ * Its prompts are short recall tasks. A wrong answer while monad did its
+ * part is reported as a content failure, not as monad's. See lib.ts for what
+ * it needs and what it leaves alone.
  */
 
-const args = parseArgs(process.argv.slice(2), ["--work", "--tmux", "--vendor-model"]);
+const args = parseArgs(process.argv.slice(2), ["--work", "--tmux", "--vendor-model", "--backend", "--providers"]);
 const h = await setup("m1", args);
 
 /**
@@ -26,17 +31,30 @@ const part = (): string =>
   Array.from({ length: 3 }, () => String.fromCharCode(97 + randomInt(26))).join("");
 const joinPrompt = (a: string, b: string): string =>
   `Join these two parts with nothing between them and reply with only the result: ${a} and ${b}`;
+/** The turn a command just ran, if the log holds exactly one more than before it. */
+const newTurn = (sessionId: string, before: number) => {
+  const turns = turnsFrom(h.db, sessionId);
+  return turns.length === before + 1 ? turns.at(-1) : undefined;
+};
+const said = (turn: ReturnType<typeof newTurn>): string =>
+  turn === undefined
+    ? "no new turn in the event log"
+    : `the model said ${JSON.stringify(turn.text.trim().slice(0, 200))}, stop reason ${turn.stopReason ?? "none"}${
+        h.native ? `, context used per request ${turn.used.join(", ") || "not reported"}` : ""
+      }`;
 
 try {
   // run
   const [a, b] = [part(), part()];
   const word = a + b;
-  const run = await h.sh([h.monad, "run", "-p", joinPrompt(a, b)]);
+  const run = await h.sh([h.monad, "run", ...h.runFlags, "-p", joinPrompt(a, b)]);
   const sessionId = /session: (\S+)/.exec(run.stdout)?.[1] ?? "";
-  h.record(
+  const first = sessionId === "" ? undefined : newTurn(sessionId, 0);
+  h.judge(
     "run: session/new plus one prompt streams an answer",
-    run.code === 0 && sessionId !== "" && run.stdout.includes(word),
-    `session ${sessionId}; exit ${run.code}`,
+    run.code === 0 && sessionId !== "" && first?.stopReason !== undefined && shownIn(run.stdout, first),
+    first?.text.includes(word) === true,
+    `session ${sessionId}; exit ${run.code}; expected ${word}; ${said(first)}`,
   );
   h.record(
     "ls: the session is listed idle after the turn",
@@ -53,14 +71,17 @@ try {
     "Reply with only the word you answered just now, in uppercase letters.",
   ]);
   const liveAt = attach.stdout.indexOf("--- live ---");
-  h.record(
+  const second = newTurn(sessionId, 1);
+  h.judge(
     "attach: replays history, prints one live divider, continues with context",
     attach.code === 0 &&
       attach.stdout.slice(0, liveAt).includes("[replay]") &&
       liveAt !== -1 &&
       attach.stdout.indexOf("--- live ---", liveAt + 1) === -1 &&
-      attach.stdout.slice(liveAt).includes(word.toUpperCase()),
-    `replay lines: ${attach.stdout.split("\n").filter((line) => line.includes("[replay]")).length}`,
+      second?.stopReason !== undefined &&
+      shownIn(attach.stdout.slice(liveAt), second),
+    second?.text.includes(word.toUpperCase()) === true,
+    `replay lines: ${attach.stdout.split("\n").filter((line) => line.includes("[replay]")).length}; expected ${word.toUpperCase()}; ${said(second)}`,
   );
 
   // restart: the daemon goes away and comes back, the vendor context survives
@@ -75,15 +96,18 @@ try {
   ]);
   const liveAfter = after.stdout.indexOf("--- live ---");
   const notRestored = /NOT restored/i.test(after.stdout + after.stderr);
-  h.record(
+  const third = newTurn(sessionId, 2);
+  h.judge(
     "restart: daemon stop and start, the session survives and vendor context is restored",
     stop.code === 0 &&
       restart.code === 0 &&
       after.code === 0 &&
       !notRestored &&
       liveAfter !== -1 &&
-      after.stdout.slice(liveAfter).includes(`${word}7`),
-    `${stop.stdout.trim()}; ${restart.stdout.trim()}; "NOT restored" seen: ${notRestored}`,
+      third?.stopReason !== undefined &&
+      shownIn(after.stdout.slice(liveAfter), third),
+    third?.text.includes(`${word}7`) === true,
+    `${stop.stdout.trim()}; ${restart.stdout.trim()}; "NOT restored" seen: ${notRestored}; expected ${word}7; ${said(third)}`,
   );
 
   // a second client, attached and idle, sees another client's turn live
@@ -92,27 +116,29 @@ try {
   await h.waitPane((text) => text.includes("--- live ---"), "the watching client to attach");
   const [c, d] = [part(), part()];
   const other = await h.sh([h.monad, "attach", sessionId, "-p", joinPrompt(c, d)]);
+  const fourth = newTurn(sessionId, 3);
   const watched = await h
     .waitPane(
       (text) => {
         const live = text.slice(text.lastIndexOf("--- live ---"));
-        return live.includes("user: ") && live.includes(c + d);
+        return live.includes("user: ") && shownIn(live, fourth);
       },
       "the watching client to show the other client's turn",
       60_000,
     )
     .catch(() => "");
-  h.record(
+  h.judge(
     "attach: a client that is already attached sees another client's prompt and its answer live",
-    other.code === 0 && other.stdout.includes(c + d) && watched !== "",
-    watched === "" ? "the watching pane never showed the other client's turn" : "user line and answer seen after the divider",
+    other.code === 0 && fourth?.stopReason !== undefined && shownIn(other.stdout, fourth) && watched !== "",
+    fourth?.text.includes(c + d) === true,
+    `${watched === "" ? "the watching pane never showed the other client's turn" : "user line and answer seen after the divider"}; expected ${c + d}; ${said(fourth)}`,
   );
   await h.tmuxSend("C-d", false);
 
   // permission hold: the client dies with a question open, the request is
   // held, and a later attach gets it again
   await h.tmuxOpen(h.repo);
-  await h.tmuxSend(`'${h.monad}' run`);
+  await h.tmuxSend([`'${h.monad}'`, "run", ...h.runFlags.map((flag) => `'${flag}'`)].join(" "));
   const started = await h.waitPane(
     (text) => /session: \S+/.test(text) && text.includes("type a prompt"),
     "the interactive run to start",
@@ -121,7 +147,32 @@ try {
   await h.tmuxSend(
     "Create a file named hold.txt in the current directory containing exactly the word held. Use your file writing tool right away and do not ask me anything.",
   );
-  await h.waitPane((text) => keypressPrompts(text) > 0, "the permission question on the attached client");
+  const asked = await h
+    .waitPane((text) => keypressPrompts(text) > 0, "the permission question on the attached client")
+    .catch((error: unknown) => error);
+  // No permission request at all is the model's choice; a request that no client showed is monad's failure.
+  if (asked instanceof Error && decisionsFrom(h.db, holdId).length > 0) {
+    throw asked;
+  }
+  if (asked instanceof Error) {
+    h.notRun(
+      "permission hold: the client is killed with a question open and the request is held",
+      "the model made no tool call that needs permission",
+    );
+    h.notRun(
+      "permission hold: attach delivers the held request again and answering it lets the tool run",
+      "nothing was held",
+    );
+  } else {
+    await holdAndRedeliver(holdId);
+  }
+} catch (error) {
+  h.record("driver", false, String(error instanceof Error ? error.stack : error));
+}
+
+process.exit(await h.finish());
+
+async function holdAndRedeliver(holdId: string): Promise<void> {
   const heldFile = join(h.repo, "hold.txt");
   const existedBeforeAnswer = existsSync(heldFile);
   const clientPid = await h.paneClientPid();
@@ -150,12 +201,17 @@ try {
   // A fresh pane for the second client, so only its own question is on it.
   await h.tmuxOpen(h.repo);
   await h.tmuxSend(`'${h.monad}' attach ${holdId}`);
-  const redelivered = await h.waitPane(
-    (text) => text.includes("permission requested:") && text.includes("--- live ---") && keypressPrompts(text) > 0,
+  await h.waitPane(
+    (text) => text.includes("permission requested:") && text.includes("--- live ---"),
     "the held permission to be delivered again on attach",
   );
+  // The question prints its options and its keypress hint in one go; give the screen a moment to settle.
+  await Bun.sleep(1000);
+  const redelivered = await h.pane();
+  const hinted = keypressPrompts(redelivered) > 0;
   const questionFirst = redelivered.indexOf("permission requested:") < redelivered.indexOf("[replay]");
   console.log(`the held question printed ${questionFirst ? "before" : "after"} the replay`);
+  console.log(`--- the pane from the held question on ---\n${redelivered.slice(redelivered.indexOf("permission requested:")).trimEnd()}\n---`);
   // The key to press comes from the stored request, not from text on screen.
   const held = decisionsFrom(h.db, holdId).find((decision) => decision.answer === "unresolved");
   const allowKey = (held?.options.findIndex((option) => option.kind === "allow_once") ?? -1) + 1;
@@ -170,14 +226,18 @@ try {
   }
   const content = existsSync(heldFile) ? readFileSync(heldFile, "utf8").trim() : "";
   const finalStatus = await h.lsStatus(holdId);
-  h.record(
+  const answered = decisionsFrom(h.db, holdId).find((decision) => decision.toolCallId === held?.toolCallId);
+  const call = toolCallsFrom(h.db, holdId).find((entry) => entry.toolCallId === held?.toolCallId);
+  // A hold.txt other than "held" is the model's doing only if the call it asked about did run.
+  h.judge(
     "permission hold: attach delivers the held request again and answering it lets the tool run",
-    allowKey > 0 && content === "held" && finalStatus === "idle",
-    `pressed ${allowKey > 0 ? allowKey : "q"} (allow_once); hold.txt: ${JSON.stringify(content)}; status: ${finalStatus}`,
+    hinted &&
+      allowKey > 0 &&
+      finalStatus === "idle" &&
+      answered?.optionKind === "allow_once" &&
+      (content === "held" || call?.status === "completed"),
+    content === "held",
+    `${hinted ? "" : "the held question came back, but its keypress hint (press 1-N, or q to cancel) is not on screen; "}pressed ${allowKey > 0 ? allowKey : "q"} (allow_once); the call ${JSON.stringify(call?.title ?? "?")} ended ${call?.status ?? "?"}; hold.txt: ${JSON.stringify(content)}; status: ${finalStatus}`,
   );
   await h.tmuxSend("C-d", false);
-} catch (error) {
-  h.record("driver", false, String(error instanceof Error ? error.stack : error));
 }
-
-process.exit(await h.finish());
