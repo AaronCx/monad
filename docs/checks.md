@@ -156,6 +156,9 @@ through `bunx`, which takes the repo's own `node_modules/.bin` first, and the re
 untrusted run never uses `bunx`, since a PR can commit that `node_modules/.bin`, and takes nothing
 from the worktree:
 
+- The worktree here is the whole checkout: the nearest directory at or above the one the check
+  runs in that has a `.git` entry. A run started in a subdirectory takes nothing from the rest of
+  the checkout, such as its `node_modules/.bin`, either.
 - The tool is looked up only in the directories of the PATH of the process running the checks
   (monadd, or `monad checks --untrusted`) that are absolute (on Windows a drive path), exist, and
   are outside the worktree once links are followed. An empty or relative PATH entry is dropped:
@@ -164,13 +167,18 @@ from the worktree:
   must be a `.exe`: a `.cmd` or `.bat` runs in `cmd.exe`, which looks in the worktree first.
 - A script that bun runs is not run, since bun runs the `preload` of the worktree's
   `bunfig.toml`. A script that node runs is not run when no `node` is found the same way, or when
-  that `node` is bun. A Bun shim on Windows (an `.exe` beside a `.bunx` file) is judged by what it
+  that `node` is bun. Neither bun itself nor a program `bun build --compile` made is run, as the
+  tool or as its `node`, whatever its name: such a program reads the worktree's `.env` whatever
+  monad sets. A Bun shim on Windows (an `.exe` beside a `.bunx` file) is judged by what it
   starts. A version manager's shim (asdf, mise, pyenv, volta and the like) is not run either,
   as the tool or as its `node`: it picks the program from files in the worktree.
 - The tool runs with a small environment of its own, not monad's: `HOME`, `TMPDIR` and the
   locale (on Windows the system and profile directories, plus
   `NoDefaultCurrentDirectoryInExePath=1`), and the PATH above. No API key or token, no
   `NODE_OPTIONS`, `BUN_*` or `npm_config_*`, and nothing like `BIOME_BINARY` that picks a program.
+  It does get `BUN_OPTIONS=--config=/dev/null --no-env-file` (on Windows `\\.\NUL`), so that a
+  bun it starts under any name, as a wrapper script may start `node`, reads neither the worktree's
+  `bunfig.toml` nor its `.env`.
 
 When no tool qualifies, the check is skipped, and the reason names the tool and says why. On a
 machine with no `biome`, `tsc` or `ruff` installed outside any repo, untrusted lint and typecheck
