@@ -491,6 +491,19 @@ test("a tool that bun build --compile made is not run", async () => {
   expect([existsSync(preloaded), existsSync(`${tool}.ran`)]).toEqual([true, true]);
 }, 60_000);
 
+test("bun's marker is found where it spans two reads of the tool", () => {
+  const tools = join(root, "tools");
+  mkdirSync(tools);
+  const tool = join(tools, WIN32 ? "biome.exe" : "biome");
+  // The tool is read 1 MiB at a time; the marker starts 5 bytes before the end of the first.
+  const marker = Buffer.from("\n---- Bun! ----\n");
+  writeFileSync(tool, Buffer.concat([Buffer.alloc((1 << 20) - 5, "#"), marker]));
+  chmodSync(tool, 0o755);
+  process.env.PATH = tools;
+  const resolved = resolveTool("biome", { trust: "untrusted", cwd: worktree });
+  expect("skip" in resolved && resolved.skip).toContain("is bun, or a program bun build --compile made");
+});
+
 test("bun in an untrusted tool's environment runs without the worktree's bunfig.toml", () => {
   const preloaded = plantPreload();
   plant(join(root, "tools"), "biome");
