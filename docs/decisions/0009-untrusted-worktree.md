@@ -51,13 +51,15 @@ How it is resolved for `monad review`:
 directory is one monad knows holds someone else's code, see Re-verified below.) `monad checks`
 in the repo you cd'd into is trusted, with `--untrusted` available to exercise the other path
 against a branch someone else pushed. A fix session inherits the review session's level, because
-it is the same session.
+it is the same session. (R1 Unit 2: a session's trust never changes, and the review goes on only
+when the head it fetched is the commit the trust was resolved for, see Re-verified for R1 Unit 2
+below.)
 
 ## What each level does
 
 | | trusted | untrusted |
 |---|---|---|
-| check config read from | the worktree (the PR head) | the PR base commit, via `git show <baseSha>:.monad.yml` |
+| check config read from | the worktree (the PR head) | the PR base commit, via `git cat-file blob <baseSha>:./.monad.yml`; for `monad checks --untrusted --staged`, HEAD |
 | `checks.{lint,typecheck,build,test}.command` | honored | dropped |
 | `checks.secrets.custom_patterns` | honored | dropped |
 | `review.prompt` | honored | dropped, monad's own template is used |
@@ -65,6 +67,15 @@ it is the same session.
 | dependency install | as configured (`bun install --frozen-lockfile`) | skipped unless `--install` |
 | `build` and `test` | run in the full profile | never run, reported as skipped with the reason |
 | `run_checks` profile from the model | honored | forced to `fast`, and the result says so |
+| baseline of accepted findings read from | the worktree | the same commit as the config; none before the first commit |
+| `monad-ignore` comments in the files | count | do not count |
+| dependency audit | in the worktree | on a copy of the lockfile and every `package.json` |
+| execute requests in fix mode | the frozen allowlist runs alone, for the vendor's `Bash` tool; the rest goes to a human | every one goes to a human |
+| hooks, fsmonitor, embedded bare repositories and the user's filter, diff and merge drivers in the vendor's git | as the user's config says | off |
+| the vendor's own git (the git status in its system prompt; EnterWorktree, Agent and Workflow worktrees) | on | off |
+| hooks, fsmonitor, embedded bare repositories and the user's diff and merge drivers in monad's own git | off | off |
+| filter drivers in monad's own checkout of the pull request | on (Git LFS works) | off (a Git LFS file stays a pointer) |
+| git | any version | 2.38 or later, for an untrusted session both the git first on its vendor's PATH and monadd's own; on an older one the review, the session and the checks run are refused before any git runs |
 
 The base commit is the right ref for config because it is the last state a repo maintainer
 approved. It is already stored as `pr.baseSha` (the computed merge base), so no extra git work
@@ -92,14 +103,28 @@ either.
 An untrusted run therefore uses only detections where monad wrote the command line AND the
 configuration format the tool reads cannot carry code:
 
+(R1 Unit 2: nor name a file to write. The config is data, but `tsc`, `ruff` and `swiftlint` take
+from it the path of a file they write, and that path can be any file of the user's. The command
+line switches each of those off, and a tool without such a switch is refused. See the rows
+below.)
+
 | detection | untrusted | why |
 |---|---|---|
 | `package.json` `typecheck` / `type-check` script | refused | the script body is the PR's |
-| `tsc` from `tsconfig.json` | allowed | fixed command line, and `tsconfig.json` is data |
-| `pyright` | allowed | fixed command line, config is data |
+| `tsc` from `tsconfig.json` | allowed | fixed command line, and `tsconfig.json` is data; the options that write a file under `--noEmit` are switched off: `--incremental false --composite false --tsBuildInfoFile null --generateTrace null` |
+| `pyright` | allowed | fixed command line; config is data and names no file to write |
 | `mypy` | refused | loads the `plugins` named in the PR's `pyproject.toml` |
-| `biome`, `ruff`, `swiftlint` | allowed | fixed command line, config is data |
+| `biome` | allowed | fixed command line; config is data and names no file to write |
+| `ruff` | allowed | fixed command line with `--no-fix --no-fix-only --no-cache`; config is data, but `fix`, `fix-only` and `cache-dir` write |
+| `swiftlint` | refused (R1 Unit 2) | `write_baseline` in its config overwrites any file, and no option turns it off |
 | `eslint` | refused | every config format resolves its parser and plugins out of the linted tree, and a flat config is itself JavaScript |
+
+No linter gets a changed file that is a symlink or lies behind one: it would read, and quote, a
+file outside the worktree. Each changed file name reaches the linter as one argument, never as
+an option (until R1 a name with white space was split, which let a pull request make `ruff`
+overwrite a file outside the worktree). Measured 2026-12-13 during R1 Unit 2 with tsc
+4.9, 5.9 and 7.0, ruff 0.17.7, swiftlint 0.65.1 and pyright 1.1.414; biome 2.6.11 from its
+config schema only. RULE packages/checks/src/checks/lint.ts, detectLinter, and typecheck.ts.
 
 When nothing qualifies, the check reports `skipped` with a reason naming the refused lever, so
 the transcript says a check was declined rather than that the repo had no checker. The leaf
@@ -110,7 +135,8 @@ means a caller that did not think about it.
 Not covered, and worth saying: `bunx` fetches the allowed tools from the npm registry when they
 are not installed, so an untrusted run still executes third-party code monad named. That is the
 same supply chain the machine already runs, not the PR's. (Not so; Unit 3 of R1 replaces bunx
-resolution, see Re-verified below.)
+resolution, see Re-verified below.) (R1 Unit 2: a second route, see Re-verified for R1 Unit 2
+below.)
 
 ## The agent does not hold the daemon token
 
@@ -186,6 +212,11 @@ own worktree, which is yours; anything else gets the git prefixes alone. A sessi
 carries a list keeps it, so re-entering fix mode cannot refresh it against an edited worktree, and
 a row with no list at all (any M2 session) is read as an empty list: default deny.
 
+(R1 Unit 2: only a trusted session has a list. An untrusted session freezes an empty one, and the
+fix policy forwards every execute request of a session whose trust is not `trusted` before it
+looks at the list, so a list stored by an earlier version grants nothing. The list applies only to
+the vendor's `Bash` tool. See Re-verified for R1 Unit 2 below.)
+
 Open decision 4 asked base or fix-mode entry. Base, because it is the same ref the config comes
 from and the same argument applies: it is the last state a repo maintainer approved. The cost is
 that a legitimate earlier fix commit adding a script is not on the list, and running it forwards
@@ -200,7 +231,10 @@ reconstructed from the `permission_requested` and `permission_resolved` events a
 so it needs no new state and survives a daemon restart for free. Default deny three times over: a
 granted edit with no `locations` counts (the target is unknowable), a resolution that cannot be
 matched back to its request counts, and a selected option that is not among the offered ones
-counts. A still-pending request does not count, because it has not happened.
+counts. A still-pending request does not count, because it has not happened. (R1 Unit 2: the
+inputs now include the worktree's `.git` entry, names are compared the way any of the three OSes
+may match them, and a granted edit monad cannot place where the vendor will write counts too, see
+Re-verified for R1 Unit 2 below.)
 
 ## git commit, hooks, and --no-verify
 
@@ -212,6 +246,14 @@ policy rejects every edit. The agent can commit but cannot install a hook, and t
 are the user's own. A future change to the worktree layout that lets a session write inside its
 own git dir turns this entry into arbitrary code execution; the comment above the list in
 `policy.ts` says so.
+
+(Wrong, R1 Unit 2: the agent did not need to write the git directory. git resolves a relative
+`core.hooksPath` in the worktree, so the hooks were files the pull request committed (husky v9
+sets `.husky/_`); a hook of the user's own may read its task list from the checkout; git 2.54
+runs hooks the config defines, which `core.hooksPath` does not touch; and a directory built like a
+bare repository brings its own config. The fix policy also granted an edit of a worktree's
+`.git` file. In an untrusted session `git commit` is no longer allowed without a human, and no
+git there runs a hook; see What git may run, in Re-verified for R1 Unit 2 below.)
 
 monad does not add `--no-verify` implicitly, and structurally cannot. An ACP permission response
 carries an `optionId` and nothing else: there is no channel for answering a permission request
@@ -287,7 +329,8 @@ vendor treats as read-only, which never reach it, see Re-verified below.)
   rewritten `scripts.test` from the original. The package.json-edited rule is what covers that,
   and it is coarse on purpose: after one manifest edit the session asks a human about every
   command it runs, including `git status`. (R1: every command the vendor asks about, see
-  Re-verified below.)
+  Re-verified below.) (R1 Unit 2: this holds for trusted sessions only. In an untrusted session
+  every command the vendor asks about goes to a human from the start.)
 - A trusted session with no PR reads its own worktree for the allowlist. That is the user's repo
   on the user's machine, and the same worktree the user could edit by hand, so there is nothing
   to protect it from. It is still the one path where the allowlist and the edited tree are the
@@ -301,6 +344,7 @@ vendor treats as read-only, which never reach it, see Re-verified below.)
 - A mount token stays valid for as long as the session id exists and is not closed; there is no
   expiry and no revocation short of rotating the daemon token. A session that has ended is not a
   usable mount because the route 404s a closed record, but the token itself is still derivable.
+- R1 Unit 2 added its own list, under Residuals that remain in Re-verified for R1 Unit 2 below.
 
 ## Revisit when
 
@@ -422,6 +466,9 @@ decides, in this order:
    request (closed sessions included) is untrusted.
 5. Every other interactive session is trusted.
 
+(R1 Unit 2: rules 2 to 4 now go through containment.ts and are stricter, see Default trust in
+Re-verified for R1 Unit 2 below.)
+
 Why a relative or dotted cwd is never trusted by default: monad must judge the directory the
 vendor process will actually run in. realpathDeep resolves `..` lexically before it follows
 symlinks, while the kernel follows the symlink first, so `<symlink into a worktree
@@ -491,10 +538,363 @@ reads back untrusted, does not make the user's own repository untrusted.
   session. Such a command still reaches the event log as tool_call updates, with no permission
   decision. So the rule that every command goes to a human once `package.json` has been edited
   covers only the commands the vendor asks about. Confining the rest is a design decision, since
-  the classification is the vendor's.
+  the classification is the vendor's. (R1 Unit 2: still so. In an untrusted session the git among
+  them now runs no code from the worktree, see What git may run below.)
 - Requests of unknown kind in fix mode go to a human, who may approve them. RULE policy.ts,
   decideFixPermission: a request with no kind, or one whose vendor name claims leave its kind
   unknown, is forwarded, never answered above what its own kind gets; with nobody attached it is
   held, and a granted one counts as an allowlist input edit when it has no kind at all, or when its
   locations are empty or name `package.json` or a lockfile (editedExecAllowlistInputs). Every
   0.117.1 request in the probe carried a kind and a `toolCall.name` (MEASURED, probes S3 and S4).
+
+## Re-verified for R1 Unit 2 (2026-12-16)
+
+R1 Unit 2 made monad run on Windows, which meant judging paths the way Windows resolves them. The
+independent verify pass on that work (the brief's rule 3) went on to find a series of routes by
+which git, run in a directory a pull request wrote, ran that pull request's code, and routes by
+which a pull request hid its own secret from the checks. Labels: MEASURED names a regression
+test in the repository, which fails with its fix reverted, or a reviewer's probe in real git
+repositories with a canary file; READ names a file of a published package or of git's or Bun's
+source; RULE names the monad file and function as merged by R1 Unit 2; REPORTED is a claim from a
+report that was not re-checked here. Unless said otherwise, git was 2.53 and Bun 1.3.10 on macOS.
+
+### What is trusted
+
+One line, drawn once, because the rounds kept finding new ways for git in a directory someone
+else wrote to run code:
+
+- An untrusted session never auto-allows an execute. Every command its vendor asks to run goes
+  to a human, git commands and package scripts alike, whatever allowlist the record holds.
+- An untrusted session's vendor runs git with pinned settings, runs no git of its own at startup,
+  and has no worktree tools.
+- monad's own git never runs hooks, the fsmonitor, diff or merge drivers, or an embedded bare
+  repository, at any trust. Filter drivers run only in the checkout of a trusted pull request.
+- A trusted session is unchanged, by design. Its worktree already runs code with no human (the
+  install's lifecycle scripts, the checks, `bun run test` over files the agent may edit), so code
+  the agent or the pull request wrote may also run through git there, and the user's own hooks
+  run on its commits. That is a property of the trusted level, not a gap.
+- At every trust level an edit outside the worktree is never auto-allowed, an allowlisted git
+  command that may carry `--output` goes to a human, and a session's trust never changes. Fixing
+  an untrusted review keeps it untrusted.
+- The git settings this rests on need git 2.38, so untrusted work refuses an older git (What an
+  untrusted run runs, and refuses, below).
+
+What it costs: in an untrusted fix session every command the vendor asks about needs a human,
+`git add`, `git commit` and `bun run test` included, and with nobody attached each is held. A
+`git commit` a human approves there runs no hook, the user's own included. The vendor's system
+prompt has no git status and no commit instructions, and an untrusted session has no subagents
+and no workflows. An untrusted worktree holds Git LFS files as pointers.
+
+### Path containment
+
+RULE packages/engine/src/containment.ts. The fix policy's edit, delete and move rule, default
+trust, and the trusted review prompt override decide "is this path the root or inside it" with
+one helper that judges a path as the operating system resolves it, and fails closed:
+
+- realpathSync.native resolves the longest existing ancestor (on Windows that is
+  GetFinalPathNameByHandleW: on-disk case, long names for 8.3 aliases, junctions and links
+  followed), and each component below it must not exist (lstat ENOENT) before it is appended.
+- A `..` segment is never judged. A `.` segment is dropped, since the kernel and Win32
+  normalization both resolve it in place after any link before it.
+- On Windows only a fully qualified drive path or a plain relative path is judged; drive-relative
+  (`D:foo`, which was an escape: MEASURED, packages/engine/test/windows-containment.test.ts),
+  root-relative, UNC, `\\?\` and `\\.\` forms, alternate data streams, reserved characters,
+  trailing dots or spaces, and device names are not. On every other OS a path with a backslash is
+  not judged: Bun's realpath reads it as a separator while the kernel reads it as part of a name,
+  so a pull request's symlink named `evil\x` beside a directory `evil/x/` let a fix-mode edit land
+  in the user's home directory (MEASURED, packages/engine/test/backslash-names.test.ts).
+- Trailing dots and spaces are cut from a name in a plain loop. The patterns used at first
+  backtracked, so one decision on a name with 50,000 spaces took 6.9 s (CodeQL,
+  js/polynomial-redos); packages/engine/test/windows-containment.test.ts holds it under 1 s.
+- An exact match of the two resolved paths is inside. A match only once case, Unicode
+  normalization and ignorable code points are folded, on any OS, is "unsure": outside for the fix
+  policy, inside (so untrusted) for default trust. A plain case-insensitive compare would put an
+  edit into a sibling directory where a parent has per-directory case sensitivity, and
+  lower-casing alone lets the Kelvin sign match `k`.
+
+The vendor resolves an edit location before the operating system does. REPORTED, read by the
+R1 Unit 2 verify pass in Claude Code 2.1.71's cli.js, function t4 (the adapter 0.117.1 carries
+2.1.341, which is bytecode; only its matching error strings were seen): the Write and Edit tools
+trim `file_path`, expand `~` and `~/` to the home directory, normalize to NFC, and resolve a
+relative path against the vendor's own working directory, wherever its shell last went; on
+Windows they also turn `/c/...` into `C:\...`. The adapter reports `file_path` raw as the
+location (REPORTED, from claude-agent-acp 0.117.1, dist/tool-calls/reporters/file-edit.js). So
+containment judges the file written only for a location the tool leaves as it is. RULE
+containment.ts, vendorOpensAsWritten: absolute, in a form containment judges, no white space or
+format character at either end, already NFC. RULE
+policy.ts, fixVerdictFor: an edit inside the worktree in any other spelling goes to a human; one
+outside, or under `.git`, is still rejected. MEASURED by the verify pass at the baseline: the
+fix policy allowed `~/.zshenv`, a leading space, a leading tab and, on Windows, a leading
+ideographic space as edits inside the worktree, and by the reading above the vendor writes each
+outside it (the reviewer also showed, on a fake POSIX filesystem, an NFD spelling judged inside
+beside a committed NFC-named symlink that leads out); packages/engine/test/vendor-path-form.test.ts
+pins the rule.
+
+One direction only: on POSIX nothing is answered more trustingly than at the baseline. On
+Windows a location really inside the worktree is now allowed when spelled with another drive
+letter case or an 8.3 name, alone or with mixed separators (it failed closed before; mixed
+separators alone were already allowed), and, inferred and not run, through another drive alias
+that resolves inside, such as a `subst` drive or a mounted folder. The trusted review prompt
+override reads such a spelling too.
+
+### The fix policy
+
+RULE packages/engine/src/policy.ts, fixVerdictFor and decideFixPermission.
+
+- Execute: in a session whose trust is not `trusted`, every execute forwards, before the list is
+  looked at. In a trusted session the allowlist applies only when the trusted tool name is
+  exactly `Bash`: the matcher models POSIX sh, and PowerShell, which the adapter also reports as
+  `execute`, reads `git status \; git push` as two commands (MEASURED,
+  packages/engine/test/exec-allowlist-shells.test.ts). A PowerShell, nameless or contradicted
+  execute goes to a human, allowlisted or not. On Windows the `Bash` tool is Git Bash.
+- `--output`: `git diff`, `git log` and `git show` take `--output=<file>`, which writes the
+  command's output, shaped freely by `--format`, to any path. MEASURED by the R1 Unit 2 verify
+  pass at the baseline: `git log -1 --format='tformat:gitdir: evil' --output=.git` rewrote `.git`
+  with no human, and the next `git status` ran a planted `core.fsmonitor`. RULE
+  mayPassGitOutputOption: a command matching a git entry forwards when any of its words, after
+  the shell's quote removal and expansions, may be `--output` or an abbreviation of it; a `$`
+  outside single quotes counts anywhere, and a glob, tilde or zsh extended glob character counts
+  when the text before it may still begin the option (packages/engine/test/git-output-option.test.ts).
+- `.git`: an edit, delete or move with a `.git` component inside the worktree, in any spelling,
+  is rejected and never forwarded. MEASURED at the baseline (packages/engine/test/git-metadata.test.ts):
+  the fix policy allowed an edit, delete or move of a git worktree's `.git` file and of `.GIT`,
+  and in a clone an edit of `.git/config` and `.git/hooks/pre-commit`; repointing the `.git` file
+  at a git directory whose config set `core.fsmonitor` made `git status` create a canary.
+  Rejected rather than forwarded, because once granted the edited metadata decides what the next
+  git command runs, including ones nobody is asked about.
+- The allowlist inputs (`package.json`, the lockfiles, now also `.git`): names are compared case
+  folded, without an alternate data stream suffix, trailing dots and spaces, or Unicode default
+  ignorable code points (RULE containment.ts, normalizeFileName), with a leading drive removed.
+  MEASURED on an HFS+ disk image: a name with U+200C inside opened `package.json` and did not
+  trip the rule. An absolute location also counts by where it resolves when the rule runs, which
+  covers a link named otherwise. An unresolved name in 8.3 shape counts on Windows only. A granted
+  edit monad cannot place exactly where the vendor will write (vendorOpensAsWritten false) counts
+  whatever its name, since its target is unknown.
+
+### Default trust
+
+RULE packages/engine/src/session.ts, defaultTrust. Rules 1 and 5 are unchanged. An interactive
+session is untrusted when:
+
+- its cwd has a `.` or `..` segment, split on both separators on every OS;
+- containment cannot place its cwd: relative, under a dangling link, on Windows one of the forms
+  above, on every other OS one with a backslash;
+- the worktrees root cannot be placed, or may hold the cwd, a case-only or normalization-only
+  difference included ("unsure");
+- the cwd may be inside the directory of any stored session with a pull request. A row whose
+  directory cannot be placed on disk (a dangling link or an unreadable directory on the way, a
+  drive that is gone) is compared by its spelling, so it no longer makes every later session
+  untrusted.
+
+A relative `MONAD_HOME` is resolved against the working directory of the process that reads it
+(RULE packages/engine/src/paths.ts), so the worktrees root is always absolute. Before, a relative
+one made every interactive session untrusted (MEASURED,
+packages/engine/test/relative-monad-home.test.ts).
+
+### What git may run
+
+git takes code from the directory it runs in. MEASURED in monad's own layout, in real
+repositories with canaries (packages/engine/test/worktree-git-hooks.test.ts,
+packages/checks/test/own-git.test.ts, packages/checks/test/safe-git-env.test.ts,
+packages/backends/test/vendor-git-env.test.ts):
+
+- With a relative `core.hooksPath` (husky v9 sets `.husky/_`), `git worktree add` at `monad
+  review <pr>` with no flags ran the pull request's post-index-change and reference-transaction
+  hooks, the fix branch's `git checkout -b` ran its post-checkout hook, and `git status`, which the
+  vendor runs without asking, ran its post-index-change hook.
+- git 2.54 runs hooks the config defines (`hook.<name>.command`), and `core.hooksPath` does not
+  affect them.
+- Inside a committed directory holding `HEAD`, `objects/`, `refs/` and a `config`, `git status`
+  ran the `core.fsmonitor` command that config named.
+- A filter, diff or merge driver is a command of the user's own config, but the pull request's
+  `.gitattributes` picks it by name, and a command such as `python -m nbstripout` or `npx
+  npm-merge-driver` takes its code from the checkout. A filter ran during `git worktree add`, a
+  textconv on `git log -p`, and with `log.diffMerges=remerge` a merge driver ran on `git show -m`,
+  which only reads.
+
+RULE packages/checks/src/git/run.ts. SAFE_GIT_CONFIG sets `core.hooksPath` to a path below the
+running program's own file, where no directory can exist on any OS, `core.fsmonitor=false` and
+`safe.bareRepository=explicit`. safeGitEnv adds, by name, every hook, filter, diff and merge
+driver the config has where git is about to run (commandOff): a config hook is disabled, a filter
+emptied and made not required, a diff command or textconv replaced by git's own output, and a
+merge driver replaced by `git merge-file`, git's own three-way merge. It passes all of them as
+`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n`, which git reads at the level of
+its command line.
+
+- monad's own git (fetching, `worktree add` and remove, the fix branch, the checks' diffs and
+  blob reads) carries SAFE_GIT_ARGS on its command line and safeGitEnv in its environment in
+  every session (RULE git() in packages/engine/src/worktree.ts, runGit and readBlob in run.ts).
+  Only the checkout of a trusted pull request keeps the user's filters. The checks' diffs also
+  pass `--no-ext-diff` and `--no-textconv`.
+- The vendor of a session whose trust is not `trusted` gets safeGitEnv in its environment (RULE
+  packages/backends/src/claude.ts, vendorGitEnv). A trusted session's vendor gets nothing.
+
+### The vendor's own git
+
+The settings reach only git that keeps the vendor's environment. MEASURED with the pinned
+`claude` 2.1.341 (adapter 0.117.1) against a model API on loopback
+(packages/backends/test/vendor-startup-git.test.ts and vendor-worktrees.test.ts, each with a check
+that the risky behaviour still happens without the option):
+
+- Before the first turn Claude Code runs git of its own for the git status in its system prompt
+  (`status --short`, `log --oneline -n 5`, `rev-parse`, `config --worktree --list`), with a
+  `GIT_CONFIG_COUNT` of its own in place of monad's. Its settings keep hooks, the fsmonitor and
+  the repository's own filters off, but not the filters of the user's global config, so a global
+  clean filter that loads code from the working directory ran the pull request's code before the
+  first turn of every untrusted review, with no permission event.
+- The vendor's EnterWorktree tool, and an Agent call with `isolation: "worktree"`, ran a `git
+  worktree add` of the vendor's own: in an untrusted fix session it wrote the pull request's tree
+  into `.claude/worktrees/` of the user's checkout, on a new branch of the user's repository, with
+  no permission request.
+
+RULE claude.ts, vendorSessionMeta: an untrusted session's vendor starts with
+`settings.includeGitInstructions: false` and `disallowedTools: ["Agent", "EnterWorktree",
+"Workflow"]`. Workflow is disallowed on the vendor's own description of its worktree isolation,
+not on a measurement. The tests pass these options to the binary as flags; through the adapter
+they were measured by a reviewer, and CI checks them only at the `_meta` level.
+
+### What an untrusted run reads
+
+A pull request may not decide what the checks see, nor what they keep quiet about.
+
+- Config and baseline. Every untrusted run reads its config and its baseline of accepted
+  findings at the commit its diff starts from: the base for a review and for `monad checks
+  --untrusted`, and HEAD for `monad checks --untrusted --staged`, since a staged pull request
+  brings its own `.monad.yml` into the checkout. Before the first commit the defaults hold and
+  no baseline counts. `monad-ignore` comments do not count. MEASURED: a committed baseline, an
+  ignore comment and a staged config each silenced the pull request's own secret before
+  (packages/checks/test/untrusted-suppression.test.ts, apps/cli/test/checks-cli.test.ts). RULE
+  packages/checks/src/pipeline.ts and apps/cli/src/checks.ts.
+- Content. A changed file is read by blob id, never by path (`git diff --raw -z --no-abbrev`, then
+  `git cat-file blob`), with names unquoted. A patch git calls binary (through `.gitattributes`,
+  or one NUL byte) is dropped and the added lines come from a text diff of the two blobs
+  instead; a file with neither is scanned whole. A text file that has no usable patch and cannot
+  be read in full (over 64 MiB) fails the diff; binary content that large is reported as not
+  scanned (below). MEASURED: `*.ts -diff`, a NUL byte, UTF-16, a rename and a non-ASCII name each
+  hid a secret before (packages/checks/test/gitattributes.test.ts, diff-paths.test.ts). RULE
+  packages/checks/src/git/diff.ts, buildChangedFiles.
+- Names. A path holding U+FFFD is a high "Ambiguous File Name" finding, since it may stand for
+  more than one file. A known binary extension turns off only the entropy rule: the pattern rules
+  run over every file, NUL bytes taken out, because the pull request picks the name and Node
+  loads `require('./keys.lock')` as code (packages/checks/test/binary-names.test.ts). RULE
+  packages/checks/src/checks/secrets.ts.
+- Diff format. monad asks git for its default diff format whatever the user's config says
+  (`diff.noprefix`, `diff.mnemonicPrefix`, `color.ui`, `diff.context`; MEASURED,
+  packages/checks/test/diff-settings.test.ts), and ends what is compared with `--`, so a file
+  named like a revision cannot make the diff fail.
+- What the check did not see. A file git-lfs reads as a pointer gets one "Git LFS Pointer"
+  finding, "stored in Git LFS, content not scanned", whatever its name, and the entropy rule
+  leaves its lines alone. git-lfs's smudge filter decides on a blob's first 1024 bytes alone,
+  whatever follows, and reads more shapes than it writes (READ by the verify pass, git-lfs's
+  lfs/pointer.go, DecodeFrom). RULE secrets.ts, isLfsPointer, does the same: on the first 1024
+  bytes, with the white space around them, each line's last CR and the empty lines dropped, the
+  lines are a version line naming the spec or either URL from before git-lfs's launch (hawser,
+  git-media), an `oid sha256` line and a `size` line with an optional sign, in that order, with
+  extension lines anywhere before the size. Where unsure it says pointer, which costs a finding,
+  never a pass. A known secret shape after those bytes is still found. The finding is low, or the
+  config's `entropy_severity` when one is set, so a config whose entropy hits fail the check
+  (secrets-strict and agent-safety) fails it on a pointer too, as the entropy hit on the object id
+  of a pointer in a text file did before. MEASURED: under a binary extension (`keys/aws.bin`,
+  `settings.lock`) the canonical pointer, then each other shape, then a pointer padded past 1024
+  bytes gave no finding and the check said pass (a recheck compared the shapes and the padding with
+  the real git-lfs 3.8.1); under any other name only the object id gave an entropy hit, by
+  accident. A binary file too large to read (over 64 MiB) is a low "File Not Scanned" finding
+  under every name. Neither lets the check say pass, and at the default severity neither fails the
+  pre-commit hook (packages/checks/test/binary-names.test.ts and gitattributes.test.ts). RULE
+  secrets.ts.
+- Blocked paths. `file_patterns` matches in any letter case, and blocks a symlink or submodule
+  standing where a blocked directory would be, only for the security blocks: `.env`, `.env.*`,
+  and `node_modules` and `.claude` at any depth, which hold what a tool loads by its name on a
+  filesystem that ignores case. The hygiene patterns (`build`, `dist`, `out`, `.next`,
+  `__pycache__`, `*.log`, `.DS_Store`) and the config's own match a path as it is spelled, as
+  before R1 (RULE packages/checks/src/checks/file-patterns.ts, SECURITY_BLOCKS).
+
+### What an untrusted run runs, and refuses
+
+- The detection table above, with its writing options off and `swiftlint` refused (RULE lint.ts
+  and typecheck.ts; packages/checks/test/untrusted-tools.test.ts, lint-file-names.test.ts).
+- The dependency audit runs on a copy of the lockfile and every `package.json`, never in the
+  worktree. MEASURED: in the worktree, the pull request's `.npmrc` or `bunfig.toml` chose the
+  registry and could put any variable of the daemon's environment in the auth token sent to it
+  (packages/checks/test/untrusted-audit.test.ts). An audit that gives no result is a warning,
+  not a pass, at both trust levels.
+- Nothing on a git older than 2.38. The settings above reach git through `GIT_CONFIG_COUNT`,
+  which git reads from 2.31 on, and `safe.bareRepository` is 2.38's; an older git ignores them.
+  MEASURED by the recheck before the fix, with git built from source: on 2.30.2 monad's own
+  `worktree add` of an untrusted pull request ran its code through a smudge filter of the
+  user's global config, and the vendor's `git status` ran it through the clean filter, with no
+  human; on 2.34.1 a bare repository the pull request committed was used, and its textconv ran,
+  at the git level (the vendor asked before each such command). RULE
+  packages/checks/src/git/run.ts, requireUntrustedGit: the git the work will run is asked
+  `git --version` once per PATH, and the version is read from its `git version` line only. Below
+  2.38 an untrusted review stops before it fetches anything (runReviewPlaybook), `monad checks
+  --untrusted` stops before any other git (apps/cli/src/checks.ts), every tool of an untrusted
+  session's checks mount refuses (packages/checks/src/mcp.ts), and an untrusted session's vendor
+  does not start (vendorGitEnv in packages/backends/src/claude.ts). vendorGitEnv checks two gits:
+  the one first on the PATH the vendor is started with, where the entries monad builds for it come
+  before monadd's own (on Linux usually `/usr/bin/git`), and monadd's own, which makes the fix
+  branch in the worktree when a session restored after a restart gets its first edit. MEASURED by
+  a later recheck before the first of those: with git 2.53 on monadd's PATH and 2.30.2 where a
+  Linux `/usr/bin/git` sits, the check passed and a `git status` with the vendor's environment ran
+  the pull request's filter. The message names the version found and 2.38. Trusted work and plain
+  `monad checks` run on any git (packages/checks/test/git-floor.test.ts,
+  packages/engine/test/review-git-floor.test.ts, apps/cli/test/old-git.test.ts,
+  packages/backends/test/vendor-git-env.test.ts).
+
+### Trust is resolved for the head that is reviewed
+
+RULE packages/engine/src/playbooks/review.ts, runReviewPlaybook: the review goes on only when the
+head fetched from origin's `refs/pull/<n>/head` is the commit `gh` named, and stops before any
+worktree is made otherwise, naming both commits. MEASURED (packages/engine/test/review-head.test.ts):
+in a fork's checkout, where origin is the fork and anyone can open a pull request with the same
+number, a maintainer's upstream pull request lent its trust to a stranger's tree, and the install
+ran its lifecycle scripts.
+
+### monad's own binaries
+
+The compiled `monad` and `monadd` load no `bunfig.toml` and no `.env` from the directory they
+start in (RULE the `build` scripts in apps/cli/package.json and apps/daemon/package.json:
+`--no-compile-autoload-bunfig --no-compile-autoload-dotenv`; apps/cli/test/compiled-binary.test.ts).
+Before, a pull request's `bunfig.toml` `preload` ran in `monad checks --untrusted` and in a daemon
+started from its tree, and its `.env` set variables monad obeys, such as `MONAD_GH_BIN`. monad run
+from source with `bun` still loads both.
+
+### Residuals that remain
+
+- What git runs only to sign or check a signature, or to reach a remote (`gpg.program`,
+  `core.sshCommand`, `credential.helper`) stays on; a hook or driver configured after the vendor
+  started, or brought in by an `includeIf` for another branch or directory, is not covered.
+- A shell startup file of the user's that sets `GIT_CONFIG_COUNT`, `XDG_CONFIG_HOME` or
+  `GIT_CONFIG_GLOBAL` replaces or moves the settings for every command the vendor's shell runs.
+  MEASURED by the last verify round: the pull request's filter and a husky hook ran. It is the
+  user's own startup code, like the user's own Claude Code hooks, and the remedy (the settings in
+  a `CLAUDE_ENV_FILE` sourced after the rc files, and monadd's own `XDG_CONFIG_HOME` and
+  `GIT_CONFIG_GLOBAL` passed to the query for what to switch off, which the vendor's
+  environment drops) is a design change, left to a follow-up.
+- Until R1 Unit 3, `bunx` can still run the pull request's code in untrusted lint and typecheck:
+  it prefers a `node_modules/.bin` the pull request committed, and without `node` on PATH it
+  starts the tool with bun, which runs the worktree's `bunfig.toml` `preload` (MEASURED by the
+  last verify round).
+- Config and baseline are read at the merge base, which the pull request picks by branching from
+  an old base commit, so an earlier, laxer config of the repository can apply. Revisit at M3.
+- Only the net diff is scanned: a secret added in one commit and removed in the next passes
+  though it sits in the pushed history. File names and commit messages are not scanned.
+- An untrusted pull request's tool config can still name files outside the worktree to read
+  (tsconfig `files` and `extends`, pyright `extraPaths`, ruff `extend`), and an error message may
+  quote them.
+- The model's view of the diff still follows `.gitattributes`: the review prompt lists a file
+  hidden that way as `+0 -0`, and `git diff` run by the vendor shows "Binary files differ".
+- `monad checks --untrusted --staged` trusts HEAD, which has to be the user's own commit; on a
+  pull request's branch use `--base`.
+- Containment cannot see hard links (a human-approved `ln` makes one; a pull request cannot
+  commit one), FIFOs at the leaf, or a link retargeted between the decision and the vendor's
+  write. On Linux `/proc/self/cwd` and `/proc/self/fd/N` resolve in the daemon's context, not the
+  vendor's (REPORTED, not run on Linux). Trust is still decided once, at record creation.
+- The allowlist inputs rule does not see an existing 8.3 alias on a FAT, exFAT or NTFS volume
+  mounted on Linux or macOS (inferred, not run), and a link removed before the session's next
+  fix-mode decision is not counted.
+- A trusted `review.prompt` reached through `..`, even inside the worktree, is dropped without a
+  warning and monad's template is used.
+- The real-vendor tests skip on Windows; nothing in this section was measured with the real
+  vendor on Windows. The physical PC's acceptance includes one untrusted review and one untrusted
+  fix turn (docs/status.md, Human steps).

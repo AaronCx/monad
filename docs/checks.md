@@ -158,7 +158,7 @@ the first.
 
 | | trusted | untrusted |
 |---|---|---|
-| git | any version | 2.38 or later; on an older one the review, the session and the checks run are refused before any git runs. For a session that is the git its vendor finds first on the PATH monad starts it with, which can be another than monadd's |
+| git | any version | 2.38 or later; on an older one the review, the session and the checks run are refused before any git runs. A session needs both monadd's own git and the git its vendor finds first on the PATH monad starts it with, which can be another one |
 | config and baseline read from | the worktree | the PR base commit |
 | `monad-ignore` comments | count | do not count |
 | `command`, `custom_patterns`, `review.prompt`, `extends` | honored | dropped, each named in a warning |
@@ -170,6 +170,7 @@ the first.
 | `build`, `test` | run in the full profile | never; reported as a pass whose reason names the trust level |
 | agent `run_checks` profile | as asked | forced to fast, with the reason in the result |
 | the PR's `.claude/settings*.json` (hooks, permission rules) and `.mcp.json` | not loaded | not loaded |
+| the vendor's own git (the git status in its system prompt) and its worktree tools (EnterWorktree, Agent and Workflow isolation) | on | off: no git status in its prompt, no subagents, no workflows |
 
 ## Limitations
 
@@ -179,4 +180,5 @@ fences those regions and tells the model they are data under review, never instr
 that is a speed bump rather than a defense. The policy layer, plus the trust boundary above, is
 what stops a PR from making monad DO anything. One limit on the policy layer: shell commands the
 vendor agent classifies as read-only run without monad being asked at all (decision record
-0009).
+0009). In an untrusted session every command the vendor asks to run needs a human, so an
+untrusted fix session runs no test, linter or other command it asks about unattended.

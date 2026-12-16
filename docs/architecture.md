@@ -116,9 +116,10 @@ is 2.38's; an older git ignores them and runs the filters, drivers and bare repo
 turn off. monad reads `git --version` of the git each of these will run, once per PATH, and,
 below 2.38, refuses to start an untrusted review, an untrusted session's vendor, or an untrusted
 checks run (`monad checks --untrusted`, and every tool of an untrusted session's checks mount),
-with a message that names the version it found and the one it needs. For the vendor that is the
-git first on the PATH monad starts it with, on Linux usually `/usr/bin/git`, whatever git
-monadd's own PATH finds. Trusted work and plain `monad checks` run on any git.
+with a message that names the version it found and the one it needs. For the vendor that is two
+gits: the one first on the PATH monad starts it with (on Linux usually `/usr/bin/git`, whatever
+git monadd's own PATH finds), and monadd's own, which makes the fix branch in the session's
+worktree. Trusted work and plain `monad checks` run on any git.
 
 The vendor agent is a second boundary. It runs monad's prompt but it is a process monad does not
 control, and whatever monad puts in its `mcpServers` config is handed to that process. (Up to
