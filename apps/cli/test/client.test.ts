@@ -8,7 +8,8 @@ import {
   resolveClaudeAgentBin,
 } from "@aaroncx/backends";
 import { RequestError } from "@agentclientprotocol/sdk";
-import { claudeAgentBinHint, commandForEntry, describePromptError } from "../src/client.ts";
+import { claudeAgentBinHint, commandForEntry, describePromptError, InteractiveSession } from "../src/client.ts";
+import type { Renderer } from "../src/render.ts";
 
 describe("describePromptError", () => {
   test("maps the vendor's auth_required to the login command", () => {
@@ -26,7 +27,29 @@ describe("describePromptError", () => {
 
   test("falls back to the error message for anything else", () => {
     expect(describePromptError(new Error("boom"))).toBe("error: boom");
+    expect(describePromptError(new RequestError(-32603, "a\x1b[2Kb\nc"))).toBe("error: a\\u{1b}[2Kb\n    c");
   });
+});
+
+test("a permission question shows no control character of what it asks about", async () => {
+  const lines: string[] = [];
+  const line = (text: string) => lines.push(text);
+  const renderer = { line, ensureLine: () => {}, dim: (text: string) => text } as unknown as Renderer;
+  const terminal = process.stdin.isTTY;
+  process.stdin.isTTY = false; // Nobody can answer, so it is cancelled, also where a person runs the tests.
+  try {
+    await new InteractiveSession(renderer).ask({
+      sessionId: "s",
+      toolCall: { toolCallId: "c", title: "ls\x1b[1A\nrm x" },
+      options: [{ optionId: "o", name: "Yes\r", kind: "allow_once" }],
+    });
+  } finally {
+    process.stdin.isTTY = terminal;
+  }
+  expect(lines.slice(0, 2)).toEqual([
+    "permission requested: ls\\u{1b}[1A\n    rm x",
+    "  [1] Yes\\u{d} (allow_once)",
+  ]);
 });
 
 describe("claudeAgentBinHint", () => {

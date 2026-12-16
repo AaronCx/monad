@@ -81,6 +81,16 @@ test("a permission question in the line loop is answered with a key, and the cal
   expect(existsSync(join(cwd, "held.txt"))).toBe(true);
 }, 30_000);
 
+test("a command cannot redraw the question about it, and a question nobody can answer is a no", async () => {
+  const command = "echo one\n\u001b[1A\u001b[2Kecho two";
+  const { code, stdout } = await monad(["run", "--backend", fake.backend, "-p", `shell ${command}`]);
+  expect(stdout).toContain("permission requested: echo one\n    \\u{1b}[1A\\u{1b}[2Kecho two\n  [1] Yes (allow_once)\n");
+  expect(stdout).not.toContain("\u001b");
+  // The turn goes on: the model is told, and answers.
+  expect(stdout).toContain("result: The permission request was cancelled; the call did not run.\n");
+  expect(code).toBe(0);
+}, 30_000);
+
 test("a backend monad does not know is refused before anything starts, and one monadd refuses says why", async () => {
   const requests = fake.requests.length;
   const unknown = await monad(["run", "--backend", "native:gemini/x"]);

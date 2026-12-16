@@ -14,7 +14,7 @@ import { createHttpStream } from "@aaroncx/engine/transport";
 import { PROMPT_IN_FLIGHT_ERROR_CODE } from "@aaroncx/engine";
 import { ERROR_NOTIFICATION_METHOD, MonadErrorNotificationSchema } from "@aaroncx/protocol";
 import type { DaemonHandle } from "./daemon.ts";
-import type { Renderer } from "./render.ts";
+import { displayLine, type Renderer } from "./render.ts";
 
 /** The SDK's RequestError.authRequired() code (vendor login missing). */
 const AUTH_REQUIRED_CODE = -32000;
@@ -116,9 +116,9 @@ export function describePromptError(error: unknown): string {
     if (error.code === PROMPT_IN_FLIGHT_ERROR_CODE) {
       return "a prompt is already in flight for this session; wait for the turn to end";
     }
-    return `error: ${error.message}`;
+    return `error: ${displayLine(error.message)}`;
   }
-  return `error: ${error instanceof Error ? error.message : String(error)}`;
+  return `error: ${displayLine(error instanceof Error ? error.message : String(error))}`;
 }
 
 /**
@@ -279,10 +279,10 @@ export class InteractiveSession implements PermissionPrompter {
     const title = params.toolCall?.title ?? "the agent requests permission";
     const queued = this.permissionsWaiting - 1;
     const also = queued > 0 ? ` (${queued} more waiting)` : "";
-    this.renderer.line(`permission requested: ${title}${also}`);
+    this.renderer.line(`permission requested: ${displayLine(title)}${also}`);
     const options = params.options;
     options.forEach((option, index) => {
-      this.renderer.line(`  [${index + 1}] ${option.name} (${option.kind})`);
+      this.renderer.line(`  [${index + 1}] ${displayLine(option.name)} (${option.kind})`);
     });
     const previousState = this.state;
     this.state = "permission";
@@ -295,7 +295,7 @@ export class InteractiveSession implements PermissionPrompter {
         }
         const option = options[choice];
         if (option) {
-          this.renderer.line(this.renderer.dim(`chose: ${option.name}`));
+          this.renderer.line(this.renderer.dim(`chose: ${displayLine(option.name)}`));
           return { outcome: { outcome: "selected", optionId: option.optionId } };
         }
         this.renderer.line(`pick 1-${options.length}, or q to cancel`);

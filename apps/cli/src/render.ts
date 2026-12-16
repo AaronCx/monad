@@ -25,9 +25,26 @@ type BufferedItem =
   | { type: "update"; params: SessionNotification }
   | { type: "error"; params: MonadErrorNotification };
 
+/**
+ * Text monad did not write itself, safe to print: control characters (all but line ends and tab) and the
+ * characters that reverse text come out as \u{..}. Otherwise a command or a path could redraw the very
+ * question a human is answering about it.
+ */
+export function displayText(text: string): string {
+  return text.replace(
+    /(?![\n\t]|\r\n)[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu,
+    (char) => `\\u{${char.charCodeAt(0).toString(16)}}`,
+  );
+}
+
+/** displayText for what is one item on the screen: its further lines are indented, so none passes for its own. */
+export function displayLine(text: string): string {
+  return displayText(text).replaceAll("\n", "\n    ");
+}
+
 function contentText(block: ContentBlock): string {
   if (block.type === "text") {
-    return block.text;
+    return displayText(block.text);
   }
   return `[${block.type}]`;
 }
@@ -186,14 +203,14 @@ export class Renderer {
         this.ensureLine();
         const title = update.title ?? update.toolCallId;
         const status = update.status ?? "pending";
-        process.stdout.write(`${prefix}${this.dim(`tool: ${title} (${status})`)}\n`);
+        process.stdout.write(`${prefix}${this.dim(`tool: ${displayLine(title)} (${status})`)}\n`);
         return;
       }
       case "tool_call_update": {
         this.ensureLine();
         const label = update.title ?? update.toolCallId;
         const status = update.status ?? "in_progress";
-        process.stdout.write(`${prefix}${this.dim(`tool: ${label} (${status})`)}\n`);
+        process.stdout.write(`${prefix}${this.dim(`tool: ${displayLine(label)} (${status})`)}\n`);
         return;
       }
       default:
@@ -206,6 +223,6 @@ export class Renderer {
   private renderError(params: MonadErrorNotification): void {
     this.ensureLine();
     const prefix = this.inReplay() ? this.dim("[replay] ") : "";
-    process.stdout.write(`${prefix}error: ${params.message}\n`);
+    process.stdout.write(`${prefix}error: ${displayLine(params.message)}\n`);
   }
 }
