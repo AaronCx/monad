@@ -192,6 +192,28 @@ test.skipIf(WIN32)("a tool on PATH that leads into the worktree is not run", asy
   expect(existsSync(ran)).toBe(false);
 });
 
+/**
+ * A version manager's shim picks the program it starts from files in the
+ * directory it runs in, the worktree (asdf's .tool-versions takes a path:).
+ */
+test("a version manager's shim is not run", async () => {
+  const shims = join(root, "shims");
+  mkdirSync(shims);
+  fakeTool(shims, "biome");
+  process.env.PATH = shims;
+  const { details } = await run("lint", "untrusted");
+  expect([details.skipped, String(details.reason)]).toEqual([true, expect.stringContaining("version manager's shim")]);
+
+  if (!WIN32) {
+    // mise's and volta's shims are links to the manager itself.
+    const tools = join(root, "tools");
+    mkdirSync(tools);
+    symlinkSync(fakeTool(root, "mise"), join(tools, "biome"));
+    process.env.PATH = tools;
+    expect(String((await run("lint", "untrusted")).details.reason)).toContain("version manager's shim");
+  }
+});
+
 test("an untrusted tool runs as its real path, with none of monad's environment but what it needs", async () => {
   const tools = join(root, "tools");
   const ran = plant(tools, "biome");
@@ -322,6 +344,17 @@ describe.skipIf(WIN32)("a tool that is a script", () => {
 
     direct(tool, path);
     expect(existsSync(preloaded)).toBe(true);
+  });
+
+  test("that node runs is not run where that node is a version manager's shim", async () => {
+    script("node");
+    const shims = join(root, "shims");
+    mkdirSync(shims);
+    fakeTool(shims, "node");
+    process.env.PATH = [shims, tools].join(delimiter);
+    const { details } = await run("lint", "untrusted");
+    expect(String(details.reason)).toContain("the node on monad's PATH");
+    expect(String(details.reason)).toContain("version manager's shim");
   });
 
   test("that node runs is not run without a node outside the worktree, so the worktree's never runs", async () => {

@@ -97,8 +97,9 @@ export type ToolResolution = { argv: string[]; env?: Record<string, string> } | 
  * it runs with untrustedEnv. A script that bun runs is refused, and so is one
  * that node runs when no node is found the same way or that node is bun: bun
  * runs the preload of the bunfig.toml where it runs, which is the pull
- * request's. Without such a tool the answer is a skip that says why, never a
- * fallback.
+ * request's. So is a version manager's shim, as a tool or as its node
+ * (versionManagerShim). Without such a tool the answer is a skip that says
+ * why, never a fallback.
  */
 export function resolveTool(name: string, { trust, cwd }: { trust: TrustLevel; cwd: string }): ToolResolution {
   if (trust === "trusted") {
@@ -120,6 +121,9 @@ export function resolveTool(name: string, { trust, cwd }: { trust: TrustLevel; c
     return {
       skip: `untrusted PR: ${name} is not run: ${found} on monad's PATH leads into the worktree${WIN32 ? " or to no .exe" : ""}, or cannot be followed`,
     };
+  }
+  if (versionManagerShim(found, tool)) {
+    return { skip: `untrusted PR: ${name} (${found}) ${SHIM_REASON}` };
   }
   const refusal = WIN32 ? bunShimRefusal(name, tool, path, worktree) : scriptRefusal(name, tool, path, worktree);
   return refusal === undefined ? { argv: [tool], env: untrustedEnv(path) } : { skip: refusal };
@@ -241,6 +245,26 @@ function untrustedEnv(path: string[]): Record<string, string> {
   return env;
 }
 
+/**
+ * A version manager's dispatcher, which a shim of mise or volta is a link to.
+ * The shims of asdf, mise, pyenv, rbenv, nodenv and proto are in a directory
+ * named shims.
+ */
+const VERSION_MANAGER = /^(mise|rtx|volta-shim|proto|asdf)(\.exe)?$/i;
+
+const SHIM_REASON =
+  "is a version manager's shim, which picks the program it starts from files in the worktree (.tool-versions, where asdf takes a path:, .nvmrc, mise.toml, package.json)";
+
+/**
+ * Whether `found` on PATH, whose real path is `real`, is a version manager's
+ * shim. A shim picks the program it starts from files in the current directory
+ * and above it, which for a tool is the worktree, so the pull request would
+ * choose it.
+ */
+function versionManagerShim(found: string, real: string): boolean {
+  return basename(dirname(found)).toLowerCase() === "shims" || VERSION_MANAGER.test(basename(real));
+}
+
 const BUN_NAME = /^bunx?(-[\w.-]+)?(\.exe)?$/i;
 const NODE_NAME = /^node(js)?(\.exe)?$/i;
 
@@ -295,6 +319,9 @@ function nodeRefusal(name: string, tool: string, path: string[], worktree: strin
   }
   if (BUN_NAME.test(basename(node)) || basename(dirname(node)).toLowerCase().startsWith("bun-node")) {
     return `untrusted PR: ${name} (${tool}) is a script node runs, and the node on monad's PATH, ${found}, is bun, which runs the preload of the worktree's bunfig.toml`;
+  }
+  if (versionManagerShim(found, node)) {
+    return `untrusted PR: ${name} (${tool}) is a script node runs, and the node on monad's PATH, ${found}, ${SHIM_REASON}`;
   }
   return undefined;
 }
