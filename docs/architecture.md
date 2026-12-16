@@ -92,6 +92,15 @@ anyone asked for: with `log.diffMerges=remerge` in the user's config, a `git sho
 reads, merges each merge commit again. What stays on is what git runs only to sign or check a
 signature, or to reach a remote.
 
+The settings reach only git that keeps the vendor's environment. Claude Code also runs git of its
+own before the first turn, for the git status in its system prompt, and puts settings of its own
+in place of monad's: those keep hooks, the fsmonitor and the repository's own filters off, but not
+the filters of the user's global config. So an untrusted session's vendor starts with that git
+switched off (`includeGitInstructions: false`), and its system prompt has no git status and no
+commit instructions. A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
+`XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL` changes the settings for every command the vendor's shell
+runs; that is the user's own code, like the user's own Claude Code hooks, and it is not covered.
+
 The vendor of a trusted session gets none of these settings. Its worktree already runs code with no human (the install, the
 checks, `bun run test`), so there code the agent or the pull request wrote can also run through
 git, and the user's own hooks run on its commits.

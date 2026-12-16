@@ -40,11 +40,18 @@ const USER_CONFIG_META = {
   },
 };
 
-/** The options every other session gets. */
-const USER_TIER_ONLY_META = {
+/**
+ * The options an untrusted session gets: the user tier only, and no git of
+ * the vendor's own before a turn.
+ */
+const UNTRUSTED_META = {
   claudeCode: {
     options: {
-      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      settings: {
+        remoteControlAtStartup: false,
+        disableAutoMode: "disable",
+        includeGitInstructions: false,
+      },
       allowDangerouslySkipPermissions: false,
       settingSources: ["user"],
       strictMcpConfig: true,
@@ -166,7 +173,7 @@ describe("session/new from an ACP client", () => {
     mkdirSync(worktree, { recursive: true });
     const sessionId = await newSession(worktree);
     expect((await storedSession(sessionId))?.trust).toBe("untrusted");
-    expect(recordedMeta(worktree)).toEqual([USER_TIER_ONLY_META]);
+    expect(recordedMeta(worktree)).toEqual([UNTRUSTED_META]);
   }, 20_000);
 
   test("through a symlink into the worktrees root: untrusted, with the user tier only", async () => {
@@ -177,6 +184,6 @@ describe("session/new from an ACP client", () => {
     const sessionId = await newSession(link);
     expect((await storedSession(sessionId))?.trust).toBe("untrusted");
     // The vendor runs in the link; its recording lands in the real directory.
-    expect(recordedMeta(worktree)).toEqual([USER_TIER_ONLY_META]);
+    expect(recordedMeta(worktree)).toEqual([UNTRUSTED_META]);
   }, 20_000);
 });

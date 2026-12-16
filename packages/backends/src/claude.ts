@@ -204,10 +204,29 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  *   stops every MCP server monad did not pass in mcpServers, the project
  *   `.mcp.json` included. monad-checks arrives through mcpServers and keeps
  *   working (its permission requests still name source "dynamic").
+ * - For any session whose trust is not "trusted",
+ *   `settings.includeGitInstructions: false`, flag-tier too. Otherwise Claude
+ *   Code runs git of its own before the first turn, for the git status in its
+ *   system prompt (`status --short`, `log --oneline -n 5`, `rev-parse`,
+ *   `config --worktree --list`), with a GIT_CONFIG_COUNT of its own in place of
+ *   vendorGitEnv's. Measured on 2.1.341, which adapter 0.117.1 carries: those
+ *   settings keep hooks, the fsmonitor and the repository's own filters off,
+ *   and leave the user's global filters on, so `git status` ran the pull
+ *   request's code through one (packages/backends/test/vendor-startup-git.test.ts).
+ *   The cost: no commit and pull request instructions and no git status in
+ *   the vendor's system prompt. Git the agent runs through its shell tool
+ *   still gets vendorGitEnv.
  */
 export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
+  const settings: Record<string, unknown> = {
+    remoteControlAtStartup: false,
+    disableAutoMode: "disable",
+  };
+  if (session.trust !== "trusted") {
+    settings.includeGitInstructions = false;
+  }
   const options: Record<string, unknown> = {
-    settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+    settings,
     allowDangerouslySkipPermissions: false,
   };
   if (!vendorMayLoadProjectConfig(session)) {
@@ -440,9 +459,9 @@ export function defaultChildEnv(
 
 /**
  * What a session's vendor child gets on top of `env`, its environment, on
- * every OS, so that git started anywhere below it runs nothing the worktree
- * (`cwd`) supplies (decision record 0009): engine's safeGitEnv, which monad's
- * own git commands use too.
+ * every OS, so that git started below it with that environment runs nothing
+ * the worktree (`cwd`) supplies (decision record 0009): engine's safeGitEnv,
+ * which monad's own git commands use too.
  *
  * The hooks and drivers to turn off are the ones the child's git will read, so
  * the child's environment (its HOME above all) says where the config files are.
@@ -454,6 +473,13 @@ export function defaultChildEnv(
  * never sees it, and git runs hooks and an fsmonitor on that too. The
  * settings also hold for what a human approves: a `git commit` in an
  * untrusted session runs no hook, the user's own included.
+ *
+ * They hold only for git that keeps this environment. Claude Code's own git
+ * for the status in its system prompt puts a GIT_CONFIG_COUNT of its own in
+ * their place, so vendorSessionMeta turns that git off for an untrusted
+ * session. A shell startup file of the user's that sets GIT_CONFIG_COUNT,
+ * XDG_CONFIG_HOME or GIT_CONFIG_GLOBAL changes them for every command the
+ * vendor's shell runs; that is the user's own code, and it is not covered.
  *
  * A trusted session gets none of them, on purpose. Its worktree already runs
  * code with no human (the install's lifecycle scripts, the checks, `bun run
