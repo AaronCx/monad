@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import type {
@@ -713,7 +713,7 @@ describe("resolveClaudeAgentBin", () => {
   }
 
   test("searches the checkout's backends package, then the vendor tree, never the working directory", () => {
-    const home = "/tmp/monad-vendor-roots-test";
+    const home = resolve("/tmp/monad-vendor-roots-test");
     expect(claudeAgentSearchRoots({ MONAD_HOME: home })).toEqual([
       join(import.meta.dir, ".."),
       join(home, "vendor"),
@@ -723,7 +723,7 @@ describe("resolveClaudeAgentBin", () => {
   test("a compiled monadd searches only the vendor tree", () => {
     // Verify finding V2-2: inside the binary import.meta.dir is /$bunfs/root,
     // and resolving from there went through the daemon's working directory.
-    const home = "/tmp/monad-vendor-roots-test";
+    const home = resolve("/tmp/monad-vendor-roots-test");
     expect(claudeAgentSearchRoots({ MONAD_HOME: home }, "/$bunfs/root")).toEqual([join(home, "vendor")]);
   });
 
@@ -731,7 +731,7 @@ describe("resolveClaudeAgentBin", () => {
     // Bun's standalone root on Windows is B:\~BUN\ (StandaloneModuleGraph
     // base_path), with B:/~BUN/ as its public spelling. A B: drive is
     // something a user can map, so it is never a search root.
-    const home = "/tmp/monad-vendor-roots-test";
+    const home = resolve("/tmp/monad-vendor-roots-test");
     for (const moduleDir of ["B:\\~BUN\\root", "B:/~BUN/root", "b:\\~bun\\root"]) {
       expect([moduleDir, claudeAgentSearchRoots({ MONAD_HOME: home }, moduleDir)]).toEqual([
         moduleDir,

@@ -10,6 +10,7 @@ import {
   isExecAllowlistInput,
 } from "../src/policy.ts";
 import { FakeFs } from "./fixtures/fake-fs.ts";
+import { nativePath } from "./fixtures/native-path.ts";
 
 /**
  * Verify pass F2: the allowlist inputs rule (decision record 0009) compared
@@ -65,11 +66,11 @@ describe("an allowlist input under a name the filesystem matches to it", () => {
     // an HFS+ volume each opens package.json, bun.lock or .git/config.
     for (const ignorable of HFS_IGNORABLE) {
       for (const path of [
-        `/wt/pack${ignorable}age.json`,
+        nativePath(`/wt/pack${ignorable}age.json`),
         `${ignorable}package.json`,
         `C:\\wt\\bun.lo${ignorable}ck`,
-        `/wt/.g${ignorable}it/config`,
-        `/wt/package.json${ignorable}`,
+        nativePath(`/wt/.g${ignorable}it/config`),
+        nativePath(`/wt/package.json${ignorable}`),
       ]) {
         const label = JSON.stringify(path);
         expect([label, isExecAllowlistInput(path), edited(path)]).toEqual([label, true, true]);
@@ -78,7 +79,7 @@ describe("an allowlist input under a name the filesystem matches to it", () => {
   });
 
   test("so are the other default ignorable code points, which Linux casefold directories dropped", () => {
-    for (const path of ["/wt/pack\u200bage.json", "/wt/pack\u00adage.json", "/wt/yarn\u2060.lock"]) {
+    for (const path of ["/wt/pack\u200bage.json", "/wt/pack\u00adage.json", "/wt/yarn\u2060.lock"].map(nativePath)) {
       const label = JSON.stringify(path);
       expect([label, isExecAllowlistInput(path), edited(path)]).toEqual([label, true, true]);
     }
@@ -86,7 +87,8 @@ describe("an allowlist input under a name the filesystem matches to it", () => {
 
   test("a look-alike that no filesystem folds stays out", () => {
     // U+0430 is Cyrillic a, U+2010 a hyphen.
-    for (const path of ["/wt/p\u0430ckage.json", "/wt/pack-age.json", "/wt/package\u2010lock.json"]) {
+    const names = ["/wt/p\u0430ckage.json", "/wt/pack-age.json", "/wt/package\u2010lock.json"];
+    for (const path of names.map(nativePath)) {
       const label = JSON.stringify(path);
       expect([label, isExecAllowlistInput(path), edited(path)]).toEqual([label, false, false]);
     }

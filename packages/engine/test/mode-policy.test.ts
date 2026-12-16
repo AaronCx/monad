@@ -37,6 +37,7 @@ import {
   withoutKind,
   writeRequest,
 } from "./fixtures/claude-agent-acp-0.117.1.ts";
+import { nativePath } from "./fixtures/native-path.ts";
 
 const SESSION_ID = Bun.randomUUIDv7();
 
@@ -438,7 +439,7 @@ describe("editedExecAllowlistInputs", () => {
   test("a granted package.json edit counts", () => {
     expect(
       editedExecAllowlistInputs([
-        requested({ kind: "edit", locations: [{ path: "/wt/package.json" }] }),
+        requested({ kind: "edit", locations: [{ path: nativePath("/wt/package.json") }] }),
         resolved("call-1", "allow"),
       ]),
     ).toBe(true);
@@ -447,14 +448,14 @@ describe("editedExecAllowlistInputs", () => {
   test("a granted source edit does not", () => {
     expect(
       editedExecAllowlistInputs([
-        requested({ kind: "edit", locations: [{ path: "/wt/src/a.ts" }] }),
+        requested({ kind: "edit", locations: [{ path: nativePath("/wt/src/a.ts") }] }),
         resolved("call-1", "allow"),
       ]),
     ).toBe(false);
   });
 
   test("a rejected package.json edit does not, and an unresolved one does not yet", () => {
-    const pending = requested({ kind: "edit", locations: [{ path: "/wt/package.json" }] });
+    const pending = requested({ kind: "edit", locations: [{ path: nativePath("/wt/package.json") }] });
     expect(editedExecAllowlistInputs([pending, resolved("call-1", "reject")])).toBe(false);
     expect(editedExecAllowlistInputs([pending])).toBe(false);
   });
@@ -468,7 +469,7 @@ describe("editedExecAllowlistInputs", () => {
   test("a granted edit whose selected option is not in the request counts", () => {
     expect(
       editedExecAllowlistInputs([
-        requested({ kind: "edit", locations: [{ path: "/wt/bun.lock" }] }),
+        requested({ kind: "edit", locations: [{ path: nativePath("/wt/bun.lock") }] }),
         resolved("call-1", "some-option-nobody-offered"),
       ]),
     ).toBe(true);
@@ -477,7 +478,7 @@ describe("editedExecAllowlistInputs", () => {
   test("executes and reads are not edits, whatever they name", () => {
     expect(
       editedExecAllowlistInputs([
-        requested({ kind: "read", locations: [{ path: "/wt/package.json" }] }),
+        requested({ kind: "read", locations: [{ path: nativePath("/wt/package.json") }] }),
         resolved("call-1", "allow"),
         requested({ kind: "execute", rawInput: { command: "cat package.json" } }),
         resolved("call-1", "allow"),
@@ -1261,7 +1262,7 @@ describe("a missing tool kind is the least trusted kind", () => {
   test("a granted request with no kind counts as an edit of the allowlist inputs", () => {
     // Its locations name a plain source file, but with no kind monad cannot
     // say what the call did with them.
-    const params = withoutKind(writeRequest("/wt"));
+    const params = withoutKind(writeRequest(nativePath("/wt")));
     const requested = { kind: "permission_requested", payload: params };
     const resolution = (optionId: string) => ({
       kind: "permission_resolved",
@@ -1275,7 +1276,7 @@ describe("a missing tool kind is the least trusted kind", () => {
     expect(editedExecAllowlistInputs([requested, resolution("reject")])).toBe(false);
     expect(editedExecAllowlistInputs([requested])).toBe(false);
     // The same request with its kind is a plain source edit and does not count.
-    const withKind = { kind: "permission_requested", payload: writeRequest("/wt") };
+    const withKind = { kind: "permission_requested", payload: writeRequest(nativePath("/wt")) };
     expect(editedExecAllowlistInputs([withKind, resolution("allow-once")])).toBe(false);
   });
 });
@@ -1611,7 +1612,7 @@ describe("a contradicted or unreadable vendor name never makes a request more tr
   });
 
   test("a granted request of unknown kind counts when it may have touched an allowlist input", () => {
-    const write = writeRequest("/wt");
+    const write = writeRequest(nativePath("/wt"));
     const unknownKind: Array<[string, RequestPermissionRequest]> = [
       ["Write labeled read", withToolCall(write, { kind: "read" })],
       [
@@ -1631,9 +1632,9 @@ describe("a contradicted or unreadable vendor name never makes a request more tr
       },
     ];
     for (const [label, base] of unknownKind) {
-      const onManifest = withToolCall(base, { locations: [{ path: "/wt/package.json" }] });
+      const onManifest = withToolCall(base, { locations: [{ path: nativePath("/wt/package.json") }] });
       const noLocations = withToolCall(base, { locations: [] });
-      const onSource = withToolCall(base, { locations: [{ path: "/wt/src/a.ts" }] });
+      const onSource = withToolCall(base, { locations: [{ path: nativePath("/wt/src/a.ts") }] });
       expect([label, editedExecAllowlistInputs(granted(onManifest))]).toEqual([label, true]);
       expect([label, editedExecAllowlistInputs(granted(noLocations))]).toEqual([label, true]);
       expect([label, editedExecAllowlistInputs(granted(onSource))]).toEqual([label, false]);
@@ -1643,7 +1644,7 @@ describe("a contradicted or unreadable vendor name never makes a request more tr
     const read = withToolCall(write, {
       name: "Read",
       kind: "read",
-      locations: [{ path: "/wt/package.json" }],
+      locations: [{ path: nativePath("/wt/package.json") }],
     });
     expect(editedExecAllowlistInputs(granted(read))).toBe(false);
   });

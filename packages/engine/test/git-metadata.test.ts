@@ -18,6 +18,7 @@ import {
 import { type BackendHooks, type SessionBackend, SessionManager } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 import { FakeFs } from "./fixtures/fake-fs.ts";
+import { nativePath } from "./fixtures/native-path.ts";
 
 /**
  * status.md finding 7: the fix policy and a worktree's `.git` entry. In a
@@ -193,17 +194,18 @@ describe("a .git edit granted by any route stops the allowlist", () => {
   test("isExecAllowlistInput counts .git in any spelling, anywhere in the path", () => {
     for (const path of [
       ".git",
-      "/wt/.git",
-      "/wt/.git/config",
+      nativePath("/wt/.git"),
+      nativePath("/wt/.git/config"),
       "C:\\wt\\.GIT\\hooks\\pre-commit",
-      "/wt/.git./config",
-      "/wt/.git::$DATA",
-      "/wt/sub/.git",
+      nativePath("/wt/.git./config"),
+      nativePath("/wt/.git::$DATA"),
+      nativePath("/wt/sub/.git"),
     ]) {
       expect([path, isExecAllowlistInput(path)]).toEqual([path, true]);
       expect([path, editedExecAllowlistInputs(granted(path))]).toEqual([path, true]);
     }
-    for (const path of ["/wt/.gitignore", "/wt/.github/workflows/ci.yml", "/wt/src/git.ts"]) {
+    const others = ["/wt/.gitignore", "/wt/.github/workflows/ci.yml", "/wt/src/git.ts"];
+    for (const path of others.map(nativePath)) {
       expect([path, isExecAllowlistInput(path)]).toEqual([path, false]);
     }
   });
@@ -221,7 +223,7 @@ describe("a .git edit granted by any route stops the allowlist", () => {
   test("a request of unknown kind naming .git counts once granted", () => {
     // A Write labeled read is of unknown kind: forwarded in fix, and counted
     // when its locations include an allowlist input.
-    expect(editedExecAllowlistInputs(granted("/wt/.git", { name: "Write", kind: "read" }))).toBe(true);
+    expect(editedExecAllowlistInputs(granted(nativePath("/wt/.git"), { name: "Write", kind: "read" }))).toBe(true);
   });
 
   test("granted by a human in interactive mode, then fix: allowlisted git commands forward", async () => {
