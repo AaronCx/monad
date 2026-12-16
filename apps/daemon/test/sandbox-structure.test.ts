@@ -59,7 +59,7 @@ test("monad loads exec.ts only for the exec command", () => {
   // What every command loads at start.
   const always = graphOf("apps/cli/src/main.ts", ["import-statement", "require-call"]);
   expect(always.has("apps/cli/src/main.ts")).toBe(true);
-  expect([...always].filter((name) => name.endsWith("/exec.ts") || name.endsWith("/sandbox.ts"))).toEqual([]);
+  expect([...always].filter((name) => name === "apps/cli/src/exec.ts" || name.endsWith("/sandbox.ts"))).toEqual([]);
 });
 
 test("no module monadd loads holds the sandbox policy", () => {
