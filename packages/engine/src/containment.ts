@@ -87,13 +87,6 @@ const WIN32_DEVICE_NAMES = new Set([
 const WIN32_FORBIDDEN_CHARS = new Set([":", "*", "?", '"', "<", ">", "|"]);
 
 /**
- * False for a component Windows would not take as written: a colon (an
- * alternate data stream, or a drive in the middle of a path), a wildcard or
- * other reserved character, a control character, a trailing dot or space
- * (Win32 strips them, so `package.json.` opens `package.json`), or a device
- * name.
- */
-/**
  * `text` without the run of `chars` at its end, cut by hand: a pattern like
  * /[. ]+$/ backtracks for as long as a run in the middle of a name a model
  * wrote is, which is quadratic.
@@ -106,6 +99,13 @@ function trimEnd(text: string, chars: string): string {
   return text.slice(0, end);
 }
 
+/**
+ * False for a component Windows would not take as written: a colon (an
+ * alternate data stream, or a drive in the middle of a path), a wildcard or
+ * other reserved character, a control character, a trailing dot or space
+ * (Win32 strips them, so `package.json.` opens `package.json`), or a device
+ * name.
+ */
 function win32ComponentAccepted(name: string): boolean {
   for (const char of name) {
     if (WIN32_FORBIDDEN_CHARS.has(char) || char.charCodeAt(0) < 0x20) {
