@@ -96,12 +96,13 @@ The tool-driven checks depend on what is in the repo:
   (`pyproject.toml`), and swiftlint (`.swiftlint.yml`), scoped to the lintable changed files.
 - `typecheck` covers a `typecheck` or `type-check` package script, else `tsconfig.json` via
   `tsc --noEmit`, else pyright or mypy when `pyproject.toml` is present and one of them is on
-  PATH. It is not diff-scoped: type errors propagate out of the diff.
+  PATH (trusted runs only). It is not diff-scoped: type errors propagate out of the diff.
 - `build` and `test` detect package scripts first, then `Package.swift` (`swift build`,
   `swift test`), then Python. Both are off by default and only run in the `full` profile.
 
 So a Swift repo such as a+Terminal gets secrets, file patterns, dependency review, agent
-patterns, and swiftlint; a Python repo gets those plus ruff and pyright or mypy.
+patterns, and swiftlint; a Python repo gets those plus ruff and pyright or mypy. In a review of
+an untrusted PR, fewer run: see [Untrusted reviews](#untrusted-reviews).
 
 ## Extension points
 
@@ -109,15 +110,18 @@ Two functions decide what a repo's toolchain is. Both are plain detectors over t
 so adding a tool is a small edit plus a test, not a new plugin system.
 
 - **Linters: `detectLinter(cwd)` in `packages/checks/src/checks/lint.ts`.** It returns
-  `{ kind, commandPrefix }` for the first config file it finds, and the check appends the
-  changed lintable files to the prefix. To add a linter, add its config-file probe and command
-  prefix there, and add the file extensions it owns to `LINTABLE_EXTENSIONS` in the same file.
-  Detection order is the order of the probes, so put the more specific config first.
+  `{ kind, tool, args }` for the first config file it finds, and the check appends the
+  changed lintable files to the arguments. To add a linter, add its config-file probe, tool
+  name and arguments there, and add the file extensions it owns to `LINTABLE_EXTENSIONS` in the
+  same file. Detection order is the order of the probes, so put the more specific config first.
 - **Type checkers: `detectTypechecker(cwd)` in
-  `packages/checks/src/checks/typecheck.ts`.** It returns a command to run or a skip note, in
-  the order package script, `tsconfig.json`, pyright or mypy. Output is parsed by
+  `packages/checks/src/checks/typecheck.ts`.** It returns a tool and its arguments, or a skip
+  note, in the order package script, `tsconfig.json`, pyright or mypy. Output is parsed by
   `parseTscOutput`, which understands the `file(line,col): error TSxxxx:` shape; a checker that
   prints something else needs its own parser beside it.
+- **How a tool starts: `resolveTool(name, { trust, cwd })` in `packages/checks/src/exec.ts`.**
+  A detector names the tool; this decides where it comes from (see below). A new tool whose
+  trusted runs should go through `bunx` goes in its `VIA_BUNX` set.
 
 Any repo can skip detection entirely by setting the command in `.monad.yml`:
 
@@ -138,21 +142,41 @@ and `typecheck` fall back to detection and `build` and `test` do not run at all.
 Detection reads the worktree too, so it is bounded the same way. An untrusted run uses only
 detections whose command line monad chose and whose configuration can neither carry code nor name
 a file to write: it will not run `bun run typecheck` (the PR writes `scripts.typecheck`), it will
-not run `mypy` (the PR writes its `plugins`), it will not run `eslint` (every eslint config format
-loads its parser and plugins out of the tree being linted, and a flat config IS JavaScript), and it
-will not run `swiftlint` (its `write_baseline` overwrites any file). What is left for an untrusted
-PR is `tsc`, `pyright`, `biome`, and `ruff`. `tsc` runs with its build info and its trace switched
-off, and `ruff` with its fixes and its cache switched off, since the PR's config could aim each at a
-file outside the worktree. No linter gets a file that is, or lies behind, a symlink. When nothing
-qualifies the check reports a skip that says what was refused.
+not run `mypy` (the PR writes its `plugins`), it will not run `pyright` (it starts a Python
+interpreter, and nothing shows the PR's config cannot choose it), it will not run `eslint` (every
+eslint config format loads its parser and plugins out of the tree being linted, and a flat config
+IS JavaScript), and it will not run `swiftlint` (its `write_baseline` overwrites any file). What is
+left for an untrusted PR is `tsc`, `biome`, and `ruff`. `tsc` runs with its build info and its
+trace switched off, and `ruff` with its fixes and its cache switched off, since the PR's config
+could aim each at a file outside the worktree. No linter gets a file that is, or lies behind, a
+symlink. When nothing qualifies the check reports a skip that says what was refused.
 
-How the tool itself is found is not bounded yet, and until it is, an untrusted run of `lint` or
-`typecheck` can still run the pull request's code. `bunx` prefers a `node_modules/.bin` the pull
-request committed. And where the process running the checks (monadd, or `monad checks
---untrusted`) has no `node` on its PATH, `bunx` starts the tool it downloads with bun, which loads
-the worktree's `bunfig.toml` and runs its `preload`. Unit 3 of R1 replaces `bunx` with a resolved
-absolute path. Until then `node` on the daemon's PATH closes the second route and nothing closes
-the first.
+How the tool is found is bounded too (`resolveTool`). A trusted run starts `biome` and `tsc`
+through `bunx`, which takes the repo's own `node_modules/.bin` first, and the rest by name. An
+untrusted run never uses `bunx`, since a PR can commit that `node_modules/.bin`, and takes nothing
+from the worktree:
+
+- The tool is looked up only in the directories of the PATH of the process running the checks
+  (monadd, or `monad checks --untrusted`) that are absolute (on Windows a drive path), exist, and
+  are outside the worktree once links are followed. An empty or relative PATH entry is dropped:
+  for the tool it would name the worktree.
+- The tool's own file must be outside the worktree once links are followed, and on Windows it
+  must be a `.exe`: a `.cmd` or `.bat` runs in `cmd.exe`, which looks in the worktree first.
+- A script that bun runs is not run, since bun runs the `preload` of the worktree's
+  `bunfig.toml`. A script that node runs is not run when no `node` is found the same way, or when
+  that `node` is bun. A Bun shim on Windows (an `.exe` beside a `.bunx` file) is judged by what it
+  starts. A version manager's shim (asdf, mise, pyenv, volta and the like) is not run either,
+  as the tool or as its `node`: it picks the program from files in the worktree.
+- The tool runs with a small environment of its own, not monad's: `HOME`, `TMPDIR` and the
+  locale (on Windows the system and profile directories, plus
+  `NoDefaultCurrentDirectoryInExePath=1`), and the PATH above. No API key or token, no
+  `NODE_OPTIONS`, `BUN_*` or `npm_config_*`, and nothing like `BIOME_BINARY` that picks a program.
+
+When no tool qualifies, the check is skipped, and the reason names the tool and says why. On a
+machine with no `biome`, `tsc` or `ruff` installed outside any repo, untrusted lint and typecheck
+are therefore always skipped. Every place that prints the result says "skipped" with the reason,
+never a bare pass. A command that could not start at all (no such program) fails its check with
+the system's reason.
 
 ## Untrusted reviews
 
@@ -166,7 +190,7 @@ the first.
 | dependency install | as configured | skipped unless `--install` |
 | `secrets`, `file_patterns`, `agent_patterns` | run | run |
 | `dependencies` | run; the audit runs in the worktree | run; the audit sees a copy of the lockfile and of every `package.json`, never the PR's `.npmrc`, `bunfig.toml` or `.env`, which could send your credentials to a registry of its own |
-| `lint`, `typecheck` | run, detected or configured | run, detected only, and only detections whose command line and config cannot execute PR-authored code or write where the PR's config says; honest about a missing install. How `bunx` finds and starts the tool is still open (see above) |
+| `lint`, `typecheck` | run, detected or configured; `biome` and `tsc` through `bunx` | run, detected only, and only detections whose command line and config cannot execute PR-authored code or write where the PR's config says; the tool only from monad's PATH outside the worktree, never `bunx`, with a small environment; skipped, with the reason, where there is none (see above) |
 | `build`, `test` | run in the full profile | never; reported as a pass whose reason names the trust level |
 | agent `run_checks` profile | as asked | forced to fast, with the reason in the result |
 | the PR's `.claude/settings*.json` (hooks, permission rules) and `.mcp.json` | not loaded | not loaded |
