@@ -934,6 +934,16 @@ describe("a model server that a server command manages", () => {
     expect(existsSync(statusFile())).toBe(false);
   });
 
+  test("a try that also stopped the run counts as a stop, not as a void", async () => {
+    during = () => {
+      server.set(llama.url);
+      docker.up = false;
+    };
+    expect(await go({ tasks: 1 })).toBe("Docker stopped answering during a trial");
+    expect(attemptLog()).toMatchObject([{ stop: "Docker stopped answering during a trial" }]);
+    expect(voidKinds()).toEqual([null]);
+  });
+
   test("a server command that ends stops the run", async () => {
     server.end("the server command ended (exit code 1)");
     expect(await go({ tasks: 1 })).toBe("the server command ended (exit code 1)");

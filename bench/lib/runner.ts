@@ -595,14 +595,6 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     const load = plan.load
       ? { mean: round2(loads.reduce((sum, value) => sum + value, 0) / loads.length), max: round2(Math.max(...loads)) }
       : null;
-    const busy = load !== null && plan.load !== null && load.mean > plan.load.void * plan.load.cpus;
-    const voided: VoidKind | undefined = stop
-      ? undefined
-      : serverLost()
-        ? "server"
-        : busy && loadVoids(specKey(spec)) < MAX_LOAD_VOIDS
-          ? "load"
-          : undefined;
     const trialName = trialDirectory(jobDir);
     const { images, outOfMemory, interrupted } = await containers(trialName);
     const expected = readImages(runDir);
@@ -616,6 +608,15 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       await discardJob(jobDir);
       throw error;
     }
+    // A try that stopped the run counts, see countTries; any other may be void.
+    const busy = load !== null && plan.load !== null && load.mean > plan.load.void * plan.load.cpus;
+    const voided: VoidKind | undefined = stop
+      ? undefined
+      : serverLost()
+        ? "server"
+        : busy && loadVoids(specKey(spec)) < MAX_LOAD_VOIDS
+          ? "load"
+          : undefined;
     const result = readHarborResult(jobDir);
     // Harbor only warns when it cannot remove a container, and an agent left
     // behind would slow down every later trial. A try cut short for the model
