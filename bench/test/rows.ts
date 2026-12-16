@@ -94,6 +94,7 @@ export function run(name: string, rows: Row[], plan: Partial<Plan> = {}, finishe
       finished_at: finished ? new Date(started + 12 * 3600_000).toISOString() : null,
       repeats: {},
       voids: {},
+      dropped: {},
       repairs: [],
     },
   };

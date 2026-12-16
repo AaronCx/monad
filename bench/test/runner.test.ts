@@ -68,6 +68,8 @@ let during: (call: Call, jobDir: string) => void;
 let install: (() => Promise<void>) | undefined;
 /** How long the tests take. */
 let testsMs: number;
+/** Fields that the fake harness adds to its requests. */
+let extra: object;
 let stop: AbortController;
 /** The 1-minute load average this machine reports. */
 let load: number;
@@ -91,6 +93,7 @@ beforeEach(() => {
   during = () => {};
   install = undefined;
   testsMs = 0;
+  extra = {};
   stop = new AbortController();
   load = 3;
   loadWaitMs = 50;
@@ -126,7 +129,7 @@ function fakeHarbor(configPath: string): HarborJob {
   const ask = () =>
     fetch(`${url}/chat/completions`, {
       method: "POST",
-      body: JSON.stringify({ messages: [], temperature: 0 }),
+      body: JSON.stringify({ messages: [], temperature: 0, ...extra }),
     }).then((answer) => answer.text());
 
   const work = async (): Promise<void> => {
@@ -243,6 +246,7 @@ function go(setup: Setup = {}) {
     finished_at: null,
     repeats: {},
     voids: {},
+    dropped: {},
     repairs: [],
   };
   // Like run.ts: a second start goes on with the run file of the first.
@@ -341,6 +345,13 @@ describe("a run", () => {
     ]);
     expect(rows().filter((row) => row.monad_commit === CHANGE)).toHaveLength(4);
     expect(rows().filter((row) => row.harness === "pi").every((row) => row.monad_commit === null)).toBe(true);
+  });
+
+  test("counts per harness the fields of requests that the proxy did not pass on", async () => {
+    extra = { logit_bias: { "1": 5 }, grammar: "root ::= x" };
+    expect(await go({ tasks: 2 })).toBeUndefined();
+    expect(llama.requests.some((request) => "logit_bias" in request || "grammar" in request)).toBe(false);
+    expect(runFile().dropped).toEqual({ "pi 1.10.0": { logit_bias: 2, grammar: 2 } });
   });
 
   test("a timed out agent cannot use the model while the tests run", async () => {

@@ -25,6 +25,7 @@ const usage: TrialUsage = {
   late: 0,
   queued: 0,
   queue_ms: 0,
+  dropped: {},
 };
 type Over = Partial<Omit<Evidence, "result" | "usage">> & { usage?: Partial<TrialUsage> };
 const judge = (

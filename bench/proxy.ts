@@ -5,7 +5,10 @@
  * all harnesses, from what the model server itself reports. And every request
  * carries the same model name, settings (sampling, reasoning effort, thinking
  * budget) and output limit, from bench/models/<name>.json, whatever the harness
- * sent.
+ * sent. Of the rest of a request only the fields on a list are passed on, see
+ * PASSED: a field that changes how the model samples has many names, and a new
+ * one would slip past a list of what to remove. What is dropped is counted by
+ * name.
  *
  * A server with one slot works on one request at a time and queues the rest
  * itself, where nobody can tell which request is whose. So by default the proxy
@@ -16,7 +19,8 @@
  * does not stop a timed out agent inside its container, and without this it would
  * go on using the model while the tests run.
  *
- * Request and response text passes through and is never kept, only numbers are.
+ * Request and response text passes through and is never kept, only numbers are,
+ * and the names of the fields that were dropped.
  */
 import { randomBytes } from "node:crypto";
 import type { Json } from "./lib/harnesses.ts";
@@ -56,6 +60,8 @@ export interface TrialUsage {
   /** Requests that waited for an earlier one of the same trial to finish, and how long in all. */
   queued: number;
   queue_ms: number;
+  /** Fields of the trial's requests that were not passed on, by name, and how often. */
+  dropped: Record<string, number>;
 }
 
 export interface ProxyOptions {
@@ -89,49 +95,63 @@ export interface CountingProxy {
 
 const API = { "chat/completions": "max_tokens", responses: "max_output_tokens" } as const;
 
-/** Removed from every request, because they change how the model answers. The model's own settings are added. */
-const MODEL_SETTINGS = [
-  "temperature",
-  "top_p",
-  "top_k",
-  "min_p",
-  "top_a",
-  "typical_p",
-  "presence_penalty",
-  "frequency_penalty",
-  "repeat_penalty",
-  "repetition_penalty",
-  "mirostat",
-  "samplers",
-  // A fixed seed would turn three trials into one trial counted three times.
-  "seed",
-  // Thinking is a server setting here. A harness that turns it off or down would
-  // run a different model.
-  "reasoning",
-  "reasoning_effort",
-  "reasoning_budget",
-  "thinking_budget_tokens",
-  "enable_thinking",
-  "thinking",
-  "chat_template_kwargs",
-];
+/**
+ * The fields of a request that are passed on as the harness sent them: what it
+ * asks and how the answer comes, never how the model samples or how long it
+ * thinks. The model name, the output limit and the settings of the model file
+ * are set by the proxy. Anything else is dropped and counted. The lists hold what
+ * the six harnesses sent when they were measured (harnesses.md), and the fields
+ * of the same kind that their APIs have.
+ */
+const PASSED: Record<keyof typeof API, string[]> = {
+  "chat/completions": [
+    ...["messages", "tools", "tool_choice", "parallel_tool_calls", "stream", "stream_options"],
+    ...["response_format", "stop", "store", "metadata"],
+  ],
+  responses: [
+    ...["input", "instructions", "previous_response_id", "tools", "tool_choice", "parallel_tool_calls", "stream"],
+    // Only text.format: text.verbosity changes how long the model writes.
+    ...["text", "include", "store", "metadata"],
+    // codex sends these. A server uses them for its cache or its logs, if at all.
+    ...["prompt_cache_key", "client_metadata"],
+  ],
+};
+
+/** A dropped field is counted under its name only when that is a plain one: a name is all that is kept of it. */
+const PLAIN_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 
 type Body = Record<string, any>;
 
-/** Makes a request equal to every other harness's in all but its content. */
+/**
+ * Makes a request equal to every other harness's in all but its content. The
+ * names of the fields it drops go into `dropped`.
+ */
 export function normalize(
   body: Body,
   api: keyof typeof API,
   options: Pick<ProxyOptions, "model" | "settings" | "maxOutputTokens">,
+  dropped: string[] = [],
 ): Body {
-  const result: Body = { ...body };
-  // A request for less output than the limit stays: it is part of how a harness
-  // works (a short title, say) and gives it no advantage.
-  const asked = OUTPUT_LIMITS.map((name) => body[name]).filter((value) => typeof value === "number" && value > 0);
-  for (const name of [...MODEL_SETTINGS, ...OUTPUT_LIMITS, ...Object.keys(options.settings)]) delete result[name];
   const { reasoning_effort: effort, ...settings } = options.settings;
   // The Responses API has its own field for the effort.
   const reasoning = effort === undefined ? {} : api === "responses" ? { reasoning: { effort } } : { reasoning_effort: effort };
+  // Set by the proxy: a harness's own value of these goes without a word.
+  const replaced = new Set(["model", ...OUTPUT_LIMITS, ...Object.keys(options.settings), ...Object.keys(reasoning)]);
+  const result: Body = {};
+  for (const [name, value] of Object.entries(body)) {
+    if (!PASSED[api].includes(name)) {
+      if (!replaced.has(name)) dropped.push(name);
+    } else if (name !== "text") result[name] = value;
+    else if (typeof value !== "object" || value === null || Array.isArray(value)) dropped.push(name);
+    else {
+      const { format, ...rest } = value;
+      dropped.push(...Object.keys(rest).map((key) => `text.${key}`));
+      if (format !== undefined) result.text = { format };
+    }
+  }
+  // A request for less output than the limit stays: it is part of how a harness
+  // works (a short title, say) and gives it no advantage.
+  const asked = OUTPUT_LIMITS.map((name) => body[name]).filter((value) => typeof value === "number" && value > 0);
   return {
     ...result,
     ...settings,
@@ -257,6 +277,7 @@ export function startProxy(options: ProxyOptions): CountingProxy {
       ...{ requests: 0, uncounted: 0, refused: 0, failed: 0, server_down: 0, down_at_end: 0, open_at_end: 0, late: 0 },
       ...{ queued: 0, queue_ms: 0 },
     };
+    private dropped: Record<string, number> = {};
     private flights = new Set<Flight>();
     /** Settles when the request that has the turn is finished. */
     private turn: Promise<void> = Promise.resolve();
@@ -287,6 +308,7 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         late: this.tally.late,
         queued: this.tally.queued,
         queue_ms: Math.round(this.tally.queue_ms),
+        dropped: { ...this.dropped },
       };
     }
 
@@ -430,12 +452,18 @@ export function startProxy(options: ProxyOptions): CountingProxy {
       this.flights.add(flight);
       request.signal.addEventListener("abort", () => void flight.cut());
 
+      const dropped: string[] = [];
+      const sent = JSON.stringify(normalize(body, api, options, dropped));
+      for (const name of dropped) {
+        const key = PLAIN_NAME.test(name) ? name : "(a name that is not plain)";
+        this.dropped[key] = (this.dropped[key] ?? 0) + 1;
+      }
       let answer: Response;
       try {
         answer = await fetch(`${base(target)}/${api}`, {
           method: "POST",
           headers: { "content-type": "application/json", ...authorization(target.key) },
-          body: JSON.stringify(normalize(body, api, options)),
+          body: sent,
           signal: connection.signal,
           // A redirect could lead to a server that was never checked.
           redirect: "manual",

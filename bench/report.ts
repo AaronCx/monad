@@ -136,6 +136,20 @@ function endingLines(rows: Row[]): string[] {
   ];
 }
 
+/**
+ * Fields of requests that the proxy did not pass on, by harness. A harness that
+ * needed one of them did not work here as it would elsewhere.
+ */
+function droppedLines({ manifest: { plan, dropped } }: Run): string[] {
+  const lines = plan.harnesses.flatMap(({ id, version }) => {
+    const fields = Object.entries(dropped[harnessName({ id, version })] ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+    if (fields.length === 0) return [];
+    return [`- ${id} ${version.slice(0, 10)}: ${fields.map(([field, count]) => `${field} (${count})`).join(", ")}`];
+  });
+  if (lines.length === 0) return [];
+  return ["", "Fields of requests that the proxy dropped, because they are not on its list:", "", ...lines];
+}
+
 function runSection(run: Run): string[] {
   const { name, manifest, rows } = run;
   const { plan, machine } = manifest;
@@ -170,6 +184,7 @@ function runSection(run: Run): string[] {
     "",
     ...harnessTable(run),
     ...endingLines(rows),
+    ...droppedLines(run),
     "",
     `- Tasks and trials: ${plan.tasks} tasks, ${plan.trials} trials each.`,
     `- Left out for every harness, because they ask for more memory than Docker has here: ${leftOut(plan)}.`,

@@ -128,6 +128,15 @@ describe("the report", () => {
     expect(windows).toContain("- Machine load: not watched, because Windows has no load average.");
   });
 
+  test("names the fields of requests that the proxy dropped, per harness", () => {
+    const both = run("2026-12-20", [...side(BASELINE, twentyFive(3)), ...side("", twentyFive(1), 3, pi)]);
+    expect(renderReport([both])).not.toContain("proxy dropped");
+    both.manifest.dropped = { [harnessName({ id: "pi", version: "1.10.0" })]: { top_k: 4, logit_bias: 12 } };
+    const text = renderReport([both]);
+    expect(text).toContain("Fields of requests that the proxy dropped, because they are not on its list:\n\n- pi 1.10.0: logit_bias (12), top_k (4)\n");
+    expect(text).not.toContain("- monad-native aaaaaaaaaa:");
+  });
+
   test("a try-out is not a result", () => {
     const text = renderReport([run("2026-12-20", side(BASELINE, [3, 3]))]);
     expect(text).toContain("## No results yet");

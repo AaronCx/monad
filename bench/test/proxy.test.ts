@@ -33,7 +33,12 @@ const post = (body: object, path = "chat/completions", init: RequestInit = {}, b
   fetch(`http://127.0.0.1:${proxy.port}${base}/${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: "Bearer something" },
-    body: JSON.stringify({ model: "harness/name", messages: [{ role: "user", content: "a question" }], ...body }),
+    // The Responses API has no messages; its requests give their own input.
+    body: JSON.stringify({
+      model: "harness/name",
+      ...(path === "responses" ? {} : { messages: [{ role: "user", content: "a question" }] }),
+      ...body,
+    }),
     ...init,
   });
 const until = async (done: () => boolean) => {
@@ -42,7 +47,7 @@ const until = async (done: () => boolean) => {
 };
 const nothingWrong = {
   ...{ uncounted: 0, refused: 0, failed: 0, server_down: 0, down_at_end: 0, open_at_end: 0, late: 0 },
-  ...{ queued: 0, queue_ms: 0 },
+  ...{ queued: 0, queue_ms: 0, dropped: {} },
 };
 
 describe("counting", () => {
@@ -118,10 +123,11 @@ describe("counting", () => {
     expect(readCount({ choices: [] })).toBeUndefined();
   });
 
-  test("keeps no text", async () => {
-    await (await post({ stream: true })).text();
-    const usage = await trial.close();
+  test("keeps no text, only numbers and the plain names of the fields it dropped", async () => {
+    await (await post({ stream: true, top_k: 1, "a field with what the model wrote in its name": 1 })).text();
+    const { dropped, ...usage } = await trial.close();
     for (const value of Object.values(usage)) expect(typeof value).toBe("number");
+    expect(dropped).toEqual({ top_k: 1, "(a name that is not plain)": 1 });
   });
 });
 
@@ -354,6 +360,72 @@ describe("one request of a trial at a time", () => {
 
 describe("the same request for every harness", () => {
   const options = { model: "m", settings: { temperature: 0.6, top_k: 20 }, maxOutputTokens: 8192 };
+
+  test("passes on only the fields on its list, and names what it drops", async () => {
+    const dropped: string[] = [];
+    const body = {
+      messages: ["kept"],
+      response_format: { type: "json_object" },
+      // Samplers that llama-server knows and no list of what to remove had.
+      logit_bias: { "1": 5 },
+      dry_multiplier: 0.8,
+      xtc_probability: 0.5,
+      grammar: "root ::= x",
+      n_probs: 3,
+    };
+    expect(normalize(body, "chat/completions", options, dropped)).toEqual({
+      model: "m",
+      messages: ["kept"],
+      response_format: { type: "json_object" },
+      temperature: 0.6,
+      top_k: 20,
+      max_tokens: 8192,
+    });
+    expect(dropped).toEqual(["logit_bias", "dry_multiplier", "xtc_probability", "grammar", "n_probs"]);
+    // The Responses API keeps text.format, and not how long the model writes.
+    dropped.length = 0;
+    const text = { format: { type: "json_schema" }, verbosity: "high" };
+    expect(normalize({ input: "x", text }, "responses", options, dropped)).toMatchObject({ text: { format: { type: "json_schema" } } });
+    expect(dropped).toEqual(["text.verbosity"]);
+    // What reaches the server, and what the trial counts.
+    await (await post({ temperature: 0, logit_bias: { "1": 5 }, grammar: "x" })).json();
+    await (await post({ grammar: "x" })).json();
+    expect(Object.keys(llama.requests[0]!).sort()).toEqual(["max_tokens", "messages", "model", "temperature", "top_p"]);
+    expect((await trial.close()).dropped).toEqual({ logit_bias: 1, grammar: 2 });
+  });
+
+  test("drops nothing that a harness sent when it was measured", () => {
+    // From harnesses.md: the fields each harness sent on hello-world, through
+    // Harbor 0.28.0, besides what the proxy sets itself. monad's are those of its
+    // client (the AI SDK's openai-compatible provider), which nothing configures.
+    const chat = {
+      "terminus-2": ["messages"],
+      opencode: ["messages", "tools", "tool_choice", "stream", "stream_options", "max_tokens"],
+      pi: ["messages", "tools", "stream", "stream_options", "store", "max_completion_tokens"],
+      "mini-swe-agent": ["messages", "tools", "max_tokens"],
+      "monad-native": ["messages", "tools", "tool_choice", "stream", "stream_options", "max_tokens"],
+    };
+    const codex = [
+      ...["input", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "store", "stream", "include"],
+      ...["prompt_cache_key", "client_metadata"],
+    ];
+    const settings = { temperature: 0.6, reasoning_effort: "high" };
+    const sent = (fields: string[]) => Object.fromEntries(["model", ...fields].map((field) => [field, `${field} value`]));
+    const what = (fields: string[], api: "chat/completions" | "responses") => {
+      const dropped: string[] = [];
+      const out = normalize(sent(fields), api, { ...options, settings }, dropped);
+      const lost = fields.filter((field) => !(field in out));
+      return { dropped, lost };
+    };
+    for (const [harness, fields] of Object.entries(chat)) {
+      // Only the output limit is written in the proxy's own field.
+      expect([harness, what(fields, "chat/completions")]).toEqual([
+        harness,
+        { dropped: [], lost: fields.filter((field) => field === "max_completion_tokens") },
+      ]);
+    }
+    expect(what(codex, "responses")).toEqual({ dropped: [], lost: [] });
+  });
 
   test("sets model, sampling and output limit, and drops what a harness chose", () => {
     const body = {

@@ -815,16 +815,19 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
         const final =
           !done.void && (!isInfrastructure(done.outcome) || (tries.get(specKey(spec)) ?? 0) + 1 >= plan.max_attempts);
         const name = harnessName(spec.harness);
+        const dropped = Object.entries(done.proxy.dropped);
+        if (dropped.length > 0) {
+          const counts = manifest.dropped[name] ?? {};
+          for (const [field, count] of dropped) counts[field] = (counts[field] ?? 0) + count;
+          manifest.dropped[name] = counts;
+        }
         if (final) record(spec, done);
         else if (done.void) {
           const voids = manifest.voids[name] ?? { server: 0, load: 0 };
           voids[done.void]++;
           manifest.voids[name] = voids;
-          writeJson(manifestPath(resultsDir, options.name), manifest);
-        } else {
-          manifest.repeats[name] = (manifest.repeats[name] ?? 0) + 1;
-          writeJson(manifestPath(resultsDir, options.name), manifest);
-        }
+        } else manifest.repeats[name] = (manifest.repeats[name] ?? 0) + 1;
+        if (!final || dropped.length > 0) writeJson(manifestPath(resultsDir, options.name), manifest);
         counted ||= !done.void;
         appendLine(attemptsPath, done);
         attempts.push(done);

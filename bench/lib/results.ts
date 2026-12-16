@@ -142,6 +142,8 @@ export interface RunManifest {
    * was taken away, or this machine was too busy.
    */
   voids: Record<string, { server: number; load: number }>;
+  /** Fields of requests that the proxy did not pass on, by `harnessName` and name, and how often. */
+  dropped: Record<string, Record<string, number>>;
   /** Each time the invalid trials of the finished run were taken up again, and how many there were. */
   repairs: { at: string; trials: number }[];
 }
