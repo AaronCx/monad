@@ -1,6 +1,6 @@
-import { execFile } from "node:child_process";
 import type { ChangedFile, CheckResult, LintCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
+import { runCommand } from "../exec";
 import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
@@ -15,24 +15,6 @@ function isLintable(path: string): boolean {
   const dot = path.lastIndexOf(".");
   if (dot === -1) return false;
   return LINTABLE_EXTENSIONS.has(path.slice(dot).toLowerCase());
-}
-
-async function runCommand(argv: string[], cwd?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const [cmd = "", ...args] = argv;
-
-  return new Promise((resolve) => {
-    const child = execFile(cmd, args, {
-      cwd: cwd ?? process.cwd(),
-      maxBuffer: 10 * 1024 * 1024,
-      windowsHide: true,
-    }, (error, stdout, stderr) => {
-      resolve({
-        exitCode: error ? (child.exitCode ?? 1) : 0,
-        stdout: stdout || "",
-        stderr: stderr || "",
-      });
-    });
-  });
 }
 
 type LinterKind = "biome" | "eslint" | "ruff" | "swiftlint";
@@ -228,7 +210,7 @@ export async function checkLint(
   const command = argv.join(" ");
 
   try {
-    const result = await runCommand(argv, cwd);
+    const result = await runCommand(argv, { cwd });
 
     if (result.exitCode === 0) {
       return {

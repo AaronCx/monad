@@ -1,28 +1,9 @@
-import { execFile } from "node:child_process";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrustLevel } from "../config/loader";
+import { runCommand } from "../exec";
 import type { ChangedFile, CheckResult, DependencyCheckConfig } from "../types";
-
-async function runCommand(command: string, cwd?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const parts = command.split(/\s+/);
-  const [cmd = "", ...args] = parts;
-
-  return new Promise((resolve) => {
-    const child = execFile(cmd, args, {
-      cwd: cwd ?? process.cwd(),
-      maxBuffer: 10 * 1024 * 1024,
-      windowsHide: true,
-    }, (error, stdout, stderr) => {
-      resolve({
-        exitCode: error ? (child.exitCode ?? 1) : 0,
-        stdout: stdout || "",
-        stderr: stderr || "",
-      });
-    });
-  });
-}
 
 /** The lockfiles an audit reads, whichever the project has. */
 const LOCKFILES = [
@@ -270,11 +251,11 @@ export async function checkDependencies(
       // bun's findings away and re-ran npm with a parser that can't read bun's
       // (or, on a bun-only repo, npm's) schema. Fall back to npm audit only when
       // bun produced no JSON at all (older bun / not installed).
-      const bunAudit = await runCommand("bun audit --json", auditDir);
+      const bunAudit = await runCommand(["bun", "audit", "--json"], { cwd: auditDir });
       if (printedJson(bunAudit.stdout)) {
         auditFindings = parseBunAuditJson(bunAudit.stdout);
       } else {
-        const npmAudit = await runCommand("npm audit --json", auditDir);
+        const npmAudit = await runCommand(["npm", "audit", "--json"], { cwd: auditDir });
         const report = printedJson(npmAudit.stdout);
         // npm says in JSON too that it has no result.
         if (!report || !("vulnerabilities" in report || "advisories" in report)) {
