@@ -214,10 +214,14 @@ const greeting = "Hello World";
     expect(result.status).toBe("pass");
   });
 
-  test("skips binary files", async () => {
+  test("scans a file with a binary extension for known shapes, not for random-looking strings", async () => {
+    // The pull request picks the name, so the name cannot hide a key.
     const files = [file("assets/image.png", "AKIAIOSFODNN7EXAMPLE some binary content")];
     const result = await checkSecrets(files, defaultConfig);
-    expect(result.status).toBe("pass");
+    expect(result.status).toBe("fail");
+    const random = 'const x = "xK9aQz7LmW2pRt5VbN8cYd4Hf6Gj3Ss1Tu0Ee";';
+    expect((await checkSecrets([file("src/a.ts", random)], defaultConfig)).status).toBe("warn");
+    expect((await checkSecrets([file("assets/a.png", random)], defaultConfig)).status).toBe("pass");
   });
 
   test("skips removed files", async () => {

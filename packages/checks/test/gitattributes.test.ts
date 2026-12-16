@@ -191,7 +191,8 @@ test("what is binary is searched for secrets of a known shape, not for random-lo
   const base = commit({ "README.md": "base\n" });
   const bytes = (text: string) => Buffer.concat([Buffer.from([0, 1, 0xfe]), Buffer.from(text), Buffer.from([0xff, 2])]);
   const head = commit({ "a.dat": bytes(random), "b.dat": bytes(SECRET_LINE), "c.png": bytes(SECRET_LINE) });
-  expect(await secretFindings(await diffBetween(base, head, dir))).toEqual(["b.dat:1"]);
+  // A name on the binary list hides nothing: the pull request picks it.
+  expect(await secretFindings(await diffBetween(base, head, dir))).toEqual(["b.dat:1", "c.png:1"]);
 });
 
 test("a binary file too large to read is reported as not scanned", async () => {
@@ -200,11 +201,15 @@ test("a binary file too large to read is reported as not scanned", async () => {
   const head = commit({ "big.ts": tooBig, "big.mp4": tooBig, "src/app.ts": "export const a = 1;\n" });
   const files = await diffBetween(base, head, dir);
   const { status, details } = await checkSecrets(files, config);
-  expect([status, details.count]).toEqual(["fail", 1]);
+  expect([status, details.count]).toEqual(["fail", 2]);
+  // Under a name on the binary list, as a large asset has, it is a warning,
+  // which still does not say "pass".
   expect(details.findings).toEqual([
+    expect.objectContaining({ file: "big.mp4", pattern: "File Not Scanned", severity: "low" }),
     expect.objectContaining({ file: "big.ts", pattern: "File Not Scanned", severity: "high" }),
   ]);
-  expect((await checkSecrets(files, { ...config, allow: ["big.ts"] })).status).toBe("pass");
+  expect((await checkSecrets(files, { ...config, allow: ["big.ts"] })).status).toBe("warn");
+  expect((await checkSecrets(files, { ...config, allow: ["big.*"] })).status).toBe("pass");
 }, 60_000);
 
 test("a file renamed unchanged under the attribute is not scanned as new", async () => {

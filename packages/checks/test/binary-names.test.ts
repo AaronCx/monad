@@ -1,0 +1,120 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { checkSecrets } from "../src/checks/secrets";
+import { diffBetween } from "../src/index";
+import type { CheckContext, SecretCheckConfig } from "../src/types";
+
+/**
+ * A pull request names its files, so a name that says "binary" (`.lock`,
+ * `.svg`, `.bin` and the rest of the list in secrets.ts) must not keep a
+ * secret in the file from the scan. Such files are live: `require("./x.lock")`
+ * loads one as JavaScript, and a lockfile can carry a registry token. What
+ * the name still decides is that no random-looking string counts, which keeps
+ * a lockfile's integrity hashes and an image's bytes quiet.
+ */
+
+const KEY = "AKIAIOSFODNN7EXAMPLE";
+const TOKEN = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij";
+const config: SecretCheckConfig = { enabled: true, severity: "fail" };
+/** What an untrusted review hands the check: no baseline, no ignore comments. */
+const untrusted: CheckContext = { baseline: new Set(), inlineIgnore: false };
+
+let dir: string;
+
+function git(...args: string[]): string {
+  return execFileSync("git", ["-c", "core.autocrlf=false", ...args], {
+    cwd: dir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "fixture",
+      GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+      GIT_COMMITTER_NAME: "fixture",
+      GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+    },
+  }).trim();
+}
+
+function commit(files: Record<string, string | Buffer>): string {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+  git("add", "-A");
+  git("commit", "-q", "--allow-empty", "-m", "c");
+  return git("rev-parse", "HEAD");
+}
+
+/** The secrets check over what `files` adds to the repository as it is. */
+async function scan(files: Record<string, string | Buffer>) {
+  const base = commit({ "README.md": "base\n" });
+  const head = commit(files);
+  const { status, details } = await checkSecrets(await diffBetween(base, head, dir), config, untrusted);
+  const findings = details.findings as Array<{ file: string; line?: number; pattern: string; severity: string }>;
+  return { status, found: findings.map((f) => `${f.file}:${f.line ?? "-"}:${f.pattern}`) };
+}
+
+/** Bytes that look random, the same on every run. */
+function noise(length: number, seed: number): Buffer {
+  const bytes = Buffer.alloc(length);
+  let state = seed;
+  for (let i = 0; i < length; i++) {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    bytes[i] = state >>> 24;
+  }
+  return bytes;
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "monad-binary-names-"));
+  git("init", "-q", "-b", "main");
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test.each([
+  ["deploy/credentials.lock", `module.exports = "${KEY}";\n`, 1],
+  ["assets/logo.svg", `<svg xmlns="http://www.w3.org/2000/svg">\n<!-- ${KEY} -->\n</svg>\n`, 2],
+  ["src/config.bin", `export const aws = "${KEY}";\n`, 1],
+  ["ops/settings.db", `aws=${KEY}\n`, 1],
+  ["docs/notes.doc", `the key is ${KEY}\n`, 1],
+  ["src/keys.O", `export const aws = "${KEY}";\n`, 1],
+  [
+    "yarn.lock",
+    `left-pad@^1.0.0:\n  version "1.3.0"\n  resolved "https://npm.example.invalid/${TOKEN}/left-pad-1.3.0.tgz"\n`,
+    3,
+  ],
+])("text in %s is scanned", async (path, content, line) => {
+  const { status, found } = await scan({ [path]: content });
+  expect(status).toBe("fail");
+  expect(found).toHaveLength(1);
+  expect(found[0]).toStartWith(`${path}:${line}:`);
+});
+
+test("binary content under a binary name is searched for a known shape too", async () => {
+  // A NUL in a comment makes git call it binary, and node still loads it.
+  const js = `//\0\nmodule.exports = "${KEY}";\n`;
+  const embedded = Buffer.concat([noise(4096, 1), Buffer.from(`\n${KEY}\n`), noise(4096, 2)]);
+  const { status, found } = await scan({ "keys.lock": js, "logo.png": embedded });
+  expect(status).toBe("fail");
+  expect(found).toEqual(["keys.lock:2:AWS Access Key ID", expect.stringMatching(/^logo\.png:\d+:AWS Access Key ID$/)]);
+});
+
+test("a binary name counts no random-looking string, so an image or a lockfile's hashes stay quiet", async () => {
+  const hashes = [
+    "left-pad@^1.0.0:",
+    '  version "1.3.0"',
+    '  resolved "https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz#5b8a3a7765dfe001261dde915589e782f8c94d1e"',
+    "  integrity sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQjvmj4YObMB1hRaWKCK6ICwBs/n6ccOsabj17eR3OPfSmw==",
+    "",
+  ].join("\n");
+  // The same lines in a file of another name do count, as a warning.
+  expect((await scan({ "notes.txt": hashes })).status).toBe("warn");
+  const { status, found } = await scan({ "yarn.lock": hashes, "photo.png": noise(256 * 1024, 3) });
+  expect([status, found]).toEqual(["pass", []]);
+});

@@ -152,7 +152,13 @@ export async function checkSecrets(
       });
     }
 
-    if (isBinaryFile(file.path)) continue;
+    // The pull request names its files, so a name on the binary list keeps
+    // nothing from the scan: Node loads `require("./keys.lock")` as
+    // JavaScript, and a lockfile can hold a registry token. It turns off the
+    // entropy rule only, for the integrity hashes of a lockfile and the bytes
+    // of an image, and it makes a file too large to read a warning, as large
+    // assets are ordinary.
+    const binaryName = isBinaryFile(file.path);
 
     if (file.unread) {
       count++;
@@ -160,7 +166,7 @@ export async function checkSecrets(
         file: file.path,
         pattern: "File Not Scanned",
         match: "",
-        severity: "high",
+        severity: binaryName ? "low" : "high",
         message: "this file is binary and too large to read, so nothing in it was scanned",
       });
       continue;
@@ -240,7 +246,7 @@ export async function checkSecrets(
       // Where there are NULs the file may be binary, which is full of random-looking strings.
       const isBinaryLine = hasNuls && BINARY_LINE.test(line);
 
-      if (!isCodeLine && !isBinaryLine) {
+      if (!binaryName && !isCodeLine && !isBinaryLine) {
         const entropyThreshold = config.entropy_threshold ?? DEFAULT_ENTROPY_THRESHOLD;
         const entropySeverity = config.entropy_severity ?? DEFAULT_ENTROPY_SEVERITY;
         const tokens = extractTokens(line);
