@@ -92,13 +92,15 @@ a server on a machine that is sometimes needed for other work. The command print
 ```
 
 After `yielded` or `gone` it may print `ready` again, with another url and key. A line is printed only when the state
-changes. The url has to be a loopback, private or tailnet address. The runner waits for `ready` before every trial, as
-long as it takes, and says what it waits for with the time. A try during which the server was not ready from start
-to end is void whatever its result: it is stopped, not counted, and made again later. Such voids do not use up a
-trial's tries. There is one limit: when the server was lost during a try (`gone`, or another `ready`, without
-`yielded`) for the fourth time in one trial, that try counts as one that failed for the infrastructure. The trial's
-own requests may be what brings the server down, and it would be made again for ever. So print `yielded` only when
-the machine is taken for someone else, and `gone` for everything else, a crash included.
+changes, and `ready` only when the server lists the model and completes a request: when a run starts, the runner asks
+the server what it is at once, and a server that is still loading its model stops the run with exit code 1. The url
+has to be a loopback, private or tailnet address. The runner waits for `ready` before every trial, as long as it
+takes, and says what it waits for with the time. A try during which the server was not ready from start to end is
+void whatever its result: it is stopped, not counted, and made again later. Such voids do not use up a trial's
+tries. There is one limit: when the server was lost during a try (`gone`, or another `ready`, without `yielded`) for
+the fourth time in one trial, that try counts as one that failed for the infrastructure. The trial's own requests
+may be what brings the server down, and it would be made again for ever. So print `yielded` only when the machine is
+taken for someone else, and `gone` for everything else, a crash included.
 
 The key goes to the server in a header and nowhere else: not into a log, a row, a report, a file that stays or a
 command line. What the command writes to its standard error is thrown away, because a key may be in it (a shell's
@@ -108,8 +110,10 @@ command by hand to see them. A `why` is printed, so it must never hold a key.
 The command ends with the runner, however the runner ends, `kill -9` included. It is started by
 `lib/server-guard.ts` in a session of its own, which holds a pipe from the runner. When the runner is gone, the
 system closes the pipe, and the guard ends the command's whole process group: SIGTERM, and SIGKILL after 10
-seconds. A command that ends by itself stops the run with exit code 3. The repository holds the protocol and a fake
-for tests (`test/fake-server-cmd.ts`), nothing for a particular machine.
+seconds. A command that ends by itself stops the run with exit code 3, and a run started again at once would stop
+again at once. So when it cannot reach the server's machine, the command prints `gone` and keeps trying; it does not
+end. The repository holds the protocol and a fake for tests (`test/fake-server-cmd.ts`), nothing for a particular
+machine.
 
 ### This machine's load
 
