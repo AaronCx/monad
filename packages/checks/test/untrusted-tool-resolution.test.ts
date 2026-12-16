@@ -216,6 +216,26 @@ test("a relative or empty PATH entry finds nothing, in the worktree or where mon
   expect(String(details.reason)).toContain("no biome");
 }, 60_000);
 
+/**
+ * `monad checks --untrusted` started in a subdirectory, or a session opened in
+ * one, runs its checks there. A PATH entry for the checkout's own
+ * node_modules/.bin (direnv's, or the one `bun run` and bunx add for every
+ * directory above) is still the pull request's.
+ */
+test("a check run in a subdirectory takes no tool from elsewhere in the checkout", async () => {
+  expect(spawnSync("git", ["init", "-q"], { cwd: worktree }).status).toBe(0);
+  const sub = join(worktree, "packages", "foo");
+  mkdirSync(join(sub, "src"), { recursive: true });
+  writeFileSync(join(sub, "tsconfig.json"), '{"include":["src"]}\n');
+  writeFileSync(join(sub, "src", "a.ts"), "export const a = 1;\n");
+  const ran = plant(bin, "tsc");
+  process.env.PATH = bin;
+  const files = [{ path: "src/a.ts", status: "added" as const, content: "export const a = 1;\n" }];
+  const { checks } = await runChecks({ cwd: sub, files, trust: "untrusted", only: ["typecheck"] });
+  expect(existsSync(ran)).toBe(false);
+  expect(String(checks[0]?.details.reason)).toContain("no tsc");
+}, 60_000);
+
 test.skipIf(WIN32)("a tool on PATH that leads into the worktree is not run", async () => {
   const ran = plant(bin, "biome");
   const tools = join(root, "tools");

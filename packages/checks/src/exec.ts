@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
-import { basename, delimiter, dirname } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import type { TrustLevel } from "./config/loader";
 
 /** What one command did. */
@@ -87,13 +87,15 @@ export type ToolResolution = { argv: string[]; env?: Record<string, string> } | 
  * Trusted: as monad always has, `bunx <name>` for biome, tsc and eslint, and
  * the bare name for the rest, found the way the system finds it.
  *
- * Untrusted (decision record 0009): `cwd` is the pull request's, which may
- * hold a program under the tool's name, in node_modules/.bin where bunx looks
- * first or anywhere a relative PATH entry leads. So no bunx and nothing from
- * there: the tool is looked up only in the PATH directories untrustedPath
- * keeps, must itself be outside `cwd` once its links are followed, and on
- * Windows must be a program (.exe), since a .cmd or .bat runs in cmd.exe,
- * which looks in the current directory first. argv[0] is its real path, and
+ * Untrusted (decision record 0009): `cwd` is in the pull request's checkout,
+ * which may hold a program under the tool's name, in node_modules/.bin where
+ * bunx looks first or anywhere a relative PATH entry leads. So no bunx and
+ * nothing from there. The worktree below is the top of that checkout
+ * (checkoutRoot), not `cwd`. The tool is looked up only in the PATH
+ * directories untrustedPath keeps, must itself be outside the worktree once
+ * its links are followed, and on Windows must be a program (.exe), since a
+ * .cmd or .bat runs in cmd.exe, which looks in the current directory first.
+ * argv[0] is its real path, and
  * it runs with untrustedEnv. A script that bun runs is refused, and so is one
  * that node runs when no node is found the same way or that node is bun: bun
  * runs the preload of the bunfig.toml where it runs, which is the pull
@@ -107,10 +109,11 @@ export function resolveTool(name: string, { trust, cwd }: { trust: TrustLevel; c
   if (trust === "trusted") {
     return { argv: VIA_BUNX.has(name) ? ["bunx", name] : [name] };
   }
-  const worktree = realPath(cwd);
-  if (worktree === undefined) {
+  const real = realPath(cwd);
+  if (real === undefined) {
     return { skip: `untrusted PR: ${name} is not run, since the worktree's real path cannot be read` };
   }
+  const worktree = checkoutRoot(real);
   const path = untrustedPath(worktree);
   const found = Bun.which(WIN32 ? `${name}.exe` : name, { PATH: path.join(delimiter) });
   if (found === null) {
@@ -148,6 +151,25 @@ function realPath(path: string): string | undefined {
     return realpathSync.native(path);
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The top of the checkout that holds the real directory `dir`: the nearest
+ * directory at or above it with a .git entry, or `dir` when there is none.
+ * Git checks out no path named .git, so the pull request cannot put one lower.
+ * A check may run in a subdirectory (`monad checks` started in one, or a
+ * session opened in one), and the rest of the checkout, its node_modules/.bin
+ * above all, is the pull request's too.
+ */
+function checkoutRoot(dir: string): string {
+  for (let current = dir; ; current = dirname(current)) {
+    if (existsSync(join(current, ".git"))) {
+      return current;
+    }
+    if (dirname(current) === current) {
+      return dir;
+    }
   }
 }
 
