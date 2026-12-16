@@ -1,0 +1,310 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { removeDir } from "../../daemon/test/fixtures/remove-dir.ts";
+import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
+
+/** monad exec as a benchmark harness runs it: a child process, stdout piped, a fake OpenAI-compatible server. */
+
+const CLI_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+/** The brief's eight, in its order. */
+const LINE_KEYS = ["status", "steps", "input_tokens", "output_tokens", "cache_tokens", "cost_usd", "wall_ms", "scaffold_tokens"];
+const fake = startFakeOpenAI();
+const roots: string[] = [];
+
+afterEach(async () => {
+  for (const root of roots.splice(0)) {
+    await removeDir(root);
+  }
+});
+
+afterAll(() => fake.stop());
+
+/** A directory to run in, and a MONAD_HOME that does not exist. */
+function place(): { cwd: string; home: string } {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-exec-test-")));
+  roots.push(root);
+  mkdirSync(join(root, "repo"));
+  return { cwd: join(root, "repo"), home: join(root, "home") };
+}
+
+interface Run {
+  code: number;
+  stdout: string;
+  stderr: string;
+  /** The last line of stdout, parsed. */
+  summary: Record<string, unknown>;
+}
+
+/** No key of the user's reaches the child, and with it no request to a provider. */
+function environment(home: string, more: Record<string, string> = {}): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env, MONAD_HOME: home, ...more };
+  for (const name of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "MONAD_OPENAI_COMPATIBLE_API_KEY", "MONAD_SANDBOX"]) {
+    env[name] = more[name];
+  }
+  return env;
+}
+
+async function exec(
+  args: string[],
+  options: { cwd: string; home: string; env?: Record<string, string>; stdin?: string; kill?: (pid: number) => Promise<void> },
+): Promise<Run> {
+  const proc = Bun.spawn([process.execPath, CLI_MAIN, "exec", ...args], {
+    cwd: options.cwd,
+    env: environment(options.home, options.env),
+    stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  await options.kill?.(proc.pid);
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  const last = stdout.trimEnd().split("\n").at(-1) ?? "";
+  return { code, stdout, stderr, summary: last.startsWith("{") ? JSON.parse(last) : {} };
+}
+
+async function until(condition: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      throw new Error(`timed out waiting until ${what}`);
+    }
+    await Bun.sleep(20);
+  }
+}
+
+/** Waits for the request a run sends after `before`, then sends the signal. */
+const signalAfterRequest = (before: number, signal: "SIGTERM" | "SIGKILL") => async (pid: number) => {
+  await until(() => fake.requests.length > before, "the run's request reaches the server");
+  process.kill(pid, signal);
+};
+
+test("without MONAD_SANDBOX=1 the sandbox policy is refused, and nothing runs", async () => {
+  const where = place();
+  const before = fake.requests.length;
+  const run = await exec(["--backend", fake.backend, "--policy", "sandbox", "perm"], where);
+  expect(run).toMatchObject({ code: 2, stdout: "" });
+  expect(run.stderr).toBe(
+    "monad: --policy sandbox allows every tool call without asking and runs only with MONAD_SANDBOX=1, inside a disposable container\n",
+  );
+  expect(fake.requests.length).toBe(before);
+  expect(existsSync(join(where.cwd, "held.txt"))).toBe(false);
+  expect(existsSync(where.home)).toBe(false);
+}, 30_000);
+
+test("with the sandbox a write runs unasked, and the summary is the last line and the file", async () => {
+  const where = place();
+  const before = fake.requests.length;
+  const summaryFile = join(where.cwd, "..", "summary.json");
+  // A harness gives each trial a path of its own in front of /v1.
+  const base = fake.url.replace(/\/v1$/, "/t/trial-1/v1");
+  const backend = `native:openai-compatible/fake@${base}`;
+  const args = ["--backend", backend, "--policy", "sandbox", "--summary-file", summaryFile, "perm"];
+  const run = await exec(args, { ...where, env: { MONAD_SANDBOX: "1" } });
+  expect(run.stdout).not.toContain("permission requested");
+  expect(run.stdout).toEndWith(`permission outcome: allowed\n${JSON.stringify(run.summary)}\n`);
+  expect(Object.keys(run.summary)).toEqual(LINE_KEYS);
+  expect(run.summary).toEqual({
+    status: "end_turn",
+    steps: 2,
+    input_tokens: 200,
+    output_tokens: 20,
+    cache_tokens: expect.any(Number),
+    cost_usd: null,
+    wall_ms: expect.any(Number),
+    scaffold_tokens: 99, // 100 reported for the first request, less "perm" counted as one.
+  });
+  expect(run.stderr).toBe("monad exec: sandbox policy: every tool call is allowed without asking (MONAD_SANDBOX=1)\n");
+  expect(run.code).toBe(0);
+  expect(readFileSync(join(where.cwd, "held.txt"), "utf8")).toBe("held");
+  expect(JSON.parse(readFileSync(summaryFile, "utf8"))).toEqual({
+    ...run.summary,
+    diagnostics: { scaffoldEstimated: false },
+  });
+  expect(existsSync(`${summaryFile}.tmp`)).toBe(false);
+  expect(fake.requests.slice(before).map(({ path }) => path)).toEqual([
+    "/t/trial-1/v1/chat/completions",
+    "/t/trial-1/v1/chat/completions",
+  ]);
+  expect(existsSync(where.home)).toBe(false);
+}, 30_000);
+
+test("without the sandbox a write is asked about, and with no one to answer it does not run", async () => {
+  const where = place();
+  const run = await exec(["--backend", fake.backend, "perm"], where);
+  expect(run.stdout).toContain("permission requested: Write held.txt\n");
+  expect(run.stdout).toContain("permission outcome: denied\n");
+  expect([run.code, run.summary.status]).toEqual([0, "end_turn"]);
+  expect(existsSync(join(where.cwd, "held.txt"))).toBe(false);
+}, 30_000);
+
+test("the instruction can come from stdin or from a file", async () => {
+  const where = place();
+  const piped = await exec(["--backend", fake.backend, "-"], { ...where, stdin: "hello from a pipe" });
+  expect(piped.stdout).toStartWith("echo: hello from a pipe\n");
+  writeFileSync(join(where.cwd, "task.md"), "hello from a file");
+  const file = await exec(["--backend", fake.backend, "--instruction-file", "task.md"], where);
+  expect(file.stdout).toStartWith("echo: hello from a file\n");
+  expect([piped.code, file.code]).toEqual([0, 0]);
+  const empty = await exec(["--backend", fake.backend, "-"], { ...where, stdin: " \n" });
+  expect(empty).toMatchObject({ code: 2, stdout: "", stderr: "monad: the instruction is empty\n" });
+}, 30_000);
+
+test("providers.json limits apply to an id that names its base URL", async () => {
+  const where = place();
+  mkdirSync(where.home);
+  const settings = (contextWindow: number, maxOutputTokens: number) =>
+    writeFileSync(
+      join(where.home, "providers.json"),
+      JSON.stringify({ models: { "openai-compatible/fake": { contextWindow, maxOutputTokens } } }),
+      { mode: 0o600 },
+    );
+  settings(100_000, 123);
+  const before = fake.requests.length;
+  expect((await exec(["--backend", fake.backend, "hello"], where)).code).toBe(0);
+  expect(fake.requests.slice(before).map((request) => (request as { max_tokens?: number }).max_tokens)).toEqual([123]);
+  // Too small for the instructions and tool definitions alone: no request is sent.
+  settings(500, 100);
+  const small = await exec(["--backend", fake.backend, "hello"], where);
+  expect([small.code, small.summary.status, small.summary.steps]).toEqual([3, "context_exhausted", 0]);
+  expect(fake.requests.length).toBe(before + 1);
+}, 30_000);
+
+test("a limit ends the run with exit code 3", async () => {
+  const where = place();
+  const steps = await exec(["--backend", fake.backend, "--max-steps", "1", "steps"], where);
+  expect([steps.code, steps.summary.status, steps.summary.steps]).toEqual([3, "max_steps", 1]);
+  const before = fake.requests.length;
+  const timeout = await exec(["--backend", fake.backend, "--timeout", "2s", "stall"], where);
+  expect([timeout.code, timeout.summary.status]).toEqual([3, "timeout"]);
+  expect(timeout.summary.wall_ms).toBeGreaterThanOrEqual(2000);
+  expect(timeout.stdout).toContain("error: the run reached its deadline\n");
+  // The server sees the request end, so it stops generating.
+  await until(() => fake.requests[before]?.aborted === true, "the server sees the request end");
+}, 30_000);
+
+test("a backend that cannot start is an error, with the reason on stderr", async () => {
+  const where = place();
+  mkdirSync(where.home);
+  // Were a key found after all, it would go nowhere.
+  const providers = { providers: { anthropic: { baseURL: "http://127.0.0.1:9/v1" } } };
+  writeFileSync(join(where.home, "providers.json"), JSON.stringify(providers), { mode: 0o600 });
+  const run = await exec(["--backend", "native:anthropic/some-model", "hi"], where);
+  expect(run.stderr).toContain("monad exec: could not start the session: native:anthropic needs an API key");
+  expect(run.summary).toEqual({
+    status: "error",
+    steps: 0,
+    input_tokens: null,
+    output_tokens: null,
+    cache_tokens: null,
+    cost_usd: null,
+    wall_ms: expect.any(Number),
+    scaffold_tokens: null,
+  });
+  expect(run.code).toBe(1);
+}, 30_000);
+
+test("410 from the server is final, and 503 is tried three times", async () => {
+  const where = place();
+  const seen: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const status = new URL(request.url).pathname.startsWith("/gone/") ? 410 : 503;
+      seen.push(`${status}`);
+      return new Response("no", { status, headers: { "retry-after-ms": "10" } });
+    },
+  });
+  try {
+    for (const [path, tries] of [["gone", 1], ["busy", 3]] as const) {
+      seen.length = 0;
+      const backend = `native:openai-compatible/m@http://127.0.0.1:${server.port}/${path}/v1`;
+      const run = await exec(["--backend", backend, "hello"], where);
+      expect([path, run.code, run.summary.status, seen.length]).toEqual([path, 1, "error", tries]);
+    }
+  } finally {
+    server.stop(true);
+  }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")(
+  "SIGTERM cancels the turn, closes the request and still prints the summary",
+  async () => {
+    const where = place();
+    const before = fake.requests.length;
+    const run = await exec(["--backend", fake.backend, "stall"], {
+      ...where,
+      kill: signalAfterRequest(before, "SIGTERM"),
+    });
+    expect([run.code, run.summary.status]).toEqual([130, "cancelled"]);
+    // The turn ended through the cancel, not through the forced exit.
+    expect(run.stdout).toEndWith(`(cancelled)\n${JSON.stringify(run.summary)}\n`);
+    await until(() => fake.requests[before]?.aborted === true, "the server sees the request end");
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a second signal exits at once and kills the command that ignores the first",
+  async () => {
+    const where = place();
+    const pidFile = join(where.cwd, "pid.txt");
+    const command = `shell echo $$ > pid.txt; trap "" TERM; sleep 60`;
+    const run = await exec(["--backend", fake.backend, "--policy", "sandbox", command], {
+      ...where,
+      env: { MONAD_SANDBOX: "1" },
+      kill: async (pid) => {
+        await until(() => existsSync(pidFile), "the command is running");
+        process.kill(pid, "SIGTERM");
+        await Bun.sleep(500); // Two signals sent together can arrive as one. The shell ignores TERM for 2 s.
+        process.kill(pid, "SIGTERM");
+      },
+    });
+    expect([run.code, run.summary.status]).toEqual([130, "cancelled"]);
+    expect(run.stdout).not.toContain("(cancelled)");
+    const shell = Number(readFileSync(pidFile, "utf8"));
+    await until(() => {
+      try {
+        process.kill(shell, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    }, "the command is gone");
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a sandbox command sees the environment, less the provider keys",
+  async () => {
+    const where = place();
+    const env = { MONAD_SANDBOX: "1", ANTHROPIC_API_KEY: "not-a-real-key-0123456789", MONAD_PROBE: "seen" };
+    const command = `shell echo "[$MONAD_PROBE][$ANTHROPIC_API_KEY]"`;
+    const run = await exec(["--backend", fake.backend, "--policy", "sandbox", command], { ...where, env });
+    expect(run.stdout).toContain("result: [seen][]\n");
+    expect(run.code).toBe(0);
+  },
+  30_000,
+);
+
+test("a run killed outright leaves the summary it wrote at the start", async () => {
+  const where = place();
+  const summaryFile = join(where.cwd, "summary.json");
+  const before = fake.requests.length;
+  const run = await exec(["--backend", fake.backend, "--summary-file", summaryFile, "stall"], {
+    ...where,
+    kill: signalAfterRequest(before, "SIGKILL"),
+  });
+  expect(run.stdout).not.toContain("{");
+  const summary = JSON.parse(readFileSync(summaryFile, "utf8"));
+  expect(Object.keys(summary)).toEqual([...LINE_KEYS, "diagnostics"]);
+  expect(summary).toMatchObject({ status: "running", steps: 0, input_tokens: null, output_tokens: null });
+  expect([summary.cache_tokens, summary.scaffold_tokens]).toEqual([null, null]);
+}, 30_000);

@@ -48,6 +48,11 @@ function usage(): string {
     "  ls                               list sessions",
     "  daemon start|stop|status         manage monadd",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
+    "  exec --backend native:<p>/<m>    one native session in this process, no",
+    "       [--policy sandbox]          daemon; the instruction is the text, - for",
+    "       [--max-steps N]             stdin, or --instruction-file <path>; prints",
+    "       [--timeout 90s|15m|2h]      the transcript, then one JSON summary line",
+    "       [--summary-file <path>] [--thoughts] <instruction>",
     "  --version                        print the version and exit",
     "",
     "run streams the agent's answer to stdout; each stdin line is a prompt",
@@ -58,6 +63,9 @@ function usage(): string {
     "someone without write access, is reviewed as untrusted: no dependency",
     "install, no build, no test, and its .monad.yml cannot decide what runs",
     "(--trust overrides, --no-trust forces it, decision record 0009).",
+    "exec exits 0 when the turn ends, 3 at a limit, 2 when nothing ran, 130",
+    "on a signal, 1 on an error. Its sandbox policy allows every tool call",
+    "without asking, for disposable containers only.",
   ].join("\n");
 }
 
@@ -343,6 +351,10 @@ try {
       break;
     case "acp-stdio":
       await cmdAcpStdio();
+      break;
+    case "exec":
+      // Loaded here only: no other command carries the sandbox policy, or the model SDK at start.
+      await (await import("./exec.ts")).cmdExec(rest);
       break;
     case "--help":
     case "-h":
