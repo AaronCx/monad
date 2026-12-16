@@ -240,10 +240,11 @@ describe("the model server when a run starts", () => {
     const server = new FakeServer(gone.url);
     const started = Date.now();
     setTimeout(() => server.yieldTo("a game"), 50);
-    setTimeout(() => server.set(llama.url), 400);
-    const options = { waitMs: 100, log: () => {} };
+    setTimeout(() => server.set(llama.url), 600);
+    const options = { waitMs: 200, log: () => {} };
     expect(await serverAtStart(server, "test-model", new AbortController().signal, options)).toEqual(info);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(400);
+    // Longer than the limit for a server that does not answer.
+    expect(Date.now() - started).toBeGreaterThanOrEqual(600);
     llama.stop();
   });
 });
