@@ -1,11 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { isOnPath } from "../src/checks/on-path";
 import { runChecks } from "../src/index";
 import type { ChangedFile, CheckResult, CheckType, TrustLevel } from "../src/index";
-import { resolveBiome } from "./fixtures/make-repo";
+import { fakeTool, resolveBiome } from "./fixtures/make-repo";
 
 /**
  * The tools an untrusted run still starts read their configuration from the
@@ -52,7 +61,8 @@ async function run(check: CheckType, trust: TrustLevel, names: string[] = []): P
 
 describe("tsc", () => {
   beforeEach(() => {
-    // bunx runs the tsc it finds on PATH: this repository's own.
+    // The tsc on PATH, this repository's own, is outside the worktree: bunx
+    // runs it for a trusted run, and an untrusted one takes it from there.
     process.env.PATH = `${join(import.meta.dir, "../../../node_modules/.bin")}${delimiter}${path}`;
   });
 
@@ -98,8 +108,13 @@ describe("ruff", () => {
   test("is told on its command line to fix nothing and keep no cache, when untrusted", async () => {
     put({ "pyproject.toml": "[tool.ruff]\nfix = true\n", "a.py": "x = 1\n" });
     const command = async (trust: TrustLevel) => (await run("lint", trust, ["a.py"])).details.command;
-    process.env.PATH = worktree; // Where there is no ruff.
-    expect(await command("untrusted")).toBe("ruff check --no-fix --no-fix-only --no-cache a.py");
+    // A program named ruff outside the worktree, where an untrusted run takes
+    // its tools from, that is not ruff, so nothing is fixed.
+    const tools = join(root, "tools");
+    mkdirSync(tools);
+    const ruff = realpathSync.native(fakeTool(tools, "ruff"));
+    process.env.PATH = tools;
+    expect(await command("untrusted")).toBe(`${ruff} check --no-fix --no-fix-only --no-cache a.py`);
     expect(await command("trusted")).toBe("ruff check a.py");
   });
 

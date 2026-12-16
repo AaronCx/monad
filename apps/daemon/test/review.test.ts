@@ -569,6 +569,10 @@ describe("review of a hostile PR", () => {
       "untrusted PR: the package.json typecheck script is not run",
     );
     expect(JSON.stringify(typecheck ?? {})).not.toContain("bun run typecheck");
+    // The report's table says it was skipped, and why, not that it passed.
+    expect(untrustedReview.result?.checksTable).toContain(
+      "| Type Check | skipped: untrusted PR: the package.json typecheck script is not run",
+    );
   });
 
   test("an untrusted review installs nothing and says why", () => {

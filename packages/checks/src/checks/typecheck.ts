@@ -1,43 +1,12 @@
-import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult, Finding, TypecheckCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
+import { resolveTool, runCommand } from "../exec";
 import { isOnPath } from "./on-path";
 import { statusFromFindings } from "./status";
 
 const DEFAULT_TIMEOUT_SECONDS = 300;
-
-interface RunResult {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-  timedOut: boolean;
-}
-
-function runCommand(command: string, cwd: string, timeoutMs: number): Promise<RunResult> {
-  const parts = command.split(/\s+/);
-  const [cmd = "", ...args] = parts;
-  return new Promise((resolve) => {
-    const child = execFile(
-      cmd,
-      args,
-      { cwd, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
-      (error, stdout, stderr) => {
-        if (error && "killed" in error && error.killed) {
-          resolve({ exitCode: -1, stdout: stdout || "", stderr: stderr || "", timedOut: true });
-          return;
-        }
-        resolve({
-          exitCode: error ? (Number(error.code) || child.exitCode || 1) : 0,
-          stdout: stdout || "",
-          stderr: stderr || "",
-          timedOut: false,
-        });
-      },
-    );
-  });
-}
 
 function readScripts(cwd: string): Record<string, string> | undefined {
   try {
@@ -57,14 +26,23 @@ function readScripts(cwd: string): Record<string, string> | undefined {
  * but TypeScript 4 reports one without the other two as an error. A tsc older
  * than 4.1 does not know --generateTrace and fails.
  */
-const TSC_READ_ONLY =
-  "--incremental false --composite false --tsBuildInfoFile null --generateTrace null";
+const TSC_READ_ONLY = [
+  "--incremental",
+  "false",
+  "--composite",
+  "false",
+  "--tsBuildInfoFile",
+  "null",
+  "--generateTrace",
+  "null",
+];
 
 /**
- * Detect the repo's type checker, in order:
+ * Detect the repo's type checker, as the tool resolveTool finds and its
+ * arguments, in order:
  *  1. a package.json script named `typecheck` or `type-check` (run via `bun run`)
- *  2. a tsconfig.json (`bunx tsc --noEmit -p tsconfig.json`)
- *  3. a pyproject.toml with pyright or mypy on PATH
+ *  2. a tsconfig.json (`tsc --noEmit -p tsconfig.json`)
+ *  3. a pyproject.toml with pyright or mypy on PATH (trusted only)
  *  4. nothing: skip with a note
  *
  * Detection reads the worktree, so under decision record 0009 it is itself a
@@ -72,15 +50,17 @@ const TSC_READ_ONLY =
  * `checks.typecheck.command` from an untrusted config is not enough on its
  * own: `bun run typecheck` runs whatever `scripts.typecheck` says, and
  * `mypy` loads the `plugins` named in the PR's own `pyproject.toml`. Both are
- * PR-authored code, so an untrusted run refuses them and says so. What is
- * left is a fixed command line reading a configuration format that cannot
- * carry code: `tsc` against `tsconfig.json`, and `pyright`. `tsc` gets
- * TSC_READ_ONLY as well; nothing in pyright's config names a file to write.
+ * PR-authored code, so an untrusted run refuses them and says so. `pyright`
+ * is refused too: it starts a Python interpreter to find imports, and that
+ * the PR's config can choose neither that interpreter nor what it imports has
+ * not been shown for the pyright monad would run. What is left is a fixed
+ * command line reading a configuration format that cannot carry code: `tsc`
+ * against `tsconfig.json`, which gets TSC_READ_ONLY as well.
  */
 function detectTypechecker(
   cwd: string,
   trust: TrustLevel,
-): { command: string; kind: string } | { skip: string } {
+): { tool: string; args: string[]; kind: string } | { skip: string } {
   const untrusted = trust === "untrusted";
   const scripts = readScripts(cwd);
   if (scripts) {
@@ -89,24 +69,22 @@ function detectTypechecker(
         if (untrusted) {
           break; // The script body is written by the PR. Fall through to tsc.
         }
-        return { command: `bun run ${name}`, kind: `package.json ${name} script` };
+        return { tool: "bun", args: ["run", name], kind: `package.json ${name} script` };
       }
     }
   }
   if (existsSync(join(cwd, "tsconfig.json"))) {
-    const command = "bunx tsc --noEmit -p tsconfig.json";
-    return { command: untrusted ? `${command} ${TSC_READ_ONLY}` : command, kind: "tsc" };
+    const args = ["--noEmit", "-p", "tsconfig.json"];
+    return { tool: "tsc", args: untrusted ? [...args, ...TSC_READ_ONLY] : args, kind: "tsc" };
   }
   if (existsSync(join(cwd, "pyproject.toml"))) {
-    if (isOnPath("pyright")) return { command: "pyright", kind: "pyright" };
-    if (isOnPath("mypy")) {
-      if (untrusted) {
-        return {
-          skip: "untrusted PR: mypy is not run because it loads plugins from the PR's pyproject.toml",
-        };
-      }
-      return { command: "mypy .", kind: "mypy" };
+    if (untrusted) {
+      return {
+        skip: "untrusted PR: pyright and mypy are not run: mypy loads plugins from the PR's pyproject.toml, and pyright starts a Python interpreter, which nothing shows the PR's config cannot choose",
+      };
     }
+    if (isOnPath("pyright")) return { tool: "pyright", args: [], kind: "pyright" };
+    if (isOnPath("mypy")) return { tool: "mypy", args: ["."], kind: "mypy" };
     return { skip: "pyproject.toml found but neither pyright nor mypy is on PATH" };
   }
   if (untrusted && scripts) {
@@ -156,9 +134,12 @@ export async function checkTypecheck(config: TypecheckCheckConfig): Promise<Chec
   const timeoutSeconds = config.timeout ?? DEFAULT_TIMEOUT_SECONDS;
 
   let command: string;
+  let argv: string[];
+  let env: Record<string, string> | undefined;
   let kind: string;
   if (config.command) {
     command = config.command;
+    argv = command.split(/\s+/);
     kind = "custom";
   } else {
     const detected = detectTypechecker(cwd, trust);
@@ -171,12 +152,34 @@ export async function checkTypecheck(config: TypecheckCheckConfig): Promise<Chec
         details: { skipped: true, reason: detected.skip },
       };
     }
-    command = detected.command;
+    const tool = resolveTool(detected.tool, { trust, cwd });
+    if ("skip" in tool) {
+      return {
+        type: "typecheck",
+        status: "pass",
+        title: "Type Check",
+        summary: `Type check skipped: ${tool.skip}`,
+        details: { skipped: true, reason: tool.skip, typechecker: detected.kind },
+      };
+    }
+    argv = [...tool.argv, ...detected.args];
+    env = tool.env;
+    command = argv.join(" ");
     kind = detected.kind;
   }
 
   try {
-    const result = await runCommand(command, cwd, timeoutSeconds * 1000);
+    const result = await runCommand(argv, { cwd, timeoutMs: timeoutSeconds * 1000, env });
+
+    if (result.notStarted !== undefined) {
+      return {
+        type: "typecheck",
+        status: "fail",
+        title: "Type Check",
+        summary: `Type check command could not start: ${result.notStarted}`,
+        details: { command, error: result.notStarted },
+      };
+    }
 
     if (result.timedOut) {
       return {

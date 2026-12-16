@@ -55,7 +55,10 @@ by hand. Everything else, including any doubt, is untrusted, and an untrusted re
 - still runs `secrets`, `file_patterns`, `dependencies`, `agent_patterns`, and the detected
   `lint` and `typecheck`, which report honestly when there were no dependencies to work with.
   Detection is bounded the same way: an untrusted run will not use a checker the PR could point
-  at its own code, so no `bun run typecheck`, no `mypy`, and no `eslint`.
+  at its own code, so no `bun run typecheck`, no `mypy`, no `pyright`, no `eslint`, and no
+  `swiftlint`. The tool itself comes only from monad's PATH, never from the worktree and never
+  through `bunx`, so where no biome, tsc or ruff is installed outside any repository, untrusted
+  `lint` and `typecheck` are skipped, with the reason (`docs/checks.md`).
 
 A trusted review uses the head's config, a real install, and the head's toolchain.
 

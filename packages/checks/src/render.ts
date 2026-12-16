@@ -76,12 +76,27 @@ const STATUS_LABEL: Record<CheckResult["status"], string> = {
   fail: "FAIL",
 };
 
+/**
+ * A check's status as the table shows it. A check that passed without running
+ * (details.skipped) is "skipped" with its reason, since "pass" would say it
+ * looked and found nothing: an untrusted review whose linter was refused would
+ * read as a clean lint.
+ */
+function statusCell(result: CheckResult): string {
+  if (result.status !== "pass" || result.details?.skipped !== true) {
+    return STATUS_LABEL[result.status];
+  }
+  const reason = text(result.details.reason) ?? text(result.summary);
+  // One table cell: no line break, and a "|" that does not end it.
+  return reason === undefined ? "skipped" : `skipped: ${reason.replace(/\s+/g, " ").replaceAll("|", "\\|")}`;
+}
+
 /** One markdown table line per check: status, title, finding count. */
 export function formatChecksTable(results: CheckRunResults): string {
   const lines = ["| check | status | findings |", "| --- | --- | --- |"];
   for (const result of results.checks) {
     const count = findingsOf(result).length;
-    lines.push(`| ${result.title} | ${STATUS_LABEL[result.status]} | ${count} |`);
+    lines.push(`| ${result.title} | ${statusCell(result)} | ${count} |`);
   }
   return lines.join("\n");
 }
