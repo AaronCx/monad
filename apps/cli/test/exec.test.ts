@@ -22,12 +22,13 @@ afterEach(async () => {
 
 afterAll(() => fake.stop());
 
-/** A directory to run in, and a MONAD_HOME that does not exist. */
-function place(): { cwd: string; home: string } {
+/** A directory to run in, a MONAD_HOME that does not exist, and a temp directory for exec's scratch. */
+function place(): { cwd: string; home: string; tmp: string } {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-exec-test-")));
   roots.push(root);
   mkdirSync(join(root, "repo"));
-  return { cwd: join(root, "repo"), home: join(root, "home") };
+  mkdirSync(join(root, "tmp"));
+  return { cwd: join(root, "repo"), home: join(root, "home"), tmp: join(root, "tmp") };
 }
 
 interface Run {
@@ -39,8 +40,9 @@ interface Run {
 }
 
 /** No key of the user's reaches the child, and with it no request to a provider. */
-function environment(home: string, more: Record<string, string> = {}): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env, MONAD_HOME: home, ...more };
+function environment(where: { home: string; tmp: string }, more: Record<string, string> = {}) {
+  const { home, tmp } = where; // The scratch directory goes where afterEach removes it.
+  const env: Record<string, string | undefined> = { ...process.env, MONAD_HOME: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp, ...more };
   for (const name of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "MONAD_OPENAI_COMPATIBLE_API_KEY", "MONAD_SANDBOX"]) {
     env[name] = more[name];
   }
@@ -49,11 +51,11 @@ function environment(home: string, more: Record<string, string> = {}): Record<st
 
 async function exec(
   args: string[],
-  options: { cwd: string; home: string; env?: Record<string, string>; stdin?: string; kill?: (pid: number) => Promise<void> },
+  options: ReturnType<typeof place> & { env?: Record<string, string>; stdin?: string; kill?: (pid: number) => Promise<void> },
 ): Promise<Run> {
   const proc = Bun.spawn([process.execPath, CLI_MAIN, "exec", ...args], {
     cwd: options.cwd,
-    env: environment(options.home, options.env),
+    env: environment(options, options.env),
     stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
     stdout: "pipe",
     stderr: "pipe",
