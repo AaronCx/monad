@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { safeGitEnv } from "../src/index";
@@ -51,6 +51,8 @@ test("a config that names no command adds nothing", async () => {
   config("diff.renames", "copies");
   config("diff.words.xfuncname", "^fn");
   config("filter.x.required", "true");
+  config("merge.ff", "false");
+  config("merge.m.name", "a driver of the user's");
   expect(await named()).toEqual([]);
 });
 
@@ -165,5 +167,63 @@ describe("filter and diff drivers", () => {
     }
     // Nor is anything written over the cache of the driver's real output.
     expect(git(["for-each-ref"])).toBe(refs);
+  });
+});
+
+/** Whether this git can show a merge by merging it again (2.36 on). */
+const REMERGES = (() => {
+  const [, major, minor] = /(\d+)\.(\d+)/.exec(execFileSync("git", ["--version"], { encoding: "utf8" })) ?? [];
+  return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 36);
+})();
+
+// A merge driver runs where git merges a file, and that is not only a merge
+// someone asked for: with log.diffMerges=remerge a `git show -m`, which only
+// reads, merges each merge commit again. The pull request's attributes pick
+// the driver, and its command can be a file of the worktree, as
+// `npx npm-merge-driver` takes node_modules/.bin from there.
+describe("merge drivers", () => {
+  let log: string;
+
+  beforeEach(() => {
+    log = join(dir, "canary.log").replaceAll("\\", "/");
+    config("core.autocrlf", "false");
+    config("user.name", "fixture");
+    config("user.email", "fixture@example.invalid");
+    writeFileSync(join(dir, ".git/info/attributes"), "*.lock merge=m\n");
+    writeFileSync(join(dir, "a.lock"), "one\ntwo\nthree\n");
+    git(["add", "a.lock"]);
+    git(["commit", "-q", "-m", "base"]);
+    git(["checkout", "-q", "-b", "side"]);
+    writeFileSync(join(dir, "a.lock"), "ONE\ntwo\nthree\n");
+    git(["commit", "-q", "-a", "-m", "side"]);
+    git(["checkout", "-q", "main"]);
+    writeFileSync(join(dir, "a.lock"), "one\ntwo\nTHREE\n");
+    git(["commit", "-q", "-a", "-m", "main"]);
+    // Takes theirs whole, so its work shows in the result.
+    config("merge.m.driver", `echo ran >> '${log}'; cat %B > %A`);
+  });
+
+  function runs(args: string[], extra?: Record<string, string>): boolean {
+    rmSync(log, { force: true });
+    spawnSync("git", args, { cwd: dir, env: { ...env, ...extra } as NodeJS.ProcessEnv });
+    return existsSync(log);
+  }
+
+  test("merge.<name>.driver does not run, and git merges the file itself", async () => {
+    expect(runs(["merge", "-q", "--no-edit", "side"])).toBe(true);
+    expect(readFileSync(join(dir, "a.lock"), "utf8")).toBe("ONE\ntwo\nthree\n");
+    git(["reset", "-q", "--hard", "main@{1}"]);
+
+    const safe = await safeGitEnv(dir, env);
+    expect(runs(["merge", "-q", "--no-edit", "side"], safe)).toBe(false);
+    expect(readFileSync(join(dir, "a.lock"), "utf8")).toBe("ONE\ntwo\nTHREE\n");
+  });
+
+  test.skipIf(!REMERGES)("nor where a log shows a merge by merging it again", async () => {
+    const safe = await safeGitEnv(dir, env);
+    expect(runs(["merge", "-q", "--no-edit", "side"], safe)).toBe(false);
+    config("log.diffMerges", "remerge");
+    expect(runs(["show", "-m", "--stat", "HEAD"])).toBe(true);
+    expect(runs(["show", "-m", "--stat", "HEAD"], safe)).toBe(false);
   });
 });

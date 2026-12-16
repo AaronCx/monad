@@ -81,13 +81,16 @@ such a directory, in every session. The vendor of an untrusted session gets the 
 git has no switch for all config-defined hooks, so monad turns each off by the name it reads from
 the config at that moment: for the vendor, when it starts.
 
-Filter and diff drivers are the same problem by another route. Their commands are the user's own,
-but attributes pick them by name, and a command such as `python -m nbstripout` takes its code from
-the checkout. So they are off in the same way for monad's own git and for an untrusted session's
-vendor: git then shows its own diffs, and an untrusted pull request is checked out as git stores
-it, with a Git LFS file left as its pointer (and a commit a human approves there stores files as
-they are on disk). Only the checkout of a trusted pull request runs the user's filters. What stays
-on is what git runs only to merge, to sign or check a signature, or to reach a remote.
+Filter, diff and merge drivers are the same problem by another route. Their commands are the
+user's own, but attributes pick them by name, and a command such as `python -m nbstripout` or `npx
+npm-merge-driver` takes its code from the checkout. So they are off in the same way for monad's
+own git and for an untrusted session's vendor: git then shows its own diffs and makes its own
+three-way merges, and an untrusted pull request is checked out as git stores it, with a Git LFS
+file left as its pointer (and a commit a human approves there stores files as they are on disk).
+Only the checkout of a trusted pull request runs the user's filters. A merge driver needs no merge
+anyone asked for: with `log.diffMerges=remerge` in the user's config, a `git show -m`, which only
+reads, merges each merge commit again. What stays on is what git runs only to sign or check a
+signature, or to reach a remote.
 
 The vendor of a trusted session gets none of these settings. Its worktree already runs code with no human (the install, the
 checks, `bun run test`), so there code the agent or the pull request wrote can also run through

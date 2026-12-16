@@ -52,6 +52,14 @@ const PLAIN_TEXT =
   'plain_text() { if LC_ALL=C grep -qI -e "" -- "$1"; then cat -- "$1"; else echo "binary $(git hash-object --no-filters -- "$1")"; fi; }; plain_text';
 
 /**
+ * Stands in for a merge driver, which has no off value either: the three-way
+ * merge git itself makes, into the file git names first, as a driver leaves
+ * it. Its exit code is the number of conflicts, and a driver's is zero only
+ * for a clean merge.
+ */
+const PLAIN_MERGE = "git merge-file --marker-size=%L %A %O %B";
+
+/**
  * The settings that turn off the command one key of the user's config names, or
  * none when it names no command of these:
  *
@@ -59,12 +67,16 @@ const PLAIN_TEXT =
  *   core.hooksPath does not touch it, and git has no one switch for them all.
  * - A filter driver. `required` goes off with it, or git would fail instead.
  * - A diff driver's command or textconv, and diff.external.
+ * - A merge driver. git runs one wherever it merges a file, which is not only
+ *   a merge someone asked for: with log.diffMerges=remerge a `git show -m`,
+ *   which only reads, merges each merge commit again.
  *
  * Attributes pick a driver by its name, and a pull request commits
  * .gitattributes. All of these commands are the user's own, but one may name a
- * file of the repository, as a relative path or `python -m <module>` does, or be
- * a hook manager that reads its tasks from there, and in a pull request's
- * worktree that is the pull request's.
+ * file of the repository, as a relative path or `python -m <module>` does, or
+ * `npx <tool>` with the repository's node_modules/.bin, or be a hook manager
+ * that reads its tasks from there, and in a pull request's worktree that is the
+ * pull request's.
  */
 function commandOff(key: string): GitSetting[] {
   // Between the section and the variable: a name may hold dots of its own.
@@ -91,6 +103,9 @@ function commandOff(key: string): GitSetting[] {
       [`diff.${name}.cachetextconv`, "false"],
     ];
   }
+  if (section === "merge" && variable === "driver") {
+    return [[key, PLAIN_MERGE]];
+  }
   return [];
 }
 
@@ -105,7 +120,7 @@ async function configuredCommandsOff(
   cwd: string,
   env: Record<string, string | undefined>,
 ): Promise<GitSetting[]> {
-  const query = ["config", "--name-only", "-z", "--get-regexp", "^(hook|filter|diff)\\."];
+  const query = ["config", "--name-only", "-z", "--get-regexp", "^(hook|filter|diff|merge)\\."];
   const options = { cwd, env: env as NodeJS.ProcessEnv, windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
   const keys = await new Promise<string[]>((resolve, reject) => {
     execFile("git", [...SAFE_GIT_ARGS, ...query], options, (error, stdout, stderr) => {
@@ -134,9 +149,8 @@ async function configuredCommandsOff(
  *
  * It is what the config says now, read for `cwd`: a command the user configures
  * later, or one that an includeIf brings in for another branch or directory, is
- * not in it. Nor are the commands git runs only to merge, to sign or check a
- * signature, or to reach a remote (merge.<name>.driver, gpg.program,
- * core.sshCommand, credential.helper).
+ * not in it. Nor are the commands git runs only to sign or check a signature,
+ * or to reach a remote (gpg.program, core.sshCommand, credential.helper).
  */
 export async function safeGitEnv(
   cwd: string,
