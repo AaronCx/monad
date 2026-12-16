@@ -977,6 +977,28 @@ describe("a model server that a server command manages", () => {
     expect(rows()).toMatchObject([{ passed: true, error: null }]);
   });
 
+  test("a try is void, not counted, when the server is taken away while it is checked right after the try", async () => {
+    // The only request fails, so the server has to show after the try that it still works.
+    behave = () => (calls.length === 1 ? "malformed" : "pass");
+    during = () => {
+      if (calls.length > 1) return;
+      llama.onCompletion = () => {
+        llama.onCompletion = undefined;
+        // It goes down in the middle of that check.
+        llama.broken = true;
+        server.yieldTo("a game");
+        setTimeout(() => {
+          llama.broken = false;
+          server.set(llama.url);
+        }, 15);
+      };
+    };
+    expect(await go({ tasks: 1 })).toBeUndefined();
+    expect(voidKinds()).toEqual(["server", null]);
+    expect(rows()).toMatchObject([{ passed: true, error: null }]);
+    expect(runFile().repeats).toEqual({});
+  });
+
   test("a pass is void too when the server went away and came back during the try", async () => {
     during = () => {
       if (calls.length === 1) server.set(llama.url);

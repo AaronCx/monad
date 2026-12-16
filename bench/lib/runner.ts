@@ -631,7 +631,17 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       await discardJob(jobDir);
       throw error;
     }
+    const result = readHarborResult(jobDir);
+    networkChecks.push(askNetwork());
+    await Promise.all(networkChecks);
+    const upstream = server.current();
+    const serverWorks =
+      usage.open_at_end === 0 ||
+      (upstream !== undefined && !wasFailing(await completionProblem(upstream, plan.model), plan.server.kind));
+
     // A try that stopped the run counts, see countTries; any other may be void.
+    // Decided after the last check of the server: a change during that check
+    // would otherwise turn a void try into a counted one.
     const busy = load !== null && plan.load !== null && load.mean > plan.load.void * plan.load.cpus;
     const moved = serverLost();
     // Taken down for someone else, the server says nothing about the trial. Lost,
@@ -646,19 +656,11 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
         : busy && loadVoids(specKey(spec)) < MAX_LOAD_VOIDS
           ? "load"
           : undefined;
-    const result = readHarborResult(jobDir);
     // Harbor only warns when it cannot remove a container, and an agent left
     // behind would slow down every later trial. A try cut short for the model
     // server leaves nothing worth reading.
     if (stop || voided === "server") await discardJob(jobDir);
     else if (trialName) await docker.removeTrial(trialName);
-
-    networkChecks.push(askNetwork());
-    await Promise.all(networkChecks);
-    const upstream = server.current();
-    const serverWorks =
-      usage.open_at_end === 0 ||
-      (upstream !== undefined && !wasFailing(await completionProblem(upstream, plan.model), plan.server.kind));
     const own = result?.agent_result;
     const evidence = {
       result,

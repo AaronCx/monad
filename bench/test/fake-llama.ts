@@ -37,6 +37,8 @@ export interface FakeLlama {
   propsFailure: number | undefined;
   /** What /slots says while a request hangs. Undefined turns the endpoint off. */
   slots: object[] | undefined;
+  /** Called when a request for /v1/completions arrives, before it is answered. */
+  onCompletion: (() => void) | undefined;
   stop(): void;
 }
 
@@ -120,6 +122,7 @@ export function startFakeLlama(port = 0): FakeLlama {
     broken: false,
     propsFailure: undefined,
     slots: undefined,
+    onCompletion: undefined,
     stop: () => void server.stop(true),
   };
 
@@ -148,6 +151,7 @@ export function startFakeLlama(port = 0): FakeLlama {
           : Response.json({ error: { code: 501, message, type: "not_supported_error" } }, { status: 501 });
       }
       const body = (await request.json()) as Record<string, any>;
+      if (path === "/v1/completions") fake.onCompletion?.();
       if (fake.broken) return Response.json({ error: COMPUTE_ERROR }, { status: 500 });
       if (path === "/v1/completions") {
         return Response.json({ object: "text_completion", choices: [{ text: "x", index: 0, finish_reason: "length" }] });
