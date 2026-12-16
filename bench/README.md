@@ -28,7 +28,7 @@ the other harnesses in [harnesses.md](harnesses.md).
 |---|---|
 | Docker | Desktop on macOS. Docker on Linux is not tried yet: it has no `host.docker.internal` |
 | A model server | OpenAI-compatible, with nothing else using it. llama-server with one slot (`-np 1`) and a fixed window (`-c`) is what this is made for |
-| Memory | Most tasks ask for 2 GB, a few for 4 or 8 GB. Docker has to have that next to the model. A task that uses more than Docker has runs out of memory, for every harness |
+| Memory | Most tasks ask for 2 GB, a few for 4 or 8 GB. Docker has to have that next to the model. A task that asks for more than Docker has is left out when the run is planned, for every harness, by that rule alone: computed from `suites/tasks.json` and `docker info`, never by hand, and never changed once a run has rows. The plan, the report and `compare.ts` say how many and, for dev, which |
 | Disk | About 1 GB for Harbor and the builds, plus the images of one batch of tasks (three by default, a few GB). The run stops when less than 6 GB is free |
 | Time | At most 15 minutes of agent time per trial with the default cap, plus setup and tests. One harness on the dev suite is 75 trials: up to 19 hours, usually less. Six harnesses are several days |
 

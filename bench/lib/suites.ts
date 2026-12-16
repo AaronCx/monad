@@ -62,6 +62,14 @@ export function readTaskIndex(): Map<string, Task> {
   return new Map(tasks.map((task) => [task.id, task]));
 }
 
+/**
+ * The tasks that ask for more memory than Docker has here. Every harness would run
+ * out of it, so they are left out of a run for all, when the run is planned, by
+ * this rule and no other.
+ */
+export const tooLarge = (tasks: Task[], dockerMemoryBytes: number): Task[] =>
+  tasks.filter((task) => task.memory_mb * 2 ** 20 > dockerMemoryBytes);
+
 /** The tasks of one suite, in suite order. */
 export function suiteTasks(name: SuiteName): Task[] {
   const index = readTaskIndex();

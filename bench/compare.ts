@@ -38,6 +38,8 @@ export interface Comparison {
   setAside: SetAside[];
   /** Runs of the same two builds that were started earlier and finished later, as a repaired run is. */
   earlier: Earlier[];
+  /** Tasks of the dev suite that the run left out for both, because they ask for more memory than Docker had. */
+  leftOut: string[];
 }
 
 export interface Earlier {
@@ -71,7 +73,10 @@ function trialsPerTask(rows: Row[], side: string): number {
   return [...counts][0]!;
 }
 
-/** `suite` is the whole dev suite: a verdict on part of it would depend on who picked the part. */
+/**
+ * `suite` is the whole dev suite, less what the run left out for memory by its fixed
+ * rule: a verdict on a part somebody picked would depend on who picked it.
+ */
 export function compare(baseline: Row[], change: Row[], suite: string[]): Comparison {
   if (baseline.length === 0 || change.length === 0) throw new NoVerdict("one side has no rows");
   const rows = [...baseline, ...change];
@@ -120,6 +125,7 @@ export function compare(baseline: Row[], change: Row[], suite: string[]): Compar
     failed,
     setAside: [],
     earlier: [],
+    leftOut: [],
   };
 }
 
@@ -180,7 +186,10 @@ export function compareInRun(
   const after = findBuild(run, change);
   if (harnessName(before) === harnessName(after)) throw new NoVerdict("both sides are the same build");
   if (sameBuild(before, after)) throw new NoVerdict("both sides have the same code; the commits differ in something else");
-  const result = compare(side(run, before), side(run, after), suite);
+  /** The tasks a run planned for, the same for every harness in it. */
+  const tasksOf = (planned: Run): string[] => suite.filter((id) => !planned.manifest.plan.left_out.includes(id));
+  const result = compare(side(run, before), side(run, after), tasksOf(run));
+  result.leftOut = run.manifest.plan.left_out;
 
   const unexplained: string[] = [];
   for (const other of runs) {
@@ -192,7 +201,7 @@ export function compareInRun(
       other.manifest.plan.harnesses.filter((own) => sameBuild(own, build)).flatMap((own) => side(other, own));
     const [left, right] = [rowsOf(before), rowsOf(after)];
     if (left.length === 0 || right.length === 0) continue;
-    const verdict = other.manifest.finished_at === null ? undefined : verdictOf(left, right, suite);
+    const verdict = other.manifest.finished_at === null ? undefined : verdictOf(left, right, tasksOf(other));
     if (verdict) {
       if (other.manifest.finished_at! < finished) {
         throw new NoVerdict(`run ${other.name} has decided on this pair already, and the first verdict counts`);
@@ -238,8 +247,10 @@ export function describe(result: Comparison): string {
   const all = tasks * trials;
   const rate = (passed: number) => `${passed} of ${all} (${((100 * passed) / all).toFixed(1)}%)`;
   const sign = result.meanDifference > 0 ? "+" : "";
+  const { leftOut } = result;
   return [
     `baseline ${rate(result.baselinePassed)}, change ${rate(result.changePassed)}, over ${tasks} tasks with ${trials} trials each`,
+    `${leftOut.length} tasks of the dev suite left out for both, because they ask for more memory than Docker has${leftOut.length > 0 ? `: ${leftOut.join(", ")}` : ""}`,
     `tasks: ${better} better, ${worse} worse, ${tasks - better - worse} the same`,
     `mean difference ${sign}${(100 * result.meanDifference).toFixed(1)} points, one-sided p = ${result.p.toFixed(4)}`,
     `median tokens per task: ${result.tokenRatio === null ? "not comparable" : `${result.tokenRatio.toFixed(2)} times the baseline`}`,

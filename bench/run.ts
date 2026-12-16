@@ -31,11 +31,21 @@ import {
   nextRunName,
   readRuns,
   reopen,
+  rowTaskId,
   writeJson,
 } from "./lib/results.ts";
 import { runPlan } from "./lib/runner.ts";
 import { type ServerInfo, checkEndpoint, inspectServer } from "./lib/server.ts";
-import { BENCH_DIR, type Dataset, type SuiteName, type Task, readDataset, suiteTasks, taskCacheDir } from "./lib/suites.ts";
+import {
+  BENCH_DIR,
+  type Dataset,
+  type SuiteName,
+  type Task,
+  readDataset,
+  suiteTasks,
+  taskCacheDir,
+  tooLarge,
+} from "./lib/suites.ts";
 import { writeReport } from "./report.ts";
 
 const USAGE = `usage: bun bench/run.ts --endpoint <url> --model <file> --harness <id[@commit]> [--harness ...]
@@ -150,9 +160,9 @@ export function parseArguments(argv: string[], budgetPath?: string, modelsDir?: 
 
 export function makePlan(
   args: Arguments,
-  parts: { dataset: Dataset; tasks: Task[]; harnesses: Harness[]; server: ServerInfo },
+  parts: { dataset: Dataset; tasks: Task[]; leftOut: Task[]; harnesses: Harness[]; server: ServerInfo },
 ): Plan {
-  const { dataset, tasks, harnesses, server } = parts;
+  const { dataset, tasks, leftOut, harnesses, server } = parts;
   const versions = harnesses.map(({ id, version, build }) => ({ id, version, ...(build ? { code: build.code } : {}) }));
   if (new Set(versions.map(harnessName)).size !== versions.length) {
     throw new Error("a harness is listed twice with the same version");
@@ -164,6 +174,9 @@ export function makePlan(
   return {
     split: args.split,
     tasks: tasks.length,
+    // Sorted for the holdout, where the order of the suite would say which is which.
+    left_out:
+      args.split === "dev" ? leftOut.map((task) => task.id) : leftOut.map((task) => rowTaskId("holdout", task.id)).sort(),
     trials: args.trials,
     agent_timeout_cap_s: args.capSec,
     max_attempts: MAX_ATTEMPTS,
@@ -190,11 +203,18 @@ export function findUnfinished(plan: Plan, resultsDir: string): { name: string; 
   const unfinished = readRuns(resultsDir).filter(({ manifest }) => manifest.finished_at === null);
   const run = unfinished.filter(({ manifest }) => isDeepStrictEqual(manifest.plan, plan)).at(-1);
   if (run) return run;
-  const { server } = plan;
+  const { server, tasks, left_out } = plan;
   const near = unfinished.find(({ manifest }) => isDeepStrictEqual({ ...manifest.plan, server }, plan));
   if (near) {
     throw new Error(
       `run ${near.name} has the same settings but was started on another server (${JSON.stringify(near.manifest.plan.server)}, now ${JSON.stringify(server)}); bring that one back, or give --new`,
+    );
+  }
+  // Which tasks a run has is decided once, before it has results.
+  const moved = unfinished.find(({ manifest }) => isDeepStrictEqual({ ...manifest.plan, tasks, left_out }, plan));
+  if (moved) {
+    throw new Error(
+      `run ${moved.name} has the same settings but left out ${moved.manifest.plan.left_out.length} tasks for memory, and Docker's memory would leave out ${left_out.length} now; give Docker the memory it had, or give --new`,
     );
   }
   return undefined;
@@ -253,22 +273,44 @@ function describePlan(plan: Plan, tasks: Task[]): string {
   );
   const hours = (seconds * plan.trials * plan.harnesses.length) / 3600;
   const harnesses = plan.harnesses.map(({ id, version }) => `${id} ${version.slice(0, 10)}`).join(", ");
+  const { left_out } = plan;
+  const which = plan.split === "dev" && left_out.length > 0 ? `: ${left_out.join(", ")}` : "";
   return [
     `${plan.tasks} ${plan.split} tasks, ${plan.trials} trials, ${harnesses}`,
+    `${left_out.length} tasks left out for every harness, because they ask for more memory than Docker has${which}`,
     `${plan.tasks * plan.trials * plan.harnesses.length} trials; at most ${hours.toFixed(0)} hours of agent time, without setup and tests`,
   ].join("\n");
 }
 
+/** Docker's memory, which decides which tasks a run can have. Waits for Docker as the runner does. */
+async function dockerMemory(docker: Docker): Promise<number | undefined> {
+  const giveUp = Date.now() + 30 * MINUTE_MS;
+  for (let told = false; Date.now() < giveUp; told = true) {
+    const memory = await docker.memoryBytes().catch(() => undefined);
+    if (memory !== undefined) return memory;
+    if (!told) console.log(`waiting since ${new Date().toTimeString().slice(0, 5)} for Docker, which does not answer`);
+    await Bun.sleep(5000);
+  }
+  return undefined;
+}
+
 async function main(args: Arguments): Promise<number> {
   const dataset = readDataset();
-  const tasks = suiteTasks(args.split).slice(0, args.limit);
+  const docker = new Docker(realDocker);
+  const memory = await dockerMemory(docker);
+  if (memory === undefined) {
+    console.log("run: stopped, because Docker does not answer. The same command goes on from here");
+    return 3;
+  }
+  const suite = suiteTasks(args.split);
+  const leftOut = tooLarge(suite, memory);
+  const tasks = suite.filter((task) => !leftOut.includes(task)).slice(0, args.limit);
   const harnesses = args.harnesses.map((spec) => selectHarness(spec));
   const server = await inspectServer(args.endpoint, args.model.served_name);
-  const plan = makePlan(args, { dataset, tasks, harnesses, server });
+  const plan = makePlan(args, { dataset, tasks, leftOut, harnesses, server });
   console.log(describePlan(plan, tasks));
   if (args.dryRun) return 0;
 
-  const docker = new Docker(realDocker);
   const workDir = join(BENCH_DIR, ".jobs");
   // Held until this process ends.
   const lock = lockRunner([workDir, taskCacheDir()]);

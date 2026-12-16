@@ -93,6 +93,19 @@ describe("the report", () => {
     expect(text).toContain("- monad-native bbbbbbbbbb: AgentTimeoutError (5)");
   });
 
+  test("names the tasks left out for memory, and a run without them is still a result", () => {
+    const rows = side(BASELINE, twentyFive(3)).filter((row) => row.task_id !== "t25");
+    const text = renderReport([run("2026-12-20", rows, { left_out: ["t25"] })]);
+    expect(text).not.toContain("## No results yet");
+    expect(text).toContain("- Left out for every harness, because they ask for more memory than Docker has here: 1 task (t25).");
+    expect(renderReport([run("2026-12-20", side(BASELINE, twentyFive(3)))])).toContain("more memory than Docker has here: none.");
+    const holdout = side(BASELINE, Array(57).fill(1), 5, { split: "holdout" });
+    const labels = ["holdout-aaa", "holdout-bbb"];
+    const hidden = renderReport([run("2026-12-27", holdout, { split: "holdout", left_out: labels })]);
+    expect(hidden).toContain("more memory than Docker has here: 2 tasks.");
+    expect(hidden).not.toContain("holdout-aaa");
+  });
+
   test("a try-out is not a result", () => {
     const text = renderReport([run("2026-12-20", side(BASELINE, [3, 3]))]);
     expect(text).toContain("## No results yet");

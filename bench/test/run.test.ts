@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Harness, readHarnessDefinitions } from "../lib/harnesses.ts";
-import { readDataset, suiteTasks } from "../lib/suites.ts";
+import { type Task, readDataset, suiteTasks, tooLarge } from "../lib/suites.ts";
+import { rowTaskId } from "../lib/results.ts";
 import { findRepairable, findUnfinished, goOn, makePlan, parseArguments } from "../run.ts";
 import { BASELINE, CHANGE, codeOf, row, run } from "./rows.ts";
 
@@ -77,8 +78,30 @@ describe("the plan", () => {
     version,
     build: { commit: version, code: codeOf(version), dir: "/dist" },
   });
-  const plan = (harnesses: Harness[], more: string[] = [], on: typeof server | { [key: string]: any } = server) =>
-    makePlan(parse(...more), { dataset: readDataset(), tasks: suiteTasks("dev"), harnesses, server: on as typeof server });
+  const plan = (
+    harnesses: Harness[],
+    more: string[] = [],
+    on: typeof server | { [key: string]: any } = server,
+    leftOut: Task[] = [],
+  ) => {
+    const args = parse(...more);
+    const tasks = suiteTasks(args.split).filter((task) => !leftOut.some((left) => left.id === task.id));
+    return makePlan(args, { dataset: readDataset(), tasks, leftOut, harnesses, server: on as typeof server });
+  };
+
+  test("leaves out what needs more memory than Docker has, by the rule: ids for dev, labels for the holdout", () => {
+    const docker = 8319438848;
+    const dev = tooLarge(suiteTasks("dev"), docker);
+    expect(dev.length).toBeGreaterThan(0);
+    const devPlan = plan([monad(BASELINE)], [], server, dev);
+    expect(devPlan.left_out).toEqual(dev.map((task) => task.id));
+    expect(devPlan.tasks + devPlan.left_out.length).toBe(readDataset().dev_count);
+    const holdout = tooLarge(suiteTasks("holdout"), docker);
+    const holdoutPlan = plan([monad(BASELINE)], ["--suite", "holdout"], server, holdout);
+    expect(holdoutPlan.left_out).toEqual(holdout.map((task) => rowTaskId("holdout", task.id)).sort());
+    // Booleans, so that a failure prints no id.
+    expect(holdout.some((task) => JSON.stringify(holdoutPlan).includes(task.id))).toBe(false);
+  });
 
   test("takes two monad builds, and not the same one twice", () => {
     expect(plan([monad(BASELINE), monad(CHANGE)]).harnesses).toHaveLength(2);
@@ -98,6 +121,17 @@ describe("the plan", () => {
     expect(() => plan([monad(BASELINE)], [], { ...server, context_window: 16384 })).toThrow(
       "context_length 32768 is more than the server's 16384",
     );
+  });
+
+  test("does not change which tasks an unfinished run has", () => {
+    const results = join(root, "memory");
+    mkdirSync(results);
+    const all = plan([monad(BASELINE)]);
+    writeFileSync(join(results, "2026-12-01.run.json"), JSON.stringify(run("2026-12-01", [], all, false).manifest));
+    expect(findUnfinished(all, results)?.name).toBe("2026-12-01");
+    // Docker has less memory now.
+    const fewer = plan([monad(BASELINE)], [], server, tooLarge(suiteTasks("dev"), 8319438848));
+    expect(() => findUnfinished(fewer, results)).toThrow("left out 0 tasks for memory, and Docker's memory would leave out");
   });
 
   test("finds its own unfinished run, and only that", () => {

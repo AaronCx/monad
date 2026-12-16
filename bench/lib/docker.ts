@@ -113,13 +113,22 @@ export class Docker {
     return (await this.command.exec(["version", "--format", "{{.Server.Version}}"])).code === 0;
   }
 
-  /** The Docker machine in general terms. */
-  async describe(): Promise<string> {
+  private async info(): Promise<{ ServerVersion: string; NCPU: number; MemTotal: number; Architecture: string }> {
     const { code, stdout } = await this.command.exec(["info", "--format", "{{json .}}"]);
     if (code !== 0) throw new Error("docker does not answer");
-    const info = JSON.parse(stdout) as { ServerVersion: string; NCPU: number; MemTotal: number; Architecture: string };
+    return JSON.parse(stdout);
+  }
+
+  /** The Docker machine in general terms. */
+  async describe(): Promise<string> {
+    const info = await this.info();
     const memory = (info.MemTotal / 2 ** 30).toFixed(1);
     return `Docker ${info.ServerVersion}, ${info.Architecture}, ${info.NCPU} CPUs, ${memory} GiB`;
+  }
+
+  /** The memory Docker has for all containers together, in bytes. */
+  async memoryBytes(): Promise<number> {
+    return (await this.info()).MemTotal;
   }
 
   /** Names of all images present, or undefined when Docker does not say. */

@@ -35,6 +35,15 @@ describe("Docker", () => {
     ]);
   });
 
+  test("says how much memory it has, and in general terms what it is", async () => {
+    const info = { ServerVersion: "29.1.0", NCPU: 10, MemTotal: 8319438848, Architecture: "aarch64", Name: "private" };
+    const docker = new Docker({ exec: async () => ({ code: 0, stdout: JSON.stringify(info) }), watch: () => async () => true });
+    expect(await docker.memoryBytes()).toBe(8319438848);
+    expect(await docker.describe()).toBe("Docker 29.1.0, aarch64, 10 CPUs, 7.7 GiB");
+    const down = new Docker({ exec: async () => ({ code: 1, stdout: "" }), watch: () => async () => true });
+    await expect(down.memoryBytes()).rejects.toThrow("docker does not answer");
+  });
+
   test("reports only what this trial's containers did", async () => {
     const fake = new FakeDocker([]);
     const finish = new Docker(fake.command).watchContainers(new Date(1_800_000_000_500));

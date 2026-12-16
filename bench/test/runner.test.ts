@@ -190,6 +190,7 @@ function go(setup: Setup = {}) {
   const plan: Plan = {
     split,
     tasks,
+    left_out: [],
     trials,
     agent_timeout_cap_s: 900,
     max_attempts: 3,

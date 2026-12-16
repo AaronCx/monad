@@ -67,6 +67,7 @@ export function run(name: string, rows: Row[], plan: Partial<Plan> = {}, finishe
       plan: {
         split: "dev",
         tasks: new Set(rows.map((entry) => entry.task_id)).size,
+        left_out: [],
         trials: Math.max(0, ...rows.map((entry) => entry.trial)),
         agent_timeout_cap_s: 900,
         max_attempts: 3,

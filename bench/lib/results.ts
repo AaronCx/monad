@@ -82,8 +82,13 @@ export interface PlannedHarness {
 /** Everything that has to be equal for two parts of a run to be one run. */
 export interface Plan {
   split: SuiteName;
-  /** Fewer than the suite has only in a try-out (`--limit`). */
+  /** Fewer than the suite has when tasks are left out, or in a try-out (`--limit`). */
   tasks: number;
+  /**
+   * Tasks that ask for more memory than Docker has here, left out for every harness
+   * when the run was planned: ids for dev, labels (rowTaskId) for the holdout.
+   */
+  left_out: string[];
   trials: number;
   agent_timeout_cap_s: number | null;
   max_attempts: number;

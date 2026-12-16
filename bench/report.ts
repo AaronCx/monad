@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { readHarnessDefinitions } from "./lib/harnesses.ts";
 import {
   INFRASTRUCTURE,
+  type Plan,
   type Row,
   type Run,
   harnessName,
@@ -161,6 +162,7 @@ function runSection(run: Run): string[] {
     ...endingLines(rows),
     "",
     `- Tasks and trials: ${plan.tasks} tasks, ${plan.trials} trials each.`,
+    `- Left out for every harness, because they ask for more memory than Docker has here: ${leftOut(plan)}.`,
     `- Agent time cap: ${cap}`,
     `- Dataset: ${plan.dataset}, release ${plan.dataset_release}, \`${plan.dataset_version}\`.`,
     `- Model settings for every harness: window ${thousands(plan.context_window)} tokens, output at most ${thousands(plan.max_output_tokens)} per request, ${settings.join(", ")}.`,
@@ -175,9 +177,15 @@ function runSection(run: Run): string[] {
   ];
 }
 
+/** How many tasks, and for dev which. */
+function leftOut({ split, left_out }: Plan): string {
+  if (left_out.length === 0) return "none";
+  return `${left_out.length} task${left_out.length === 1 ? "" : "s"}${split === "dev" ? ` (${left_out.join(", ")})` : ""}`;
+}
+
 /** Everything a partial dev run is good for is in its .jobs directory; it is never a result. */
 const isTryout = (run: Run, devTasks: number): boolean =>
-  run.manifest.plan.split === "dev" && run.manifest.plan.tasks < devTasks;
+  run.manifest.plan.split === "dev" && run.manifest.plan.tasks + run.manifest.plan.left_out.length < devTasks;
 
 export function renderReport(runs: Run[], devTasks = readDataset().dev_count): string {
   const real = runs.filter((run) => !isTryout(run, devTasks));

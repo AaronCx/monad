@@ -42,7 +42,8 @@ holdout is for: if the dev numbers keep rising and the weekly holdout does not, 
 
 `compare.ts` gives no verdict at all when:
 
-- the sides do not have exactly the tasks of the dev suite, with the same trials;
+- the sides do not have exactly the tasks of the dev suite, with the same trials. The tasks a run left out because
+  they ask for more memory than Docker has are left out on both sides, and named;
 - model, dataset version, time cap or kind of server differ;
 - any trial has no valid result because the infrastructure failed. `run.ts --repair <run>` runs those trials
   again, and only those;

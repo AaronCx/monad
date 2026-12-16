@@ -245,6 +245,24 @@ describe("compareInRun", () => {
     expect(() => decide([good, lost], "2026-12-20")).toThrow("run 2026-12-21 has decided on this pair already");
   });
 
+  test("compares what the run planned for when it left tasks out for memory, and names them", () => {
+    const without = (rows: ReturnType<typeof side>) => rows.filter((row) => row.task_id !== "t25");
+    const planned = run("2026-12-21", without(rows), { left_out: ["t25"] });
+    const result = decide([planned]);
+    expect(result).toMatchObject({ keep: true, tasks: 24, leftOut: ["t25"] });
+    expect(explain(result)).toContain(
+      "1 tasks of the dev suite left out for both, because they ask for more memory than Docker has: t25",
+    );
+    expect(explain(decide([run("2026-12-21", rows)]))).toContain("0 tasks of the dev suite left out for both");
+    // A task missing without the rule having left it out is no verdict.
+    expect(() => decide([run("2026-12-21", without(rows))])).toThrow("exactly the tasks of the dev suite");
+    // Nor one side with a task the run left out.
+    const oneSide = run("2026-12-21", [...without(side(BASELINE, of25())), ...side(CHANGE, of25(1, 1, 1, 1, 1))]);
+    oneSide.manifest.plan.left_out = ["t25"];
+    oneSide.manifest.plan.tasks = 24;
+    expect(() => decide([oneSide])).toThrow();
+  });
+
   test("the holdout stays out of it, also when it ran the same two builds", () => {
     const holdout = rows.map((row) => ({ ...row, split: "holdout" as const }));
     const result = decide([run("2026-12-20", holdout, { split: "holdout" }), run("2026-12-21", rows)]);

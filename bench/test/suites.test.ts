@@ -2,7 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BENCH_DIR, DIFFICULTIES, parseSuite, readDataset, readSuite, readTaskIndex, suiteTasks } from "../lib/suites.ts";
+import {
+  BENCH_DIR,
+  DIFFICULTIES,
+  type Task,
+  parseSuite,
+  readDataset,
+  readSuite,
+  readTaskIndex,
+  suiteTasks,
+  tooLarge,
+} from "../lib/suites.ts";
 
 const dataset = readDataset();
 const index = readTaskIndex();
@@ -63,4 +73,13 @@ test("every task has what a run needs", () => {
 
 test("a suite file may have comments, blank lines and CRLF", () => {
   expect(parseSuite("# header\r\n\r\none\r\n  two  \r\n#three\n")).toEqual(["one", "two"]);
+});
+
+test("a task is left out when it asks for more memory than Docker has, and only then", () => {
+  const task = (memory_mb: number) => ({ id: `t${memory_mb}`, memory_mb }) as Task;
+  const tasks = [task(2048), task(4096), task(8192)];
+  // Docker Desktop with 8 GB set reports a little less than 8 GiB.
+  expect(tooLarge(tasks, 8319438848).map((left) => left.id)).toEqual(["t8192"]);
+  expect(tooLarge(tasks, 8 * 2 ** 30)).toEqual([]);
+  expect(tooLarge(tasks, 3 * 2 ** 30).map((left) => left.id)).toEqual(["t4096", "t8192"]);
 });
