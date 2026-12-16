@@ -84,7 +84,7 @@ Every repo, whatever the language, gets the checks that read the diff itself:
 
 | check | what it needs |
 |---|---|
-| `secrets` | nothing; scans added lines with real file line numbers, also where git calls a file binary. A file with a known binary extension (`.png`, `.lock` and so on) is searched for secrets of a known shape (an AWS key, a GitHub token) but not for random-looking strings, which keeps lockfile hashes and image bytes quiet; the name hides nothing, since a pull request picks it. A binary file too large to read (over 64 MiB) is reported as not scanned: a high finding, or a low one (a warning) under a known binary extension. At most 100 findings are listed per file, then the most severe of the others with their number |
+| `secrets` | nothing; scans added lines with real file line numbers, also where git calls a file binary. A file with a known binary extension (`.png`, `.lock` and so on) is searched for secrets of a known shape (an AWS key, a GitHub token) but not for random-looking strings, which keeps lockfile hashes and image bytes quiet; the name hides nothing, since a pull request picks it. A binary file too large to read (over 64 MiB) is reported as not scanned, a low finding under any name: the check warns for it and never passes. At most 100 findings are listed per file, then the most severe of the others with their number |
 | `file_patterns` | nothing; blocks paths like `.env` by pattern, in any letter case, and a symlink or submodule named like a blocked directory. An `allow` pattern matches only as it is spelled |
 | `dependencies` | a manifest it recognizes in the diff |
 | `agent_patterns` | the commit range only |

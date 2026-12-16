@@ -201,14 +201,14 @@ test("a binary file too large to read is reported as not scanned", async () => {
   const head = commit({ "big.ts": tooBig, "big.mp4": tooBig, "src/app.ts": "export const a = 1;\n" });
   const files = await diffBetween(base, head, dir);
   const { status, details } = await checkSecrets(files, config);
-  expect([status, details.count]).toEqual(["fail", 2]);
-  // Under a name on the binary list, as a large asset has, it is a warning,
-  // which still does not say "pass".
+  // Under any name it is a warning, which does not say "pass" and does not
+  // block a commit for a large model or archive of a type the list lacks.
+  expect([status, details.count]).toEqual(["warn", 2]);
   expect(details.findings).toEqual([
     expect.objectContaining({ file: "big.mp4", pattern: "File Not Scanned", severity: "low" }),
-    expect.objectContaining({ file: "big.ts", pattern: "File Not Scanned", severity: "high" }),
+    expect.objectContaining({ file: "big.ts", pattern: "File Not Scanned", severity: "low" }),
   ]);
-  expect((await checkSecrets(files, { ...config, allow: ["big.ts"] })).status).toBe("warn");
+  expect((await checkSecrets(files, { ...config, allow: ["big.mp4"] })).status).toBe("warn");
   expect((await checkSecrets(files, { ...config, allow: ["big.*"] })).status).toBe("pass");
 }, 60_000);
 
