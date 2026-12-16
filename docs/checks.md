@@ -84,7 +84,7 @@ Every repo, whatever the language, gets the checks that read the diff itself:
 
 | check | what it needs |
 |---|---|
-| `secrets` | nothing; scans added lines with real file line numbers, also where git calls a file binary. A file with a known binary extension (`.png`, `.lock` and so on) is searched for secrets of a known shape (an AWS key, a GitHub token) but not for random-looking strings, which keeps lockfile hashes and image bytes quiet; the name hides nothing, since a pull request picks it. A binary file too large to read (over 64 MiB) is reported as not scanned, a low finding under any name: the check warns for it and never passes. At most 100 findings are listed per file, then the most severe of the others with their number |
+| `secrets` | nothing; scans added lines with real file line numbers, also where git calls a file binary. A file with a known binary extension (`.png`, `.lock` and so on) is searched for secrets of a known shape (an AWS key, a GitHub token) but not for random-looking strings, which keeps lockfile hashes and image bytes quiet; the name hides nothing, since a pull request picks it. A binary file too large to read (over 64 MiB) is reported as not scanned, a low finding under any name: the check warns for it and never passes. So is a file whose content is a Git LFS pointer (its spec line, an `oid sha256` line and a `size` line, nothing else), since what it stands for is on the LFS server: "stored in Git LFS, content not scanned", whatever its name. At most 100 findings are listed per file, then the most severe of the others with their number |
 | `file_patterns` | nothing; blocks paths like `.env` by pattern, in any letter case, and a symlink or submodule named like a blocked directory. An `allow` pattern matches only as it is spelled |
 | `dependencies` | a manifest it recognizes in the diff |
 | `agent_patterns` | the commit range only |
@@ -160,7 +160,7 @@ the first.
 | config and baseline read from | the worktree | the PR base commit |
 | `monad-ignore` comments | count | do not count |
 | `command`, `custom_patterns`, `review.prompt`, `extends` | honored | dropped, each named in a warning |
-| files checked out | through your git filters, Git LFS included | as git stores them, so a Git LFS file is its pointer |
+| files checked out | through your git filters, Git LFS included | as git stores them, so a Git LFS file is its pointer, which `secrets` reports as not scanned |
 | dependency install | as configured | skipped unless `--install` |
 | `secrets`, `file_patterns`, `agent_patterns` | run | run |
 | `dependencies` | run; the audit runs in the worktree | run; the audit sees a copy of the lockfile and of every `package.json`, never the PR's `.npmrc`, `bunfig.toml` or `.env`, which could send your credentials to a registry of its own |

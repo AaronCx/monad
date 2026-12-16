@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -117,4 +118,54 @@ test("a binary name counts no random-looking string, so an image or a lockfile's
   expect((await scan({ "notes.txt": hashes })).status).toBe("warn");
   const { status, found } = await scan({ "yarn.lock": hashes, "photo.png": noise(256 * 1024, 3) });
   expect([status, found]).toEqual(["pass", []]);
+});
+
+/**
+ * Git LFS keeps a file's content on a server and commits a pointer in its
+ * place, and the pointer is what monad reads: git stores it, and an untrusted
+ * checkout runs no filter. The content may be a key, and nothing here can see
+ * it, so a pointer never lets the check say "pass", whatever its name.
+ */
+describe("a Git LFS pointer", () => {
+  const pointer = (seed: string, eol = "\n") =>
+    [
+      "version https://git-lfs.github.com/spec/v1",
+      `oid sha256:${createHash("sha256").update(seed).digest("hex")}`,
+      "size 1337",
+      "",
+    ].join(eol);
+  const NOT_SCANNED = "Git LFS Pointer";
+
+  test("is reported as not scanned, and only that, under any name", async () => {
+    const names = ["keys/aws.bin", "config/settings.lock", "src/settings.ts", "assets/model"];
+    const { status, found } = await scan(Object.fromEntries(names.map((name) => [name, pointer(name)])));
+    expect([status, found]).toEqual(["warn", names.sort().map((name) => `${name}:-:${NOT_SCANNED}`)]);
+    // With CRLF line ends too, which git-lfs reads the same way.
+    expect(await scan({ "keys/crlf.bin": pointer("crlf", "\r\n") })).toEqual({
+      status: "warn",
+      found: [`keys/crlf.bin:-:${NOT_SCANNED}`],
+    });
+  });
+
+  test("is reported when a change gives it another object", async () => {
+    const base = commit({ "keys/aws.bin": pointer("old") });
+    const head = commit({ "keys/aws.bin": pointer("new") });
+    const { status, details } = await checkSecrets(await diffBetween(base, head, dir), config, untrusted);
+    expect([status, details.findings]).toEqual([
+      "warn",
+      [
+        expect.objectContaining({
+          file: "keys/aws.bin",
+          pattern: NOT_SCANNED,
+          severity: "low",
+          message: "stored in Git LFS, content not scanned",
+        }),
+      ],
+    ]);
+  });
+
+  test("with anything more in it is no pointer, and is scanned", async () => {
+    const { status, found } = await scan({ "keys/aws.bin": `${pointer("x")}aws=${KEY}\n` });
+    expect([status, found]).toEqual(["fail", ["keys/aws.bin:4:AWS Access Key ID"]]);
+  });
 });

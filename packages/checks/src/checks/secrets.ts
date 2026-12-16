@@ -53,6 +53,13 @@ const BINARY_EXTENSIONS = new Set([
   ".sqlite", ".db", ".lock",
 ]);
 
+/**
+ * A Git LFS pointer as git-lfs writes one (spec v1), with either line end:
+ * the file's content is on an LFS server, and git holds only these lines.
+ */
+const LFS_POINTER =
+  /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\noid sha256:[0-9a-f]{64}\r?\nsize \d+\r?\n?$/;
+
 function isBinaryFile(filename: string): boolean {
   const dotIndex = filename.lastIndexOf(".");
   if (dotIndex === -1) return false;
@@ -173,6 +180,20 @@ export async function checkSecrets(
       continue;
     }
 
+    // What a Git LFS file holds is not in git, so nothing here saw it: a
+    // warning under every name, and the pointer's object id is no entropy hit.
+    const lfsPointer = LFS_POINTER.test(file.content);
+    if (lfsPointer) {
+      count++;
+      findings.push({
+        file: file.path,
+        pattern: "Git LFS Pointer",
+        match: "",
+        severity: "low",
+        message: "stored in Git LFS, content not scanned",
+      });
+    }
+
     // Scan only added lines, with REAL file line numbers. Never scan the patch as content —
     // that would flag context, removed lines, and diff metadata (index/@@/+++).
     const scanLines: AddedLine[] = file.addedLines
@@ -247,7 +268,7 @@ export async function checkSecrets(
       // Where there are NULs the file may be binary, which is full of random-looking strings.
       const isBinaryLine = hasNuls && BINARY_LINE.test(line);
 
-      if (!binaryName && !isCodeLine && !isBinaryLine) {
+      if (!binaryName && !lfsPointer && !isCodeLine && !isBinaryLine) {
         const entropyThreshold = config.entropy_threshold ?? DEFAULT_ENTROPY_THRESHOLD;
         const entropySeverity = config.entropy_severity ?? DEFAULT_ENTROPY_SEVERITY;
         const tokens = extractTokens(line);
