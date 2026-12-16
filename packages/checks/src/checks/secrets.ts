@@ -53,12 +53,38 @@ const BINARY_EXTENSIONS = new Set([
   ".sqlite", ".db", ".lock",
 ]);
 
+/** git-lfs reads no blob of this many bytes or more as a pointer. */
+const LFS_POINTER_MAX = 1024;
+
+/** Any number of a Git LFS pointer's extension lines. */
+const LFS_EXTENSIONS = String.raw`(?:ext-\d-\w[^ \n]* sha256:[0-9a-f]{64}\n)*`;
+
 /**
- * A Git LFS pointer as git-lfs writes one (spec v1), with either line end:
- * the file's content is on an LFS server, and git holds only these lines.
+ * A Git LFS pointer's lines as git-lfs reads them (lfs/pointer.go): the
+ * version, by the spec's URL or either one it had before, the object id and
+ * the size, in that order, with extension lines anywhere before the size.
  */
-const LFS_POINTER =
-  /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\noid sha256:[0-9a-f]{64}\r?\nsize \d+\r?\n?$/;
+const LFS_POINTER = new RegExp(
+  String.raw`^${LFS_EXTENSIONS}version (?:https://git-lfs\.github\.com/spec/v1|https://hawser\.github\.com/spec/v1|http://git-media\.io/v/2)\n${LFS_EXTENSIONS}oid sha256:[0-9a-f]{64}\n${LFS_EXTENSIONS}size [+-]?\d+$`,
+);
+
+/**
+ * Whether git-lfs takes `content` for a pointer, and so its smudge filter puts
+ * an object from the LFS server in its place: content under LFS_POINTER_MAX
+ * bytes that is LFS_POINTER once the white space around it, each line's last
+ * CR and the empty lines are gone. Where it is unsure it says yes, which costs
+ * no more than a warning.
+ */
+function isLfsPointer(content: string): boolean {
+  // A UTF-16 unit stands for one byte or more.
+  if (content.length >= LFS_POINTER_MAX) return false;
+  const lines = content
+    .replace(/^[\s\u0085]+|[\s\u0085]+$/g, "")
+    .split("\n")
+    .map((line) => line.replace(/\r$/, ""))
+    .filter((line) => line !== "");
+  return LFS_POINTER.test(lines.join("\n"));
+}
 
 function isBinaryFile(filename: string): boolean {
   const dotIndex = filename.lastIndexOf(".");
@@ -182,7 +208,7 @@ export async function checkSecrets(
 
     // What a Git LFS file holds is not in git, so nothing here saw it: a
     // warning under every name, and the pointer's object id is no entropy hit.
-    const lfsPointer = LFS_POINTER.test(file.content);
+    const lfsPointer = isLfsPointer(file.content);
     if (lfsPointer) {
       count++;
       findings.push({

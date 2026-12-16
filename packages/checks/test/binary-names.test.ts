@@ -164,6 +164,30 @@ describe("a Git LFS pointer", () => {
     ]);
   });
 
+  // git-lfs reads more than it writes (lfs/pointer.go): it trims the white
+  // space around a pointer, skips empty lines, takes the two version URLs from
+  // before its launch, extension lines before the size, and a size with a
+  // sign. Its smudge filter replaces each of these with the object.
+  const oid = (seed: string) => createHash("sha256").update(seed).digest("hex");
+  const V1 = "version https://git-lfs.github.com/spec/v1";
+  test.each([
+    ["white space around it", `\n \t${pointer("around")}\r\n  \n`],
+    ["empty lines between its lines", `${V1}\n\noid sha256:${oid("gaps")}\r\n\r\n\nsize 12\n`],
+    ["the hawser version", `version https://hawser.github.com/spec/v1\noid sha256:${oid("hawser")}\nsize 12\n`],
+    ["the git-media version", `version http://git-media.io/v/2\noid sha256:${oid("media")}\nsize 12\n`],
+    ["an extension line", `${V1}\next-0-foo sha256:${oid("ext")}\noid sha256:${oid("x")}\nsize 12\n`],
+    [
+      "extension lines before the version and the size",
+      `ext-1-a.b sha256:${oid("a")}\n${V1}\noid sha256:${oid("y")}\next-2-c sha256:${oid("c")}\nsize 12`,
+    ],
+    ["a size with a plus sign", `${V1}\noid sha256:${oid("plus")}\nsize +12\n`],
+  ])("with %s is reported under a binary name", async (_, content) => {
+    expect(await scan({ "keys/aws.bin": content })).toEqual({
+      status: "warn",
+      found: [`keys/aws.bin:-:${NOT_SCANNED}`],
+    });
+  });
+
   test("with anything more in it is no pointer, and is scanned", async () => {
     const { status, found } = await scan({ "keys/aws.bin": `${pointer("x")}aws=${KEY}\n` });
     expect([status, found]).toEqual(["fail", ["keys/aws.bin:4:AWS Access Key ID"]]);
