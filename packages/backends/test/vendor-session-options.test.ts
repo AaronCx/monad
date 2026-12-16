@@ -59,9 +59,10 @@ const USER_TIER_ONLY_META = {
 };
 
 /**
- * The options an untrusted session gets: those, and no git of the vendor's own
- * before a turn, which runs with git settings of the vendor's own in place of
- * monad's (vendor-startup-git.test.ts).
+ * The options an untrusted session gets: those, and none of the vendor's own
+ * git, which runs with git settings of the vendor's own in place of monad's:
+ * not before a turn (vendor-startup-git.test.ts), and not for a worktree of
+ * its own (vendor-worktrees.test.ts).
  */
 const UNTRUSTED_META = {
   claudeCode: {
@@ -72,6 +73,7 @@ const UNTRUSTED_META = {
         includeGitInstructions: false,
       },
       allowDangerouslySkipPermissions: false,
+      disallowedTools: ["Agent", "EnterWorktree", "Workflow"],
       settingSources: ["user"],
       strictMcpConfig: true,
     },

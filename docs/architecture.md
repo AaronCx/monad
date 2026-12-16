@@ -97,7 +97,12 @@ own before the first turn, for the git status in its system prompt, and puts set
 in place of monad's: those keep hooks, the fsmonitor and the repository's own filters off, but not
 the filters of the user's global config. So an untrusted session's vendor starts with that git
 switched off (`includeGitInstructions: false`), and its system prompt has no git status and no
-commit instructions. A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
+commit instructions. The vendor's EnterWorktree tool, and an Agent or Workflow agent with
+`isolation: "worktree"`, run `git worktree add` of the vendor's own the same way, with no
+permission request, into `.claude/worktrees/` of the user's checkout and on a new branch of the
+user's repository: the pull request's tree written outside its worktree with no human. An untrusted
+session's vendor is therefore started without those three tools, so it has no subagents and no
+workflows. A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
 `XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL` changes the settings for every command the vendor's shell
 runs; that is the user's own code, like the user's own Claude Code hooks, and it is not covered.
 

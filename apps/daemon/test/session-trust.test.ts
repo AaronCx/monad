@@ -42,7 +42,7 @@ const USER_CONFIG_META = {
 
 /**
  * The options an untrusted session gets: the user tier only, and no git of
- * the vendor's own before a turn.
+ * the vendor's own, before a turn or for a worktree of its own.
  */
 const UNTRUSTED_META = {
   claudeCode: {
@@ -53,6 +53,7 @@ const UNTRUSTED_META = {
         includeGitInstructions: false,
       },
       allowDangerouslySkipPermissions: false,
+      disallowedTools: ["Agent", "EnterWorktree", "Workflow"],
       settingSources: ["user"],
       strictMcpConfig: true,
     },

@@ -216,25 +216,44 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  *   The cost: no commit and pull request instructions and no git status in
  *   the vendor's system prompt. Git the agent runs through its shell tool
  *   still gets vendorGitEnv.
+ * - For the same sessions, `disallowedTools: UNTRUSTED_DISALLOWED_TOOLS`,
+ *   which the adapter adds to its own list (createSession).
  */
 export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
   const settings: Record<string, unknown> = {
     remoteControlAtStartup: false,
     disableAutoMode: "disable",
   };
-  if (session.trust !== "trusted") {
-    settings.includeGitInstructions = false;
-  }
   const options: Record<string, unknown> = {
     settings,
     allowDangerouslySkipPermissions: false,
   };
+  if (session.trust !== "trusted") {
+    settings.includeGitInstructions = false;
+    options.disallowedTools = [...UNTRUSTED_DISALLOWED_TOOLS];
+  }
   if (!vendorMayLoadProjectConfig(session)) {
     options.settingSources = ["user"];
     options.strictMcpConfig = true;
   }
   return { claudeCode: { options } };
 }
+
+/**
+ * The vendor tools an untrusted session is started without. Each can run
+ * `git worktree add` of the vendor's own with no permission request:
+ * EnterWorktree, an Agent call with `isolation: "worktree"`, and (by the
+ * vendor's own description of its workflow scripts, not measured) a Workflow
+ * agent with that option. Measured on 2.1.341 (adapter 0.117.1) in the
+ * vendor's `default` mode, which a fix session uses: the first two made
+ * `<the user's checkout>/.claude/worktrees/<name>` holding the pull request's
+ * tree, on a new branch of the user's repository, with git settings of the
+ * vendor's own that leave the user's global filters on
+ * (packages/backends/test/vendor-worktrees.test.ts). That writes outside the
+ * session's worktree with no human (decision record 0009). The cost: no
+ * subagents and no workflows in an untrusted session.
+ */
+export const UNTRUSTED_DISALLOWED_TOOLS = ["Agent", "EnterWorktree", "Workflow"] as const;
 
 /** npm name of the vendor adapter package. */
 const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
