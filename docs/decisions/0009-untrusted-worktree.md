@@ -1307,5 +1307,6 @@ Residuals, for native sessions:
   reach any path. `monad review` stays on the vendor in this unit.
 - A read through a hard link to a state file is not refused; making one needs a shell command a
   human approved. A link swapped between the last check and the open can still win.
-- What a native command leaves running after a crash of monadd is killed at the next start, by
-  recorded start time (POSIX only). On Windows nothing is reaped.
+- What a native command leaves running after a crash of monadd is killed, by recorded start time, at
+  the next start that finds no live pid in `monadd.json` (POSIX only; docs/architecture.md, "The
+  native loop in monadd"). On Windows nothing is reaped.

@@ -278,12 +278,16 @@ with it. Each session's scratch directory therefore holds `procs.json`, the live
 and background, each with its leader's start time, rewritten as calls start and end. At start, after
 it listens, monadd reads every `procs.json` and sends SIGKILL to each recorded group whose leader
 `ps -o lstart=` reports as started within 2 s of the record, so a reused pid is never killed; then
-it removes the files. POSIX only, and only with `/bin/ps`. It skips the reaping while the monadd
-that `monadd.json` names still runs: that one's sessions are live.
+it removes the files. POSIX only, and only with `/bin/ps`. It skips the reaping while the pid that
+`monadd.json` names is alive: that monadd's sessions are live. The files then stay for a later
+start. A pid that another process took after a crash also counts as alive, so then the reaping
+waits too.
 
 One monadd per `MONAD_HOME`. Nothing refuses a second one on another port, but the two share the
 database and the discovery files, and the second overwrites `monadd.json`. The reaping rule above
-keeps a second monadd from killing the first one's commands; it does not make two safe.
+keeps a second monadd from killing the first one's commands, but only while `monadd.json` names a
+live one. Once the second stops, its shutdown removes the file (a crash leaves its dead pid), and
+the next monadd that gets a port kills the first one's running commands. Two are not safe.
 
 ## monad exec and the sandbox policy
 

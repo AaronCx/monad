@@ -39,7 +39,7 @@ It is:
 - four tools of its own (`shell`, `read_file`, `edit_file`, `write_file`) plus the three
   `monad-checks` tools in sessions monadd serves;
 - a short system prompt, `packages/backends/src/native/prompt.md`, compiled into the binary;
-- stateless between turns: each turn rebuilds the conversation from the log.
+- a loop that keeps no conversation between turns: each turn rebuilds it from the log.
 
 It is not:
 
@@ -257,7 +257,7 @@ sandbox included:
   exceptions: `read_file` of the session's own scratch directory, where background logs are, and the
   session's own directory when it is a review worktree under the state directory.
 - What is opened is the resolved path, with `O_NOFOLLOW` and `O_NONBLOCK`, and only a regular file;
-  a read stops after 20 MiB.
+  a file over 20 MiB is not read at all (the call fails and says to use `head`, `tail` or `grep`).
 - The title names what will really be touched: relative inside the session directory, absolute
   outside it, and `<as asked> -> <real path>` when a link leads elsewhere. After the answer the title
   is computed again, and a call whose target changed while it waited does not run.
@@ -439,6 +439,9 @@ calibration request, and the checks tools in `monad exec`.
   reaps them. Scratch directories accumulate, in `$MONAD_HOME/scratch` and in the temp directory.
 - On Windows nothing is reaped after a crash, and what a finished call left running is not killed
   (there are no process groups; `taskkill` needs a live parent).
+- Nothing refuses a second monadd on one `MONAD_HOME`. The crash reaping spares the first one's
+  commands only while `monadd.json` names a live pid (docs/architecture.md, "The native loop in
+  monadd").
 - Inside a sandbox container the agent can read the key from its parent process or from a mounted
   `providers.json`. Paid runs need a dedicated key with a provider-side limit, rotated after the run;
   local runs need no key.
