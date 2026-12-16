@@ -6,6 +6,8 @@ import { Docker, composeProject } from "../lib/docker.ts";
 import type { HarborJob } from "../lib/harbor.ts";
 import { type Harness, readHarnessDefinitions } from "../lib/harnesses.ts";
 import { lockRunner } from "../lib/lock.ts";
+import type { ModelServer } from "../lib/model-server.ts";
+import type { Upstream } from "../lib/server.ts";
 import {
   type Plan,
   type Row,
@@ -64,6 +66,41 @@ let behave: (call: Call) => Behaviour;
 /** Called while an attempt is running. */
 let during: (call: Call, jobDir: string) => void;
 let stop: AbortController;
+/** The 1-minute load average this machine reports. */
+let load: number;
+let loadWaitMs: number;
+let remindMs: number;
+let server: FakeServer;
+
+/** A model server that a server command manages, told by the test what it does. */
+class FakeServer implements ModelServer {
+  managed = false;
+  private upstream: Upstream | undefined;
+  private reason = "";
+  private count = 0;
+  private gone: string | undefined;
+  private waiters: (() => void)[] = [];
+  constructor(url: string) {
+    this.upstream = { url: new URL(url) };
+  }
+  current = () => this.upstream;
+  generation = () => this.count;
+  why = () => this.reason;
+  changed = () => new Promise<void>((resolve) => this.waiters.push(resolve));
+  ended = () => this.gone;
+  stop = async () => {};
+  /** Ready at `url`, or not ready because of `why`. */
+  set(url: string | undefined, why = ""): void {
+    this.upstream = url ? { url: new URL(url) } : undefined;
+    this.reason = why;
+    this.count++;
+    for (const resolve of this.waiters.splice(0)) resolve();
+  }
+  end(why: string): void {
+    this.gone = why;
+    this.set(undefined, "is gone with its command");
+  }
+}
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "monad-runner-"));
@@ -80,6 +117,10 @@ beforeEach(() => {
   behave = () => "pass";
   during = () => {};
   stop = new AbortController();
+  load = 3;
+  loadWaitMs = 50;
+  remindMs = 60_000;
+  server = new FakeServer(llama.url);
 });
 afterEach(() => {
   llama.stop();
@@ -182,10 +223,12 @@ interface Setup {
   proxyPort?: number;
   /** The build of the model server that the run started with. */
   build?: string;
+  /** The load rule, or null for none. */
+  loadRule?: Plan["load"];
 }
 function go(setup: Setup = {}) {
   const { split = "dev", tasks = 2, trials = 1, harnesses = [pi], batchSize = 1 } = setup;
-  const { proxyPort = 0, build = "b13171-abcdef" } = setup;
+  const { proxyPort = 0, build = "b13171-abcdef", loadRule = null } = setup;
   const chosen = suiteTasks(split).slice(0, tasks);
   const plan: Plan = {
     split,
@@ -202,6 +245,7 @@ function go(setup: Setup = {}) {
     max_output_tokens: 8192,
     settings: { temperature: 0.6 },
     serial_requests: true,
+    load: loadRule,
     server: { kind: "llama-server", build, context_window: 32768, slots: 1, where: "this machine" },
     harnesses: harnesses.map(({ id, version }) => ({ id, version })),
     excluded: {},
@@ -215,6 +259,7 @@ function go(setup: Setup = {}) {
     started_at: "2026-12-20T00:00:00.000Z",
     finished_at: null,
     repeats: {},
+    voids: { server: 0, load: 0 },
     repairs: [],
   };
   // Like run.ts: a second start goes on with the run file of the first.
@@ -227,7 +272,7 @@ function go(setup: Setup = {}) {
       dataset,
       tasks: chosen,
       harnesses,
-      endpoint: new URL(llama.url),
+      server,
       batchSize,
       minFreeBytes: 6e9,
       proxyPort,
@@ -246,6 +291,10 @@ function go(setup: Setup = {}) {
       pausesMs,
       pollMs: 10,
       networkPollMs: 10,
+      loadAverage: () => load,
+      loadPollMs: 10,
+      loadWaitMs,
+      remindMs,
     },
     stop.signal,
   );
@@ -287,6 +336,9 @@ describe("a run", () => {
         error: null,
         agent_timeout_cap_s: 900,
         queue_ms: 0,
+        load_mean: null,
+        load_max: null,
+        load_over_limit: false,
       },
     ]);
     expect(finishedAt()).not.toBeNull();
@@ -825,6 +877,121 @@ describe("a machine in trouble stops the run, without a row for what it spoiled"
     llama.stop();
     expect(await go()).toBe("the model server does not answer");
     expect(calls).toEqual([]);
+  });
+});
+
+describe("a model server that a server command manages", () => {
+  const statusFile = () => join(root, "jobs", name, "status.json");
+  const voidKinds = () => attemptLog().map((attempt) => (attempt as { void?: string }).void ?? null);
+
+  test("a try that it was taken from is void, whatever it did, and voids do not use up tries", async () => {
+    // Taken away and back four times, more than the three tries a trial has.
+    behave = () => (calls.length <= 4 ? "asked" : "pass");
+    during = () => {
+      if (calls.length > 4) return;
+      server.set(undefined, "was taken down for someone else: a game");
+      setTimeout(() => server.set(llama.url), 30);
+    };
+    expect(await go({ tasks: 1 })).toBeUndefined();
+    expect(calls).toHaveLength(5);
+    expect(rows()).toMatchObject([{ passed: true, error: null }]);
+    expect(voidKinds()).toEqual(["server", "server", "server", "server", null]);
+    expect(runFile().voids).toEqual({ server: 4, load: 0 });
+    expect(runFile().repeats).toEqual({});
+    expect(lines[0]).toContain(": void, because the model server was not ready from the start of the try to its end; it runs again later");
+    const waits = lines.filter((line) => line.includes("waiting since"));
+    expect(waits).toHaveLength(4);
+    expect(waits[0]).toMatch(/^waiting since \d{4}-\d\d-\d\d \d\d:\d\d: the model server was taken down for someone else: a game$/);
+  });
+
+  test("a pass is void too when the server went away and came back during the try", async () => {
+    during = () => {
+      if (calls.length === 1) server.set(llama.url);
+    };
+    expect(await go({ tasks: 1 })).toBeUndefined();
+    expect(voidKinds()).toEqual(["server", null]);
+    expect(rows()).toHaveLength(1);
+  });
+
+  test("before a trial the run waits for it without a limit, says so with the time, and again every so often", async () => {
+    server.set(undefined, "was lost: the tunnel broke");
+    remindMs = 150;
+    let status: { waiting: { for: string } | null } | undefined;
+    setTimeout(() => {
+      status = JSON.parse(readFileSync(statusFile(), "utf8"));
+      server.set(llama.url);
+    }, 400);
+    // Far longer than a fault of the machine may last (waitMs is 50).
+    expect(await go({ tasks: 1 })).toBeUndefined();
+    expect(rows()).toHaveLength(1);
+    const waits = lines.filter((line) => line.includes("the model server was lost: the tunnel broke"));
+    expect(waits[0]).toMatch(/^waiting since \d{4}-\d\d-\d\d \d\d:\d\d: the model server was lost/);
+    expect(waits.slice(1).length).toBeGreaterThanOrEqual(1);
+    expect(waits.slice(1).every((line) => line.startsWith("still waiting, since"))).toBe(true);
+    expect(waits.length).toBeLessThanOrEqual(4);
+    expect(status?.waiting?.for).toBe("the model server was lost: the tunnel broke");
+    // Gone when the run ends.
+    expect(existsSync(statusFile())).toBe(false);
+  });
+
+  test("a server command that ends stops the run", async () => {
+    server.end("the server command ended (exit code 1)");
+    expect(await go({ tasks: 1 })).toBe("the server command ended (exit code 1)");
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("a busy machine", () => {
+  const rule = { start: 1.5, void: 2, cpus: 2 };
+  const loads = () => attemptLog().map((attempt) => (attempt as { void?: string }).void ?? null);
+
+  test("a trial waits for the load to fall, and says what it waits for", async () => {
+    load = 3.5;
+    loadWaitMs = 5000;
+    setTimeout(() => {
+      load = 1;
+    }, 150);
+    expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();
+    expect(lines[0]).toMatch(/^waiting since .*: the 1-minute load average is 3\.5, and a trial starts under 3\.0$/);
+    expect(rows()).toMatchObject([{ passed: true, load_mean: 1, load_max: 1, load_over_limit: false }]);
+  });
+
+  test("and starts anyway when it does not fall in time", async () => {
+    load = 3.5;
+    expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();
+    expect(lines).toContain("the load stayed high for 0 min; the trial starts anyway");
+    // Over the start limit, under the void limit: it counts.
+    expect(rows()).toMatchObject([{ passed: true, load_mean: 3.5, load_over_limit: false }]);
+  });
+
+  test("a trial with a mean load over the limit is void, passed or not, three times at most, and then counts, marked", async () => {
+    load = 4.5;
+    expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();
+    expect(loads()).toEqual(["load", "load", "load", null]);
+    expect(rows()).toMatchObject([{ passed: true, load_mean: 4.5, load_max: 4.5, load_over_limit: true }]);
+    expect(runFile().voids).toEqual({ server: 0, load: 3 });
+    expect(lines.find((line) => line.includes("void"))).toContain(
+      "void, because this machine was too busy: a mean load of 4.5, over 4.0; it runs again later",
+    );
+  });
+
+  test("the mean and the highest load of the trial go into its row", async () => {
+    load = 1;
+    during = () => {
+      load = 3.9;
+    };
+    expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();
+    const [row] = rows();
+    expect(row!.load_max).toBe(3.9);
+    expect(row!.load_mean!).toBeGreaterThan(1);
+    expect(row!.load_mean!).toBeLessThan(3.9);
+    expect(loads()).toEqual([null]);
+  });
+
+  test("without a load rule nothing is watched", async () => {
+    load = 100;
+    expect(await go({ tasks: 1 })).toBeUndefined();
+    expect(rows()).toMatchObject([{ load_mean: null, load_max: null, load_over_limit: false }]);
   });
 });
 

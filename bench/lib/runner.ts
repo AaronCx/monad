@@ -9,6 +9,7 @@
  * - bench/.jobs/<run>/attempts.jsonl: every attempt, with the numbers that rows
  *   have no field for (requests, cached tokens, the harness's own count).
  * - bench/.jobs/<run>/images.json: the Docker images to remove after this batch.
+ * - bench/.jobs/<run>/status.json: what the run is doing now, for status.ts.
  * - bench/.jobs/<run>/<number>/: Harbor's job directories, transcripts included.
  *
  * It starts by cleaning up after every earlier run that was cut off, not only
@@ -17,6 +18,12 @@
  *
  * In a holdout run the job directories and downloaded tasks are deleted as it
  * goes, and the whole work directory at the end. Only rows stay.
+ *
+ * Two kinds of try are void: not counted at all, and made again later. One during
+ * which the model server was not ready from start to end, because its machine was
+ * needed by someone else or it was lost. And one during which this machine, which
+ * runs the tools, containers and tests of every trial, was too busy (see
+ * RunnerDeps.loadAverage); that one at most three times.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,7 +36,9 @@ import type { HarborJob } from "./harbor.ts";
 import type { Harness } from "./harnesses.ts";
 import { SETUP_TIMEOUT_SEC, type TrialSpec, effectiveTimeoutSec, jobConfig, jobTask, trialOrder } from "./job.ts";
 import { type RunnerLock, lockRunner } from "./lock.ts";
+import type { ModelServer } from "./model-server.ts";
 import {
+  INFRASTRUCTURE,
   type Row,
   type RunManifest,
   appendLine,
@@ -54,7 +63,7 @@ export interface RunnerOptions {
   dataset: Dataset;
   tasks: Task[];
   harnesses: Harness[];
-  endpoint: URL;
+  server: ModelServer;
   /** Tasks per batch. Their images are on disk at the same time. */
   batchSize: number;
   minFreeBytes: number;
@@ -81,7 +90,18 @@ export interface RunnerDeps {
   pausesMs: number[];
   pollMs: number;
   networkPollMs: number;
+  /** This machine's 1-minute load average. Only asked when the plan has a load rule. */
+  loadAverage(): number;
+  /** How often the load is sampled during a trial, and asked while waiting for it to fall. */
+  loadPollMs: number;
+  /** How long a trial waits for the load to fall before it starts anyway. */
+  loadWaitMs: number;
+  /** How often a wait that goes on is told again. */
+  remindMs: number;
 }
+
+/** How often a trial is void because this machine was too busy, before its next try counts whatever the load. */
+export const MAX_LOAD_VOIDS = 3;
 
 /** Below this a trial may fail for want of disk, so it is given up and repeated later. */
 const DISK_FLOOR_BYTES = 1e9;
@@ -91,6 +111,7 @@ const HARBOR_SLACK_SEC = 1800;
 
 interface Attempt {
   job: string;
+  started_at: string;
   /** The same for all attempts of one round of a batch, see runBatch. */
   round: string;
   /** Whether that round was of trials that had been tried before. */
@@ -106,7 +127,13 @@ interface Attempt {
   ended_at: string;
   /** Why the run ended with this try, when it did. */
   stop?: string;
+  /** Set when the try does not count at all and is made again later. */
+  void?: VoidKind;
+  /** The 1-minute load average sampled during the try, or null without a load rule. */
+  load: { mean: number; max: number } | null;
 }
+
+export type VoidKind = "server" | "load";
 
 /** The run cannot go on now. Nothing is lost, and the same command goes on later. */
 class Stop extends Error {}
@@ -145,7 +172,7 @@ export async function runPlan(
 }
 
 async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: AbortSignal): Promise<string | undefined> {
-  const { manifest, dataset, harnesses, endpoint, resultsDir } = options;
+  const { manifest, dataset, harnesses, server, resultsDir } = options;
   const { plan } = manifest;
   const { docker, log } = deps;
   // Rows are written in the order tasks are run. In the order of holdout.txt, the
@@ -154,7 +181,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
   const tasks =
     plan.split === "holdout" ? options.tasks.toSorted((a, b) => (label(a) < label(b) ? -1 : 1)) : options.tasks;
   const proxy = startProxy({
-    upstream: endpoint.href,
+    upstream: () => server.current(),
     port: options.proxyPort,
     model: plan.model,
     settings: plan.settings,
@@ -216,7 +243,8 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     const since = manifest.repairs.at(-1)?.at ?? "";
     const rounds = new Map<string, Attempt[]>();
     for (const attempt of attempts) {
-      if (attempt.ended_at > since) rounds.set(attempt.round, [...(rounds.get(attempt.round) ?? []), attempt]);
+      if (attempt.void || attempt.ended_at <= since) continue;
+      rounds.set(attempt.round, [...(rounds.get(attempt.round) ?? []), attempt]);
     }
     const tries = new Map<string, number>();
     let machineFailed = false;
@@ -237,8 +265,8 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     if (signal.aborted) throw new Stop("it was asked to stop");
   };
 
-  /** Sleeps until the time is over or the run is asked to stop. */
-  const pause = (ms: number): Promise<void> =>
+  /** Sleeps until the time is over, `wake` settles or the run is asked to stop. */
+  const pause = (ms: number, wake?: Promise<void>): Promise<void> =>
     new Promise((resolve) => {
       const end = (): void => {
         clearTimeout(timer);
@@ -247,20 +275,105 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       };
       const timer = setTimeout(end, ms);
       signal.addEventListener("abort", end);
+      void wake?.then(end);
       if (signal.aborted) end();
     });
+
+  /** What the run does now, for status.ts. Rewritten whole at every change. */
+  const status: { pid: number; waiting: { for: string; since: string } | null; trial_since: string | null } = {
+    pid: process.pid,
+    waiting: null,
+    trial_since: null,
+  };
+  const statusPath = join(runDir, "status.json");
+  const tellStatus = (change: Partial<typeof status>): void => {
+    Object.assign(status, change);
+    if (existsSync(runDir)) writeJson(statusPath, status);
+  };
+  const clock = (at: Date): string => `${at.toISOString().slice(0, 10)} ${at.toTimeString().slice(0, 5)}`;
+
+  /**
+   * Says once what the run waits for, with the time, and again every `remindMs`
+   * while the wait lasts, never more often. Nothing may hold a run without saying
+   * so. status.ts always sees the latest reason.
+   */
+  function waiting(what: string): { remind(now?: string): void; done(): void } {
+    const since = new Date();
+    let told = Date.now();
+    log(`waiting since ${clock(since)}: ${what}`);
+    tellStatus({ waiting: { for: what, since: since.toISOString() } });
+    return {
+      remind(now = what) {
+        if (now !== what) tellStatus({ waiting: { for: now, since: since.toISOString() } });
+        what = now;
+        if (Date.now() - told < deps.remindMs) return;
+        told = Date.now();
+        log(`still waiting, since ${clock(since)}: ${what}`);
+      },
+      done: () => tellStatus({ waiting: null }),
+    };
+  }
 
   /** Asks again and again until there is no problem, and gives the problem that stays. */
   async function outwait(problem: () => Promise<string | undefined>): Promise<string | undefined> {
     const giveUp = Date.now() + deps.waitMs;
-    for (let told = false; ; told = true) {
-      const now = await problem();
-      if (!now) return undefined;
-      stopIfAsked();
-      if (Date.now() > giveUp) return now;
-      if (!told) log(`waiting, because ${now}`);
-      await pause(Math.min(5000, deps.waitMs / 10));
-      stopIfAsked();
+    let wait: ReturnType<typeof waiting> | undefined;
+    try {
+      for (;;) {
+        const now = await problem();
+        if (!now) return undefined;
+        stopIfAsked();
+        if (Date.now() > giveUp) return now;
+        if (wait) wait.remind(now);
+        else wait = waiting(now);
+        await pause(Math.min(5000, deps.waitMs / 10));
+        stopIfAsked();
+      }
+    } finally {
+      wait?.done();
+    }
+  }
+
+  /** Waits, as long as it takes, until the model server is ready. */
+  async function waitForServer(): Promise<void> {
+    if (server.current()) return;
+    const what = (): string => `the model server ${server.why()}`;
+    const wait = waiting(what());
+    try {
+      while (!server.current()) {
+        const ended = server.ended();
+        if (ended) throw new Stop(ended);
+        await pause(deps.remindMs, server.changed());
+        stopIfAsked();
+        if (!server.current()) wait.remind(what());
+      }
+    } finally {
+      wait.done();
+    }
+  }
+
+  const loadText = (value: number): string => value.toFixed(1);
+
+  /** Waits, up to `loadWaitMs`, until this machine is quiet enough for a trial. */
+  async function waitForLoad(): Promise<void> {
+    if (!plan.load) return;
+    const limit = plan.load.start * plan.load.cpus;
+    const what = (): string => `the 1-minute load average is ${loadText(deps.loadAverage())}, and a trial starts under ${loadText(limit)}`;
+    if (deps.loadAverage() < limit) return;
+    const wait = waiting(what());
+    const giveUp = Date.now() + deps.loadWaitMs;
+    try {
+      while (deps.loadAverage() >= limit) {
+        if (Date.now() >= giveUp) {
+          log(`the load stayed high for ${Math.round(deps.loadWaitMs / 60_000)} min; the trial starts anyway`);
+          return;
+        }
+        await pause(deps.loadPollMs);
+        stopIfAsked();
+        wait.remind(what());
+      }
+    } finally {
+      wait.done();
     }
   }
 
@@ -360,21 +473,41 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     if (!(await docker.answers())) return "Docker does not answer";
     const network = await deps.networkProblem();
     if (network) return network;
-    if (!(await serverAnswers(endpoint))) return "the model server does not answer";
+    const upstream = server.current();
+    if (!upstream) return `the model server ${server.why()}`;
+    if (!(await serverAnswers(upstream))) return "the model server does not answer";
     // It may have been restarted since the last trial, with something else.
-    const server = await inspectServer(endpoint, plan.model).catch((error: Error) => error);
-    if (server instanceof Error) return `the model server cannot be told from another one: ${server.message}`;
-    if (!isDeepStrictEqual(server, plan.server)) return "the model server is not the one this run started with";
-    return completionProblem(endpoint, plan.model, signal);
+    const info = await inspectServer(upstream, plan.model, server.managed).catch((error: Error) => error);
+    if (info instanceof Error) return `the model server cannot be told from another one: ${info.message}`;
+    if (!isDeepStrictEqual(info, plan.server)) return "the model server is not the one this run started with";
+    return completionProblem(upstream, plan.model, signal);
   }
 
-  /** Waits until a trial can start and get a fair run. Throws when that does not come. */
-  async function checkMachine(): Promise<void> {
-    stopIfAsked();
-    const problem = await outwait(machineProblem);
-    if (problem) throw new Stop(problem);
-    stopIfAsked();
+  /**
+   * Waits until a trial can start and get a fair run, and gives the state of the
+   * model server it starts with. Throws when that does not come.
+   */
+  async function checkMachine(): Promise<number> {
+    for (;;) {
+      stopIfAsked();
+      await waitForServer();
+      const generation = server.generation();
+      const moved = (): boolean => server.generation() !== generation;
+      const problem = await outwait(async () => (moved() ? undefined : machineProblem()));
+      if (moved()) continue;
+      if (problem) throw new Stop(problem);
+      await waitForLoad();
+      if (moved()) continue;
+      stopIfAsked();
+      return generation;
+    }
   }
+
+  /** Load voids of a trial since the last repair. */
+  const loadVoids = (key: string): number => {
+    const since = manifest.repairs.at(-1)?.at ?? "";
+    return attempts.filter((attempt) => attempt.void === "load" && attempt.ended_at > since && trialKey(attempt) === key).length;
+  };
 
   /**
    * One try at one trial. `stop` is set when the run has to end with it. A try
@@ -384,6 +517,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
   async function attempt(
     spec: TrialSpec<Task>,
     round: Pick<Attempt, "round" | "repeat">,
+    generation: number,
   ): Promise<{ done: Attempt; stop: string | undefined }> {
     const job = String(++jobNumber).padStart(5, "0");
     const jobDir = join(runDir, job);
@@ -407,6 +541,13 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     writeFileSync(configPath, JSON.stringify(config, null, 2));
 
     const started = new Date();
+    tellStatus({ trial_since: started.toISOString() });
+    const loads: number[] = [];
+    const sampleLoad = (): void => {
+      if (plan.load) loads.push(deps.loadAverage());
+    };
+    sampleLoad();
+    const loadTimer = setInterval(sampleLoad, deps.loadPollMs);
     const limitSec =
       spec.task.build_timeout_sec + SETUP_TIMEOUT_SEC + timeoutSec + spec.task.verifier_timeout_sec + HARBOR_SLACK_SEC;
     let reachable: Promise<boolean | undefined> | undefined;
@@ -430,6 +571,8 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     });
     let stop: string | undefined;
     let asked = false;
+    // A try that the model server was taken from is void whatever happens next.
+    const serverLost = (): boolean => server.generation() !== generation || !server.current();
     while (running) {
       await Promise.race([exited, Bun.sleep(deps.pollMs)]);
       if (!running) break;
@@ -439,13 +582,27 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       if (name && existsSync(join(jobDir, name, "exception.txt"))) await trial.close();
       asked = signal.aborted;
       if (!asked && deps.freeBytes() < DISK_FLOOR_BYTES) stop = "the disk ran full during a trial";
-      if (asked || stop || Date.now() - started.getTime() > limitSec * 1000) {
+      if (asked || stop || serverLost() || Date.now() - started.getTime() > limitSec * 1000) {
         await harbor.stop();
         await exited;
       }
     }
     const usage = await trial.close();
     clearInterval(networkTimer);
+    clearInterval(loadTimer);
+    sampleLoad();
+    const round2 = (value: number): number => Math.round(value * 100) / 100;
+    const load = plan.load
+      ? { mean: round2(loads.reduce((sum, value) => sum + value, 0) / loads.length), max: round2(Math.max(...loads)) }
+      : null;
+    const busy = load !== null && plan.load !== null && load.mean > plan.load.void * plan.load.cpus;
+    const voided: VoidKind | undefined = stop
+      ? undefined
+      : serverLost()
+        ? "server"
+        : busy && loadVoids(specKey(spec)) < MAX_LOAD_VOIDS
+          ? "load"
+          : undefined;
     const trialName = trialDirectory(jobDir);
     const { images, outOfMemory, interrupted } = await containers(trialName);
     const expected = readImages(runDir);
@@ -461,14 +618,17 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     }
     const result = readHarborResult(jobDir);
     // Harbor only warns when it cannot remove a container, and an agent left
-    // behind would slow down every later trial.
-    if (stop) await discardJob(jobDir);
+    // behind would slow down every later trial. A try cut short for the model
+    // server leaves nothing worth reading.
+    if (stop || voided === "server") await discardJob(jobDir);
     else if (trialName) await docker.removeTrial(trialName);
 
     networkChecks.push(askNetwork());
     await Promise.all(networkChecks);
+    const upstream = server.current();
     const serverWorks =
-      usage.open_at_end === 0 || !wasFailing(await completionProblem(endpoint, plan.model), plan.server.kind);
+      usage.open_at_end === 0 ||
+      (upstream !== undefined && !wasFailing(await completionProblem(upstream, plan.model), plan.server.kind));
     const own = result?.agent_result;
     const evidence = {
       result,
@@ -480,27 +640,35 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       networkFailures,
       harnessVersion: spec.harness.version,
     };
+    const voidReason = {
+      server: "the model server was not ready from the start of the try to its end",
+      load: `this machine was too busy: a mean load of ${loadText(load?.mean ?? 0)}, over ${loadText((plan.load?.void ?? 0) * (plan.load?.cpus ?? 0))}`,
+    };
     const done: Attempt = {
       job,
+      started_at: started.toISOString(),
       ...round,
       task_id: label(spec.task),
       harness: spec.harness.id,
       harness_version: spec.harness.version,
       trial: spec.trial,
-      outcome: stop ? spoiled(stop) : outcome(evidence),
+      outcome: stop ? spoiled(stop) : voided ? spoiled(voidReason[voided]) : outcome(evidence),
       proxy: usage,
       harness_count: own
         ? { input: own.n_input_tokens, cached: own.n_cache_tokens, output: own.n_output_tokens }
         : null,
       ended_at: new Date().toISOString(),
       ...(stop ? { stop } : {}),
+      ...(voided ? { void: voided } : {}),
+      load,
     };
+    tellStatus({ trial_since: null });
     rmSync(configPath, { force: true });
     if (plan.split === "holdout") await discardJob(jobDir);
     return { done, stop };
   }
 
-  function record(spec: TrialSpec<Task>, { outcome, proxy: usage }: Attempt): void {
+  function record(spec: TrialSpec<Task>, { outcome, proxy: usage, load }: Attempt): void {
     const row: Row = {
       dataset: plan.dataset,
       dataset_version: plan.dataset_version,
@@ -522,6 +690,10 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       error: outcome.error,
       agent_timeout_cap_s: plan.agent_timeout_cap_s,
       queue_ms: usage.queue_ms,
+      load_mean: load?.mean ?? null,
+      load_max: load?.max ?? null,
+      // Only after the last void a try counts whatever the load.
+      load_over_limit: load !== null && plan.load !== null && load.mean > plan.load.void * plan.load.cpus,
     };
     // From the file, because that is what everybody else reads.
     if (readLines<Row>(rowsFile).some((other) => trialKey(other) === trialKey(row))) {
@@ -531,15 +703,19 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     decided.add(trialKey(row));
   }
 
-  function progress(spec: TrialSpec<Task>, { outcome }: Attempt, final: boolean): void {
+  function progress(spec: TrialSpec<Task>, { outcome, void: voided }: Attempt, final: boolean): void {
     const count = `${decided.size} of ${specs.length}`;
     // What a holdout task did is not for anyone's eyes.
     if (plan.split === "holdout") {
-      log(`${count} trials done`);
+      log(`${count} trials done${voided ? `; a try was void (${voided})` : ""}`);
       return;
     }
     const { id, version } = spec.harness;
     const what = `${spec.task.id}, ${id} ${version.slice(0, 10)}, trial ${spec.trial}`;
+    if (voided) {
+      log(`${count}: ${what}: void, because ${outcome.error!.slice(INFRASTRUCTURE.length)}; it runs again later`);
+      return;
+    }
     const how = final ? "" : " (will be tried again)";
     log(`${count}: ${what}: ${outcome.passed ? "passed" : (outcome.error ?? "not passed")}${how}`);
   }
@@ -553,8 +729,11 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     // Counted from the try itself, so that starting the run again does not skip it.
     const ms = Math.min(length, Date.parse(last.ended_at) + length - Date.now());
     if (ms <= 0) return;
-    log(`waiting ${Math.ceil(ms / 60_000)} min to try ${round.length} trials again; the last reason was "${last.outcome.error}"`);
+    const what = `waiting ${Math.ceil(ms / 60_000)} min to try ${round.length} trials again; the last reason was "${last.outcome.error}"`;
+    log(what);
+    tellStatus({ waiting: { for: what, since: new Date().toISOString() } });
     await pause(ms);
+    tellStatus({ waiting: null });
     stopIfAsked();
   }
 
@@ -575,23 +754,29 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       const repeat = fresh.length === 0;
       if (repeat) await pauseBefore(left, tries);
       const round = String(jobNumber + 1).padStart(5, "0");
+      let counted = false;
       for (const spec of repeat ? left : fresh) {
-        await checkMachine();
-        const { done, stop } = await attempt(spec, { round, repeat });
-        const final = !isInfrastructure(done.outcome) || (tries.get(specKey(spec)) ?? 0) + 1 >= plan.max_attempts;
+        const generation = await checkMachine();
+        const { done, stop } = await attempt(spec, { round, repeat }, generation);
+        const final =
+          !done.void && (!isInfrastructure(done.outcome) || (tries.get(specKey(spec)) ?? 0) + 1 >= plan.max_attempts);
         if (final) record(spec, done);
-        else {
+        else if (done.void) {
+          manifest.voids[done.void] = (manifest.voids[done.void] ?? 0) + 1;
+          writeJson(manifestPath(resultsDir, options.name), manifest);
+        } else {
           const name = harnessName(spec.harness);
           manifest.repeats[name] = (manifest.repeats[name] ?? 0) + 1;
           writeJson(manifestPath(resultsDir, options.name), manifest);
         }
+        counted ||= !done.void;
         appendLine(attemptsPath, done);
         attempts.push(done);
         progress(spec, done, final);
         if (stop) throw new Stop(stop);
       }
-      // Going on would spend the night on it.
-      if (countTries().machineFailed) {
+      // Going on would spend the night on it. A round of void tries says nothing.
+      if (counted && countTries().machineFailed) {
         const reason = attempts.at(-1)!.outcome.error;
         throw new Stop(`not one trial of a whole batch was valid; the last reason was "${reason}"`);
       }
@@ -601,6 +786,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
   let stopped: string | undefined;
   try {
     readState();
+    tellStatus({});
     await deps.endOrphans(options.workDir);
     const noDocker = await outwait(async () => ((await docker.answers()) ? undefined : "Docker does not answer"));
     // Files are deleted without Docker too. Its containers and images are not, so
@@ -618,6 +804,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     writeJson(manifestPath(resultsDir, options.name), manifest);
     if (plan.split === "holdout") {
       rmSync(attemptsPath, { force: true });
+      rmSync(statusPath, { force: true });
       // What is left is the name of an image or a container that Docker would not
       // remove yet. A later run needs it.
       if (readdirSync(runDir).length === 0) rmSync(runDir, { recursive: true });
@@ -626,6 +813,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     if (!(error instanceof Stop)) throw error;
     stopped = error.message;
   } finally {
+    rmSync(statusPath, { force: true });
     await proxy.stop();
     await removeImages();
     forgetHoldout();

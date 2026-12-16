@@ -167,6 +167,8 @@ function runSection(run: Run): string[] {
     `- Dataset: ${plan.dataset}, release ${plan.dataset_release}, \`${plan.dataset_version}\`.`,
     `- Model settings for every harness: window ${thousands(plan.context_window)} tokens, output at most ${thousands(plan.max_output_tokens)} per request, ${settings.join(", ")}.`,
     `- Requests of one trial: ${serial ? "passed on one after the other, because the server has one slot" : "passed on as they came"}.`,
+    `- Machine load: ${loadRule(plan, rows)}`,
+    `- Void tries, not counted and made again: ${manifest.voids.server} because the model server was taken away during the try, ${manifest.voids.load} because this machine was too busy.`,
     `- Model server: ${server.filter((part) => part !== null).join(", ")}.`,
     `- Machine: ${machine.processor}, ${machine.memory_gb} GB, ${machine.system}. ${machine.docker}. One trial at a time.`,
     `- Dates: ${manifest.started_at.slice(0, 10)} to ${manifest.finished_at.slice(0, 10)}.`,
@@ -175,6 +177,13 @@ function runSection(run: Run): string[] {
     ),
     ...(left.length > 0 ? ["", "Not in this table:", "", ...left] : []),
   ];
+}
+
+/** The load rule as the plan had it, and how many trials counted although it was broken. */
+function loadRule({ load }: Plan, rows: Row[]): string {
+  if (!load) return "not watched, because Windows has no load average.";
+  const over = rows.filter((row) => row.load_over_limit).length;
+  return `a trial starts when the 1-minute load average is under ${load.start} times the ${load.cpus} CPUs, and is void when its mean is over ${load.void} times, three times at most. Trials that counted with a mean over that: ${over}.`;
 }
 
 /** How many tasks, and for dev which. */

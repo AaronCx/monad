@@ -25,6 +25,9 @@ export function row(over: Partial<Row> = {}): Row {
     error: null,
     agent_timeout_cap_s: 900,
     queue_ms: 0,
+    load_mean: 3.5,
+    load_max: 6,
+    load_over_limit: false,
     ...over,
   };
 }
@@ -79,6 +82,7 @@ export function run(name: string, rows: Row[], plan: Partial<Plan> = {}, finishe
         max_output_tokens: 8192,
         settings: { temperature: 0.6 },
         serial_requests: true,
+        load: { start: 1.5, void: 2, cpus: 10 },
         server: { kind: "llama-server", build: "b1-abc", context_window: 32768, slots: 1, where: "this machine" },
         harnesses,
         excluded: {},
@@ -89,6 +93,7 @@ export function run(name: string, rows: Row[], plan: Partial<Plan> = {}, finishe
       started_at: new Date(started).toISOString(),
       finished_at: finished ? new Date(started + 12 * 3600_000).toISOString() : null,
       repeats: {},
+      voids: { server: 0, load: 0 },
       repairs: [],
     },
   };

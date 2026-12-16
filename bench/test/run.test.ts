@@ -36,13 +36,23 @@ describe("arguments", () => {
       dryRun: false,
     });
     expect(parse("--parallel-requests").serialRequests).toBe(false);
+    expect(parse().load).toEqual({ start: 1.5, void: 2 });
+    expect(parse("--start-load", "1", "--void-load", "2.5").load).toEqual({ start: 1, void: 2.5 });
+    const managed = parseArguments(["--server-cmd", "./serve --gpu", "--model", "m", "--harness", "pi"], noBudget, models);
+    expect(managed).toMatchObject({ endpoint: undefined, serverCmd: "./serve --gpu" });
     expect(parse("--suite", "holdout").trials).toBe(5);
     expect(parse("--cap", "none").capSec).toBeNull();
     expect(parse("--exclude", "codex=no /v1/responses, a=b").excluded).toEqual({ codex: "no /v1/responses, a=b" });
   });
 
   test("refuses what would make a run unfair or unclear", () => {
-    expect(() => parseArguments(["--model", "m", "--harness", "pi"], noBudget)).toThrow("--endpoint is missing");
+    // --server-cmd is the other way to name the server; one of the two is missing.
+    expect(() => parseArguments(["--model", "m", "--harness", "pi"], noBudget, models)).toThrow(
+      "give either --endpoint or --server-cmd",
+    );
+    expect(() => parse("--server-cmd", "./serve")).toThrow("give either --endpoint or --server-cmd");
+    expect(() => parse("--start-load", "0")).toThrow("--start-load must be a number above zero");
+    expect(() => parse("--void-load", "two")).toThrow("--void-load must be a number above zero");
     expect(() => parse("--suite", "holdout", "--limit", "3")).toThrow("whole or not at all");
     expect(() => parse("--suite", "all")).toThrow("dev or holdout");
     expect(() => parse("--exclude", "codex")).toThrow("needs a reason");
@@ -86,7 +96,7 @@ describe("the plan", () => {
   ) => {
     const args = parse(...more);
     const tasks = suiteTasks(args.split).filter((task) => !leftOut.some((left) => left.id === task.id));
-    return makePlan(args, { dataset: readDataset(), tasks, leftOut, harnesses, server: on as typeof server });
+    return makePlan(args, { dataset: readDataset(), tasks, leftOut, harnesses, server: on as typeof server, cpus: 10 });
   };
 
   test("leaves out what needs more memory than Docker has, by the rule: ids for dev, labels for the holdout", () => {
@@ -115,6 +125,7 @@ describe("the plan", () => {
       max_output_tokens: 8192,
       settings,
       serial_requests: true,
+      load: { start: 1.5, void: 2, cpus: 10 },
     });
     expect(plan([monad(BASELINE)], [], { ...server, context_window: 65536 }).context_window).toBe(32768);
     expect(plan([monad(BASELINE)], [], { ...server, context_window: null }).context_window).toBe(32768);

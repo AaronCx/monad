@@ -27,7 +27,8 @@ the other harnesses in [harnesses.md](harnesses.md).
 | What | How much |
 |---|---|
 | Docker | Desktop on macOS. Docker on Linux is not tried yet: it has no `host.docker.internal` |
-| A model server | OpenAI-compatible, with nothing else using it. llama-server with one slot (`-np 1`) and a fixed window (`-c`) is what this is made for |
+| A model server | OpenAI-compatible, with nothing else using it. llama-server with one slot (`-np 1`) and a fixed window (`-c`) is what this is made for. At a fixed address (`--endpoint`), or owned by a command (`--server-cmd`, below) |
+| A quiet machine | The tools, containers and tests of every trial run on this machine. A trial waits for the load to fall, and one run on a busy machine is made again, see below |
 | Memory | Most tasks ask for 2 GB, a few for 4 or 8 GB. Docker has to have that next to the model. A task that asks for more than Docker has is left out when the run is planned, for every harness, by that rule alone: computed from `suites/tasks.json` and `docker info`, never by hand, and never changed once a run has rows. The plan, the report and `compare.ts` say how many and, for dev, which |
 | Disk | About 1 GB for Harbor and the builds, plus the images of one batch of tasks (three by default, a few GB). The run stops when less than 6 GB is free |
 | Time | At most 15 minutes of agent time per trial with the default cap, plus setup and tests. One harness on the dev suite is 75 trials: up to 19 hours, usually less. Six harnesses are several days |
@@ -54,6 +55,7 @@ bun bench/run.ts --suite holdout --endpoint http://127.0.0.1:8081/v1 --model <fi
   --harness monad-native@<commit>
 
 bun bench/report.ts                  # run.ts does this itself at the start and the end
+bun bench/status.ts [<run>]          # how a run is going, in a few lines; it changes nothing
 ```
 
 `--model <file>` names `bench/models/<file>.json`, one per model:
@@ -74,15 +76,54 @@ thinking budget. A seed is refused, because trials would repeat each other. The 
 `--exclude codex="the server has no /v1/responses"`, and the report will say why. Commit the `results/` files
 together with `REPORT.md`.
 
+### A server that comes and goes
+
+`--server-cmd <command>`, in place of `--endpoint`, starts a long-lived command that owns the model server, for
+a server on a machine that is sometimes needed for other work. The command prints one JSON object per line:
+
+```
+{"state":"ready","url":"http://127.0.0.1:PORT/v1","key":"..."}
+{"state":"yielded","why":"..."}      taken down, because its machine is needed by someone else
+{"state":"gone","why":"..."}         lost
+```
+
+After `yielded` or `gone` it may print `ready` again, with another url and key. The url has to be a loopback,
+private or tailnet address. The runner waits for `ready` before every trial, as long as it takes, and says what it
+waits for with the time. A try during which the server was not ready from start to end is void whatever its result:
+it is stopped, not counted, and made again later. Such voids do not use up a trial's tries.
+
+The key goes to the server in a header and nowhere else: not into a log, a row, a report, a file that stays or a
+command line. What the command writes to its standard error is printed with every key it gave replaced. Lines that
+are not the protocol are ignored and never printed.
+
+The command ends with the runner, however the runner ends, `kill -9` included. It is started by
+`lib/server-guard.ts` in a session of its own, which holds a pipe from the runner. When the runner is gone, the
+system closes the pipe, and the guard ends the command's whole process group: SIGTERM, and SIGKILL after 10
+seconds. A command that ends by itself stops the run with exit code 3. The repository holds the protocol and a fake
+for tests (`test/fake-server-cmd.ts`), nothing for a particular machine.
+
+### This machine's load
+
+Before a trial the runner waits, up to 45 minutes, until the 1-minute load average is under 1.5 times the number of
+CPUs (`--start-load`), and then starts anyway. During the trial it samples the load every 10 seconds. A trial
+whose mean load is over 2 times the number of CPUs (`--void-load`) is void, passed or not, and made again later, at
+most three times; the try after that counts whatever the load, and its row says so (`load_over_limit`). The mean
+and the highest load go into every row. On Windows, which has no load average, nothing of this is done, and the
+report says so. The numbers are part of the plan.
+
+### Going on
+
 **To go on after a stop, a crash or a reboot, give the same command again.** A trial with a row is never
 repeated. Only one run can be active on a machine. A run started with `--new` goes on without `--new`, which would
 start yet another run; the message at the stop gives the whole command.
 
 Before every trial the runner checks the disk, Docker, the network and the model server, which has to complete a
 request and not only answer. It waits up to 30 minutes for what is missing and then stops with exit code 3 and the
-reason. It also stops when nothing in a whole batch worked, and after Ctrl-C (a second one stops at once). It can be
-started again as often as needed: that does not use up any trial's tries. `--notify <program>` is called with one
-line of text when a run finishes or stops.
+reason; for a server under `--server-cmd` that is not ready it waits without a limit. Every wait is printed once,
+with the time it began, and again every 30 minutes while it lasts, and `status.ts` shows it. The run also stops
+when nothing in a whole batch worked, and after Ctrl-C (a second one stops at once). It can be started again as
+often as needed: that does not use up any trial's tries. `--notify <program>` is called with one line of text when
+a run finishes or stops.
 
 **When a finished run has trials without a valid result,** give the same command with `--repair <run>`. It runs
 those trials again and no others. When the repair stops early, the same command with `--repair` goes on with it.
@@ -117,6 +158,7 @@ into passes. A doubt is a result: a try is repeated only when there is a sign th
 | Fair try, tests passed | `passed: true`, also after a timeout or an error | no |
 | Fair try, tests failed, agent timed out or crashed (also before its first request), tests ended without a verdict | `passed: false`, `error` names what happened | no |
 | No fair try, see below | `error` starts with `infrastructure: ` | yes, up to three tries in all |
+| Void: the model server was not ready throughout, or this machine was too busy | none; the try is not counted at all | yes, later; for the load at most three times |
 
 A try is not fair when:
 
@@ -143,7 +185,7 @@ count is `null`, never zero.
 
 `results/<day>.jsonl` holds one row per trial, and `results/<day>.run.json` the plan, the model settings and the
 machine in general terms. A second run on the same day is `<day>-2`. The run file also counts the tries that were
-repeated, per harness, and lists the repairs.
+repeated, per harness, and the void tries, per kind, and lists the repairs.
 
 | Field | Meaning |
 |---|---|
@@ -162,6 +204,8 @@ repeated, per harness, and lists the repairs.
 | `error` | `null`, the name of what went wrong, or `infrastructure: ` and a reason |
 | `agent_timeout_cap_s` | The cap, or `null` for none |
 | `queue_ms` | How long the trial's requests waited in the proxy for an earlier one of the same trial |
+| `load_mean`, `load_max` | This machine's 1-minute load average during the trial; `null` on Windows |
+| `load_over_limit` | The mean load was over the limit, and the trial counted anyway after three voids |
 
 ## Layout
 
@@ -175,6 +219,8 @@ repeated, per harness, and lists the repairs.
 | `models/` | One settings file per model |
 | `build.ts` | Compiles the CLI of one commit into `dist/<commit>/` |
 | `run.ts`, `lib/runner.ts` | The runner |
+| `lib/model-server.ts`, `lib/server-guard.ts` | `--server-cmd`: its protocol, and the guard that ends it with the runner |
+| `status.ts` | How a run is going, read without touching it |
 | `proxy.ts` | Counts tokens and makes requests equal |
 | `collect.ts` | From Harbor's result to a row |
 | `report.ts`, `compare.ts`, `lib/stats.ts` | The report, the keep rule and the numbers behind both |

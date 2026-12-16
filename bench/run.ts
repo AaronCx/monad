@@ -5,19 +5,23 @@
  *     bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <file> \
  *       --harness monad-native@<commit> --harness pi --harness terminus-2
  *
+ * In place of --endpoint, --server-cmd <command> starts a child that owns the
+ * model server and says where it is (lib/model-server.ts).
+ *
  * Exit codes: 0 finished, 1 an error, 3 stopped early. After 3 the message says
  * which command goes on: the same one, or for a run started with --new the same
  * one without it. Doing that again and again is safe.
  */
 import { mkdirSync, statfsSync } from "node:fs";
-import { cpus, release, totalmem } from "node:os";
+import { availableParallelism, cpus, loadavg, release, totalmem } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { Docker, realDocker } from "./lib/docker.ts";
 import { endOrphans, startHarborJob } from "./lib/harbor.ts";
 import { type Harness, readHarnessDefinitions, selectHarness } from "./lib/harnesses.ts";
 import { effectiveTimeoutSec } from "./lib/job.ts";
-import { lockRunner } from "./lib/lock.ts";
+import { type RunnerLock, lockRunner } from "./lib/lock.ts";
+import { type ModelServer, fixedServer, startServerCommand } from "./lib/model-server.ts";
 import { type ModelFile, readModel } from "./lib/models.ts";
 import { networkProblem } from "./lib/network.ts";
 import {
@@ -35,7 +39,7 @@ import {
   writeJson,
 } from "./lib/results.ts";
 import { runPlan } from "./lib/runner.ts";
-import { type ServerInfo, checkEndpoint, inspectServer } from "./lib/server.ts";
+import { type ServerInfo, type Upstream, checkEndpoint, inspectServer } from "./lib/server.ts";
 import {
   BENCH_DIR,
   type Dataset,
@@ -51,6 +55,8 @@ import { writeReport } from "./report.ts";
 const USAGE = `usage: bun bench/run.ts --endpoint <url> --model <file> --harness <id[@commit]> [--harness ...]
 
   --endpoint URL      the model server, ending in /v1; only loopback, private and tailnet addresses
+  --server-cmd CMD    in place of --endpoint: a long-lived command that owns the model server and says
+                      where it is, one JSON line at a time (bench/README.md)
   --model FILE        bench/models/FILE.json: the name the server lists, the window, the output limit
                       and the settings every request is sent
   --harness ID        an entry of bench/harnesses.json; monad-native@<commit> for a build. Repeat it
@@ -59,6 +65,8 @@ const USAGE = `usage: bun bench/run.ts --endpoint <url> --model <file> --harness
   --trials N          per task and harness; default 3 for dev, 5 for holdout
   --cap SECONDS       agent time cap for every harness, default 900; "none" for the tasks' own timeouts
   --parallel-requests pass two requests of one trial on together, also to a server with one slot
+  --start-load X      a trial starts when the 1-minute load average is under X times the CPUs, default 1.5
+  --void-load X       a trial whose mean load is over X times the CPUs is void and run again, default 2
   --limit N           only the first N dev tasks, for trying things out; cannot be compared
   --batch N           tasks whose images are on disk at the same time, default 3
   --min-free-gb N     stop when less disk is free, default 6
@@ -73,7 +81,9 @@ const MAX_ATTEMPTS = 3;
 const MINUTE_MS = 60_000;
 
 export interface Arguments {
-  endpoint: URL;
+  /** Exactly one of these two. */
+  endpoint: URL | undefined;
+  serverCmd: string | undefined;
   model: ModelFile;
   harnesses: string[];
   excluded: Record<string, string>;
@@ -81,6 +91,8 @@ export interface Arguments {
   trials: number;
   capSec: number | null;
   serialRequests: boolean;
+  /** Times the number of CPUs. */
+  load: { start: number; void: number };
   limit: number | undefined;
   batchSize: number;
   minFreeGb: number;
@@ -98,6 +110,7 @@ export function parseArguments(argv: string[], budgetPath?: string, modelsDir?: 
     args: argv,
     options: {
       endpoint: one,
+      "server-cmd": one,
       model: one,
       harness: many,
       exclude: many,
@@ -105,6 +118,8 @@ export function parseArguments(argv: string[], budgetPath?: string, modelsDir?: 
       trials: one,
       cap: one,
       "parallel-requests": { type: "boolean" },
+      "start-load": one,
+      "void-load": one,
       limit: one,
       batch: one,
       "min-free-gb": one,
@@ -121,7 +136,13 @@ export function parseArguments(argv: string[], budgetPath?: string, modelsDir?: 
     if (!/^[1-9]\d{0,8}$/.test(text)) throw new Error(`--${name} must be a whole number above zero`);
     return Number(text);
   };
-  if (!values.endpoint) throw new Error("--endpoint is missing");
+  const factor = (name: "start-load" | "void-load", fallback: number): number => {
+    const text = values[name];
+    if (text === undefined) return fallback;
+    if (!/^\d{1,3}(\.\d{1,3})?$/.test(text) || Number(text) === 0) throw new Error(`--${name} must be a number above zero`);
+    return Number(text);
+  };
+  if (!values.endpoint === !values["server-cmd"]) throw new Error("give either --endpoint or --server-cmd");
   if (!values.model) throw new Error("--model is missing");
   if (!values.harness) throw new Error("--harness is missing");
   const split = values.suite ?? "dev";
@@ -139,7 +160,8 @@ export function parseArguments(argv: string[], budgetPath?: string, modelsDir?: 
     excluded[id] = reason.join("=").trim();
   }
   return {
-    endpoint: checkEndpoint(values.endpoint, budgetPath),
+    endpoint: values.endpoint === undefined ? undefined : checkEndpoint(values.endpoint, budgetPath),
+    serverCmd: values["server-cmd"],
     model: readModel(values.model, modelsDir),
     harnesses: values.harness,
     excluded,
@@ -147,6 +169,7 @@ export function parseArguments(argv: string[], budgetPath?: string, modelsDir?: 
     trials: whole("trials", split === "dev" ? 3 : 5)!,
     capSec: values.cap === "none" ? null : whole("cap", 900)!,
     serialRequests: !values["parallel-requests"],
+    load: { start: factor("start-load", 1.5), void: factor("void-load", 2) },
     limit,
     batchSize: whole("batch", 3)!,
     minFreeGb: whole("min-free-gb", 6)!,
@@ -160,9 +183,17 @@ export function parseArguments(argv: string[], budgetPath?: string, modelsDir?: 
 
 export function makePlan(
   args: Arguments,
-  parts: { dataset: Dataset; tasks: Task[]; leftOut: Task[]; harnesses: Harness[]; server: ServerInfo },
+  parts: {
+    dataset: Dataset;
+    tasks: Task[];
+    leftOut: Task[];
+    harnesses: Harness[];
+    server: ServerInfo;
+    /** Null where there is no load average, on Windows. */
+    cpus: number | null;
+  },
 ): Plan {
-  const { dataset, tasks, leftOut, harnesses, server } = parts;
+  const { dataset, tasks, leftOut, harnesses, server, cpus } = parts;
   const versions = harnesses.map(({ id, version, build }) => ({ id, version, ...(build ? { code: build.code } : {}) }));
   if (new Set(versions.map(harnessName)).size !== versions.length) {
     throw new Error("a harness is listed twice with the same version");
@@ -188,6 +219,7 @@ export function makePlan(
     max_output_tokens: output_limit,
     settings,
     serial_requests: args.serialRequests,
+    load: cpus === null ? null : { ...args.load, cpus },
     server,
     harnesses: versions,
     excluded: args.excluded,
@@ -294,7 +326,26 @@ async function dockerMemory(docker: Docker): Promise<number | undefined> {
   return undefined;
 }
 
-async function main(args: Arguments): Promise<number> {
+/** Waits, as long as it takes, until the model server is ready, and says so every 30 minutes. */
+async function firstReady(server: ModelServer, signal: AbortSignal): Promise<Upstream | string> {
+  const since = new Date();
+  const clock = `${since.toISOString().slice(0, 10)} ${since.toTimeString().slice(0, 5)}`;
+  let told = 0;
+  while (!server.current()) {
+    const ended = server.ended();
+    if (ended) return ended;
+    if (signal.aborted) return "it was asked to stop";
+    if (Date.now() - told >= 30 * MINUTE_MS) {
+      console.log(`${told ? "still waiting, since" : "waiting since"} ${clock}: the model server ${server.why()}`);
+      told = Date.now();
+    }
+    const aborted = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+    await Promise.race([server.changed(), Bun.sleep(30 * MINUTE_MS), aborted]);
+  }
+  return server.current()!;
+}
+
+async function main(args: Arguments, stop: AbortSignal): Promise<number> {
   const dataset = readDataset();
   const docker = new Docker(realDocker);
   const memory = await dockerMemory(docker);
@@ -306,14 +357,50 @@ async function main(args: Arguments): Promise<number> {
   const leftOut = tooLarge(suite, memory);
   const tasks = suite.filter((task) => !leftOut.includes(task)).slice(0, args.limit);
   const harnesses = args.harnesses.map((spec) => selectHarness(spec));
-  const server = await inspectServer(args.endpoint, args.model.served_name);
-  const plan = makePlan(args, { dataset, tasks, leftOut, harnesses, server });
-  console.log(describePlan(plan, tasks));
-  if (args.dryRun) return 0;
-
   const workDir = join(BENCH_DIR, ".jobs");
-  // Held until this process ends.
-  const lock = lockRunner([workDir, taskCacheDir()]);
+  // Held until this process ends. A server command is started only by the one run
+  // that may be active.
+  let lock: RunnerLock | undefined;
+  let server: ModelServer = fixedServer(args.endpoint!);
+  if (args.serverCmd !== undefined) {
+    lock = lockRunner([workDir, taskCacheDir()]);
+    server = startServerCommand(args.serverCmd, (line) => console.log(line));
+  }
+  try {
+    const ready = await firstReady(server, stop);
+    if (typeof ready === "string") {
+      const text = `run: stopped, because ${ready}. ${goOn(process.argv.slice(2))}`;
+      console.log(text);
+      if (!stop.aborted) notify(args.notify, text);
+      return 3;
+    }
+    const info = await inspectServer(ready, args.model.served_name, server.managed);
+    const cpus = process.platform === "win32" ? null : availableParallelism();
+    const plan = makePlan(args, { dataset, tasks, leftOut, harnesses, server: info, cpus });
+    console.log(describePlan(plan, tasks));
+    if (args.dryRun) return 0;
+    lock ??= lockRunner([workDir, taskCacheDir()]);
+    return await runIt(args, { plan, dataset, tasks, harnesses, server, docker, workDir, lock }, stop);
+  } finally {
+    await server.stop();
+  }
+}
+
+async function runIt(
+  args: Arguments,
+  parts: {
+    plan: Plan;
+    dataset: Dataset;
+    tasks: Task[];
+    harnesses: Harness[];
+    server: ModelServer;
+    docker: Docker;
+    workDir: string;
+    lock: RunnerLock;
+  },
+  stop: AbortSignal,
+): Promise<number> {
+  const { plan, dataset, tasks, harnesses, server, docker, workDir, lock } = parts;
   mkdirSync(RESULTS_DIR, { recursive: true });
   requireFreePort(args.port);
   let run: { name: string; manifest: RunManifest } | undefined;
@@ -340,6 +427,7 @@ async function main(args: Arguments): Promise<number> {
       started_at: new Date().toISOString(),
       finished_at: null,
       repeats: {},
+      voids: { server: 0, load: 0 },
       repairs: [],
     };
     run = { name: nextRunName(RESULTS_DIR, new Date()), manifest };
@@ -348,24 +436,13 @@ async function main(args: Arguments): Promise<number> {
   }
   writeReport();
 
-  const stop = new AbortController();
-  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    process.on(name, () => {
-      if (stop.signal.aborted) {
-        console.log("stopped at once; the next start cleans up what is left");
-        process.exit(3);
-      }
-      console.log("stopping; this can take a minute. Once more stops at once");
-      stop.abort();
-    });
-  }
   const stopped = await runPlan(
     {
       ...run,
       dataset,
       tasks,
       harnesses,
-      endpoint: args.endpoint,
+      server,
       batchSize: args.batchSize,
       minFreeBytes: args.minFreeGb * 1e9,
       proxyPort: args.port,
@@ -388,13 +465,17 @@ async function main(args: Arguments): Promise<number> {
       pausesMs: [5 * MINUTE_MS, 15 * MINUTE_MS],
       pollMs: 500,
       networkPollMs: 30_000,
+      loadAverage: () => loadavg()[0]!,
+      loadPollMs: 10_000,
+      loadWaitMs: 45 * MINUTE_MS,
+      remindMs: 30 * MINUTE_MS,
     },
-    stop.signal,
+    stop,
   );
   if (stopped) {
     const text = `run ${run.name}: stopped, because ${stopped}. ${goOn(process.argv.slice(2))}`;
     console.log(text);
-    if (!stop.signal.aborted) notify(args.notify, text);
+    if (!stop.aborted) notify(args.notify, text);
     return 3;
   }
   writeReport();
@@ -412,9 +493,20 @@ if (import.meta.main) {
     process.exit(1);
   }
   let args: Arguments | undefined;
+  const stop = new AbortController();
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(name, () => {
+      if (stop.signal.aborted) {
+        console.log("stopped at once; the next start cleans up what is left");
+        process.exit(3);
+      }
+      console.log("stopping; this can take a minute. Once more stops at once");
+      stop.abort();
+    });
+  }
   try {
     args = parseArguments(process.argv.slice(2));
-    process.exit(await main(args));
+    process.exit(await main(args, stop.signal));
   } catch (error) {
     const text = `run: ${(error as Error).message}`;
     console.error(text);

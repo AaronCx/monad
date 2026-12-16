@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type CountingProxy, type OpenTrial, normalize, readCount, startProxy } from "../proxy.ts";
+import type { Upstream } from "../lib/server.ts";
 import { type FakeLlama, busySlot, startFakeLlama } from "./fake-llama.ts";
 
 let llama: FakeLlama;
 let proxy: CountingProxy;
 let trial: OpenTrial;
 
-const open = (upstream: string, timeoutSec = 600, oneAtATime = true) => {
+let upstream: Upstream | undefined;
+const open = (url: string, timeoutSec = 600, oneAtATime = true) => {
+  upstream = { url: new URL(url) };
   proxy = startProxy({
-    upstream,
+    upstream: () => upstream,
     port: 0,
     model: "test-model",
     settings: { temperature: 0.6, top_p: 0.95 },
@@ -219,6 +222,29 @@ describe("a server in trouble", () => {
     expect(answer.status).toBe(400);
     expect(await answer.text()).toContain("exceed_context_size_error");
     expect(await trial.close()).toMatchObject({ requests: 1, refused: 1, uncounted: 0, input_tokens: 0 });
+  });
+});
+
+describe("a server that a server command manages", () => {
+  test("gets its key in a header, at the address it has now", async () => {
+    const other = startFakeLlama();
+    upstream = { url: new URL(llama.url), key: "key-1" };
+    await (await post({})).json();
+    expect(llama.headers!.get("authorization")).toBe("Bearer key-1");
+    upstream = { url: new URL(other.url), key: "key-2" };
+    await (await post({})).json();
+    expect(other.headers!.get("authorization")).toBe("Bearer key-2");
+    expect(llama.requests).toHaveLength(1);
+    other.stop();
+  });
+
+  test("is not asked while it is not ready", async () => {
+    upstream = undefined;
+    const answer = await post({});
+    expect(answer.status).toBe(503);
+    expect(await answer.text()).toContain("not ready");
+    expect(llama.requests).toHaveLength(0);
+    expect(await trial.close()).toMatchObject({ requests: 1, server_down: 1, down_at_end: 1 });
   });
 });
 

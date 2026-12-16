@@ -21,6 +21,7 @@
 import { randomBytes } from "node:crypto";
 import type { Json } from "./lib/harnesses.ts";
 import { OUTPUT_LIMITS } from "./lib/models.ts";
+import { type Upstream, authorization } from "./lib/server.ts";
 
 /** What one request cost, as the server reported it. `cached` is part of `input`. */
 interface Count {
@@ -58,8 +59,8 @@ export interface TrialUsage {
 }
 
 export interface ProxyOptions {
-  /** The model server's base URL, ending in /v1. */
-  upstream: string;
+  /** Where the model server is now, or undefined while it is not ready. Its key goes only to it. */
+  upstream: () => Upstream | undefined;
   port: number;
   model: string;
   /** Sent on every request. */
@@ -220,8 +221,7 @@ const refusal = (status: number, message: string): Response =>
   Response.json({ error: { message: `monad bench proxy: ${message}`, type: "proxy_error", code: status } }, { status });
 
 export function startProxy(options: ProxyOptions): CountingProxy {
-  const upstream = options.upstream.replace(/\/+$/, "");
-  const root = upstream.replace(/\/v1$/, "");
+  const base = ({ url }: Upstream): string => url.href.replace(/\/+$/, "");
   let trial: Trial | undefined;
 
   /**
@@ -229,10 +229,14 @@ export function startProxy(options: ProxyOptions): CountingProxy {
    * at /slots, and only while the request runs. With more than one request in
    * flight there is no telling which slot is whose.
    */
-  async function unfinishedCount(inFlight: number): Promise<Count | undefined> {
+  async function unfinishedCount(inFlight: number, target: Upstream): Promise<Count | undefined> {
     if (inFlight !== 1) return undefined;
     try {
-      const answer = await fetch(`${root}/slots`, { signal: AbortSignal.timeout(15_000), redirect: "manual" });
+      const answer = await fetch(`${base(target).replace(/\/v1$/, "")}/slots`, {
+        headers: authorization(target.key),
+        signal: AbortSignal.timeout(15_000),
+        redirect: "manual",
+      });
       const slots = (await answer.json()) as Body[];
       const busy = slots.filter((slot) => slot.is_processing === true);
       if (busy.length !== 1) return undefined;
@@ -348,7 +352,12 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         return refusal(410, "this trial is over");
       }
       if (request.method === "GET" && resource === "models") {
-        const answer = await fetch(`${upstream}/models`, { redirect: "manual" }).catch(() => undefined);
+        const target = options.upstream();
+        const answer =
+          target &&
+          (await fetch(`${base(target)}/models`, { headers: authorization(target.key), redirect: "manual" }).catch(
+            () => undefined,
+          ));
         return answer?.ok ? Response.json(await answer.json()) : refusal(502, "the model server does not answer");
       }
       const countable = Object.hasOwn(API, resource) && body !== null && typeof body === "object";
@@ -378,6 +387,13 @@ export function startProxy(options: ProxyOptions): CountingProxy {
     }
 
     private async forward(request: Request, api: keyof typeof API, body: Body, release: () => void): Promise<Response> {
+      const target = options.upstream();
+      if (!target) {
+        // Taken away for someone else, or lost. The runner does not count such a trial.
+        this.down();
+        release();
+        return refusal(503, "the model server is not ready");
+      }
       const connection = new AbortController();
       let cutting: Promise<void> | undefined;
       let settled = false;
@@ -399,7 +415,7 @@ export function startProxy(options: ProxyOptions): CountingProxy {
         // between is counted as usual.
         cut: async () => {
           if (settled) return connection.abort();
-          cutting ??= unfinishedCount(this.flights.size).then((count) => {
+          cutting ??= unfinishedCount(this.flights.size, target).then((count) => {
             settle(() => {
               this.add(count);
               // With a count, the server was at work on it.
@@ -416,9 +432,9 @@ export function startProxy(options: ProxyOptions): CountingProxy {
 
       let answer: Response;
       try {
-        answer = await fetch(`${upstream}/${api}`, {
+        answer = await fetch(`${base(target)}/${api}`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", ...authorization(target.key) },
           body: JSON.stringify(normalize(body, api, options)),
           signal: connection.signal,
           // A redirect could lead to a server that was never checked.

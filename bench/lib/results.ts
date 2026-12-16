@@ -53,6 +53,11 @@ export interface Row {
   agent_timeout_cap_s: number | null;
   /** How long its requests waited in the proxy for an earlier one of the same trial. */
   queue_ms: number;
+  /** This machine's 1-minute load average during the trial, sampled every 10 s; null where it is not watched. */
+  load_mean: number | null;
+  load_max: number | null;
+  /** The mean was over the plan's limit, and the trial counted anyway because it had been void too often. */
+  load_over_limit: boolean;
 }
 
 export const isInfrastructure = (row: Pick<Row, "error">): boolean => row.error?.startsWith(INFRASTRUCTURE) ?? false;
@@ -103,6 +108,12 @@ export interface Plan {
   settings: Record<string, Json>;
   /** A trial's requests are passed on one after the other when the server has one slot. */
   serial_requests: boolean;
+  /**
+   * The machine load rule, in times the number of CPUs: a trial starts below
+   * `start`, and is void when its mean load is above `void`. Null on Windows,
+   * which has no load average.
+   */
+  load: { start: number; void: number; cpus: number } | null;
   server: ServerInfo;
   harnesses: PlannedHarness[];
   /** Harness id to the reason it is not in this run. */
@@ -126,6 +137,8 @@ export interface RunManifest {
   finished_at: string | null;
   /** Tries that had no valid result and were made again, by `harnessName`. */
   repeats: Record<string, number>;
+  /** Tries that did not count at all, by kind: the model server was taken away, or this machine was too busy. */
+  voids: { server: number; load: number };
   /** Each time the invalid trials of the finished run were taken up again, and how many there were. */
   repairs: { at: string; trials: number }[];
 }

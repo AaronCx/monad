@@ -72,7 +72,7 @@ describe("checkEndpoint", () => {
 describe("inspectServer", () => {
   test("describes a llama-server without its address or paths", async () => {
     const llama = startFakeLlama();
-    const endpoint = new URL(llama.url);
+    const endpoint = { url: new URL(llama.url) };
     expect(await serverAnswers(endpoint)).toBe(true);
     expect(await inspectServer(endpoint, "test-model")).toEqual({
       kind: "llama-server",
@@ -95,7 +95,7 @@ describe("inspectServer", () => {
           ? Response.json({ data: [{ id: "m" }] })
           : new Response("no", { status: 404 }),
     });
-    expect(await inspectServer(new URL(`http://127.0.0.1:${server.port}/v1`), "m")).toEqual({
+    expect(await inspectServer({ url: new URL(`http://127.0.0.1:${server.port}/v1`) }, "m")).toEqual({
       kind: "openai-compatible",
       build: null,
       context_window: null,
@@ -106,6 +106,27 @@ describe("inspectServer", () => {
   });
 });
 
+test("a server that wants a key gets it in a header, and a managed one is not placed", async () => {
+  const llama = startFakeLlama();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => {
+      if (request.headers.get("authorization") !== "Bearer k-1") return new Response("", { status: 401 });
+      const url = new URL(request.url);
+      return fetch(`${llama.url.replace(/\/v1$/, "")}${url.pathname}`, { method: request.method, body: request.body });
+    },
+  });
+  const url = new URL(`http://127.0.0.1:${server.port}/v1`);
+  expect(await serverAnswers({ url })).toBe(false);
+  expect(await serverAnswers({ url, key: "k-1" })).toBe(true);
+  expect(await completionProblem({ url }, "test-model")).toBeUndefined();
+  expect(await completionProblem({ url, key: "k-1" }, "test-model")).toBeUndefined();
+  expect((await inspectServer({ url, key: "k-1" }, "test-model", true)).where).toBe("a machine the server command chose");
+  await server.stop(true);
+  llama.stop();
+});
+
 test("a server that cannot say what it is for a moment does not become another kind of server", async () => {
   let status = 504;
   const server = Bun.serve({
@@ -114,7 +135,7 @@ test("a server that cannot say what it is for a moment does not become another k
     fetch: (request) =>
       request.url.endsWith("/v1/models") ? Response.json({ data: [{ id: "m" }] }) : new Response("no", { status }),
   });
-  const endpoint = new URL(`http://127.0.0.1:${server.port}/v1`);
+  const endpoint = { url: new URL(`http://127.0.0.1:${server.port}/v1`) };
   const asked = await inspectServer(endpoint, "m").catch((error: Error) => error.message);
   expect(asked).toBe("the server answered /props with status 504");
   status = 501;
@@ -125,7 +146,7 @@ test("a server that cannot say what it is for a moment does not become another k
 describe("completionProblem", () => {
   test("asks for a token, because the lists look the same when the GPU has failed", async () => {
     const llama = startFakeLlama();
-    const endpoint = new URL(llama.url);
+    const endpoint = { url: new URL(llama.url) };
     expect(await completionProblem(endpoint, "test-model")).toBeUndefined();
     llama.broken = true;
     expect(await serverAnswers(endpoint)).toBe(true);
@@ -138,7 +159,7 @@ describe("completionProblem", () => {
     let answer = (request: Request): Promise<Response> =>
       new Promise((resolve) => request.signal.addEventListener("abort", () => resolve(new Response())));
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => answer(request) });
-    const endpoint = new URL(`http://127.0.0.1:${server.port}/v1`);
+    const endpoint = { url: new URL(`http://127.0.0.1:${server.port}/v1`) };
     const hung = await completionProblem(endpoint, "m", undefined, 50);
     expect(hung).toBe("the model server accepts a request and does not finish it");
     // A server that does not notice a client that has gone is busy for a while after every timeout.

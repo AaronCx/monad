@@ -106,6 +106,21 @@ describe("the report", () => {
     expect(hidden).not.toContain("holdout-aaa");
   });
 
+  test("says how the machine's load was watched, and what was void", () => {
+    const rows = side(BASELINE, twentyFive(3)).map((row, index) => (index < 2 ? { ...row, load_over_limit: true } : row));
+    const watched = run("2026-12-20", rows);
+    watched.manifest.voids = { server: 4, load: 7 };
+    const text = renderReport([watched]);
+    expect(text).toContain(
+      "- Machine load: a trial starts when the 1-minute load average is under 1.5 times the 10 CPUs, and is void when its mean is over 2 times, three times at most. Trials that counted with a mean over that: 2.",
+    );
+    expect(text).toContain(
+      "- Void tries, not counted and made again: 4 because the model server was taken away during the try, 7 because this machine was too busy.",
+    );
+    const windows = renderReport([run("2026-12-20", side(BASELINE, twentyFive(3)), { load: null })]);
+    expect(windows).toContain("- Machine load: not watched, because Windows has no load average.");
+  });
+
   test("a try-out is not a result", () => {
     const text = renderReport([run("2026-12-20", side(BASELINE, [3, 3]))]);
     expect(text).toContain("## No results yet");

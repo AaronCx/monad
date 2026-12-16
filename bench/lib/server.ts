@@ -24,19 +24,19 @@ const LOOPBACK_NAMES = ["localhost", "host.docker.internal"];
  * are refused even when they point to a private address, because what a name
  * points to can change.
  */
-export function checkEndpoint(input: string, budgetPath: string = BUDGET_PATH): URL {
+export function checkEndpoint(input: string, budgetPath: string = BUDGET_PATH, name = "--endpoint"): URL {
   let url: URL;
   try {
     url = new URL(input);
   } catch {
-    throw new Error("--endpoint must be a URL, such as http://127.0.0.1:8081/v1");
+    throw new Error(`${name} must be a URL, such as http://127.0.0.1:8081/v1`);
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("--endpoint must be http or https");
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`${name} must be http or https`);
   if (url.username || url.password || url.search || url.hash) {
-    throw new Error("--endpoint must be a plain base URL, without a user, a query or a fragment");
+    throw new Error(`${name} must be a plain base URL, without a user, a query or a fragment`);
   }
   url.pathname = url.pathname.replace(/\/+$/, "");
-  if (!url.pathname.endsWith("/v1")) throw new Error("--endpoint must end in /v1");
+  if (!url.pathname.endsWith("/v1")) throw new Error(`${name} must end in /v1`);
 
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const version = isIP(host);
@@ -62,25 +62,35 @@ export interface ServerInfo {
   context_window: number | null;
   slots: number | null;
   /** In general terms. The address stays out of every file. */
-  where: "this machine" | "another machine on the private network";
+  where: "this machine" | "another machine on the private network" | "a machine the server command chose";
 }
 
-const get = async (url: string): Promise<any> => {
-  const answer = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: "manual" });
+/** Where the model server is now: its base URL, ending in /v1, and the key it wants, if any. */
+export interface Upstream {
+  url: URL;
+  /** Sent only to the server, in a header. Never in a file, a log or a command line. */
+  key?: string;
+}
+
+export const authorization = (key: string | undefined): Record<string, string> =>
+  key ? { authorization: `Bearer ${key}` } : {};
+
+const get = async (url: string, key: string | undefined): Promise<any> => {
+  const answer = await fetch(url, { headers: authorization(key), signal: AbortSignal.timeout(10_000), redirect: "manual" });
   if (!answer.ok) throw new Error(`status ${answer.status}`);
   return answer.json();
 };
 
 /** llama-server's own description, or undefined from a server that has none. */
-async function readProps(url: string): Promise<any> {
-  const answer = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: "manual" });
+async function readProps(url: string, key: string | undefined): Promise<any> {
+  const answer = await fetch(url, { headers: authorization(key), signal: AbortSignal.timeout(10_000), redirect: "manual" });
   if (answer.status >= 500 && answer.status !== 501) throw new Error(`the server answered /props with status ${answer.status}`);
   return answer.ok ? answer.json().catch(() => undefined) : undefined;
 }
 
 /** Whether the server is up and has finished loading its model. */
-export async function serverAnswers(endpoint: URL): Promise<boolean> {
-  return get(`${endpoint.href}/models`).then(
+export async function serverAnswers({ url, key }: Upstream): Promise<boolean> {
+  return get(`${url.href}/models`, key).then(
     () => true,
     () => false,
   );
@@ -98,16 +108,16 @@ const UNFINISHED = "the model server accepts a request and does not finish it";
  * endpoint, because the chat one can also fail on what the model wrote.
  */
 export async function completionProblem(
-  endpoint: URL,
+  { url, key }: Upstream,
   model: string,
   signal?: AbortSignal,
   timeoutMs = COMPLETION_TIMEOUT_MS,
 ): Promise<string | undefined> {
   const timeout = AbortSignal.timeout(timeoutMs);
   try {
-    const answer = await fetch(`${endpoint.href}/completions`, {
+    const answer = await fetch(`${url.href}/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authorization(key) },
       body: JSON.stringify({ model, prompt: "Hello", max_tokens: 1 }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       redirect: "manual",
@@ -132,14 +142,15 @@ export const wasFailing = (problem: string | undefined, kind: string): boolean =
 /**
  * Asks the server what it is, and checks that it serves the model the rows will
  * name. An answer that does not come is an error, never "another kind of server".
+ * A server that a server command manages may move, so where it is is not told.
  */
-export async function inspectServer(endpoint: URL, model: string): Promise<ServerInfo> {
-  const models = (await get(`${endpoint.href}/models`)) as { data?: { id: string }[] };
+export async function inspectServer({ url, key }: Upstream, model: string, managed = false): Promise<ServerInfo> {
+  const models = (await get(`${url.href}/models`, key)) as { data?: { id: string }[] };
   const ids = (models.data ?? []).map((entry) => entry.id);
   if (!ids.includes(model)) throw new Error(`the server does not list ${model}; it has ${ids.join(", ") || "no model"}`);
-  const local = LOOPBACK_NAMES.includes(endpoint.hostname) || /^127\.|^\[::1\]$/.test(endpoint.hostname);
-  const where = local ? "this machine" : "another machine on the private network";
-  const props = await readProps(endpoint.href.replace(/\/v1$/, "/props"));
+  const local = LOOPBACK_NAMES.includes(url.hostname) || /^127\.|^\[::1\]$/.test(url.hostname);
+  const where = managed ? "a machine the server command chose" : local ? "this machine" : "another machine on the private network";
+  const props = await readProps(url.href.replace(/\/v1$/, "/props"), key);
   if (typeof props?.build_info !== "string") {
     return { kind: "openai-compatible", build: null, context_window: null, slots: null, where };
   }
