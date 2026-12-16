@@ -46,9 +46,11 @@ name containing `qwen`, because some clients pick sampling defaults by name; not
 ## Notes per harness
 
 **monad-native.** `harbor_monad/agent.py` copies the binary for the container's machine and libc, writes
-the model limits to a `providers.json`, and runs `monad exec --policy sandbox`. Harbor does not tell an
-agent its timeout, so the job passes it, and monad stops itself 60 seconds earlier (or halfway, for a
-timeout under two minutes) to end with a complete summary.
+the model limits to a `providers.json`, and runs `monad exec --policy sandbox`. On a musl image it first
+installs `libstdc++` and `libgcc` (`apk add --no-cache`), which Bun's musl build needs, unless they are
+there. A binary that cannot be run at all (exit 126 or 127, and no summary file) is an infrastructure
+failure, not the agent's. Harbor does not tell an agent its timeout, so the job passes it, and monad stops
+itself 60 seconds earlier (or halfway, for a timeout under two minutes) to end with a complete summary.
 
 **terminus-2.** `model_info` tells it the window, or it could not summarize in time. The request timeout
 is raised from LiteLLM's default to the trial's own limit. Terminal recording is off; it only adds an

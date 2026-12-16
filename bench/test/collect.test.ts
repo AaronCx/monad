@@ -176,6 +176,11 @@ describe("infrastructure failures", () => {
     ],
     ["monad refused its arguments", judge(real("cmp-monad-native-1c849bc")), "monad exec refused its arguments"],
     [
+      "the monad binary could not be run",
+      judge(failed(real("smoke-error"), "MonadCannotStartError")),
+      "the monad binary could not be run",
+    ],
+    [
       "the agent was killed for lack of memory",
       judge(real("oom"), { outOfMemory: true }),
       "the sandbox ran out of memory",

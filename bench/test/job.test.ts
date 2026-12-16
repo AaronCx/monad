@@ -119,6 +119,11 @@ describe("jobConfig", () => {
         has_valid_reward: true,
       });
       expect((job.override_error_policy as any).MonadRefusedError.has_valid_reward).toBe(false);
+      expect((job.override_error_policy as any).MonadCannotStartError).toEqual({
+        should_retry: false,
+        should_grade: false,
+        has_valid_reward: false,
+      });
       expect(job.tasks).toEqual([{ name: "org/some-task", ref: "sha256:aa", source: "org/set", download_dir: "/cache" }]);
       // Nothing left to fill in, no sampling setting, and no key.
       const text = JSON.stringify(job);

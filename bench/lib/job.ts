@@ -115,8 +115,12 @@ const GRADE_ANYWAY = [
   "UnprocessableEntityError",
   "UnsupportedParamsError",
 ];
-/** harbor_monad/agent.py raises it when monad refused its arguments. That is our bug, so it must not become a score. */
-const NEVER_GRADE = ["MonadRefusedError"];
+/**
+ * harbor_monad/agent.py raises these when monad refused its arguments, or when its
+ * binary could not be run at all. Neither is the agent's work, so neither may
+ * become a score.
+ */
+const NEVER_GRADE = ["MonadRefusedError", "MonadCannotStartError"];
 
 const errorPolicy: { [name: string]: Json } = {
   ...Object.fromEntries(

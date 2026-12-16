@@ -122,6 +122,7 @@ function infrastructureFailure(evidence: Evidence): string | undefined {
   const exception = result.exception_info?.exception_type;
   if (!result.agent_execution) return `the trial did not get to the agent (${exception ?? "no reason given"})`;
   if (exception === "MonadRefusedError") return "monad exec refused its arguments";
+  if (exception === "MonadCannotStartError") return "the monad binary could not be run";
   const version = result.agent_info?.version;
   if (version && version !== harnessVersion) return `version ${version} ran instead of ${harnessVersion}`;
 

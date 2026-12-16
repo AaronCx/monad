@@ -15,8 +15,10 @@ from harbor.agents.installed.base import NonZeroAgentExitCodeError
 from harbor.models.agent.context import AgentContext
 
 from harbor_monad.agent import (
+    MUSL_LIBRARIES,
     PROBE,
     MonadAgent,
+    MonadCannotStartError,
     MonadRefusedError,
     binary_name,
     monad_timeout_sec,
@@ -106,6 +108,14 @@ class AdapterTest(unittest.IsolatedAsyncioTestCase):
         await self.agent().install(environment)
         self.assertEqual(environment.uploads, {"/installed-agent/monad": "arm64 musl"})
         self.assertIn("/installed-agent/monad --version", environment.commands[-1])
+        # On musl the C++ runtime comes first, before the version check runs it.
+        self.assertTrue(environment.commands[1].endswith(f"; {MUSL_LIBRARIES}"))
+
+    async def test_install_adds_nothing_on_glibc(self):
+        (self.dist / "monad-linux-x64").write_text("x64")
+        environment = FakeEnvironment()
+        await self.agent().install(environment)
+        self.assertFalse(any("apk" in command for command in environment.commands))
 
     async def test_install_reads_past_what_the_shell_prints(self):
         (self.dist / "monad-linux-x64").write_text("x64")
@@ -168,6 +178,19 @@ class AdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(type(raised.exception), NonZeroAgentExitCodeError)
         with self.assertRaises(MonadRefusedError):
             await self.agent().run("x", FakeEnvironment(exit_code=2), AgentContext())
+
+    async def test_a_binary_that_cannot_run_is_not_the_agents_failure(self):
+        for code in (126, 127):
+            with self.subTest(code=code):
+                with self.assertRaises(MonadCannotStartError):
+                    await self.agent().run(
+                        "x", FakeEnvironment(exit_code=code), AgentContext()
+                    )
+        # With a summary, monad ran, and 127 is its own exit code.
+        self.write_summary('{"status": "error"}')
+        with self.assertRaises(NonZeroAgentExitCodeError) as raised:
+            await self.agent().run("x", FakeEnvironment(exit_code=127), AgentContext())
+        self.assertIs(type(raised.exception), NonZeroAgentExitCodeError)
 
     def test_summary_mapping(self):
         self.write_summary(

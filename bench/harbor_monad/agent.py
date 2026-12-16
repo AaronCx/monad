@@ -32,14 +32,22 @@ PROBE = (
     'echo "monad-probe:$(uname -m):$libc"'
 )
 
+# Bun's musl build needs the C++ runtime, which Alpine leaves out. Asked only
+# when it is missing, so that an image without network that has it still works.
+MUSL_LIBRARIES = (
+    "apk info -e libstdc++ libgcc >/dev/null 2>&1 || apk add --no-cache libstdc++ libgcc"
+)
+
 # monad stops itself this long before Harbor's agent timeout, so that the run
 # ends with a full summary and no model request is left in flight.
 MARGIN_SEC = 60
 
 # `monad exec` exit codes. 3 means a limit stopped the loop, which is a normal
 # end: the task may still be solved. 2 means monad refused its own arguments.
+# 126 and 127 are the shell's: the binary could not be run at all.
 EXIT_NORMAL = (0, 3)
 EXIT_USAGE = 2
+EXIT_CANNOT_START = (126, 127)
 
 
 class MonadRefusedError(RuntimeError):
@@ -47,6 +55,14 @@ class MonadRefusedError(RuntimeError):
 
     This is a fault in the bench tooling. Its own type keeps it from being
     graded as a run that merely failed the task.
+    """
+
+
+class MonadCannotStartError(RuntimeError):
+    """The binary could not be run: exit 126 or 127, and no summary.
+
+    The container lost a library or the binary itself, so the agent never
+    worked on the task. Its own type keeps this from becoming a score.
     """
 
 
@@ -139,6 +155,8 @@ class MonadAgent(BaseInstalledAgent):
         source = Path(self.options.dist_dir) / binary_name(machine, libc)
         if not source.is_file():
             raise RuntimeError(f"{source.name} is not built; run bun bench/build.ts")
+        if libc == "musl":
+            await self.exec_as_root(environment, MUSL_LIBRARIES)
         await environment.upload_file(source, BINARY)
         # Running it here turns a wrong libc into a setup error, not a failed task.
         await self.exec_as_root(environment, f"chmod 755 {BINARY} && {BINARY} --version")
@@ -192,6 +210,14 @@ class MonadAgent(BaseInstalledAgent):
         if result.return_code == EXIT_USAGE:
             raise MonadRefusedError(
                 f"monad exec exited 2 before it ran anything; see agent/{TRANSCRIPT}"
+            )
+        # monad writes its summary before it does anything else.
+        if (
+            result.return_code in EXIT_CANNOT_START
+            and not (self.logs_dir / SUMMARY).exists()
+        ):
+            raise MonadCannotStartError(
+                f"monad exec could not be run (exit {result.return_code}); see agent/{TRANSCRIPT}"
             )
         if result.return_code not in EXIT_NORMAL:
             raise NonZeroAgentExitCodeError(
