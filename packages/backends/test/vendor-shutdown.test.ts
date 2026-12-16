@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,6 +79,18 @@ function memoryStore(): SessionStore {
   return store;
 }
 
+/** The methods of the vendor sessions the fake agent opened in `cwd`, in order. */
+function opened(cwd: string): string[] {
+  const path = join(cwd, "fake-agent-mcp.jsonl");
+  if (!existsSync(path)) {
+    return [];
+  }
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { method: string }).method);
+}
+
 async function until(condition: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 10_000;
   while (!condition()) {
@@ -88,6 +100,37 @@ async function until(condition: () => boolean, what: string): Promise<void> {
     await Bun.sleep(5);
   }
 }
+
+describe("a vendor start shutdown has already aborted", () => {
+  test("spawns no vendor", async () => {
+    const vendors = watchVendors();
+    const abort = new AbortController();
+    abort.abort(new Error("monad is shutting down"));
+    const started = await AcpClientBackend.start({
+      command: [process.execPath, FIXTURE],
+      cwd: process.cwd(),
+      monadSessionId: "monad-session",
+      hooks: {
+        onUpdate() {},
+        requestPermission: () => Promise.reject(new Error("not asked")),
+        setAgentSessionId() {},
+        onError() {},
+        onVendorModeChange() {},
+      },
+      env: process.env,
+      sessionMeta: {},
+      signal: abort.signal,
+    }).then(
+      async (backend) => {
+        await backend.close();
+        return "started";
+      },
+      (error: Error) => error.message,
+    );
+    expect(started).toBe("monad is shutting down");
+    expect(vendors()).toEqual([]);
+  });
+});
 
 describe("a daemon shutdown resolves with no vendor process left running", () => {
   test("one still starting", async () => {
@@ -101,6 +144,56 @@ describe("a daemon shutdown resolves with no vendor process left running", () =>
     expect(running(vendors())).toBe(0);
     await created;
     expect(vendors()).toHaveLength(1);
+  }, 20_000);
+
+  test("one that never answers initialize, without waiting out the bound", async () => {
+    const cwd = tempDir();
+    const vendors = watchVendors();
+    const manager = managerOver(memoryStore(), "--hold=initialize");
+    const created = manager.create({ cwd, trust: "trusted" }).then(
+      () => "created",
+      (error: Error) => error.message,
+    );
+    await until(() => vendors().length === 1, "the vendor is spawned");
+
+    const before = performance.now();
+    await manager.shutdown();
+    expect(performance.now() - before).toBeLessThan(5_000);
+    expect(running(vendors())).toBe(0);
+    expect(await created).toBe("ACP connection closed");
+  }, 20_000);
+
+  test("one restoring its vendor session, without logging that the context was lost", async () => {
+    const cwd = tempDir();
+    const vendors = watchVendors();
+    const store = memoryStore();
+    const first = managerOver(store);
+    const record = await first.create({ cwd, trust: "trusted" });
+    const vendorSessionId = store.get(record.id)?.agentSessionId;
+    expect(vendorSessionId).toBeDefined();
+    await first.shutdown();
+
+    const second = managerOver(store, "--hold=session/load");
+    const turn = second
+      .prompt(record.id, { sessionId: record.id, prompt: [{ type: "text", text: "after restart" }] })
+      .then(
+        () => "answered",
+        (error: Error) => error.message,
+      );
+    await until(() => opened(cwd).includes("session/load"), "the vendor is restoring");
+
+    await second.shutdown();
+    expect(running(vendors())).toBe(0);
+    expect(vendors()).toHaveLength(2);
+    expect(await turn).toBe("ACP connection closed");
+    // Nothing says the context was lost, and the record still names the
+    // vendor session the next start restores.
+    const errors = store
+      .replay(record.id)
+      .filter((event) => event.kind === "error")
+      .map((event) => (event.payload as { message: string }).message);
+    expect(errors).toEqual(["ACP connection closed"]);
+    expect(store.get(record.id)?.agentSessionId).toBe(vendorSessionId as string);
   }, 20_000);
 
   test("one a mode switch is stopping, and none started after it", async () => {

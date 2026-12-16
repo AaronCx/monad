@@ -491,7 +491,7 @@ function errorMessage(error: unknown): string {
  * not start (the error reaches the caller, which logs it).
  */
 export function createClaudeBackend(options: ClaudeBackendOptions = {}): BackendFactory {
-  return async (record, hooks: BackendHooks) => {
+  return async (record, hooks: BackendHooks, signal) => {
     const command = options.command ?? resolveBackendCommand(process.env, options.nodeDir);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
@@ -511,6 +511,8 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       // engine reopens the vendor session through this factory instead.
       needsReopenFor: (mode) =>
         !isDeepStrictEqual(vendorSessionMeta({ ...record, mode }), sessionMeta),
+      // A shutdown meanwhile stops this vendor (AcpClientBackendOptions.signal).
+      signal,
     });
     try {
       // monad-checks injection is gated on the vendor advertising HTTP MCP
@@ -546,6 +548,11 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
             await backend.loadSession(record.agentSessionId, mcpServers);
             restored = true;
           } catch (error) {
+            // A shutdown closed the connection: nothing was lost, and the
+            // next start restores the session.
+            if (signal.aborted) {
+              throw error;
+            }
             hooks.onError({
               message: `vendor session/load failed; previous context was NOT restored, starting a fresh session: ${errorMessage(error)}`,
               agentSessionId: record.agentSessionId,

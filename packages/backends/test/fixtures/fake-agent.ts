@@ -38,7 +38,8 @@
  *   --fail-load    advertise loadSession: true but fail every session/load
  *   --no-mcp-http  do not advertise mcpCapabilities.http (daemon must skip
  *                  monad-checks injection)
- *   --hold=<method>[:<ms>]  answer <method> (initialize) only after <ms>
+ *   --hold=<method>[:<ms>]  answer <method> (initialize or session/load,
+ *                  which records its call first) only after <ms>
  *                  milliseconds, or never without them: a vendor slow to
  *                  start, or one that hangs
  *   --ignore-sigterm  keep running on SIGTERM (POSIX), so only the SIGKILL
@@ -650,6 +651,7 @@ const app = agent({ name: "fake-agent" })
     cwdBySession.set(sessionId, ctx.params.cwd);
     rememberChecksEntry(sessionId, ctx.params.mcpServers);
     recordMcpServers(ctx.params.cwd, "session/load", ctx.params.mcpServers, ctx.params._meta);
+    await holdIfAsked("session/load");
     modeIdsBySession.set(sessionId, modeIdsFor(ctx.params._meta));
     currentModeBySession.set(sessionId, "auto");
     // Vendor-side context replay: these must NOT be double-appended to

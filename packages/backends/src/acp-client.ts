@@ -109,6 +109,15 @@ export interface AcpClientBackendOptions {
    * never. claude.ts derives it from the same vendorSessionMeta.
    */
   needsReopenFor?: (mode: SessionMode) => boolean;
+  /**
+   * The BackendFactory's signal, aborted when monad shuts down before the
+   * factory has handed this backend back. Once it is aborted no vendor is
+   * spawned, and the connection to one already spawned is closed, so the
+   * request still waiting on it (initialize here, or the session/new,
+   * session/load or session/set_mode the factory sends next) fails and the
+   * backend is closed, which stops the process.
+   */
+  signal?: AbortSignal;
 }
 
 const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
@@ -165,6 +174,7 @@ export class AcpClientBackend implements SessionBackend {
 
   /** Spawns the vendor agent, connects, and runs initialize. */
   static async start(options: AcpClientBackendOptions): Promise<AcpClientBackend> {
+    options.signal?.throwIfAborted();
     const proc = Bun.spawn(options.command, {
       cwd: options.cwd,
       env: options.env,
@@ -185,6 +195,7 @@ export class AcpClientBackend implements SessionBackend {
         backend.handlePermission(ctx.params),
       )
       .connect(stream);
+    options.signal?.addEventListener("abort", () => backend.connection.close(), { once: true });
     try {
       backend.init = await backend.connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
