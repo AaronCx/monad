@@ -1247,3 +1247,65 @@ Each names the unit or owner decision that takes it.
 - Every program `bun build --compile` made is refused as an untrusted tool, including one built
   with `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`. Telling those apart would
   mean reading the program's module graph flags. Owner decision 1 makes it moot.
+
+## R1 Unit 4: native sessions (2026-12-16)
+
+R1 Unit 4 added monad's own agent loop, a second backend (decision record 0011). This record's
+promises were written for a vendor. Each one below holds for a native session too, by the rule
+named. Labels as in the section above; MEASURED names a test in the repository.
+
+- **No execute is allowed without a human.** A native `shell` call reaches a human in interactive
+  and fix mode at every trust level, allowlisted or not, and is rejected in review. The allowlist
+  applies only to the trusted name `Bash`, and the native tool is named `shell`. RULE
+  packages/engine/src/policy.ts, fixVerdictFor. MEASURED packages/engine/test/native-policy.test.ts
+  ("fix: a native shell command always reaches a human, allowlisted or not") and
+  packages/backends/test/native/policy.test.ts. Unlike a vendor session there is no exception for
+  commands the agent considers read-only: the native loop asks about every one, so the claim under
+  "Prompt injection is not solved" holds for it without the R1 caveat.
+- **git runs with pinned settings.** In a session whose trust is not `trusted`, the native shell's
+  environment gets the same `GIT_CONFIG_COUNT` settings as an untrusted vendor (no hook, fsmonitor,
+  filter, diff or merge driver, no planted bare repository), and on a git older than 2.38, the first
+  on the shell's PATH or monadd's own, the session does not start. RULE
+  packages/backends/src/native/index.ts, NativeBackend.start, which calls vendorGitEnv. MEASURED
+  packages/backends/test/native/git-env.test.ts.
+- **No git at startup, no worktree tools, nothing loaded from the worktree.** The native loop runs no
+  git of its own, has no subagent or worktree tool, and reads no project instructions, settings,
+  hooks or `.mcp.json` at any trust level, which is less than an untrusted vendor loads. Its prompt
+  is `prompt.md`, compiled into the binary; its only file input is `providers.json` in monad's state
+  directory, refused when another user owns it or can write it (decision 0011).
+- **Default trust is the same.** `monad run --backend` and an editor through `monad acp-stdio` create
+  the record through the same createRecord and defaultTrust. `monad exec` uses defaultTrust too,
+  except under `--policy sandbox`, which only a disposable container may use (decision 0011).
+- **Edits stay inside the worktree, and `.git` is not edited.** A native file tool sends one absolute
+  location, which the fix policy judges as it judges a vendor's; the tool then opens the resolved path
+  it judged, with `O_NOFOLLOW`, and computes the target again after the answer, so a link swapped
+  while a human was asked makes the call fail. MEASURED packages/backends/test/native/policy.test.ts
+  ("outside, through a link that leaves, or in .git: never in fix").
+- **The agent holds no daemon credential.** The native shell gets a list of variables, not monadd's
+  environment, and no token (MEASURED apps/daemon/test/native-integration.test.ts, "a command does not
+  see the environment monadd was started with"). The checks tools reach the session's mount with
+  that session's derived mount token, which monadd holds and the shell never sees. The file tools
+  refuse monad's state directory, where the token, `providers.json` and the database are, and
+  `/proc`, `/dev` and `/sys`, in every mode. No shell startup file of the user's is sourced (REPORTED
+  by the Unit 4 security review; a non-interactive `bash -c` reads only `BASH_ENV`, which the list
+  does not carry), so the vendor's residual about a startup file that sets `GIT_CONFIG_COUNT` does not
+  apply here.
+- **Tool identity is never what the call is labelled.** A native call's name and kind come from
+  monad's own tool table. The checks tools are recognized only when the record says the session is
+  native, the request carries no `_meta` and no legacy rule target, the kind is `other` and the name
+  is one of the three; a name the model invents never produces a request. RULE policy.ts,
+  isNativeChecksTool. MEASURED packages/engine/test/native-policy.test.ts ("native monad-checks
+  calls").
+- **No permission outlives its answer.** A native request offers `allow_once` and `reject_once` only.
+- **The allow-everything policy never reaches a session monadd serves.** monadd refuses to start with
+  `MONAD_SANDBOX` set and refuses `_meta["monad.sh/policy"]` on `session/new`; the policy lives in
+  `apps/cli`, which monadd does not import (decision 0011 lists every refusal).
+
+Residuals, for native sessions:
+
+- Review and fix reads reach any path except monad's state directory and device files, as a vendor's
+  reach any path. `monad review` stays on the vendor in this unit.
+- A read through a hard link to a state file is not refused; making one needs a shell command a
+  human approved. A link swapped between the last check and the open can still win.
+- What a native command leaves running after a crash of monadd is killed at the next start, by
+  recorded start time (POSIX only). On Windows nothing is reaped.
