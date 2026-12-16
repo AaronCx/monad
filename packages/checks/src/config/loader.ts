@@ -76,12 +76,19 @@ function assertRef(ref: string): string {
   return ref;
 }
 
-/** stderr shapes git uses for "that path is not in that commit". */
-function isMissingPathError(stderr: string): boolean {
+/**
+ * Whether git's message about reading `<ref>:./<path>` says that the commit has
+ * no such file. A git before 2.36 says only "Not a valid object name
+ * <ref>:./<path>" there, as cat-file did not tell a missing path from a bad
+ * ref yet; showAtRef asks only after assertRefResolves, so for it that can
+ * mean nothing else.
+ */
+export function isMissingPathError(stderr: string, ref: string, path: string): boolean {
   return (
     /does not exist in/.test(stderr) ||
     /exists on disk, but not in/.test(stderr) ||
-    /fatal: path .* does not exist/.test(stderr)
+    /fatal: path .* does not exist/.test(stderr) ||
+    stderr.includes(`Not a valid object name ${ref}:./${path}`)
   );
 }
 
@@ -117,7 +124,7 @@ async function showAtRef(cwd: string, ref: string, path: string): Promise<string
     return await runGit(["cat-file", "blob", `${ref}:./${path}`], cwd);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (isMissingPathError(message)) {
+    if (isMissingPathError(message, ref, path)) {
       return undefined;
     }
     throw new Error(`cannot read ${path} at ${ref}: ${message}`);

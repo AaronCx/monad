@@ -12,6 +12,7 @@ import {
   sanitizeUntrustedConfig,
   UNTRUSTED_CONFIG_FIELDS,
 } from "../src/index";
+import { isMissingPathError } from "../src/config/loader";
 
 function tmpRepo(): string {
   return mkdtempSync(join(tmpdir(), "monad-config-"));
@@ -231,6 +232,22 @@ describe("loadConfigAtRef", () => {
       /does not resolve/,
     );
     expect(loadConfigAtRef(dir, "nosuchref")).rejects.toThrow(/does not resolve/);
+  });
+
+  test("takes the words of a git before 2.36 for a missing file too", () => {
+    // What git 2.34.1 (Ubuntu 22.04's) prints for `git cat-file blob
+    // <ref>:./.monad.yml` when the commit has no such file. cat-file says
+    // "does not exist in" only from 2.36 on.
+    const ref = "136abfe2d7c4b9a8e3f1c0d5a6b7e8f9a0b1c2d3";
+    const old = (name: string) =>
+      `git cat-file failed: fatal: Not a valid object name ${ref}:./${name}`;
+    expect(isMissingPathError(old(".monad.yml"), ref, ".monad.yml")).toBe(true);
+    // The same words about another name, or another ref, are another failure.
+    expect(isMissingPathError(old(".lastgate.yml"), ref, ".monad.yml")).toBe(false);
+    expect(isMissingPathError(old(".monad.yml"), "HEAD", ".monad.yml")).toBe(false);
+    // And the words of git 2.36 on still count.
+    const current = `git cat-file failed: fatal: path '.monad.yml' does not exist in '${ref}'`;
+    expect(isMissingPathError(current, ref, ".monad.yml")).toBe(true);
   });
 
   test("a ref that could be read as a git option is refused", async () => {
