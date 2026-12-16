@@ -40,8 +40,12 @@ worktree", has the reproductions, the rule and the residuals.
 
 ### Gates
 
-Measured on the development Mac (bun 1.3.10) at the branch's last code commit, under `nice`. The
-install was last run before the final review's two fixes, which change no manifest or lockfile.
+Measured on the development Mac (bun 1.3.10), under `nice`, one commit before the branch's last
+code commit, a one-line fix with one macOS test. At that last commit lint, typecheck and build
+passed; the full suite ran there while other work had the Mac at a load of 367, seven tests ran
+into their time limits, and their files passed when run again. CI ran the suite at that commit
+(below). The install was last run before the final review's fixes, which change no manifest or
+lockfile.
 
 | Command | Result |
 |---|---|
@@ -64,10 +68,13 @@ also checks the table, and the tools by the control test in decision record 0009
 
 | Leg | Result |
 |---|---|
-| `test (ubuntu-latest)` | TODO-CI |
-| `test (macos-latest)` | TODO-CI |
-| `test (windows-latest)` | TODO-CI |
-| `ci` | TODO-CI |
+| `test (ubuntu-latest)` | Run 49886215855: 1248 pass, 13 skip, 0 fail (1261 tests, 99 files) |
+| `test (macos-latest)` | Run 49886215855: 1249 pass, 12 skip, 0 fail |
+| `test (windows-latest)` | Run 49886215855: 1228 pass, 34 skip, 0 fail (1262 tests). The control test passed, not skipped, for `biome.cmd`, `biome.exe` and `tsc` |
+| `ci` | success |
+
+That run has the unit's last code; after it came docs only. The pull request body gives the run of
+the merged head.
 
 The Windows leg runs two things no one could run here: the planted Windows program in the control
 test, a small C# program built with the .NET Framework's `csc.exe`, and bun under
@@ -94,7 +101,8 @@ Before (all measured, with canary files; the first three on Unit 2's code):
   PATH, ran the committed tsc, because containment was measured from `packages/foo` (finding A2).
 - Found by the recheck: with `node_modules` committed as a link out of the checkout, that PATH
   entry's real path lay outside, so it was kept and the tsc at the link's target ran (finding N1).
-- `windows-latest`: TODO-CI.
+- `windows-latest`, the control test: `bunx` and monad's trusted run started the committed
+  `biome.cmd`, `biome.exe` and `tsc`; monad's untrusted run started none of them.
 
 After, at the head of the branch: no canary in any of them. The committed tools give "skipped:
 untrusted PR: no biome on monad's PATH outside the worktree, and one from the pull request, as
@@ -106,8 +114,8 @@ as the control test shows: bunx is unchanged, monad no longer uses it there.
 
 ### What changed
 
-15 commits, all in `packages/checks` but for one daemon test and `docs/checks.md`: 13 before the
-docs, and 2 after the final review that fix its bar A findings. Besides those, decision record
+16 commits, all in `packages/checks` but for one daemon test and `docs/checks.md`: 13 before the
+docs, 2 that fix the final review's bar A findings, and 1 for finding C1 of the check after it. Besides those, decision record
 0009, this file and the README's untrusted-review list:
 
 - **One `runCommand`** (`packages/checks/src/exec.ts`) replaces five launchers: a copy in
@@ -224,11 +232,12 @@ What ran, in order:
   and of 2,104 ordinary tool paths on the development Mac none was refused; the only new refusal,
   a link target holding a backslash, fails closed. The test check's status matched main's in all
   60 cases tried. No test weakened. Nothing at bar A; 3 findings at bar B, named C1 to C3 here:
-  C1, a `..` that crosses a macOS firmlink; C2, read only, the order of `..` in a Windows link
-  target (both deferred below); C3, these docs still described the old walk, fixed here.
+  C1, a `..` that crosses a macOS firmlink, fixed with the one line the reviewer had measured in
+  a scratch copy and a macOS test; C2, read only, the order of `..` in a Windows link target
+  (deferred below); C3, these docs still described the old walk, fixed here.
 
 In all, 4 review passes and 13 findings: 5 at bar A, all fixed (A1, A2, N1, F1, F3); 8 at bar B
-(F2 fixed with F1; F4 and C3 fixed in the docs; B1, B2, N2, C1 and C2 deferred below). While
+(F2 fixed with F1; C1 fixed; F4 and C3 fixed in the docs; B1, B2, N2 and C2 deferred below). While
 first writing these docs, before the fixes for F1 to F3: reproduction 2 of decision record 0009
 wrote no canary, finding N2 still wrote its canary (as expected; deferred), and the narrow case F2
 was found on its own, at the same time as the final review found it. At the head, while closing
@@ -251,7 +260,6 @@ these docs: `untrusted-tool-resolution.test.ts` 29 pass, 1 skip, 0 fail, and `no
 | B1: the run summary under the checks table gives a skipped check a check mark and counts it in "N passed" | the table and the summary's own line for the check say "skipped" with the reason, so nothing is hidden | a checks reporting unit in R2 |
 | B2: in an untrusted run a `biome.json` `extends` may name any absolute file the daemon user can read; Biome quotes it in stderr, which MCP run_checks hands to the review agent | a read, not a run or a write, and there before Unit 3; check ruff's `extend` the same way | R2 hardening, an owner decision, before R5's GitHub App posts on its own |
 | monad's own git with a relative entry on the daemon's PATH runs a `git` in the worktree (measured with a stand-in name) | needs a relative PATH entry; older than Unit 3 | R2 hardening |
-| C1 (check of the fixes): on macOS the walk takes `..` as the parent of the path as written, while under `/System/Volumes/Data` the kernel takes the parent of a firmlinked directory (`private`, `Users`, `opt`, `usr/local`) to be `/`; with a user's own link that climbs out of one with `..`, the walk misses the checkout and the tool at the end of the pull request's link resolves (measured). The walk before the F1 fix caught one of the two shapes | as with F2, it needs a link of the user's own with `..`; the suggested fix keeps the walk at real paths, which caught both shapes in a scratch copy and refused nothing more | R2 hardening, with a macOS-only test |
 | C2 (check of the fixes, read only, not run): on Windows the walk follows a name in a relative link target before the `..` after it, while Windows most likely folds `..` in the new name as text, so a user's link to `sub\..\x\bin`, with `sub` a link, may be walked somewhere Windows does not go | needs links of the user's own, and a Windows test that shows what Windows resolves | R2 hardening |
 | A Windows junction whose target is a volume GUID path is not read as a link (read, final review); the real-path check still covers where it ends | git cannot commit a junction | R2 hardening |
 | A Linux bind mount, or another alias a real path cannot see, makes a PATH entry into the worktree look outside (inferred, verify pass) | needs the daemon's PATH to name a fresh review worktree through the alias | R2 hardening |

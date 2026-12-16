@@ -1162,7 +1162,9 @@ filed 3 findings at level B, named C1 to C3 here:
   climbs out of such a directory with `..` sends the walk into a directory that does not exist,
   the walk misses the checkout, and the pull request's link picks the tool again. Like F2, it
   needs the user's own link with `..`. Of the two shapes reproduced, the walk before the F1 fix
-  caught one. Deferred, below.
+  caught one. Fixed with the change the reviewer had measured in a scratch copy: a name that is not
+  a link moves the walk to its real path, so `..` is the parent macOS takes. Test: "a link that
+  leaves the data volume by .. is followed to where macOS takes it".
 - C2, level B, read only, not run (no Windows here): on Windows the walk follows a name in a
   relative link target before a `..` after it, as on POSIX, while Windows most likely folds `..`
   in a reparsed name as text. If so, for a user's link with a target like `sub\..\x\bin`, where
@@ -1190,15 +1192,6 @@ Each names the unit or owner decision that takes it.
   the worktree as its directory. Bun looks a relative PATH entry up in the daemon's directory but
   runs it in the child's, and with such an entry the worktree's copy ran. It needs a relative
   entry on the daemon's PATH. R2 hardening.
-- MEASURED (C1, from the check of the fixes): on macOS the walk takes `..` as the parent of the
-  path as written, while under `/System/Volumes/Data` the kernel takes the parent of a firmlinked
-  directory (`private`, `Users`, `opt`, `usr/local`) to be `/`. A user's own link whose target
-  climbs out of such a directory with `..` sends the walk into a directory that does not exist,
-  and the tool at the end of the pull request's link was resolved. A pull request cannot make a
-  link outside the worktree, so, as with F2, it needs a link of the user's own with `..`. The
-  suggested fix: keep the walk at real paths, so that a name that is not a link moves the walk to
-  its real path. In a scratch copy that caught both shapes and, on the same random and ordinary
-  paths, missed nothing and refused nothing more. R2 hardening, with a macOS-only test.
 - READ, not run (C2, from the check of the fixes): on Windows the walk follows a name in a
   relative link target before the `..` after it, while Windows most likely folds `..` in the new
   name as text, since NT names have no `..`. If so, a user's link with a target like
