@@ -21,6 +21,16 @@ const DEFAULT_BLOCKED_PATTERNS = [
 ];
 
 /**
+ * The blocks that keep out what a tool loads by its name: a package's code in
+ * node_modules, Claude Code's settings and hooks in .claude, and the .env
+ * files. macOS and Windows open another letter case of such a path as the same
+ * file, and a symlink or a submodule puts the whole directory in place, so
+ * these match both. The others, the hygiene patterns (build, dist, *.log) and
+ * the config's own, match a path as it is spelled.
+ */
+const SECURITY_BLOCKS = new Set([".env", ".env.*", "**/node_modules/**", "**/.claude/**"]);
+
+/**
  * Simple glob matching without external dependencies.
  * Supports: *, **, ?, and basic character patterns.
  */
@@ -78,25 +88,24 @@ function foldPath(path: string): string {
 type Matches = (path: string) => boolean;
 
 /**
- * Whether a whole path matches `glob`. To allow a path it has to match as it
- * is spelled. To `block` one it is enough that it names the same file where
- * letter case does not count, and nothing in it, a line break included, keeps
- * a "**" from matching.
+ * Whether a whole path matches `glob`: as it is spelled, or for a security
+ * block also where it names the same file when letter case does not count,
+ * and with nothing in it, a line break included, keeping a "**" from matching.
  */
-function globMatcher(glob: string, block: boolean): Matches {
-  const regex = globToRegex(glob, block ? "is" : "");
-  return (path) => regex.test(path) || (block && regex.test(foldPath(path)));
+function globMatcher(glob: string, security: boolean): Matches {
+  const regex = globToRegex(glob, security ? "is" : "");
+  return (path) => regex.test(path) || (security && regex.test(foldPath(path)));
 }
 
 /** Whether a path matches one of the config's patterns, compiled once for all paths. */
-function matcher(pattern: string, block: boolean): Matches {
+function matcher(pattern: string, security: boolean): Matches {
   if (pattern.endsWith("/")) {
-    const spelling = block ? foldPath : (path: string) => path;
+    const spelling = security ? foldPath : (path: string) => path;
     const prefix = spelling(pattern);
     return (filepath) => `${spelling(filepath)}/`.startsWith(prefix);
   }
 
-  const matches = globMatcher(pattern, block);
+  const matches = globMatcher(pattern, security);
   const basename = (filepath: string) => filepath.split("/").pop() ?? filepath;
 
   // Pattern like .env.* should match .env.local, .env.production, etc.
@@ -137,15 +146,17 @@ export async function checkFilePatterns(
   }
 
   const allowed = allowPatterns.map((pattern) => matcher(pattern, false));
-  const blocked = actualBlocked.map((pattern) => ({
-    pattern,
-    matches: matcher(pattern, true),
-    // "a/**" is everything in the directory `a`. A symlink or a submodule
-    // called `a` brings all of that along, and its one entry is `a` itself.
-    matchesDirectory: pattern.endsWith("/**")
-      ? globMatcher(pattern.slice(0, -"/**".length), true)
-      : undefined,
-  }));
+  const blocked = actualBlocked.map((pattern) => {
+    const security = SECURITY_BLOCKS.has(pattern);
+    return {
+      pattern,
+      matches: matcher(pattern, security),
+      // "a/**" is everything in the directory `a`. A symlink or a submodule
+      // called `a` brings all of that along, and its one entry is `a` itself.
+      matchesDirectory:
+        security && pattern.endsWith("/**") ? globMatcher(pattern.slice(0, -"/**".length), true) : undefined,
+    };
+  });
 
   for (const { path, status, kind } of files) {
     if (status === "removed" || allowed.some((matches) => matches(path))) continue;

@@ -317,9 +317,12 @@ test("a symlink and a submodule are told from a regular file, also where one rep
   const link = (path: string) => ["--cacheinfo", `120000,${target},${path}`];
   git(dir, "rm", "-q", "--cached", "a.ts");
   git(dir, "update-index", "--add", ...link("node_modules"), ...link("a.ts"));
-  git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},dist`);
+  for (const path of ["dist", ".claude"]) {
+    git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},${path}`);
+  }
   const staged = await getStagedDiff(dir);
   expect(staged.map((f) => [f.path, f.kind, f.content])).toEqual([
+    [".claude", "submodule", ""],
     ["a.ts", "symlink", "tools"],
     ["dist", "submodule", ""],
     ["node_modules", "symlink", "tools"],
@@ -327,8 +330,10 @@ test("a symlink and a submodule are told from a regular file, also where one rep
   git(dir, "commit", "-q", "-m", "head");
   expect(await diffBetween(baseSha, "HEAD", dir)).toEqual(staged);
 
+  // Blocked where a security block's directory is; `dist` is a hygiene
+  // pattern, which matches only paths, as it always did.
   const { details } = await checkFilePatterns(staged, { enabled: true, severity: "fail" });
-  expect((details.findings as Array<{ file: string }>).map((f) => f.file)).toEqual(["dist", "node_modules"]);
+  expect((details.findings as Array<{ file: string }>).map((f) => f.file)).toEqual([".claude", "node_modules"]);
 });
 
 describe("the staged diff", () => {
