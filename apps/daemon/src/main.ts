@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   daemonInfoPath,
@@ -176,8 +176,19 @@ const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: 
 // deliberate decision, not a flag.
 const { port } = await server.listen(flags.port, "127.0.0.1");
 bound.port = port;
-// Only now: a second monadd that cannot get the port must not stop what the first one's sessions run.
-reapNativeLeftovers(scratchRoot);
+/** Whether the monadd that last wrote monadd.json still runs: one that crashed left the file behind. */
+function anotherMonaddServes(): boolean {
+  try {
+    const { pid } = JSON.parse(readFileSync(daemonInfoPath(), "utf8")) as DaemonInfo;
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+// Only now, and not beside a monadd on another port: a second one must not stop what the first one's sessions run.
+if (!anotherMonaddServes()) {
+  reapNativeLeftovers(scratchRoot);
+}
 
 const infoPath = daemonInfoPath();
 const pidPath = daemonPidPath();

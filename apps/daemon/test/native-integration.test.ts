@@ -469,6 +469,31 @@ describe("a permission request held while monadd goes away", () => {
   }, 60_000);
 });
 
+test.skipIf(process.platform === "win32")("a second monadd on the same state directory leaves a running command alone", async () => {
+  const { home, cwd } = makeDirs();
+  const first = await boot(home);
+  const client = await connect(first, "client", ALLOW);
+  const { sessionId } = await newSession(client, cwd, fake.backend);
+  const turn = prompt(client, sessionId, "shell sleep 2; echo finished");
+  const table = join(home, "scratch", sessionId, "procs.json");
+  await waitFor(() => existsSync(table), "the command to run");
+
+  // Not bootDaemon, which removes monadd.json first: that file is how the second one knows about the first.
+  const second = Bun.spawn([process.execPath, DAEMON_MAIN, "--port", "0"], {
+    env: { ...process.env, MONAD_HOME: home },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  try {
+    await waitFor(() => readFileSync(join(home, "monadd.pid"), "utf8").trim() === String(second.pid), "the second");
+    await turn;
+    expect(said(client)).toContain("finished");
+  } finally {
+    second.kill("SIGKILL");
+    await second.exited;
+  }
+}, 60_000);
+
 // Nothing is reaped on win32: it has no process groups, and a job object ends the children with monadd.
 test.skipIf(process.platform === "win32")("what a crashed monadd left running is stopped at the next start", async () => {
   const alive = (pid: number) => {
