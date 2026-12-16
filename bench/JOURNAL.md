@@ -54,6 +54,10 @@ holdout is for: if the dev numbers keep rising and the weekly holdout does not, 
   repair that run. If it cannot be finished, name it with `--set-aside <run>=<reason>`. The verdict then shows
   its numbers and the reason.
 
+A run of the same two builds that was started earlier and has a verdict by now, because it was finished or
+repaired after this one, cannot be set aside. Its verdict is printed next to this one, and the change is kept only
+if both say keep.
+
 ## How to run one
 
 1. Write the entry: hypothesis, change, expected effect. Commit it. Only then run.

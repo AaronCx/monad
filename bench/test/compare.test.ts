@@ -196,6 +196,34 @@ describe("compareInRun", () => {
     expect(() => decide([run("2026-12-21", rows)], "2026-12-21", reasons)).toThrow("no earlier run of these builds");
   });
 
+  test("an earlier run that has a verdict by now, because it was repaired, is shown and cannot be set aside", () => {
+    // Run A has the change clearly losing, with one trial left without a valid result.
+    const losing = [...side(BASELINE, of25(3, 3, 3)), ...side(CHANGE, of25())];
+    const unrepaired = losing.map((row, index) => (index === 149 ? { ...row, error: "infrastructure: x" } : row));
+    const b = run("2026-12-21", rows);
+    expect(() => decide([run("2026-12-20", unrepaired), b])).toThrow("or repair that run");
+
+    // A is repaired, as the message advises, and finishes after B.
+    const a = run("2026-12-20", losing);
+    a.manifest.finished_at = "2026-12-23T08:00:00.000Z";
+    // B came first, and its verdict is now the one that counts for both.
+    expect(() => decide([a, b], "2026-12-20")).toThrow("run 2026-12-21 has decided on this pair already");
+    const result = decide([a, b]);
+    expect(result).toMatchObject({ keep: false, setAside: [] });
+    expect(result.failed).toEqual(["run 2026-12-20, which was started earlier, says drop"]);
+    // B on its own would have been kept; both verdicts are printed.
+    expect(explain(result)).toContain(
+      "run 2026-12-20, started earlier and finished later: DROP, baseline 9 and change 0 trials passed, p = 1.0000",
+    );
+    expect(explain(result)).toContain("DROP: run 2026-12-20, which was started earlier, says drop");
+    expect(() => decide([a, b], "2026-12-21", reasons)).toThrow("no earlier run of these builds without a verdict");
+
+    // When both say keep, it is kept.
+    const alsoGood = run("2026-12-20", rows);
+    alsoGood.manifest.finished_at = "2026-12-23T08:00:00.000Z";
+    expect(decide([alsoGood, b]).keep).toBe(true);
+  });
+
   test("the same code under another commit is the same change", () => {
     const again = "d".repeat(40);
     const lost = run("2026-12-20", [...side(BASELINE, of25()), ...side(CHANGE, of25())]);

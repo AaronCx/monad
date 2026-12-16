@@ -36,6 +36,13 @@ export interface Comparison {
   failed: string[];
   /** Earlier runs of the same two builds that came to no verdict. */
   setAside: SetAside[];
+  /** Runs of the same two builds that were started earlier and finished later, as a repaired run is. */
+  earlier: Earlier[];
+}
+
+export interface Earlier {
+  run: string;
+  verdict: Comparison;
 }
 
 export interface SetAside {
@@ -112,6 +119,7 @@ export function compare(baseline: Row[], change: Row[], suite: string[]): Compar
     tokenRatio,
     failed,
     setAside: [],
+    earlier: [],
   };
 }
 
@@ -150,7 +158,9 @@ const sameBuild = (a: PlannedHarness, b: PlannedHarness): boolean =>
  * pair again until it passes would let chance decide, and nobody would have to
  * mean it. The same goes for giving up a run that looks bad and starting over, so
  * an earlier run without a verdict has to be named, with a reason, and its
- * numbers are shown next to the verdict.
+ * numbers are shown next to the verdict. One that was started earlier and has a
+ * verdict by now, because it was finished or repaired later, is no such run: it
+ * cannot be set aside, and the change is kept only if it says so too.
  */
 export function compareInRun(
   runs: Run[],
@@ -182,8 +192,14 @@ export function compareInRun(
       other.manifest.plan.harnesses.filter((own) => sameBuild(own, build)).flatMap((own) => side(other, own));
     const [left, right] = [rowsOf(before), rowsOf(after)];
     if (left.length === 0 || right.length === 0) continue;
-    if (other.manifest.finished_at !== null && other.manifest.finished_at < finished && hasVerdict(left, right, suite)) {
-      throw new NoVerdict(`run ${other.name} has decided on this pair already, and the first verdict counts`);
+    const verdict = other.manifest.finished_at === null ? undefined : verdictOf(left, right, suite);
+    if (verdict) {
+      if (other.manifest.finished_at! < finished) {
+        throw new NoVerdict(`run ${other.name} has decided on this pair already, and the first verdict counts`);
+      }
+      // Started later and finished later: this verdict was there first.
+      if (other.manifest.started_at < run.manifest.started_at) result.earlier.push({ run: other.name, verdict });
+      continue;
     }
     const count = (rows: Row[]) => ({ rows: rows.length, passed: passed(rows) });
     const entry = { run: other.name, reason: reasons[other.name] ?? "", baseline: count(left), change: count(right) };
@@ -197,15 +213,19 @@ export function compareInRun(
   }
   const unknown = Object.keys(reasons).find((key) => !result.setAside.some((entry) => entry.run === key));
   if (unknown) throw new NoVerdict(`--set-aside ${unknown}: that is no earlier run of these builds without a verdict`);
+  for (const { run: other, verdict } of result.earlier) {
+    if (verdict.keep) continue;
+    result.keep = false;
+    result.failed.push(`run ${other}, which was started earlier, says drop`);
+  }
   return result;
 }
 
-function hasVerdict(baseline: Row[], change: Row[], suite: string[]): boolean {
+function verdictOf(baseline: Row[], change: Row[], suite: string[]): Comparison | undefined {
   try {
-    compare(baseline, change, suite);
-    return true;
+    return compare(baseline, change, suite);
   } catch (error) {
-    if (error instanceof NoVerdict) return false;
+    if (error instanceof NoVerdict) return undefined;
     throw error;
   }
 }
@@ -225,6 +245,10 @@ export function describe(result: Comparison): string {
     `median tokens per task: ${result.tokenRatio === null ? "not comparable" : `${result.tokenRatio.toFixed(2)} times the baseline`}`,
     smallestPassable(tasks, trials),
     ...result.setAside.map(describeSetAside),
+    ...result.earlier.map(
+      ({ run, verdict }) =>
+        `run ${run}, started earlier and finished later: ${verdict.keep ? "KEEP" : "DROP"}, baseline ${verdict.baselinePassed} and change ${verdict.changePassed} trials passed, p = ${verdict.p.toFixed(4)}`,
+    ),
     result.keep ? "KEEP" : `DROP: ${result.failed.join("; ")}`,
   ].join("\n");
 }
