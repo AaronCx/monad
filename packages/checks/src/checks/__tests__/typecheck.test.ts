@@ -64,6 +64,18 @@ describe("Type Check trust boundary", () => {
     }
   });
 
+  test("untrusted runs neither pyright nor mypy, whatever is installed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "typecheck-trust-"));
+    try {
+      writeFileSync(join(dir, "pyproject.toml"), "[tool.pyright]\n");
+      const result = await checkTypecheck({ ...defaultConfig, cwd: dir, trust: "untrusted" } as never);
+      expect([result.status, result.details.skipped, result.details.command]).toEqual(["pass", true, undefined]);
+      expect(String(result.details.reason)).toContain("pyright and mypy are not run");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("an explicit config command is a trusted-only field and still wins", async () => {
     const { dir, canary } = repoWithTypecheckScript();
     // Exits 0 on every OS: the bun running these tests, not a true binary a

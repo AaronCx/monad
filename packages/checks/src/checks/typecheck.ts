@@ -42,7 +42,7 @@ const TSC_READ_ONLY = [
  * arguments, in order:
  *  1. a package.json script named `typecheck` or `type-check` (run via `bun run`)
  *  2. a tsconfig.json (`tsc --noEmit -p tsconfig.json`)
- *  3. a pyproject.toml with pyright or mypy on PATH
+ *  3. a pyproject.toml with pyright or mypy on PATH (trusted only)
  *  4. nothing: skip with a note
  *
  * Detection reads the worktree, so under decision record 0009 it is itself a
@@ -50,10 +50,12 @@ const TSC_READ_ONLY = [
  * `checks.typecheck.command` from an untrusted config is not enough on its
  * own: `bun run typecheck` runs whatever `scripts.typecheck` says, and
  * `mypy` loads the `plugins` named in the PR's own `pyproject.toml`. Both are
- * PR-authored code, so an untrusted run refuses them and says so. What is
- * left is a fixed command line reading a configuration format that cannot
- * carry code: `tsc` against `tsconfig.json`, and `pyright`. `tsc` gets
- * TSC_READ_ONLY as well; nothing in pyright's config names a file to write.
+ * PR-authored code, so an untrusted run refuses them and says so. `pyright`
+ * is refused too: it starts a Python interpreter to find imports, and that
+ * the PR's config can choose neither that interpreter nor what it imports has
+ * not been shown for the pyright monad would run. What is left is a fixed
+ * command line reading a configuration format that cannot carry code: `tsc`
+ * against `tsconfig.json`, which gets TSC_READ_ONLY as well.
  */
 function detectTypechecker(
   cwd: string,
@@ -76,15 +78,13 @@ function detectTypechecker(
     return { tool: "tsc", args: untrusted ? [...args, ...TSC_READ_ONLY] : args, kind: "tsc" };
   }
   if (existsSync(join(cwd, "pyproject.toml"))) {
-    if (isOnPath("pyright")) return { tool: "pyright", args: [], kind: "pyright" };
-    if (isOnPath("mypy")) {
-      if (untrusted) {
-        return {
-          skip: "untrusted PR: mypy is not run because it loads plugins from the PR's pyproject.toml",
-        };
-      }
-      return { tool: "mypy", args: ["."], kind: "mypy" };
+    if (untrusted) {
+      return {
+        skip: "untrusted PR: pyright and mypy are not run: mypy loads plugins from the PR's pyproject.toml, and pyright starts a Python interpreter, which nothing shows the PR's config cannot choose",
+      };
     }
+    if (isOnPath("pyright")) return { tool: "pyright", args: [], kind: "pyright" };
+    if (isOnPath("mypy")) return { tool: "mypy", args: ["."], kind: "mypy" };
     return { skip: "pyproject.toml found but neither pyright nor mypy is on PATH" };
   }
   if (untrusted && scripts) {
