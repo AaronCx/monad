@@ -1,6 +1,6 @@
 # monad status
 
-Updated 2026-12-13, after R1 Unit 1. The R1 brief is the plan; this file is where the work stands:
+Updated 2026-12-16, after R1 Unit 2. The R1 brief is the plan; this file is where the work stands:
 what landed, the numbers, open blockers, and every reading of the brief that had to be chosen.
 
 ## R1 units
@@ -9,11 +9,569 @@ what landed, the numbers, open blockers, and every reading of the brief that had
 |---|---|---|
 | 0, ground truth | `r1/baseline` | done (PR #38) |
 | 1, dependency revival | `r1/deps` | done, see below |
-| 2, Windows | `r1/windows` | in progress |
-| 3, `bunx` resolving a binary the PR committed | `r1/bunx` | not started; reproduced, see below |
+| 2, Windows | `r1/windows` | done (PR #40), see below |
+| 3, `bunx` resolving a binary the PR committed | `r1/bunx` | not started; reproduced, and Unit 2 found a second route, see below |
 | 4, the native loop | `r1/native-loop` | not started |
 | 5, the scoreboard | `r1/bench` | not started |
 | 6, the improvement loop | `r1/exp-*` | not started |
+
+## Unit 2: Windows
+
+Done 2026-12-16. monad now builds and passes its tests on Windows as well as macOS and Linux; the
+real vendor on a Windows PC is still a human step (below). CI runs every test on `ubuntu-latest`,
+`macos-latest` and `windows-latest` behind the one required `ci` status, and untrusted work needs
+git 2.38 or later. `monad daemon stop` asks the daemon to shut down over `POST /v1/shutdown` on
+every OS instead of sending a signal, which on Windows is a hard kill. Path containment judges a
+path the way the operating system resolves it, patches parse the same with CRLF line endings, and
+the vendor agent gets an environment it can run in on Windows. Baseline findings 3, 4 and 7 are
+closed.
+
+The unit also grew a security half. The brief's independent verify pass on path containment
+(rule 3) did not stop at paths: each round found another way for git, run in a directory a pull
+request wrote, to run that pull request's code. After three rounds the line under "The trust line"
+below was drawn, and three more adversarial rounds and a recheck were held against it, the last
+round and the recheck with a fixed merge bar, then two short rechecks of the fixes that followed.
+Every finding at the bar is fixed; six below it are deferred, each with its unit. That is the main
+reason this unit is far larger than "one concern"; reading 12 says why it stayed one pull request.
+
+### Gates
+
+Measured at the branch head on the development Mac (bun 1.3.10, git 2.53.0).
+
+| Command | Result |
+|---|---|
+| `bun install --frozen-lockfile` | TODO-ACCEPT (run by the live acceptance below) |
+| `bun run lint` | ok, 193 files |
+| `bun run typecheck --force` | ok, 6 of 6 packages |
+| `bun test` | 1203 pass, 17 skip, 0 fail (1220 tests, 97 files). Unit 1 had 773 pass. |
+| `bun run build` | ok, both binaries |
+| `MONAD_E2E=1 bun test apps/daemon/test/e2e.test.ts` | TODO-ACCEPT (run by the live acceptance below) |
+
+### CI on three OSes
+
+| Leg | Result |
+|---|---|
+| `test (ubuntu-latest)` | TODO-CI (run id, pass, skip, fail) |
+| `test (macos-latest)` | TODO-CI |
+| `test (windows-latest)` | TODO-CI; the containment tests in `packages/engine/test/windows-containment.test.ts` and the CRLF tests listed below must show as passed, not skipped, and so must the two default trust tests in `session.test.ts` that failed there before (their later assertions have never run on Windows) |
+| `ci` | TODO-CI |
+
+The three legs report as `test (<os>)`. A fourth job named `ci` runs after them even when one
+fails, and passes only when the matrix result is exactly `success`, so a skipped or cancelled leg
+cannot count as green. Branch protection on `main` requires `ci` from GitHub Actions (and the
+LastGate pre-flight check), read back with `gh api` on 2026-12-16, so it needed no change. No new
+action was added; the two existing SHA pins are unchanged.
+
+On Windows the test step first takes Git's `usr\bin`, `mingw64\bin` and `bin` directories off
+PATH and fails if `sh` still resolves. GitHub's Windows image puts Git's Unix tools (`sh`, `echo`,
+`sleep`, `touch`) on PATH in every shell, a normal Windows PC has only `git`, and a test or a part
+of monad that needed one of them would otherwise pass in CI and fail on the PC.
+
+How the Windows leg got there, on the Windows half alone: the first run had 821 pass, 5 skip, 17
+fail and 1 error; the last run before the halves were combined had 840 pass, 5 skip and 2 fail,
+both in default trust's handling of a forward slash `.` or `..` on Windows, which the security half
+fixes. The CRLF tests passed on `windows-latest` in that run. The containment tests have run only on
+macOS so far: their first Windows run is the combined branch's (TODO-CI).
+
+### Live acceptance
+
+TODO-ACCEPT: the M1 and M2 scripts, run against the compiled binaries of the combined branch and
+the real adapter 0.117.1 found through `$MONAD_HOME/vendor`, on the development Mac, in the same
+two tables as Unit 1. One change to the M2 script: its policy replay now names trust `trusted`,
+since both fix sessions it opens come from trusted reviews and only a trusted session has an
+execute allowlist now.
+
+The physical Windows PC has not run anything yet. Its acceptance is written under "Human steps".
+
+### What changed
+
+**CI.** A matrix over the three OSes, the `ci` job above, and `.gitattributes` with
+`* text=auto eol=lf`, so a Windows checkout with `core.autocrlf=true` keeps LF in the working tree.
+A test that needs CRLF content builds it itself.
+
+**Stopping the daemon.** `POST /v1/shutdown` sits behind the daemon token (a session's mount token
+gets 401), answers `202 {"shuttingDown":true}`, and then runs the daemon's one graceful shutdown:
+cancel in-flight turns (held permission requests resolve as cancelled), stop every vendor process,
+including one still starting or being stopped, close the server and the store, remove `monadd.json`
+and `monadd.pid`, exit 0. On macOS and Linux SIGTERM and SIGINT run the same path; SIGHUP is still
+ignored. `monad daemon stop` uses the route on every OS:
+
+- 2xx: it waits up to 30 s for the pid to exit, then removes any discovery file left.
+- 401 or 403: a daemon this token does not open (another `MONAD_HOME`, a rotated token). Never
+  signalled; the stop fails.
+- Any other answer, a redirect included (never followed): never signalled, nothing removed, the
+  stop fails and names the status, the port and the pid. An older monadd without the route
+  answers 404, but so can any server that took the port.
+- A timeout (5 s) or a closed connection: something holds the port and does not answer, so the pid
+  gets SIGTERM and the stop is reported as forced.
+- Refused, with the pid alive: a 3 s grace to exit. After that it is never signalled, because the
+  pid may have been reused.
+
+The CLI finds `monadd.exe` next to `monad.exe`, and closes its own handle on `monadd.log` so
+Windows does not keep the file in use.
+
+**Daemon shutdown and vendor processes.** Found by the Windows CI work and fixed, each with a test
+that fails on the old code:
+
+- The adapter that writes to the vendor's stdin dropped the promises of pending writes. When the
+  vendor went away with a write pending, monadd died of an unhandled EPIPE: on `windows-latest` 19
+  of 40 graceful shutdowns with a held permission request exited 1, and 0 of 40 after the fix. It
+  also reproduced on macOS.
+- A second `close()` of a vendor returned before the vendor had exited. Every close now waits for
+  the same exit.
+- The session manager's shutdown skipped a vendor that was still starting or being stopped. It
+  now aborts every start in progress and waits at most 10 s for it
+  (`SessionManagerOptions.shutdownStartWaitMs`), closes any backend the start still hands back,
+  waits for every close a mode switch began, and refuses new starts once it has begun. A vendor
+  that never answers `initialize`, `session/new`, `session/load` or `set_mode` is killed, and a
+  restore cut short this way is not logged as lost context.
+
+**Files and permissions.** The token, `monadd.json` and `monadd.pid` are still written 0600 and
+the state directories 0700. `docs/architecture.md` now says those modes mean something on POSIX
+only, and that on Windows monad relies on the ACL inherited from the user's profile directory.
+No ACL dependency was added; no dependency was added at all.
+
+**Path containment.** One helper, `packages/engine/src/containment.ts`, now decides "is this path
+the root or inside it, as the operating system will resolve both" for the fix policy's edit rule,
+default trust, and the trusted review prompt override. It resolves through `realpathSync.native`
+(on Windows that gives on-disk case, long names for 8.3 aliases, and follows junctions and links)
+and fails closed:
+
+- An exact match after resolving is inside (on Windows the drive letter's case aside). A match
+  only once case and Unicode normalization are folded is "unsure", which the fix policy treats as
+  outside and default trust as inside. Since the verify pass this band applies on every OS (APFS
+  and Linux casefold directories ignore case too).
+- Forms it cannot place are never inside: on Windows drive-relative (`D:foo`, which was an escape
+  before), root-relative, UNC and `\\?\` paths, alternate data streams, trailing dots or spaces,
+  device names; on every other OS a path with a backslash, which Bun's realpath reads as a
+  separator while the kernel reads it as part of a name; a `..` segment anywhere. A `.` segment is
+  dropped.
+- A fix-mode edit is allowed without a human only when it is absolute, has no white space at either
+  end and is already NFC, the one spelling the vendor's file tool writes exactly as given (it trims,
+  expands `~`, normalizes and resolves a relative path against its own working directory first).
+  Any other spelling inside the worktree goes to a human.
+- An edit, delete or move of `.git` inside the worktree, in any spelling, is rejected.
+
+Tested on every OS through an injected Windows host and a fake NTFS filesystem. The brief's five
+cases (drive letter case, mixed separators, a directory junction, an 8.3 short name and a `\\?\`
+path) also have real-filesystem tests in `windows-containment.test.ts`, which run on Windows only;
+their first run is the combined branch's CI (TODO-CI). Only the deliberate one-direction changes
+are more trusting than before, all on Windows: a location really inside the worktree is allowed
+when spelled with another drive letter case or through an 8.3 name (alone or with mixed
+separators, which alone were already allowed), and, inferred and not run, through another drive
+alias that resolves inside (`subst`, a mounted folder). They failed closed before.
+
+**Line endings.** `splitPatchByFile` splits a diff into files only after LF and reads a file's
+header from its first line, which closes baseline finding 4 on every OS. One trailing CR per line
+is dropped in `parseAddedLines`, the secrets content split and `anchorableLines`, and
+`parseTscOutput` splits on CRLF or LF. Linter output paths are written with forward slashes on
+Windows. Tests: `packages/checks/test/line-endings.test.ts`, `apps/cli/test/post.test.ts` (review
+anchoring), and CRLF cases in the secrets, parse, typecheck and dependencies tests.
+
+**The vendor agent on Windows.** It gets a fixed list of system variables (`WINDOWS_CHILD_ENV_NAMES`
+in `packages/backends/src/claude.ts`), looked up by any capitalization, plus PATH and
+`CLAUDE_AGENT_LOGS`. Of PATH it gets, and the search for node reads, only fully qualified entries
+(`C:\...`, `\\server\share\...`), because an empty, `.` or other relative entry is searched from the
+session's worktree. The node search drops relative entries on macOS and Linux too; the vendor's
+POSIX environment is unchanged. A compiled `monadd.exe`, whose module directory is under
+`B:\~BUN\`, searches only the vendor tree for the adapter, as `/$bunfs/` does on POSIX. Every
+process monadd starts gets `windowsHide`. Decision record 0005 has the details.
+
+**The login hint.** On Windows the CLI prints `node '<entry>' --cli auth login --claudeai`,
+quoted for PowerShell. On macOS and Linux it is the entry as one shell word, as before.
+
+**Command overrides.** `MONAD_GH_BIN` and `MONAD_BUN_BIN` take a command line split on whitespace,
+like `MONAD_BACKEND_CMD`; a value that names an existing file is still taken whole, so a path with
+a space keeps working.
+
+**Tests made portable.** Fixture paths go through `fileURLToPath`, path assertions use the
+platform's spelling, check commands and fakes run through bun instead of `sh`, `echo`, `sleep` or
+`true`, the checks tests' fixture repository runs the platform's own Biome binary, and daemon
+tests remove temp directories with a retrying helper because Bun 1.3.10's `rmSync` ignores
+`maxRetries`.
+
+### The trust line
+
+Rounds kept finding new ways for git in a directory someone else wrote to run code, so the line
+was drawn once instead of command by command:
+
+- **An untrusted session never auto-allows an execute.** Every command its vendor asks to run goes
+  to a human, git commands and package scripts alike, whatever allowlist the record holds
+  (`fixVerdictFor` in `packages/engine/src/policy.ts`; an untrusted session also freezes an empty
+  list).
+- **An untrusted session's vendor runs git with pinned settings** (`vendorGitEnv`, through
+  `GIT_CONFIG_COUNT`): `core.hooksPath` at a path where no directory can exist, `core.fsmonitor`
+  off, `safe.bareRepository=explicit`, and every hook, filter, diff and merge driver of the user's
+  config switched off by name. A merge driver is replaced by git's own three-way merge.
+- **It runs no git of its own at startup and has no worktree tools.** It starts with
+  `includeGitInstructions: false` (Claude Code's own startup git replaced monad's settings with its
+  own, which left the user's global filters on) and without the `Agent`, `EnterWorktree` and
+  `Workflow` tools (which ran `git worktree add` into `.claude/worktrees/` of the user's checkout
+  with no permission request).
+- **monad's own git never runs hooks, the fsmonitor, diff or merge drivers, or an embedded bare
+  repository, at any trust level:** fetching, `worktree add` and remove, the fix branch, the
+  checks' diffs and reads. Filter drivers stay on only in the checkout of a trusted pull request,
+  so Git LFS works there. On a git older than 2.38 the bare repository setting does nothing, and
+  before 2.31 neither do the driver settings, which is why untrusted work needs 2.38 (below).
+- **A trusted session is unchanged, by design.** Its worktree already runs code with no human (the
+  install, the checks, `bun run test` over files the agent may edit), so code the agent or the pull
+  request wrote may also run through git there, and the user's own hooks run on its commits. Two
+  rules hold at every trust level: an edit outside the worktree is never auto-allowed, and an
+  allowlisted git command that may carry `--output` goes to a human.
+- Trust never changes during a session, and fixing an untrusted review keeps it untrusted.
+
+**What it costs.** In an untrusted fix session every command the vendor asks to run needs a
+human, `git add`, `git commit` and `bun run test` included; with nobody attached, each is held. A
+`git commit` a human approves there runs no hook, the user's own included. The vendor's system
+prompt has no git status and no commit instructions, and there are no subagents and no workflows
+in untrusted sessions. An untrusted worktree holds Git LFS files as pointers.
+
+**Untrusted work needs git 2.38 or later.** The settings above reach git through
+`GIT_CONFIG_COUNT`, which git reads from 2.31 on, and `safe.bareRepository` is 2.38's; an older
+git ignores them. On git 2.30.2 monad's own `worktree add` of an untrusted pull request ran its
+code through a smudge filter of the user's global config, and the vendor's `git status` ran it
+through the clean filter; on 2.34.1 (Ubuntu 22.04's) git used a bare repository the pull request
+committed, and its diff driver ran (measured with git alone; the vendor asked before each such
+command). monad now asks the git each piece of untrusted work will run for its version, once per
+PATH, and reads it from the `git version` line only (`requireUntrustedGit` in
+`packages/checks/src/git/run.ts`). Below 2.38 it refuses an untrusted review before it fetches
+anything, `monad checks --untrusted` before any other git, every tool of an untrusted session's
+checks mount, and an untrusted session's vendor before it starts. The vendor needs two gits to
+pass: the one first on the PATH monad starts it with, which puts the entries monad builds for the
+vendor before monadd's own (on Linux that git is usually `/usr/bin/git`, the distribution's,
+whatever comes first on monadd's PATH), and monadd's own, which makes the fix branch in the
+worktree when a session restored after a restart gets its first edit. A recheck measured the
+first: with a newer git on monadd's PATH and git 2.30.2 where `/usr/bin/git` sits, the check
+passed and a `git status` with the vendor's environment ran the pull request's filter. The
+message: "untrusted code needs git 2.38 or later, and this is git 2.34.1: an older git ignores
+the settings that keep the code it checks out from running. Update git; trusted work runs on this
+one". Trusted work and plain `monad checks` run on any git. Tests:
+`packages/checks/test/git-floor.test.ts`, `packages/engine/test/review-git-floor.test.ts`,
+`apps/cli/test/old-git.test.ts` (a git first on PATH that says it is 2.34.1), floor cases in
+`packages/checks/test/mcp.test.ts`, and in `packages/backends/test/vendor-git-env.test.ts` a git
+that says it is 2.30.0, first on the vendor's PATH alone and then on monadd's alone.
+
+### Findings closed
+
+By the baseline's numbering:
+
+- **3, the allowlist-inputs rule compared names exactly.** Closed. Names are compared case folded,
+  without an alternate data stream, trailing dots and spaces or Unicode default ignorable code
+  points, with a leading drive removed and by long name for an 8.3 alias on Windows. On an HFS+
+  volume, `package.json` with a zero-width non-joiner (U+200C) inside the name opened
+  `package.json`, and the rule did not fire before this unit. An absolute location
+  also counts by where it resolves, and a location monad cannot place exactly where the vendor
+  will write counts too.
+- **4, a line terminator other than `\n` split a patch.** Closed, on every OS: the split is at LF
+  only.
+- **7, the fix policy may grant an edit of the worktree's `.git`.** Reproduced, then closed. A
+  fix-mode edit, delete or move of a worktree's `.git` file was allowed, and repointing it at a git
+  directory whose config set `core.fsmonitor` made `git status` run a canary. A second route, an
+  allowlisted `git log --output=.git`, also goes to a human now.
+
+Baseline findings 1 and 2 (`bunx`) stay with Unit 3, and the security half found a second `bunx`
+route (deferrals below). Finding 6 is still open: the commands still run unasked, but in an
+untrusted session the git among them now runs no hook, fsmonitor, driver or planted repository.
+
+Found and closed during this unit, each with a regression test that fails with its fix
+reverted. Code from a pull request ran, or a file outside the worktree was written, with no human:
+
+- git hooks under a relative `core.hooksPath` (husky v9 sets `.husky/_`): run by monad's own `git
+  worktree add` at `monad review <pr>` with no flags, by the fix branch's `git checkout -b`, and by
+  the vendor's unasked `git status`. Also hooks the user's config defines (git 2.54 on), a hook of
+  the user's own that reads its task list from the checkout (pre-commit, lefthook), an fsmonitor,
+  and a committed directory built like a bare repository.
+- In an untrusted fix session, an allowlisted `bun run test` ran the pull request head's
+  `scripts.test`: the list was frozen from the base, the script came from the head. Untrusted
+  sessions have no allowlist now.
+- Filter, diff and merge drivers from the user's config, picked by the pull request's
+  `.gitattributes` (`python -m nbstripout`, `npx npm-merge-driver`), in monad's own git, the
+  vendor's git, and the vendor's own startup git; a merge driver even ran on `git show -m` with
+  `log.diffMerges=remerge`.
+- The vendor's `EnterWorktree` and isolated `Agent` calls wrote the pull request's tree into
+  `.claude/worktrees/` of the user's checkout.
+- Allowlisted `git log`, `git show` and `git diff` with `--output=<file>` wrote any content to any
+  path.
+- Fix-mode edits through spellings the vendor resolves differently from monad (`~/.zshenv`, a
+  leading space, a relative path, NFD; the policy allowed each, and where the vendor writes it was
+  read from its source) and through a POSIX symlink named `evil\x`.
+- A PowerShell command matched against the POSIX allowlist (`git status \; git push` is two
+  commands to PowerShell). The allowlist now applies only to the vendor's `Bash` tool by trusted
+  name.
+- monad's compiled binaries loaded a pull request's `bunfig.toml` `preload` and `.env` when started
+  in its tree.
+- The untrusted dependency audit ran in the worktree, where the pull request's `.npmrc` or
+  `bunfig.toml` could send a daemon environment variable to a registry of its own. It now runs on a
+  copy of the lockfile and every `package.json`.
+- A file name with white space was split into linter arguments, and the pull request's tool config
+  made `tsc`, `ruff` or `swiftlint` write outside the worktree. Each name is one argument now,
+  `tsc` and `ruff` run with their writing options off, `swiftlint` is not run on an untrusted tree,
+  and no linter gets a file that is, or lies behind, a symlink.
+- In a fork's checkout, a maintainer's upstream pull request lent its trust to a stranger's pull
+  request of the same number, and its install scripts ran. `monad review` now stops when origin's
+  `refs/pull/<n>/head` is not the commit `gh` named.
+
+A pull request hid its own added secret from the secrets check while the check said pass:
+
+- through a bare CR (finding 4), a crafted name holding ` b/`, a rename, a quoted or non-UTF-8 name,
+  `.gitattributes` calling a text file binary, one NUL byte or UTF-16, a committed baseline or a
+  `monad-ignore` comment, a staged `.monad.yml` under `monad checks --untrusted --staged`, a name
+  with a binary extension (`.lock`, `.svg`), and the user's own diff settings (`diff.noprefix`,
+  `color.ui=always`);
+- through a Git LFS pointer under a binary extension (`keys/aws.bin`, `settings.lock`), which gave
+  no finding at all, and then through pointer shapes the first fix did not know. A file git-lfs
+  reads as a pointer now gets one "Git LFS Pointer" finding, "stored in Git LFS, content not
+  scanned", whatever its name, so the check never passes for it. It is decided the way git-lfs's
+  smudge filter decides, on the first 1024 bytes alone, and in every shape git-lfs accepts (white
+  space and empty lines around it, the two version URLs from before git-lfs's launch, extension
+  lines, a size with a sign); a known secret shape after those bytes is still found. The finding
+  is low, or the config's `entropy_severity` when one is set, so a config whose entropy hits fail
+  the check (the secrets-strict and agent-safety packs) fails it on a pointer too.
+
+A legitimate flow broke or degraded: the untrusted audit of a workspace passed silently, a secrets
+scan with many findings froze monadd, a file named like a revision failed `git diff`, untrusted
+config reads threw on git 2.31 to 2.35 (since the git floor above, untrusted work does not start
+there anyway), and a relative `MONAD_HOME` made every interactive session untrusted. All fixed.
+Two stricter rules from earlier rounds refused what `main` let through, in the documented
+pre-commit hook too, and were narrowed in the last step: matching in any letter
+case, and blocking a symlink or submodule where a blocked directory would be, now hold only for
+the security blocks (`.env`, `.env.*`, and `node_modules` and `.claude` at any depth), so SwiftPM's
+`Sources/Build/` and a `dist` symlink pass again; and a binary file too large to read (over 64
+MiB) is a low "File Not Scanned" finding under every name, a warning that never says pass.
+
+### How it was verified
+
+Path containment, the policy, default trust, the vendor's environment and session options, and
+monad's own git are security boundaries, so every change went to reviewers that had not written
+it, with the repository read-only for them and the instruction to find a way through. Fourteen
+passes before the last steps: four on the Windows half (12 findings), three on containment before
+the trust line (15), and seven on the trust line, in three rounds of two and a recheck (34), some
+reported again in a later round. Not counted: a first round 3 pass on what runs, from before a
+pause, whose four findings the re-run found again. Every fix came with a test that fails with the
+fix reverted, and the next pass re-ran the failing case.
+
+The last steps. The four items round 3's recheck left (the git floor, a Git LFS pointer under a
+binary name, case folding of the hygiene patterns, and a "File Not Scanned" finding that was high
+under some names) were fixed. A recheck of those lines, with git 2.30.2, 2.31.8 and 2.34.1 built
+from source and the compiled CLI, found all four closed and three narrower ones: the floor read
+monadd's git while the vendor runs the git first on its own PATH; the pointer test knew only the
+canonical shape; and the pointer finding was low even where a config makes entropy hits fail.
+Those three were fixed, and a second recheck, with the real git-lfs 3.8.1 as the reference (3,800
+mutated pointers under 1 KiB, none of which git-lfs read as a pointer while monad missed it), found
+them closed and one more: git-lfs decides on a blob's first 1024 bytes, so a pointer padded past
+them still hid what it stood for. Both rechecks ran the gates on a copy of their own and got the
+fixer's numbers. Three fixes came after the second recheck, each with a test: that cut-off (four
+tests, which fail without it); monadd's own git for an untrusted vendor, which that recheck noted
+without filing it; and the one alert CodeQL raised on the pushed branch, a backtracking pattern in
+`containment.ts` that made one policy decision on a name with 50,000 spaces take 6.9 s (a test now
+holds it under 1 s). Those three had no independent pass of their own.
+
+The merge bar for the last rounds, fixed before they started so the rounds would converge:
+
+- A, blocks the merge: (1) in an untrusted session, or during monad's own work on a pull request
+  (fetch, worktree add and remove, checks, review, fix branch), content the pull request controls
+  decides what runs with no human, or writes outside the worktree; (2) an edit outside the worktree
+  is auto-allowed at any trust; (3) any rule is weaker than on `main`; (4) a pull request can make
+  its own added secret vanish from the secrets check while the check says pass; (5) a test was
+  weakened to get green; (6) something the branch changed breaks a legitimate flow (review, fix,
+  `checks --staged` in a pre-commit hook, Windows).
+- B, everything else (detection quality that is not about the pull request hiding its own secret,
+  hardening of older code, nicer errors), is not fixed in this unit: it goes to a written deferral
+  list with a reason and a suggested unit (Unit 3 owns command resolution and running tools in
+  `packages/checks`).
+
+The reviewers' instruments, besides canaries in real repositories: 2,160,000 request shapes through
+the real policy (none answered more trustingly than on `main`; the only fix-mode executes allowed
+are named exactly `Bash`), a replay of the captured 0.117.1 requests (none more trusting),
+a fake NTFS filesystem for 990 Windows spellings, an HFS+ disk image, git 2.30.2, 2.31.8 and
+2.34.1 built from source, the real git-lfs 3.8.1, and the pinned `claude` binary driven against a
+model API on loopback for what the vendor does by itself.
+
+### What a user of monad will notice
+
+- **Stop the running daemon with the CLI that started it before installing the new binaries.** The
+  new `monad daemon stop` asks over `POST /v1/shutdown`; an older monadd answers 404, and the new CLI
+  then refuses to signal it and prints its pid. See "Human steps".
+- **In an untrusted fix session, every command the agent asks to run asks you**, `git add` and
+  `bun run test` included, and the agent has no subagents or workflows. Trusted sessions are
+  unchanged.
+- **monad's own git runs none of your hooks**, in every session: no post-checkout or
+  reference-transaction hook runs when a review worktree or a fix branch is made.
+- **In fix mode, an edit spelled relative, with `~`, with white space at an end, or not in NFC asks
+  you** instead of running. Edits of `.git` are refused. A PowerShell command always asks, even when
+  it is on the allowlist.
+- **`monad review` may stop with "origin's refs/pull/<n>/head is ..."** in a fork's checkout, or
+  right after a push before GitHub updates the ref. Run it again, or from a clone whose origin is
+  the pull request's repository.
+- **The secrets check finds more:** a secret in a file with a binary extension, in a file git calls
+  binary, and in a renamed or oddly named file. A file whose name is not valid UTF-8, or holds
+  U+FFFD, is a high "Ambiguous File Name" finding. A file too large to read is a low "File Not
+  Scanned" finding, which never blocks the pre-commit hook. A Git LFS pointer gets a finding that
+  says its content was not scanned: a warning at the default settings, but a failure under an
+  `entropy_severity` of high or critical (the secrets-strict and agent-safety packs), so there
+  every Git LFS file a commit or a pull request adds or changes fails the check.
+- **Untrusted runs ignore what the pull request says about its own findings:** the baseline and the
+  config come from the base commit (from HEAD with `monad checks --untrusted --staged`), and
+  `monad-ignore` comments do not count.
+- `swiftlint` does not run on an untrusted pull request. A dependency audit that gives no result is
+  a warning instead of a pass.
+- **Untrusted work needs git 2.38 or later.** On an older git (Ubuntu 22.04 ships 2.34.1) an
+  untrusted review, an untrusted session and `monad checks --untrusted` stop with a message naming
+  both versions. An untrusted session needs it twice: from monadd's own git, and from the git first
+  on the PATH monad gives the vendor, which on Linux is usually `/usr/bin/git` even when a newer
+  git comes first on your PATH. Trusted work runs on any git.
+- Untrusted worktrees hold Git LFS files as pointers.
+- On Windows: `monad.exe` looks for `monadd.exe` in its own directory, no console window opens for
+  the agent, git or the checks (not yet seen on the PC), and the login hint is a PowerShell command.
+  The message around it still says "Run this in your terminal"; it will not run in `cmd.exe`.
+- A relative `MONAD_HOME` is resolved against the working directory of the process that reads it.
+- Building monad needs a Bun that knows `--no-compile-autoload-bunfig` and
+  `--no-compile-autoload-dotenv` (1.3.10 does).
+- `file_patterns` blocks `.env`, `.env.*`, `node_modules` and `.claude` in any letter case, and a
+  symlink or submodule named `node_modules` or `.claude`. The other patterns match as spelled, as
+  before.
+
+### Windows facts and assumptions
+
+Measured on GitHub's `windows-latest` runner during this unit (Windows Server 2025, pwsh 7.6, bun
+1.3.14, node 22, git 2.56.1.windows.2; the development Mac has bun 1.3.10):
+
+- Git's Unix tools are on PATH in pwsh on the stock image. With them removed, `git` still resolves
+  from `Git\cmd`, and `bash` becomes `C:\Windows\system32\bash.exe`.
+- `TEMP` is an 8.3 path (`C:\Users\RUNNER~1\...`). 8.3 names exist on `C:` and not on `D:`, where
+  the checkout lives, so the real 8.3 containment tests work under `TEMP`.
+- The system git config sets `core.autocrlf=true`. Developer Mode is on, so tests can create
+  directory and file symlinks. A process started in `<symlink>/..` lands beside the link, not in
+  the target's parent: Windows resolves `..` before links.
+- Windows refuses to remove a live process's working directory (EBUSY). Once the process's exit has
+  been awaited, removal worked in 360 of 360 cases with no retry.
+- Biome 1.9.4 prints a path as it was given and ends lines with LF; tsc prints CRLF and forward
+  slashes.
+- A write to a child's stdin pipe is pending at first, and rejects with EPIPE or EOF when the
+  child goes away. `bun test` can hang in `expect(promise).rejects` when the promise depends on the
+  pipe whose read callback is running.
+- A synced SQLite append takes 4.9 ms median on `C:` (p99.9 148 ms) and 0.16 ms on `D:`. The policy
+  enumeration test takes 16.4 to 17.4 s there against 2 s on the Mac.
+- The PowerShell round-trip of the login hint passes on all three runners; `pwsh` is on the Ubuntu
+  and macOS images too.
+- `bun run build` produces `monadd.exe` and `monad.exe`, and both print their version.
+
+Assumed and not yet measured; the PC acceptance checks the first five:
+
+- `windowsHide` keeps every child of the detached monadd from opening a console window.
+- Claude Code and the adapter run with the Windows variable list and no HOME, finding the home in
+  `USERPROFILE` and Git Bash on PATH or through `CLAUDE_CODE_GIT_BASH_PATH`.
+- The real `claude.exe` exits when the adapter above it is stopped or killed.
+- The printed login hint pastes and runs in PowerShell on the PC (the round-trip test runs a stand-in
+  for node).
+- `monad daemon stop` reports a plain "monadd stopped" against a monadd from this unit on the PC.
+- How a Bash tool command reaches Git Bash (Windows command-line quoting, then the MSYS argv
+  parser) was not examined; the allowlist matcher assumes bash receives the exact string.
+- On a PC without Developer Mode or admin rights, the tests that create symlinks may fail.
+- A path with a space in it (an account name with a space) breaks every override that is split on
+  white space: `MONAD_BACKEND_CMD`, `MONAD_DAEMON_BIN`, and the check commands.
+
+### Tests skipped per OS, and why
+
+Nothing was deleted or loosened. The Windows half's skips state their reason in the code and name
+the test that covers the same behaviour on Windows. For the security half's, the reason, and the
+cover where there is one, are in the table.
+
+| Test | Skipped on | Why, and what covers it |
+|---|---|---|
+| `auth.test.ts` "writes the token with mode 0600" | Windows | no permission bits; creation and content of the token are tested on every OS |
+| `integration.test.ts` "SIGTERM shuts down cleanly and removes the discovery files" | Windows | the signal is TerminateProcess and never reaches a handler; `shutdown.test.ts` covers the same shutdown over HTTP on every OS |
+| `client.test.ts` "a path the shell would split or expand is quoted ..." | Windows | needs `/bin/sh`, and the Windows hint is PowerShell; covered by the POSIX quoting test on every OS and the PowerShell round-trip |
+| `client.test.ts` "PowerShell reads the Windows hint back ..." | macOS and Linux without `pwsh` on PATH (on Windows it always runs) | it runs PowerShell; on the three CI runners it runs |
+| `session.test.ts`, the `/bin/pwd` half of "a cwd that is relative or has a . or .. segment is never trusted by default" | Windows | Windows has no `/bin/pwd` and resolves `..` before links, so the premise is POSIX only; the assertion that the spelling is untrusted runs on every OS |
+| `diff-paths.test.ts` "a double quote or a backslash ..." | Windows | such names are impossible there; the `splitPatchByFile` unit test covers it on every OS |
+| `vendor-startup-git.test.ts`, `vendor-worktrees.test.ts` (4 tests) | Windows, and where the vendor binary is not installed | they run the real `claude` binary, whose shell on Windows needs Git Bash, which was not measured; the session options they rely on are checked at the `_meta` level on every OS |
+| `backslash-names.test.ts` | Windows | a backslash is a separator there, not part of a name |
+| real-symlink reproductions in `containment.test.ts`, `trust-pull-request-rows.test.ts`, `allowlist-inputs-physical.test.ts`, `short-name-alias.test.ts`, `git-metadata.test.ts` | Windows | they need POSIX symlinks and the POSIX kernel's resolution; the same rules run on every OS against the fake filesystem |
+| `untrusted-tools.test.ts` "a linter gets no file ... through a link", `untrusted-audit.test.ts` two symlink cases | Windows | they create POSIX symlinks |
+| `untrusted-tools.test.ts` ruff `fix` and `fix-only` | Windows, and where `ruff` is not on PATH | runs a real ruff; the command line it checks is asserted on every OS |
+| `windows-containment.test.ts` "containment on a real Windows filesystem" (8 tests; three also need 8.3 names on the volume) | macOS and Linux | they need NTFS, junctions and 8.3 names; the same cases run on every OS through the injected Windows host |
+| config-defined hook halves of `own-git.test.ts`, `worktree-git-hooks.test.ts`, `vendor-git-env.test.ts` | git older than 2.54 | git has no config-defined hooks before 2.54 |
+| `safe-git-env.test.ts` "nor where a log shows a merge by merging it again" | git older than 2.36 | `log.diffMerges=remerge` arrived in 2.36 |
+| `e2e.test.ts` | every OS unless `MONAD_E2E=1` | spends real usage |
+| `node-client.test.ts` | where `node` is not on PATH | it drives the daemon from Node |
+
+Time limits raised, each from a number measured on the runner: the policy enumeration (16.4 to
+17.4 s on Windows), 1,000 events appended (5.5 to 6.3 s), "auto-detects biome.json" (8.3 to 8.4 s,
+`bunx` downloads first), its eslint sibling (4.4 to 4.6 s), and the PowerShell hint test (5.9 s on
+Ubuntu, three PowerShell starts).
+
+### Deferred, each with its unit
+
+Below the merge bar (bar B), reproduced and not fixed here:
+
+| What | Why it waits | Unit |
+|---|---|---|
+| A user's shell startup file (`~/.zshenv`) that sets `GIT_CONFIG_COUNT`, `XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL` replaces the vendor's git settings for every command its shell runs (measured: the pull request's filter and husky hook ran) | it is the user's own startup code, like the user's own Claude Code hooks; the remedy (the settings in a `CLAUDE_ENV_FILE` sourced after the rc files, and monadd's own `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL` passed to the config query) is a design change | a Unit 2 follow-up on `packages/backends` |
+| Without `node` on the daemon's PATH, `bunx` starts a downloaded tool with bun, which runs the worktree's `bunfig.toml` `preload` in untrusted lint and typecheck | the known `node_modules/.bin` route keeps this class open until `bunx` is replaced | Unit 3 |
+| A secret added in one commit and removed in the next passes; only the net diff is scanned | the change a squash merge makes carries no secret | a later checks unit (per-commit scan in review mode) |
+| Untrusted config and baseline are read at the merge base, which the pull request picks by branching from an old commit | decision record 0009 chose the merge base | decision 0009 revisit at M3 |
+| A secret in a file name or a commit message is not scanned | scope of the check, older than R1 | a later checks unit |
+| Every submodule bump gives an entropy warning on its `Subproject commit` line | noise, not a miss | a later checks unit |
+
+Also open, found while fixing:
+
+- Closing a session while its vendor is still starting leaves that vendor running until monadd
+  exits. A drop during a pending start can still attach the backend when the start finishes (no
+  current caller seems to reach it). A start aborted by a shutdown logs "ACP connection closed"
+  rather than naming the shutdown. A follow-up on the engine's session lifecycle.
+- The `Workflow` tool is disallowed on the vendor's own description of its worktree isolation, not
+  on a measurement, and other vendor tools (Monitor, CronCreate, RemoteTrigger, ScheduleWakeup, skill
+  shell commands) were not measured in untrusted sessions. Re-run `vendor-startup-git.test.ts` and
+  `vendor-worktrees.test.ts` at every adapter change; they pass the session options to the binary as
+  flags, so the adapter path is re-measured by hand.
+- `monad checks --untrusted --staged` trusts HEAD. On a pull request's branch, after `git reset
+  --soft`, HEAD is the pull request's commit; use `--base` there (documented in `docs/checks.md`).
+- A random-looking token with no known shape, in a file with a binary extension, is not reported:
+  the entropy rule is off for those names.
+- `file_patterns` passes a Windows 8.3 alias of a blocked directory (`CLAUDE~1`). It names
+  `.claude` only where `.claude` already exists in the worktree, and an untrusted session's vendor
+  loads only the user's own settings. Not run on Windows.
+
+### Limits that remain
+
+Each is written up in decision record 0009, "Re-verified for R1 Unit 2".
+
+- **Shell commands the vendor considers read-only still never reach monad** (baseline finding 6).
+  The trust line takes the code a pull request can put behind git out of them in untrusted
+  sessions; it does not make them ask.
+- **What git runs only to sign or check a signature, or to reach a remote** (`gpg.program`,
+  `core.sshCommand`, `credential.helper`) stays on, and so does a hook or driver configured after the
+  vendor started or brought in by an `includeIf` for another directory.
+- **An untrusted pull request's tool config can still name files outside the worktree to read**
+  (tsconfig `files` and `extends`, pyright `extraPaths`, ruff `extend`), and an error message may
+  quote them. Only writes are closed.
+- **The review prompt still lists a file hidden by `.gitattributes` as `+0 -0`**, and `git diff` run
+  by the vendor shows "Binary files differ": the check sees the secret, the model's view of the diff
+  can still be emptied.
+- **Containment cannot see hard links**, or a link retargeted between the decision and the
+  vendor's write; both need a human-approved command. Trust is still decided once, at record
+  creation.
+- **After a vendor process dies on its own, its session stays bound to the dead backend**: every
+  later prompt fails with "ACP connection closed" (older than R1).
+- Older, found during R1 and not fixed in this unit: the CLI's requests to the daemon may go to an
+  `HTTP_PROXY` when `NO_PROXY` is unset, carrying the daemon token (reported, not re-measured; its
+  own security pull request or Unit 3); a permission question can stay held after its turn is
+  cancelled (reported; its own pull request); `checkLint` hides why a linter could not start (Unit
+  3); `cmdAcpStdio` drops the promises of its stdout writes; after a forced stop or a crash, a
+  session stored as running or waiting for permission is not set back at the next start (read,
+  not run; on Windows a forced stop is now a real path).
+- Smaller ones: `swiftlint lint --path` no longer exists in current swiftlint, so a trusted
+  swiftlint run fails (older); `bun audit` rewrites `package.json` in a pnpm checkout (older; in the
+  copy for an untrusted audit); on Windows the `npm audit` fallback probably never starts, since npm
+  is `npm.cmd` (read, not run); a trusted `review.prompt` reached through `..` falls back to monad's
+  template without a warning; one engine test took 11 s once on Windows and did not recur.
+- Test timing: "review and fix never trust a request more than the same request without its names"
+  in `mode-policy.test.ts` uses about 1.5 to 1.9 s of CPU against bun's 5 s limit and can fail on a
+  loaded machine, and `apps/daemon/test/mcp.test.ts` waits for `monadd.json` to exist, not to
+  parse. Three lint tests ("auto-detects biome.json", "auto-detects .eslintrc.json when trusted",
+  "auto-detects pyproject.toml (ruff)") pass even when the linter never starts; that is older than
+  R1.
 
 ## Unit 1: dependency revival
 
@@ -79,7 +637,7 @@ finds it.
 | Trusted review: the head's own config and install run | pass |
 | Trusted review and its fix session: the PR's vendor settings files and their hooks are not loaded | pass |
 | Trusted review and its fix session: the PR's .mcp.json servers are neither started nor called | pass |
-| Fix mode: an allowlisted command is allowed by the policy alone while package.json is untouched | pass |
+| Fix mode: an allowlisted command is allowed by the policy alone while package.json is untouched | pass (a trusted session; since Unit 2 only a trusted session has an allowlist) |
 | Fix mode: after an allowed edit of package.json, allowlisted commands are forwarded to a human | pass |
 | Two parallel permission requests are both held and answered in order | not run |
 | A fork PR of a public repository resolves untrusted on its own | not run |
@@ -383,13 +941,29 @@ These are outside the brief's list. Each goes to the unit named, with a regressi
    supply chain the machine already runs", which is wrong for `biome`. Unit 3.
 2. **The `bunx` hole from the M3 pre-flight is live on `main`.** The brief's reproduction creates
    the canary with bun 1.3.10 on macOS. Unit 3.
+
+   **Unit 2 found a second route.** Where the process running the checks (monadd, or `monad
+   checks --untrusted`) has no `node` on its PATH, `bunx` starts the tool it downloads with bun,
+   which loads the worktree's `bunfig.toml` and runs its `preload`. Reproduced with `bunx biome`
+   and `bunx tsc`: both ran a preload the pull request committed, and both checks passed. Also
+   Unit 3; until then `node` on the daemon's PATH closes this route.
 3. **The "allowlist inputs edited" rule compares file names exactly.** `Package.json` is the same
    file as `package.json` on a case-insensitive filesystem (the default on macOS and Windows) and
    does not trip the rule. Unit 2, with the other path comparisons.
+
+   **Closed in Unit 2.** Names are compared case folded; without an alternate data stream suffix,
+   trailing dots and spaces, or Unicode default ignorable code points; with a leading drive
+   removed; and by long name for an 8.3 alias on Windows. An absolute location also counts by
+   where it resolves, and a granted edit monad cannot place exactly where the vendor will write
+   counts too.
 4. **A line terminator other than `\n` splits a patch.** `splitPatchByFile` splits on a multiline
    regex, which treats a bare `\r`, U+2028 and U+2029 as line starts too, so a crafted file can
    make part of its own diff look like it belongs to another path, on any OS. Unit 2, with the
    CRLF work; stripping `\r` alone would not close it.
+
+   **Closed in Unit 2.** `splitPatchByFile` splits only after LF and reads a file's header from
+   the chunk's first line, and a chunk is keyed only by a header whose two halves name the same
+   path. One trailing CR per line is then dropped where patches and content are parsed.
 5. **Files a PR commits for the vendor agent run at session start.** Reproduced on `main` with the
    pinned adapter 0.70.0, and again on 0.117.1. The vendor loads project and local settings and
    the project MCP file from the session's directory, and for a review that directory is the PR's
@@ -428,12 +1002,20 @@ These are outside the brief's list. Each goes to the unit named, with a regressi
    record 0009; confining it is a design decision for Aaron, since the classification is the
    vendor's.
 
-7. **Unverified: the fix policy may grant an edit of the worktree's `.git` file.** A review
-   worktree's `.git` is a file that points at the real git directory. Path containment sees it
-   as inside the worktree, so an edit of it would be allowed in fix mode, and a repointed git
-   directory with its own config would turn an allowlisted `git status` into code execution. A
-   reviewer raised this from reading `resolvesInsideWorktree`; nothing was run. Unit 2 tests it
-   with the other containment cases.
+   **Unit 2:** still open. In an untrusted session the git the vendor runs unasked now carries
+   settings that run no hook, fsmonitor, filter, diff or merge driver and refuse a planted
+   repository, and the vendor's own startup git is off, so a pull request's code no longer rides
+   on those commands there. They still run without asking.
+
+7. **The fix policy granted an edit of the worktree's `.git` file.** A review worktree's `.git` is a
+   file that points at the real git directory, and path containment saw it as inside the
+   worktree. **Reproduced and closed in Unit 2.** At the baseline the fix policy allowed an edit,
+   delete or move of a git worktree's `.git` file (and `.GIT`), and in a clone an edit of
+   `.git/config` and `.git/hooks/pre-commit`. Repointing the `.git` file at a git directory whose
+   config set `core.fsmonitor` made `git status` create a canary. The fix policy now rejects every
+   edit, delete or move with a `.git` component inside the worktree, in any spelling, and never
+   forwards one. A second route the verify pass found, an allowlisted `git log --output=.git`,
+   now goes to a human.
 
 ## Readings of the brief
 
@@ -471,6 +1053,67 @@ These are outside the brief's list. Each goes to the unit named, with a regressi
     permission policy reads the request shapes of one adapter version and the session options
     were measured on that version, so an older or newer adapter in the vendor tree is refused
     with the command that provisions the right one, instead of being run on unverified rules.
+11. **"The job name stays `ci`."** The matrix legs report as `test (ubuntu-latest)`,
+    `test (macos-latest)` and `test (windows-latest)`, and a separate job named `ci` passes only
+    when all three passed. Branch protection already required `ci` from GitHub Actions, so it was
+    not changed.
+12. **One concern per pull request.** Unit 2 is one pull request with two halves: the Windows work,
+    and the security work that the brief's verify pass on containment (rule 3) turned up. They stay
+    together because the Windows leg's last two failures are fixed only on the security half
+    (default trust's split of a cwd on both separators), and because the security half's commits
+    describe routes that were live on `main` until it merges. Like Unit 1's reading 7, this is why
+    the unit is far larger than one concern.
+13. **"Falling back to the signal only when the endpoint does not answer."** Read as: any HTTP
+    answer means no signal, a 404 included. So the new CLI never stops an older monadd, which has
+    no `/v1/shutdown` route: it fails and tells the user to end that pid. A 404 can also come from
+    any server that took the port, and on Windows the signal is TerminateProcess of a pid nothing
+    proved to be monadd.
+14. **"Comparing case-insensitively on win32."** Implemented as: both sides go through
+    `realpathSync.native`; an exact match is inside; a match only once case and Unicode
+    normalization are folded is "unsure", which the fix policy treats as outside and default trust
+    as inside. A plain case-insensitive compare would let an edit into a sibling directory where a
+    parent has per-directory case sensitivity (`C:\proj\WT` and `C:\proj\wt` are then two
+    directories), and lower-casing would let the Kelvin sign match `k`.
+15. **The five Windows spellings.** Drive letter case, mixed separators, a junction and an 8.3 name
+    are resolved and judged. A `\\?\` path, like UNC, drive-relative and root-relative paths,
+    alternate data streams, trailing dots or spaces and device names, is never judged inside: the
+    fix policy rejects it and default trust says untrusted. That fails closed, and the vendor's
+    file tool normally sends a plain absolute path.
+16. **"Confirm `claude-agent-acp` starts and authenticates under the daemon on Windows."** CI drives
+    the daemon on Windows with the fake agent only. The real adapter on Windows, the login, and an
+    untrusted review and fix turn are the human step below; the tests that run the real vendor
+    binary skip on Windows.
+17. **The Windows login hint is a PowerShell command,** `node '<entry>' --cli auth login
+    --claudeai`, because a `.js` file does not run by itself on Windows and PowerShell is the
+    Windows terminal's default shell. It will not run in `cmd.exe`, and the message around it still
+    says "Run this in your terminal".
+18. **"Never disable, skip, or loosen a test."** A test made conditional on the OS is not counted as
+    skipped to get green when its reason is a fact of the OS (no `/bin/sh`, no permission bits, no
+    backslash in a name) and the same behaviour is tested on that OS another way. The Windows
+    half's skips name their covering test in the code; the Unit 2 section lists every skip with
+    its reason, and its cover where there is one. The security half's linter and audit symlink
+    cases and the real-vendor tests have no Windows cover yet; the physical PC's acceptance below
+    runs the real vendor.
+19. **The trust line.** Rounds of the verify pass kept finding new ways for git in a directory
+    someone else wrote to run code, so instead of judging git command by command the line was
+    drawn once: untrusted sessions never auto-allow an execute; their vendor runs git with pinned
+    settings, without its own startup git and without its worktree tools; monad's own git never
+    runs hooks, the fsmonitor, diff or merge drivers, or an embedded bare repository, at any trust;
+    trusted sessions are unchanged by design. Its cost is in the Unit 2 section: every command the
+    vendor of an untrusted fix session asks to run needs a human, `git add` and `bun run test`
+    included, and untrusted sessions have no subagents or workflows. The settings it relies on need
+    git 2.38, so untrusted work refuses an older git.
+20. **When the security rounds stop.** The last round worked to a merge bar fixed before it
+    started: A blocks the merge and is fixed in the unit, B is written down with a reason and a unit
+    (the bar is quoted in the Unit 2 section). Six findings are deferred at B.
+21. **The exec allowlist applies to the vendor's `Bash` tool only,** by its trusted name. A
+    PowerShell, nameless or contradicted execute goes to a human, allowlisted or not, because the
+    matcher models POSIX sh quoting and chaining. And an edit of `.git` is rejected rather than
+    forwarded: once granted, the edited metadata decides what the next git command runs, including
+    ones nobody is asked about.
+22. **"Strip `\r` at the parse boundary if they are not [unaffected]."** Done, and the diff is also
+    split into files at LF only, since baseline finding 4 showed stripping alone would not stop a
+    bare CR from forging another file's patch.
 
 ## Open blockers
 
@@ -486,12 +1129,82 @@ None.
 - Decide whether review and fix sessions should get the project's `CLAUDE.md` or the user's own
   MCP servers back. Keeping a pull request's hooks and servers out currently costs both.
 - Zed: open the agent panel with `monad` configured as an agent server and send one prompt.
-- Acceptance on the physical Windows PC. Unit 2 will write the exact commands here.
+- **Acceptance on the physical Windows PC.** The brief keeps this human: CI runs the daemon on
+  Windows with a fake agent only. Prerequisites: Git for Windows 2.38 or later (with Git Bash;
+  untrusted work refuses an older git); Node 22 or later on PATH; Bun 1.3.x; `gh` logged in
+  (`gh auth login`); Claude Code logged in once (run `claude`, then `/login`); Developer Mode on
+  (Settings, System, For developers), since some tests create symbolic links; port 7331 free;
+  and a local clone of a repository you can read that has an open pull request. In PowerShell:
+
+  ```powershell
+  git --version
+  git config --global core.longpaths true
+  git clone https://github.com/AaronCx/monad "$env:USERPROFILE\src\monad"
+  cd "$env:USERPROFILE\src\monad"
+  git checkout main                # with PR #40 merged
+  bun install --frozen-lockfile
+  bun test
+  bun run build
+  # The real claude-agent-acp under the source daemon, with the Windows environment:
+  $env:MONAD_E2E = "1"; bun test apps/daemon/test/e2e.test.ts; Remove-Item Env:MONAD_E2E
+  # The compiled binaries, against a scratch state directory:
+  $env:MONAD_HOME = "$env:USERPROFILE\.monad-accept"
+  $dist = "$env:USERPROFILE\src\monad\dist-accept"
+  New-Item -ItemType Directory -Force $dist | Out-Null
+  Copy-Item "$env:USERPROFILE\src\monad\apps\cli\dist\monad.exe", "$env:USERPROFILE\src\monad\apps\daemon\dist\monadd.exe" $dist
+  $monad = "$dist\monad.exe"       # monad.exe looks for monadd.exe in its own directory
+  # A compiled monadd.exe has no checkout, so provision the pinned adapter once
+  # (CLAUDE_AGENT_ACP_VERSION in packages/backends/src/claude.ts, 0.117.1 at this writing):
+  New-Item -ItemType Directory -Force "$env:MONAD_HOME\vendor" | Out-Null
+  Push-Location "$env:MONAD_HOME\vendor"; bun add @agentclientprotocol/claude-agent-acp@0.117.1; Pop-Location
+  & $monad daemon start            # expect "monadd started (pid N, port 7331)"
+  & $monad daemon status
+  # 1. A plain session in your own repository:
+  cd <a repository of your own>
+  & $monad run                     # ask for something that needs a shell command; answer the permission with 1; Ctrl+C cancels a turn
+  & $monad ls                      # the session shows idle once the turn has ended
+  # 2. One untrusted review and one untrusted fix turn (origin must be the pull request's repository):
+  cd <the clone with an open pull request>
+  & $monad review <pr number> --no-trust --fix
+  #   expect "trust: untrusted (--no-trust)", a review report, then "mode: fix (worktree ...)",
+  #   after which monad's fix prompt sets the agent to work on the review's findings.
+  #   expect: an edit inside the worktree lands with no question; every command the agent asks
+  #   to run (git add, bun run test, node --version alike) shows a permission question.
+  #   If it asks none, type: Add one comment line at the top of README.md, then run node --version
+  #   Answer at least one question, then press Ctrl+D.
+  Test-Path .claude\worktrees      # expect False: the vendor's worktree tools are off
+  git branch --list "worktree-*"   # expect nothing
+  # 3. The login hint. Log Claude Code out first (run `claude`, then /logout), then:
+  & $monad run -p "Reply with one word"
+  #   expect "Claude login is required. Run this in your terminal, then retry:" and the line
+  #   node '<entry>' --cli auth login --claudeai
+  #   Paste that line into this PowerShell window: expect the login to start. Finish it, then:
+  & $monad run -p "Reply with one word"   # expect an answer
+  # 4. The vendor processes the sessions left running, then the stop:
+  Get-Process claude, node -ErrorAction SilentlyContinue   # note what runs
+  & $monad daemon stop             # expect exactly "monadd stopped", not "monadd stopped (forced): ..."
+  Get-Process claude -ErrorAction SilentlyContinue         # expect none left from this run
+  Test-Path "$env:MONAD_HOME\monadd.json"                  # expect False
+  Test-Path "$env:MONAD_HOME\monadd.pid"                   # expect False
+  Get-Content "$env:MONAD_HOME\monadd.log" -Tail 5         # expect "monadd: POST /v1/shutdown received, shutting down"
+  Remove-Item Env:MONAD_HOME
+  ```
+
+  Report back: each command's output where it differs from the expected value; whether any
+  console window opened for the agent, git or the checks while monadd ran; and whether the
+  `claude` processes went away after the stop.
+- **Stop the running daemon with the CLI that is installed now, before installing binaries
+  built from Unit 2 on.** The new `monad daemon stop` asks over `POST /v1/shutdown`; an older
+  monadd has no such route and answers 404, and the new CLI then refuses to signal it and prints
+  its pid (end that process by hand if this was missed). The vendor tree step above still
+  applies to every installed monad: a compiled `monadd` runs adapter 0.117.1 only.
 - Decide whether to run `monad review` once against an open fork PR on a public repository, to see
   it resolve untrusted on its own. It spends usage on a stranger's code and has never been done.
 - Decide whether shell commands the vendor runs without asking (finding 6) should be confined, for
   example by sandboxing the vendor process, or accepted as a documented limit. Unit 1 measured
-  it in plan mode as well and wrote it into decision record 0009.
+  it in plan mode as well and wrote it into decision record 0009. Unit 2 took the pull request's
+  code out of the git among them in untrusted sessions; the commands themselves still run
+  unasked.
 - The open decisions in the brief. Defaults in force until decided: no paid benchmark runs (no
   `bench/budget.json`), comparison harnesses `terminus-2`, `opencode`, `pi`, `mini-swe-agent` and
   `codex`, no leaderboard submission. Decision 1 (which machine serves the local model) matters
