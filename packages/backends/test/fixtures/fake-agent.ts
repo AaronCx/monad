@@ -38,7 +38,12 @@
  *   --fail-load    advertise loadSession: true but fail every session/load
  *   --no-mcp-http  do not advertise mcpCapabilities.http (daemon must skip
  *                  monad-checks injection)
- *   --review       review behavior: on every prompt, call the run_checks
+ *   --hold=<method>[:<ms>]  answer <method> (initialize) only after <ms>
+ *                  milliseconds, or never without them: a vendor slow to
+ *                  start, or one that hangs
+ *   --ignore-sigterm  keep running on SIGTERM (POSIX), so only the SIGKILL
+ *                  monad sends after its grace period stops the process
+ *   --review      review behavior: on every prompt, call the run_checks
  *                  tool over the injected monad-checks http entry (real
  *                  fetch with the bearer header), then end the message with
  *                  a canned ReviewReport json block. A marker in a session's
@@ -124,6 +129,20 @@ const reportModeAfterSet = flagValue("report-mode-after-set");
 const staleModeReports = Number(flagValue("stale-mode-reports") ?? "0");
 const turnContinuesMs = Number(flagValue("turn-continues-ms") ?? "0");
 let setModeCalls = 0;
+
+const [heldMethod, heldForMs] = flagValue("hold")?.split(":") ?? [];
+
+/** For --hold: waits before answering `method`, forever when no time was given. */
+async function holdIfAsked(method: string): Promise<void> {
+  if (method !== heldMethod) {
+    return;
+  }
+  await (heldForMs === undefined ? new Promise<never>(() => {}) : Bun.sleep(Number(heldForMs)));
+}
+
+if (process.argv.includes("--ignore-sigterm") && process.platform !== "win32") {
+  process.on("SIGTERM", () => {});
+}
 
 /** For --stale-mode-reports: the mode a session's next set_mode calls report, and how many more do. */
 const staleModeReportBySession = new Map<string, { modeId: string; left: number }>();
@@ -595,15 +614,18 @@ async function runTurn(cx: AgentContext, params: PromptRequest): Promise<void> {
 const sessions = new Set<string>();
 
 const app = agent({ name: "fake-agent" })
-  .onRequest(methods.agent.initialize, () => ({
-    protocolVersion: PROTOCOL_VERSION,
-    agentCapabilities: {
-      loadSession: !noLoad,
-      // The real vendor advertises { http: true, sse: true } (spike 0a);
-      // --no-mcp-http exercises the daemon's skip-injection path.
-      ...(noMcpHttp ? {} : { mcpCapabilities: { http: true, sse: true } }),
-    },
-  }))
+  .onRequest(methods.agent.initialize, async () => {
+    await holdIfAsked("initialize");
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      agentCapabilities: {
+        loadSession: !noLoad,
+        // The real vendor advertises { http: true, sse: true } (spike 0a);
+        // --no-mcp-http exercises the daemon's skip-injection path.
+        ...(noMcpHttp ? {} : { mcpCapabilities: { http: true, sse: true } }),
+      },
+    };
+  })
   .onRequest(methods.agent.session.new, async (ctx) => {
     const sessionId = `fake-vendor-${crypto.randomUUID()}`;
     sessions.add(sessionId);

@@ -133,9 +133,17 @@ export interface BackendHooks {
   onVendorModeChange(reportedModeId: string): void;
 }
 
+/**
+ * Starts a session's backend. `signal` is aborted when the daemon shuts down
+ * before the factory has handed the backend back: the factory then stops
+ * whatever vendor process it started and settles. SessionManager.shutdown
+ * waits for it, and closes a backend it still hands back, but only for
+ * SessionManagerOptions.shutdownStartWaitMs.
+ */
 export type BackendFactory = (
   record: SessionRecord,
   hooks: BackendHooks,
+  signal: AbortSignal,
 ) => Promise<SessionBackend> | SessionBackend;
 
 /** Try-lock mutex: one prompt in flight per session, a second one errors. */
@@ -162,6 +170,18 @@ class PromptLock {
  * more. A vendor that leaves the mode again past this is stopped instead.
  */
 const MAX_VENDOR_MODE_RESTORES_PER_TURN = 2;
+
+/**
+ * How long shutdown waits, by default, for a backend still starting once it
+ * has aborted that start (SessionManagerOptions.shutdownStartWaitMs). Longer
+ * than the 3 s packages/backends gives a vendor between SIGTERM and SIGKILL,
+ * so a start that stops on the abort has time to finish stopping, and
+ * shorter than the 30 s `monad daemon stop` waits for monadd to exit.
+ */
+const SHUTDOWN_START_WAIT_MS = 10_000;
+
+/** Why a start is aborted, or refused, once shutdown has begun. */
+const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
 
 interface LiveSession {
   id: SessionId;
@@ -202,6 +222,14 @@ export interface SessionManagerOptions {
    * inject win32.
    */
   containment?: ContainmentHost;
+  /**
+   * How long shutdown waits for a backend still starting, after aborting
+   * its start, before it goes on without it (SHUTDOWN_START_WAIT_MS when
+   * absent). Bounded so that a factory that does not stop on the abort, its
+   * vendor never answering initialize, say, cannot hold monadd's exit.
+   * Injectable for tests.
+   */
+  shutdownStartWaitMs?: number;
 }
 
 export interface CreateSessionParams {
@@ -260,6 +288,21 @@ export class SessionManager {
    */
   private readonly stopping = new WeakSet<SessionBackend>();
   /**
+   * Every backend start the factory has not yet handed back, with the
+   * controller shutdown aborts it with. A start leaves this once ensureBackend
+   * has put its backend in the session (or seen it fail), so shutdown finds
+   * every backend either here or in the live map.
+   */
+  private readonly starting = new Map<Promise<SessionBackend>, AbortController>();
+  /**
+   * Closes dropBackend has begun and not yet seen finish. The backend is out
+   * of its session by then, so shutdown waits for these as well.
+   */
+  private readonly dropping = new Set<Promise<void>>();
+  /** Set when shutdown begins; from then on no backend starts. */
+  private shuttingDown = false;
+  private readonly shutdownStartWaitMs: number;
+  /**
    * Sessions known to have edited package.json or a lockfile. Editing one is
    * monotone, so this only ever grows and only ever saves a log scan; it is
    * never the source of a permissive answer.
@@ -273,6 +316,7 @@ export class SessionManager {
     this.createBackend = options.createBackend;
     this.env = options.env ?? process.env;
     this.containment = options.containment;
+    this.shutdownStartWaitMs = options.shutdownStartWaitMs ?? SHUTDOWN_START_WAIT_MS;
     const hooks: PermissionPolicyHooks = {
       persistRequested: (id, params) => {
         this.appendAndPublish(id, "permission_requested", params);
@@ -714,6 +758,8 @@ export class SessionManager {
    * Stops a session's live backend and forgets it, leaving the session open:
    * the next prompt starts a fresh backend through the factory. Held
    * permission requests are cancelled, since the process that asked is gone.
+   * The close is kept in `dropping` until it ends, so a shutdown meanwhile
+   * waits for it.
    */
   private async dropBackend(id: SessionId): Promise<void> {
     const session = this.live.get(id);
@@ -724,7 +770,13 @@ export class SessionManager {
     session.backend = undefined;
     session.backendStarting = undefined;
     this.policy.cancel(id);
-    await backend?.close().catch(() => {});
+    if (!backend) {
+      return;
+    }
+    const closing = backend.close().catch(() => {});
+    this.dropping.add(closing);
+    await closing;
+    this.dropping.delete(closing);
   }
 
   /**
@@ -855,14 +907,65 @@ export class SessionManager {
     }
   }
 
-  /** Daemon shutdown: closes every live backend without closing sessions. */
+  /**
+   * Daemon shutdown: stops every backend without closing sessions, and
+   * resolves only once each has stopped, since monadd exits right after it.
+   * That is every live backend, every backend still starting (its start is
+   * aborted, then waited for, at most shutdownStartWaitMs, and what it hands
+   * back is closed), and every backend dropBackend is still stopping. No
+   * backend starts once shutdown has begun. The stops run side by side; a
+   * close that fails is rethrown once all of them have ended, and leaves the
+   * live map as it was.
+   */
   async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    const starts = [...this.starting];
+    for (const [, abort] of starts) {
+      abort.abort(new Error(SHUTTING_DOWN));
+    }
+    const backends = new Set<SessionBackend>();
     for (const session of this.live.values()) {
       if (session.backend) {
-        await this.closeLiveBackend(session.backend);
+        backends.add(session.backend);
       }
     }
+    const stops = await Promise.allSettled([
+      ...[...backends].map((backend) => this.closeLiveBackend(backend)),
+      ...starts.map(([start]) => this.closeOnceStarted(start)),
+      ...this.dropping,
+    ]);
+    const failed = stops.find((stop) => stop.status === "rejected");
+    if (failed) {
+      throw failed.reason;
+    }
     this.live.clear();
+  }
+
+  /**
+   * Shutdown's stop for a backend still starting, whose start it has
+   * aborted: waits for the factory and closes the backend it hands back. A
+   * start that fails has nothing left to close. The wait is bounded
+   * (shutdownStartWaitMs); past it, shutdown goes on without the start and
+   * says so in the daemon log, and a backend handed back later is closed
+   * then.
+   */
+  private async closeOnceStarted(start: Promise<SessionBackend>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<"expired">((resolve) => {
+      timer = setTimeout(() => resolve("expired"), this.shutdownStartWaitMs);
+    });
+    const started = await Promise.race([start.catch(() => undefined), expired]);
+    clearTimeout(timer);
+    if (started === "expired") {
+      console.error(
+        `monadd: a vendor process was still starting ${this.shutdownStartWaitMs} ms into shutdown; shutting down without waiting for it`,
+      );
+      start.then((late) => this.closeLiveBackend(late)).catch(() => {});
+      return;
+    }
+    if (started) {
+      await this.closeLiveBackend(started);
+    }
   }
 
   /**
@@ -960,6 +1063,9 @@ export class SessionManager {
       return session.backend;
     }
     if (!session.backendStarting) {
+      if (this.shuttingDown) {
+        throw new Error(SHUTTING_DOWN);
+      }
       const record = this.mustGet(id);
       const hooks: BackendHooks = {
         onUpdate: (params) => {
@@ -986,13 +1092,21 @@ export class SessionManager {
           });
         },
       };
-      session.backendStarting = Promise.resolve(this.createBackend(record, hooks));
+      const abort = new AbortController();
+      const start = Promise.resolve(this.createBackend(record, hooks, abort.signal));
+      this.starting.set(start, abort);
+      session.backendStarting = start;
     }
+    const start = session.backendStarting;
     try {
-      session.backend = await session.backendStarting;
+      session.backend = await start;
     } catch (error) {
       session.backendStarting = undefined;
       throw error;
+    } finally {
+      // In the same step that put the backend in the session, so shutdown
+      // never finds it in neither place.
+      this.starting.delete(start);
     }
     return session.backend;
   }
