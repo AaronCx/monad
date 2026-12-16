@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { agent, methods, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import { agent, methods, PROTOCOL_VERSION, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
+import { REPLAY_COUNT_META_KEY } from "@aaroncx/protocol";
 import { bootDaemon, control, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -84,11 +85,11 @@ test("a permission question in the line loop is answered with a key, and the cal
 }, 30_000);
 
 /** The CLI in a terminal of its own. bun has none for Windows. */
-function inTerminal(args: string[]) {
+function inTerminal(args: string[], home = daemon.home) {
   let screen = "";
   const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
     cwd,
-    env: { ...process.env, TERM: "xterm", MONAD_HOME: daemon.home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
+    env: { ...process.env, TERM: "xterm", MONAD_HOME: home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
     terminal: {
       cols: 100,
       rows: 40,
@@ -134,6 +135,63 @@ test.skipIf(process.platform === "win32")("attach to a held question leaves the 
     await next.proc.exited;
   }
 }, 60_000);
+
+test.skipIf(process.platform === "win32")("a replay that lost an update does not keep the question from being asked", async () => {
+  const home = join(root, "newer-home");
+  mkdirSync(home, { mode: 0o700 });
+  const [token, id, now] = ["newer-daemon-token", "019b2a7e-0000-7000-8000-000000000001", new Date().toISOString()];
+  let outcome: unknown;
+  // A newer monadd: it counts three updates, and this CLI's ACP SDK drops the one of a kind it does not know.
+  const newer = createAcpHttpServer(
+    () =>
+      agent({ name: "monadd" })
+        .onRequest(methods.agent.initialize, () => ({
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: true },
+        }))
+        .onRequest(methods.agent.session.load, (ctx) => {
+          const options = [{ optionId: "y", name: "Yes", kind: "allow_once" as const }];
+          const toolCall = { toolCallId: "c1", title: "Write held.txt" };
+          void ctx.client
+            .request(methods.client.session.requestPermission, { sessionId: id, toolCall, options })
+            .then((response) => {
+              outcome = (response as RequestPermissionResponse).outcome;
+            });
+          for (const update of [
+            { sessionUpdate: "user_message_chunk", content: { type: "text", text: "perm please" } },
+            { sessionUpdate: "a_kind_from_the_future" },
+            { sessionUpdate: "tool_call", toolCallId: "c1", title: "Write held.txt", status: "pending" },
+          ]) {
+            void ctx.client.notify(methods.client.session.update, { sessionId: id, update } as never);
+          }
+          return { _meta: { [REPLAY_COUNT_META_KEY]: 3 } };
+        }),
+    {
+      authToken: token,
+      fallback: (request, response) => {
+        const times = { createdAt: now, updatedAt: now };
+        const session = { id, cwd, backend: "claude-acp", mode: "interactive", status: "waiting_for_permission", ...times };
+        const status = { version: "9.9.9", startedAt: now, uptimeMs: 0, activeBackends: [] };
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(request.url?.startsWith("/v1/sessions") ? { sessions: [session] } : status));
+      },
+    },
+  );
+  const { port } = await newer.listen(0, "127.0.0.1");
+  writeFileSync(join(home, "monadd.json"), JSON.stringify({ port, pid: process.pid, startedAt: now }));
+  writeFileSync(join(home, "token"), token);
+  const attached = inTerminal(["attach", id], home);
+  try {
+    await waitFor(() => attached.screen().includes("press 1-1, or q to cancel: "), "the question");
+    attached.press("1");
+    await waitFor(() => outcome !== undefined, "the answer");
+    expect(outcome).toEqual({ outcome: "selected", optionId: "y" });
+  } finally {
+    attached.proc.kill("SIGKILL");
+    await attached.proc.exited;
+    await newer.close();
+  }
+}, 30_000);
 
 test("a command cannot redraw the question about it, and a question nobody can answer is a no", async () => {
   const command = "echo one\n\u001b[1A\u001b[2Kecho two";

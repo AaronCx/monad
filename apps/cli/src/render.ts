@@ -49,8 +49,14 @@ function contentText(block: ContentBlock): string {
   return `[${block.type}]`;
 }
 
+/**
+ * A replay without its next update for this long has lost one, and what is there is all of it: the ACP SDK
+ * drops an update of a kind it does not know, as a newer monadd can send.
+ */
+const REPLAY_SILENCE_MS = 2000;
+
 export class Renderer {
-  /** Settles once the whole replay is on the screen, or at beginLive without one. */
+  /** Settles once the replay is on the screen, or at beginLive without one. */
   readonly live: Promise<void>;
   private wentLive: () => void = () => {};
   private readonly thoughts: boolean;
@@ -61,6 +67,7 @@ export class Renderer {
   private expectedReplay = 0;
   private replayed = 0;
   private dividerPrinted = false;
+  private replaySilence?: ReturnType<typeof setTimeout>;
   /** Which chunk stream currently has an unterminated stdout line. */
   private openStream: "agent" | "thought" | null = null;
 
@@ -107,6 +114,18 @@ export class Renderer {
       } else {
         this.renderError(item.params);
       }
+    }
+    this.watchReplay();
+  }
+
+  /** A permission question waits for the end of the replay, so a replay that stays short has to end too. */
+  private watchReplay(): void {
+    clearTimeout(this.replaySilence);
+    if (this.inReplay()) {
+      this.replaySilence = setTimeout(() => {
+        this.expectedReplay = this.replayed;
+        this.maybePrintDivider();
+      }, REPLAY_SILENCE_MS);
     }
   }
 
@@ -158,6 +177,7 @@ export class Renderer {
     this.renderUpdateBody(params.update, replay);
     if (replay) {
       this.maybePrintDivider();
+      this.watchReplay();
     }
   }
 
