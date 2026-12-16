@@ -209,6 +209,32 @@ describe("a Git LFS pointer", () => {
     ]);
   });
 
+  // git-lfs's smudge filter decides on a blob's first 1024 bytes alone, so a
+  // pointer padded with white space to there is a pointer whatever follows.
+  test.each([
+    ["padded with line breaks past 1024 bytes", (p: string) => `${p}${"\n".repeat(1024 - p.length)}tail\n`],
+    ["followed by a thousand line breaks", (p: string) => `${p}${"\n".repeat(1000)}`],
+    // U+3000 is three bytes in UTF-8 and white space to Go: far fewer than 1024
+    // characters reach byte 1024, where the padding ends here.
+    [
+      "padded with ideographic spaces to byte 1024",
+      (p: string) => `${p}${" ".repeat((1024 - p.length) % 3)}${"\u3000".repeat(Math.floor((1024 - p.length) / 3))}tail\n`,
+    ],
+  ])("%s is reported under a binary name", async (_, content) => {
+    expect(await scan({ "keys/aws.bin": content(pointer("padded")) })).toEqual({
+      status: "warn",
+      found: [`keys/aws.bin:-:${NOT_SCANNED}`],
+    });
+  });
+
+  test("padded past 1024 bytes is still searched for a known secret after them", async () => {
+    const p = pointer("tail");
+    const { status, found } = await scan({ "keys/aws.bin": `${p}${"\n".repeat(1024 - p.length)}aws=${KEY}\n` });
+    expect(status).toBe("fail");
+    expect(found).toContain(`keys/aws.bin:-:${NOT_SCANNED}`);
+    expect(found.some((f) => f.endsWith(":AWS Access Key ID"))).toBe(true);
+  });
+
   test("with anything more in it is no pointer, and is scanned", async () => {
     const { status, found } = await scan({ "keys/aws.bin": `${pointer("x")}aws=${KEY}\n` });
     expect([status, found]).toEqual(["fail", ["keys/aws.bin:4:AWS Access Key ID"]]);

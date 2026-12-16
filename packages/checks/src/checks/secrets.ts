@@ -53,7 +53,11 @@ const BINARY_EXTENSIONS = new Set([
   ".sqlite", ".db", ".lock",
 ]);
 
-/** git-lfs reads no blob of this many bytes or more as a pointer. */
+/**
+ * The bytes of a blob git-lfs's smudge filter reads to decide whether it is a
+ * pointer (lfs/pointer.go DecodeFrom): it decides on them alone, whatever
+ * follows.
+ */
 const LFS_POINTER_MAX = 1024;
 
 /** Any number of a Git LFS pointer's extension lines. */
@@ -70,16 +74,20 @@ const LFS_POINTER = new RegExp(
 
 /**
  * Whether git-lfs takes `content` for a pointer, and so its smudge filter puts
- * an object from the LFS server in its place: content under LFS_POINTER_MAX
- * bytes that is LFS_POINTER once the white space around it, each line's last
- * CR and the empty lines are gone. Where it is unsure it says yes: a finding
+ * an object from the LFS server in its place: content whose first
+ * LFS_POINTER_MAX bytes are LFS_POINTER once the white space around them,
+ * each line's last CR and the empty lines are gone. What follows those bytes
+ * is still scanned for secrets of a known shape. Where it is unsure it says yes: a finding
  * about a file that is no pointer after all costs less than a pass for one
  * that is.
  */
 function isLfsPointer(content: string): boolean {
-  // A UTF-16 unit stands for one byte or more.
-  if (content.length >= LFS_POINTER_MAX) return false;
-  const lines = content
+  // A UTF-16 unit stands for one byte or more, so the slice holds the bytes
+  // git-lfs reads; a character cut at the last byte decodes to U+FFFD, which is
+  // no white space, as in Go.
+  const bytes = new TextEncoder().encode(content.slice(0, LFS_POINTER_MAX));
+  const head = new TextDecoder().decode(bytes.subarray(0, LFS_POINTER_MAX));
+  const lines = head
     .replace(/^[\s\u0085]+|[\s\u0085]+$/g, "")
     .split("\n")
     .map((line) => line.replace(/\r$/, ""))
