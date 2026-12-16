@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
+// A killed command left a zombie in a container with no init, which process.kill(pid, 0) takes for alive.
+import { alive } from "../../../packages/backends/test/native/helpers.ts";
 
 /** monad exec as a benchmark harness runs it: a child process, stdout piped, a fake OpenAI-compatible server. */
 
@@ -218,6 +220,34 @@ test("a limit ends the run with exit code 3", async () => {
   await until(() => fake.requests[before]?.aborted === true, "the server sees the request end");
 }, 30_000);
 
+test("an answer cut at the token limit, and a refusal, are limits too: exit code 3", async () => {
+  const where = place();
+  const cut = await exec(["--backend", fake.backend, "length"], where);
+  const refused = await exec(["--backend", fake.backend, "refuse"], where);
+  expect([cut.code, cut.summary.status, refused.code, refused.summary.status]).toEqual([3, "max_tokens", 3, "refusal"]);
+}, 30_000);
+
+test("--timeout is the one clock: a shorter wall clock in providers.json does not end the run first", async () => {
+  const where = place();
+  mkdirSync(where.home);
+  writeFileSync(join(where.home, "providers.json"), JSON.stringify({ loop: { wallClockMs: 1000 } }), { mode: 0o600 });
+  const run = await exec(["--backend", fake.backend, "--timeout", "2s", "stall"], where);
+  expect([run.code, run.summary.status]).toEqual([3, "timeout"]);
+  expect(run.stdout).toContain("error: the run reached its deadline\n");
+  expect(run.summary.wall_ms).toBeGreaterThanOrEqual(2000);
+}, 30_000);
+
+test("when the server reports no usage, scaffold_tokens is an estimate and says so", async () => {
+  const where = place();
+  const summaryFile = join(where.cwd, "summary.json");
+  const run = await exec(["--backend", fake.backend, "--summary-file", summaryFile, "nousage"], where);
+  expect(run.summary).toMatchObject({ status: "end_turn", steps: 1, input_tokens: null, output_tokens: null });
+  // A quarter of the characters of the instructions and the tool definitions, which are well over 400.
+  expect(run.summary.scaffold_tokens).toBeGreaterThan(100);
+  expect(run.stderr).toBe("monad exec: scaffold_tokens estimated (the server reported no usage)\n");
+  expect(JSON.parse(readFileSync(summaryFile, "utf8"))).toEqual({ ...run.summary, diagnostics: { scaffoldEstimated: true } });
+}, 30_000);
+
 test("a backend that cannot start is an error, with the reason on stderr", async () => {
   const where = place();
   mkdirSync(where.home);
@@ -299,14 +329,7 @@ test.skipIf(process.platform === "win32")(
     expect([run.code, run.summary.status]).toEqual([130, "cancelled"]);
     expect(run.stdout).not.toContain("(cancelled)");
     const shell = Number(readFileSync(pidFile, "utf8"));
-    await until(() => {
-      try {
-        process.kill(shell, 0);
-        return false;
-      } catch {
-        return true;
-      }
-    }, "the command is gone");
+    await until(() => !alive(shell), "the command is gone");
   },
   30_000,
 );
