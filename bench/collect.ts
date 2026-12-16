@@ -132,7 +132,10 @@ function infrastructureFailure(evidence: Evidence): string | undefined {
     if (!exception) return "the harness never called the model";
   } else {
     if (usage.refused === usage.requests) return "the model server refused every request";
-    if (usage.refused + usage.failed + usage.server_down === usage.requests) return "the model server answered no request";
+    // An error 500 may be about what the model wrote, and a harness may give up at
+    // the first one. Only a server that also fails right after is at fault.
+    const answeredNone = usage.refused + usage.failed + usage.server_down === usage.requests;
+    if (answeredNone && !evidence.serverWorks) return "the model server answered no request";
   }
   // An outage that the harness got past is part of the result. One at the end cut
   // the trial off. Where a request was left open, the server itself has to show

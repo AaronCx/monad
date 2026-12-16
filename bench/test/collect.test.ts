@@ -146,6 +146,12 @@ describe("valid results", () => {
     expect(judge(real("smoke-error"), { ...silent, proxyReachable: undefined }).error).toBe("NonZeroAgentExitCodeError");
   });
 
+  test("an error 500 on every request is the harness's own when the server works right after", () => {
+    // One malformed answer, and a harness that gives up at the first one.
+    const once = { usage: { ...none, failed: 1, open_at_end: 1 } };
+    expect(judge(real("smoke-error"), once)).toMatchObject({ passed: false, error: "NonZeroAgentExitCodeError" });
+  });
+
   test("a request that the timeout cut off says nothing against a server that works", () => {
     const cut = { usage: { ...none, open_at_end: 1 } };
     expect(judge(real("smoke-hang"), cut)).toMatchObject({ passed: false, error: "AgentTimeoutError" });
@@ -184,7 +190,7 @@ describe("infrastructure failures", () => {
     ],
     [
       "the model server failed on every request",
-      judge(real("smoke-error"), { usage: { requests: 5, refused: 1, failed: 3, server_down: 1 } }),
+      judge(real("smoke-error"), { usage: { requests: 5, refused: 1, failed: 3, server_down: 1 }, serverWorks: false }),
       "the model server answered no request",
     ],
     [
@@ -244,7 +250,7 @@ describe("infrastructure failures", () => {
     const faults: Over[] = [
       { usage: { down_at_end: 1 } },
       { usage: { open_at_end: 1 }, serverWorks: false },
-      { usage: { requests: 2, failed: 2 } },
+      { usage: { requests: 2, failed: 2 }, serverWorks: false },
       { usage: { requests: 2, refused: 2 } },
       { usage: { requests: 0 }, proxyReachable: false },
       { networkFailures: [at(30)] },

@@ -27,9 +27,10 @@ import { BASELINE, CHANGE, codeOf } from "./rows.ts";
 
 /**
  * How one attempt goes. "asked" stays running until it is told to stop. "crash"
- * ends before the first request, and "blip" fails after it got past an outage.
+ * ends before the first request, "blip" fails after it got past an outage, and
+ * "malformed" fails after its only request got an error 500.
  */
-type Behaviour = "pass" | "fail" | "setup-failure" | "timeout" | "oom" | "asked" | "crash" | "blip";
+type Behaviour = "pass" | "fail" | "setup-failure" | "timeout" | "oom" | "asked" | "crash" | "blip" | "malformed";
 interface Call {
   task: string;
   harness: string;
@@ -135,6 +136,8 @@ function fakeHarbor(configPath: string): HarborJob {
       llama.next({ prompt: 1, cached: 0, output: 1, status: 503 });
       await ask();
     }
+    // An error 500 about what the model wrote, and a harness that gives up on it.
+    if (behaviour === "malformed") llama.next({ prompt: 1, cached: 0, output: 1, status: 500 });
     await ask();
     during(call, jobDir);
     if (behaviour === "asked") return stopped;
@@ -147,7 +150,14 @@ function fakeHarbor(configPath: string): HarborJob {
         await Bun.sleep(5);
       }
     }
-    const fixture = { pass: "smoke-ok", fail: "smoke-error", timeout: "smoke-hang", oom: "oom", blip: "smoke-error" } as const;
+    const fixture = {
+      pass: "smoke-ok",
+      fail: "smoke-error",
+      timeout: "smoke-hang",
+      oom: "oom",
+      blip: "smoke-error",
+      malformed: "smoke-error",
+    } as const;
     // The tests ran just now.
     const now = new Date().toISOString();
     write(fixture[behaviour], { verifier: { started_at: now, finished_at: now } });
@@ -423,6 +433,13 @@ describe("what is a result and what is not", () => {
   test("an outage that the harness got past does not give its failure another try", async () => {
     behave = () => "blip";
     await go({ tasks: 1 });
+    expect(calls).toHaveLength(1);
+    expect(rows()).toMatchObject([{ passed: false, error: "NonZeroAgentExitCodeError" }]);
+  });
+
+  test("an error 500 about the output on the only request is a failure, with one try, when the server works", async () => {
+    behave = () => "malformed";
+    expect(await go({ tasks: 1 })).toBeUndefined();
     expect(calls).toHaveLength(1);
     expect(rows()).toMatchObject([{ passed: false, error: "NonZeroAgentExitCodeError" }]);
   });

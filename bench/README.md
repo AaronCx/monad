@@ -104,9 +104,10 @@ A try is not fair when:
 
 - the environment or the harness did not start, the tests could not be copied in, Docker was restarted, or Harbor
   itself hung or died;
-- the model server answered no request, or the trial **ended** in an outage of it: no answer came after it, or the
-  last request was left open and the server cannot complete one right after. An outage that the harness got past
-  is part of the result;
+- the model server answered no request and cannot complete one right after, or the trial **ended** in an outage of
+  it: no answer came after it, or the last request was left open and the server cannot complete one right after.
+  An outage that the harness got past is part of the result, and so is an error about what the model wrote, also
+  on the only request;
 - the agent itself was killed for lack of memory: Docker reports it and the exit code is 137. A command of the
   agent that runs out of memory is part of the work;
 - the network was down while the tests ran. Tests that cannot download their tools fail like any others. An outage
