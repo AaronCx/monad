@@ -1,4 +1,7 @@
 import { execFile } from "node:child_process";
+import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { basename, delimiter, dirname } from "node:path";
+import type { TrustLevel } from "./config/loader";
 
 /** What one command did. */
 export interface RunResult {
@@ -54,4 +57,280 @@ export function runCommand(argv: readonly string[], options: RunOptions): Promis
       },
     );
   });
+}
+
+const WIN32 = process.platform === "win32";
+
+/**
+ * The tools a trusted run starts through bunx, which takes the repository's
+ * own install first: the toolchain a repository you trust pinned.
+ */
+const VIA_BUNX = new Set(["biome", "tsc", "eslint"]);
+
+/** How to start a tool, or why it is not started. */
+export type ToolResolution = { argv: string[]; env?: Record<string, string> } | { skip: string };
+
+/**
+ * How to start the tool `name` for a check run in `cwd`.
+ *
+ * Trusted: as monad always has, `bunx <name>` for biome, tsc and eslint, and
+ * the bare name for the rest, found the way the system finds it.
+ *
+ * Untrusted (decision record 0009): `cwd` is the pull request's, which may
+ * hold a program under the tool's name, in node_modules/.bin where bunx looks
+ * first or anywhere a relative PATH entry leads. So no bunx and nothing from
+ * there: the tool is looked up only in the PATH directories untrustedPath
+ * keeps, must itself be outside `cwd` once its links are followed, and on
+ * Windows must be a program (.exe), since a .cmd or .bat runs in cmd.exe,
+ * which looks in the current directory first. argv[0] is its real path, and
+ * it runs with untrustedEnv. A script that bun runs is refused, and so is one
+ * that node runs when no node is found the same way or that node is bun: bun
+ * runs the preload of the bunfig.toml where it runs, which is the pull
+ * request's. Without such a tool the answer is a skip that says why, never a
+ * fallback.
+ */
+export function resolveTool(name: string, { trust, cwd }: { trust: TrustLevel; cwd: string }): ToolResolution {
+  if (trust === "trusted") {
+    return { argv: VIA_BUNX.has(name) ? ["bunx", name] : [name] };
+  }
+  const worktree = realPath(cwd);
+  if (worktree === undefined) {
+    return { skip: `untrusted PR: ${name} is not run, since the worktree's real path cannot be read` };
+  }
+  const path = untrustedPath(worktree);
+  const found = Bun.which(WIN32 ? `${name}.exe` : name, { PATH: path.join(delimiter) });
+  if (found === null) {
+    return {
+      skip: `untrusted PR: no ${name}${WIN32 ? ".exe" : ""} on monad's PATH outside the worktree, and one from the pull request, as bunx takes from node_modules/.bin, is never run`,
+    };
+  }
+  const tool = realPath(found);
+  if (tool === undefined || within(worktree, tool) || (WIN32 && !tool.toLowerCase().endsWith(".exe"))) {
+    return {
+      skip: `untrusted PR: ${name} is not run: ${found} on monad's PATH leads into the worktree${WIN32 ? " or to no .exe" : ""}, or cannot be followed`,
+    };
+  }
+  const refusal = WIN32 ? bunShimRefusal(name, tool, path, worktree) : scriptRefusal(name, tool, path, worktree);
+  return refusal === undefined ? { argv: [tool], env: untrustedEnv(path) } : { skip: refusal };
+}
+
+/** This process's variable `name`. On Windows a name has no case: PATH may be Path. */
+function envValue(name: string): string | undefined {
+  if (!WIN32) {
+    return process.env[name];
+  }
+  return Object.entries(process.env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
+}
+
+function realPath(path: string): string | undefined {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Absolute, and written so that Bun's realpath and the system read it alike:
+ * on Windows a drive path (C:\), not one relative to a drive or to the
+ * current one; elsewhere one without a backslash, which Bun's realpath takes
+ * for a separator; and nowhere a ".." segment, which Bun's realpath drops
+ * before it follows a link, where the system follows the link first.
+ */
+function plainAbsolute(path: string): boolean {
+  if (WIN32 ? !/^[A-Za-z]:[\\/]/.test(path) : !path.startsWith("/") || path.includes("\\")) {
+    return false;
+  }
+  return !path.split(/[\\/]/).includes("..");
+}
+
+/**
+ * A path folded as loosely as any filesystem monad runs on may fold names:
+ * NFD, default ignorable code points dropped, and each code point lower-,
+ * upper- then lower-cased (the engine's foldLoosely, which this package cannot
+ * import: the engine imports it).
+ */
+function fold(path: string): string {
+  return Array.from(path.normalize("NFD").replace(/\p{Default_Ignorable_Code_Point}/gu, ""), (char) =>
+    char.toLowerCase().toUpperCase().toLowerCase(),
+  )
+    .join("")
+    .normalize("NFD");
+}
+
+/**
+ * Whether the real path `path` is the real path `root` or below it. Folded
+ * (fold), so two spellings that may be one directory count as one: the
+ * engine's containmentOf calls that "unsure", and here unsure is inside.
+ */
+function within(root: string, path: string): boolean {
+  const folded = fold(path);
+  const top = fold(root);
+  const sep = WIN32 ? "\\" : "/";
+  return folded === top || folded.startsWith(top.endsWith(sep) ? top : top + sep);
+}
+
+/**
+ * The directories of this process's PATH an untrusted tool may come from, as
+ * real paths: each entry plainly absolute (an empty entry is the current
+ * directory, and a relative one is read against it, which for a tool is the
+ * worktree), existing, and outside `worktree`.
+ */
+function untrustedPath(worktree: string): string[] {
+  const dirs: string[] = [];
+  for (const entry of (envValue("PATH") ?? "").split(delimiter)) {
+    const real = plainAbsolute(entry) ? realPath(entry) : undefined;
+    if (real !== undefined && !within(worktree, real) && !dirs.includes(real)) {
+      dirs.push(real);
+    }
+  }
+  return dirs;
+}
+
+/**
+ * The variables an untrusted tool gets from this process: what finding the
+ * home directory and temporary files and reading text takes, and on Windows
+ * what its programs need to start. No credential, no NODE_OPTIONS, BUN_* or
+ * npm_config_*, and no variable that picks a program, such as BIOME_BINARY.
+ */
+const KEPT_ENV = WIN32
+  ? [
+      "SystemRoot",
+      "SystemDrive",
+      "windir",
+      "TEMP",
+      "TMP",
+      "USERPROFILE",
+      "HOMEDRIVE",
+      "HOMEPATH",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "PROCESSOR_ARCHITECTURE",
+      "NUMBER_OF_PROCESSORS",
+    ]
+  : ["HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"];
+
+/**
+ * KEPT_ENV, with PATH made of `path`. On Windows NoDefaultCurrentDirectoryInExePath
+ * keeps a program that starts another by its bare name, as a Bun shim starts
+ * node, from looking in the current directory, the worktree, first.
+ */
+function untrustedEnv(path: string[]): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of KEPT_ENV) {
+    const value = envValue(name);
+    if (value !== undefined) {
+      env[name] = value;
+    }
+  }
+  env.PATH = path.join(delimiter);
+  if (WIN32) {
+    env.NoDefaultCurrentDirectoryInExePath = "1";
+  }
+  return env;
+}
+
+const BUN_NAME = /^bunx?(-[\w.-]+)?(\.exe)?$/i;
+const NODE_NAME = /^node(js)?(\.exe)?$/i;
+
+/** The line after "#!" that `file` starts with, which the system runs it by. */
+function shebang(file: string): string | undefined {
+  const head = Buffer.alloc(1024);
+  let length: number;
+  try {
+    const fd = openSync(file, "r");
+    try {
+      length = readSync(fd, head, 0, head.length, 0);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined; // Not readable, so no interpreter could read it either.
+  }
+  const text = head.subarray(0, length).toString("latin1");
+  return text.startsWith("#!") ? text.slice(2).split("\n")[0] : undefined;
+}
+
+/**
+ * Why the script `tool` is not run, if it is one bun runs or one node runs
+ * that nodeRefusal refuses. Every word of its "#!" line counts, so that
+ * `/usr/bin/env -S bun` is bun too. A name's case does not count, since
+ * macOS finds `bun` for `BUN`.
+ */
+function scriptRefusal(name: string, tool: string, path: string[], worktree: string): string | undefined {
+  const line = shebang(tool);
+  if (line === undefined) {
+    return undefined;
+  }
+  const programs = line.trim().split(/\s+/).map((word) => basename(word));
+  if (programs.some((program) => BUN_NAME.test(program))) {
+    return `untrusted PR: ${name} (${tool}) is a script bun runs, and bun runs the preload of the worktree's bunfig.toml`;
+  }
+  return programs.some((program) => NODE_NAME.test(program))
+    ? nodeRefusal(name, tool, path, worktree)
+    : undefined;
+}
+
+/**
+ * Why `tool`, which node runs, is not run: when node is not on `path` (outside
+ * the worktree), or is bun, as `bun run` puts it on PATH where node is
+ * missing (a link to bun in a bun-node directory; on Windows a copy there).
+ */
+function nodeRefusal(name: string, tool: string, path: string[], worktree: string): string | undefined {
+  const found = Bun.which(WIN32 ? "node.exe" : "node", { PATH: path.join(delimiter) });
+  const node = found === null ? undefined : realPath(found);
+  if (found === null || node === undefined || within(worktree, node)) {
+    return `untrusted PR: ${name} (${tool}) is a script node runs, and no node is on monad's PATH outside the worktree`;
+  }
+  if (BUN_NAME.test(basename(node)) || basename(dirname(node)).toLowerCase().startsWith("bun-node")) {
+    return `untrusted PR: ${name} (${tool}) is a script node runs, and the node on monad's PATH, ${found}, is bun, which runs the preload of the worktree's bunfig.toml`;
+  }
+  return undefined;
+}
+
+/** The .bunx format versions read here: v4 and v5 (Bun 1.3.10). */
+const BUNX_VERSIONS = new Set([5477, 5478]);
+
+/**
+ * What a Bun shim starts, from its .bunx file. `bun install` on Windows puts
+ * one program as `<name>.exe` beside `<name>.bunx`, which says what to run.
+ * Its last two bytes are flags: bit 0 "node or bun", bit 1 "node", bit 2
+ * "by a launcher", and the format version above them
+ * (src/install/windows-shim/BinLinkingShim.zig). Without a launcher the shim
+ * starts its target as a program; with node it starts node, and bun when it
+ * finds no node. Undefined for a file it cannot be.
+ */
+export function bunShimLauncher(bunx: Uint8Array): "program" | "node" | "other" | undefined {
+  if (bunx.length < 2) {
+    return undefined;
+  }
+  const flags = (bunx[bunx.length - 2] ?? 0) | ((bunx[bunx.length - 1] ?? 0) << 8);
+  if (!BUNX_VERSIONS.has(flags >> 3)) {
+    return undefined;
+  }
+  if ((flags & 0b100) === 0) {
+    return "program";
+  }
+  return (flags & 0b010) === 0 ? "other" : "node";
+}
+
+/** Why the Windows program `tool` is not run, if it is a Bun shim (bunShimLauncher). */
+function bunShimRefusal(name: string, tool: string, path: string[], worktree: string): string | undefined {
+  const bunx = `${tool.slice(0, -".exe".length)}.bunx`;
+  if (!existsSync(bunx)) {
+    return undefined;
+  }
+  let launcher: ReturnType<typeof bunShimLauncher>;
+  try {
+    launcher = bunShimLauncher(readFileSync(bunx));
+  } catch {
+    launcher = undefined;
+  }
+  if (launcher === undefined) {
+    return `untrusted PR: ${name} (${tool}) is a Bun shim whose ${basename(bunx)} monad cannot read`;
+  }
+  if (launcher === "other") {
+    return `untrusted PR: ${name} (${tool}) is a Bun shim that starts bun or another program than node`;
+  }
+  return launcher === "node" ? nodeRefusal(name, tool, path, worktree) : undefined;
 }

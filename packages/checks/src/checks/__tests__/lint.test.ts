@@ -134,15 +134,21 @@ describe("Lint & Type Checker", () => {
 
   test("auto-detects pyproject.toml (ruff)", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
+    // Untrusted, so it runs only a ruff found outside the tree it lints.
+    const tools = mkdtempSync(join(tmpdir(), "lint-tools-"));
     try {
       writeFileSync(join(tmpDir, "pyproject.toml"), '[tool.ruff]\nline-length = 88');
+      fakeTool(tools, "ruff");
+      process.env.PATH = `${tools}${delimiter}${path}`;
       const config = { ...defaultConfig, cwd: tmpDir } as any;
       const files = [file("src/main.py", "import os")];
       const result = await checkLint(files, config);
       expect(result.type).toBe("lint");
       expect((result.details as any).skipped).toBeUndefined();
     } finally {
+      process.env.PATH = path;
       rmSync(tmpDir, { recursive: true, force: true });
+      rmSync(tools, { recursive: true, force: true });
     }
   });
 

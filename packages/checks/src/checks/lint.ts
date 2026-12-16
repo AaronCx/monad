@@ -1,6 +1,6 @@
 import type { ChangedFile, CheckResult, LintCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
-import { runCommand } from "../exec";
+import { resolveTool, runCommand } from "../exec";
 import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,16 +20,17 @@ function isLintable(path: string): boolean {
 type LinterKind = "biome" | "eslint" | "ruff" | "swiftlint";
 
 /**
- * The linter `cwd` is set up for. An untrusted tree gets only one whose
+ * The linter `cwd` is set up for: the tool, which resolveTool finds, and the
+ * arguments that go before the files. An untrusted tree gets only one whose
  * configuration can neither carry code nor name a file to write (decision
  * record 0009), or null.
  */
 export function detectLinter(
   cwd: string,
   trust: TrustLevel = "trusted",
-): { kind: LinterKind; commandPrefix: string } | null {
+): { kind: LinterKind; tool: string; args: string[] } | null {
   if (existsSync(join(cwd, "biome.json")) || existsSync(join(cwd, "biome.jsonc"))) {
-    return { kind: "biome", commandPrefix: "bunx biome check" };
+    return { kind: "biome", tool: "biome", args: ["check"] };
   }
   const eslintConfigs = [
     ".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json",
@@ -46,15 +47,15 @@ export function detectLinter(
       if (trust === "untrusted") {
         return null;
       }
-      return { kind: "eslint", commandPrefix: "bunx eslint" };
+      return { kind: "eslint", tool: "eslint", args: [] };
     }
   }
   if (existsSync(join(cwd, "pyproject.toml"))) {
     // ruff rewrites the files it checks when its config sets `fix` or
     // `fix-only`, each of which has an option of its own to turn it off, and
     // writes a cache where `cache-dir` says.
-    const readOnly = trust === "untrusted" ? " --no-fix --no-fix-only --no-cache" : "";
-    return { kind: "ruff", commandPrefix: `ruff check${readOnly}` };
+    const readOnly = trust === "untrusted" ? ["--no-fix", "--no-fix-only", "--no-cache"] : [];
+    return { kind: "ruff", tool: "ruff", args: ["check", ...readOnly] };
   }
   if (existsSync(join(cwd, ".swiftlint.yml"))) {
     // Its config overwrites any file with `write_baseline`, which no option
@@ -62,7 +63,7 @@ export function detectLinter(
     if (trust === "untrusted") {
       return null;
     }
-    return { kind: "swiftlint", commandPrefix: "swiftlint lint --path" };
+    return { kind: "swiftlint", tool: "swiftlint", args: ["lint", "--path"] };
   }
   return null;
 }
@@ -185,6 +186,7 @@ export async function checkLint(
   }
 
   let argv: string[];
+  let env: Record<string, string> | undefined;
   let kind: LinterKind | null = null;
 
   if (config.command) {
@@ -203,14 +205,25 @@ export async function checkLint(
         details: { skipped: true },
       };
     }
+    const tool = resolveTool(detected.tool, { trust, cwd });
+    if ("skip" in tool) {
+      return {
+        type: "lint",
+        status: "pass",
+        title: "Lint & Type Check",
+        summary: `Lint skipped: ${tool.skip}`,
+        details: { skipped: true, reason: tool.skip, linter: detected.kind },
+      };
+    }
     // A file name is one argument whatever it holds, spaces included.
-    argv = [...detected.commandPrefix.split(" "), ...lintableFiles.map(lintArgument)];
+    argv = [...tool.argv, ...detected.args, ...lintableFiles.map(lintArgument)];
+    env = tool.env;
     kind = detected.kind;
   }
   const command = argv.join(" ");
 
   try {
-    const result = await runCommand(argv, { cwd });
+    const result = await runCommand(argv, { cwd, env });
 
     if (result.exitCode === 0) {
       return {

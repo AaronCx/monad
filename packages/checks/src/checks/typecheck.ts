@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult, Finding, TypecheckCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
-import { runCommand } from "../exec";
+import { resolveTool, runCommand } from "../exec";
 import { isOnPath } from "./on-path";
 import { statusFromFindings } from "./status";
 
@@ -26,13 +26,22 @@ function readScripts(cwd: string): Record<string, string> | undefined {
  * but TypeScript 4 reports one without the other two as an error. A tsc older
  * than 4.1 does not know --generateTrace and fails.
  */
-const TSC_READ_ONLY =
-  "--incremental false --composite false --tsBuildInfoFile null --generateTrace null";
+const TSC_READ_ONLY = [
+  "--incremental",
+  "false",
+  "--composite",
+  "false",
+  "--tsBuildInfoFile",
+  "null",
+  "--generateTrace",
+  "null",
+];
 
 /**
- * Detect the repo's type checker, in order:
+ * Detect the repo's type checker, as the tool resolveTool finds and its
+ * arguments, in order:
  *  1. a package.json script named `typecheck` or `type-check` (run via `bun run`)
- *  2. a tsconfig.json (`bunx tsc --noEmit -p tsconfig.json`)
+ *  2. a tsconfig.json (`tsc --noEmit -p tsconfig.json`)
  *  3. a pyproject.toml with pyright or mypy on PATH
  *  4. nothing: skip with a note
  *
@@ -49,7 +58,7 @@ const TSC_READ_ONLY =
 function detectTypechecker(
   cwd: string,
   trust: TrustLevel,
-): { command: string; kind: string } | { skip: string } {
+): { tool: string; args: string[]; kind: string } | { skip: string } {
   const untrusted = trust === "untrusted";
   const scripts = readScripts(cwd);
   if (scripts) {
@@ -58,23 +67,23 @@ function detectTypechecker(
         if (untrusted) {
           break; // The script body is written by the PR. Fall through to tsc.
         }
-        return { command: `bun run ${name}`, kind: `package.json ${name} script` };
+        return { tool: "bun", args: ["run", name], kind: `package.json ${name} script` };
       }
     }
   }
   if (existsSync(join(cwd, "tsconfig.json"))) {
-    const command = "bunx tsc --noEmit -p tsconfig.json";
-    return { command: untrusted ? `${command} ${TSC_READ_ONLY}` : command, kind: "tsc" };
+    const args = ["--noEmit", "-p", "tsconfig.json"];
+    return { tool: "tsc", args: untrusted ? [...args, ...TSC_READ_ONLY] : args, kind: "tsc" };
   }
   if (existsSync(join(cwd, "pyproject.toml"))) {
-    if (isOnPath("pyright")) return { command: "pyright", kind: "pyright" };
+    if (isOnPath("pyright")) return { tool: "pyright", args: [], kind: "pyright" };
     if (isOnPath("mypy")) {
       if (untrusted) {
         return {
           skip: "untrusted PR: mypy is not run because it loads plugins from the PR's pyproject.toml",
         };
       }
-      return { command: "mypy .", kind: "mypy" };
+      return { tool: "mypy", args: ["."], kind: "mypy" };
     }
     return { skip: "pyproject.toml found but neither pyright nor mypy is on PATH" };
   }
@@ -125,9 +134,12 @@ export async function checkTypecheck(config: TypecheckCheckConfig): Promise<Chec
   const timeoutSeconds = config.timeout ?? DEFAULT_TIMEOUT_SECONDS;
 
   let command: string;
+  let argv: string[];
+  let env: Record<string, string> | undefined;
   let kind: string;
   if (config.command) {
     command = config.command;
+    argv = command.split(/\s+/);
     kind = "custom";
   } else {
     const detected = detectTypechecker(cwd, trust);
@@ -140,12 +152,24 @@ export async function checkTypecheck(config: TypecheckCheckConfig): Promise<Chec
         details: { skipped: true, reason: detected.skip },
       };
     }
-    command = detected.command;
+    const tool = resolveTool(detected.tool, { trust, cwd });
+    if ("skip" in tool) {
+      return {
+        type: "typecheck",
+        status: "pass",
+        title: "Type Check",
+        summary: `Type check skipped: ${tool.skip}`,
+        details: { skipped: true, reason: tool.skip, typechecker: detected.kind },
+      };
+    }
+    argv = [...tool.argv, ...detected.args];
+    env = tool.env;
+    command = argv.join(" ");
     kind = detected.kind;
   }
 
   try {
-    const result = await runCommand(command.split(/\s+/), { cwd, timeoutMs: timeoutSeconds * 1000 });
+    const result = await runCommand(argv, { cwd, timeoutMs: timeoutSeconds * 1000, env });
 
     if (result.timedOut) {
       return {

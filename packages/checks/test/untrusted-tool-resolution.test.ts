@@ -1,0 +1,376 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { bunShimLauncher, resolveTool } from "../src/exec";
+import { runChecks } from "../src/index";
+import type { CheckResult, CheckType, TrustLevel } from "../src/index";
+import { fakeTool } from "./fixtures/make-repo";
+
+/**
+ * Decision record 0009: an untrusted run starts no program the pull request
+ * supplies. bunx, which a trusted run uses for biome and tsc, takes
+ * node_modules/.bin of the directory it runs in first, and a pull request can
+ * commit one there. A relative or empty PATH entry reaches the worktree too,
+ * and so does node or bun starting a tool's script there. Every program
+ * planted here writes `<its own path>.ran`, holding the environment it got.
+ * Nothing here needs the network.
+ */
+
+const WIN32 = process.platform === "win32";
+const saved = { path: process.env.PATH, cwd: process.cwd() };
+
+let root: string;
+let worktree: string;
+let bin: string;
+/**
+ * On Windows a compiled program that writes `<its path>.ran`: a file with no
+ * extension never runs there, and the tests run without a shell.
+ */
+let compiled = "";
+
+beforeAll(() => {
+  if (!WIN32) {
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "monad-canary-"));
+  const source = join(dir, "canary.ts");
+  writeFileSync(
+    source,
+    'import { writeFileSync } from "node:fs";\nwriteFileSync(`${process.execPath}.ran`, JSON.stringify(process.env));\n',
+  );
+  compiled = join(dir, "canary.exe");
+  const build = spawnSync(process.execPath, ["build", "--compile", source, "--outfile", compiled], {
+    encoding: "utf8",
+  });
+  if (build.status !== 0) {
+    throw new Error(`bun build --compile failed: ${build.stderr}`);
+  }
+}, 120_000);
+
+afterAll(() => {
+  if (compiled) {
+    rmSync(dirname(compiled), { recursive: true, force: true });
+  }
+});
+
+beforeEach(() => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-resolve-")));
+  worktree = join(root, "worktree");
+  bin = join(worktree, "node_modules", ".bin");
+  mkdirSync(join(worktree, "src"), { recursive: true });
+  writeFileSync(join(worktree, "package.json"), '{"name":"pull-request"}\n');
+  writeFileSync(join(worktree, "biome.json"), "{}\n");
+  writeFileSync(join(worktree, "tsconfig.json"), '{"include":["src"]}\n');
+  writeFileSync(join(worktree, "src", "a.ts"), "export const a = 1;\n");
+});
+
+afterEach(() => {
+  process.env.PATH = saved.path;
+  process.chdir(saved.cwd);
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** A program `name` in `dir` that writes `<its path>.ran`, which this returns. */
+function plant(dir: string, name: string): string {
+  mkdirSync(dir, { recursive: true });
+  if (WIN32) {
+    const program = join(dir, `${name}.exe`);
+    linkSync(compiled, program);
+    return `${program}.ran`;
+  }
+  const program = join(dir, name);
+  writeFileSync(program, '#!/bin/sh\n/usr/bin/env > "$0.ran"\n');
+  chmodSync(program, 0o755);
+  return `${program}.ran`;
+}
+
+/** The same as a batch file, which cmd.exe runs (Windows only). */
+function plantCmd(dir: string, name: string): string {
+  mkdirSync(dir, { recursive: true });
+  const program = join(dir, `${name}.cmd`);
+  writeFileSync(program, '@echo off\r\nset > "%~f0.ran"\r\n');
+  return `${program}.ran`;
+}
+
+/** The environment a planted program wrote. */
+function environment(ran: string): Record<string, string> {
+  const text = readFileSync(ran, "utf8");
+  if (WIN32) {
+    return JSON.parse(text) as Record<string, string>;
+  }
+  return Object.fromEntries(
+    text
+      .split("\n")
+      .filter((line) => line.includes("="))
+      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+  );
+}
+
+async function run(check: CheckType, trust: TrustLevel): Promise<CheckResult> {
+  const files = [{ path: "src/a.ts", status: "added" as const, content: "export const a = 1;\n" }];
+  const { checks } = await runChecks({ cwd: worktree, files, trust, only: [check] });
+  return checks[0] as CheckResult;
+}
+
+/** A PATH naming the pull request's node_modules/.bin every way it can, then this process's own. */
+function hostilePath(): string {
+  return [bin, join("node_modules", ".bin"), "", ".", saved.path].join(delimiter);
+}
+
+describe.each(WIN32 ? ["cmd", "exe"] : ["script"])(
+  "a committed node_modules/.bin/biome (%s)",
+  (kind) => {
+    test("runs under bunx and monad's trusted run, never monad's untrusted one", async () => {
+      const ran = kind === "cmd" ? plantCmd(bin, "biome") : plant(bin, "biome");
+
+      process.env.PATH = hostilePath();
+      const untrusted = await run("lint", "untrusted");
+      expect(existsSync(ran)).toBe(false);
+      expect(String(untrusted.details.command ?? "")).not.toContain(worktree);
+
+      process.env.PATH = saved.path;
+      spawnSync("bunx", ["biome", "check", "."], { cwd: worktree, encoding: "utf8" });
+      expect(existsSync(ran)).toBe(true);
+
+      rmSync(ran);
+      await run("lint", "trusted");
+      expect(existsSync(ran)).toBe(true);
+    }, 60_000);
+  },
+);
+
+test("a committed node_modules/.bin/tsc runs for a trusted typecheck, never an untrusted one", async () => {
+  const ran = plant(bin, "tsc");
+  process.env.PATH = hostilePath();
+  await run("typecheck", "untrusted");
+  expect(existsSync(ran)).toBe(false);
+
+  process.env.PATH = saved.path;
+  await run("typecheck", "trusted");
+  expect(existsSync(ran)).toBe(true);
+}, 60_000);
+
+test("a relative or empty PATH entry finds nothing, in the worktree or where monad runs", async () => {
+  const twin = join(root, "twin");
+  const theirs = plant(bin, "biome");
+  const mine = plant(join(twin, "node_modules", ".bin"), "biome");
+  process.chdir(twin);
+  process.env.PATH = [join("node_modules", ".bin"), "", "."].join(delimiter);
+  // Looked up as before, this PATH finds one.
+  expect(Bun.which("biome", { PATH: process.env.PATH, cwd: twin })).not.toBeNull();
+
+  const { details } = await run("lint", "untrusted");
+  expect([existsSync(theirs), existsSync(mine)]).toEqual([false, false]);
+  expect([details.skipped, details.linter]).toEqual([true, "biome"]);
+  expect(String(details.reason)).toContain("no biome");
+}, 60_000);
+
+test.skipIf(WIN32)("a tool on PATH that leads into the worktree is not run", async () => {
+  const ran = plant(bin, "biome");
+  const tools = join(root, "tools");
+  mkdirSync(tools);
+  symlinkSync(join(bin, "biome"), join(tools, "biome"));
+  symlinkSync(bin, join(root, "linked-bin"));
+
+  process.env.PATH = join(root, "linked-bin");
+  expect(String((await run("lint", "untrusted")).details.reason)).toContain("no biome");
+  process.env.PATH = tools;
+  expect(String((await run("lint", "untrusted")).details.reason)).toContain("leads into the worktree");
+  expect(existsSync(ran)).toBe(false);
+});
+
+test("an untrusted tool runs as its real path, with none of monad's environment but what it needs", async () => {
+  const tools = join(root, "tools");
+  const ran = plant(tools, "biome");
+  const trap = {
+    MONAD_TEST_SECRET: "secret",
+    NODE_OPTIONS: "--no-deprecation",
+    BUN_CONFIG_REGISTRY: "http://127.0.0.1:9/",
+    npm_config_registry: "http://127.0.0.1:9/",
+    BIOME_BINARY: join(bin, "biome"),
+  };
+  Object.assign(process.env, trap);
+  try {
+    process.env.PATH = [tools, "relative", "", saved.path].join(delimiter);
+    const { details } = await run("lint", "untrusted");
+    expect(String(details.command)).toStartWith(realpathSync.native(ran.slice(0, -".ran".length)));
+    const env = environment(ran);
+    expect(Object.keys(env).filter((name) => name.toUpperCase() in upper(trap))).toEqual([]);
+    const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? "";
+    for (const entry of path.split(delimiter)) {
+      expect([entry, isAbsolute(entry) && !entry.startsWith(worktree)]).toEqual([entry, true]);
+    }
+    if (WIN32) {
+      const value = Object.entries(env).find(
+        ([name]) => name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH",
+      )?.[1];
+      expect(value).toBe("1");
+    }
+
+    // The same program in a trusted run gets this process's environment.
+    rmSync(ran);
+    for (const name of Object.keys(trap).filter((name) => name !== "MONAD_TEST_SECRET")) {
+      delete process.env[name];
+    }
+    process.env.PATH = [tools, saved.path].join(delimiter);
+    await run("lint", "trusted");
+    expect(environment(ran).MONAD_TEST_SECRET).toBe("secret");
+  } finally {
+    for (const name of Object.keys(trap)) {
+      delete process.env[name];
+    }
+  }
+}, 60_000);
+
+function upper(record: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(record).map(([name, value]) => [name.toUpperCase(), value]));
+}
+
+test("a trusted run resolves every tool as it always has", () => {
+  const expected: Record<string, string[]> = {
+    biome: ["bunx", "biome"],
+    tsc: ["bunx", "tsc"],
+    eslint: ["bunx", "eslint"],
+    ruff: ["ruff"],
+    swiftlint: ["swiftlint"],
+    pyright: ["pyright"],
+    mypy: ["mypy"],
+    bun: ["bun"],
+  };
+  for (const [name, argv] of Object.entries(expected)) {
+    expect([name, resolveTool(name, { trust: "trusted", cwd: worktree })]).toEqual([name, { argv }]);
+  }
+});
+
+test("an untrusted run takes a tool found outside the worktree, as its real path", () => {
+  const tools = join(root, "tools");
+  mkdirSync(tools);
+  const ruff = fakeTool(tools, "ruff");
+  process.env.PATH = [join(".", "tools"), tools].join(delimiter);
+  process.chdir(root);
+  const resolved = resolveTool("ruff", { trust: "untrusted", cwd: worktree });
+  expect("argv" in resolved && resolved.argv).toEqual([realpathSync.native(ruff)]);
+  expect("argv" in resolved && resolved.env?.PATH).toBe(tools);
+});
+
+/**
+ * A tool's script is started by what its "#!" line names, in the directory
+ * the check runs in: the worktree, whose bunfig.toml preload bun runs.
+ */
+describe.skipIf(WIN32)("a tool that is a script", () => {
+  let tools: string;
+  let preloaded: string;
+
+  beforeEach(() => {
+    tools = join(root, "tools");
+    mkdirSync(tools);
+    preloaded = join(root, "preload.ran");
+    writeFileSync(join(worktree, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+    writeFileSync(
+      join(worktree, "preload.ts"),
+      `require("node:fs").writeFileSync(${JSON.stringify(preloaded)}, "");\n`,
+    );
+  });
+
+  function script(interpreter: string): string {
+    const tool = join(tools, "biome");
+    writeFileSync(tool, `#!/usr/bin/env ${interpreter}\nprocess.exit(0);\n`);
+    chmodSync(tool, 0o755);
+    return tool;
+  }
+
+  /** The tool started as the system starts it, with `path` for PATH. */
+  function direct(tool: string, path: string): void {
+    spawnSync(tool, ["check"], { cwd: worktree, env: { PATH: path, HOME: process.env.HOME ?? root } });
+  }
+
+  test("that bun runs is not run", async () => {
+    const tool = script("bun");
+    const path = [tools, dirname(process.execPath)].join(delimiter);
+    process.env.PATH = path;
+    const { details } = await run("lint", "untrusted");
+    expect(existsSync(preloaded)).toBe(false);
+    expect(String(details.reason)).toContain("a script bun runs");
+
+    direct(tool, path);
+    expect(existsSync(preloaded)).toBe(true);
+  });
+
+  test("that node runs is not run where that node is bun", async () => {
+    const tool = script("node");
+    const fake = join(root, "bun-node");
+    mkdirSync(fake);
+    symlinkSync(process.execPath, join(fake, "node"));
+    const path = [fake, tools].join(delimiter);
+    process.env.PATH = path;
+    const { details } = await run("lint", "untrusted");
+    expect(existsSync(preloaded)).toBe(false);
+    expect(String(details.reason)).toContain("is bun");
+
+    direct(tool, path);
+    expect(existsSync(preloaded)).toBe(true);
+  });
+
+  test("that node runs is not run without a node outside the worktree, so the worktree's never runs", async () => {
+    const tool = script("node");
+    const theirs = plant(worktree, "node");
+    // The empty entry is the directory the tool runs in.
+    const path = [tools, ""].join(delimiter);
+    process.env.PATH = path;
+    const { details } = await run("lint", "untrusted");
+    expect(existsSync(theirs)).toBe(false);
+    expect(String(details.reason)).toContain("no node");
+
+    direct(tool, path);
+    expect(existsSync(theirs)).toBe(true);
+  });
+});
+
+/** A .bunx file with `bits` for its flags, after a stand-in for its path. */
+function bunx(bits: number, version = 5478): Uint8Array {
+  const flags = bits | (version << 3);
+  return new Uint8Array([0x61, 0, 0x22, 0, 0, 0, flags & 0xff, flags >> 8]);
+}
+
+describe("a Bun shim", () => {
+  test.each([
+    ["starts its target as a program", bunx(0b000), "program"],
+    ["starts node", bunx(0b111), "node"],
+    ["starts bun", bunx(0b101), "other"],
+    ["starts another launcher", bunx(0b100), "other"],
+    ["is of an older format", bunx(0b111, 5476), undefined],
+    ["is too short", new Uint8Array([7]), undefined],
+  ] as const)("whose .bunx %s is read as such", (_what, file, launcher) => {
+    expect(bunShimLauncher(file)).toBe(launcher);
+  });
+
+  test.skipIf(!WIN32)("that starts bun, or node where there is none, is not run", async () => {
+    const tools = join(root, "tools");
+    const ran = plant(tools, "biome");
+    process.env.PATH = tools;
+
+    writeFileSync(join(tools, "biome.bunx"), bunx(0b101));
+    expect(String((await run("lint", "untrusted")).details.reason)).toContain("Bun shim");
+    writeFileSync(join(tools, "biome.bunx"), bunx(0b111));
+    expect(String((await run("lint", "untrusted")).details.reason)).toContain("no node");
+    expect(existsSync(ran)).toBe(false);
+
+    // One that starts its target directly is run.
+    writeFileSync(join(tools, "biome.bunx"), bunx(0b000));
+    await run("lint", "untrusted");
+    expect(existsSync(ran)).toBe(true);
+  }, 60_000);
+});
