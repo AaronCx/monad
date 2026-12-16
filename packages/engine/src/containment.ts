@@ -93,6 +93,19 @@ const WIN32_FORBIDDEN_CHARS = new Set([":", "*", "?", '"', "<", ">", "|"]);
  * (Win32 strips them, so `package.json.` opens `package.json`), or a device
  * name.
  */
+/**
+ * `text` without the run of `chars` at its end, cut by hand: a pattern like
+ * /[. ]+$/ backtracks for as long as a run in the middle of a name a model
+ * wrote is, which is quadratic.
+ */
+function trimEnd(text: string, chars: string): string {
+  let end = text.length;
+  while (end > 0 && chars.includes(text.charAt(end - 1))) {
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
+
 function win32ComponentAccepted(name: string): boolean {
   for (const char of name) {
     if (WIN32_FORBIDDEN_CHARS.has(char) || char.charCodeAt(0) < 0x20) {
@@ -102,7 +115,7 @@ function win32ComponentAccepted(name: string): boolean {
   if (name.endsWith(".") || name.endsWith(" ")) {
     return false;
   }
-  const stem = (name.split(".")[0] ?? "").replace(/ +$/, "");
+  const stem = trimEnd(name.split(".")[0] ?? "", " ");
   return !WIN32_DEVICE_NAMES.has(stem.toUpperCase());
 }
 
@@ -408,9 +421,7 @@ const IGNORABLE_CODE_POINTS = /\p{Default_Ignorable_Code_Point}/gu;
 export function normalizeFileName(name: string): string {
   const colon = name.indexOf(":");
   const stream = colon === -1 ? name : name.slice(0, colon);
-  return stream
-    .replace(IGNORABLE_CODE_POINTS, "")
-    .replace(/[. ]+$/, "")
+  return trimEnd(stream.replace(IGNORABLE_CODE_POINTS, ""), ". ")
     .toUpperCase()
     .toLowerCase();
 }

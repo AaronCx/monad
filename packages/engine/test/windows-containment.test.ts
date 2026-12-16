@@ -141,6 +141,15 @@ describe("scout section 12, containment, through an injected win32 host", () => 
       expect(at(`${WT}\\${name}`)).toEqual([`${WT}\\${name}`, "reject"]);
     }
   });
+
+  test("a device name with spaces before its dot is rejected, and a long run of spaces costs no time", () => {
+    for (const name of ["NUL .txt", "con  .ts", "COM1 "]) {
+      expect(at(`${WT}\\${name}`)).toEqual([`${WT}\\${name}`, "reject"]);
+    }
+    const started = performance.now();
+    at(`${WT}\\${" ".repeat(50_000)}x.ts`);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
 });
 
 describe("scout section 12, allowlist inputs", () => {
