@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createWorktree, SessionManager, SessionStore, setGitVersion } from "@aaroncx/engine";
 import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
@@ -196,5 +197,43 @@ describe("on git older than 2.38", () => {
     const { answers } = await open({ mode: "fix", trust: "trusted", withPr: true });
     expect(answers.root.code).toBe(0);
     expect(await vendorGitEnv("trusted", repo.main, process.env)).toEqual({});
+  });
+});
+
+// The vendor runs the git its own PATH finds first, and monad picks that PATH:
+// on Linux /usr/bin/git, an old distribution's, whatever git monadd's PATH has.
+describe("an old git first on the vendor's PATH alone", () => {
+  const FAKE_GIT = fileURLToPath(new URL("../../../apps/cli/test/fixtures/fake-git.ts", import.meta.url));
+  /** Windows spells it Path, and a second key of another case would be a second variable. */
+  const PATH_KEY = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  let bin: string;
+
+  beforeAll(() => {
+    bin = mkdtempSync(join(tmpdir(), "monad-vendor-old-git-"));
+    // An executable, so it is found on every OS (git.exe on Windows).
+    const build = Bun.spawnSync([process.execPath, "build", "--compile", FAKE_GIT, "--outfile", join(bin, "git")]);
+    expect([build.exitCode, build.exitCode === 0 ? "" : build.stderr.toString()]).toEqual([0, ""]);
+  }, 60_000);
+
+  afterAll(() => {
+    rmSync(bin, { recursive: true, force: true });
+  });
+
+  test("keeps an untrusted session's vendor from starting", async () => {
+    const log = join(bin, "git-calls.jsonl");
+    const env = {
+      ...process.env,
+      [PATH_KEY]: `${bin}${delimiter}${process.env[PATH_KEY] ?? ""}`,
+      FAKE_GIT_LOG: log,
+      FAKE_GIT_REAL: Bun.which("git") ?? "git",
+      FAKE_GIT_VERSION: "2.30.0",
+    };
+    await expect(vendorGitEnv("untrusted", repo.main, env)).rejects.toThrow(
+      "untrusted code needs git 2.38 or later, and this is git 2.30.0",
+    );
+    // Asked its version, and nothing else.
+    expect(readFileSync(log, "utf8")).toBe('["--version"]\n');
+    // monadd's own git, first on this process's PATH, is new enough.
+    expect(await vendorGitEnv("untrusted", repo.main, process.env)).toHaveProperty("GIT_CONFIG_COUNT");
   });
 });

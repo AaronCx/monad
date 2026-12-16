@@ -515,10 +515,12 @@ export async function vendorGitEnv(
   if (trust === "trusted") {
     return {};
   }
-  // On a git that ignores them, the session does not start.
-  await requireUntrustedGit();
   const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
-  return await safeGitEnv(cwd, { ...env, PATH: paths.join(delimiter) });
+  const gitEnv = { ...env, PATH: paths.join(delimiter) };
+  // On a git that ignores them, the session does not start: the git this PATH
+  // finds, which can be another than monadd's (on Linux, /usr/bin/git).
+  await requireUntrustedGit(gitEnv);
+  return await safeGitEnv(cwd, gitEnv);
 }
 
 function errorMessage(error: unknown): string {

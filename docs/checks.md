@@ -158,7 +158,7 @@ the first.
 
 | | trusted | untrusted |
 |---|---|---|
-| git | any version | 2.38 or later; on an older one the review, the session and the checks run are refused before any git runs |
+| git | any version | 2.38 or later; on an older one the review, the session and the checks run are refused before any git runs. For a session that is the git its vendor finds first on the PATH monad starts it with, which can be another than monadd's |
 | config and baseline read from | the worktree | the PR base commit |
 | `monad-ignore` comments | count | do not count |
 | `command`, `custom_patterns`, `review.prompt`, `extends` | honored | dropped, each named in a warning |

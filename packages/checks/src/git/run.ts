@@ -179,40 +179,58 @@ export async function safeGitEnv(
  */
 const UNTRUSTED_GIT_FLOOR = [2, 38] as const;
 
-let versionRead: Promise<string | undefined> | undefined;
+/** gitVersion's answers, by the PATH each was read with. */
+const versionReads = new Map<string, Promise<string | undefined>>();
+let versionSet: Promise<string | undefined> | undefined;
+
+/** The version on the `git version` line of what `git --version` printed ("2.39.5"). */
+export function parseGitVersion(output: string): string | undefined {
+  return /^git version (\d+\.\d+(?:\.\d+)?)/m.exec(output)?.[1];
+}
 
 /**
- * The version `git --version` prints ("2.39.5"), read once per process.
- * Undefined when no git answers.
+ * The version of the git that `env` finds first on its PATH ("2.39.5"), read
+ * once per PATH value. Undefined when no git answers, or none says its version.
  */
-export function gitVersion(): Promise<string | undefined> {
-  versionRead ??= new Promise((resolve) => {
-    execFile("git", ["--version"], { windowsHide: true }, (error, stdout) => {
-      resolve(error ? undefined : /\d+\.\d+(?:\.\d+)?/.exec(String(stdout))?.[0]);
+export function gitVersion(env: Record<string, string | undefined> = process.env): Promise<string | undefined> {
+  if (versionSet) {
+    return versionSet;
+  }
+  // Every variable Windows would take for PATH, whatever its capitalization.
+  const path = JSON.stringify(Object.entries(env).filter(([name]) => name.toUpperCase() === "PATH"));
+  let read = versionReads.get(path);
+  if (!read) {
+    read = new Promise((resolve) => {
+      execFile("git", ["--version"], { env: env as NodeJS.ProcessEnv, windowsHide: true }, (error, stdout) => {
+        resolve(error ? undefined : parseGitVersion(String(stdout)));
+      });
     });
-  });
-  return versionRead;
+    versionReads.set(path, read);
+  }
+  return read;
 }
 
-/** For tests: what gitVersion answers from now on. Undefined reads git again. */
+/** For tests: what gitVersion answers from now on, for any PATH. Undefined reads git again. */
 export function setGitVersion(version: string | undefined): void {
-  versionRead = version === undefined ? undefined : Promise.resolve(version);
+  versionSet = version === undefined ? undefined : Promise.resolve(version);
+  versionReads.clear();
 }
 
 /**
- * Rejects when git is older than UNTRUSTED_GIT_FLOOR, with a message that names
- * the version found and the version needed. Work on untrusted code (a review,
- * a session's vendor, a checks run) calls it before it runs any git. Trusted
- * work needs none of those settings and runs on any git.
+ * Rejects when the git that `env` finds is older than UNTRUSTED_GIT_FLOOR, with
+ * a message that names the version found and the version needed. Work on
+ * untrusted code (a review, a session's vendor, a checks run) calls it with
+ * the environment its git will run with, before it runs any git. Trusted work
+ * needs none of those settings and runs on any git.
  */
-export async function requireUntrustedGit(): Promise<void> {
-  const found = await gitVersion();
+export async function requireUntrustedGit(env: Record<string, string | undefined> = process.env): Promise<void> {
+  const found = await gitVersion(env);
   const [major = 0, minor = 0] = (found ?? "").split(".").map(Number);
   const [needMajor, needMinor] = UNTRUSTED_GIT_FLOOR;
   if (major > needMajor || (major === needMajor && minor >= needMinor)) {
     return;
   }
-  const what = found === undefined ? "no git answered `git --version`" : `this is git ${found}`;
+  const what = found === undefined ? "`git --version` gave no version" : `this is git ${found}`;
   throw new Error(
     `untrusted code needs git ${needMajor}.${needMinor} or later, and ${what}: an older git ignores the settings that keep the code it checks out from running. Update git; trusted work runs on this one`,
   );
