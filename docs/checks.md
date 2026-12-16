@@ -151,20 +151,23 @@ trace switched off, and `ruff` with its fixes and its cache switched off, since 
 could aim each at a file outside the worktree. No linter gets a file that is, or lies behind, a
 symlink. When nothing qualifies the check reports a skip that says what was refused.
 
-How the tool is found is bounded too (`resolveTool`). A trusted run starts `biome` and `tsc`
-through `bunx`, which takes the repo's own `node_modules/.bin` first, and the rest by name. An
-untrusted run never uses `bunx`, since a PR can commit that `node_modules/.bin`, and takes nothing
-from the worktree:
+How the tool is found is bounded too (`resolveTool`). A trusted run starts `biome`, `tsc` and
+`eslint` through `bunx`, which takes the repo's own `node_modules/.bin` first, and the rest by
+name. An untrusted run never uses `bunx`, since a PR can commit that `node_modules/.bin`, and takes
+nothing from the worktree:
 
 - The worktree here is the whole checkout: the nearest directory at or above the one the check
-  runs in that has a `.git` entry. A run started in a subdirectory takes nothing from the rest of
-  the checkout, such as its `node_modules/.bin`, either.
+  runs in that has a `.git` entry, or that directory when there is none. A run started in a
+  subdirectory takes nothing from the rest of the checkout, such as its `node_modules/.bin`,
+  either.
 - The tool is looked up only in the directories of the PATH of the process running the checks
-  (monadd, or `monad checks --untrusted`) that are absolute (on Windows a drive path), exist, and
-  are outside the worktree once links are followed. An empty or relative PATH entry is dropped:
-  for the tool it would name the worktree.
-- The tool's own file must be outside the worktree once links are followed, and on Windows it
-  must be a `.exe`: a `.cmd` or `.bat` runs in `cmd.exe`, which looks in the worktree first.
+  (monadd, or `monad checks --untrusted`) that are absolute (on Windows a drive path), have no
+  `..` segment, exist, and are reached without passing through the worktree: neither the entry,
+  nor a directory above it, nor any link on the way lies in the worktree. A link the PR commits,
+  such as `node_modules` pointing out of the checkout, so cannot pick the directory. An empty or
+  relative PATH entry is dropped: for the tool it would name the worktree.
+- The tool's own file must be reached the same way, and on Windows it must be a `.exe`: a `.cmd`
+  or `.bat` runs in `cmd.exe`, which looks in the worktree first.
 - A script that bun runs is not run, since bun runs the `preload` of the worktree's
   `bunfig.toml`. A script that node runs is not run when no `node` is found the same way, or when
   that `node` is bun. Neither bun itself nor a program `bun build --compile` made is run, as the
@@ -182,9 +185,12 @@ from the worktree:
 
 When no tool qualifies, the check is skipped, and the reason names the tool and says why. On a
 machine with no `biome`, `tsc` or `ruff` installed outside any repo, untrusted lint and typecheck
-are therefore always skipped. Every place that prints the result says "skipped" with the reason,
-never a bare pass. A command that could not start at all (no such program) fails its check with
-the system's reason.
+are therefore always skipped. The checks table, wherever it is printed (the review report and its
+PR comment, the review prompt, `monad checks`, MCP `run_checks`), shows a skipped check as
+"skipped: <reason>", never a bare pass. In `monad checks` and MCP `run_checks` the run summary
+under the table gives the same reason, but its totals still count a skipped check among the
+passed ones. A command that could not start at
+all (no such program) fails its check with the system's reason.
 
 ## Untrusted reviews
 
@@ -198,8 +204,8 @@ the system's reason.
 | dependency install | as configured | skipped unless `--install` |
 | `secrets`, `file_patterns`, `agent_patterns` | run | run |
 | `dependencies` | run; the audit runs in the worktree | run; the audit sees a copy of the lockfile and of every `package.json`, never the PR's `.npmrc`, `bunfig.toml` or `.env`, which could send your credentials to a registry of its own |
-| `lint`, `typecheck` | run, detected or configured; `biome` and `tsc` through `bunx` | run, detected only, and only detections whose command line and config cannot execute PR-authored code or write where the PR's config says; the tool only from monad's PATH outside the worktree, never `bunx`, with a small environment; skipped, with the reason, where there is none (see above) |
-| `build`, `test` | run in the full profile | never; reported as a pass whose reason names the trust level |
+| `lint`, `typecheck` | run, detected or configured; `biome`, `tsc` and `eslint` through `bunx` | run, detected only, and only detections whose command line and config cannot execute PR-authored code or write where the PR's config says; the tool only from monad's PATH, never through the worktree and never `bunx`, with a small environment; skipped, with the reason, where there is none (see above) |
+| `build`, `test` | run in the full profile | never; reported as skipped (its status is pass), with a reason that names the trust level |
 | agent `run_checks` profile | as asked | forced to fast, with the reason in the result |
 | the PR's `.claude/settings*.json` (hooks, permission rules) and `.mcp.json` | not loaded | not loaded |
 | the vendor's own git (the git status in its system prompt) and its worktree tools (EnterWorktree, Agent and Workflow isolation) | on | off: no git status in its prompt, no subagents, no workflows |
