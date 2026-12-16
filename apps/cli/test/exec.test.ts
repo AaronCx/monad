@@ -328,6 +328,9 @@ test.skipIf(process.platform === "win32")(
     });
     expect([run.code, run.summary.status]).toEqual([130, "cancelled"]);
     expect(run.stdout).not.toContain("(cancelled)");
+    // The step whose command was running counts, with what the server reported for it.
+    expect(run.summary).toMatchObject({ steps: 1, input_tokens: 100, output_tokens: 10 });
+    expect(run.stderr).not.toContain("scaffold_tokens estimated");
     const shell = Number(readFileSync(pidFile, "utf8"));
     await until(() => !alive(shell), "the command is gone");
   },
