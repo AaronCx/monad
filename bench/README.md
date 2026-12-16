@@ -124,8 +124,9 @@ the protocol and a fake for tests (`test/fake-server-cmd.ts`), nothing for a par
 Before a trial the runner waits, up to 45 minutes, until the 1-minute load average is under 1.5 times the number of
 CPUs (`--start-load`), and then starts anyway. Only then does it check the machine (see below), so that what it
 finds still holds when the trial starts. During the trial it samples the load every 10 seconds. What counts is the
-load from the agent's start to the end of the tests: pulling the image and installing the harness do not, because
-some harnesses install far more than others. A trial whose mean load is over 2 times the number of CPUs
+load while the agent works. Pulling the image and installing the harness do not, because some harnesses install far
+more than others. The tests do not either: they run a solution that works, and fail at once on one that does not, so
+their load would void passes and keep failures. Tests that run under someone else's load are therefore not noticed. A trial whose mean load is over 2 times the number of CPUs
 (`--void-load`) is void, passed or not, and made again later, at most three times; the try after that counts
 whatever the load, and its row says so (`load_over_limit`). The mean and the highest load go into every row. The
 report's harness table shows, per harness, the void tries of each kind and the rows that counted over the limit, so
@@ -231,7 +232,7 @@ repairs.
 | `error` | `null`, the name of what went wrong, or `infrastructure: ` and a reason |
 | `agent_timeout_cap_s` | The cap, or `null` for none |
 | `queue_ms` | How long the trial's requests waited in the proxy for an earlier one of the same trial |
-| `load_mean`, `load_max` | This machine's 1-minute load average from the agent's start to the end of the tests; `null` on Windows |
+| `load_mean`, `load_max` | This machine's 1-minute load average while the agent worked; `null` on Windows |
 | `load_over_limit` | The mean load was over the limit, and the trial counted anyway after three voids |
 
 ## Layout

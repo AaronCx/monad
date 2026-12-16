@@ -66,8 +66,11 @@ let behave: (call: Call) => Behaviour;
 let during: (call: Call, jobDir: string) => void;
 /** Installing the harness, before the agent starts. Without it the agent's times are the fixture's. */
 let install: (() => Promise<void>) | undefined;
-/** How long the tests take. */
+/** How long the agent works after its first request, and how long the tests take. */
+let agentMs: number;
 let testsMs: number;
+/** Called when the tests start, after the agent has ended. */
+let testing: () => void;
 /** Fields that the fake harness adds to its requests. */
 let extra: object;
 let stop: AbortController;
@@ -92,7 +95,9 @@ beforeEach(() => {
   behave = () => "pass";
   during = () => {};
   install = undefined;
+  agentMs = 0;
   testsMs = 0;
+  testing = () => {};
   extra = {};
   stop = new AbortController();
   load = 3;
@@ -142,14 +147,14 @@ function fakeHarbor(configPath: string): HarborJob {
     docker.event("start", composeProject(trialName), image);
     await install?.();
     const agentStarted = Date.now();
+    let agentEnded = agentStarted;
     const behaviour = behave(call);
     const write = (fixture: keyof typeof fixtures, over: object = {}) => {
       const result = structuredClone(fixtures[fixture]) as Record<string, any>;
       result.agent_info.version = version;
       const agent = result.agent_execution;
       if (install && agent) {
-        const span = Date.parse(agent.finished_at) - Date.parse(agent.started_at);
-        result.agent_execution = { started_at: new Date(agentStarted).toISOString(), finished_at: new Date(agentStarted + span).toISOString() };
+        result.agent_execution = { started_at: new Date(agentStarted).toISOString(), finished_at: new Date(agentEnded).toISOString() };
       }
       writeFileSync(join(trialDir, "result.json"), JSON.stringify({ ...result, ...over }));
     };
@@ -167,6 +172,7 @@ function fakeHarbor(configPath: string): HarborJob {
     await ask();
     during(call, jobDir);
     if (behaviour === "asked") return stopped;
+    if (agentMs > 0) await Bun.sleep(agentMs);
     if (behaviour === "oom") docker.event("oom", composeProject(trialName), image);
     if (behaviour === "timeout") {
       writeFileSync(join(trialDir, "exception.txt"), "AgentTimeoutError");
@@ -185,7 +191,9 @@ function fakeHarbor(configPath: string): HarborJob {
       malformed: "smoke-error",
     } as const;
     // The tests ran just now.
+    agentEnded = Date.now();
     const tests = new Date().toISOString();
+    testing();
     if (testsMs > 0) await Bun.sleep(testsMs);
     write(fixture[behaviour], { verifier: { started_at: tests, finished_at: new Date().toISOString() } });
   };
@@ -903,11 +911,12 @@ describe("a model server that a server command manages", () => {
     let cut = true;
     // Its own request crashes the server, and the command brings it back at once.
     const third = () => cut && calls.length === 3;
+    const [own, url] = [server, llama.url]; // The last timer may fire in the next test.
     during = () => {
       // A person stops the run in the third try, which leaves no trace.
       if (third()) return void setTimeout(() => stop.abort(), 20);
-      server.set(undefined, "was lost: it crashed");
-      setTimeout(() => server.set(llama.url), 15);
+      own.set(undefined, "was lost: it crashed");
+      setTimeout(() => own.set(url), 15);
     };
     behave = () => {
       // Far more tries than any limit, so that a run without one ends here.
@@ -931,10 +940,11 @@ describe("a model server that a server command manages", () => {
 
   test("a harness that brings the server down at every try, on several tasks, gets rows and does not hold up the others", async () => {
     // One harness's requests crash the server, and the command brings it back at once.
+    const [own, url] = [server, llama.url]; // The last timer may fire in the next test.
     during = (call) => {
       if (!call.harness.startsWith("pi")) return;
-      server.set(undefined, "was lost: it crashed");
-      setTimeout(() => server.set(llama.url), 15);
+      own.set(undefined, "was lost: it crashed");
+      setTimeout(() => own.set(url), 15);
     };
     behave = () => {
       // Far more tries than any limit, so that a run that never ends stops here.
@@ -950,6 +960,26 @@ describe("a model server that a server command manages", () => {
       ["pi", false, lost],
     ]);
     expect(runFile().repeats).toEqual({ "pi 1.10.0": 4 });
+  });
+
+  test("a harness that never starts, and whose first tries were void, gets rows and does not hold up the others", async () => {
+    const [own, url] = [server, llama.url];
+    let taken = 0;
+    behave = (call) => {
+      if (calls.length > 30) stop.abort();
+      if (!call.harness.startsWith("pi")) return "pass";
+      if (++taken > 2) return "setup-failure";
+      own.yieldTo("a game");
+      setTimeout(() => own.set(url), 15);
+      return "asked";
+    };
+    expect(await go({ tasks: 2, batchSize: 2, harnesses: [pi, harness(BASELINE)] })).toBeUndefined();
+    expect(rows().map((row) => [row.harness, row.passed, row.error?.split(":")[0]]).toSorted()).toEqual([
+      ["monad-native", true, undefined],
+      ["monad-native", true, undefined],
+      ["pi", false, "infrastructure"],
+      ["pi", false, "infrastructure"],
+    ]);
   });
 
   test("a try it was taken from is void also after three losses", async () => {
@@ -1085,9 +1115,12 @@ describe("a busy machine", () => {
 
   test("the mean and the highest load of the trial go into its row", async () => {
     load = 1;
-    testsMs = 100;
+    install = () => Bun.sleep(5);
+    agentMs = 150;
     during = () => {
-      load = 3.9;
+      setTimeout(() => {
+        load = 3.9;
+      }, 60);
     };
     expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();
     const [row] = rows();
@@ -1097,7 +1130,26 @@ describe("a busy machine", () => {
     expect(loads()).toEqual([null]);
   });
 
-  test("the load of a trial is taken from the agent's start to the end of the tests, not while the harness is installed", async () => {
+  test("tests that load the machine do not void the try: they do when a solution works, and not when it fails at once", async () => {
+    load = 1;
+    install = () => Bun.sleep(5);
+    testsMs = 100;
+    testing = () => {
+      load = 100;
+    };
+    expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();
+    expect(loads()).toEqual([null]);
+    expect(rows()).toMatchObject([{ passed: true, load_mean: 1, load_over_limit: false }]);
+  });
+
+  test("a row without a result is not counted over the limit", async () => {
+    load = 100;
+    behave = () => "setup-failure";
+    await go({ tasks: 1, loadRule: rule });
+    expect(rows()).toMatchObject([{ passed: false, load_over_limit: false }]);
+  });
+
+  test("the load of a trial is taken from the agent's start to its end, not while the harness is installed", async () => {
     load = 1;
     install = async () => {
       load = 100;

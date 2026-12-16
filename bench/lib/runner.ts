@@ -160,17 +160,19 @@ class Stop extends Error {}
 const JOB_NAME = /^(\d{5})(\.|$)/;
 
 /**
- * The load from the agent's start to the end of the tests. Pulling an image and
- * installing a harness are not part of the trial, and some harnesses install far
- * more than others. Without the agent's start Harbor did not get to it, and the
- * whole try counts. A trial too short for a sample of its own is stood for by
- * the last one, taken when Harbor had ended.
+ * The load while the agent worked. Pulling an image and installing a harness do
+ * not count, since some harnesses install far more than others. Neither do the
+ * tests: they run a solution that works, and fail at once on one that does not,
+ * so their load would void passes and keep failures. Without the agent's start
+ * Harbor did not get to it, and the whole try counts. An agent too quick for a
+ * sample of its own is stood for by the last one before it ended.
  */
 function loadDuring(samples: { at: number; value: number }[], result: HarborResult | undefined): { mean: number; max: number } {
   const start = Date.parse(result?.agent_execution?.started_at ?? "");
-  const end = Date.parse(result?.verifier?.finished_at ?? "");
-  const inside = samples.filter(({ at }) => (Number.isNaN(start) || at >= start) && (Number.isNaN(end) || at <= end));
-  const values = (inside.length > 0 ? inside : samples.slice(-1)).map(({ value }) => value);
+  const end = Date.parse(result?.agent_execution?.finished_at ?? "");
+  const before = samples.filter(({ at }) => Number.isNaN(end) || at <= end);
+  const inside = before.filter(({ at }) => Number.isNaN(start) || at >= start);
+  const values = [inside, before.slice(-1), samples.slice(0, 1)].find((some) => some.length > 0)!.map(({ value }) => value);
   const round2 = (value: number): number => Math.round(value * 100) / 100;
   return { mean: round2(values.reduce((sum, value) => sum + value, 0) / values.length), max: round2(Math.max(...values)) };
 }
@@ -267,7 +269,8 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
    * than one task has been tried since something last did. Such a round says
    * nothing about its trials, so it does not count. One task alone may just be
    * impossible here, and its tries do count, or the run would never end. The same
-   * goes for a repair, where only trials are left that failed before, and for a
+   * goes for a repair, where only trials are left that failed before, for a round
+   * of trials that were all void before, which the others went ahead of, and for a
    * round that a try ended by stopping the run: that try would be first again at
    * every start, and nothing after it would ever be tried.
    */
@@ -279,9 +282,17 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       (lost === true && stop === undefined) || !isInfrastructure(outcome) || outcome.error === OUT_OF_MEMORY;
     const since = manifest.repairs.at(-1)?.at ?? "";
     const rounds = new Map<string, Attempt[]>();
+    const everVoid = new Set<string>();
+    // Rounds where every trial had a void try before: only trials that were held back, like a repeat.
+    const heldBack = new Map<string, boolean>();
     for (const attempt of attempts) {
-      if (attempt.void || attempt.ended_at <= since) continue;
+      if (attempt.ended_at <= since) continue;
+      if (attempt.void) {
+        everVoid.add(trialKey(attempt));
+        continue;
+      }
       rounds.set(attempt.round, [...(rounds.get(attempt.round) ?? []), attempt]);
+      heldBack.set(attempt.round, (heldBack.get(attempt.round) ?? true) && everVoid.has(trialKey(attempt)));
     }
     const tries = new Map<string, number>();
     let machineFailed = false;
@@ -291,7 +302,8 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       if (last >= 0) triedInVain = new Set();
       for (const attempt of round.slice(last + 1)) triedInVain.add(attempt.task_id);
       const cut = round.some((attempt) => attempt.stop !== undefined);
-      machineFailed = !cut && last < 0 && !round[0]!.repeat && triedInVain.size > 1 && manifest.repairs.length === 0;
+      const firstLook = !round[0]!.repeat && !heldBack.get(round[0]!.round);
+      machineFailed = !cut && last < 0 && firstLook && triedInVain.size > 1 && manifest.repairs.length === 0;
       if (machineFailed) continue;
       for (const attempt of round) tries.set(trialKey(attempt), (tries.get(trialKey(attempt)) ?? 0) + 1);
     }
@@ -746,8 +758,9 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       queue_ms: usage.queue_ms,
       load_mean: load?.mean ?? null,
       load_max: load?.max ?? null,
-      // Only after the last void a try counts whatever the load.
-      load_over_limit: load !== null && plan.load !== null && load.mean > plan.load.void * plan.load.cpus,
+      // Only after the last void does a try count whatever the load. A row without a result has nothing to mark.
+      load_over_limit:
+        !isInfrastructure(outcome) && load !== null && plan.load !== null && load.mean > plan.load.void * plan.load.cpus,
     };
     // From the file, because that is what everybody else reads.
     if (readLines<Row>(rowsFile).some((other) => trialKey(other) === trialKey(row))) {
