@@ -519,20 +519,20 @@ describe("defaultChildEnv", () => {
       ...secrets,
       SYSTEMROOT: "C:\\Windows",
       windir: "C:\\Windows",
-      USERPROFILE: "C:\\Users\\aaron",
-      TEMP: "C:\\Users\\aaron\\AppData\\Local\\Temp",
-      APPDATA: "C:\\Users\\aaron\\AppData\\Roaming",
+      USERPROFILE: "C:\\Users\\sample",
+      TEMP: "C:\\Users\\sample\\AppData\\Local\\Temp",
+      APPDATA: "C:\\Users\\sample\\AppData\\Roaming",
       "ProgramFiles(x86)": "C:\\Program Files (x86)",
       Path: "C:\\Windows\\system32;C:\\Program Files\\Git\\cmd;C:\\Program Files\\nodejs",
-      HOME: "C:\\Users\\aaron",
-      MONAD_HOME: "C:\\Users\\aaron\\.monad",
+      HOME: "C:\\Users\\sample",
+      MONAD_HOME: "C:\\Users\\sample\\.monad",
       SomeOtherTool: "x",
     };
     const env = defaultChildEnv({ logDir: "C:\\logs" }, "win32", parent);
     // Looked up by any capitalization, passed on under the listed name.
     expect(env.SystemRoot).toBe("C:\\Windows");
-    expect(env.USERPROFILE).toBe("C:\\Users\\aaron");
-    expect(env.TEMP).toBe("C:\\Users\\aaron\\AppData\\Local\\Temp");
+    expect(env.USERPROFILE).toBe("C:\\Users\\sample");
+    expect(env.TEMP).toBe("C:\\Users\\sample\\AppData\\Local\\Temp");
     expect(env["ProgramFiles(x86)"]).toBe("C:\\Program Files (x86)");
     expect(env.PATH).toBe(parent.Path);
     expect(env.CLAUDE_AGENT_LOGS).toBe("C:\\logs");
@@ -563,12 +563,12 @@ describe("defaultChildEnv", () => {
     for (const platform of ["darwin", "linux"] as const) {
       const env = defaultChildEnv({ logDir: "/logs" }, platform, {
         ...secrets,
-        HOME: "/Users/aaron",
+        HOME: "/Users/sample",
         PATH: "/somewhere/else",
         TMPDIR: "/tmp/x",
       });
       expect(env).toEqual({
-        HOME: "/Users/aaron",
+        HOME: "/Users/sample",
         PATH: `${DEFAULT_NODE_DIR}:/usr/bin:/bin`,
         CLAUDE_AGENT_LOGS: "/logs",
       });

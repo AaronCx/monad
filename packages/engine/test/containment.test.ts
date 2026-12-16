@@ -193,36 +193,36 @@ describe("containment on win32: forms Windows resolves somewhere else are never 
 
 describe("containment on win32: comparing", () => {
   const fs = new FakeFs("win32")
-    .dir("C:\\Users\\Aaron Character\\.monad\\worktrees\\repo\\sess", {})
-    .dir("C:\\Users\\Aaron Character", { short: "AARONC~1" })
+    .dir("C:\\Users\\Sample Account\\.monad\\worktrees\\repo\\sess", {})
+    .dir("C:\\Users\\Sample Account", { short: "SAMPLE~1" })
     .dir("C:\\Program Files", { short: "PROGRA~1" })
     .dir("C:\\Program Files (x86)", { short: "PROGRA~2" })
-    .file("C:\\Users\\Aaron Character\\.monad\\worktrees\\repo\\sess\\a.ts")
+    .file("C:\\Users\\Sample Account\\.monad\\worktrees\\repo\\sess\\a.ts")
     .dir("C:\\proj", { caseSensitive: true })
     .dir("C:\\proj\\wt")
     .dir("C:\\proj\\WT")
     .dir("C:\\k")
     .dir("D:\\");
   const host = fs.host();
-  const wt = "C:\\Users\\Aaron Character\\.monad\\worktrees\\repo\\sess";
+  const wt = "C:\\Users\\Sample Account\\.monad\\worktrees\\repo\\sess";
 
   test("a location spelled with another drive letter case is inside, and so is the root spelled so", () => {
     expect(isPathInside(wt, `c${wt.slice(1)}\\a.ts`, host)).toBe(true);
     expect(isPathInside(`c${wt.slice(1)}`, `${wt}\\a.ts`, host)).toBe(true);
-    expect(isPathInside(wt, "c:\\users\\AARON CHARACTER\\.MONAD\\worktrees\\repo\\SESS\\new.ts", host)).toBe(
+    expect(isPathInside(wt, "c:\\users\\SAMPLE ACCOUNT\\.MONAD\\worktrees\\repo\\SESS\\new.ts", host)).toBe(
       true,
     );
   });
 
   test("mixed separators are one path; mixed separators with .. are not judged", () => {
-    expect(isPathInside(wt, "C:/Users/Aaron Character/.monad/worktrees/repo/sess/a.ts", host)).toBe(true);
-    expect(isPathInside(wt, "C:\\Users/Aaron Character\\.monad/worktrees\\repo/sess/new.ts", host)).toBe(true);
-    expect(isPathInside(wt, "C:/Users/Aaron Character/.monad/worktrees/repo/sess/../../evil", host)).toBe(false);
-    expect(isPathInside(wt, "C:\\Users\\Aaron Character\\.monad\\worktrees\\repo\\sess/..\\x", host)).toBe(false);
+    expect(isPathInside(wt, "C:/Users/Sample Account/.monad/worktrees/repo/sess/a.ts", host)).toBe(true);
+    expect(isPathInside(wt, "C:\\Users/Sample Account\\.monad/worktrees\\repo/sess/new.ts", host)).toBe(true);
+    expect(isPathInside(wt, "C:/Users/Sample Account/.monad/worktrees/repo/sess/../../evil", host)).toBe(false);
+    expect(isPathInside(wt, "C:\\Users\\Sample Account\\.monad\\worktrees\\repo\\sess/..\\x", host)).toBe(false);
   });
 
   test("an 8.3 short name resolves to the long name, both ways round", () => {
-    const short = "C:\\Users\\AARONC~1\\.monad\\worktrees\\repo\\sess";
+    const short = "C:\\Users\\SAMPLE~1\\.monad\\worktrees\\repo\\sess";
     expect(resolvePhysicalPath(`${short}\\new.ts`, host)).toBe(`${wt}\\new.ts`);
     expect(isPathInside(wt, `${short}\\a.ts`, host)).toBe(true);
     expect(isPathInside(short, `${wt}\\a.ts`, host)).toBe(true);
@@ -372,17 +372,17 @@ describe("default trust compares through containment", () => {
 
   test("on win32 a cwd in a form containment refuses is never trusted by default", () => {
     const fs = new FakeFs("win32")
-      .dir("C:\\Users\\aaron\\.monad\\worktrees\\repo\\sess")
-      .dir("C:\\Users\\aaron\\repo");
-    const { manager, store } = managerOn(fs, "C:\\Users\\aaron\\.monad");
-    expect(manager.createRecord({ cwd: "C:\\Users\\aaron\\repo" }).trust).toBe("trusted");
+      .dir("C:\\Users\\sample\\.monad\\worktrees\\repo\\sess")
+      .dir("C:\\Users\\sample\\repo");
+    const { manager, store } = managerOn(fs, "C:\\Users\\sample\\.monad");
+    expect(manager.createRecord({ cwd: "C:\\Users\\sample\\repo" }).trust).toBe("trusted");
     for (const cwd of [
-      "\\\\?\\C:\\Users\\aaron\\.monad\\worktrees\\repo\\sess",
-      "\\\\localhost\\C$\\Users\\aaron\\.monad\\worktrees\\repo\\sess",
-      "\\Users\\aaron\\.monad\\worktrees\\repo\\sess",
-      "C:Users\\aaron\\.monad\\worktrees\\repo\\sess",
-      "C:\\Users\\aaron\\.monad\\worktrees\\repo\\sess.",
-      "C:\\Users\\aaron\\.monad\\worktrees\\repo\\sess\\..\\..\\..\\..\\repo",
+      "\\\\?\\C:\\Users\\sample\\.monad\\worktrees\\repo\\sess",
+      "\\\\localhost\\C$\\Users\\sample\\.monad\\worktrees\\repo\\sess",
+      "\\Users\\sample\\.monad\\worktrees\\repo\\sess",
+      "C:Users\\sample\\.monad\\worktrees\\repo\\sess",
+      "C:\\Users\\sample\\.monad\\worktrees\\repo\\sess.",
+      "C:\\Users\\sample\\.monad\\worktrees\\repo\\sess\\..\\..\\..\\..\\repo",
       "relative\\dir",
     ]) {
       expect([cwd, manager.createRecord({ cwd }).trust]).toEqual([cwd, "untrusted"]);

@@ -210,7 +210,7 @@ describe("bunCommand", () => {
   });
 
   test("a path to an existing file is taken whole, spaces and all", () => {
-    // Like /Users/Aaron Character/.bun/bin/bun.
+    // Like /Users/Sample Account/.bun/bin/bun.
     const dir = mkdtempSync(join(tmpdir(), "monad bun bin "));
     try {
       const bun = join(dir, "bun");

@@ -53,13 +53,13 @@ function verdictOf(worktree: string, path: string, containment?: ContainmentHost
   }).kind;
 }
 
-const HOME = "C:\\Users\\Aaron Character";
+const HOME = "C:\\Users\\Sample Account";
 const WT = `${HOME}\\.monad\\worktrees\\repo\\sess`;
-const SHORT_WT = "C:\\Users\\AARONC~1\\.monad\\worktrees\\repo\\sess";
+const SHORT_WT = "C:\\Users\\SAMPLE~1\\.monad\\worktrees\\repo\\sess";
 
 function volume(): FakeFs {
   return new FakeFs("win32")
-    .dir(HOME, { short: "AARONC~1" })
+    .dir(HOME, { short: "SAMPLE~1" })
     .dir(`${WT}\\src`)
     .file(`${WT}\\inside.ts`)
     .file(`${WT}\\package.json`, { short: "PACKAG~1.JSO" })
@@ -77,8 +77,8 @@ describe("scout section 12, containment, through an injected win32 host", () => 
   test("the drive letter case of the location: allowed inside, never an escape", () => {
     expect(at(`c${WT.slice(1)}\\inside.ts`)).toEqual([`c${WT.slice(1)}\\inside.ts`, "allow"]);
     expect(at(`c${WT.slice(1)}\\new.ts`)).toEqual([`c${WT.slice(1)}\\new.ts`, "allow"]);
-    expect(at("c:\\Users\\Aaron Character\\outside folder\\secret.txt")).toEqual([
-      "c:\\Users\\Aaron Character\\outside folder\\secret.txt",
+    expect(at("c:\\Users\\Sample Account\\outside folder\\secret.txt")).toEqual([
+      "c:\\Users\\Sample Account\\outside folder\\secret.txt",
       "reject",
     ]);
   });
@@ -111,7 +111,7 @@ describe("scout section 12, containment, through an injected win32 host", () => 
     expect(at(`${SHORT_WT}\\inside.ts`)).toEqual([`${SHORT_WT}\\inside.ts`, "allow"]);
     expect(at(`${WT}\\inside.ts`, SHORT_WT)).toEqual([`${WT}\\inside.ts`, "allow"]);
     expect(at(`${SHORT_WT}\\new.ts`, SHORT_WT)[1]).toBe("allow");
-    expect(at("C:\\Users\\AARONC~1\\OUTSID~1\\secret.txt")[1]).toBe("reject");
+    expect(at("C:\\Users\\SAMPLE~1\\OUTSID~1\\secret.txt")[1]).toBe("reject");
   });
 
   test("a \\\\?\\ path inside is rejected (fail closed), and so is one with ..", () => {
@@ -269,15 +269,15 @@ describe("default trust on win32 for a directory spelled another way", () => {
     for (const cwd of [
       WT,
       `c${WT.slice(1)}`,
-      "C:\\USERS\\AARON CHARACTER\\.MONAD\\WORKTREES\\REPO\\SESS",
-      "c:\\users\\aaron character\\.monad\\worktrees\\repo\\sess\\src",
+      "C:\\USERS\\SAMPLE ACCOUNT\\.MONAD\\WORKTREES\\REPO\\SESS",
+      "c:\\users\\sample account\\.monad\\worktrees\\repo\\sess\\src",
       SHORT_WT,
       `${SHORT_WT}\\not-yet`,
-      "C:/Users/Aaron Character/.monad/worktrees/repo/sess",
+      "C:/Users/Sample Account/.monad/worktrees/repo/sess",
     ]) {
       expect([cwd, manager.createRecord({ cwd }).trust]).toEqual([cwd, "untrusted"]);
     }
-    for (const cwd of [`${HOME}\\repo`, "c:\\users\\aaron character\\repo", "C:\\Users\\AARONC~1\\repo"]) {
+    for (const cwd of [`${HOME}\\repo`, "c:\\users\\sample account\\repo", "C:\\Users\\SAMPLE~1\\repo"]) {
       expect([cwd, manager.createRecord({ cwd }).trust]).toEqual([cwd, "trusted"]);
     }
     close();
