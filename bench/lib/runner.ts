@@ -104,6 +104,8 @@ interface Attempt {
   /** What the harness itself counted. Only a cross-check, never in a row. */
   harness_count: { input: number | null; cached: number | null; output: number | null } | null;
   ended_at: string;
+  /** Why the run ended with this try, when it did. */
+  stop?: string;
 }
 
 /** The run cannot go on now. Nothing is lost, and the same command goes on later. */
@@ -203,7 +205,9 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
    * than one task has been tried since something last did. Such a round says
    * nothing about its trials, so it does not count. One task alone may just be
    * impossible here, and its tries do count, or the run would never end. The same
-   * goes for a repair, where only trials are left that failed before.
+   * goes for a repair, where only trials are left that failed before, and for a
+   * round that a try ended by stopping the run: that try would be first again at
+   * every start, and nothing after it would ever be tried.
    */
   function countTries(): { tries: Map<string, number>; machineFailed: boolean } {
     // An agent that ran out of memory had everything it needed up to then.
@@ -220,7 +224,8 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       const last = round.findLastIndex(worked);
       if (last >= 0) triedInVain = new Set();
       for (const attempt of round.slice(last + 1)) triedInVain.add(attempt.task_id);
-      machineFailed = last < 0 && !round[0]!.repeat && triedInVain.size > 1 && manifest.repairs.length === 0;
+      const cut = round.some((attempt) => attempt.stop !== undefined);
+      machineFailed = !cut && last < 0 && !round[0]!.repeat && triedInVain.size > 1 && manifest.repairs.length === 0;
       if (machineFailed) continue;
       for (const attempt of round) tries.set(trialKey(attempt), (tries.get(trialKey(attempt)) ?? 0) + 1);
     }
@@ -487,6 +492,7 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
         ? { input: own.n_input_tokens, cached: own.n_cache_tokens, output: own.n_output_tokens }
         : null,
       ended_at: new Date().toISOString(),
+      ...(stop ? { stop } : {}),
     };
     rmSync(configPath, { force: true });
     if (plan.split === "holdout") await discardJob(jobDir);

@@ -710,6 +710,44 @@ describe("a machine in trouble stops the run, without a row for what it spoiled"
     expect(rows()).toMatchObject([{ passed: false, error: "infrastructure: the disk ran full during a trial" }]);
   });
 
+  test("a full disk counts also as the first try of a round after tasks that never worked", async () => {
+    /** Starts the run again, as something that watches it would, until it finishes. */
+    const untilFinished = async (setup: Setup): Promise<number> => {
+      for (let starts = 1; starts <= 20; starts++) {
+        free = 50e9;
+        if ((await go(setup)) === undefined) return starts;
+      }
+      throw new Error("the run never finished");
+    };
+    const full = "infrastructure: the disk ran full during a trial";
+    // One task cannot start here, and the next one fills the disk.
+    behave = (call) => (call.task === ids()[0] ? "setup-failure" : "asked");
+    during = () => {
+      free = 0.5e9;
+    };
+    expect(await untilFinished({ tasks: 2, batchSize: 1 })).toBe(4);
+    expect(calls.filter((call) => call.task === ids()[1])).toHaveLength(3);
+    expect(rows()[1]).toMatchObject({ task_id: ids()[1], error: full });
+
+    // The first two of a batch fill the disk, and the third, which works, is reached.
+    rmSync(rowsPath(join(root, "results"), name));
+    rmSync(manifestPath(join(root, "results"), name));
+    rmSync(join(root, "jobs"), { recursive: true });
+    calls = [];
+    const fills = (call: Call) => ids().indexOf(call.task) < 2;
+    behave = (call) => (fills(call) ? "asked" : "pass");
+    during = (call) => {
+      if (fills(call)) free = 0.5e9;
+    };
+    await untilFinished({ tasks: 3, batchSize: 3 });
+    expect(calls.map((call) => ids().indexOf(call.task)).toSorted()).toEqual([0, 0, 0, 1, 1, 1, 2]);
+    expect(rows().map((row) => [ids().indexOf(row.task_id), row.error])).toEqual([
+      [2, null],
+      [0, full],
+      [1, full],
+    ]);
+  });
+
   test("but not a fault that passes", async () => {
     waitMs = 2000;
     const soon = (repair: () => void) => setTimeout(repair, 50);
