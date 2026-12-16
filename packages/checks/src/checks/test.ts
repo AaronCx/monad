@@ -139,6 +139,16 @@ export async function checkTest(config: TestCheckConfig): Promise<CheckResult> {
   try {
     const result = await runCommand(command.split(/\s+/), { cwd, timeoutMs: timeoutSeconds * 1000 });
 
+    if (result.notStarted !== undefined) {
+      return {
+        type: "test",
+        status: "fail",
+        title: "Test Runner",
+        summary: `Test command could not start: ${result.notStarted}`,
+        details: { command, error: result.notStarted },
+      };
+    }
+
     if (result.timedOut) {
       return {
         type: "test",

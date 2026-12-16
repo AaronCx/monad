@@ -10,6 +10,11 @@ export interface RunResult {
   stderr: string;
   /** True when it was killed because its time ran out; exitCode is then -1. */
   timedOut: boolean;
+  /**
+   * Why it never started, when it did not: no such program, no permission to
+   * run it, no such directory. exitCode is then 1.
+   */
+  notStarted?: string;
 }
 
 export interface RunOptions {
@@ -48,11 +53,17 @@ export function runCommand(argv: readonly string[], options: RunOptions): Promis
           resolve({ exitCode: -1, stdout: stdout || "", stderr: stderr || "", timedOut: true });
           return;
         }
+        // An errno name (ENOENT, EACCES) and no exit status or signal: it never
+        // ran. Node's own codes (ERR_*) come from one that did.
+        const code = error?.code;
+        const notStarted =
+          typeof code === "string" && !code.startsWith("ERR_") && child.exitCode === null && child.signalCode === null;
         resolve({
-          exitCode: error ? Number(error.code) || child.exitCode || 1 : 0,
+          exitCode: error ? Number(code) || child.exitCode || 1 : 0,
           stdout: stdout || "",
           stderr: stderr || "",
           timedOut: false,
+          ...(notStarted ? { notStarted: error?.message ?? code } : {}),
         });
       },
     );

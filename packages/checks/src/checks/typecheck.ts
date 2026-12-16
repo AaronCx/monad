@@ -171,6 +171,16 @@ export async function checkTypecheck(config: TypecheckCheckConfig): Promise<Chec
   try {
     const result = await runCommand(argv, { cwd, timeoutMs: timeoutSeconds * 1000, env });
 
+    if (result.notStarted !== undefined) {
+      return {
+        type: "typecheck",
+        status: "fail",
+        title: "Type Check",
+        summary: `Type check command could not start: ${result.notStarted}`,
+        details: { command, error: result.notStarted },
+      };
+    }
+
     if (result.timedOut) {
       return {
         type: "typecheck",

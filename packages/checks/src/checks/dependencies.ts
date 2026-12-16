@@ -240,6 +240,8 @@ export async function checkDependencies(
     const inputs =
       context.trust === "trusted" ? undefined : await mkdtemp(join(tmpdir(), "monad-audit-inputs-"));
     const auditDir = inputs ?? cwd;
+    /** Why an auditor never started, for the issue that says no audit ran. */
+    const unstarted: string[] = [];
 
     try {
       if (inputs !== undefined) {
@@ -252,10 +254,16 @@ export async function checkDependencies(
       // (or, on a bun-only repo, npm's) schema. Fall back to npm audit only when
       // bun produced no JSON at all (older bun / not installed).
       const bunAudit = await runCommand(["bun", "audit", "--json"], { cwd: auditDir });
+      if (bunAudit.notStarted !== undefined) {
+        unstarted.push(`bun could not start: ${bunAudit.notStarted}`);
+      }
       if (printedJson(bunAudit.stdout)) {
         auditFindings = parseBunAuditJson(bunAudit.stdout);
       } else {
         const npmAudit = await runCommand(["npm", "audit", "--json"], { cwd: auditDir });
+        if (npmAudit.notStarted !== undefined) {
+          unstarted.push(`npm could not start: ${npmAudit.notStarted}`);
+        }
         const report = printedJson(npmAudit.stdout);
         // npm says in JSON too that it has no result.
         if (!report || !("vulnerabilities" in report || "advisories" in report)) {
@@ -264,8 +272,9 @@ export async function checkDependencies(
         auditFindings = parseNpmAuditJson(npmAudit.stdout);
       }
     } catch {
+      const why = unstarted.length > 0 ? `: ${unstarted.join("; ")}` : "";
       issues.push({
-        message: "Could not run dependency audit (neither bun audit nor npm audit gave a result)",
+        message: `Could not run dependency audit (neither bun audit nor npm audit gave a result${why})`,
         severity: "low",
       });
     } finally {

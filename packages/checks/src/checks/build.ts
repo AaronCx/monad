@@ -43,7 +43,20 @@ export async function checkBuild(config: BuildCheckConfig): Promise<CheckResult>
   const command = config.command ?? (hasPackageJson ? "bun run build" : "swift build");
 
   try {
-    const { exitCode, stdout, stderr, timedOut } = await runCommand(command.split(/\s+/), { cwd, timeoutMs });
+    const { exitCode, stdout, stderr, timedOut, notStarted } = await runCommand(command.split(/\s+/), {
+      cwd,
+      timeoutMs,
+    });
+
+    if (notStarted !== undefined) {
+      return {
+        type: "build",
+        status: "fail",
+        title: "Build Verifier",
+        summary: `Build command could not start: ${notStarted}`,
+        details: { command, error: notStarted },
+      };
+    }
 
     if (timedOut) {
       return {

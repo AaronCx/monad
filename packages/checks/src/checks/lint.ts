@@ -225,6 +225,16 @@ export async function checkLint(
   try {
     const result = await runCommand(argv, { cwd, env });
 
+    if (result.notStarted !== undefined) {
+      return {
+        type: "lint",
+        status: "fail",
+        title: "Lint & Type Check",
+        summary: `Lint command could not start: ${result.notStarted}`,
+        details: { command, error: result.notStarted },
+      };
+    }
+
     if (result.exitCode === 0) {
       return {
         type: "lint",
