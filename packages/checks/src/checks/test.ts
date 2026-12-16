@@ -142,7 +142,7 @@ export async function checkTest(config: TestCheckConfig): Promise<CheckResult> {
     if (result.notStarted !== undefined) {
       return {
         type: "test",
-        status: "fail",
+        status: config.severity === "warn" ? "warn" : "fail",
         title: "Test Runner",
         summary: `Test command could not start: ${result.notStarted}`,
         details: { command, error: result.notStarted },

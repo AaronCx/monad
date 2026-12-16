@@ -37,18 +37,28 @@ test("runCommand says why a command never started, and only then", async () => {
 });
 
 test.each([
-  ["lint", "Lint command could not start"],
-  ["typecheck", "Type check command could not start"],
-  ["build", "Build command could not start"],
-  ["test", "Test command could not start"],
-] as const)("%s names a command that could not start, and why", async (check: CheckType, summary) => {
+  ["lint", "Lint command could not start", "fail"],
+  ["typecheck", "Type check command could not start", "fail"],
+  ["build", "Build command could not start", "fail"],
+  // Failing tests warn unless the config says otherwise, and so do these.
+  ["test", "Test command could not start", "warn"],
+] as const)("%s names a command that could not start, and why", async (check: CheckType, summary, status) => {
   writeFileSync(join(dir, "package.json"), "{}\n");
   const config = { checks: { [check]: { enabled: true, command: MISSING } } } as Partial<PipelineConfig>;
   const files = [{ path: "a.ts", status: "added" as const, content: "export {};\n" }];
   const { checks } = await runChecks({ cwd: dir, files, config, trust: "trusted", profile: "full", only: [check] });
-  expect(checks[0]?.status).toBe("fail");
+  expect(checks[0]?.status).toBe(status);
   expect(checks[0]?.summary).toStartWith(`${summary}: `);
   expect(checks[0]?.summary).toContain(MISSING);
+});
+
+test.each(["warn", "fail"] as const)("a test command that could not start takes severity %s, as one that fails does", async (severity) => {
+  writeFileSync(join(dir, "package.json"), "{}\n");
+  for (const command of [MISSING, `${process.execPath} run ${MISSING}`]) {
+    const config = { checks: { test: { enabled: true, command, severity } } } as Partial<PipelineConfig>;
+    const { checks } = await runChecks({ cwd: dir, files: [], config, trust: "trusted", profile: "full", only: ["test"] });
+    expect([command, checks[0]?.status]).toEqual([command, severity]);
+  }
 });
 
 test("the dependency audit names an auditor that could not start", async () => {
