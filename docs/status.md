@@ -27,15 +27,17 @@ cannot start now says why. Baseline findings 1 and 2 are closed.
 
 The brief's fix was the start. The independent verify pass and its recheck found three more ways
 for the pull request's code to run through an untrusted tool (a bun started under another name, a
-check run in a subdirectory, a link the pull request commits); all three are fixed. The cost is
-real: on a machine without biome, tsc or ruff installed globally, which includes the development
-Mac, untrusted lint and typecheck are always skipped (owner decision 1, below). Decision record
-0009, "Untrusted tools come from outside the worktree", has the reproductions, the rule and the
-residuals.
+check run in a subdirectory, a link the pull request commits); all three are fixed. A final review
+of the last fix found two more at bar A: another spelling of the link route (a PATH entry ending
+in a separator) and a trusted test check that now fails where `severity: warn` made it warn.
+TODO-FINAL-A. The cost is real: on a machine without biome, tsc or ruff installed globally,
+which includes the development Mac, untrusted lint and typecheck are always skipped (owner
+decision 1, below). Decision record 0009, "Untrusted tools come from outside the worktree", has
+the reproductions, the rule and the residuals.
 
 ### Gates
 
-Measured on the development Mac (bun 1.3.10) at the head of the branch, under `nice`.
+Measured on the development Mac (bun 1.3.10) at the branch's last code commit, under `nice`.
 
 | Command | Result |
 |---|---|
@@ -44,6 +46,11 @@ Measured on the development Mac (bun 1.3.10) at the head of the branch, under `n
 | `bun run typecheck` | ok, 6 of 6 packages |
 | `bun test` | 1237 pass, 18 skip, 0 fail (1255 tests, 99 files). Unit 2 had 1203 pass, 17 skip (1220 tests, 97 files); the new skip is a Windows-only test |
 | `bun run build` | ok, 2 of 2 tasks |
+
+During the fixes, one full `bun test` had two tests in
+`packages/backends/test/vendor-session-options.test.ts`, which imports nothing from
+`packages/checks`, hit their 5 s limit at a load average of 40; both passed alone and in the next
+full run.
 
 The live acceptance scripts were not run for this unit. Its changes are in `packages/checks`; the
 review's untrusted path through monadd is covered by `apps/daemon/test/review.test.ts`, which now
@@ -92,7 +99,8 @@ as the control test shows: bunx is unchanged, monad no longer uses it there.
 
 ### What changed
 
-13 commits, all in `packages/checks` but for one daemon test and `docs/checks.md`:
+13 commits before the docs, all in `packages/checks` but for one daemon test and
+`docs/checks.md`; then decision record 0009, this file and the README's untrusted-review list:
 
 - **One `runCommand`** (`packages/checks/src/exec.ts`) replaces five launchers: a copy in
   `dependencies.ts`, `lint.ts`, `typecheck.ts` and `test.ts`, and an inline one in `build.ts`. It
@@ -103,7 +111,7 @@ as the control test shows: bunx is unchanged, monad no longer uses it there.
 - **A command that cannot start says why.** "Lint command could not start: <reason>" and the same
   for typecheck, build and test, with the system's reason (ENOENT, EACCES); the dependency audit
   names an auditor that could not start in the issue that says no audit ran. Failing stays
-  failing.
+  failing; the final review found one status that did change (F3, below).
 - **`resolveTool(name, { trust, cwd })`** decides how a detected lint or typecheck tool starts.
   Trusted: `bunx` for biome, tsc and eslint, the bare name for the rest, the daemon's environment,
   as before. Untrusted, as decision record 0009 states the rule: never bunx; the tool only from
@@ -152,8 +160,16 @@ as the control test shows: bunx is unchanged, monad no longer uses it there.
 ### How it was verified
 
 `resolveTool` decides what an untrusted run executes, a security boundary, so the brief's
-independent verify pass applied (rule 3), with the merge bar of Unit 2's last rounds (quoted in
-the Unit 2 section): A blocks the merge and is fixed here, B is deferred with a unit.
+independent verify pass applied (rule 3). The merge bar was Unit 3's own, set before the verify
+pass:
+
+- A, blocks the merge and is fixed here: in an untrusted run, content the pull request controls
+  decides what program runs, or runs, or writes outside the worktree; a rule weaker than on Unit
+  2's code; trusted behaviour changed; a skipped check shown as a pass with nothing said; a test
+  weakened.
+- B, everything else: deferred in writing with a unit.
+
+What ran, in order:
 
 - The implementer ran the four gates before every commit, and checked the new tests by breaking
   the code: making untrusted resolution return the trusted answer fails 9 of them, accepting every
@@ -166,13 +182,25 @@ the Unit 2 section): A blocks the merge and is fixed here, B is deferred with a 
   of the new or changed tests failed with the code from before the fixes; `packages/checks` 598
   pass, 4 skip, 0 fail in its copy). 2 findings: N1 at bar A, N2 at bar B.
 - **N1 fixed** after the recheck, with a test that also shows the same directory used when it is
-  named by a path that never enters the checkout. TODO-REVIEW.
+  named by a path that never enters the checkout.
+- **Final review** of the N1 fix and of the whole diff against main, by a reviewer that wrote
+  none of the unit, with real links against the real resolveTool: the N1 case in its spellings,
+  link chains in and out of the checkout, loops, letter case and a subdirectory held; Homebrew,
+  nvm-style, `/usr/bin` and linked PATH entries resolve as before; about 27 ms a call on a
+  132-entry PATH. Trusted argv and environment unchanged, no test weakened, nothing shipped that
+  should not. 4 findings: F1 and F3 at bar A, F2 and F4 at bar B (decision record 0009 has each).
+  F1: a PATH entry ending in a separator, or with `//` after a name, hides a user's link there
+  from the walk, so a link the pull request commits below it picks the directory again (measured
+  again while these docs were checked). F3: a test check whose command cannot start now fails
+  under `severity: warn`, where it warned before, and no commit said so. TODO-FINAL-A. F2 is
+  deferred below; F4 (`docs/checks.md` still gave the old rule) is fixed in these docs.
 
-In all, 2 review passes and 6 findings: 3 at bar A, all fixed; 3 at bar B, deferred below. While
-writing this section, at the head of the branch: the control test file passed (26 pass, 1 skip,
-0 fail on macOS), reproduction 2 of decision record 0009 wrote no canary, finding N2 still wrote
-its canary (as expected; deferred), and one more narrow case was found and is listed under
-Deferred (a link target holding `..`).
+In all, 3 review passes and 10 findings: 5 at bar A (A1, A2 and N1 fixed; F1 and F3
+TODO-FINAL-A); 5 at bar B (B1, B2, N2 and F2 deferred below; F4 fixed in the docs). While writing
+these docs, at the head of the branch: the control test file passed (26 pass, 1 skip, 0 fail on
+macOS), reproduction 2 of decision record 0009 wrote no canary, finding N2 still wrote its canary
+(as expected; deferred), and the narrow case F2 (a link target holding `..`) was found on its
+own, at the same time as the final review found it.
 
 ### Tests skipped per OS
 
@@ -189,9 +217,11 @@ Deferred (a link target holding `..`).
 | B1: the run summary under the checks table gives a skipped check a check mark and counts it in "N passed" | the table and the summary's own line for the check say "skipped" with the reason, so nothing is hidden | a checks reporting unit in R2 |
 | B2: in an untrusted run a `biome.json` `extends` may name any absolute file the daemon user can read; Biome quotes it in stderr, which MCP run_checks hands to the review agent | a read, not a run or a write, and there before Unit 3; check ruff's `extend` the same way | R2 hardening, an owner decision, before R5's GitHub App posts on its own |
 | monad's own git with a relative entry on the daemon's PATH runs a `git` in the worktree (measured with a stand-in name) | needs a relative PATH entry; older than Unit 3 | R2 hardening |
-| A link on PATH whose target names a link into the worktree and then `..` (`x/../y`) is judged by where it lands; measured while writing these docs, with the user's own links outside the checkout | a pull request cannot make a link outside the checkout | R2 hardening |
+| F2 (final review): a link on PATH whose target names a link into the worktree and then `..` (`x/../y`) is judged by where it lands, so a directory the pull request's link chose can be used; measured by the final review and again while writing these docs, with the user's own links outside the checkout. Same class, read only: a Windows junction whose target is a volume GUID path is not read as a link | a pull request cannot make a link outside the checkout, so it needs a user link that enters the checkout and leaves with `..`; the suggested fix refuses a link target with `..` after a named segment | R2 hardening |
+| A Linux bind mount, or another alias a real path cannot see, makes a PATH entry into the worktree look outside (inferred, verify pass) | needs the daemon's PATH to name a fresh review worktree through the alias | R2 hardening |
+| The audit starts `npm` by name beside copies of the pull request's `package.json`; if that npm is a corepack shim, the `packageManager` field (which corepack takes as a URL too) would choose the program (inferred, verify pass; no corepack here) | needs `corepack enable npm`; older than Unit 3 | R2 hardening |
 | monadd started from a direnv shell in the user's own checkout has that checkout's `node_modules/.bin` on PATH, which lies outside a review worktree (inferred) | within the rule; a toolchain monad owns would replace monadd's PATH | owner decision 1 |
-| On Windows a DLL loaded by name is looked for in the worktree (not measured); volta's Windows shims are copies in a directory named `bin`, which the shim rule misses (inferred) | not measured on Windows | owner decision 2; R2 hardening for volta |
+| On Windows a DLL loaded by name is looked for in the worktree, and whether a Bun shim's own search for node honours NoDefaultCurrentDirectoryInExePath is unknown (both not measured); volta's Windows shims are copies in a directory named `bin`, which the shim rule misses (inferred) | not measured on Windows | owner decision 2; R2 hardening for volta |
 | A bun older than 1.2.15 (or 1.3.3 for `.env`) that a wrapper starts, a compiled program that a wrapper or a Windows Bun shim starts, and an absolute interpreter in a `#!` line have only BUN_OPTIONS against them (inferred) | the tool's own file and its node are checked; what a wrapper starts is not | owner decision 2, else R2 hardening |
 | The checkout's top is found by its `.git` entry, so GIT_DIR with GIT_WORK_TREE, or a run inside an initialized submodule, is bounded lower (inferred) | review worktrees and normal clones have the entry | R2 hardening |
 | The review playbook appends "dependencies were not installed for this untrusted PR ..." to the summary of a skipped lint or typecheck, which misstates why it skipped | the table cell shows the skip's own reason | a later checks unit |
@@ -217,8 +247,8 @@ Deferred (a link target holding `..`).
    directory, searched explicitly instead of monadd's PATH. Until then they skip on the development
    Mac.
 2. **A neutral working directory for untrusted tools**: a monad-made directory, with the config
-   and file paths passed explicitly. It closes the wrapper (N2), Windows DLL search and
-   version-manager classes at once.
+   and file paths passed explicitly. It closes the wrapper (N2), Windows current-directory search
+   (DLLs, a Bun shim's node) and version-manager classes at once.
 3. **Trusted `bunx biome`**: keep it, or use `bunx --no-install`, or `bunx --package
    @biomejs/biome biome`.
 4. **pyright on untrusted pull requests** stays refused until someone shows, with the pyright monad
@@ -1460,13 +1490,16 @@ These are outside the brief's list. Each goes to the unit named, with a regressi
     things changed at both levels, each named in its commit: a command that cannot start fails
     with its reason, the merged `runCommand` takes the majority answer where the copies disagreed
     (more than 10 MiB of lint output, a build killed by a signal), and the checks table shows a
-    skipped check as skipped.
+    skipped check as skipped. The final review found a fourth that no commit named: a test check
+    whose command cannot start fails even under `severity: warn` (F3). TODO-FINAL-A.
 28. **pyright.** The brief does not name it. Unit 2 let untrusted runs start pyright as "config is
     data"; once the tool is the one resolveTool finds, that had to be shown for that pyright, and
     none is installed here to show it with, so Unit 3 refuses it (owner decision 4).
-29. **"Independent verify pass required."** One verify pass and one recheck of its fixes, both by
-    reviewers that wrote none of the code, under the merge bar of Unit 2's last rounds (reading
-    20). The recheck's bar A finding was fixed after it.
+29. **"Independent verify pass required."** One verify pass, one recheck of its fixes, and a
+    final review of the last fix and the whole diff, each by a reviewer that wrote none of the
+    code, under a merge bar of Unit 3's own set before the first of them (quoted in the Unit 3
+    section). The recheck's bar A finding was fixed after it; the final review's two:
+    TODO-FINAL-A.
 
 ## Open blockers
 

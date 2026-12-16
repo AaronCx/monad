@@ -913,9 +913,10 @@ from source with `bun` still loads both.
 R1 Unit 3 closed the hole that "Detection is a decision" left open: an untrusted run started the
 allowed detections through `bunx`, and bunx runs a program the pull request commits. Labels:
 MEASURED names a run with a canary file on the development Mac (macOS 27.2.1, bun 1.3.10,
-2026-12-16), by the unit's implementer, its fixer or its two reviewers, or a test in the
-repository; READ names Bun's source; RULE names the monad file and function; INFERRED is a
-reading of code that was not run. Owner decisions are numbered as in docs/status.md, Unit 3.
+2026-12-16), by the unit's implementer, its fixer, its three reviewers or the writer of these
+docs, or a test in the repository; READ names Bun's source; RULE names the monad file and
+function; INFERRED is a reading of code that was not run. Owner decisions are numbered as in
+docs/status.md, Unit 3.
 
 ### Before the fix
 
@@ -932,10 +933,10 @@ MEASURED, on Unit 2's code unless said otherwise:
    "Lint check passed (biome, 1 file(s))" and "Type check passed (tsc)". `monad checks
    --untrusted --base main --only lint,typecheck` (run from source) wrote both and exited 0.
 3. The preload route. The pull request commits a `bunfig.toml` whose `preload` writes a canary.
-   The PATH of the process running the checks holds the repository's own `node_modules/.bin`
-   (biome and tsc are `#!/usr/bin/env node` scripts there) and no node. The same untrusted run
-   wrote the canary: bunx started the tools with bun, which ran the worktree's preload. With node
-   on PATH there was no canary. Outside monad, a `#!/usr/bin/env bun` script run with the
+   The PATH of the process running the checks holds a `node_modules/.bin` outside the worktree
+   (monad's own, where biome and tsc are `#!/usr/bin/env node` scripts) and no node. The same
+   untrusted run wrote the canary: bunx started the tools with bun, which ran the worktree's
+   preload. With node on PATH there was no canary. Outside monad, a `#!/usr/bin/env bun` script run with the
    worktree as its directory ran the preload, and so did a `#!/usr/bin/env node` script whose
    node was a link to bun.
 4. After the first fixes, the verify pass found three more ways to start bun (finding A1). In
@@ -950,8 +951,8 @@ MEASURED, on Unit 2's code unless said otherwise:
    `packages/foo/src/a.ts`. `monad checks --untrusted --base main --only typecheck`, run from
    `packages/foo` with `<checkout>/node_modules/.bin` on PATH, printed "Type check passed (tsc)",
    exited 0 and wrote the canary. Containment was measured against the subdirectory. That PATH
-   entry is what direnv's `PATH_add node_modules/.bin` gives, and what `bun run`, bunx, npx and
-   `npm exec` add for every parent directory.
+   entry is what direnv's `PATH_add node_modules/.bin` gives, and what `bun run` adds for every
+   parent directory.
 6. Through a link the pull request commits (finding N1, from the recheck, after the fixes for A1
    and A2). With `node_modules` committed as a link to a directory outside the checkout and
    `<checkout>/node_modules/.bin` on PATH, the entry's real path lay outside, so it was kept, and
@@ -967,15 +968,17 @@ for every tool they detect:
   daemon's environment.
 - Untrusted: never bunx, and nothing reached through the worktree.
   - The worktree is the top of the checkout that holds `cwd`: the nearest directory at or above
-    its real path with a `.git` entry, or `cwd` when there is none. Git checks out no path named
-    `.git`, so the pull request cannot put one lower.
+    its real path with a `.git` entry, or that real path when there is none. Git checks out no
+    path named `.git`, so the pull request cannot put one lower.
   - The tool is looked up only in the PATH entries that are absolute (on Windows a drive path,
     elsewhere one with no backslash), have no `..` segment, exist, and are reached without
     passing through the worktree (leadsThrough). That is: the entry, and each directory above it
     as written, lies outside the worktree once resolved, and so does every link on the way. A
     link's target is read from the real directory the link is in and walked the same way, up to
     40 links; more counts as through. The comparison is folded as loosely as a filesystem may
-    fold names, so the engine's "unsure" counts as inside.
+    fold names, so the engine's "unsure" counts as inside. (The walk goes up with `dirname` from
+    the entry as written, so a link whose name a trailing or doubled separator follows is never
+    read as a link: the final review's F1, below.)
   - The tool must be reached the same way, and on Windows its real path must end in `.exe`.
   - A script whose `#!` line names bun is refused. One that names node is refused when no node
     is found the same way, or when that node is bun (its real name is bun, it lies in a
@@ -1005,7 +1008,8 @@ for every tool they detect:
   run_checks all print, shows "skipped: <reason>" (RULE packages/checks/src/render.ts,
   formatChecksTable).
 - pyright is refused (table above). A command that cannot start fails its check with the system's
-  reason, at every trust level.
+  reason, at every trust level. For a test check with `severity: warn` that was a warning before
+  this unit (the final review's F3, below).
 
 ### After the fix
 
@@ -1035,8 +1039,8 @@ and needs no network:
   C# program the .NET Framework's csc.exe builds) runs under bunx itself and under monad's
   trusted run, and never under the untrusted run, also with that directory on PATH as an
   absolute, a relative, an empty and a `.` entry. The same holds for tsc.
-- The same holds for a check run in a subdirectory with the checkout's `node_modules/.bin` on
-  PATH.
+- A check run in a subdirectory, with the checkout's `node_modules/.bin` on PATH, does not run
+  the committed tsc either.
 - A PATH directory reached through a link in the worktree, named from inside the worktree or from
   outside it, is not used, while the same directory named by a path that never enters the
   worktree is (on Windows the links are junctions). On POSIX a tool, or its node, reached through
@@ -1054,8 +1058,9 @@ installed globally (owner decision 1).
 
 The dependency audit is unchanged. It runs `bun audit` or `npm audit` by name with the daemon's
 environment, in a monad-made directory that holds only copies of manifests and lockfiles. No pull
-request file can be the program found or its interpreter, and the user's own registry
-configuration, with the variables it names, keeps working.
+request file can be the program found or its interpreter, unless that npm is a corepack shim
+(residuals, below), and the user's own registry configuration, with the variables it names, keeps
+working.
 
 ### The independent verify pass
 
@@ -1067,7 +1072,39 @@ a link or a chain of two, and as a relative, empty or `~` entry). It filed 4 fin
 merge bar's level A (A1 and A2 above, both fixed, each with tests that fail without the fix) and 2
 at level B (deferred, below). A recheck of the fixes found A1 and A2 closed (7 of the new or
 changed tests failed with the code from before the fixes) and filed 2 more: N1 at level A, fixed
-after it, and N2 at level B, deferred. The merge bar is the one from R1 Unit 2 (docs/status.md).
+after it, and N2 at level B, deferred. The merge bar is Unit 3's own, set before the verify pass
+and quoted in docs/status.md, Unit 3.
+
+The N1 fix had an independent review of its own: a final review, by a reviewer that wrote none of
+the unit, of that fix and of the whole diff against main. It called the real resolveTool with real
+links. Held: the N1 case and its trailing-slash and double-slash spellings, relative and absolute
+link targets, a chain that enters the checkout and leaves it again, a PATH entry whose parent is a
+link into the checkout, loops (dropped in under a millisecond), other letter case and the `/tmp`
+spelling, a check run from a subdirectory, and a script's node reached only through a link the
+pull request commits. Ordinary tools resolve as before: Homebrew's links into its Cellar, an
+nvm-style `bin/tsc` link to a node script, `/usr/bin` and `/bin`, a PATH entry that is itself a
+link, and a stow-style `~/bin`. On a 132-entry PATH resolveTool took about 27 ms a call, against
+2.4 ms before the fix; it runs twice per review. Trusted argv and environment were unchanged, no
+test was weakened, and nothing ships that should not. It filed 4 findings:
+
+- F1, level A, reproduced: a PATH entry that ends in a separator, or has `//` right after a name,
+  hides that name from the walk, so a user's own link there into the checkout is never followed,
+  and a link the pull request commits below it picks the directory outside that an untrusted tool,
+  or its node, comes from. With a user link to `<checkout>/node_modules/.bin` on PATH written as
+  `<link>/`, the tsc at the end of the pull request's `node_modules` link resolved (measured again
+  while these docs were checked). The suggested fix walks `resolve(entry)` instead of the entry as
+  written. TODO-FINAL-A.
+- F2, level B, reproduced: a link target is joined as written, so `name/..` folds before `name` is
+  followed, where the system follows `name` first. A user link whose target enters the checkout
+  through the pull request's link and leaves it with `..` reaches a directory the pull request
+  chose, and the walk never sees the checkout. It needs such a link of the user's own; links the
+  pull request commits alone cannot use it. Deferred, below.
+- F3, level A, reproduced: a test check whose command cannot start now fails whatever
+  `severity` says. Before this unit it went down the exit 1 path, which gives a warning under
+  `severity: warn`, so a trusted `monad checks` with that setting and a missing runner now exits
+  1 where it exited 0. The commit that made the change did not say so. TODO-FINAL-A.
+- F4, level B: docs/checks.md still said "outside the worktree once links are followed". Fixed
+  in these docs.
 
 ### Residuals
 
@@ -1088,17 +1125,32 @@ Each names the unit or owner decision that takes it.
   the worktree as its directory. Bun looks a relative PATH entry up in the daemon's directory but
   runs it in the child's, and with such an entry the worktree's copy ran. It needs a relative
   entry on the daemon's PATH. R2 hardening.
-- MEASURED while this section was written: a link's target is joined to the real directory the
-  link is in before it is walked, so a target that names a link and then `..` (`x/../y`, where
-  `x` is a link into the worktree) is judged by where it lands, not by `x`. With such a link of
-  the user's own outside the worktree on PATH, and `y` a link out of the worktree, the tool at
-  the end was resolved. A pull request cannot make a link outside the worktree. R2 hardening.
+- MEASURED (the final review's F2, also found on its own while these docs were written): a link's
+  target is joined to the real directory the link is in before it is walked, so a target that
+  names a link and then `..` (`x/../y`, where `x` is a link into the worktree) is judged by where
+  it lands, not by `x`. With such a link of the user's own outside the worktree on PATH, the tool
+  at the end, in a directory the pull request's link chose, was resolved. A pull request cannot
+  make a link outside the worktree, so it needs a link of the user's own that enters the checkout
+  and leaves it with `..`. The suggested fix: refuse a link target with a `..` after a named
+  segment (a leading `..`, as Homebrew's and pnpm's links have, stays allowed). R2 hardening.
+- READ, same class (final review): on Windows a junction whose target is a volume GUID path
+  cannot be read as a link, so that step is not followed; the real-path check still covers where
+  it ends. Git cannot commit a junction. R2 hardening.
+- Inferred, not realistic (verify pass): a Linux bind mount, or any other alias a real path
+  cannot see, makes a PATH entry into the worktree look outside. It needs the daemon's PATH to
+  name a fresh review worktree through such an alias. R2 hardening.
+- Inferred, not run (verify pass; no corepack here): the audit starts `npm` by name, in a
+  directory that holds copies of the pull request's `package.json`. If that npm is a corepack
+  shim (after `corepack enable npm`), the `packageManager` field, which corepack also takes as a
+  URL, would choose the program. Older than Unit 3. R2 hardening.
 - Inferred: monadd started from a direnv shell in the user's own checkout has
   `<checkout>/node_modules/.bin` on its PATH. With a pull request's branch checked out there, that
   directory lies outside the review worktree and is used. Owner decision 1: a toolchain monad
   owns, searched in place of monadd's PATH, would close it.
 - Not measured: on Windows, a DLL a program asks for by name that is not in its own or the system
-  directories is looked for in the current directory, the worktree. Owner decision 2.
+  directories is looked for in the current directory, the worktree. Nor whether a Bun shim's own
+  search for node honours NoDefaultCurrentDirectoryInExePath, so that a `node.exe` in the
+  worktree cannot be the one it starts. Owner decision 2.
 - Inferred: volta's shims on Windows are copies in a directory named bin, which the shim rule
   misses. R2 hardening.
 - Trusted `bunx biome` still installs the unscoped npm `biome` when the repository has no Biome.

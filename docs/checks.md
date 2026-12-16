@@ -188,9 +188,9 @@ machine with no `biome`, `tsc` or `ruff` installed outside any repo, untrusted l
 are therefore always skipped. The checks table, wherever it is printed (the review report and its
 PR comment, the review prompt, `monad checks`, MCP `run_checks`), shows a skipped check as
 "skipped: <reason>", never a bare pass. In `monad checks` and MCP `run_checks` the run summary
-under the table gives the same reason, but its totals still count a skipped check among the
-passed ones. A command that could not start at
-all (no such program) fails its check with the system's reason.
+under the table says the check was skipped and why, but it still gives it a check mark and counts
+it among the passed ones. A command that could not start at all (no such program) fails its check
+with the system's reason.
 
 ## Untrusted reviews
 
