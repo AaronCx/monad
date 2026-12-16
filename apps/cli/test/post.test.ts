@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChangedFile } from "@aaroncx/checks";
+import { fileURLToPath } from "node:url";
+import { type ChangedFile, diffBetween } from "@aaroncx/checks";
 import type { ReviewReport } from "@aaroncx/protocol";
 import {
   anchorableLines,
+  anchorMap,
   buildReviewPayload,
   planReviewPost,
   postReview,
@@ -16,10 +19,12 @@ import {
  * monad review --post against a recording gh (MONAD_GH_BIN). No network, no
  * GitHub auth: the fixture script answers the reviews listing and stores what
  * was posted, so the same-head second run really goes through the
- * idempotence path.
+ * idempotence path. The script runs under the bun running these tests, the
+ * way `MONAD_GH_BIN="<bun> fake-gh.ts"` runs it, which works on every OS
+ * where a shebang script does not.
  */
 
-const FAKE_GH = new URL("./fixtures/fake-gh.ts", import.meta.url).pathname;
+const FAKE_GH = fileURLToPath(new URL("./fixtures/fake-gh.ts", import.meta.url));
 const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
 
 const PATCH = [
@@ -92,6 +97,52 @@ describe("anchorableLines", () => {
     );
     expect([...anchorableLines(patch)].sort((a, b) => a - b)).toEqual([1, 41, 42]);
   });
+
+  test("content lines of a CRLF file anchor exactly as LF ones do", () => {
+    const crlfContent = PATCH.split("\n")
+      .map((line) => (line.startsWith("@@") || line === "" ? line : `${line}\r`))
+      .join("\n");
+    expect([...anchorableLines(crlfContent)].sort((a, b) => a - b)).toEqual([1, 2, 3, 4]);
+  });
+
+  test("a fully CRLF-terminated patch: an empty context line still counts", () => {
+    const patch = ["@@ -1,3 +1,4 @@", " one", "", "+three", " four", ""].join("\r\n");
+    expect([...anchorableLines(patch)].sort((a, b) => a - b)).toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe("anchors for a file committed with CRLF line endings", () => {
+  test("every added and context line of the real diff anchors at its LF line number", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "monad-post-eol-"));
+    try {
+      // autocrlf off, so the CRLF bytes written are the bytes committed on
+      // every OS, whatever the machine's git config says.
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "core.autocrlf=false", ...args], {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: "fixture",
+            GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+            GIT_COMMITTER_NAME: "fixture",
+            GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+          },
+        }).trim();
+      git("init", "-q", "-b", "main");
+      writeFileSync(join(dir, "a.ts"), "one\r\n\r\nthree\r\nfour\r\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "base");
+      const base = git("rev-parse", "HEAD");
+      writeFileSync(join(dir, "a.ts"), "one\r\n\r\nthree\r\nadded\r\nfour\r\n");
+      git("commit", "-q", "-am", "head");
+      const files = await diffBetween(base, git("rev-parse", "HEAD"), dir);
+      expect(files[0]?.patch).toContain("+added\r\n");
+      expect([...(anchorMap(files).get("a.ts") ?? [])].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("planReviewPost", () => {
@@ -149,7 +200,6 @@ describe("postReview through MONAD_GH_BIN", () => {
   let dir: string;
 
   beforeAll(() => {
-    chmodSync(FAKE_GH, 0o755);
     dir = mkdtempSync(join(tmpdir(), "monad-fake-gh-"));
   });
 
@@ -169,7 +219,7 @@ describe("postReview through MONAD_GH_BIN", () => {
     get env() {
       return { ...process.env, FAKE_GH_DIR: dir };
     },
-    bin: FAKE_GH,
+    bin: [process.execPath, FAKE_GH],
     repo: "example/fixture",
     number: 7,
     headSha: HEAD_SHA,

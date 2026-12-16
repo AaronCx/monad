@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import {
   client,
@@ -11,6 +12,7 @@ import {
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * Real Claude end to end: monadd drives the actual claude-agent-acp using
@@ -23,7 +25,7 @@ import { createHttpStream } from "@aaroncx/engine/transport";
 
 const E2E = process.env.MONAD_E2E === "1";
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 let home = "";
 let cwd = "";
@@ -73,8 +75,8 @@ afterAll(async () => {
     daemon.kill("SIGTERM");
     await daemon.exited;
   }
-  rmSync(home, { recursive: true, force: true });
-  rmSync(cwd, { recursive: true, force: true });
+  await removeDir(home);
+  await removeDir(cwd);
 });
 
 describe("real Claude through monadd (MONAD_E2E=1)", () => {

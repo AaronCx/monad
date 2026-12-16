@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { diffBetween } from "@aaroncx/checks";
+import { SAFE_GIT_ARGS } from "@aaroncx/engine";
 import { methods } from "@agentclientprotocol/sdk";
 import {
   REPLAY_COUNT_META_KEY,
@@ -182,7 +183,7 @@ export function formatReviewReport(
 /** The repo root of the caller's cwd; worktrees are created from it. */
 export function repoRootOf(cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile("git", ["rev-parse", "--show-toplevel"], { cwd }, (error, stdout) => {
+    execFile("git", [...SAFE_GIT_ARGS, "rev-parse", "--show-toplevel"], { cwd }, (error, stdout) => {
       if (error) {
         reject(new Error(`${cwd} is not inside a git repository`));
       } else {

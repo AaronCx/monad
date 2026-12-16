@@ -2,8 +2,10 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, rmdir, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import nodePath, { dirname, join, resolve } from "node:path";
+import { requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "@aaroncx/checks";
 import type { TrustLevel } from "@aaroncx/protocol";
+import type { PathFlavor } from "./containment.ts";
 import { monadStateDir } from "./paths.ts";
 
 /**
@@ -57,6 +59,21 @@ function assertRefName(name: string, what: string): string {
 /** Overrides the bun binary the installer runs; tests point it at a script. */
 export const MONAD_BUN_BIN_ENV = "MONAD_BUN_BIN";
 
+/**
+ * The installer's command line: MONAD_BUN_BIN if set, else `bun`. A value
+ * naming an existing file is that one path, spaces and all. Anything else is
+ * split on whitespace like MONAD_BACKEND_CMD, so it can be a command such as
+ * `<bun> <fake-bun.ts>`, which runs on every OS where a shell script does
+ * not.
+ */
+export function bunCommand(env: Record<string, string | undefined> = process.env): string[] {
+  const override = env[MONAD_BUN_BIN_ENV]?.trim();
+  if (!override) {
+    return ["bun"];
+  }
+  return existsSync(override) ? [override] : override.split(/\s+/);
+}
+
 export type InstallStrategy = "auto" | "symlink" | "install" | "none";
 
 /** What actually happened; "symlink" is never performed (decision 0008). */
@@ -84,9 +101,24 @@ export interface WorktreeReadyPayload {
   warnings?: string[];
 }
 
-function git(args: string[], cwd: string): Promise<string> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    execFile("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+// What every git command of monad's own carries (decision record 0009).
+// Defined in packages/checks, the lowest package that runs git.
+export { SAFE_GIT_ARGS, safeGitEnv };
+// The git those need, which untrusted work checks for first, and what tests
+// answer for its version.
+export { requireUntrustedGit, setGitVersion };
+
+/**
+ * Runs one of monad's own git commands, for a trusted and an untrusted
+ * session alike: it is bookkeeping, which needs no hook or driver of the
+ * user's and must run none of a pull request's (`git worktree add` and `git
+ * checkout -b` both fire hooks). Only a trusted checkout passes `keepFilters`.
+ */
+async function git(args: string[], cwd: string, keepFilters = false): Promise<string> {
+  const argv = [...SAFE_GIT_ARGS, ...args];
+  const env = { ...process.env, ...(await safeGitEnv(cwd, process.env, { keepFilters })) };
+  return await new Promise((resolvePromise, rejectPromise) => {
+    execFile("git", argv, { cwd, env, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) {
         rejectPromise(new Error(`git ${args.join(" ")} failed: ${String(stderr).trim()}`));
       } else {
@@ -114,9 +146,15 @@ export async function repoKey(repoRoot: string): Promise<string> {
   return createHash("sha256").update(source).digest("hex").slice(0, 12);
 }
 
-/** Root directory holding every monad worktree ($MONAD_HOME/worktrees). */
-export function worktreesRoot(env: Record<string, string | undefined> = process.env): string {
-  return join(monadStateDir(env), "worktrees");
+/**
+ * Root directory holding every monad worktree ($MONAD_HOME/worktrees).
+ * `path` is monadStateDir's.
+ */
+export function worktreesRoot(
+  env: Record<string, string | undefined> = process.env,
+  path: PathFlavor = nodePath,
+): string {
+  return path.join(monadStateDir(env, path), "worktrees");
 }
 
 export interface CreateWorktreeInput {
@@ -124,6 +162,12 @@ export interface CreateWorktreeInput {
   /** The commit to check out; the worktree is always detached, never a branch. */
   sha: string;
   sessionId: string;
+  /**
+   * Whose code `sha` is (decision record 0009). Any level but "trusted", an
+   * absent one included, checks the files out as git stores them, with none of
+   * the user's filter drivers: a Git LFS file stays its pointer.
+   */
+  trust?: TrustLevel;
   env?: Record<string, string | undefined>;
 }
 
@@ -139,7 +183,8 @@ export async function createWorktree(input: CreateWorktreeInput): Promise<{ path
     throw new Error(`worktree path already exists: ${path}`);
   }
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await git(["worktree", "add", "--detach", path, input.sha], input.repoRoot);
+  const add = ["worktree", "add", "--detach", path, input.sha];
+  await git(add, input.repoRoot, input.trust === "trusted");
   return { path };
 }
 
@@ -284,13 +329,13 @@ export async function installWorktreeDeps(input: InstallWorktreeDepsInput): Prom
     );
   }
 
-  const bunBin = env[MONAD_BUN_BIN_ENV]?.trim() || "bun";
+  const [bunBin = "bun", ...bunArgs] = bunCommand(env);
   const startedAt = performance.now();
   await new Promise<void>((resolvePromise, rejectPromise) => {
     execFile(
       bunBin,
-      ["install", "--frozen-lockfile"],
-      { cwd: input.path, maxBuffer: 16 * 1024 * 1024 },
+      [...bunArgs, "install", "--frozen-lockfile"],
+      { cwd: input.path, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
         if (error) {
           rejectPromise(

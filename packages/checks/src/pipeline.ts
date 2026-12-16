@@ -33,6 +33,8 @@ export interface PipelineInput {
   commits: CommitInfo[];
   /** Repo or worktree root the command-running checks execute in. Defaults to process.cwd(). */
   cwd?: string;
+  /** The commit `files` are compared with. An untrusted run reads its baseline there. */
+  base?: string;
   config?: Partial<PipelineConfig>;
   previousCommits?: CommitInfo[];
 }
@@ -139,9 +141,6 @@ async function buildCheckEntries(
   ) as unknown as PipelineConfig;
 
   const cwd = input.cwd ?? process.cwd();
-  const baselinePath = config.baseline ?? DEFAULT_BASELINE_PATH;
-  const baseline = await loadBaseline(baselinePath, cwd);
-  const sharedContext: CheckContext = { baseline, allow: config.allow };
 
   // Command-running checks read their cwd off the config object; inject the
   // pipeline's cwd so they run in the worktree, never the daemon's cwd.
@@ -151,6 +150,17 @@ async function buildCheckEntries(
   // run by reading the worktree, which is the same untrusted bytes.
   const untrusted = (opts.trust ?? "trusted") === "untrusted";
   const trustLevel: TrustLevel = untrusted ? "untrusted" : "trusted";
+
+  // What silences a finding is not for the code the finding is about to say
+  // (decision record 0009). An untrusted run takes the baseline from the base
+  // commit, or has none, and no marker in the files counts.
+  const baselinePath = config.baseline ?? DEFAULT_BASELINE_PATH;
+  const baseline =
+    untrusted && input.base === undefined
+      ? new Set<string>()
+      : await loadBaseline(baselinePath, cwd, untrusted ? input.base : undefined);
+  const sharedContext: CheckContext = { baseline, allow: config.allow, inlineIgnore: !untrusted };
+
   const withContext = <T extends object>(c: T): T & { cwd: string; trust: TrustLevel } => ({
     ...c,
     cwd,
@@ -285,7 +295,7 @@ export async function runCheckPipeline(
   const warnings = results.filter((r) => r.status === "warn");
   const annotations = buildAnnotations(results);
 
-  const meta = resolveMeta(input.config);
+  const meta = { ...resolveMeta(input.config), inlineIgnore: opts.trust !== "untrusted" };
   const summary = buildSummary(results, meta);
 
   return {

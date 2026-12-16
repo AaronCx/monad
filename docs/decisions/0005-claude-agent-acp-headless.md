@@ -25,7 +25,7 @@ Probe: `Bun.spawn(["node_modules/.bin/claude-agent-acp"], { cwd: <throwaway git 
 
 ## Facts the backend code must honor
 
-1. The bin is `dist/index.js` with shebang `#!/usr/bin/env node`, engines node >= 22. The child PATH must contain such a node; a launchd default PATH does not (node v25.8.0 is at /opt/homebrew/bin on this Mac). `monadd` should resolve node explicitly or extend the child PATH deliberately.
+1. The bin is `dist/index.js` with shebang `#!/usr/bin/env node`, engines node >= 22. The child PATH must contain such a node; a launchd default PATH does not (node v25.8.0 is at /opt/homebrew/bin on this Mac). `monadd` should resolve node explicitly or extend the child PATH deliberately. (R1 Unit 2: on Windows there is no Homebrew directory, and the search reads only PATH entries that do not depend on the working directory, see R1 Unit 2 below.)
 2. `Bun.spawn` gives a `FileSink` for stdin, not a `WritableStream`; wrap it (write plus flush, close maps to end) before `ndJsonStream(outputWritable, inputReadable)`. stdout is already a web `ReadableStream`.
 3. Non-message update kinds arrive and must be stored verbatim: `available_commands_update` fires right after `session/new`, `usage_update` fires during turns.
 4. Version skew is tolerated: the adapter embeds SDK 1.3.0 agent-side, our client used 1.4.0, negotiation settled on protocol version 1. Note `ClientSideConnection` is marked deprecated in 1.4.0 in favor of the `client()` builder; fine today, plan for the migration. (0.117.1 and SDK 2.15.0: changed, see Re-verified below.)
@@ -58,7 +58,8 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
 - Only the pinned version, only from two places. RULE claude.ts: CLAUDE_AGENT_ACP_VERSION is
   "0.117.1". claudeAgentSearchRoots gives the checkout's backends package (the directory above
   claude.ts) and then `$MONAD_HOME/vendor`; a compiled monadd, whose module directory is under
-  `/$bunfs/`, gets the vendor tree alone. claudeAgentAt reads only
+  `/$bunfs/`, gets the vendor tree alone. (R1 Unit 2: so does one under `B:\~BUN\` or
+  `B:/~BUN/`, in any case, the compiled root on Windows.) claudeAgentAt reads only
   `<root>/node_modules/@agentclientprotocol/claude-agent-acp/package.json`. No module
   resolution is used, so no ancestor `node_modules`, no Bun install cache and never the daemon's
   working directory. resolveClaudeAgentBin passes over a root holding another version and names
@@ -79,6 +80,8 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
   default, and CLAUDE_AGENT_LOGS when a log directory is given, which monadd always does
   (`$MONAD_HOME/logs`, apps/daemon/src/main.ts). Nothing else. MEASURED: that environment was
   enough for Read, Write, Bash, ToolSearch, MCP, hooks, session/load and plan mode (probe S10b).
+  (R1 Unit 2: on macOS and Linux. Windows gets a list of its own, and an untrusted session's
+  vendor gets git settings on top on every OS, see R1 Unit 2 below.)
 - The model comes from the vendor's own settings. MEASURED: with ANTHROPIC_MODEL=opus in the
   adapter's launch environment, session/new's `model` option read `opus`
   (s11-model-opus.jsonl:9) and the turn's usage named `claude-opus-5-5` (line 23) (probe S11).
@@ -90,7 +93,8 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
 1. Still true. READ: `bin` is `dist/index.js`, its first line is `#!/usr/bin/env node`, and
    `engines` asks for node >= 22. RULE resolveBackendCommand runs `<absolute node> <absolute
    entry>`, with node looked up in `/opt/homebrew/bin` first and then PATH, so the shebang's env
-   lookup is never used. MEASURED: the probes ran node v26.12.1 that way.
+   lookup is never used. (R1 Unit 2: of PATH only the entries that do not depend on the working
+   directory, on every OS.) MEASURED: the probes ran node v26.12.1 that way.
 2. Still true. RULE packages/backends/src/acp-client.ts, fileSinkToWritable, in front of
    `ndJsonStream`.
 3. Still true, with more kinds. MEASURED, probe S2: `available_commands_update`,
@@ -137,7 +141,9 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
 - Process exit: MEASURED: in all 37 probe captures, closing the connection and stdin made the
   adapter exit with code 0 within 5 s. monad's own close (connection close, then SIGTERM, then
   SIGKILL after 3 s; RULE AcpClientBackend.close) was not re-measured against 0.117.1. READ
-  dist/index.js shuts down and exits 0 on SIGTERM.
+  dist/index.js shuts down and exits 0 on SIGTERM. (R1 Unit 2: every close now waits for the
+  vendor's exit, and the daemon's shutdown also stops a vendor that is still starting; on Windows
+  the SIGTERM is TerminateProcess. See R1 Unit 2 below.)
 
 ### Auth
 
@@ -166,7 +172,8 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
   `claude-agent-acp` is printed when no pinned adapter is found. Earlier on the Unit 1 branch
   the hint searched the CLI's module directory and `process.cwd()` with
   `Bun.resolveSync`, so the tree the user stood in decided the printed command (Unit 1 verify
-  finding F3-3). The printed command was not run in a probe.
+  finding F3-3). The printed command was not run in a probe. (R1 Unit 2: on Windows the hint is
+  `node '<entry>' --cli auth login --claudeai`, quoted for PowerShell, see R1 Unit 2 below.)
 
 ### Remote Control at startup
 
@@ -190,3 +197,93 @@ appeared in any process's argv, and the vendor's `claude` argv had no `--mcp-con
 `--mcp-config` only when the servers are not delivered with the initialize message
 (sdk.mjs, `mcpServersViaInitialize`); the probe's argv carried `--await-initialize` and
 `--initialize-fields`. Decision 0009 records what this changes for the mount token.
+
+## R1 Unit 2: the vendor on Windows, and in untrusted sessions (2026-12-16)
+
+R1 Unit 2 made monadd run the adapter on Windows. Labels as in the section above; RULE names the
+monad file and function as merged by R1 Unit 2, and MEASURED here names a regression test, or a
+run on GitHub's `windows-latest` runner (Windows Server 2025, bun 1.3.14, node 22, git 2.56.1),
+where the vendor was always the fake agent. The real adapter and Claude Code have not run on
+Windows yet: that is the human acceptance step on the physical PC in docs/status.md.
+
+### The environment
+
+The HOME-and-PATH environment of the facts above cannot run on Windows: without `SystemRoot`
+networking and crypto fail, without `TEMP` there is no temp directory, without `USERPROFILE` no
+home (where the vendor keeps its login), without `APPDATA` no per-user settings. RULE
+packages/backends/src/claude.ts, defaultChildEnv and WINDOWS_CHILD_ENV_NAMES: on Windows the
+vendor gets each of `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `TEMP`, `TMP`, `USERPROFILE`,
+`HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ProgramFiles`,
+`ProgramFiles(x86)`, `CommonProgramFiles`, `USERNAME`, `USERDOMAIN`, `COMPUTERNAME`,
+`NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS` and `CLAUDE_CODE_GIT_BASH_PATH` that the
+daemon has, looked up by any capitalization (Windows spells PATH `Path`), plus PATH and
+`CLAUDE_AGENT_LOGS`. No HOME. None of them is a credential, and no token reaches the vendor on
+either OS (a test checks it). The macOS and Linux environment is byte for byte what it was.
+Not measured: that Claude Code finds its home through `USERPROFILE`, and Git Bash on PATH or
+through `CLAUDE_CODE_GIT_BASH_PATH`, with this list.
+
+### node, and PATH
+
+RULE claude.ts, nodeSearchPath and resolveBackendCommand. node is looked for with `Bun.which` on
+a PATH split on the platform's delimiter (";" on Windows), with no Homebrew directory on
+Windows. Of the parent's PATH only fully qualified entries are kept: on Windows a drive path or a
+UNC path, with surrounding double quotes removed; on POSIX an absolute path. The vendor's Windows
+PATH is the same filtered list. An empty, `.` or other relative entry is searched from the
+working directory, which for the vendor is the session's worktree and for monadd whatever
+directory started it: either can hold a pull request's own `node`. MEASURED on macOS: `Bun.which`
+found node through a relative entry before the filter. The node search drops relative entries on
+macOS and Linux too; the vendor's POSIX PATH was already fixed.
+
+### The compiled root
+
+A compiled monadd's module directory is under `B:\~BUN\` on Windows (REPORTED, read in Bun
+1.3.10's StandaloneModuleGraph.zig by the Windows track; never run), not `/$bunfs/`. RULE
+claude.ts, claudeAgentSearchRoots: either one, in any case and with either separator, counts as
+compiled, so only `$MONAD_HOME/vendor` is
+searched. Before, a compiled `monadd.exe` also searched `B:\~BUN`, which a `subst` or network
+drive mapped to `B:` could supply. The CLI finds `monadd.exe` next to `monad.exe`.
+
+### Console windows
+
+monadd runs detached with no console, so every process it starts (the vendor, git, the check
+commands) is spawned with `windowsHide`, or each would open a console window of its own. Not
+measured: only the physical PC can show it.
+
+### The login hint
+
+RULE apps/cli/src/client.ts, commandForEntry. A `.js` entry does not run by itself on Windows,
+so there the hint is `node '<entry>' --cli auth login --claudeai`, quoted for PowerShell: inside
+the quotes `'` and the typographic quotes U+2018 to U+201B are each written twice. MEASURED on all
+three CI runners (`pwsh` is on each image): PowerShell reads the hint back as exactly the one
+path and runs nothing, with a stand-in for node (apps/cli/test/client.test.ts). It will not run
+in `cmd.exe`, and the message around it still says "Run this in your terminal".
+
+### Stopping the vendor
+
+RULE packages/backends/src/acp-client.ts, AcpClientBackend.close: close the connection, signal the
+process, SIGKILL after the grace period, and every caller waits for the same exit (before, a
+second close returned at once). On Windows the first signal is already TerminateProcess. Not
+measured: whether the real `claude.exe` below the adapter exits when the adapter is killed.
+
+MEASURED on `windows-latest`: a write to the vendor's stdin is pending at first, and rejects with
+EPIPE when the vendor goes away. The stdin adapter dropped those promises, so monadd died of an
+unhandled rejection in 19 of 40 graceful shutdowns with a held permission request; it now hands
+the failure to the stream, and 0 of 40 died. It reproduced on macOS too.
+
+RULE packages/engine/src/session.ts, SessionManager.shutdown, and createClaudeBackend's abort
+signal: the daemon's shutdown aborts every vendor start in progress and waits at most 10 s for
+it, closes any backend the start still hands back, and waits for every close a mode switch
+began. A vendor that never answers `initialize`, `session/new`, `session/load` or `set_mode` is
+killed (packages/backends/test/vendor-shutdown.test.ts).
+
+### Untrusted sessions, on every OS
+
+An untrusted session's vendor gets `GIT_CONFIG_COUNT` with git settings in its environment
+(vendorGitEnv), and starts with `includeGitInstructions: false` and without the `Agent`,
+`EnterWorktree` and `Workflow` tools (vendorSessionMeta). Decision record 0009, Re-verified for R1
+Unit 2, has why and the measurements. They are passed the way the session options above are, so
+the adapter still gets HOME-and-PATH plus these variables on POSIX, and the Windows list plus
+these variables on Windows. On a git older than 2.38, which ignores some of those settings, an
+untrusted session's vendor does not start: the git first on the PATH it is given and monadd's own
+must both be 2.38 or later (RULE claude.ts, vendorGitEnv, which calls requireUntrustedGit for
+each).

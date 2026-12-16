@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import {
   type ClientConnection,
@@ -11,6 +12,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import type { SessionRecord } from "@aaroncx/protocol";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * Decision record 0009 through the real monadd with the fake ACP agent as the
@@ -23,11 +25,10 @@ import type { SessionRecord } from "@aaroncx/protocol";
  * <cwd>/fake-agent-mcp.jsonl.
  */
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-const FAKE_AGENT = new URL(
-  "../../../packages/backends/test/fixtures/fake-agent.ts",
-  import.meta.url,
-).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
+);
 
 /** The options a plain interactive session in the user's own directory gets. */
 const USER_CONFIG_META = {
@@ -39,12 +40,20 @@ const USER_CONFIG_META = {
   },
 };
 
-/** The options every other session gets. */
-const USER_TIER_ONLY_META = {
+/**
+ * The options an untrusted session gets: the user tier only, and no git of
+ * the vendor's own, before a turn or for a worktree of its own.
+ */
+const UNTRUSTED_META = {
   claudeCode: {
     options: {
-      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      settings: {
+        remoteControlAtStartup: false,
+        disableAutoMode: "disable",
+        includeGitInstructions: false,
+      },
       allowDangerouslySkipPermissions: false,
+      disallowedTools: ["Agent", "EnterWorktree", "Workflow"],
       settingSources: ["user"],
       strictMcpConfig: true,
     },
@@ -147,8 +156,8 @@ afterAll(async () => {
   connection?.close();
   daemon.proc.kill();
   await daemon.proc.exited;
-  rmSync(home, { recursive: true, force: true });
-  rmSync(elsewhere, { recursive: true, force: true });
+  await removeDir(home);
+  await removeDir(elsewhere);
 });
 
 describe("session/new from an ACP client", () => {
@@ -165,7 +174,7 @@ describe("session/new from an ACP client", () => {
     mkdirSync(worktree, { recursive: true });
     const sessionId = await newSession(worktree);
     expect((await storedSession(sessionId))?.trust).toBe("untrusted");
-    expect(recordedMeta(worktree)).toEqual([USER_TIER_ONLY_META]);
+    expect(recordedMeta(worktree)).toEqual([UNTRUSTED_META]);
   }, 20_000);
 
   test("through a symlink into the worktrees root: untrusted, with the user tier only", async () => {
@@ -176,6 +185,6 @@ describe("session/new from an ACP client", () => {
     const sessionId = await newSession(link);
     expect((await storedSession(sessionId))?.trust).toBe("untrusted");
     // The vendor runs in the link; its recording lands in the real directory.
-    expect(recordedMeta(worktree)).toEqual([USER_TIER_ONLY_META]);
+    expect(recordedMeta(worktree)).toEqual([UNTRUSTED_META]);
   }, 20_000);
 });

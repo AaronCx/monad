@@ -54,18 +54,25 @@ export function vendorModeAllowed(mode: SessionMode, vendorModeId: string): bool
  * Wraps a Bun.spawn stdin FileSink into the WritableStream ndJsonStream
  * expects. Bun's spawn gives a FileSink, not a web WritableStream, so every
  * write is flushed immediately and close maps to end (decision record 0005).
+ *
+ * write and flush return a promise while the write is pending: on Windows for
+ * every write to a pipe, elsewhere for one the pipe has no room for. It
+ * rejects when the vendor process goes away first, and unhandled that is an
+ * error in monadd itself, so it is turned into this stream's error, which
+ * closes the ACP connection at the next message. A write does not wait for
+ * that promise: a cancel must not queue behind a prompt that a hung vendor
+ * never reads, since the daemon's shutdown awaits it.
  */
 function fileSinkToWritable(sink: FileSink): WritableStream<Uint8Array> {
   return new WritableStream<Uint8Array>({
-    write(chunk) {
-      sink.write(chunk);
-      sink.flush();
+    write(chunk, controller) {
+      Promise.all([sink.write(chunk), sink.flush()]).catch((error) => controller.error(error));
     },
-    close() {
-      sink.end();
+    async close() {
+      await sink.end();
     },
-    abort() {
-      sink.end();
+    async abort() {
+      await sink.end();
     },
   });
 }
@@ -102,6 +109,15 @@ export interface AcpClientBackendOptions {
    * never. claude.ts derives it from the same vendorSessionMeta.
    */
   needsReopenFor?: (mode: SessionMode) => boolean;
+  /**
+   * The BackendFactory's signal, aborted when monad shuts down before the
+   * factory has handed this backend back. Once it is aborted no vendor is
+   * spawned, and the connection to one already spawned is closed, so the
+   * request still waiting on it (initialize here, or the session/new,
+   * session/load or session/set_mode the factory sends next) fails and the
+   * backend is closed, which stops the process.
+   */
+  signal?: AbortSignal;
 }
 
 const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
@@ -134,7 +150,8 @@ export class AcpClientBackend implements SessionBackend {
    * notifications, so clearing the flag when load resolves is safe.
    */
   private restoring = false;
-  private closed = false;
+  /** Set by the first close(); settles once the vendor process has exited. */
+  private closing?: Promise<void>;
   /**
    * Mode ids the vendor offered in its last session/new or session/load
    * response (`modes.availableModes`), undefined when it offered none.
@@ -157,12 +174,16 @@ export class AcpClientBackend implements SessionBackend {
 
   /** Spawns the vendor agent, connects, and runs initialize. */
   static async start(options: AcpClientBackendOptions): Promise<AcpClientBackend> {
+    options.signal?.throwIfAborted();
     const proc = Bun.spawn(options.command, {
       cwd: options.cwd,
       env: options.env,
       stdin: "pipe",
       stdout: "pipe",
       stderr: options.stderr ?? "inherit",
+      // monadd runs detached with no console on Windows, where every console
+      // child would otherwise get a window of its own.
+      windowsHide: true,
     });
     const backend = new AcpClientBackend(options, proc);
     const stream = ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout);
@@ -174,6 +195,7 @@ export class AcpClientBackend implements SessionBackend {
         backend.handlePermission(ctx.params),
       )
       .connect(stream);
+    options.signal?.addEventListener("abort", () => backend.connection.close(), { once: true });
     try {
       backend.init = await backend.connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
@@ -337,12 +359,18 @@ export class AcpClientBackend implements SessionBackend {
     });
   }
 
-  /** Closes the connection and reaps the child (SIGKILL after a grace period). */
-  async close(): Promise<void> {
-    if (this.closed) {
-      return;
-    }
-    this.closed = true;
+  /**
+   * Closes the connection and reaps the child (SIGKILL after a grace period).
+   * Every caller waits for the vendor process to exit, not only the first:
+   * the daemon's shutdown can find a session close still in progress, and
+   * monadd exits right after it, taking the pending SIGKILL along.
+   */
+  close(): Promise<void> {
+    this.closing ??= this.stop();
+    return this.closing;
+  }
+
+  private async stop(): Promise<void> {
     this.connection?.close();
     this.proc.kill();
     const killTimer = setTimeout(() => {

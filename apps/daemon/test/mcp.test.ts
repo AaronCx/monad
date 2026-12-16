@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import {
   type ClientConnection,
@@ -11,6 +12,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { deriveMountToken } from "@aaroncx/engine";
 import { createHttpStream } from "@aaroncx/engine/transport";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * The M2 daemon MCP surface, end to end against the real monadd with the
@@ -27,11 +29,10 @@ import { createHttpStream } from "@aaroncx/engine/transport";
  * - A vendor that does not advertise mcpCapabilities.http gets NO injection.
  */
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-const FAKE_AGENT = new URL(
-  "../../../packages/backends/test/fixtures/fake-agent.ts",
-  import.meta.url,
-).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
+);
 
 interface RunningDaemon {
   proc: Subprocess<"ignore", "pipe", "pipe">;
@@ -179,9 +180,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await stopDaemon(daemon).catch(() => {});
-  rmSync(home, { recursive: true, force: true });
-  rmSync(sessionCwd, { recursive: true, force: true });
-  rmSync(otherCwd, { recursive: true, force: true });
+  await removeDir(home);
+  await removeDir(sessionCwd);
+  await removeDir(otherCwd);
 });
 
 describe("monad-checks injection on session/new", () => {
@@ -331,8 +332,8 @@ describe("vendors without mcpCapabilities.http", () => {
       expect(records[0]?.mcpServers).toEqual([]);
     } finally {
       await stopDaemon(daemon2).catch(() => {});
-      rmSync(home2, { recursive: true, force: true });
-      rmSync(cwd2, { recursive: true, force: true });
+      await removeDir(home2);
+      await removeDir(cwd2);
     }
   }, 20_000);
 });

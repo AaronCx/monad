@@ -1,7 +1,7 @@
 /// <reference path="./md.d.ts" />
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import {
   type ChangedFile,
@@ -12,6 +12,7 @@ import {
   formatChecksTable,
   loadConfig,
   loadConfigAtRef,
+  requireUntrustedGit,
   runChecks,
   sanitizeUntrustedConfig,
 } from "@aaroncx/checks";
@@ -25,6 +26,7 @@ import type {
   UnstructuredReport,
 } from "@aaroncx/protocol";
 import { ReviewReportSchema } from "@aaroncx/protocol";
+import { isPathInside } from "../containment.ts";
 import type { SessionClient, SessionManager } from "../session.ts";
 import {
   createWorktree,
@@ -345,7 +347,24 @@ export async function runReviewPlaybook(
   // Default deny: a caller that did not resolve a trust level gets the
   // strict one (decision record 0009).
   const trust: TrustLevel = input.trust ?? "untrusted";
+  // Before any git: on a git too old for its settings, the worktree's
+  // checkout alone could run the pull request's code.
+  if (trust !== "trusted") {
+    await requireUntrustedGit();
+  }
   const { headSha } = await fetchPullRequestHead({ repoRoot, number: pr.number });
+  // The trust level was resolved for the pull request the caller describes,
+  // whose head is pr.headSha, and origin's refs/pull/<n>/head can be another
+  // one: in a fork's checkout origin is the fork, where anyone can open a pull
+  // request with the same number. A commit id names its content, so the
+  // review goes on only with the commit the trust was resolved for.
+  if (headSha !== pr.headSha) {
+    throw new Error(
+      `origin's refs/pull/${pr.number}/head is ${headSha}, but ${pr.repo}#${pr.number} ` +
+        `(${pr.url}) has its head at ${pr.headSha}. origin may be another repository than ` +
+        `${pr.repo}, or the pull request changed since it was read; nothing was checked out`,
+    );
+  }
   const { baseSha } = await resolveBaseSha({ repoRoot, baseRef: pr.baseRef, headSha });
 
   const sessionId = Bun.randomUUIDv7();
@@ -353,6 +372,7 @@ export async function runReviewPlaybook(
     repoRoot,
     sha: headSha,
     sessionId,
+    trust,
     env: input.env,
   });
 
@@ -447,12 +467,12 @@ export async function runReviewPlaybook(
     let template = defaultPromptTemplate;
     // review.prompt is stripped from an untrusted config, so this can only
     // be a path a trusted source put there. Containment is still enforced:
-    // an override that escapes the worktree is refused, not read.
+    // an override that does not surely resolve inside the worktree, as the
+    // OS resolves it (containment.ts), is refused, not read.
     const overridePath = config.review?.prompt;
     if (overridePath) {
       const resolved = resolve(worktree, overridePath);
-      const inside = resolved === worktree || resolved.startsWith(`${worktree}${sep}`);
-      if (inside) {
+      if (isPathInside(worktree, overridePath, { base: worktree })) {
         try {
           template = await readFile(resolved, "utf8");
         } catch {

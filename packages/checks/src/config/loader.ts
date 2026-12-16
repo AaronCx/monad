@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
+import { runGit } from "../git/run";
 import type { PipelineConfig } from "../types";
 import { getDefaultConfig } from "./defaults";
 import { parseConfigWithWarnings } from "./parser";
@@ -64,7 +65,7 @@ const CONFIG_FILES = [".monad.yml", ".lastgate.yml"] as const;
 
 /**
  * git refuses to disambiguate a ref that starts with a dash from an option,
- * and `git show <ref>:<path>` is a single argv entry, so a ref like
+ * and `<ref>:<path>` is a single argv entry, so a ref like
  * `--upload-pack=...` would be read as an option. Refs reaching here come
  * from PR metadata monad did not write; validate before they hit argv.
  */
@@ -75,40 +76,32 @@ function assertRef(ref: string): string {
   return ref;
 }
 
-/** stderr shapes git uses for "that path is not in that commit". */
-function isMissingPathError(stderr: string): boolean {
+/**
+ * Whether git's message about reading `<ref>:./<path>` says that the commit has
+ * no such file. A git before 2.36 says only "Not a valid object name
+ * <ref>:./<path>" there, as cat-file did not tell a missing path from a bad
+ * ref yet; showAtRef asks only after assertRefResolves, so for it that can
+ * mean nothing else.
+ */
+export function isMissingPathError(stderr: string, ref: string, path: string): boolean {
   return (
     /does not exist in/.test(stderr) ||
     /exists on disk, but not in/.test(stderr) ||
-    /^fatal: path .* does not exist/m.test(stderr)
+    /fatal: path .* does not exist/.test(stderr) ||
+    stderr.includes(`Not a valid object name ${ref}:./${path}`)
   );
 }
 
-/** Runs git and resolves with stdout, or rejects with the trimmed stderr. */
-function runGit(cwd: string, args: string[]): Promise<{ stdout: string }> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    void import("node:child_process").then(({ execFile }) => {
-      execFile("git", args, { cwd, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
-        if (error) {
-          rejectPromise(new Error(String(stderr).trim() || String(error)));
-        } else {
-          resolvePromise({ stdout });
-        }
-      });
-    });
-  });
-}
-
 /**
- * Fails loudly when a ref does not resolve. git show cannot be trusted to
- * report that on its own: for a bad ref whose path exists in the WORKING
- * TREE it says "path X exists on disk, but not in <ref>", which is
- * indistinguishable from a genuine absence. Resolving the ref first turns
- * that ambiguity into two clean cases.
+ * Fails loudly when a ref does not resolve. git cannot be trusted to report
+ * that on its own: for a bad ref whose path exists in the WORKING TREE it may
+ * say "path X exists on disk, but not in <ref>", which is indistinguishable
+ * from a genuine absence. Resolving the ref first turns that ambiguity into
+ * two clean cases.
  */
 async function assertRefResolves(cwd: string, ref: string): Promise<void> {
   try {
-    await runGit(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    await runGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd);
   } catch (error) {
     throw new Error(
       `cannot read config at ${ref}: the ref does not resolve in ${cwd} (${String(
@@ -119,36 +112,27 @@ async function assertRefResolves(cwd: string, ref: string): Promise<void> {
 }
 
 /**
- * `git show <ref>:<path>`, distinguishing "the commit has no such file" from
- * every other failure. A missing path returns undefined; a non-repository or
- * a broken git throws, because silently falling back to defaults there would
- * hide the fact that monad never read the rules it claimed to read.
+ * The file `path` below `cwd` as the commit `ref` has it, distinguishing "the
+ * commit has no such file" from every other failure. A missing path returns undefined; a
+ * non-repository or a broken git throws, because silently falling back to
+ * defaults there would hide the fact that monad never read the rules it
+ * claimed to read. cat-file, because `git show <ref>:<path>` also fails when
+ * the working directory has a file of that whole name.
  */
 async function showAtRef(cwd: string, ref: string, path: string): Promise<string | undefined> {
-  const { execFile } = await import("node:child_process");
-  return await new Promise<string | undefined>((resolve, reject) => {
-    execFile(
-      "git",
-      ["show", `${ref}:${path}`],
-      { cwd, maxBuffer: 4 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        if (!error) {
-          resolve(stdout);
-          return;
-        }
-        const message = String(stderr).trim();
-        if (isMissingPathError(message)) {
-          resolve(undefined);
-          return;
-        }
-        reject(new Error(`git show ${ref}:${path} failed: ${message || String(error)}`));
-      },
-    );
-  });
+  try {
+    return await runGit(["cat-file", "blob", `${ref}:./${path}`], cwd);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (isMissingPathError(message, ref, path)) {
+      return undefined;
+    }
+    throw new Error(`cannot read ${path} at ${ref}: ${message}`);
+  }
 }
 
 /**
- * Load the check configuration as it exists at a git ref rather than in the
+ * Load `cwd`'s check configuration as it exists at a git ref rather than in the
  * working tree. This is how an untrusted review reads its rules: the PR base
  * is the last state a repo maintainer approved, so a PR cannot change the
  * config that judges it (decision record 0009).

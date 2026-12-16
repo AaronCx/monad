@@ -1,4 +1,3 @@
-import { isAbsolute, sep } from "node:path";
 import {
   type PromptRequest,
   type PromptResponse,
@@ -19,15 +18,19 @@ import type {
   TrustLevel,
 } from "@aaroncx/protocol";
 import {
+  type ContainmentHost,
+  containmentOf,
+  lexicalPath,
+  resolvePhysicalPath,
+} from "./containment.ts";
+import {
   editedExecAllowlistInputs,
   execAllowlistFromManifest,
   fixExecAllowlist,
-  isSameOrInside,
   ModeAwarePermissionPolicy,
   type PermissionClient,
   type PermissionPolicy,
   type PermissionPolicyHooks,
-  realpathDeep,
 } from "./policy.ts";
 import type { SessionStore } from "./store.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
@@ -130,9 +133,17 @@ export interface BackendHooks {
   onVendorModeChange(reportedModeId: string): void;
 }
 
+/**
+ * Starts a session's backend. `signal` is aborted when the daemon shuts down
+ * before the factory has handed the backend back: the factory then stops
+ * whatever vendor process it started and settles. SessionManager.shutdown
+ * waits for it, and closes a backend it still hands back, but only for
+ * SessionManagerOptions.shutdownStartWaitMs.
+ */
 export type BackendFactory = (
   record: SessionRecord,
   hooks: BackendHooks,
+  signal: AbortSignal,
 ) => Promise<SessionBackend> | SessionBackend;
 
 /** Try-lock mutex: one prompt in flight per session, a second one errors. */
@@ -159,6 +170,18 @@ class PromptLock {
  * more. A vendor that leaves the mode again past this is stopped instead.
  */
 const MAX_VENDOR_MODE_RESTORES_PER_TURN = 2;
+
+/**
+ * How long shutdown waits, by default, for a backend still starting once it
+ * has aborted that start (SessionManagerOptions.shutdownStartWaitMs). Longer
+ * than the 3 s packages/backends gives a vendor between SIGTERM and SIGKILL,
+ * so a start that stops on the abort has time to finish stopping, and
+ * shorter than the 30 s `monad daemon stop` waits for monadd to exit.
+ */
+const SHUTDOWN_START_WAIT_MS = 10_000;
+
+/** Why a start is aborted, or refused, once shutdown has begun. */
+const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
 
 interface LiveSession {
   id: SessionId;
@@ -193,6 +216,20 @@ export interface SessionManagerOptions {
    * tests.
    */
   env?: Record<string, string | undefined>;
+  /**
+   * The platform, path flavor and filesystem calls default trust compares
+   * directories with (containment.ts). The real ones when absent; tests
+   * inject win32.
+   */
+  containment?: ContainmentHost;
+  /**
+   * How long shutdown waits for a backend still starting, after aborting
+   * its start, before it goes on without it (SHUTDOWN_START_WAIT_MS when
+   * absent). Bounded so that a factory that does not stop on the abort, its
+   * vendor never answering initialize, say, cannot hold monadd's exit.
+   * Injectable for tests.
+   */
+  shutdownStartWaitMs?: number;
 }
 
 export interface CreateSessionParams {
@@ -251,17 +288,35 @@ export class SessionManager {
    */
   private readonly stopping = new WeakSet<SessionBackend>();
   /**
+   * Every backend start the factory has not yet handed back, with the
+   * controller shutdown aborts it with. A start leaves this once ensureBackend
+   * has put its backend in the session (or seen it fail), so shutdown finds
+   * every backend either here or in the live map.
+   */
+  private readonly starting = new Map<Promise<SessionBackend>, AbortController>();
+  /**
+   * Closes dropBackend has begun and not yet seen finish. The backend is out
+   * of its session by then, so shutdown waits for these as well.
+   */
+  private readonly dropping = new Set<Promise<void>>();
+  /** Set when shutdown begins; from then on no backend starts. */
+  private shuttingDown = false;
+  private readonly shutdownStartWaitMs: number;
+  /**
    * Sessions known to have edited package.json or a lockfile. Editing one is
    * monotone, so this only ever grows and only ever saves a log scan; it is
    * never the source of a permissive answer.
    */
   private readonly allowlistInputsEdited = new Set<SessionId>();
   private readonly env: Record<string, string | undefined>;
+  private readonly containment: ContainmentHost | undefined;
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
     this.createBackend = options.createBackend;
     this.env = options.env ?? process.env;
+    this.containment = options.containment;
+    this.shutdownStartWaitMs = options.shutdownStartWaitMs ?? SHUTDOWN_START_WAIT_MS;
     const hooks: PermissionPolicyHooks = {
       persistRequested: (id, params) => {
         this.appendAndPublish(id, "permission_requested", params);
@@ -289,10 +344,11 @@ export class SessionManager {
             return {
               mode: record.mode,
               cwd: record.cwd,
+              trust: record.trust,
               // Frozen at fix-mode entry (decision record 0009). Reading it
               // off the record rather than off the worktree is the whole
               // point: the worktree is what the agent edits. Only fix mode
-              // consults either field, so only fix mode pays for the scan.
+              // consults these fields, so only fix mode pays for the scan.
               execAllowlist: record.execAllowlist,
               execAllowlistInputsEdited: this.editedExecAllowlistInputs(id),
             };
@@ -370,35 +426,69 @@ export class SessionManager {
    * all, which every M1 and M2 row has and which reads back untrusted.
    * Counting it would make the user's own repository untrusted for good.
    *
-   * Paths are compared after realpathDeep, so a symlink into a worktree
-   * counts as the worktree, and a cwd that does not exist yet resolves
-   * through its longest existing ancestor. A level the caller names is its
-   * own decision and is kept: the review playbook names the level it
-   * resolved for its PR, from the PR's origin or the human's --trust.
+   * Paths are compared as the operating system resolves them
+   * (containment.ts), so a symlink into a worktree counts as the worktree,
+   * and a cwd that does not exist yet resolves through its longest existing
+   * ancestor. A level the caller names is its own decision and is kept: the
+   * review playbook names the level it resolved for its PR, from the PR's
+   * origin or the human's --trust.
    *
    * A cwd that is relative or has a "." or ".." segment is never trusted by
    * default. monad must judge the directory the vendor process will actually
-   * run in, and for those spellings it cannot: realpathDeep resolves ".."
-   * lexically before it follows symlinks, while the kernel follows them
-   * first, so `<symlink into a worktree subdirectory>/..` would be judged as
-   * the directory beside the link and opened in the worktree. A relative cwd
+   * run in, and for those spellings it cannot: a lexical normalize resolves
+   * ".." before it follows symlinks, while the kernel follows them first, so
+   * `<symlink into a worktree subdirectory>/..` would be judged as the
+   * directory beside the link and opened in the worktree. A relative cwd
    * depends on whichever process resolves it. `monad run` sends an absolute
-   * physical path, so only a client that spells a path oddly gets this.
+   * physical path, so only a client that spells a path oddly gets this. The
+   * same goes for every other cwd containment cannot place for sure: on
+   * win32 a drive-relative, root-relative, UNC or `\\?\` one, or one with a
+   * component Windows would not take as written; on every other OS one with a
+   * backslash in it; on any OS one under a dangling link. And when the
+   * worktrees root cannot be placed, or the cwd is inside a root only once
+   * both are folded (containmentOf's "unsure": case, normalization, on any
+   * OS), the cwd may be inside it: untrusted.
+   *
+   * A pull request row whose directory cannot be placed on disk (a dangling
+   * link or an unreadable directory on the way, a drive that is gone) is
+   * compared by its spelling instead (lexicalPath). Nothing that exists is
+   * inside a directory that does not resolve, and a cwd spelled through it
+   * cannot be placed either, so that is untrusted already; counting such a
+   * row as holding everything would distrust every later session for good,
+   * since rows are kept after they close. A row in a form containment never
+   * judges still holds every cwd: one that is relative or has a ".." segment,
+   * from a MONAD_HOME spelled so before monadStateDir resolved it, or on
+   * POSIX one with a backslash from MONAD_HOME.
    */
   private defaultTrust(mode: SessionMode, cwd: string): TrustLevel {
     if (mode !== "interactive") {
       return "untrusted";
     }
-    if (!isAbsolute(cwd) || cwd.split(sep).some((segment) => segment === "." || segment === "..")) {
+    // Containment drops a "." segment (it names the same directory), but a
+    // cwd spelled with one stays untrusted, as it was before containment.ts.
+    if (cwd.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) {
       return "untrusted";
     }
-    const real = realpathDeep(cwd);
-    if (isSameOrInside(realpathDeep(worktreesRoot(this.env)), real)) {
+    const real = resolvePhysicalPath(cwd, this.containment);
+    if (real === undefined) {
+      return "untrusted";
+    }
+    const mayHold = (rootReal: string | undefined): boolean =>
+      rootReal === undefined || containmentOf(rootReal, real, this.containment) !== "outside";
+    const worktrees = worktreesRoot(this.env, this.containment?.path);
+    if (mayHold(resolvePhysicalPath(worktrees, this.containment))) {
       return "untrusted";
     }
     const insidePullRequest = this.store
       .list()
-      .some((record) => record.pr !== undefined && isSameOrInside(realpathDeep(record.cwd), real));
+      .some(
+        (record) =>
+          record.pr !== undefined &&
+          mayHold(
+            resolvePhysicalPath(record.cwd, this.containment) ??
+              lexicalPath(record.cwd, this.containment),
+          ),
+      );
     return insidePullRequest ? "untrusted" : "trusted";
   }
 
@@ -668,6 +758,8 @@ export class SessionManager {
    * Stops a session's live backend and forgets it, leaving the session open:
    * the next prompt starts a fresh backend through the factory. Held
    * permission requests are cancelled, since the process that asked is gone.
+   * The close is kept in `dropping` until it ends, so a shutdown meanwhile
+   * waits for it.
    */
   private async dropBackend(id: SessionId): Promise<void> {
     const session = this.live.get(id);
@@ -678,7 +770,13 @@ export class SessionManager {
     session.backend = undefined;
     session.backendStarting = undefined;
     this.policy.cancel(id);
-    await backend?.close().catch(() => {});
+    if (!backend) {
+      return;
+    }
+    const closing = backend.close().catch(() => {});
+    this.dropping.add(closing);
+    await closing;
+    this.dropping.delete(closing);
   }
 
   /**
@@ -809,14 +907,65 @@ export class SessionManager {
     }
   }
 
-  /** Daemon shutdown: closes every live backend without closing sessions. */
+  /**
+   * Daemon shutdown: stops every backend without closing sessions, and
+   * resolves only once each has stopped, since monadd exits right after it.
+   * That is every live backend, every backend still starting (its start is
+   * aborted, then waited for, at most shutdownStartWaitMs, and what it hands
+   * back is closed), and every backend dropBackend is still stopping. No
+   * backend starts once shutdown has begun. The stops run side by side; a
+   * close that fails is rethrown once all of them have ended, and leaves the
+   * live map as it was.
+   */
   async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    const starts = [...this.starting];
+    for (const [, abort] of starts) {
+      abort.abort(new Error(SHUTTING_DOWN));
+    }
+    const backends = new Set<SessionBackend>();
     for (const session of this.live.values()) {
       if (session.backend) {
-        await this.closeLiveBackend(session.backend);
+        backends.add(session.backend);
       }
     }
+    const stops = await Promise.allSettled([
+      ...[...backends].map((backend) => this.closeLiveBackend(backend)),
+      ...starts.map(([start]) => this.closeOnceStarted(start)),
+      ...this.dropping,
+    ]);
+    const failed = stops.find((stop) => stop.status === "rejected");
+    if (failed) {
+      throw failed.reason;
+    }
     this.live.clear();
+  }
+
+  /**
+   * Shutdown's stop for a backend still starting, whose start it has
+   * aborted: waits for the factory and closes the backend it hands back. A
+   * start that fails has nothing left to close. The wait is bounded
+   * (shutdownStartWaitMs); past it, shutdown goes on without the start and
+   * says so in the daemon log, and a backend handed back later is closed
+   * then.
+   */
+  private async closeOnceStarted(start: Promise<SessionBackend>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<"expired">((resolve) => {
+      timer = setTimeout(() => resolve("expired"), this.shutdownStartWaitMs);
+    });
+    const started = await Promise.race([start.catch(() => undefined), expired]);
+    clearTimeout(timer);
+    if (started === "expired") {
+      console.error(
+        `monadd: a vendor process was still starting ${this.shutdownStartWaitMs} ms into shutdown; shutting down without waiting for it`,
+      );
+      start.then((late) => this.closeLiveBackend(late)).catch(() => {});
+      return;
+    }
+    if (started) {
+      await this.closeLiveBackend(started);
+    }
   }
 
   /**
@@ -825,14 +974,16 @@ export class SessionManager {
    * (decision record 0009, finding 3).
    *
    * Order, strictest first:
-   * 1. A review-derived session reads `git show <baseSha>:package.json`. The
+   * 1. A session that is not trusted gets an empty list: every command it
+   *    asks to run goes to a human. The policy decides that by itself too
+   *    (FixPolicyContext.trust), for records frozen before this rule.
+   * 2. A review-derived session reads `git show <baseSha>:package.json`. The
    *    base is the last state a repo maintainer approved, and open decision 4
    *    picks it over the fix-entry state deliberately: an earlier legitimate
    *    fix commit adding a script is the cost, and it is a cheap one (that
    *    command forwards to the human once instead of running unattended).
-   * 2. A trusted session with no PR (you switched `monad run` to fix in your
+   * 3. A trusted session with no PR (you switched `monad run` to fix in your
    *    own repo) reads the worktree's package.json, which is yours.
-   * 3. Anything else gets the git prefixes alone.
    *
    * Written exactly once. A session already carrying a list keeps it, so a
    * second `--mode fix` cannot refresh it against an edited worktree.
@@ -844,14 +995,14 @@ export class SessionManager {
     }
     const baseSha = record.pr?.baseSha ?? record.base;
     let allowlist: string[];
-    if (baseSha !== undefined && baseSha.length > 0) {
+    if (record.trust !== "trusted") {
+      allowlist = [];
+    } else if (baseSha !== undefined && baseSha.length > 0) {
       allowlist = execAllowlistFromManifest(
         await readFileAtRef(record.cwd, baseSha, "package.json"),
       );
-    } else if (record.trust === "trusted") {
-      allowlist = fixExecAllowlist(record.cwd);
     } else {
-      allowlist = execAllowlistFromManifest(undefined);
+      allowlist = fixExecAllowlist(record.cwd);
     }
     this.store.setExecAllowlist(id, allowlist);
   }
@@ -912,6 +1063,9 @@ export class SessionManager {
       return session.backend;
     }
     if (!session.backendStarting) {
+      if (this.shuttingDown) {
+        throw new Error(SHUTTING_DOWN);
+      }
       const record = this.mustGet(id);
       const hooks: BackendHooks = {
         onUpdate: (params) => {
@@ -938,13 +1092,21 @@ export class SessionManager {
           });
         },
       };
-      session.backendStarting = Promise.resolve(this.createBackend(record, hooks));
+      const abort = new AbortController();
+      const start = Promise.resolve(this.createBackend(record, hooks, abort.signal));
+      this.starting.set(start, abort);
+      session.backendStarting = start;
     }
+    const start = session.backendStarting;
     try {
-      session.backend = await session.backendStarting;
+      session.backend = await start;
     } catch (error) {
       session.backendStarting = undefined;
       throw error;
+    } finally {
+      // In the same step that put the backend in the session, so shutdown
+      // never finds it in neither place.
+      this.starting.delete(start);
     }
     return session.backend;
   }

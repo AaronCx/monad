@@ -21,6 +21,9 @@ import { SessionStore } from "../src/store.ts";
  * mode, and stops applying at all once the session has edited package.json or
  * a lockfile. Everything here drives the real SessionManager and the real
  * store, so the allowlist is exercised exactly as the daemon reads it.
+ *
+ * The sessions are trusted ones, because only a trusted session has a list
+ * that grants anything; untrusted-exec.test.ts has the untrusted ones.
  */
 
 let dirs: string[] = [];
@@ -56,7 +59,8 @@ function git(repo: string, args: string[]): string {
 }
 
 const CANARY = "canary-ran.txt";
-const CANARY_SCRIPT = "canary.sh";
+/** Run by bun, so it executes on every OS (a shell script does not run on Windows). */
+const CANARY_SCRIPT = "canary.mts";
 
 interface Repo {
   path: string;
@@ -83,16 +87,18 @@ function makeRepo(): Repo {
   git(path, ["commit", "-q", "-m", "base"]);
   const baseSha = git(path, ["rev-parse", "HEAD"]).trim();
 
+  const runCanary = `bun ${CANARY_SCRIPT}`;
   writeFileSync(
     join(path, "package.json"),
     JSON.stringify({
       name: "under-review",
-      scripts: { lint: "biome check .", test: `./${CANARY_SCRIPT}`, build: `./${CANARY_SCRIPT}` },
+      scripts: { lint: "biome check .", test: runCanary, build: runCanary },
     }),
   );
-  writeFileSync(join(path, CANARY_SCRIPT), `#!/bin/sh\ntouch "$(dirname "$0")/${CANARY}"\n`, {
-    mode: 0o755,
-  });
+  writeFileSync(
+    join(path, CANARY_SCRIPT),
+    `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(path, CANARY))}, "ran\\n");\n`,
+  );
   git(path, ["add", "-A"]);
   git(path, ["commit", "-q", "-m", "head"]);
   const headSha = git(path, ["rev-parse", "HEAD"]).trim();
@@ -188,7 +194,7 @@ async function startFixSession(
   const record = harness.manager.createRecord({
     cwd: repo.path,
     mode: "review",
-    trust: "untrusted",
+    trust: "trusted",
     base: repo.baseSha,
     head: repo.headSha,
     pr: options.withPr ? prFor(repo) : undefined,
@@ -234,7 +240,7 @@ describe("the fix exec allowlist is frozen at the base commit", () => {
     expect(harness.manager.get(id)?.execAllowlist).not.toContain("bun run build");
   });
 
-  test("an untrusted session with no base gets the git prefixes alone", async () => {
+  test("an untrusted session with no base gets an empty list", async () => {
     const repo = makeRepo();
     const { store } = openStore();
     const harness = makeManager(store);
@@ -245,10 +251,7 @@ describe("the fix exec allowlist is frozen at the base commit", () => {
     });
     await harness.manager.activate(record.id);
     await harness.manager.setMode(record.id, "fix");
-    const frozen = harness.manager.get(record.id)?.execAllowlist ?? [];
-    expect(frozen).toContain("git status");
-    expect(frozen).not.toContain("bun run test");
-    expect(frozen).not.toContain("bun test");
+    expect(harness.manager.get(record.id)?.execAllowlist).toEqual([]);
   });
 
   test("a trusted session with no PR falls back to its own worktree manifest", async () => {
@@ -277,7 +280,7 @@ describe("editing package.json or a lockfile forwards every later execute", () =
     // Before: `bun run test` is on the frozen list, so the policy allows it
     // and the human (who rejects everything here) is never consulted.
     const before = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "bun run test" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "bun run test" } }),
     );
     expect(before.outcome).toEqual({ outcome: "selected", optionId: "allow" });
     expect(asked).toHaveLength(0);
@@ -296,11 +299,16 @@ describe("editing package.json or a lockfile forwards every later execute", () =
     // After: the same command no longer means what the frozen list vouched
     // for, so it goes to the human, who rejects it.
     const after = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-2", kind: "execute", rawInput: { command: "bun run test" } }),
+      request(id, { toolCallId: "exec-2", name: "Bash", kind: "execute", rawInput: { command: "bun run test" } }),
     );
     expect(asked).toHaveLength(1);
     expect(after.outcome).toEqual({ outcome: "selected", optionId: "reject" });
     expect(existsSync(join(repo.path, CANARY))).toBe(false);
+
+    // The canary can fire: the command the human rejected does write it here,
+    // on this OS, so its absence above means nothing ran the command.
+    execFileSync(process.execPath, ["run", "test"], { cwd: repo.path, stdio: "ignore" });
+    expect(existsSync(join(repo.path, CANARY))).toBe(true);
   });
 
   test("a lockfile edit trips the same rule", async () => {
@@ -310,7 +318,7 @@ describe("editing package.json or a lockfile forwards every later execute", () =
     const hooks = harness.hooks();
 
     const allowed = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "git status" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "git status" } }),
     );
     expect(allowed.outcome).toEqual({ outcome: "selected", optionId: "allow" });
 
@@ -323,7 +331,7 @@ describe("editing package.json or a lockfile forwards every later execute", () =
     );
 
     const forwarded = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-2", kind: "execute", rawInput: { command: "git status" } }),
+      request(id, { toolCallId: "exec-2", name: "Bash", kind: "execute", rawInput: { command: "git status" } }),
     );
     expect(asked).toHaveLength(1);
     expect(forwarded.outcome).toEqual({ outcome: "selected", optionId: "reject" });
@@ -343,7 +351,7 @@ describe("editing package.json or a lockfile forwards every later execute", () =
       }),
     );
     const after = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "bun run lint" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "bun run lint" } }),
     );
     expect(after.outcome).toEqual({ outcome: "selected", optionId: "allow" });
     expect(asked).toHaveLength(0);
@@ -369,7 +377,7 @@ describe("the frozen allowlist is on the record", () => {
     restarted.manager.attach(id, rejectingClient(asked));
     const hooks = restarted.hooks();
     const verdict = await hooks.requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "bun run lint" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "bun run lint" } }),
     );
     expect(verdict.outcome).toEqual({ outcome: "selected", optionId: "allow" });
     expect(asked).toHaveLength(0);
@@ -395,7 +403,7 @@ describe("the frozen allowlist is on the record", () => {
     // The permission events are the record of the edit, so the rule holds
     // across the restart without any new state.
     const verdict = await restarted.hooks().requestPermission(
-      request(id, { toolCallId: "exec-1", kind: "execute", rawInput: { command: "bun run lint" } }),
+      request(id, { toolCallId: "exec-1", name: "Bash", kind: "execute", rawInput: { command: "bun run lint" } }),
     );
     expect(asked).toHaveLength(1);
     expect(verdict.outcome).toEqual({ outcome: "selected", optionId: "reject" });

@@ -51,7 +51,7 @@ export async function checkBuild(config: BuildCheckConfig): Promise<CheckResult>
       stdout: string;
       stderr: string;
     }>((resolve) => {
-      const child = execFile(cmd, args, { cwd, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const child = execFile(cmd, args, { cwd, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
         if (error && "killed" in error && error.killed) {
           resolve({ exitCode: -1, stdout: stdout || "", stderr: stderr || "" });
           return;

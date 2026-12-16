@@ -1,11 +1,24 @@
 import { readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
+import { basename, dirname, join, normalize } from "node:path";
 import type {
   PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
-import type { PermissionResolutionMeta, SessionId, SessionMode } from "@aaroncx/protocol";
+import type {
+  PermissionResolutionMeta,
+  SessionId,
+  SessionMode,
+  TrustLevel,
+} from "@aaroncx/protocol";
+import {
+  type ContainmentHost,
+  componentsInside,
+  fileNamesOf,
+  normalizeFileName,
+  resolvePhysicalPath,
+  vendorOpensAsWritten,
+} from "./containment.ts";
 
 /** A client able to answer a permission request (an attached CLI, editor, ...). */
 export interface PermissionClient {
@@ -814,11 +827,11 @@ function reviewVerdictFor(kind: string, params: RequestPermissionRequest): Polic
 }
 
 /**
- * Resolves a path the way the fix policy needs it: symlinks and .. resolved
- * against the real filesystem, tolerating not-yet-existing leaf components
- * (an edit may create the file). The longest existing ancestor is
- * realpath-resolved, then the remaining lexically-normalized components are
- * appended.
+ * Resolves a path lexically first (.. included), then through realpath for
+ * the longest existing ancestor, appending the rest as written. NOT a
+ * containment check: the kernel resolves `link/..` physically, which this
+ * does not, and on win32 it keeps drive-relative and other forms Windows
+ * resolves elsewhere. Containment decisions use containment.ts.
  */
 export function realpathDeep(path: string): string {
   let prefix = normalize(path);
@@ -838,27 +851,27 @@ export function realpathDeep(path: string): string {
   }
 }
 
-/**
- * True when `resolved` is `rootReal` or lies inside it. Both must already be
- * realpathDeep results. The comparison is by path component, so /a/bc is not
- * inside /a/b.
- */
-export function isSameOrInside(rootReal: string, resolved: string): boolean {
-  return resolved === rootReal || resolved.startsWith(rootReal + sep);
-}
-
-function resolvesInsideWorktree(worktreeReal: string, path: string, cwd: string): boolean {
-  const absolute = isAbsolute(path) ? path : join(cwd, path);
-  return isSameOrInside(worktreeReal, realpathDeep(absolute));
-}
-
 /** Context the fix policy decides against. */
 export interface FixPolicyContext {
   /** The session's worktree (its cwd). Boundary for edit/delete/move. */
   worktree: string;
   /**
-   * Execute prefixes allowed without a human: git status/diff/add/commit/
-   * log/show plus the repo's lint/typecheck/test/build scripts.
+   * The platform, path flavor and filesystem calls the boundary is checked
+   * with (containment.ts). The real ones when absent; tests inject win32.
+   */
+  containment?: ContainmentHost;
+  /**
+   * The session's trust level (decision record 0009). Unless it is
+   * "trusted", every execute request goes to a human, whatever execAllowlist
+   * holds: what an allowlisted command runs is up to the directory it runs
+   * in (the scripts' own files, the hooks and config git reads there), and
+   * an untrusted session's directory is someone else's.
+   */
+  trust: TrustLevel;
+  /**
+   * Execute prefixes a trusted session runs without a human: git status/
+   * diff/add/commit/log/show plus the repo's lint/typecheck/test/build
+   * scripts.
    *
    * Frozen once at fix-mode entry from a trusted source (the PR base commit)
    * and passed in. It is NEVER recomputed from the worktree mid-session: the
@@ -867,9 +880,10 @@ export interface FixPolicyContext {
    */
   execAllowlist: string[];
   /**
-   * True when the session has already been granted an edit to package.json or
-   * a lockfile, or when what a granted edit touched cannot be determined. The
-   * frozen allowlist names SCRIPTS, not the command lines they run, so once
+   * True when the session has already been granted an edit to package.json,
+   * a lockfile or git metadata (isExecAllowlistInput), or when what a granted
+   * edit touched cannot be determined. The frozen allowlist names SCRIPTS,
+   * not the command lines they run, so once
    * package.json is writable by the agent `bun run test` no longer means what
    * it meant when the list was frozen. Every execute forwards to the human
    * from that point on, whatever the allowlist says.
@@ -878,20 +892,28 @@ export interface FixPolicyContext {
 }
 
 /**
- * `git commit` is on the allowlist, and git commit runs the repo's hooks
- * (`.git/hooks`, or wherever `core.hooksPath` points). That is safe under
- * monad's CURRENT worktree layout and only under it: a fix session works in a
- * detached worktree whose `.git` is a file pointing at
- * `<main repo>/.git/worktrees/<name>`, so both the hooks directory and the
- * config that could repoint it live OUTSIDE the session worktree, where the
- * fix policy rejects every edit. The agent can commit but cannot install a
- * hook, and the hooks it triggers are the user's own.
+ * The git commands a TRUSTED fix session runs without a human. No other
+ * session gets any: there every execute goes to a human, whatever its frozen
+ * list holds (FixPolicyContext.trust), and the environment of its vendor
+ * keeps the read-only git the vendor runs unasked away from the worktree's
+ * hooks, fsmonitor and planted config (vendorGitEnv in packages/backends).
  *
- * If the worktree layout ever changes so that a session can write inside its
- * own `.git` (an in-place checkout, a bare clone per session, a container
- * mount that includes the git dir), this entry becomes arbitrary code
- * execution and must be revisited: either drop `git commit` from the list or
- * gate it on the hooks directory resolving outside the worktree.
+ * These commands can run code out of the worktree. `git commit` runs the
+ * user's hooks, and so do `git status` and `git add` (post-index-change). A
+ * hook may be a file of the worktree itself (a relative core.hooksPath, as
+ * husky v9 sets it) or read what to run from one (the config of a hook
+ * manager), and in a directory built like a bare repository git takes the
+ * config there, core.fsmonitor included. So in a trusted session code the
+ * agent or the pull request wrote can run through git with no human. That is
+ * a documented property, not a gap (decision record 0009): the same session
+ * runs `bun run test` over files the agent may edit, and the user's own hooks
+ * are meant to run on the commits it makes.
+ *
+ * What the policy still refuses there is what reaches past the worktree. It
+ * never allows an edit outside it, nor one of `.git` inside it
+ * (GIT_METADATA_NAME): that entry names the git directory, which in a review
+ * worktree belongs to the main repository. And a git command that may carry
+ * --output forwards (below).
  *
  * On `--no-verify`: monad deliberately does NOT add it implicitly, and cannot.
  * A permission response carries an optionId, nothing else (see
@@ -902,6 +924,14 @@ export interface FixPolicyContext {
  * happened. The agent may pass `--no-verify` itself and it still matches the
  * `git commit` prefix, so the safer spelling is available without monad
  * forging it.
+ *
+ * `git diff`, `git log` and `git show` take diff options, and one of them
+ * writes: `--output=<file>` (or `--output <file>`) puts the output, which the
+ * agent shapes freely with --format, in any file it names. That made these
+ * reads a write primitive with no human, of `.git`, of package.json (which the
+ * allowlist inputs rule never sees, since it is not an edit), and of anything
+ * outside the worktree, until R1 Unit 2's verify pass (F1). A git command
+ * that may carry it forwards (mayPassGitOutputOption).
  */
 const FIX_GIT_ALLOWLIST = ["git status", "git diff", "git add", "git commit", "git log", "git show"];
 
@@ -963,7 +993,7 @@ export function fixExecAllowlist(worktree: string): string[] {
  * executes: the manifest holding the script bodies, and the lockfiles that
  * decide which dependency code a script pulls in. Matched by basename, so a
  * nested workspace manifest counts too; that is stricter than necessary and
- * deliberately so.
+ * deliberately so. Lower case: names are compared after normalizeFileName.
  */
 const EXEC_ALLOWLIST_INPUT_FILES = new Set([
   "package.json",
@@ -975,9 +1005,69 @@ const EXEC_ALLOWLIST_INPUT_FILES = new Set([
   "yarn.lock",
 ]);
 
-/** True when this path is one of the files the exec allowlist depends on. */
+/**
+ * The git metadata entry of a worktree: a directory in a clone, a file
+ * pointing at the real git directory in a `git worktree add` worktree.
+ * Whoever writes it decides what every later git command there runs: a
+ * gitdir repointed at a directory holding its own config (core.fsmonitor,
+ * core.hooksPath) turns an allowlisted `git status` or `git commit` into
+ * arbitrary code. So it is an input of the exec allowlist like package.json,
+ * and the fix policy never grants an edit of it (decision record 0009).
+ */
+const GIT_METADATA_NAME = ".git";
+
+/**
+ * True when this path is, or may be, one of the files the exec allowlist
+ * depends on: package.json or a lockfile by basename, or anything with a
+ * `.git` component (GIT_METADATA_NAME). Names are compared the way Windows
+ * matches them, on every OS (containment.ts, fileNamesOf): case folded, so
+ * `Package.json` counts, which is the same file on a case-insensitive
+ * filesystem (macOS and Windows by default); an alternate data stream
+ * suffix and trailing dots and spaces removed, which Windows strips; and a
+ * name that looks like an 8.3 alias (`PACKAG~1.JSO`, `GIT~1`) compared by
+ * the long name realpath gives it, or counted when it does not resolve.
+ * Stricter than one filesystem needs, on purpose.
+ *
+ * A path is also judged by where it resolves now (resolvePhysicalPath): a
+ * link named otherwise, or a name the filesystem matches to an input some
+ * other way (a custom 8.3 name), counts by its target. And it counts
+ * whenever monad cannot place it as the vendor's file tool will open it: a
+ * spelling the tool rewrites first (not vendorOpensAsWritten: relative,
+ * "~", white space at either end, not NFC), since the tool resolves a
+ * relative one against its own cwd and no base is known here, or an
+ * absolute one that does not resolve (a dangling link or an unreadable
+ * directory on the way). Its target is unknown, like an edit with no
+ * locations.
+ */
 export function isExecAllowlistInput(path: string): boolean {
-  return EXEC_ALLOWLIST_INPUT_FILES.has(basename(path));
+  return isExecAllowlistInputOn(path, undefined);
+}
+
+/** isExecAllowlistInput with containment's host injected (tests). */
+function isExecAllowlistInputOn(path: string, host: ContainmentHost | undefined): boolean {
+  if (!vendorOpensAsWritten(path, host) || namesAnExecAllowlistInput(fileNamesOf(path, host))) {
+    return true;
+  }
+  const physical = resolvePhysicalPath(path, host);
+  return (
+    physical === undefined ||
+    namesAnExecAllowlistInput(
+      physical
+        .split(/[\\/]/)
+        .filter((name) => name.length > 0)
+        .map(normalizeFileName),
+    )
+  );
+}
+
+/** For normalized components (null: an alias that may name anything). */
+function namesAnExecAllowlistInput(names: (string | null)[]): boolean {
+  // .git anywhere in the path, or a short alias that may be .git's.
+  if (names.some((name) => name === null || name === GIT_METADATA_NAME)) {
+    return true;
+  }
+  const name = names.at(-1);
+  return typeof name === "string" && EXEC_ALLOWLIST_INPUT_FILES.has(name);
 }
 
 /**
@@ -997,10 +1087,12 @@ export function isExecAllowlistInput(path: string): boolean {
  * request counts, and a selected option monad cannot find in the request's
  * options counts. A request labeled as an edit still counts whatever its
  * names say. A pending request does not count, because it has not happened
- * yet.
+ * yet. Locations are matched with isExecAllowlistInput; `host` is
+ * containment's, injectable for tests.
  */
 export function editedExecAllowlistInputs(
   events: { kind: string; payload: unknown }[],
+  host?: ContainmentHost,
 ): boolean {
   const requests: { toolCallId?: string; params: RequestPermissionRequest }[] = [];
   const resolutions = new Map<string, { outcome?: string; optionId?: string }>();
@@ -1041,7 +1133,7 @@ export function editedExecAllowlistInputs(
     const touchesInputs =
       kindMissing ||
       locations.length === 0 ||
-      locations.some((location) => isExecAllowlistInput(location.path));
+      locations.some((location) => isExecAllowlistInputOn(location.path, host));
     if (!touchesInputs) {
       continue;
     }
@@ -1175,12 +1267,130 @@ function stripSafeGitGlobals(normalized: string): string {
   return index === 1 ? normalized : ["git", ...parts.slice(index)].join(" ");
 }
 
+/**
+ * The one tool whose commands the allowlist matcher can read: the vendor's
+ * Bash, a POSIX shell (Git Bash on Windows), by its trusted name
+ * (permissionToolNameTrusted). hasShellControlSyntax models sh quoting and
+ * chaining and nothing else.
+ */
+const ALLOWLIST_SHELL_TOOL = "Bash";
+
+/** The git option that writes a file the caller names (FIX_GIT_ALLOWLIST). */
+const GIT_OUTPUT_OPTION = "--output";
+
+/**
+ * True when git may read this word as `--output`: the option itself, with or
+ * without `=<file>`, or an abbreviation of it down to `--o`. Git refuses
+ * abbreviations of diff options today; counting them costs nothing.
+ */
+function isGitOutputOption(word: string): boolean {
+  const equals = word.indexOf("=");
+  const name = equals === -1 ? word : word.slice(0, equals);
+  return name.length >= 3 && GIT_OUTPUT_OPTION.startsWith(name);
+}
+
+/** True when a word whose literal text starts with `prefix` may expand to one. */
+function mayBecomeGitOutputOption(prefix: string): boolean {
+  if (GIT_OUTPUT_OPTION.startsWith(prefix)) {
+    return true;
+  }
+  const equals = prefix.indexOf("=");
+  return equals !== -1 && isGitOutputOption(prefix.slice(0, equals));
+}
+
+/**
+ * Unquoted characters that begin an expansion whose words monad does not
+ * compute: sh globs, tilde, and zsh's extended glob operators (the vendor's
+ * shell may be zsh). Brace expansion and the extended globs that need a
+ * parenthesis are already control syntax.
+ */
+const SHELL_EXPANSION_CHARS = new Set(["*", "?", "[", "~", "^", "#"]);
+
+/**
+ * True when some word of a command already free of control syntax
+ * (hasShellControlSyntax) may reach git as `--output`, after the shell's quote
+ * removal and expansions. Quotes and backslashes are removed the way sh
+ * removes them, so `--out''put=.git` is that word. A `$` outside single quotes
+ * (a parameter, `$'...'`, `$"..."`) counts wherever it is: its value, and how
+ * it splits into words, is the environment's. A glob, tilde or zsh operator
+ * counts when the literal text before it may still begin the option: `*` may
+ * expand to a file the agent created named `--output=.git`, while `HEAD~1`
+ * cannot become an option.
+ */
+function mayPassGitOutputOption(command: string): boolean {
+  let word = "";
+  let inWord = false;
+  let expanded = false;
+  let quote: '"' | "'" | undefined;
+  const take = (char: string) => {
+    inWord = true;
+    if (!expanded) {
+      word += char;
+    }
+  };
+  const wordMayBeOption = () => {
+    const may = inWord && (expanded ? mayBecomeGitOutputOption(word) : isGitOutputOption(word));
+    word = "";
+    inWord = false;
+    expanded = false;
+    return may;
+  };
+  for (let i = 0; i < command.length; i += 1) {
+    const char = command[i] as string;
+    const next = command[i + 1];
+    if (quote === "'") {
+      if (char === "'") {
+        quote = undefined;
+      } else {
+        take(char);
+      }
+      continue;
+    }
+    if (char === "$") {
+      return true;
+    }
+    if (quote === '"') {
+      if (char === '"') {
+        quote = undefined;
+      } else if (char === "\\" && next !== undefined && '$`"\\'.includes(next)) {
+        take(next);
+        i += 1;
+      } else {
+        take(char);
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      inWord = true;
+    } else if (char === "\\") {
+      if (next !== undefined) {
+        take(next);
+        i += 1;
+      }
+    } else if (char === " " || char === "\t") {
+      if (wordMayBeOption()) {
+        return true;
+      }
+    } else if (SHELL_EXPANSION_CHARS.has(char)) {
+      inWord = true;
+      expanded = true;
+    } else {
+      take(char);
+    }
+  }
+  return wordMayBeOption();
+}
+
 function matchesAllowlist(command: string, allowlist: string[]): boolean {
   const normalized = command.trim().replace(/[ \t]+/g, " ");
   if (hasShellControlSyntax(normalized)) {
     return false;
   }
   const candidate = stripSafeGitGlobals(normalized);
+  if (candidate.startsWith("git ") && mayPassGitOutputOption(candidate)) {
+    return false;
+  }
   return allowlist.some(
     (prefix) => candidate === prefix || candidate.startsWith(`${prefix} `),
   );
@@ -1188,10 +1398,15 @@ function matchesAllowlist(command: string, allowlist: string[]): boolean {
 
 /**
  * The fix policy verdict for one request. Allowed: read, search, think,
- * monad-checks tools, and edit/delete/move whose every location realpath
- * resolves inside the worktree. Allowlisted executes run without a human;
- * every other execute (git push included) forwards to the attached human
- * exactly as interactive does, and is held when nobody is attached.
+ * monad-checks tools, and edit/delete/move whose every location surely
+ * resolves inside the worktree as the OS will resolve it (containment.ts;
+ * one it cannot place is rejected) and is spelled in the one form the
+ * vendor's file tool opens as written (vendorOpensAsWritten: absolute,
+ * trimmed, NFC; another spelling inside forwards to the human, since the
+ * tool rewrites it first). In a trusted session allowlisted executes run
+ * without a human; every other execute (git push included), and in any other
+ * session every execute, forwards to the attached human exactly as
+ * interactive does, and is held when nobody is attached.
  * An allowlisted prefix only counts on a single unchained command: anything
  * with shell control syntax outside quotes forwards, so `git push` cannot
  * ride in behind `git commit -m x &&`.
@@ -1237,9 +1452,21 @@ function fixVerdictFor(
         // No locations means the boundary cannot be verified; a human decides.
         return { kind: "forward" };
       }
-      const worktreeReal = realpathDeep(context.worktree);
+      // Each location must surely be the worktree or inside it as the OS
+      // will resolve it (containment.ts); relative ones are resolved against
+      // the worktree, which is the session directory. And the vendor's file
+      // tool must open it as written (vendorOpensAsWritten): it trims, expands
+      // "~", normalizes to NFC and resolves a relative path against its own
+      // cwd first, so for any other spelling where monad placed it is not
+      // surely where the write lands. Those go to a human, unless another
+      // location is rejected.
+      let forward = false;
       for (const location of locations) {
-        if (!resolvesInsideWorktree(worktreeReal, location.path, context.worktree)) {
+        const below = componentsInside(context.worktree, location.path, {
+          ...context.containment,
+          base: context.worktree,
+        });
+        if (below === undefined) {
           return {
             kind: "reject",
             message:
@@ -1247,14 +1474,40 @@ function fixVerdictFor(
               `${kind} was blocked by policy:fix`,
           };
         }
+        if (below.some((name) => normalizeFileName(name) === GIT_METADATA_NAME)) {
+          // Never forwarded either: once granted, the edited metadata decides
+          // what the next git command runs, including ones nobody asks about
+          // (the vendor's read-only `git status`, monad's own ensureFixBranch).
+          return {
+            kind: "reject",
+            message:
+              `${location.path} is git metadata (.git) inside the session worktree; ` +
+              `${kind} was blocked by policy:fix`,
+          };
+        }
+        if (!vendorOpensAsWritten(location.path, context.containment)) {
+          forward = true;
+        }
       }
-      return { kind: "allow" };
+      return forward ? { kind: "forward" } : { kind: "allow" };
     }
     case "execute": {
+      if (context.trust !== "trusted") {
+        // Decided here and not only by what freezeExecAllowlist stores, so a
+        // record whose list was frozen before this rule grants nothing.
+        return { kind: "forward" };
+      }
       if (context.execAllowlistInputsEdited) {
         // package.json or a lockfile has been edited in this session, so the
         // frozen allowlist no longer describes what its entries run. Every
         // execute goes to a human from here (decision record 0009).
+        return { kind: "forward" };
+      }
+      if (permissionToolNameTrusted(params) !== ALLOWLIST_SHELL_TOOL) {
+        // The matcher models POSIX sh. PowerShell (which the adapter also
+        // reports as execute), cmd.exe, or a shell monad cannot name quote
+        // and chain differently: `git status \; git push` is two commands
+        // to PowerShell. A human decides those, allowlisted or not.
         return { kind: "forward" };
       }
       const command = commandFromRawInput(params.toolCall?.rawInput);
@@ -1305,6 +1558,8 @@ export interface PolicySessionContext {
   mode: SessionMode;
   /** The session cwd; for review/fix sessions this is the worktree. */
   cwd: string;
+  /** The session's trust level. Absent is read as untrusted: default deny. */
+  trust?: TrustLevel;
   /**
    * The fix policy's execute allowlist as frozen on the session record at
    * fix-mode entry (decision record 0009). Absent means no list was frozen,
@@ -1335,9 +1590,10 @@ export interface ModeAwarePolicyOptions {
 /**
  * The daemon's default policy: dispatches on the session's stored mode.
  * interactive forwards to the attached human (M1 behavior); review decides
- * everything itself; fix decides reads/edits/allowlisted executes and
- * forwards the rest to the human. Every decision lands in the log as
- * permission_resolved with by: policy:review / policy:fix / human.
+ * everything itself; fix decides reads, edits and, in a trusted session,
+ * allowlisted executes, and forwards the rest to the human. Every decision
+ * lands in the log as permission_resolved with by: policy:review /
+ * policy:fix / human.
  */
 export class ModeAwarePermissionPolicy implements PermissionPolicy {
   private readonly hooks: PermissionPolicyHooks;
@@ -1379,7 +1635,8 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
               worktree: context.cwd,
               // Frozen on the record at fix-mode entry, never recomputed from
               // the worktree the agent is editing (decision record 0009).
-              // Both fields default to the denying answer.
+              // All three fields default to the denying answer.
+              trust: context.trust ?? "untrusted",
               execAllowlist: context.execAllowlist ?? [],
               execAllowlistInputsEdited: context.execAllowlistInputsEdited ?? true,
             });

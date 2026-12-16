@@ -92,11 +92,13 @@ export const SessionRecordSchema = z.object({
   pr: SessionPrSchema.optional(),
   /**
    * The fix policy's execute allowlist, frozen once when the session first
-   * enters fix mode and never recomputed (decision record 0009). It is
-   * derived from the PR BASE commit's package.json for a review-derived
-   * session, so a fix session cannot widen its own allowlist by editing the
-   * worktree's package.json. Absent means nothing was frozen, which the fix
-   * policy reads as an empty allowlist: default deny.
+   * enters fix mode and never recomputed (decision record 0009). For a
+   * trusted session that carries a PR it is derived from the PR BASE
+   * commit's package.json, so a fix session cannot widen its own allowlist
+   * by editing the worktree's package.json. For an untrusted session it is
+   * empty, and the fix policy honors no list there whatever this holds.
+   * Absent means nothing was frozen, which the fix policy reads as an empty
+   * allowlist: default deny.
    */
   execAllowlist: z.array(z.string()).optional(),
   createdAt: TimestampSchema,

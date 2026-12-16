@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import {
   type ClientConnection,
@@ -13,6 +14,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import { REPLAY_COUNT_META_KEY, SESSION_STATUS_META_KEY } from "@aaroncx/protocol";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * Boots the real monadd (src/main.ts under bun) on a random port with the
@@ -21,11 +23,10 @@ import { REPLAY_COUNT_META_KEY, SESSION_STATUS_META_KEY } from "@aaroncx/protoco
  * per client. No Claude auth anywhere.
  */
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-const FAKE_AGENT = new URL(
-  "../../../packages/backends/test/fixtures/fake-agent.ts",
-  import.meta.url,
-).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
+);
 
 let home: string;
 let port = 0;
@@ -125,7 +126,7 @@ afterAll(async () => {
     daemon.kill("SIGKILL");
     await daemon.exited;
   }
-  rmSync(home, { recursive: true, force: true });
+  await removeDir(home);
 });
 
 describe("monadd over the HTTP transport", () => {
@@ -380,7 +381,7 @@ describe("monadd over the HTTP transport", () => {
       // SIGKILL sends no DELETE: only the SSE/TCP sockets die, which the
       // SDK's AcpServer never treats as connection death. The transport's
       // liveness reaper must notice and run the DELETE teardown itself.
-      const fixture = new URL("./fixtures/doomed-client.ts", import.meta.url).pathname;
+      const fixture = fileURLToPath(new URL("./fixtures/doomed-client.ts", import.meta.url));
       const doomed = Bun.spawn([process.execPath, fixture], {
         env: {
           ...process.env,
@@ -460,7 +461,12 @@ describe("monadd over the HTTP transport", () => {
     30_000,
   );
 
-  test(
+  // POSIX only: on Windows process.kill(pid, "SIGTERM") is TerminateProcess,
+  // which ends monadd at once with exit code 1 and never reaches a handler,
+  // so there is no graceful path for a signal to take there. The same
+  // shutdown, reached over HTTP, runs on every OS in shutdown.test.ts, and
+  // that is the path `monad daemon stop` takes.
+  test.skipIf(process.platform === "win32")(
     "SIGTERM shuts down cleanly and removes the discovery files",
     async () => {
       const proc = daemon;

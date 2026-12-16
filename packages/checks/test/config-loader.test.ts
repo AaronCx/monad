@@ -1,6 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,6 +12,7 @@ import {
   sanitizeUntrustedConfig,
   UNTRUSTED_CONFIG_FIELDS,
 } from "../src/index";
+import { isMissingPathError } from "../src/config/loader";
 
 function tmpRepo(): string {
   return mkdtempSync(join(tmpdir(), "monad-config-"));
@@ -190,6 +191,20 @@ describe("loadConfigAtRef", () => {
     expect((await loadConfig(dir)).source).toBe("defaults");
   });
 
+  test("reads the file of the directory it is asked for, like loadConfig", async () => {
+    const { dir, git } = gitRepo();
+    const sub = join(dir, "packages", "a");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(dir, ".monad.yml"), "review:\n  max_findings: 3\n");
+    writeFileSync(join(sub, ".monad.yml"), "review:\n  max_findings: 4\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    for (const [cwd, expected] of [[dir, 3], [sub, 4]] as const) {
+      expect((await loadConfig(cwd)).config.review?.max_findings).toBe(expected);
+      expect((await loadConfigAtRef(cwd, "HEAD")).config.review?.max_findings).toBe(expected);
+    }
+  });
+
   test("falls back to .lastgate.yml at the ref, with the rename notice", async () => {
     const { dir, git } = gitRepo();
     writeFileSync(join(dir, ".lastgate.yml"), "checks:\n  lint:\n    enabled: false\n");
@@ -217,6 +232,22 @@ describe("loadConfigAtRef", () => {
       /does not resolve/,
     );
     expect(loadConfigAtRef(dir, "nosuchref")).rejects.toThrow(/does not resolve/);
+  });
+
+  test("takes the words of a git before 2.36 for a missing file too", () => {
+    // What git 2.34.1 (Ubuntu 22.04's) prints for `git cat-file blob
+    // <ref>:./.monad.yml` when the commit has no such file. cat-file says
+    // "does not exist in" only from 2.36 on.
+    const ref = "136abfe2d7c4b9a8e3f1c0d5a6b7e8f9a0b1c2d3";
+    const old = (name: string) =>
+      `git cat-file failed: fatal: Not a valid object name ${ref}:./${name}`;
+    expect(isMissingPathError(old(".monad.yml"), ref, ".monad.yml")).toBe(true);
+    // The same words about another name, or another ref, are another failure.
+    expect(isMissingPathError(old(".lastgate.yml"), ref, ".monad.yml")).toBe(false);
+    expect(isMissingPathError(old(".monad.yml"), "HEAD", ".monad.yml")).toBe(false);
+    // And the words of git 2.36 on still count.
+    const current = `git cat-file failed: fatal: path '.monad.yml' does not exist in '${ref}'`;
+    expect(isMissingPathError(current, ref, ".monad.yml")).toBe(true);
   });
 
   test("a ref that could be read as a git option is refused", async () => {

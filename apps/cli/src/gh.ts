@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { ReviewPrInputSchema } from "@aaroncx/protocol";
 import type { ReviewPrInput, TrustLevel } from "@aaroncx/protocol";
 
@@ -10,8 +11,19 @@ import type { ReviewPrInput, TrustLevel } from "@aaroncx/protocol";
 
 export const MONAD_GH_BIN_ENV = "MONAD_GH_BIN";
 
-export function ghBin(env: Record<string, string | undefined> = process.env): string {
-  return env[MONAD_GH_BIN_ENV]?.trim() || "gh";
+/**
+ * The gh command line: MONAD_GH_BIN if set, else `gh`. A value naming an
+ * existing file is that one path, spaces and all (C:\Program Files\...).
+ * Anything else is split on whitespace like MONAD_BACKEND_CMD, so it can be
+ * a command such as `<bun> <fake-gh.ts>`, which runs on every OS where a
+ * shebang script does not.
+ */
+export function ghBin(env: Record<string, string | undefined> = process.env): string[] {
+  const override = env[MONAD_GH_BIN_ENV]?.trim();
+  if (!override) {
+    return ["gh"];
+  }
+  return existsSync(override) ? [override] : override.split(/\s+/);
 }
 
 export interface GhRunOptions {
@@ -21,9 +33,9 @@ export interface GhRunOptions {
   env?: Record<string, string | undefined>;
 }
 
-/** Runs gh once; throws with stderr on a non-zero exit. */
-export async function runGh(bin: string, args: string[], options: GhRunOptions = {}): Promise<string> {
-  const proc = Bun.spawn([bin, ...args], {
+/** Runs gh (the ghBin command line) once; throws with stderr on a non-zero exit. */
+export async function runGh(bin: string[], args: string[], options: GhRunOptions = {}): Promise<string> {
+  const proc = Bun.spawn([...bin, ...args], {
     cwd: options.cwd,
     env: options.env,
     stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
@@ -36,7 +48,7 @@ export async function runGh(bin: string, args: string[], options: GhRunOptions =
     proc.exited,
   ]);
   if (exitCode !== 0) {
-    throw new Error(`${bin} ${args.join(" ")} failed (exit ${exitCode}): ${stderr.trim()}`);
+    throw new Error(`${[...bin, ...args].join(" ")} failed (exit ${exitCode}): ${stderr.trim()}`);
   }
   return stdout;
 }
@@ -84,7 +96,7 @@ const WRITE_PERMISSIONS = new Set(["admin", "maintain", "write"]);
  * --no-trust flags are handled above this and never reach here.
  */
 export async function resolveTrust(
-  bin: string,
+  bin: string[],
   input: { repo: string; number: number; isCrossRepository?: boolean; authorLogin?: string },
   cwd: string,
 ): Promise<{ trust: TrustLevel; reason: string }> {
@@ -127,7 +139,7 @@ export async function resolveTrust(
  * works from any checkout with a GitHub origin.
  */
 export async function fetchPrMetadata(
-  bin: string,
+  bin: string[],
   prArg: string,
   cwd: string,
 ): Promise<ReviewPrInput> {

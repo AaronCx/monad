@@ -1,4 +1,5 @@
 import { describe, test, expect } from "bun:test";
+import { splitPatchByFile } from "../diff";
 
 /**
  * Tests for parseNameStatus and parseDiffContent logic from diff.ts.
@@ -255,4 +256,115 @@ describe("status mapping exhaustiveness", () => {
       expect(result[0].status).toBe(expectedStatus);
     });
   }
+});
+
+describe("splitPatchByFile", () => {
+  const realChunk = [
+    "diff --git a/real.ts b/real.ts",
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/real.ts",
+    "@@ -0,0 +1,2 @@",
+    "+export const ok = 1;",
+    '+export const api_key = "synthetic-fixture-credential-000";',
+  ].join("\n");
+
+  test("splits on each diff --git header and keys by the b/ path", () => {
+    const other = ["diff --git a/z.ts b/z.ts", "@@ -1 +1 @@", "-a", "+b"].join("\n");
+    const map = splitPatchByFile(`${realChunk}\n${other}\n`);
+    expect([...map.keys()]).toEqual(["real.ts", "z.ts"]);
+    expect(map.get("real.ts")).toBe(`${realChunk}\n`);
+    expect(map.get("z.ts")).toBe(`${other}\n`);
+  });
+
+  test("a bare carriage return in content cannot forge a file boundary", () => {
+    // z.ts sorts after real.ts, so a forged real.ts chunk inside it would
+    // replace the real one and hide its added lines from the scanners.
+    const forging = [
+      "diff --git a/z.ts b/z.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/z.ts",
+      "@@ -0,0 +1,2 @@",
+      "+x\rdiff --git a/real.ts b/real.ts",
+      "+nothing here",
+    ].join("\n");
+    const map = splitPatchByFile(`${realChunk}\n${forging}\n`);
+    expect([...map.keys()]).toEqual(["real.ts", "z.ts"]);
+    expect(map.get("real.ts")).toBe(`${realChunk}\n`);
+    expect(map.get("z.ts")).toBe(`${forging}\n`);
+  });
+
+  test("reads the header from a CRLF-terminated patch without the carriage return", () => {
+    const crlf = `${realChunk.split("\n").join("\r\n")}\r\n`;
+    expect([...splitPatchByFile(crlf).keys()]).toEqual(["real.ts"]);
+  });
+
+  test("a name holding ' b/' cannot take another file's patch", () => {
+    // What git prints for "q b/x b/q" and "x b/q": each header could also be
+    // split as a rename between the other's names.
+    const secret = [
+      "diff --git a/q b/x b/q b/q b/x b/q",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/q b/x b/q\t",
+      "@@ -0,0 +1 @@",
+      '+export const api_key = "synthetic-fixture-credential-000";',
+    ].join("\n");
+    const harmless = [
+      "diff --git a/x b/q b/x b/q",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/x b/q\t",
+      "@@ -0,0 +1 @@",
+      "+harmless",
+    ].join("\n");
+    const map = splitPatchByFile(`${secret}\n${harmless}\n`);
+    expect([...map.keys()].sort()).toEqual(["q b/x b/q", "x b/q"]);
+    expect(map.get("q b/x b/q")).toBe(`${secret}\n`);
+    expect(map.get("x b/q")).toBe(`${harmless}\n`);
+  });
+
+  test("two patches for one path are both dropped, so the file is scanned whole", () => {
+    // A type change (file to symlink) prints a deletion and an addition.
+    const deletion = ["diff --git a/tc b/tc", "deleted file mode 100644", "--- a/tc", "+++ /dev/null", "@@ -1 +0,0 @@", "-t"].join("\n");
+    const addition = ["diff --git a/tc b/tc", "new file mode 120000", "--- /dev/null", "+++ b/tc", "@@ -0,0 +1 @@", "+x"].join("\n");
+    const map = splitPatchByFile(`${realChunk}\n${deletion}\n${addition}\n${deletion}\n`);
+    expect([...map.keys()]).toEqual(["real.ts"]);
+  });
+
+  test("a rename or a copy is keyed by its destination, never by its header", () => {
+    // Renaming "x" to "q b/x b/q" prints a header whose halves also read as
+    // "x b/q" twice; the "rename to" line is not ambiguous.
+    const rename = [
+      "diff --git a/x b/q b/x b/q",
+      "similarity index 90%",
+      "rename from x",
+      "rename to q b/x b/q",
+      "index 1111111..2222222 100644",
+      "--- a/x",
+      "+++ b/q b/x b/q\t",
+      "@@ -1 +1,2 @@",
+      " a",
+      "+rename to elsewhere",
+    ].join("\n");
+    const copy = ["diff --git a/a.ts b/c.ts", "similarity index 100%", "copy from a.ts", "copy to c.ts"].join("\n");
+    const map = splitPatchByFile(`${rename}\n${copy}\n`);
+    expect([...map.keys()]).toEqual(["q b/x b/q", "c.ts"]);
+  });
+
+  test("a path git printed quoted is not keyed, so that file is scanned whole", () => {
+    // monad asks git for raw non-ASCII names; a double quote, a backslash or
+    // a control character is still quoted, and its quoted form could be
+    // another file's real name.
+    const quoted = ['diff --git "a/a\\"b.ts" "b/a\\"b.ts"', "--- /dev/null", '+++ "b/a\\"b.ts"', "@@ -0,0 +1 @@", "+x"].join("\n");
+    // git would quote the header's b/ half too; here it reads as "x b/q"
+    // twice, to show a rename's header is never the fallback.
+    const renamedToQuoted = [
+      "diff --git a/x b/q b/x b/q",
+      "rename from x",
+      'rename to "q b/x\\tb/q"',
+    ].join("\n");
+    expect([...splitPatchByFile(`${quoted}\n${renamedToQuoted}\n${realChunk}\n`).keys()]).toEqual(["real.ts"]);
+  });
 });

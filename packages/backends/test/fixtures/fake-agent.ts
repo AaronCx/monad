@@ -38,7 +38,13 @@
  *   --fail-load    advertise loadSession: true but fail every session/load
  *   --no-mcp-http  do not advertise mcpCapabilities.http (daemon must skip
  *                  monad-checks injection)
- *   --review       review behavior: on every prompt, call the run_checks
+ *   --hold=<method>[:<ms>]  answer <method> (initialize or session/load,
+ *                  which records its call first) only after <ms>
+ *                  milliseconds, or never without them: a vendor slow to
+ *                  start, or one that hangs
+ *   --ignore-sigterm  keep running on SIGTERM (POSIX), so only the SIGKILL
+ *                  monad sends after its grace period stops the process
+ *   --review      review behavior: on every prompt, call the run_checks
  *                  tool over the injected monad-checks http entry (real
  *                  fetch with the bearer header), then end the message with
  *                  a canned ReviewReport json block. A marker in a session's
@@ -80,6 +86,10 @@
  * plan the human approves: the session switches to plan (as after an
  * approved EnterPlanMode) and then asks to leave it with ExitPlanMode, whose
  * answer switches the session to the mode the chosen option names.
+ *
+ * A prompt containing "fake-agent:stop-reading" is never answered and blocks
+ * the whole process, so nothing sent after it is read: a vendor that hangs
+ * with its stdin open.
  */
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -120,6 +130,20 @@ const reportModeAfterSet = flagValue("report-mode-after-set");
 const staleModeReports = Number(flagValue("stale-mode-reports") ?? "0");
 const turnContinuesMs = Number(flagValue("turn-continues-ms") ?? "0");
 let setModeCalls = 0;
+
+const [heldMethod, heldForMs] = flagValue("hold")?.split(":") ?? [];
+
+/** For --hold: waits before answering `method`, forever when no time was given. */
+async function holdIfAsked(method: string): Promise<void> {
+  if (method !== heldMethod) {
+    return;
+  }
+  await (heldForMs === undefined ? new Promise<never>(() => {}) : Bun.sleep(Number(heldForMs)));
+}
+
+if (process.argv.includes("--ignore-sigterm") && process.platform !== "win32") {
+  process.on("SIGTERM", () => {});
+}
 
 /** For --stale-mode-reports: the mode a session's next set_mode calls report, and how many more do. */
 const staleModeReportBySession = new Map<string, { modeId: string; left: number }>();
@@ -591,15 +615,18 @@ async function runTurn(cx: AgentContext, params: PromptRequest): Promise<void> {
 const sessions = new Set<string>();
 
 const app = agent({ name: "fake-agent" })
-  .onRequest(methods.agent.initialize, () => ({
-    protocolVersion: PROTOCOL_VERSION,
-    agentCapabilities: {
-      loadSession: !noLoad,
-      // The real vendor advertises { http: true, sse: true } (spike 0a);
-      // --no-mcp-http exercises the daemon's skip-injection path.
-      ...(noMcpHttp ? {} : { mcpCapabilities: { http: true, sse: true } }),
-    },
-  }))
+  .onRequest(methods.agent.initialize, async () => {
+    await holdIfAsked("initialize");
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      agentCapabilities: {
+        loadSession: !noLoad,
+        // The real vendor advertises { http: true, sse: true } (spike 0a);
+        // --no-mcp-http exercises the daemon's skip-injection path.
+        ...(noMcpHttp ? {} : { mcpCapabilities: { http: true, sse: true } }),
+      },
+    };
+  })
   .onRequest(methods.agent.session.new, async (ctx) => {
     const sessionId = `fake-vendor-${crypto.randomUUID()}`;
     sessions.add(sessionId);
@@ -624,6 +651,7 @@ const app = agent({ name: "fake-agent" })
     cwdBySession.set(sessionId, ctx.params.cwd);
     rememberChecksEntry(sessionId, ctx.params.mcpServers);
     recordMcpServers(ctx.params.cwd, "session/load", ctx.params.mcpServers, ctx.params._meta);
+    await holdIfAsked("session/load");
     modeIdsBySession.set(sessionId, modeIdsFor(ctx.params._meta));
     currentModeBySession.set(sessionId, "auto");
     // Vendor-side context replay: these must NOT be double-appended to
@@ -690,6 +718,9 @@ const app = agent({ name: "fake-agent" })
       throw RequestError.invalidParams(undefined, `unknown session ${ctx.params.sessionId}`);
     }
     recordCall(ctx.params.sessionId, "session/prompt");
+    if (promptText(ctx.params).includes("fake-agent:stop-reading")) {
+      Bun.sleepSync(60_000);
+    }
     if (reviewBehavior) {
       return { stopReason: await runReviewTurn(ctx.client, ctx.params) };
     }

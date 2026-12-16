@@ -161,3 +161,48 @@ diff --git a/f.ts b/f.ts
     ]);
   });
 });
+
+describe("parseAddedLines with carriage returns", () => {
+  test("content lines of a CRLF file: same line numbers, text without the CR", () => {
+    // git's own output for CRLF blobs: LF-terminated metadata, content lines
+    // that keep their CR.
+    const p = [
+      "diff --git a/f.ts b/f.ts",
+      "--- a/f.ts",
+      "+++ b/f.ts",
+      "@@ -1,2 +1,4 @@",
+      " keep one\r",
+      "+added two\r",
+      " \r",
+      "+added four\r",
+      "",
+    ].join("\n");
+    expect(parseAddedLines(p)).toEqual([
+      { lineNo: 2, text: "added two" },
+      { lineNo: 4, text: "added four" },
+    ]);
+  });
+
+  test("a fully CRLF-terminated patch: an empty context line does not end the hunk", () => {
+    const p = [
+      "diff --git a/f.ts b/f.ts",
+      "--- a/f.ts",
+      "+++ b/f.ts",
+      "@@ -1,3 +1,4 @@",
+      " first",
+      "",
+      "+after the blank",
+      " last",
+      "",
+    ].join("\r\n");
+    expect(parseAddedLines(p)).toEqual([{ lineNo: 3, text: "after the blank" }]);
+  });
+
+  test("a bare CR inside a line is content, not a line break", () => {
+    const p = ["@@ -0,0 +1,2 @@", "+one\rstill one", "+two", ""].join("\n");
+    expect(parseAddedLines(p)).toEqual([
+      { lineNo: 1, text: "one\rstill one" },
+      { lineNo: 2, text: "two" },
+    ]);
+  });
+});

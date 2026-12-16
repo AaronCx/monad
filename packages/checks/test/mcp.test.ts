@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createChecksMcpServer, type ChecksMcpServer } from "../src/mcp";
-import type { CheckRunResults } from "../src/index";
+import { setGitVersion, type CheckRunResults } from "../src/index";
 import { makeFixtureRepo, type FixtureRepo } from "./fixtures/make-repo";
 
 /**
@@ -21,6 +22,7 @@ const SESSION_ID = "0198f000-0000-7000-8000-000000000001";
 let repo: FixtureRepo;
 let reviewHandler: ChecksMcpServer;
 let interactiveHandler: ChecksMcpServer;
+let trustedHandler: ChecksMcpServer;
 let server: Server;
 let baseUrl = "";
 
@@ -64,6 +66,13 @@ beforeAll(async () => {
     config: lintOverride,
     sessionId: "interactive",
   });
+  // The mount of a trusted session, in the user's own checkout.
+  trustedHandler = createChecksMcpServer({
+    cwd: repo.dir,
+    config: lintOverride,
+    sessionId: "trusted",
+    trust: "trusted",
+  });
   server = createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
       res.writeHead(401, { "content-type": "application/json" });
@@ -77,6 +86,10 @@ beforeAll(async () => {
     }
     if (pathname === "/mcp/interactive") {
       void interactiveHandler.handleRequest(req, res);
+      return;
+    }
+    if (pathname === "/mcp/trusted") {
+      void trustedHandler.handleRequest(req, res);
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });
@@ -226,6 +239,23 @@ describe("tools over the MCP client", () => {
     }
   }, 30_000);
 
+  // An untrusted session with no pull request: `monad run` in a review worktree.
+  test("without base/head the tree's own config cannot silence an untrusted session", async () => {
+    const config = join(repo.dir, ".monad.yml");
+    writeFileSync(config, 'allow: ["src/**"]\nchecks:\n  secrets:\n    enabled: false\n');
+    const client = await connectClient("interactive");
+    try {
+      const run = await client.callTool({ name: "run_checks", arguments: { only: ["secrets"] } });
+      const { checks } = run.structuredContent as unknown as CheckRunResults;
+      expect(checks.map((check) => [check.type, check.status])).toEqual([["secrets", "fail"]]);
+      const { structuredContent } = await client.callTool({ name: "check_config", arguments: {} });
+      expect((structuredContent as { source: string }).source).toBe(`defaults@${repo.baseSha}`);
+    } finally {
+      rmSync(config);
+      await client.close();
+    }
+  }, 30_000);
+
   test("list_checks reports all eight checks and the config source", async () => {
     const client = await connectClient(SESSION_ID);
     try {
@@ -235,7 +265,7 @@ describe("tools over the MCP client", () => {
         source: string;
       };
       expect(structured.checks).toHaveLength(8);
-      expect(structured.source).toBe("defaults");
+      expect(structured.source).toBe(`defaults@${repo.baseSha}`);
       const lint = structured.checks.find((c) => c.key === "lint");
       expect(lint?.enabled).toBe(true);
       expect(lint?.severity).toBe("fail");
@@ -253,7 +283,7 @@ describe("tools over the MCP client", () => {
         source: string;
         warnings: string[];
       };
-      expect(structured.source).toBe("defaults");
+      expect(structured.source).toBe(`defaults@${repo.baseSha}`);
       expect(Array.isArray(structured.warnings)).toBe(true);
       // The session override made it into the effective config.
       expect(structured.config.checks.lint?.command).toContain("biome");
@@ -261,4 +291,39 @@ describe("tools over the MCP client", () => {
       await client.close();
     }
   });
+});
+
+// Below git 2.38 the settings that keep git from running what the checkout
+// supplies do not hold (docs/architecture.md).
+describe("on git older than 2.38", () => {
+  beforeEach(() => {
+    setGitVersion("2.34.1");
+  });
+  afterEach(() => {
+    setGitVersion(undefined);
+  });
+
+  test("an untrusted session's mount refuses every tool, naming both versions", async () => {
+    const client = await connectClient(SESSION_ID);
+    try {
+      for (const name of ["run_checks", "list_checks", "check_config"]) {
+        await expect(client.callTool({ name, arguments: {} })).rejects.toThrow(
+          "untrusted code needs git 2.38 or later, and this is git 2.34.1",
+        );
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("a trusted session's mount runs its checks", async () => {
+    const client = await connectClient("trusted");
+    try {
+      const result = await client.callTool({ name: "run_checks", arguments: { only: ["secrets"] } });
+      const { checks } = result.structuredContent as unknown as CheckRunResults;
+      expect(checks.map((check) => [check.type, check.status])).toEqual([["secrets", "fail"]]);
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
 });

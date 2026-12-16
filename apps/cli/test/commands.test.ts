@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReviewReport } from "@aaroncx/protocol";
@@ -92,16 +92,19 @@ describe("parsePrArg", () => {
 describe("resolveTrust", () => {
   /**
    * Decision record 0009. The gh stand-in prints whatever permission the test
-   * asked for, so the decision itself is what is under test, not gh.
+   * asked for, so the decision itself is what is under test, not gh. It is a
+   * script run by the bun running these tests, which works on every OS where
+   * a shebang script does not.
    */
-  function fakeGh(permission: string, exitCode = 0): string {
+  function fakeGh(permission: string, exitCode = 0): string[] {
     const dir = mkdtempSync(join(tmpdir(), "monad-trust-gh-"));
     ghDirs.push(dir);
-    const path = join(dir, "gh");
-    writeFileSync(path, ["#!/bin/sh", `echo '${permission}'`, `exit ${exitCode}`, ""].join("\n"), {
-      mode: 0o755,
-    });
-    return path;
+    const path = join(dir, "gh.ts");
+    writeFileSync(
+      path,
+      [`console.log(${JSON.stringify(permission)});`, `process.exit(${exitCode});`, ""].join("\n"),
+    );
+    return [process.execPath, path];
   }
 
   const sameRepoPr = {
@@ -163,9 +166,26 @@ describe("resolveTrust", () => {
 
 describe("ghBin", () => {
   test("MONAD_GH_BIN overrides the binary", () => {
-    expect(ghBin({})).toBe("gh");
-    expect(ghBin({ MONAD_GH_BIN: "  " })).toBe("gh");
-    expect(ghBin({ MONAD_GH_BIN: "/tmp/fake-gh" })).toBe("/tmp/fake-gh");
+    expect(ghBin({})).toEqual(["gh"]);
+    expect(ghBin({ MONAD_GH_BIN: "  " })).toEqual(["gh"]);
+    expect(ghBin({ MONAD_GH_BIN: "/tmp/fake-gh" })).toEqual(["/tmp/fake-gh"]);
+  });
+
+  test("a command line in MONAD_GH_BIN is split on whitespace, like MONAD_BACKEND_CMD", () => {
+    expect(ghBin({ MONAD_GH_BIN: " /usr/local/bin/bun   fixtures/fake-gh.ts " })).toEqual([
+      "/usr/local/bin/bun",
+      "fixtures/fake-gh.ts",
+    ]);
+  });
+
+  test("a path to an existing file is taken whole, spaces and all", () => {
+    // Like C:\Program Files\GitHub CLI\gh.exe.
+    const dir = mkdtempSync(join(tmpdir(), "monad gh bin "));
+    ghDirs.push(dir);
+    const gh = join(dir, "GitHub CLI", "gh.exe");
+    mkdirSync(join(dir, "GitHub CLI"));
+    writeFileSync(gh, "");
+    expect(ghBin({ MONAD_GH_BIN: ` ${gh} ` })).toEqual([gh]);
   });
 });
 

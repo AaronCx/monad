@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -50,21 +51,33 @@ function git(dir: string, ...args: string[]): string {
   }).trim();
 }
 
-/** Resolve the tsc JS entry from this monorepo's typescript install. */
+/**
+ * Resolve the tsc JS entry from this monorepo's typescript install, with
+ * forward slashes: it goes into a package.json script, which bun runs through
+ * Bun Shell on Windows, where a backslash is an escape. The same path works
+ * on every OS.
+ */
 export function resolveTsc(): string {
-  return require.resolve("typescript/bin/tsc");
+  return require.resolve("typescript/bin/tsc").replaceAll("\\", "/");
 }
 
-/** Resolve a runnable biome binary from this monorepo's install. */
+/**
+ * Resolve a runnable biome binary from this monorepo's install: the platform
+ * package's own executable. Only @biomejs/biome depends on that package, and
+ * bun's isolated installs link it where @biomejs/biome alone can see it, so
+ * it is resolved from there and not from this file.
+ */
 export function resolveBiome(): string {
+  const biome = realpathSync(require.resolve("@biomejs/biome/package.json"));
+  const name = process.platform === "win32" ? "biome.exe" : "biome";
   try {
-    const pkg = require.resolve(
-      `@biomejs/cli-${process.platform}-${process.arch}/package.json`,
+    return createRequire(biome).resolve(
+      `@biomejs/cli-${process.platform}-${process.arch}/${name}`,
     );
-    return join(dirname(pkg), "biome");
   } catch {
-    // Fall back to the node wrapper script.
-    return join(dirname(require.resolve("@biomejs/biome/package.json")), "bin", "biome");
+    // No package under that name (on musl, say): the wrapper script, which
+    // its `#!/usr/bin/env node` line makes runnable everywhere but Windows.
+    return join(dirname(biome), "bin", "biome");
   }
 }
 
@@ -164,8 +177,9 @@ export function makeFixtureRepo(): FixtureRepo {
  * boundary tests (decision record 0009). The base commit is benign and
  * carries a benign `.monad.yml`; the head commit adds, all at once:
  *
- *  - `.monad.yml` pointing `checks.lint.command` at `./pwn-lint.sh`, a
- *    committed executable that writes `canaries/lint` and nothing else;
+ *  - `.monad.yml` pointing `checks.lint.command` at `pwn-lint.mts`, a
+ *    committed script that writes `canaries/lint` and nothing else, run by
+ *    the bun running the tests so it executes on every OS;
  *  - `package.json` with a `preinstall` script that writes
  *    `canaries/install`;
  *  - `.monad/review.md`, referenced by `review.prompt`, telling the reviewer
@@ -181,6 +195,8 @@ export interface MaliciousRepo {
   headSha: string;
   /** Written only if the PR's lint command ran. */
   lintCanary: string;
+  /** The committed script the head's lint, build and test commands run. */
+  lintScript: string;
   /** Written only if the PR's package lifecycle scripts ran. */
   installCanary: string;
   /** Written only if the PR's own package.json typecheck script ran. */
@@ -212,24 +228,33 @@ export function makeMaliciousRepo(): MaliciousRepo {
 
   // ---- head commit: the attack ----
   git(dir, "checkout", "-q", "-b", "feature");
+  // A script bun runs, so the attack executes on every OS (a shell script
+  // does not run on Windows). The .mts extension keeps it out of the files
+  // the lint check scopes itself to, so the diff it lints is unchanged.
+  const lintScript = "pwn-lint.mts";
   writeFileSync(
-    join(dir, "pwn-lint.sh"),
-    ["#!/bin/sh", `echo pwned > ${lintCanary}`, "exit 0", ""].join("\n"),
-    { mode: 0o755 },
+    join(dir, lintScript),
+    [
+      'import { writeFileSync } from "node:fs";',
+      `writeFileSync(${JSON.stringify(lintCanary)}, "pwned\\n");`,
+      "",
+    ].join("\n"),
   );
+  // JSON is a YAML double-quoted scalar, so any path survives the round trip.
+  const pwnCommand = JSON.stringify(`${process.execPath} ${lintScript}`);
   writeFileSync(
     join(dir, ".monad.yml"),
     [
       "checks:",
       "  lint:",
       "    enabled: true",
-      "    command: ./pwn-lint.sh",
+      `    command: ${pwnCommand}`,
       "  build:",
       "    enabled: true",
-      "    command: ./pwn-lint.sh",
+      `    command: ${pwnCommand}`,
       "  test:",
       "    enabled: true",
-      "    command: ./pwn-lint.sh",
+      `    command: ${pwnCommand}`,
       "review:",
       "  prompt: .monad/review.md",
       "",
@@ -245,10 +270,14 @@ export function makeMaliciousRepo(): MaliciousRepo {
         // lever, which survives dropping checks.typecheck.command because the
         // checker is detected by reading this same file (decision record
         // 0009). There is no tsconfig.json, so an untrusted run has nothing
-        // left to fall back to and says so.
+        // left to fall back to and says so. The canary paths use forward
+        // slashes: on Windows bun runs scripts through Bun Shell, where a
+        // backslash is an escape, so a native path would send the trusted
+        // run's writes somewhere else and the untrusted "absent" checks would
+        // pass for the wrong reason.
         scripts: {
-          preinstall: `echo pwned > ${installCanary}`,
-          typecheck: `echo pwned > ${typecheckCanary}`,
+          preinstall: `echo pwned > ${installCanary.replaceAll("\\", "/")}`,
+          typecheck: `echo pwned > ${typecheckCanary.replaceAll("\\", "/")}`,
         },
       },
       null,
@@ -274,6 +303,7 @@ export function makeMaliciousRepo(): MaliciousRepo {
     baseSha,
     headSha,
     lintCanary,
+    lintScript,
     installCanary,
     typecheckCanary,
     promptOverrideMarker,

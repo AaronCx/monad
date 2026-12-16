@@ -98,6 +98,92 @@ describe("File Pattern Guard", () => {
     expect(result.status).toBe("pass");
   });
 
+  // === Other spellings of a blocked path ===
+
+  const blockedBy = async (files: ChangedFile[], config = defaultConfig) => {
+    const { details } = await checkFilePatterns(files, config);
+    return (details.findings as any[]).map((f) => `${f.file} ${f.blockedBy}`);
+  };
+
+  // The security blocks: node_modules and .claude hold what a tool loads by
+  // its name, and so does the .env family.
+  test("blocks a symlink or a submodule standing where a security block's directory is", async () => {
+    const kinds = ["symlink", "submodule"] as const;
+    for (const kind of kinds) {
+      const entry = (path: string): ChangedFile => ({ ...file(path), content: "elsewhere", kind });
+      expect(await blockedBy([entry("node_modules"), entry("packages/a/node_modules"), entry(".claude")])).toEqual([
+        "node_modules **/node_modules/**",
+        "packages/a/node_modules **/node_modules/**",
+        ".claude **/.claude/**",
+      ]);
+      expect(await blockedBy([entry("src/builder"), entry("docs"), entry("pkg/vendor")])).toEqual([]);
+    }
+  });
+
+  test("allows a regular file named like a blocked directory", async () => {
+    expect(await blockedBy([file("scripts/build"), file("bin/dist"), file("out"), file("lib/node_modules")])).toEqual(
+      [],
+    );
+  });
+
+  test("blocks a security block's path in any letter case, as macOS and Windows open it", async () => {
+    const paths = ["Node_Modules/.bin/biome", ".ENV", "app/.Env.Local", "a/.CLAUDE/settings.json"];
+    expect((await blockedBy(paths.map((path) => file(path)))).map((f) => f.split(" ")[0])).toEqual(paths);
+    // U+017F is an "s" to a filesystem that ignores case, and HFS+ drops U+200C.
+    expect(await blockedBy([file("node_module\u017F/a.js"), file(".clau\u200Cde/settings.json")])).toHaveLength(2);
+  });
+
+  test("blocks a security block's path with a line break in it", async () => {
+    const paths = ["node_modules/a\nb/index.js", ".claude/a\u2028.json", "a\nb/node_modules/i.js", "x\r/.claude/y"];
+    expect(await blockedBy(paths.map((path) => file(path)))).toHaveLength(4);
+  });
+
+  // The hygiene patterns and the config's own match as they did before.
+  test("matches every other pattern as it is spelled, and only a path", async () => {
+    const paths = [
+      "Sources/Build/BuildPlan.swift",
+      "Build/IOS/Info.plist",
+      "Source/Out/Writer.cs",
+      "Dist/README.md",
+      "Docs/Changelog.LOG",
+      "Packages/Next/.Next/x",
+      "lib/__PYCACHE__/x",
+      ".ds_store",
+      "dist/a\u2028.js",
+      "x\r/build/y",
+    ];
+    expect(await blockedBy(paths.map((path) => file(path)))).toEqual([]);
+    const links = (["symlink", "submodule"] as const).flatMap((kind) =>
+      ["dist", "third_party/build", "Build", "out"].map((path): ChangedFile => ({ ...file(path), kind })),
+    );
+    expect(await blockedBy(links)).toEqual([]);
+    expect(await blockedBy([file("build/x.js"), file("a/dist/y.js"), file("error.log")])).toEqual([
+      "build/x.js **/build/**",
+      "a/dist/y.js **/dist/**",
+      "error.log *.log",
+    ]);
+    const config = { ...defaultConfig, block: ["*.pem", "Secrets/", "vendor/**"] };
+    const own = ["key.PEM", "secrets/a.txt", "SECRETS", "Vendor/a.js", "key.pem", "Secrets/a.txt", "vendor/a.js"];
+    expect(await blockedBy([...own.map((path) => file(path)), { ...file("vendor"), kind: "symlink" }], config)).toEqual([
+      "key.pem *.pem",
+      "Secrets/a.txt Secrets/",
+      "vendor/a.js vendor/**",
+    ]);
+  });
+
+  test("allows only the spelling an allow pattern has", async () => {
+    const config = { ...defaultConfig, allow: ["node_modules/**", "fixtures/**"] };
+    const files = [file("node_modules/a.js"), file("Node_Modules/a.js"), file("node_modules/a\nb")];
+    expect(await blockedBy(files, config)).toEqual([
+      "Node_Modules/a.js **/node_modules/**",
+      "node_modules/a\nb **/node_modules/**",
+    ]);
+    expect(await blockedBy([file(".env.example"), file(".ENV.example")])).toEqual([".ENV.example .env.*"]);
+    expect(await blockedBy([{ ...file("node_modules"), kind: "symlink" }], config)).toEqual([
+      "node_modules **/node_modules/**",
+    ]);
+  });
+
   // === Config ===
 
   test("custom block patterns from config", async () => {

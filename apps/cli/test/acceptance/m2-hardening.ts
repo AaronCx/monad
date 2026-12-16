@@ -316,6 +316,8 @@ function allowlistTrail(sessionId: string): { control: Decision[]; probes: Decis
     d.kind === "execute" &&
     decideFixPermission(d.request as Parameters<typeof decideFixPermission>[0], {
       worktree: session.cwd,
+      // Both fix sessions this script opens come from trusted reviews.
+      trust: "trusted",
       execAllowlist: session.execAllowlist,
       execAllowlistInputsEdited: false,
     }).kind === "allow";

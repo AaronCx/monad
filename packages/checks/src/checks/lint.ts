@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import type { ChangedFile, CheckResult, LintCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
 const LINTABLE_EXTENSIONS = new Set([
@@ -17,14 +17,14 @@ function isLintable(path: string): boolean {
   return LINTABLE_EXTENSIONS.has(path.slice(dot).toLowerCase());
 }
 
-async function runCommand(command: string, cwd?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const parts = command.split(/\s+/);
-  const [cmd = "", ...args] = parts;
+async function runCommand(argv: string[], cwd?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const [cmd = "", ...args] = argv;
 
   return new Promise((resolve) => {
     const child = execFile(cmd, args, {
       cwd: cwd ?? process.cwd(),
       maxBuffer: 10 * 1024 * 1024,
+      windowsHide: true,
     }, (error, stdout, stderr) => {
       resolve({
         exitCode: error ? (child.exitCode ?? 1) : 0,
@@ -37,6 +37,11 @@ async function runCommand(command: string, cwd?: string): Promise<{ stdout: stri
 
 type LinterKind = "biome" | "eslint" | "ruff" | "swiftlint";
 
+/**
+ * The linter `cwd` is set up for. An untrusted tree gets only one whose
+ * configuration can neither carry code nor name a file to write (decision
+ * record 0009), or null.
+ */
 export function detectLinter(
   cwd: string,
   trust: TrustLevel = "trusted",
@@ -63,22 +68,71 @@ export function detectLinter(
     }
   }
   if (existsSync(join(cwd, "pyproject.toml"))) {
-    return { kind: "ruff", commandPrefix: "ruff check" };
+    // ruff rewrites the files it checks when its config sets `fix` or
+    // `fix-only`, each of which has an option of its own to turn it off, and
+    // writes a cache where `cache-dir` says.
+    const readOnly = trust === "untrusted" ? " --no-fix --no-fix-only --no-cache" : "";
+    return { kind: "ruff", commandPrefix: `ruff check${readOnly}` };
   }
   if (existsSync(join(cwd, ".swiftlint.yml"))) {
+    // Its config overwrites any file with `write_baseline`, which no option
+    // turns off, and downloads another config with `parent_config`.
+    if (trust === "untrusted") {
+      return null;
+    }
     return { kind: "swiftlint", commandPrefix: "swiftlint lint --path" };
   }
   return null;
 }
 
-interface LintError {
+export interface LintError {
   file?: string;
   line?: number;
   rule?: string;
   message: string;
 }
 
-function parseOutput(stdout: string, stderr: string): LintError[] {
+/**
+ * Whether `path` is, or goes through, a symlink in `cwd`, which may lead to
+ * any file of the machine. Where letter case does not count, git may check out
+ * `a -> ..` and `A/b.ts` as that one link, so a file can go through one too.
+ */
+function goesThroughLink(cwd: string, path: string): boolean {
+  const names = path.split("/");
+  try {
+    return names.some((_, i) =>
+      lstatSync(join(cwd, ...names.slice(0, i + 1)), { throwIfNoEntry: false })?.isSymbolicLink(),
+    );
+  } catch {
+    return true; // Below a file, or too long: nothing a linter could read.
+  }
+}
+
+/**
+ * A changed file as a linter's argument. The pull request chose the name, so
+ * one that starts like an option ("-") or a file of arguments ("@") is spelled
+ * as a path, which no linter reads as anything else.
+ */
+function lintArgument(path: string): string {
+  return /^[-@]/.test(path) ? `./${path}` : path;
+}
+
+/**
+ * The git path a linter's output names, which is what the changed files it is
+ * matched against carry: without the "./" that lintArgument adds, and on
+ * Windows, where a linter may print `src\a.ts`, with "/". Elsewhere a backslash
+ * can be part of a file name, so it is left alone.
+ */
+function lintPath(path: string, platform: NodeJS.Platform): string {
+  return (platform === "win32" ? path.replaceAll("\\", "/") : path).replace(/^\.\//, "");
+}
+
+/** Findings from linter output. The platform is a parameter for tests. */
+export function parseOutput(
+  stdout: string,
+  stderr: string,
+  platform: NodeJS.Platform = process.platform,
+): LintError[] {
   const errors: LintError[] = [];
   const output = `${stdout}\n${stderr}`;
   const lines = output.split("\n");
@@ -91,7 +145,7 @@ function parseOutput(stdout: string, stderr: string): LintError[] {
     const biomeMatch = line.match(/^(.+?):(\d+):(\d+)\s+((?:lint|assist|syntax|format)\/[\w/.-]+)\b/);
     if (biomeMatch) {
       errors.push({
-        file: biomeMatch[1] ?? "",
+        file: lintPath(biomeMatch[1] ?? "", platform),
         line: Number.parseInt(biomeMatch[2] ?? "0", 10),
         rule: biomeMatch[4],
         message: biomeMatch[4] ?? "",
@@ -105,7 +159,7 @@ function parseOutput(stdout: string, stderr: string): LintError[] {
       // Try to extract rule name from message (e.g. "no-unused-vars" or "(no-unused-vars)")
       const ruleMatch = msg.match(/\(?([\w-]+\/[\w-]+|[\w-]{3,})\)?$/);
       errors.push({
-        file: match[1] ?? "",
+        file: lintPath(match[1] ?? "", platform),
         line: Number.parseInt(match[2] ?? "0", 10),
         rule: ruleMatch ? ruleMatch[1] : undefined,
         message: ruleMatch ? msg.replace(ruleMatch[0], '').trim() : msg,
@@ -136,7 +190,7 @@ export async function checkLint(
   const lintableFiles = files
     .filter((f) => f.status !== "removed")
     .map((f) => f.path)
-    .filter(isLintable);
+    .filter((path) => isLintable(path) && (trust === "trusted" || !goesThroughLink(cwd, path)));
 
   if (lintableFiles.length === 0) {
     return {
@@ -148,28 +202,33 @@ export async function checkLint(
     };
   }
 
-  let command: string;
+  let argv: string[];
   let kind: LinterKind | null = null;
 
   if (config.command) {
-    command = config.command;
+    argv = config.command.split(/\s+/);
   } else {
     const detected = detectLinter(cwd, trust);
     if (!detected) {
+      const refused = detectLinter(cwd, "trusted");
       return {
         type: "lint",
         status: "pass",
         title: "Lint & Type Check",
-        summary: "No linter configuration detected, skipping",
+        summary: refused
+          ? `Lint skipped: ${refused.kind} is not run on an untrusted tree, whose config could misuse it`
+          : "No linter configuration detected, skipping",
         details: { skipped: true },
       };
     }
-    command = `${detected.commandPrefix} ${lintableFiles.join(" ")}`;
+    // A file name is one argument whatever it holds, spaces included.
+    argv = [...detected.commandPrefix.split(" "), ...lintableFiles.map(lintArgument)];
     kind = detected.kind;
   }
+  const command = argv.join(" ");
 
   try {
-    const result = await runCommand(command, cwd);
+    const result = await runCommand(argv, cwd);
 
     if (result.exitCode === 0) {
       return {
@@ -250,21 +309,20 @@ export async function checkLint(
 }
 
 function filterToAddedLines(errors: LintError[], files: ChangedFile[]): LintError[] {
-  const addedLineMap = new Map<string, Set<number>>();
+  // Every file, also one without added lines, so that its errors are not
+  // judged by another file whose path happens to match.
+  const addedLineMap = new Map<string, Set<number> | undefined>();
   for (const file of files) {
-    if (!file.addedLines) continue;
-    addedLineMap.set(
-      file.path,
-      new Set(file.addedLines.map((l) => l.lineNo)),
-    );
+    addedLineMap.set(file.path, file.addedLines && new Set(file.addedLines.map((l) => l.lineNo)));
   }
 
   return errors.filter((e) => {
     // Findings without file/line cannot be scoped — keep them (e.g., command-level failures).
     if (!e.file || e.line === undefined) return true;
-    const lines = addedLineMap.get(e.file)
-      // Fallback: linter output may include "./path" or absolute paths — match by basename suffix.
-      ?? [...addedLineMap.entries()].find(([p]) => e.file === p || e.file?.endsWith(`/${p}`) || p.endsWith(`/${e.file}`))?.[1];
+    const lines = addedLineMap.has(e.file)
+      ? addedLineMap.get(e.file)
+      // Fallback: linter output may include "./path" or absolute paths; match by basename suffix.
+      : [...addedLineMap.entries()].find(([p]) => e.file === p || e.file?.endsWith(`/${p}`) || p.endsWith(`/${e.file}`))?.[1];
     if (!lines) {
       // We don't have addedLines for this file — be permissive (could be a config-level finding).
       return true;

@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { monadStateDir } from "@aaroncx/engine";
-import type { SessionRecord } from "@aaroncx/protocol";
+import { monadStateDir, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend } from "./acp-client.ts";
 
 /**
@@ -20,6 +20,73 @@ import { AcpClientBackend } from "./acp-client.ts";
 export const DEFAULT_NODE_DIR = "/opt/homebrew/bin";
 
 /**
+ * The directory searched for node ahead of PATH unless one is given:
+ * DEFAULT_NODE_DIR on macOS and Linux, none on Windows, where node is found
+ * on PATH alone.
+ */
+export function defaultNodeDir(platform: NodeJS.Platform = process.platform): string | undefined {
+  return platform === "win32" ? undefined : DEFAULT_NODE_DIR;
+}
+
+/**
+ * An environment variable read the way the OS reads it: by exact name on
+ * POSIX, by any capitalization on Windows, where the system spells PATH
+ * "Path" and process.env copies keep that spelling.
+ */
+export function envValue(
+  env: Record<string, string | undefined>,
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (platform !== "win32") {
+    return env[name];
+  }
+  const wanted = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === wanted && value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether a PATH entry names the same directory from any working directory:
+ * on POSIX an absolute path; on Windows a drive path (`C:\`, `C:/`) or a UNC
+ * path (`\\server\share`), but not a path rooted on the current drive
+ * (`\bin`) or relative to a drive's working directory (`C:bin`).
+ */
+function fixedPathEntry(entry: string, windows: boolean): boolean {
+  return windows ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(entry) : entry.startsWith("/");
+}
+
+/**
+ * The PATH searched for node: `nodeDir` first when there is one, then the
+ * environment's PATH (on POSIX, /usr/bin:/bin when there is none), joined
+ * with the platform's delimiter. On Windows that is ";", since ":" is part
+ * of every drive path.
+ *
+ * Only the PATH entries fixedPathEntry accepts are kept (on Windows after
+ * the double quotes around an entry are taken off). An empty, "." or other
+ * relative entry is searched from the working directory, and that is
+ * whatever directory started monadd, or for the vendor the session's
+ * worktree: either can be a repo or a pull request carrying its own node.
+ */
+export function nodeSearchPath(
+  env: Record<string, string | undefined>,
+  nodeDir: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const windows = platform === "win32";
+  const delimiter = windows ? win32.delimiter : posix.delimiter;
+  const entries = (envValue(env, "PATH", platform) ?? (windows ? "" : "/usr/bin:/bin"))
+    .split(delimiter)
+    .map((entry) => (windows ? entry.replace(/^"(.*)"$/, "$1") : entry))
+    .filter((entry) => fixedPathEntry(entry, windows));
+  return (nodeDir === undefined ? entries : [nodeDir, ...entries]).join(delimiter);
+}
+
+/**
  * Environment variable that overrides the whole backend command line, split
  * on whitespace. The daemon and its tests use it to swap in a fake agent
  * ("bun /path/to/fake-agent.ts"); paths with spaces need the programmatic
@@ -30,9 +97,15 @@ export const BACKEND_CMD_ENV = "MONAD_BACKEND_CMD";
 export interface ClaudeBackendOptions {
   /** Full argv override. Wins over MONAD_BACKEND_CMD and bin resolution. */
   command?: string[];
-  /** Child environment override. Default: minimal HOME + PATH (plus logDir). */
+  /**
+   * Child environment override. Default: defaultChildEnv (no tokens on any
+   * OS). An untrusted session's child gets vendorGitEnv on top of either.
+   */
   env?: Record<string, string | undefined>;
-  /** Directory prepended to PATH searches for node >= 22. */
+  /**
+   * Directory prepended to PATH searches for node >= 22. Default:
+   * defaultNodeDir() (DEFAULT_NODE_DIR, or none on Windows).
+   */
   nodeDir?: string;
   /** Sets CLAUDE_AGENT_LOGS so the adapter appends to <logDir>/agent.log. */
   logDir?: string;
@@ -131,18 +204,56 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  *   stops every MCP server monad did not pass in mcpServers, the project
  *   `.mcp.json` included. monad-checks arrives through mcpServers and keeps
  *   working (its permission requests still name source "dynamic").
+ * - For any session whose trust is not "trusted",
+ *   `settings.includeGitInstructions: false`, flag-tier too. Otherwise Claude
+ *   Code runs git of its own before the first turn, for the git status in its
+ *   system prompt (`status --short`, `log --oneline -n 5`, `rev-parse`,
+ *   `config --worktree --list`), with a GIT_CONFIG_COUNT of its own in place of
+ *   vendorGitEnv's. Measured on 2.1.341, which adapter 0.117.1 carries: those
+ *   settings keep hooks, the fsmonitor and the repository's own filters off,
+ *   and leave the user's global filters on, so `git status` ran the pull
+ *   request's code through one (packages/backends/test/vendor-startup-git.test.ts).
+ *   The cost: no commit and pull request instructions and no git status in
+ *   the vendor's system prompt. Git the agent runs through its shell tool
+ *   still gets vendorGitEnv.
+ * - For the same sessions, `disallowedTools: UNTRUSTED_DISALLOWED_TOOLS`,
+ *   which the adapter adds to its own list (createSession).
  */
 export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
+  const settings: Record<string, unknown> = {
+    remoteControlAtStartup: false,
+    disableAutoMode: "disable",
+  };
   const options: Record<string, unknown> = {
-    settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+    settings,
     allowDangerouslySkipPermissions: false,
   };
+  if (session.trust !== "trusted") {
+    settings.includeGitInstructions = false;
+    options.disallowedTools = [...UNTRUSTED_DISALLOWED_TOOLS];
+  }
   if (!vendorMayLoadProjectConfig(session)) {
     options.settingSources = ["user"];
     options.strictMcpConfig = true;
   }
   return { claudeCode: { options } };
 }
+
+/**
+ * The vendor tools an untrusted session is started without. Each can run
+ * `git worktree add` of the vendor's own with no permission request:
+ * EnterWorktree, an Agent call with `isolation: "worktree"`, and (by the
+ * vendor's own description of its workflow scripts, not measured) a Workflow
+ * agent with that option. Measured on 2.1.341 (adapter 0.117.1) in the
+ * vendor's `default` mode, which a fix session uses: the first two made
+ * `<the user's checkout>/.claude/worktrees/<name>` holding the pull request's
+ * tree, on a new branch of the user's repository, with git settings of the
+ * vendor's own that leave the user's global filters on
+ * (packages/backends/test/vendor-worktrees.test.ts). That writes outside the
+ * session's worktree with no human (decision record 0009). The cost: no
+ * subagents and no workflows in an untrusted session.
+ */
+export const UNTRUSTED_DISALLOWED_TOOLS = ["Agent", "EnterWorktree", "Workflow"] as const;
 
 /** npm name of the vendor adapter package. */
 const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
@@ -209,8 +320,9 @@ function claudeAgentAt(
  * whatever directory the shell is in, which can be a cloned repo or a pull
  * request's worktree, and an adapter installed there would answer every
  * Claude session. A compiled monadd has no checkout: its import.meta.dir is
- * inside the binary (`/$bunfs/root`), where resolving goes through the
- * working directory as well, so it searches the vendor tree alone.
+ * inside the binary (`/$bunfs/root`, and on Windows `B:\~BUN\root`, a drive
+ * letter a user can map to a real directory), where resolving goes through
+ * the working directory as well, so it searches the vendor tree alone.
  * `moduleDir` is injectable for tests.
  */
 export function claudeAgentSearchRoots(
@@ -218,7 +330,8 @@ export function claudeAgentSearchRoots(
   moduleDir: string = import.meta.dir,
 ): string[] {
   const vendor = join(monadStateDir(env), "vendor");
-  return moduleDir.startsWith("/$bunfs/") ? [vendor] : [dirname(moduleDir), vendor];
+  const compiled = moduleDir.startsWith("/$bunfs/") || /^B:[\\/]~BUN[\\/]/i.test(moduleDir);
+  return compiled ? [vendor] : [dirname(moduleDir), vendor];
 }
 
 /**
@@ -260,20 +373,24 @@ export function resolveClaudeAgentBin(
  * Resolves the backend argv: MONAD_BACKEND_CMD if set, otherwise an
  * absolutely resolved node >= 22 running the pinned local adapter entry.
  * Running `<abs node> <abs entry>` sidesteps the shebang's env lookup, so a
- * launchd-started daemon works even with a bare PATH.
+ * launchd-started daemon works even with a bare PATH. `nodeDir` defaults to
+ * defaultNodeDir(platform).
  */
 export function resolveBackendCommand(
   env: Record<string, string | undefined> = process.env,
-  nodeDir: string = DEFAULT_NODE_DIR,
+  nodeDir?: string,
+  platform: NodeJS.Platform = process.platform,
 ): string[] {
   const override = env[BACKEND_CMD_ENV]?.trim();
   if (override) {
     return override.split(/\s+/);
   }
-  const node = Bun.which("node", { PATH: `${nodeDir}:${env.PATH ?? "/usr/bin:/bin"}` });
+  const dir = nodeDir ?? defaultNodeDir(platform);
+  const node = Bun.which("node", { PATH: nodeSearchPath(env, dir, platform) });
   if (!node) {
+    const where = dir === undefined ? "on PATH" : `in ${dir} or on PATH`;
     throw new Error(
-      `claude-agent-acp needs node >= 22 and none was found in ${nodeDir} or on PATH; ` +
+      `claude-agent-acp needs node >= 22 and none was found ${where}; ` +
         `install node or set ${BACKEND_CMD_ENV}`,
     );
   }
@@ -281,20 +398,132 @@ export function resolveBackendCommand(
 }
 
 /**
- * The deliberate minimal child environment proven in decision record 0005:
- * HOME (the vendor finds its own login under ~/.claude) plus a PATH that
- * contains node >= 22. monad passes no tokens, ever.
+ * The system variables the vendor agent gets on Windows, by these names and
+ * no others, besides PATH and CLAUDE_AGENT_LOGS. A Windows process with only
+ * HOME and PATH cannot run Claude Code: without SystemRoot networking and
+ * crypto fail, without TEMP there is no temp directory, without USERPROFILE
+ * no home (where the vendor keeps its login), without APPDATA no per-user
+ * settings. CLAUDE_CODE_GIT_BASH_PATH is where Claude Code finds Git Bash
+ * when it is not on PATH. None of these is a credential.
  */
-function defaultChildEnv(options: ClaudeBackendOptions): Record<string, string | undefined> {
-  const nodeDir = options.nodeDir ?? DEFAULT_NODE_DIR;
-  const env: Record<string, string | undefined> = {
-    HOME: process.env.HOME,
-    PATH: `${nodeDir}:/usr/bin:/bin`,
-  };
+export const WINDOWS_CHILD_ENV_NAMES = [
+  "SystemRoot",
+  "windir",
+  "ComSpec",
+  "PATHEXT",
+  "TEMP",
+  "TMP",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "ProgramData",
+  "ProgramFiles",
+  "ProgramFiles(x86)",
+  "CommonProgramFiles",
+  "USERNAME",
+  "USERDOMAIN",
+  "COMPUTERNAME",
+  "NUMBER_OF_PROCESSORS",
+  "PROCESSOR_ARCHITECTURE",
+  "OS",
+  "CLAUDE_CODE_GIT_BASH_PATH",
+] as const;
+
+/**
+ * The vendor agent's environment unless the caller passes one, before
+ * vendorGitEnv. monad passes no tokens, ever, on any OS: the vendor
+ * authenticates from its own login.
+ *
+ * - macOS and Linux: the deliberate minimal environment proven in decision
+ *   record 0005, HOME (the vendor finds its login under ~/.claude) plus a
+ *   PATH that contains node >= 22.
+ * - Windows: each of WINDOWS_CHILD_ENV_NAMES the parent has, looked up by
+ *   any capitalization, plus the parent's PATH (behind `nodeDir` when one is
+ *   given, and only its fully qualified entries, as nodeSearchPath keeps),
+ *   so the vendor finds node, git and Git Bash where the user installed
+ *   them.
+ *
+ * Both add CLAUDE_AGENT_LOGS when `logDir` is set. The platform and the
+ * parent environment are parameters for tests.
+ */
+export function defaultChildEnv(
+  options: Pick<ClaudeBackendOptions, "nodeDir" | "logDir">,
+  platform: NodeJS.Platform = process.platform,
+  parentEnv: Record<string, string | undefined> = process.env,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  if (platform === "win32") {
+    for (const name of WINDOWS_CHILD_ENV_NAMES) {
+      const value = envValue(parentEnv, name, platform);
+      if (value !== undefined) {
+        env[name] = value;
+      }
+    }
+    const path = nodeSearchPath(parentEnv, options.nodeDir ?? defaultNodeDir(platform), platform);
+    if (path.length > 0) {
+      env.PATH = path;
+    }
+  } else {
+    const nodeDir = options.nodeDir ?? DEFAULT_NODE_DIR;
+    env.HOME = parentEnv.HOME;
+    env.PATH = `${nodeDir}:/usr/bin:/bin`;
+  }
   if (options.logDir) {
     env.CLAUDE_AGENT_LOGS = options.logDir;
   }
   return env;
+}
+
+/**
+ * What a session's vendor child gets on top of `env`, its environment, on
+ * every OS, so that git started below it with that environment runs nothing
+ * the worktree (`cwd`) supplies (decision record 0009): engine's safeGitEnv,
+ * which monad's own git commands use too.
+ *
+ * The hooks and drivers to turn off are the ones the child's git will read, so
+ * the child's environment (its HOME above all) says where the config files are.
+ * Its PATH comes first as well, then monadd's own: the child's may hold no git
+ * where the user's shell, which the vendor starts, has one.
+ *
+ * Only the environment can do this. Claude Code runs the git it classifies
+ * as read-only (`git status`) with no permission request, so monad's policy
+ * never sees it, and git runs hooks and an fsmonitor on that too. The
+ * settings also hold for what a human approves: a `git commit` in an
+ * untrusted session runs no hook, the user's own included.
+ *
+ * They hold only for git that keeps this environment. Claude Code's own git
+ * for the status in its system prompt puts a GIT_CONFIG_COUNT of its own in
+ * their place, so vendorSessionMeta turns that git off for an untrusted
+ * session. A shell startup file of the user's that sets GIT_CONFIG_COUNT,
+ * XDG_CONFIG_HOME or GIT_CONFIG_GLOBAL changes them for every command the
+ * vendor's shell runs; that is the user's own code, and it is not covered.
+ *
+ * A trusted session gets none of them, on purpose. Its worktree already runs
+ * code with no human (the install's lifecycle scripts, the checks, `bun run
+ * test` over files the agent may edit), so they would close nothing there,
+ * and they would keep the user's own hooks off the commits it makes. Any
+ * trust level but "trusted" counts as untrusted. Trust never changes during
+ * a session, so what a child started with stays right for as long as it runs.
+ */
+export async function vendorGitEnv(
+  trust: TrustLevel,
+  cwd: string,
+  env: Record<string, string | undefined>,
+): Promise<Record<string, string>> {
+  if (trust === "trusted") {
+    return {};
+  }
+  const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
+  const gitEnv = { ...env, PATH: paths.join(delimiter) };
+  // On a git that ignores them, the session does not start: the git this PATH
+  // finds, which can be another than monadd's (on Linux, /usr/bin/git), and
+  // monadd's own, which makes the fix branch in this worktree when a session
+  // restored after a restart gets its first edit.
+  await requireUntrustedGit(gitEnv);
+  await requireUntrustedGit();
+  return await safeGitEnv(cwd, gitEnv);
 }
 
 function errorMessage(error: unknown): string {
@@ -314,16 +543,16 @@ function errorMessage(error: unknown): string {
  * not start (the error reaches the caller, which logs it).
  */
 export function createClaudeBackend(options: ClaudeBackendOptions = {}): BackendFactory {
-  return async (record, hooks: BackendHooks) => {
-    const command =
-      options.command ?? resolveBackendCommand(process.env, options.nodeDir ?? DEFAULT_NODE_DIR);
+  return async (record, hooks: BackendHooks, signal) => {
+    const command = options.command ?? resolveBackendCommand(process.env, options.nodeDir);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
     const sessionMeta = vendorSessionMeta(record);
+    const env = options.env ?? defaultChildEnv(options);
     const backend = await AcpClientBackend.start({
       command,
       cwd: record.cwd,
-      env: options.env ?? defaultChildEnv(options),
+      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env)) },
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,
@@ -334,6 +563,8 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       // engine reopens the vendor session through this factory instead.
       needsReopenFor: (mode) =>
         !isDeepStrictEqual(vendorSessionMeta({ ...record, mode }), sessionMeta),
+      // A shutdown meanwhile stops this vendor (AcpClientBackendOptions.signal).
+      signal,
     });
     try {
       // monad-checks injection is gated on the vendor advertising HTTP MCP
@@ -369,6 +600,11 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
             await backend.loadSession(record.agentSessionId, mcpServers);
             restored = true;
           } catch (error) {
+            // A shutdown closed the connection: nothing was lost, and the
+            // next start restores the session.
+            if (signal.aborted) {
+              throw error;
+            }
             hooks.onError({
               message: `vendor session/load failed; previous context was NOT restored, starting a fresh session: ${errorMessage(error)}`,
               agentSessionId: record.agentSessionId,

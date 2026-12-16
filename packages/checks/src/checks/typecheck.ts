@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join, delimiter } from "node:path";
+import { join } from "node:path";
 import type { CheckResult, Finding, TypecheckCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
+import { isOnPath } from "./on-path";
 import { statusFromFindings } from "./status";
 
 const DEFAULT_TIMEOUT_SECONDS = 300;
@@ -21,7 +22,7 @@ function runCommand(command: string, cwd: string, timeoutMs: number): Promise<Ru
     const child = execFile(
       cmd,
       args,
-      { cwd, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 },
+      { cwd, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
         if (error && "killed" in error && error.killed) {
           resolve({ exitCode: -1, stdout: stdout || "", stderr: stderr || "", timedOut: true });
@@ -38,11 +39,6 @@ function runCommand(command: string, cwd: string, timeoutMs: number): Promise<Ru
   });
 }
 
-function isOnPath(binary: string): boolean {
-  const pathVar = process.env.PATH ?? "";
-  return pathVar.split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, binary)));
-}
-
 function readScripts(cwd: string): Record<string, string> | undefined {
   try {
     const raw = readFileSync(join(cwd, "package.json"), "utf8");
@@ -52,6 +48,17 @@ function readScripts(cwd: string): Record<string, string> | undefined {
     return undefined;
   }
 }
+
+/**
+ * The compiler options that write a file even under --noEmit, switched off. A
+ * tsconfig.json sets them and says where the file goes, which can be any file
+ * of the user's: the build info of an incremental or a composite project, and
+ * a trace. "null" takes an option out. tsBuildInfoFile alone writes nothing,
+ * but TypeScript 4 reports one without the other two as an error. A tsc older
+ * than 4.1 does not know --generateTrace and fails.
+ */
+const TSC_READ_ONLY =
+  "--incremental false --composite false --tsBuildInfoFile null --generateTrace null";
 
 /**
  * Detect the repo's type checker, in order:
@@ -67,7 +74,8 @@ function readScripts(cwd: string): Record<string, string> | undefined {
  * `mypy` loads the `plugins` named in the PR's own `pyproject.toml`. Both are
  * PR-authored code, so an untrusted run refuses them and says so. What is
  * left is a fixed command line reading a configuration format that cannot
- * carry code: `tsc` against `tsconfig.json`, and `pyright`.
+ * carry code: `tsc` against `tsconfig.json`, and `pyright`. `tsc` gets
+ * TSC_READ_ONLY as well; nothing in pyright's config names a file to write.
  */
 function detectTypechecker(
   cwd: string,
@@ -86,7 +94,8 @@ function detectTypechecker(
     }
   }
   if (existsSync(join(cwd, "tsconfig.json"))) {
-    return { command: "bunx tsc --noEmit -p tsconfig.json", kind: "tsc" };
+    const command = "bunx tsc --noEmit -p tsconfig.json";
+    return { command: untrusted ? `${command} ${TSC_READ_ONLY}` : command, kind: "tsc" };
   }
   if (existsSync(join(cwd, "pyproject.toml"))) {
     if (isOnPath("pyright")) return { command: "pyright", kind: "pyright" };
@@ -114,7 +123,9 @@ function detectTypechecker(
  */
 export function parseTscOutput(output: string): Finding[] {
   const findings: Finding[] = [];
-  for (const line of output.split("\n")) {
+  // tsc ends lines with os.EOL, CRLF on Windows, and the pattern's `(.*)$`
+  // cannot match across the carriage return.
+  for (const line of output.split(/\r?\n/)) {
     // Unambiguous by construction: the file part cannot contain "(", and
     // every run of spacing is bounded, so no input backtracks quadratically.
     const match = line.match(

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { checkLint, detectLinter } from "../lint";
+import { checkLint, detectLinter, parseOutput } from "../lint";
 import type { ChangedFile, LintCheckConfig } from "../../types";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -32,8 +32,10 @@ describe("Lint & Type Checker", () => {
   test("uses custom command override when provided", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
     try {
-      // Use a command that exits 0
-      const config = { ...defaultConfig, command: "echo ok", cwd: tmpDir } as any;
+      // A command that exits 0 on every OS: the bun running these tests, not
+      // an echo binary a Windows PATH does not have. The check splits its
+      // command on whitespace, so the -e code contains none.
+      const config = { ...defaultConfig, command: `${process.execPath} -e console.log('ok')`, cwd: tmpDir } as any;
       const files = [file("src/index.ts", "const x = 1;")];
       const result = await checkLint(files, config);
       expect(result.status).toBe("pass");
@@ -45,7 +47,7 @@ describe("Lint & Type Checker", () => {
   test("fails when custom command returns non-zero exit code", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
     try {
-      const config = { ...defaultConfig, command: "false", cwd: tmpDir } as any;
+      const config = { ...defaultConfig, command: `${process.execPath} -e process.exit(1)`, cwd: tmpDir } as any;
       const files = [file("src/index.ts", "const x = 1;")];
       const result = await checkLint(files, config);
       expect(result.status).toBe("fail");
@@ -53,6 +55,13 @@ describe("Lint & Type Checker", () => {
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  // The two tests that run the real bunx wait while it downloads a package
+  // this repo does not hold (docs/status.md, "Found while establishing the
+  // baseline", item 1; Unit 3 replaces that resolution). On GitHub's Windows
+  // runner that took 8.4 s for biome and 4.6 s for eslint, against bun's
+  // default timeout of 5 s.
+  const BUNX_DOWNLOAD_TIMEOUT_MS = 60_000;
 
   test("auto-detects biome.json", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
@@ -68,7 +77,7 @@ describe("Lint & Type Checker", () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, BUNX_DOWNLOAD_TIMEOUT_MS);
 
   // Trust is explicit here because checkLint now defaults to "untrusted"
   // (decision record 0009), and eslint is the one detected linter that loads
@@ -85,7 +94,7 @@ describe("Lint & Type Checker", () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, BUNX_DOWNLOAD_TIMEOUT_MS);
 
   test("does not run eslint on an untrusted tree", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "lint-test-"));
@@ -140,5 +149,89 @@ describe("Lint & Type Checker", () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("parseOutput file paths", () => {
+  const biome = "src\\sub\\a.ts:2:7 lint/suspicious/noDoubleEquals  FIXABLE";
+  const eslint = "C:\\repo\\src\\b.ts:3:1: error Unexpected var (no-var)";
+
+  test("on Windows, backslashes become the forward slashes git paths use", () => {
+    expect(parseOutput(`${biome}\r\n${eslint}\r\n`, "", "win32")).toEqual([
+      {
+        file: "src/sub/a.ts",
+        line: 2,
+        rule: "lint/suspicious/noDoubleEquals",
+        message: "lint/suspicious/noDoubleEquals",
+      },
+      { file: "C:/repo/src/b.ts", line: 3, rule: "no-var", message: "Unexpected var" },
+    ]);
+  });
+
+  // What biome 1.9.4 wrote to stderr on GitHub's windows-latest runner for a
+  // file with a lint and a format error, given as `path`. It prints the path
+  // the way it was given and ends its lines with LF there too. Only the long
+  // horizontal rules are cut short here.
+  const captured = (path: string) =>
+    [
+      `${path}:2:12 lint/suspicious/noDoubleEquals  FIXABLE  ━━━━`,
+      "",
+      "  × Use === instead of ==",
+      "  ",
+      "    1 │ export function check(x: number): boolean {",
+      "  > 2 │   return x == 1;",
+      "      │            ^^",
+      "    3 │ }",
+      "    4 │ ",
+      "  ",
+      "  i == is only allowed when comparing against null",
+      "  ",
+      "    1 │ export function check(x: number): boolean {",
+      "  > 2 │   return x == 1;",
+      "      │            ^^",
+      "    3 │ }",
+      "    4 │ ",
+      "  ",
+      "  i Using == may be unsafe if you are relying on type coercion",
+      "  ",
+      "  i Unsafe fix: Use ===",
+      "  ",
+      "    2 │ ··return·x·===·1;",
+      "      │              +   ",
+      "",
+      `${path} format ━━━━`,
+      "",
+      "  × Formatter would have printed the following content:",
+      "  ",
+      "    1 1 │   export function check(x: number): boolean {",
+      "    2   │ - ··return·x·==·1;",
+      "      2 │ + → return·x·==·1;",
+      "    3 3 │   }",
+      "    4 4 │   ",
+      "  ",
+      "",
+      "check ━━━━",
+      "",
+      "  × Some errors were emitted while running checks.",
+      "  ",
+      "",
+      "",
+    ].join("\n");
+
+  test("biome's own output on Windows gives the finding its git path, however the file was named", () => {
+    const stdout = "Checked 1 file in 2ms. No fixes applied.\nFound 2 errors.\n";
+    const finding = {
+      file: "src/lint-error.ts",
+      line: 2,
+      rule: "lint/suspicious/noDoubleEquals",
+      message: "lint/suspicious/noDoubleEquals",
+    };
+    for (const path of ["src/lint-error.ts", "src\\lint-error.ts"]) {
+      expect([path, parseOutput(stdout, captured(path), "win32")]).toEqual([path, [finding]]);
+    }
+  });
+
+  test("elsewhere a backslash is part of the name and stays", () => {
+    expect(parseOutput(biome, "", "linux").map((e) => e.file)).toEqual(["src\\sub\\a.ts"]);
   });
 });

@@ -83,13 +83,16 @@ describe("Secret Scanner", () => {
     expect(result.status).toBe("fail");
   });
 
-  it("skips binary files (.png, .jpg)", async () => {
+  it("scans files with a binary extension (.png, .jpg) for known shapes", async () => {
+    // The pull request picks the name, so the name cannot hide a key.
     const files = [
       file("logo.png", "AKIAIOSFODNN7EXAMPLE embedded in binary"),
       file("photo.jpg", 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij'),
     ];
     const result = await checkSecrets(files, config);
-    expect(result.status).toBe("pass");
+    expect(result.status).toBe("fail");
+    const found = (result.details.findings as Array<{ file: string }>).map((f) => f.file);
+    expect(found).toEqual(["logo.png", "photo.jpg"]);
   });
 });
 

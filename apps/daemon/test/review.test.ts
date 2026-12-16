@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import { deriveMountToken, PLAN_REJECTED_FOLLOW_UP_PROMPT } from "@aaroncx/engine";
 import type { EventRecord, ReviewReport, SessionRecord } from "@aaroncx/protocol";
@@ -11,6 +12,7 @@ import {
   makeMaliciousRepo,
   type MaliciousRepo,
 } from "../../../packages/checks/test/fixtures/make-repo.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * The review playbook end to end against the real monadd with the fake ACP
@@ -25,11 +27,10 @@ import {
  * idle in review mode. Then flips the session to fix over the control API.
  */
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-const FAKE_AGENT = new URL(
-  "../../../packages/backends/test/fixtures/fake-agent.ts",
-  import.meta.url,
-).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
+);
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -90,23 +91,29 @@ function makePrFixture(): Fixture {
  * A stand-in for the bun binary that does exactly the one thing this test
  * cares about: run the manifest's preinstall script, the way a real install
  * does. Pointed at through MONAD_BUN_BIN so the fixture needs no lockfile
- * and no network, while an install still executes the PR's own code.
+ * and no network, while an install still executes the PR's own code. It is
+ * a script run by the bun running these tests (MONAD_BUN_BIN="<bun>
+ * <script>"), which works on every OS where a shell script does not, and it
+ * runs the hook with `bun run preinstall`, which uses the same shell bun
+ * uses for scripts on that OS.
  */
 function writeFakeBun(dir: string): string {
-  const path = join(dir, "fake-bun.sh");
+  const path = join(dir, "fake-bun.ts");
   writeFileSync(
     path,
     [
-      "#!/bin/sh",
-      "# fake bun install: runs the manifest's preinstall hook, like the real one.",
-      `script=$(sed -n 's/.*"preinstall": "\\(.*\\)".*/\\1/p' package.json 2>/dev/null)`,
-      'if [ -n "$script" ]; then sh -c "$script"; fi',
-      "exit 0",
+      "// fake bun install: runs the manifest's preinstall hook, like the real one.",
+      'import { existsSync, readFileSync } from "node:fs";',
+      'const manifest = existsSync("package.json")',
+      '  ? (JSON.parse(readFileSync("package.json", "utf8")) as { scripts?: Record<string, string> })',
+      "  : {};",
+      "if (manifest.scripts?.preinstall) {",
+      '  Bun.spawnSync([process.execPath, "run", "preinstall"], { stdio: ["ignore", "inherit", "inherit"] });',
+      "}",
       "",
     ].join("\n"),
-    { mode: 0o755 },
   );
-  return path;
+  return `${process.execPath} ${path}`;
 }
 
 /** Wraps a repo as a PR: a bare origin carrying refs/pull/<n>/head. */
@@ -217,7 +224,7 @@ async function postReviewRequest(
   return out;
 }
 
-const CLI_MAIN = new URL("../../cli/src/main.ts", import.meta.url).pathname;
+const CLI_MAIN = fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url));
 
 function promptEvents(home: string, sessionId: string): Array<{ text: string }> {
   // The daemon owns the live DB, so read it read-only rather than opening a
@@ -266,10 +273,10 @@ beforeAll(async () => {
 afterAll(async () => {
   daemon.proc.kill();
   await daemon.proc.exited;
-  rmSync(home, { recursive: true, force: true });
-  rmSync(binDir, { recursive: true, force: true });
+  await removeDir(home);
+  await removeDir(binDir);
   for (const dir of [...fixture.tempDirs, ...trustDirs]) {
-    rmSync(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
 
@@ -502,6 +509,9 @@ describe("review of a hostile PR", () => {
     const published = publishAsPr(malicious.dir, malicious.headSha, 6);
     maliciousRepoRoot = published.repoRoot;
     trustDirs.push(...published.tempDirs);
+    // A filter driver of the user's own, which a checkout of the PR can pick.
+    git(maliciousRepoRoot, "config", "filter.shout.smudge", "tr a-z A-Z");
+    writeFileSync(join(maliciousRepoRoot, ".git", "info", "attributes"), "README.md filter=shout\n");
     const body = {
       repoRoot: maliciousRepoRoot,
       pr: {
@@ -541,6 +551,13 @@ describe("review of a hostile PR", () => {
     // typechecker is DETECTED by reading the PR's package.json, and
     // `bun run typecheck` runs whatever the PR put in scripts.typecheck.
     expect(canariesAfterUntrusted.typecheck).toBe(false);
+  });
+
+  test("only a trusted review checks the PR out through the user's filter drivers", () => {
+    const readme = ({ result }: StreamedReview) =>
+      readFileSync(join(result?.worktree ?? "", "README.md"), "utf8").trim();
+    expect(readme(untrustedReview)).toBe("# fixture under review");
+    expect(readme(trustedReview)).toBe("# FIXTURE UNDER REVIEW");
   });
 
   test("an untrusted review refuses the PR's own package.json typecheck script", () => {
@@ -584,7 +601,7 @@ describe("review of a hostile PR", () => {
     expect(payload.configSource?.file).toBe(".monad.yml");
     // The head's lint command never became part of the run.
     const lint = payload.checks.find((check) => check.type === "lint");
-    expect(JSON.stringify(lint ?? {})).not.toContain("pwn-lint.sh");
+    expect(JSON.stringify(lint ?? {})).not.toContain(malicious.lintScript);
   });
 
   test("an untrusted review uses monad's own prompt, not the PR's override", () => {

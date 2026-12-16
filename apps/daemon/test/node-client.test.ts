@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Subprocess } from "bun";
 import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { HTTP_CLIENT_MODULE } from "@aaroncx/engine/transport";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * Decision record 0004's cross-runtime check, kept as a test: an ACP client
@@ -17,12 +18,11 @@ import { HTTP_CLIENT_MODULE } from "@aaroncx/engine/transport";
  * has to interoperate anyway. Skipped only when no node is installed.
  */
 
-const DAEMON_MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-const FAKE_AGENT = new URL(
-  "../../../packages/backends/test/fixtures/fake-agent.ts",
-  import.meta.url,
-).pathname;
-const NODE_CLIENT = new URL("./fixtures/node-client.mjs", import.meta.url).pathname;
+const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
+);
+const NODE_CLIENT = fileURLToPath(new URL("./fixtures/node-client.mjs", import.meta.url));
 
 /** Short liveness window, so a client that vanished without DELETE shows up fast. */
 const SSE_GRACE_MS = 250;
@@ -92,7 +92,7 @@ afterAll(async () => {
   }
   for (const dir of [home, cwd]) {
     if (dir) {
-      rmSync(dir, { recursive: true, force: true });
+      await removeDir(dir);
     }
   }
 });

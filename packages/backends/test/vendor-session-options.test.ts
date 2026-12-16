@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import {
@@ -23,7 +24,7 @@ import {
  * in <cwd>/fake-agent-mcp.jsonl, `_meta` included.
  */
 
-const FIXTURE = new URL("./fixtures/fake-agent.ts", import.meta.url).pathname;
+const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
 
 const PR: SessionPr = {
   repo: "example/repo",
@@ -45,12 +46,34 @@ const USER_CONFIG_META = {
   },
 };
 
-/** The options every other session gets. */
+/** The options a trusted session gets otherwise (a review or fix, or one with a PR). */
 const USER_TIER_ONLY_META = {
   claudeCode: {
     options: {
       settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
       allowDangerouslySkipPermissions: false,
+      settingSources: ["user"],
+      strictMcpConfig: true,
+    },
+  },
+};
+
+/**
+ * The options an untrusted session gets: those, and none of the vendor's own
+ * git, which runs with git settings of the vendor's own in place of monad's:
+ * not before a turn (vendor-startup-git.test.ts), and not for a worktree of
+ * its own (vendor-worktrees.test.ts).
+ */
+const UNTRUSTED_META = {
+  claudeCode: {
+    options: {
+      settings: {
+        remoteControlAtStartup: false,
+        disableAutoMode: "disable",
+        includeGitInstructions: false,
+      },
+      allowDangerouslySkipPermissions: false,
+      disallowedTools: ["Agent", "EnterWorktree", "Workflow"],
       settingSources: ["user"],
       strictMcpConfig: true,
     },
@@ -99,6 +122,9 @@ afterEach(async () => {
 
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
+  // Removed once, with no retry: by now every vendor here has been stopped
+  // and its exit awaited. One that outlived manager.shutdown() would still
+  // run in its directory, and on Windows this then fails.
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -145,7 +171,7 @@ describe("vendorMayLoadProjectConfig (decision record 0009)", () => {
     test(`${mode}, ${trust}, ${pr ? "with a PR" : "no PR"}: ${expected ? "may" : "may not"}`, () => {
       expect(vendorMayLoadProjectConfig({ mode, trust, pr })).toBe(expected);
       expect(vendorSessionMeta({ mode, trust, pr })).toEqual(
-        expected ? USER_CONFIG_META : USER_TIER_ONLY_META,
+        expected ? USER_CONFIG_META : trust === "trusted" ? USER_TIER_ONLY_META : UNTRUSTED_META,
       );
     });
   }
@@ -166,9 +192,9 @@ describe("session options on create and on restore", () => {
       mode: "review",
       trust: "untrusted",
       pr: PR,
-      meta: USER_TIER_ONLY_META,
+      meta: UNTRUSTED_META,
     },
-    { label: "fix", mode: "fix", trust: "untrusted", pr: PR, meta: USER_TIER_ONLY_META },
+    { label: "fix", mode: "fix", trust: "untrusted", pr: PR, meta: UNTRUSTED_META },
   ];
 
   for (const { label, mode, trust, pr, meta } of cases) {
@@ -198,7 +224,7 @@ describe("a restored session never comes back with the vendor's default sources"
     await restore(store, record.id);
 
     const load = recordedOpens(cwd).find((open) => open.method === "session/load");
-    expect(load?._meta).toEqual(USER_TIER_ONLY_META);
+    expect(load?._meta).toEqual(UNTRUSTED_META);
   });
 
   test("the fresh session started when session/load fails carries the same options", async () => {
@@ -213,7 +239,7 @@ describe("a restored session never comes back with the vendor's default sources"
     // reaches the vendor afterwards is a second session/new.
     const opens = recordedOpens(cwd);
     expect(opens.map((open) => open.method)).toEqual(["session/new", "session/new"]);
-    expect(opens[1]?._meta).toEqual(USER_TIER_ONLY_META);
+    expect(opens[1]?._meta).toEqual(UNTRUSTED_META);
   });
 
   test("the fresh session started when the vendor cannot load carries the same options", async () => {
@@ -226,7 +252,7 @@ describe("a restored session never comes back with the vendor's default sources"
 
     const opens = recordedOpens(cwd);
     expect(opens.map((open) => open.method)).toEqual(["session/new", "session/new"]);
-    expect(opens[1]?._meta).toEqual(USER_TIER_ONLY_META);
+    expect(opens[1]?._meta).toEqual(UNTRUSTED_META);
   });
 
   test("a record written before the trust field is restored with the user tier only", async () => {
@@ -249,7 +275,7 @@ describe("a restored session never comes back with the vendor's default sources"
 
     await restore(store, record.id);
     const load = recordedOpens(cwd).find((open) => open.method === "session/load");
-    expect(load?._meta).toEqual(USER_TIER_ONLY_META);
+    expect(load?._meta).toEqual(UNTRUSTED_META);
   });
 });
 
@@ -278,7 +304,7 @@ describe("a session opened inside a review worktree (decision record 0009)", () 
     expect(run.pr).toBeUndefined();
     const opens = recordedOpens(cwd);
     expect(opens.map((open) => open.method)).toEqual(["session/new"]);
-    expect(opens[0]?._meta).toEqual(USER_TIER_ONLY_META);
+    expect(opens[0]?._meta).toEqual(UNTRUSTED_META);
   });
 
   test("under the worktrees root, session/new carries the user tier only", async () => {
@@ -288,7 +314,7 @@ describe("a session opened inside a review worktree (decision record 0009)", () 
     const run = await manager.create({ cwd: worktree });
 
     expect(run.trust).toBe("untrusted");
-    expect(recordedOpens(worktree)[0]?._meta).toEqual(USER_TIER_ONLY_META);
+    expect(recordedOpens(worktree)[0]?._meta).toEqual(UNTRUSTED_META);
   });
 });
 

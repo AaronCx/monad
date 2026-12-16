@@ -72,6 +72,10 @@ export interface ChangedFile {
    * `patch`, or as a last resort scanning `content` as fully-added (correct for status=added).
    */
   addedLines?: AddedLine[];
+  /** The content is binary and too large to read, so `content` is empty and nothing looked at it. */
+  unread?: boolean;
+  /** Set when the path is no regular file: what it stands for, a directory perhaps, is elsewhere. */
+  kind?: "symlink" | "submodule";
   status: "added" | "modified" | "removed" | "renamed";
 }
 
@@ -163,6 +167,8 @@ export interface CheckContext {
   baseline?: Set<string>;
   /** Merged path allowlist (top-level + check-specific). */
   allow?: string[];
+  /** Whether an ignore marker in a scanned file counts. Default true. */
+  inlineIgnore?: boolean;
 }
 
 export interface LintCheckConfig {

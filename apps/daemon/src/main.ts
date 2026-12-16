@@ -125,7 +125,16 @@ const sseGraceEnv = Number(process.env.MONAD_SSE_GRACE_MS ?? "");
 // which authenticate themselves against that session's mount token and
 // refuse the daemon token), then the authenticated /v1/* control API.
 const mcpRoute = createMcpRoute({ manager, daemonToken: token });
-const controlHandler = createControlHandler({ manager, version: VERSION, startedAt });
+const controlHandler = createControlHandler({
+  manager,
+  version: VERSION,
+  startedAt,
+  // POST /v1/shutdown. Requests only arrive after listen(), by which time
+  // everything shutdown() reads below is initialized.
+  requestShutdown: (reason) => {
+    void shutdown(reason);
+  },
+});
 const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: VERSION }), {
   authToken: token,
   // The mount route does its own bearer check; the blanket daemon-token
@@ -158,12 +167,18 @@ console.log(`monadd ${VERSION} listening on http://127.0.0.1:${port} (state: ${s
 
 let shuttingDown = false;
 
-async function shutdown(signal: string): Promise<void> {
+/**
+ * The daemon's one graceful shutdown, whatever asked for it: POST
+ * /v1/shutdown on every OS, SIGTERM or SIGINT on POSIX. On Windows a signal
+ * sent with process.kill is TerminateProcess, which never reaches a handler,
+ * so `monad daemon stop` asks over HTTP first (apps/cli/src/daemon.ts).
+ */
+async function shutdown(reason: string): Promise<void> {
   if (shuttingDown) {
     return;
   }
   shuttingDown = true;
-  console.log(`monadd: ${signal} received, shutting down`);
+  console.log(`monadd: ${reason} received, shutting down`);
   try {
     // Cancel in-flight turns (this also resolves held permission requests
     // with a cancelled outcome) before closing backends.

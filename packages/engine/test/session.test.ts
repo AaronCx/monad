@@ -941,13 +941,18 @@ describe("the trust level of a session created without one", () => {
     mkdirSync(join(worktree, "src"), { recursive: true });
     // Verify finding FX-2: a symlink into a worktree subdirectory, then up
     // one. Resolved lexically first, the path is the directory beside the
-    // link; the kernel follows the link first and puts the vendor in the
+    // link; a POSIX kernel follows the link first and puts the vendor in the
     // worktree itself.
     const link = join(scratchDir("monad-trust-dotdot-"), "link");
     symlinkSync(join(worktree, "src"), link);
     const cwd = `${link}/..`;
-    const kernelCwd = Bun.spawnSync(["/bin/pwd", "-P"], { cwd }).stdout.toString().trim();
-    expect(kernelCwd).toBe(realpathSync(worktree));
+    // Asked on POSIX only: Win32 takes ".." out of the path text before it
+    // opens anything, so there the vendor starts beside the link. The
+    // spelling is untrusted on every OS all the same.
+    if (process.platform !== "win32") {
+      const kernelCwd = Bun.spawnSync(["/bin/pwd", "-P"], { cwd }).stdout.toString().trim();
+      expect(kernelCwd).toBe(realpathSync(worktree));
+    }
     expect((await manager.create({ cwd })).trust).toBe("untrusted");
 
     // A plain directory is trusted spelled plainly, and not spelled oddly.

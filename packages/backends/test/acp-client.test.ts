@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,7 +10,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Subprocess } from "bun";
 import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -18,16 +21,22 @@ import type {
 import { monadStateDir, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord } from "@aaroncx/protocol";
 import {
+  AcpClientBackend,
   BACKEND_CMD_ENV,
   CLAUDE_AGENT_ACP_VERSION,
   claudeAgentSearchRoots,
   createClaudeBackend,
   DEFAULT_NODE_DIR,
+  defaultChildEnv,
+  defaultNodeDir,
+  nodeSearchPath,
   resolveBackendCommand,
   resolveClaudeAgentBin,
+  WINDOWS_CHILD_ENV_NAMES,
 } from "../src/index.ts";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
-const FIXTURE = new URL("./fixtures/fake-agent.ts", import.meta.url).pathname;
+const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
 
 /** The fake agent runs under the same bun binary driving the tests. */
 function fakeCommand(...flags: string[]): string[] {
@@ -311,6 +320,114 @@ describe("AcpClientBackend against the fake agent", () => {
   });
 });
 
+describe("AcpClientBackend with a vendor that goes away", () => {
+  test("a write still pending when the vendor is stopped fails its request and nothing else", async () => {
+    // The promise of a pending write used to be dropped, so when the vendor
+    // went away it became an unhandled rejection in monadd, which bun fails
+    // this test for. The write is pending on every OS: it is larger than any
+    // pipe buffer and the vendor has stopped reading. On Windows every write
+    // to a pipe starts out pending.
+    const cwd = mkdtempSync(join(tmpdir(), "monad-pending-write-"));
+    const backend = await AcpClientBackend.start({
+      command: fakeCommand(),
+      cwd,
+      monadSessionId: "monad-session",
+      hooks: {
+        onUpdate() {},
+        requestPermission: () => Promise.reject(new Error("not asked")),
+        setAgentSessionId() {},
+        onError() {},
+        onVendorModeChange() {},
+      },
+      env: process.env,
+      sessionMeta: {},
+    });
+    try {
+      await backend.newSession();
+      const failure = (error: Error) => error.message;
+      const hung = backend
+        .prompt(textPrompt("monad-session", "fake-agent:stop-reading"))
+        .catch(failure);
+      const calls = join(cwd, "fake-agent-modes.jsonl");
+      for (let i = 0; i < 200 && !existsSync(calls); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(existsSync(calls)).toBe(true);
+
+      const unread = backend.prompt(textPrompt("monad-session", "x".repeat(4_000_000))).catch(failure);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // A cancel does not wait behind the stuck write: the daemon's graceful
+      // shutdown cancels every running turn before it stops any vendor.
+      await backend.cancel();
+      await backend.close();
+      expect([await hung, await unread]).toEqual(["ACP connection closed", "ACP connection closed"]);
+      // The broken pipe is reported after the process is gone.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } finally {
+      await backend.close();
+      await removeDir(cwd);
+    }
+  });
+});
+
+describe("a vendor that is already being stopped", () => {
+  /** Runs `start` and returns its result with the vendor process it spawned. */
+  async function withVendorProcess<T>(start: () => Promise<T>) {
+    const spawn = spyOn(Bun, "spawn");
+    try {
+      const started = await start();
+      expect(spawn).toHaveBeenCalledTimes(1);
+      const vendor = spawn.mock.results[0]?.value as Subprocess;
+      return { started, hasExited: () => vendor.exitCode !== null || vendor.signalCode !== null };
+    } finally {
+      spawn.mockRestore();
+    }
+  }
+
+  test("a second close waits for the vendor to exit, like the first", async () => {
+    const { started: backend, hasExited } = await withVendorProcess(() =>
+      AcpClientBackend.start({
+        command: fakeCommand(),
+        cwd: process.cwd(),
+        monadSessionId: "monad-session",
+        hooks: {
+          onUpdate() {},
+          requestPermission: () => Promise.reject(new Error("not asked")),
+          setAgentSessionId() {},
+          onError() {},
+          onVendorModeChange() {},
+        },
+        env: process.env,
+        sessionMeta: {},
+      }),
+    );
+    const first = backend.close();
+    expect(hasExited()).toBe(false);
+    await backend.close();
+    expect(hasExited()).toBe(true);
+    await first;
+    // And one after the vendor is gone has nothing left to wait for.
+    await backend.close();
+  });
+
+  test("a daemon shutdown during a session close resolves with no vendor left running", async () => {
+    // monadd exits as soon as shutdown resolves. A shutdown that did not wait
+    // here took the close's pending SIGKILL with it, and a vendor that ignores
+    // SIGTERM outlived the daemon.
+    const store = makeStore();
+    const manager = makeManager(store);
+    const { started: record, hasExited } = await withVendorProcess(() =>
+      manager.create({ cwd: process.cwd() }),
+    );
+    const closing = manager.close(record.id);
+    expect(hasExited()).toBe(false);
+    await manager.shutdown();
+    expect(hasExited()).toBe(true);
+    await closing;
+    expect(manager.get(record.id)?.status).toBe("closed");
+  });
+});
+
 describe("resolveBackendCommand", () => {
   test("MONAD_BACKEND_CMD overrides the whole command line", () => {
     expect(resolveBackendCommand({ [BACKEND_CMD_ENV]: "bun /tmp/fake-agent.ts" })).toEqual([
@@ -326,9 +443,7 @@ describe("resolveBackendCommand", () => {
   });
 
   test("resolves the pinned local adapter entry with an absolute node", () => {
-    const node = Bun.which("node", {
-      PATH: `${DEFAULT_NODE_DIR}:${process.env.PATH ?? ""}`,
-    });
+    const node = Bun.which("node", { PATH: nodeSearchPath(process.env, defaultNodeDir()) });
     if (!node) {
       // Environment without node: covered by the throw test above.
       return;
@@ -339,6 +454,187 @@ describe("resolveBackendCommand", () => {
     expect(command[1]).toContain("claude-agent-acp");
     expect(existsSync(command[1] as string)).toBe(true);
   });
+
+  test("searches PATH split the way this OS splits it, node dir first", () => {
+    // node only in PATH's FIRST entry, behind an empty node dir. Joining the
+    // two with ":" on Windows fuses them into one entry and loses it.
+    const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-path-"));
+    try {
+      const emptyDir = join(scratchDir, "empty");
+      const binDir = join(scratchDir, "bin");
+      mkdirSync(emptyDir);
+      mkdirSync(binDir);
+      const windows = process.platform === "win32";
+      const shim = join(binDir, windows ? "node.cmd" : "node");
+      writeFileSync(shim, windows ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+      chmodSync(shim, 0o755);
+      const command = resolveBackendCommand({ PATH: binDir }, emptyDir);
+      expect(realpathSync.native(command[0] as string)).toBe(realpathSync.native(shim));
+    } finally {
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
+  });
+
+  test("never finds node through a PATH entry relative to the working directory", () => {
+    // monadd's working directory is wherever the CLI started it, which can
+    // be a cloned repo or a pull request's worktree carrying its own node.
+    const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-relative-"));
+    const previousCwd = process.cwd();
+    try {
+      const emptyDir = join(scratchDir, "empty");
+      mkdirSync(emptyDir);
+      mkdirSync(join(scratchDir, "rel"));
+      const windows = process.platform === "win32";
+      const shim = join(scratchDir, "rel", windows ? "node.cmd" : "node");
+      writeFileSync(shim, windows ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+      chmodSync(shim, 0o755);
+      process.chdir(scratchDir);
+      const delimiter = windows ? ";" : ":";
+      expect(() =>
+        resolveBackendCommand({ PATH: ["rel", "", "."].join(delimiter) }, emptyDir),
+      ).toThrow(/node >= 22/);
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("defaultChildEnv", () => {
+  // What a developer's shell can hold. None of it may reach the vendor.
+  const secrets: Record<string, string> = {
+    ANTHROPIC_API_KEY: "value-of-anthropic-api-key",
+    ANTHROPIC_AUTH_TOKEN: "value-of-anthropic-auth-token",
+    CLAUDE_CODE_OAUTH_TOKEN: "value-of-claude-code-oauth-token",
+    GH_TOKEN: "value-of-gh-token",
+    GITHUB_TOKEN: "value-of-github-token",
+    OPENAI_API_KEY: "value-of-openai-api-key",
+    AWS_SECRET_ACCESS_KEY: "value-of-aws-secret-access-key",
+    NPM_TOKEN: "value-of-npm-token",
+    MONAD_TOKEN: "value-of-monad-token",
+  };
+
+  test("Windows: the system allowlist and PATH, and nothing else", () => {
+    const parent = {
+      ...secrets,
+      SYSTEMROOT: "C:\\Windows",
+      windir: "C:\\Windows",
+      USERPROFILE: "C:\\Users\\sample",
+      TEMP: "C:\\Users\\sample\\AppData\\Local\\Temp",
+      APPDATA: "C:\\Users\\sample\\AppData\\Roaming",
+      "ProgramFiles(x86)": "C:\\Program Files (x86)",
+      Path: "C:\\Windows\\system32;C:\\Program Files\\Git\\cmd;C:\\Program Files\\nodejs",
+      HOME: "C:\\Users\\sample",
+      MONAD_HOME: "C:\\Users\\sample\\.monad",
+      SomeOtherTool: "x",
+    };
+    const env = defaultChildEnv({ logDir: "C:\\logs" }, "win32", parent);
+    // Looked up by any capitalization, passed on under the listed name.
+    expect(env.SystemRoot).toBe("C:\\Windows");
+    expect(env.USERPROFILE).toBe("C:\\Users\\sample");
+    expect(env.TEMP).toBe("C:\\Users\\sample\\AppData\\Local\\Temp");
+    expect(env["ProgramFiles(x86)"]).toBe("C:\\Program Files (x86)");
+    expect(env.PATH).toBe(parent.Path);
+    expect(env.CLAUDE_AGENT_LOGS).toBe("C:\\logs");
+    const allowed = new Set<string>([...WINDOWS_CHILD_ENV_NAMES, "PATH", "CLAUDE_AGENT_LOGS"]);
+    for (const key of Object.keys(env)) {
+      expect(allowed.has(key)).toBe(true);
+    }
+    for (const value of Object.values(secrets)) {
+      expect(Object.values(env)).not.toContain(value);
+    }
+    // A name the parent does not have is left out, not set to undefined.
+    expect(Object.keys(env)).not.toContain("COMPUTERNAME");
+  });
+
+  test("Windows: a node dir given explicitly goes ahead of PATH", () => {
+    const env = defaultChildEnv({ nodeDir: "C:\\node" }, "win32", { PATH: "C:\\bin" });
+    expect(env).toEqual({ PATH: "C:\\node;C:\\bin" });
+  });
+
+  test("Windows: the vendor's PATH keeps no entry that resolves inside its working directory", () => {
+    // The vendor runs with the session's worktree as its working directory.
+    const env = defaultChildEnv({}, "win32", { Path: ".;node_modules\\.bin;;C:\\x" });
+    expect(env).toEqual({ PATH: "C:\\x" });
+    expect(defaultChildEnv({}, "win32", { Path: ".;relative" })).toEqual({});
+  });
+
+  test("macOS and Linux: exactly HOME and the node PATH, as before", () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const env = defaultChildEnv({ logDir: "/logs" }, platform, {
+        ...secrets,
+        HOME: "/Users/sample",
+        PATH: "/somewhere/else",
+        TMPDIR: "/tmp/x",
+      });
+      expect(env).toEqual({
+        HOME: "/Users/sample",
+        PATH: `${DEFAULT_NODE_DIR}:/usr/bin:/bin`,
+        CLAUDE_AGENT_LOGS: "/logs",
+      });
+    }
+  });
+});
+
+describe("nodeSearchPath", () => {
+  test("POSIX: the node dir, then PATH or /usr/bin:/bin, joined with ':'", () => {
+    expect(defaultNodeDir("darwin")).toBe(DEFAULT_NODE_DIR);
+    expect(defaultNodeDir("linux")).toBe(DEFAULT_NODE_DIR);
+    expect(nodeSearchPath({ PATH: "/a:/b" }, DEFAULT_NODE_DIR, "darwin")).toBe(
+      `${DEFAULT_NODE_DIR}:/a:/b`,
+    );
+    expect(nodeSearchPath({}, DEFAULT_NODE_DIR, "linux")).toBe(`${DEFAULT_NODE_DIR}:/usr/bin:/bin`);
+    // POSIX names are case-sensitive: "Path" is not PATH there.
+    expect(nodeSearchPath({ Path: "/a" }, DEFAULT_NODE_DIR, "linux")).toBe(
+      `${DEFAULT_NODE_DIR}:/usr/bin:/bin`,
+    );
+  });
+
+  test("Windows: no macOS node dir, PATH under any spelling, joined with ';'", () => {
+    expect(defaultNodeDir("win32")).toBeUndefined();
+    expect(nodeSearchPath({ Path: "C:\\a;C:\\b" }, defaultNodeDir("win32"), "win32")).toBe(
+      "C:\\a;C:\\b",
+    );
+    expect(nodeSearchPath({ PATH: "C:\\b" }, "C:\\node", "win32")).toBe("C:\\node;C:\\b");
+    expect(nodeSearchPath({}, undefined, "win32")).toBe("");
+  });
+
+  test("Windows: only fully qualified PATH entries, drive paths and UNC paths, unquoted", () => {
+    const path = [
+      ".",
+      "node_modules\\.bin",
+      "",
+      '""',
+      "relative\\bin",
+      // Rooted on whatever drive the working directory is on.
+      "\\rooted",
+      // Relative to that drive's working directory.
+      "C:drive-relative",
+      '"C:\\Program Files\\nodejs"',
+      "C:\\x",
+      "D:/forward",
+      "\\\\server\\share\\bin",
+    ].join(";");
+    expect(nodeSearchPath({ Path: path }, undefined, "win32")).toBe(
+      "C:\\Program Files\\nodejs;C:\\x;D:/forward;\\\\server\\share\\bin",
+    );
+  });
+
+  test("POSIX: only absolute PATH entries", () => {
+    expect(nodeSearchPath({ PATH: ".:node_modules/.bin::bin:/usr/bin" }, DEFAULT_NODE_DIR, "linux")).toBe(
+      `${DEFAULT_NODE_DIR}:/usr/bin`,
+    );
+    expect(nodeSearchPath({ PATH: "" }, DEFAULT_NODE_DIR, "darwin")).toBe(DEFAULT_NODE_DIR);
+  });
+
+  test("the not-found error names the node dir only where there is one", () => {
+    expect(() => resolveBackendCommand({ PATH: "" }, undefined, "win32")).toThrow(
+      "none was found on PATH;",
+    );
+    expect(() => resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir", "linux")).toThrow(
+      "none was found in /nonexistent-dir or on PATH;",
+    );
+  });
 });
 
 describe("resolveClaudeAgentBin", () => {
@@ -348,8 +644,8 @@ describe("resolveClaudeAgentBin", () => {
     // in an arbitrary repo shows the user. Assert the vendor root derives
     // from MONAD_HOME so the hint always points at the daemon's real state
     // dir.
-    const home = "/tmp/monad-vendor-fallback-test";
-    expect(join(monadStateDir({ MONAD_HOME: home }), "vendor")).toBe(`${home}/vendor`);
+    const home = join(tmpdir(), "monad-vendor-fallback-test");
+    expect(join(monadStateDir({ MONAD_HOME: home }), "vendor")).toBe(`${home}${sep}vendor`);
   });
 
   const scratch: string[] = [];
@@ -385,7 +681,7 @@ describe("resolveClaudeAgentBin", () => {
     );
     writeFileSync(join(pkgDir, "dist", "index.js"), "// test stub\n");
     writeFileSync(join(pkgDir, "dist", "lib.js"), "// test stub\n");
-    return realpathSync(join(pkgDir, "dist", "index.js"));
+    return realpathSync.native(join(pkgDir, "dist", "index.js"));
   }
 
   /**
@@ -403,10 +699,12 @@ describe("resolveClaudeAgentBin", () => {
   /**
    * resolveClaudeAgentBin as a realpath: tmpdir() is behind the /var
    * symlink on macOS, and which spelling Bun.resolveSync returns depends on
-   * how the package is linked.
+   * how the package is linked. The native realpath also expands Windows 8.3
+   * short names, which the JS one keeps as written, so both sides of a
+   * comparison get the same spelling on every OS.
    */
   function resolvedEntry(env: Record<string, string | undefined>, roots: string[]): string {
-    return realpathSync(resolveClaudeAgentBin(env, roots));
+    return realpathSync.native(resolveClaudeAgentBin(env, roots));
   }
 
   function rootWithAdapter(): { root: string; entry: string } {
@@ -415,7 +713,7 @@ describe("resolveClaudeAgentBin", () => {
   }
 
   test("searches the checkout's backends package, then the vendor tree, never the working directory", () => {
-    const home = "/tmp/monad-vendor-roots-test";
+    const home = resolve("/tmp/monad-vendor-roots-test");
     expect(claudeAgentSearchRoots({ MONAD_HOME: home })).toEqual([
       join(import.meta.dir, ".."),
       join(home, "vendor"),
@@ -425,8 +723,21 @@ describe("resolveClaudeAgentBin", () => {
   test("a compiled monadd searches only the vendor tree", () => {
     // Verify finding V2-2: inside the binary import.meta.dir is /$bunfs/root,
     // and resolving from there went through the daemon's working directory.
-    const home = "/tmp/monad-vendor-roots-test";
+    const home = resolve("/tmp/monad-vendor-roots-test");
     expect(claudeAgentSearchRoots({ MONAD_HOME: home }, "/$bunfs/root")).toEqual([join(home, "vendor")]);
+  });
+
+  test("a compiled monadd.exe on Windows searches only the vendor tree", () => {
+    // Bun's standalone root on Windows is B:\~BUN\ (StandaloneModuleGraph
+    // base_path), with B:/~BUN/ as its public spelling. A B: drive is
+    // something a user can map, so it is never a search root.
+    const home = resolve("/tmp/monad-vendor-roots-test");
+    for (const moduleDir of ["B:\\~BUN\\root", "B:/~BUN/root", "b:\\~bun\\root"]) {
+      expect([moduleDir, claudeAgentSearchRoots({ MONAD_HOME: home }, moduleDir)]).toEqual([
+        moduleDir,
+        [join(home, "vendor")],
+      ]);
+    }
   });
 
   test("a pinned adapter outside a root's own node_modules is never used", () => {
@@ -458,7 +769,7 @@ describe("resolveClaudeAgentBin", () => {
       expect(() => resolveClaudeAgentBin(env, claudeAgentSearchRoots(env, "/$bunfs/root"))).toThrow(
         "claude-agent-acp is not installed anywhere monadd can see",
       );
-      expect(resolvedEntry(env, claudeAgentSearchRoots(env)).startsWith(realpathSync(tree))).toBe(false);
+      expect(resolvedEntry(env, claudeAgentSearchRoots(env)).startsWith(realpathSync.native(tree))).toBe(false);
     } finally {
       process.chdir(previous);
     }

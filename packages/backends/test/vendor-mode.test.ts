@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import { createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
  * Decision 0007 vendor layering: every session gets session/set_mode right
@@ -24,7 +26,7 @@ import { createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
  * session/load in <cwd>/fake-agent-mcp.jsonl.
  */
 
-const FIXTURE = new URL("./fixtures/fake-agent.ts", import.meta.url).pathname;
+const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
 
 const PR: SessionPr = {
   repo: "example/repo",
@@ -74,6 +76,11 @@ function recordedOpens(cwd: string): string[] {
     .map((line) => (JSON.parse(line) as { method: string }).method);
 }
 
+/**
+ * Run in reverse order of registration. A session's cwd must be registered
+ * before the manager whose vendor process runs in it, so the vendor is
+ * stopped first: Windows refuses to remove a live process's cwd.
+ */
 const cleanups: Array<() => Promise<void> | void> = [];
 
 afterEach(async () => {
@@ -84,7 +91,10 @@ afterEach(async () => {
 
 function tempCwd(): string {
   const cwd = mkdtempSync(join(tmpdir(), "monad-vendor-mode-"));
-  cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
+  // Retried, unlike in vendor-session-options.test.ts: some tests here end
+  // with a vendor the manager stopped on its own (SessionManager.dropBackend),
+  // and manager.shutdown() does not wait for a stop it did not start.
+  cleanups.push(() => removeDir(cwd));
   return cwd;
 }
 
@@ -109,7 +119,8 @@ function makeHarness(...flags: string[]): {
   cwd: string;
 } {
   const store = memoryStore();
-  return { manager: managerOver(store, ...flags), store, cwd: tempCwd() };
+  const cwd = tempCwd();
+  return { manager: managerOver(store, ...flags), store, cwd };
 }
 
 function textPrompt(id: string, text: string) {
@@ -603,9 +614,15 @@ describe("a session whose vendor mode cannot be set does not run", () => {
     const record = await manager.create({ cwd, mode: "review" });
     expect(manager.activeBackends()).toHaveLength(1);
 
-    await expect(manager.setMode(record.id, "fix")).rejects.toThrow(
-      `vendor session/set_mode "default" for monad's fix mode failed`,
+    // Awaited, not expect(...).rejects: bun waits for that promise in an
+    // event loop nested inside the running callback. Here that callback is the
+    // read that delivered this vendor's last answer, and on Windows a pipe's
+    // next read starts only once it returns, so the refusal never arrived.
+    const refusal = await manager.setMode(record.id, "fix").then(
+      () => "switched",
+      (error: Error) => error.message,
     );
+    expect(refusal).toContain(`vendor session/set_mode "default" for monad's fix mode failed`);
     expect(manager.activeBackends()).toEqual([]);
     expect(
       errorMessages(store.replay(record.id)).some((text) =>
