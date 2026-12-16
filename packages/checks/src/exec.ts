@@ -237,12 +237,15 @@ function leadsThrough(worktree: string, path: string): boolean {
       continue;
     }
     const next = join(at, name);
-    if (within(worktree, realPath(next) ?? next)) {
+    const real = realPath(next) ?? next;
+    if (within(worktree, real)) {
       return true;
     }
     const target = linkTarget(next);
     if (target === undefined) {
-      at = next;
+      // Its real path, whose parent is the system's: macOS has a second spelling
+      // of some directories (/System/Volumes/Data/private), with another parent.
+      at = real;
       continue;
     }
     links += 1;

@@ -290,6 +290,19 @@ test.skipIf(WIN32)("a link whose target goes through the worktree and back out b
   expect(existsSync(ran)).toBe(false);
 });
 
+test.skipIf(process.platform !== "darwin")("a link that leaves the data volume by .. is followed to where macOS takes it", () => {
+  // macOS takes /System/Volumes/Data/private for /private, so its parent is /
+  // and what follows is /var/..., not /System/Volumes/Data/var, which is nothing.
+  expect(worktree).toStartWith("/private/var/");
+  plant(join(root, "elsewhere", ".bin"), "ruff");
+  symlinkSync(join("..", "elsewhere"), join(worktree, "node_modules"));
+  symlinkSync(`/System/Volumes/Data/private/..${bin.slice("/private".length)}`, join(root, "outside-link"));
+  process.env.PATH = join(root, "outside-link");
+  expect(Bun.which("ruff", { PATH: process.env.PATH })).not.toBeNull();
+  const resolved = resolveTool("ruff", { trust: "untrusted", cwd: worktree });
+  expect("skip" in resolved && resolved.skip).toContain("no ruff");
+});
+
 test.skipIf(WIN32)("links that stay outside the worktree are followed, however they are written", () => {
   // Homebrew's bin/x -> ../Cellar/..., a linked PATH entry, a target with .. in the middle.
   const cellar = join(root, "Cellar", "ruff", "1", "bin");
