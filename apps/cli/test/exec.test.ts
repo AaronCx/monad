@@ -157,6 +157,34 @@ test("the instruction can come from stdin or from a file", async () => {
   expect(empty).toMatchObject({ code: 2, stdout: "", stderr: "monad: the instruction is empty\n" });
 }, 30_000);
 
+test.skipIf(process.platform === "win32")("a signal while the instruction is read from stdin: nothing ran", async () => {
+  const where = place();
+  const summaryFile = join(where.cwd, "summary.json");
+  const args = ["exec", "--backend", fake.backend, "--summary-file", summaryFile, "-"];
+  const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
+    cwd: where.cwd,
+    env: environment(where),
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  // More than a pipe holds, so once it is all written exec is reading. The end never comes.
+  proc.stdin.write("x".repeat(1 << 20));
+  await proc.stdin.flush();
+  proc.kill("SIGTERM");
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  expect({ code, stdout, stderr }).toEqual({
+    code: 2,
+    stdout: "",
+    stderr: "monad: stopped by a signal while reading the instruction; nothing ran\n",
+  });
+  expect(existsSync(summaryFile)).toBe(false);
+}, 30_000);
+
 test("providers.json limits apply to an id that names its base URL", async () => {
   const where = place();
   mkdirSync(where.home);

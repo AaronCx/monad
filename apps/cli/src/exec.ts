@@ -128,6 +128,12 @@ export async function cmdExec(argv: string[]): Promise<void> {
       console.error(`monad exec: could not write the summary file: ${messageOf(error)}`);
     }
   };
+  // Until the instruction is read, nothing has run: exit 2, as for a bad one.
+  const early = () => {
+    console.error("monad: stopped by a signal while reading the instruction; nothing ran");
+    process.exit(2);
+  };
+  process.on("SIGINT", early).on("SIGTERM", early);
   try {
     flags = parseExecFlags(argv, process.env);
     const { instructionFile, instruction: given } = flags;
@@ -186,6 +192,7 @@ export async function cmdExec(argv: string[]): Promise<void> {
       manager?.cancel(id).catch(() => {});
     }
   };
+  process.off("SIGINT", early).off("SIGTERM", early);
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
 
