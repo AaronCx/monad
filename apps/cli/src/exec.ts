@@ -224,7 +224,9 @@ export async function cmdExec(argv: string[]): Promise<void> {
       },
       requestPermission: (params) => human.ask(params),
     };
-    id = (await manager.create({ cwd: process.cwd(), backend: flags.backend })).id;
+    // The container's tree is the person's own, as idBaseUrl says; there monad's state may not even be readable.
+    const trust = sandbox ? ("trusted" as const) : undefined;
+    id = (await manager.create({ cwd: process.cwd(), backend: flags.backend, trust })).id;
     manager.attach(id, client);
     if (!signalled) {
       const prompt = [{ type: "text" as const, text: instruction }];

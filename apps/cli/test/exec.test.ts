@@ -320,6 +320,22 @@ test.skipIf(process.platform === "win32")(
   30_000,
 );
 
+test.skipIf(process.platform === "win32")(
+  "a sandbox session is trusted even where monad's state directory cannot be read",
+  async () => {
+    const where = place();
+    const file = join(where.cwd, "..", "a-file");
+    writeFileSync(file, "");
+    // Where the worktrees root cannot be placed, an interactive session's default is untrusted.
+    const env = { MONAD_SANDBOX: "1", MONAD_HOME: join(file, "home") };
+    const command = `shell echo "[$GIT_CONFIG_COUNT]"`;
+    const run = await exec(["--backend", fake.backend, "--policy", "sandbox", command], { ...where, env });
+    expect(run.stdout).toContain("result: []\n");
+    expect([run.code, run.summary.status]).toEqual([0, "end_turn"]);
+  },
+  30_000,
+);
+
 test("a run killed outright leaves the summary it wrote at the start", async () => {
   const where = place();
   const summaryFile = join(where.cwd, "summary.json");
