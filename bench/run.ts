@@ -5,8 +5,9 @@
  *     bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <name> \
  *       --harness monad-native@<commit> --harness pi --harness terminus-2
  *
- * Exit codes: 0 finished, 1 an error, 3 stopped early (run the same command to
- * go on; that is safe to do again and again).
+ * Exit codes: 0 finished, 1 an error, 3 stopped early. After 3 the message says
+ * which command goes on: the same one, or for a run started with --new the same
+ * one without it. Doing that again and again is safe.
  */
 import { mkdirSync, statfsSync } from "node:fs";
 import { cpus, release, totalmem } from "node:os";
@@ -221,16 +222,30 @@ export function findUnfinished(plan: Plan, resultsDir: string): { name: string; 
   return undefined;
 }
 
-/** The finished run to take up again, if it is the one these arguments describe. */
+/**
+ * The run to take up again, if it is the one these arguments describe: a finished
+ * one with trials that have no valid result, or a repair that stopped early.
+ */
 export function findRepairable(plan: Plan, name: string, resultsDir: string): Run {
   const run = readRuns(resultsDir).find((candidate) => candidate.name === name);
   if (!run) throw new Error(`there is no run ${name}`);
-  if (run.manifest.finished_at === null) throw new Error(`run ${name} is not finished; go on with it without --repair`);
+  const { finished_at, repairs } = run.manifest;
+  if (finished_at === null && repairs.length === 0) throw new Error(`run ${name} is not finished; go on with it without --repair`);
   if (!isDeepStrictEqual(run.manifest.plan, plan)) {
     throw new Error(`run ${name} was made with other settings or on another server; see bench/results/${name}.run.json`);
   }
-  if (!run.rows.some(isInfrastructure)) throw new Error(`every trial of run ${name} has a valid result`);
+  if (finished_at !== null && !run.rows.some(isInfrastructure)) throw new Error(`every trial of run ${name} has a valid result`);
   return run;
+}
+
+/** A word for the shell, quoted only when it has to be. */
+const quote = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
+/** What goes on with a run that stopped early. --new would start yet another run. */
+export function goOn(argv: string[]): string {
+  if (!argv.includes("--new")) return "The same command goes on from here";
+  const rest = argv.filter((arg) => arg !== "--new").map(quote);
+  return `To go on from here: bun bench/run.ts ${rest.join(" ")}`;
 }
 
 /** The lock says that no other run is active, so this is some other program. Asked before anything is written. */
@@ -284,8 +299,8 @@ async function main(args: Arguments): Promise<number> {
   let run: { name: string; manifest: RunManifest } | undefined;
   if (args.repair !== undefined) {
     const broken = findRepairable(plan, args.repair, RESULTS_DIR);
-    const trials = reopen(broken, RESULTS_DIR, new Date());
-    console.log(`run ${broken.name}: ${trials} trials without a valid result are run again`);
+    if (broken.manifest.finished_at === null) console.log(`run ${broken.name}: going on with its repair where it stopped`);
+    else console.log(`run ${broken.name}: ${reopen(broken, RESULTS_DIR, new Date())} trials without a valid result are run again`);
     run = broken;
   } else if (!args.startNew) {
     run = findUnfinished(plan, RESULTS_DIR);
@@ -357,7 +372,7 @@ async function main(args: Arguments): Promise<number> {
     stop.signal,
   );
   if (stopped) {
-    const text = `run ${run.name}: stopped, because ${stopped}. The same command goes on from here`;
+    const text = `run ${run.name}: stopped, because ${stopped}. ${goOn(process.argv.slice(2))}`;
     console.log(text);
     if (!stop.signal.aborted) notify(args.notify, text);
     return 3;

@@ -61,7 +61,8 @@ bun bench/report.ts                  # run.ts does this itself at the start and 
 together with `REPORT.md`.
 
 **To go on after a stop, a crash or a reboot, give the same command again.** A trial with a row is never
-repeated. Only one run can be active on a machine.
+repeated. Only one run can be active on a machine. A run started with `--new` goes on without `--new`, which would
+start yet another run; the message at the stop gives the whole command.
 
 Before every trial the runner checks the disk, Docker, the network and the model server, which has to complete a
 request and not only answer. It waits up to 30 minutes for what is missing and then stops with exit code 3 and the
@@ -70,7 +71,7 @@ started again as often as needed: that does not use up any trial's tries. `--not
 line of text when a run finishes or stops.
 
 **When a finished run has trials without a valid result,** give the same command with `--repair <run>`. It runs
-those trials again and no others.
+those trials again and no others. When the repair stops early, the same command with `--repair` goes on with it.
 
 Remove old builds from `bench/dist/` and old transcripts from `bench/.jobs/` by hand. Both are ignored by git.
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Harness, readHarnessDefinitions } from "../lib/harnesses.ts";
 import { readDataset, suiteTasks } from "../lib/suites.ts";
-import { findRepairable, findUnfinished, makePlan, parseArguments } from "../run.ts";
+import { findRepairable, findUnfinished, goOn, makePlan, parseArguments } from "../run.ts";
 import { BASELINE, CHANGE, codeOf, row, run } from "./rows.ts";
 
 const root = mkdtempSync(join(tmpdir(), "monad-run-"));
@@ -101,8 +101,10 @@ describe("the plan", () => {
     const results = join(root, "repair");
     mkdirSync(results);
     const wanted = plan([monad(BASELINE)]);
-    const save = (name: string, error: string | null, finished = true) => {
-      writeFileSync(join(results, `${name}.run.json`), JSON.stringify(run(name, [], wanted, finished).manifest));
+    const save = (name: string, error: string | null, finished = true, repaired = false) => {
+      const { manifest } = run(name, [], wanted, finished);
+      if (repaired) manifest.repairs.push({ at: "2026-12-05T08:00:00.000Z", trials: 1 });
+      writeFileSync(join(results, `${name}.run.json`), JSON.stringify(manifest));
       writeFileSync(join(results, `${name}.jsonl`), `${JSON.stringify(row({ error }))}\n`);
     };
     save("2026-12-01", "infrastructure: x");
@@ -114,5 +116,17 @@ describe("the plan", () => {
     expect(() => findRepairable(wanted, "2026-12-04", results)).toThrow("there is no run 2026-12-04");
     const longer = plan([monad(BASELINE)], ["--cap", "1800"]);
     expect(() => findRepairable(longer, "2026-12-01", results)).toThrow("other settings or on another server");
+    // A repair that stopped early goes on with the same command.
+    save("2026-12-05", null, false, true);
+    expect(findRepairable(wanted, "2026-12-05", results).manifest.finished_at).toBeNull();
+    expect(() => findRepairable(longer, "2026-12-05", results)).toThrow("other settings or on another server");
+  });
+
+  test("says which command goes on with a run that stopped early", () => {
+    expect(goOn([...needed, "--repair", "2026-12-05"])).toBe("The same command goes on from here");
+    // Given again, --new would start yet another run.
+    expect(goOn([...needed, "--new", "--exclude", "codex=it's slow"])).toBe(
+      "To go on from here: bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model m --harness pi --exclude 'codex=it'\\''s slow'",
+    );
   });
 });
