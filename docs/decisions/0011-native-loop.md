@@ -423,9 +423,10 @@ calibration request, and the checks tools in `monad exec`.
 - A server or proxy that sends the whole answer and `data: [DONE]` but keeps the connection open makes
   the step wait until the deadline or the silence limit, so a complete answer ends as `timeout` with
   `null` tokens. Unit 5's proxy must close its response after `[DONE]`.
-- On attach, the held question's key hint can be cleared from the screen by the line prompt when the
-  replay arrives after the `session/load` answer; the question and its options stay, and the key still
-  answers it. CLI code older than this unit.
+- A permission question can miss a client that attaches too early. When a client is killed while it is
+  asked, monadd notices after up to 3 seconds and holds the question, and only an attach after that
+  gets it: a client that attached in between is never asked until it attaches again. Found by a test
+  of this unit; engine code older than it, both backends; the same pull request as the first point.
 - The CLI's own requests to monadd go to an `HTTP_PROXY` when `NO_PROXY` does not name the host,
   carrying the daemon token (older; measured again in this unit).
 - Review and fix reads reach any path but monad's state directory and device files, for both
