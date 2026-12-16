@@ -145,6 +145,14 @@ off, and `ruff` with its fixes and its cache switched off, since the PR's config
 file outside the worktree. No linter gets a file that is, or lies behind, a symlink. When nothing
 qualifies the check reports a skip that says what was refused.
 
+How the tool itself is found is not bounded yet, and until it is, an untrusted run of `lint` or
+`typecheck` can still run the pull request's code. `bunx` prefers a `node_modules/.bin` the pull
+request committed. And where the process running the checks (monadd, or `monad checks
+--untrusted`) has no `node` on its PATH, `bunx` starts the tool it downloads with bun, which loads
+the worktree's `bunfig.toml` and runs its `preload`. Unit 3 of R1 replaces `bunx` with a resolved
+absolute path. Until then `node` on the daemon's PATH closes the second route and nothing closes
+the first.
+
 ## Untrusted reviews
 
 | | trusted | untrusted |
@@ -156,7 +164,7 @@ qualifies the check reports a skip that says what was refused.
 | dependency install | as configured | skipped unless `--install` |
 | `secrets`, `file_patterns`, `agent_patterns` | run | run |
 | `dependencies` | run; the audit runs in the worktree | run; the audit sees a copy of the lockfile and of every `package.json`, never the PR's `.npmrc`, `bunfig.toml` or `.env`, which could send your credentials to a registry of its own |
-| `lint`, `typecheck` | run, detected or configured | run, detected only, and only detections that cannot execute PR-authored code or write where the PR's config says; honest about a missing install |
+| `lint`, `typecheck` | run, detected or configured | run, detected only, and only detections whose command line and config cannot execute PR-authored code or write where the PR's config says; honest about a missing install. How `bunx` finds and starts the tool is still open (see above) |
 | `build`, `test` | run in the full profile | never; reported as a pass whose reason names the trust level |
 | agent `run_checks` profile | as asked | forced to fast, with the reason in the result |
 | the PR's `.claude/settings*.json` (hooks, permission rules) and `.mcp.json` | not loaded | not loaded |
