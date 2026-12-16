@@ -1061,6 +1061,22 @@ describe("a busy machine", () => {
     expect(rows()).toMatchObject([{ passed: true, load_mean: 1, load_max: 1, load_over_limit: false }]);
   });
 
+  test("the machine is checked after the wait for the load, not before it", async () => {
+    load = 1;
+    loadWaitMs = 5000;
+    during = () => {
+      if (calls.length > 1) return;
+      // After this trial the next one waits for the load, and the disk fills up in the meantime.
+      load = 3.5;
+      setTimeout(() => {
+        free = 5e9;
+        load = 1;
+      }, 300);
+    };
+    expect(await go({ tasks: 2, batchSize: 2, loadRule: rule })).toBe("only 5.0 GB of disk is free, under the limit of 6 GB");
+    expect(calls).toHaveLength(1);
+  });
+
   test("and starts anyway when it does not fall in time", async () => {
     load = 3.5;
     expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();

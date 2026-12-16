@@ -505,7 +505,9 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
 
   /**
    * Waits until a trial can start and get a fair run, and gives the state of the
-   * model server it starts with. Throws when that does not come.
+   * model server it starts with. Throws when that does not come. The load comes
+   * first, because its wait can be long, and what the machine checks find has to
+   * hold when the trial starts.
    */
   async function checkMachine(): Promise<ServerMark> {
     for (;;) {
@@ -514,11 +516,11 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       // A yield is also a change of generation, so the two are taken together.
       const mark = { generation: server.generation(), yields: server.yields() };
       const moved = (): boolean => server.generation() !== mark.generation;
+      await waitForLoad();
+      if (moved()) continue;
       const problem = await outwait(async () => (moved() ? undefined : machineProblem()));
       if (moved()) continue;
       if (problem) throw new Stop(problem);
-      await waitForLoad();
-      if (moved()) continue;
       stopIfAsked();
       return mark;
     }
