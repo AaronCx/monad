@@ -73,6 +73,20 @@ describe.skipIf(!posix)("a server command", () => {
     ]);
   }, 20_000);
 
+  test("a ready line that says again what is true already changes nothing", async () => {
+    const own = start();
+    say({ state: "ready", url: "http://127.0.0.1:8081/v1", key: "key-one" });
+    await until(() => own.current() !== undefined);
+    const first = own.generation();
+    // The same, also with a slash at the end, as a command that checks its server every minute might print it.
+    say({ state: "ready", url: "http://127.0.0.1:8081/v1", key: "key-one" });
+    say({ state: "ready", url: "http://127.0.0.1:8081/v1/", key: "key-one" });
+    say({ state: "ready", url: "http://127.0.0.1:8081/v1", key: "key-two" });
+    await until(() => own.current()?.key === "key-two");
+    expect(own.generation()).toBe(first + 1);
+    expect(logged).toEqual(["the model server is ready", "the model server is ready"]);
+  }, 20_000);
+
   test("never prints what the command writes to its standard error, where a key may come before any ready line", async () => {
     const own = start();
     // As a shell script with set -x would print it.

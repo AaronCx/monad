@@ -129,7 +129,10 @@ export function startServerCommand(command: string, log: (line: string) => void,
     if (line.state === "ready") {
       if (line.key) keys.add(line.key);
       try {
-        upstream = { url: checkEndpoint(line.url, budgetPath, "the url of the server command"), ...(line.key ? { key: line.key } : {}) };
+        const url = checkEndpoint(line.url, budgetPath, "the url of the server command");
+        // Said again, what is true already changes nothing: a try must not be void for it.
+        if (upstream?.url.href === url.href && upstream.key === line.key) return;
+        upstream = { url, ...(line.key ? { key: line.key } : {}) };
         log("the model server is ready");
       } catch (error) {
         upstream = undefined;
