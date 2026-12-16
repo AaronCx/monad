@@ -54,10 +54,13 @@ code change came only tests, one moved comment and docs; CI runs those on three 
 
 | Leg | Result |
 |---|---|
-| `test (ubuntu-latest)` | TODO-CI (run id, pass, skip, fail) |
-| `test (macos-latest)` | TODO-CI |
-| `test (windows-latest)` | TODO-CI; the containment tests in `packages/engine/test/windows-containment.test.ts` and the CRLF tests listed below must show as passed, not skipped, and so must the two default trust tests in `session.test.ts` that failed there before (all passed in the combined branch's first run, below) |
-| `ci` | TODO-CI |
+| `test (ubuntu-latest)` | Run 49844506203: 1209 pass, 11 skip, 0 fail (1220 tests, 97 files) |
+| `test (macos-latest)` | Run 49844506203: 1209 pass, 11 skip, 0 fail |
+| `test (windows-latest)` | Run 49844506203: 1198 pass, 22 skip, 0 fail. Passed, not skipped: the containment tests in `packages/engine/test/windows-containment.test.ts`, the eight on a real Windows filesystem included, the CRLF tests listed below, and the two default trust tests in `session.test.ts` that failed there before |
+| `ci` | success |
+
+That run has the last change to code and to what a test asserts. After it came a neutral name in test
+fixtures, one moved comment and docs; the pull request body gives the run of the merged head.
 
 The three legs report as `test (<os>)`. A fourth job named `ci` runs after them even when one
 fails, and passes only when the matrix result is exactly `success`, so a skipped or cancelled leg
@@ -227,7 +230,7 @@ and fails closed:
 Tested on every OS through an injected Windows host and a fake NTFS filesystem. The brief's five
 cases (drive letter case, mixed separators, a directory junction, an 8.3 short name and a `\\?\`
 path) also have real-filesystem tests in `windows-containment.test.ts`, which run on Windows only;
-all eight passed in the combined branch's first run (TODO-CI: the final run). Only the deliberate
+all eight passed in both runs of the combined branch. Only the deliberate
 one-direction changes are more trusting than before, all on Windows: a location really inside
 the worktree is allowed when spelled with another drive letter case or through an 8.3 name
 (alone or with mixed separators, which alone were already allowed), and, inferred and not run,
