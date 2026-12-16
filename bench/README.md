@@ -21,6 +21,10 @@ the other harnesses in [harnesses.md](harnesses.md).
   and reads API keys from your shell.
 - **No money.** `run.ts` takes only a loopback, private or tailnet address. Paid endpoints are for a later
   version: they need a `budget.json` written by a person, and code that counts the money.
+- **Transcripts of dev trials only.** The improvement loop may read the transcripts of dev trials, which stay in
+  the git-ignored `.jobs/` directory. It may never read anything of a holdout trial, and nothing of one is kept
+  but its row: its transcripts, its log and its downloaded task are deleted as the run goes. The brief forbids
+  only reading the holdout; this is how it is read here.
 
 ## What a run needs
 

@@ -70,7 +70,9 @@ if both say keep.
 7. Fill in the result, with the output of `compare.ts` as it is. Keep or revert. Commit the rows, the run
    file, `REPORT.md` and this entry together.
 
-Never open a benchmark task to find out why it failed, and never write a task's name here.
+Never open a benchmark task to find out why it failed, and never write a task's name here. The transcripts of
+dev trials, in the git-ignored `.jobs/` directory, may be read to understand what the loop did. Nothing of a
+holdout trial may be read, and nothing of one is kept but its row.
 
 ## Template
 
