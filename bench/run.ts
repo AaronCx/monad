@@ -316,9 +316,9 @@ function describePlan(plan: Plan, tasks: Task[]): string {
 }
 
 /** Docker's memory, which decides which tasks a run can have. Waits for Docker as the runner does. */
-async function dockerMemory(docker: Docker): Promise<number | undefined> {
+async function dockerMemory(docker: Docker, signal: AbortSignal): Promise<number | undefined> {
   const giveUp = Date.now() + 30 * MINUTE_MS;
-  for (let told = false; Date.now() < giveUp; told = true) {
+  for (let told = false; Date.now() < giveUp && !signal.aborted; told = true) {
     const memory = await docker.memoryBytes().catch(() => undefined);
     if (memory !== undefined) return memory;
     if (!told) console.log(`waiting since ${clock(new Date())}: Docker does not answer`);
@@ -348,9 +348,9 @@ async function firstReady(server: ModelServer, signal: AbortSignal): Promise<Ups
 async function main(args: Arguments, stop: AbortSignal): Promise<number> {
   const dataset = readDataset();
   const docker = new Docker(realDocker);
-  const memory = await dockerMemory(docker);
+  const memory = await dockerMemory(docker, stop);
   if (memory === undefined) {
-    console.log("run: stopped, because Docker does not answer. The same command goes on from here");
+    console.log(`run: stopped, because ${stop.aborted ? "it was asked to stop" : "Docker does not answer"}. ${goOn(process.argv.slice(2))}`);
     return 3;
   }
   const suite = suiteTasks(args.split);
