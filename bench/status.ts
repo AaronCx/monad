@@ -88,7 +88,11 @@ export function describeRun(resultsDir: string, workDir: string, wanted?: string
         : "not running; the same command goes on with it";
 
   const repeated = Object.values(manifest.repeats).reduce((sum, count) => sum + count, 0);
-  const voids = manifest.voids ?? { server: 0, load: 0 };
+  const voids = { server: 0, load: 0 };
+  for (const counts of Object.values(manifest.voids ?? {})) {
+    voids.server += counts.server;
+    voids.load += counts.load;
+  }
   const out = [
     `run ${name}, ${plan.split}: ${planned} trials (${plan.tasks} tasks, ${plan.trials} trials, ${plan.harnesses.length} harnesses), ${state}`,
     `done ${done}, left ${planned - done}; tries made again after a fault: ${repeated}; void tries: ${voids.server} for the model server, ${voids.load} for a busy machine`,

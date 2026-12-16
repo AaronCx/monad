@@ -44,6 +44,9 @@ How to read it:
 - **Repeated tries** were spoiled by the machine, the network or the model server, and made again. That is
   decided without looking at whether the tests passed, so a spoiled try that had passed is made again too.
   An outage in the middle of a trial that the harness got past stays in its result.
+- **Void tries** did not count at all and were made again, because the model server was taken away during
+  the try or this machine was too busy. They are shown per harness, next to the trials that counted over the
+  load limit, so that a harness that is hit more often than the others can be seen.
 - **The 95% interval** comes from drawing whole tasks again with repetition (10,000 times, fixed seed),
   because trials of one task are not independent. It says how much the result depends on which tasks are in
   the suite. An interval from 0% to 0% means that no task was ever solved. It does not mean that the true
@@ -66,11 +69,12 @@ A first result needs a model server, Docker and many hours; \`bench/README.md\` 
 `;
 
 /** One line per harness and version, in the order of the plan. */
-function harnessTable({ manifest: { plan, repeats }, rows }: Run): string[] {
+function harnessTable({ manifest: { plan, repeats, voids }, rows }: Run): string[] {
   return table(
     [
       ...["Harness", "Version", "Passed", "Rate", "95% interval", "No valid result"],
       ...["Median tokens per task", "Median time per task", "Cost", "Repeated tries"],
+      ...["Void tries, server", "Void tries, load", "Counted over the load limit"],
     ],
     plan.harnesses.map(({ id, version }) => {
       const own = rows.filter((row) => row.harness === id && row.harness_version === version);
@@ -79,6 +83,7 @@ function harnessTable({ manifest: { plan, repeats }, rows }: Run): string[] {
       const wall = medianPerTask(own, (row) => row.wall_ms, Number.POSITIVE_INFINITY);
       const costs = own.map((row) => row.cost_usd);
       const cost = costs.includes(null) ? "unknown" : `$${costs.reduce<number>((sum, usd) => sum + usd!, 0).toFixed(2)}`;
+      const name = harnessName({ id, version });
       return [
         id,
         version.slice(0, 10),
@@ -89,7 +94,10 @@ function harnessTable({ manifest: { plan, repeats }, rows }: Run): string[] {
         Number.isFinite(tokens) ? thousands(tokens) : "unknown",
         Number.isFinite(wall) ? `${thousands(wall / 1000)} s` : "unknown",
         cost,
-        String(repeats[harnessName({ id, version })] ?? 0),
+        String(repeats[name] ?? 0),
+        String(voids[name]?.server ?? 0),
+        String(voids[name]?.load ?? 0),
+        String(own.filter((row) => row.load_over_limit).length),
       ];
     }),
   );
@@ -155,6 +163,8 @@ function runSection(run: Run): string[] {
   ];
   const settings = Object.entries(plan.settings).map(([setting, value]) => `${setting} ${JSON.stringify(value)}`);
   const serial = plan.serial_requests && plan.server.slots === 1;
+  const voids = (kind: "server" | "load"): number =>
+    Object.values(manifest.voids).reduce((sum, counts) => sum + counts[kind], 0);
   return [
     title,
     "",
@@ -168,7 +178,7 @@ function runSection(run: Run): string[] {
     `- Model settings for every harness: window ${thousands(plan.context_window)} tokens, output at most ${thousands(plan.max_output_tokens)} per request, ${settings.join(", ")}.`,
     `- Requests of one trial: ${serial ? "passed on one after the other, because the server has one slot" : "passed on as they came"}.`,
     `- Machine load: ${loadRule(plan, rows)}`,
-    `- Void tries, not counted and made again: ${manifest.voids.server} because the model server was taken away during the try, ${manifest.voids.load} because this machine was too busy.`,
+    `- Void tries, not counted and made again: ${voids("server")} because the model server was taken away during the try, ${voids("load")} because this machine was too busy.`,
     `- Model server: ${server.filter((part) => part !== null).join(", ")}.`,
     `- Machine: ${machine.processor}, ${machine.memory_gb} GB, ${machine.system}. ${machine.docker}. One trial at a time.`,
     `- Dates: ${manifest.started_at.slice(0, 10)} to ${manifest.finished_at.slice(0, 10)}.`,

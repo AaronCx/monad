@@ -137,8 +137,11 @@ export interface RunManifest {
   finished_at: string | null;
   /** Tries that had no valid result and were made again, by `harnessName`. */
   repeats: Record<string, number>;
-  /** Tries that did not count at all, by kind: the model server was taken away, or this machine was too busy. */
-  voids: { server: number; load: number };
+  /**
+   * Tries that did not count at all, by `harnessName` and kind: the model server
+   * was taken away, or this machine was too busy.
+   */
+  voids: Record<string, { server: number; load: number }>;
   /** Each time the invalid trials of the finished run were taken up again, and how many there were. */
   repairs: { at: string; trials: number }[];
 }

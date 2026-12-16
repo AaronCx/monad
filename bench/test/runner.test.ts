@@ -64,6 +64,10 @@ let orphans: [string, number][];
 let behave: (call: Call) => Behaviour;
 /** Called while an attempt is running. */
 let during: (call: Call, jobDir: string) => void;
+/** Installing the harness, before the agent starts. Without it the agent's times are the fixture's. */
+let install: (() => Promise<void>) | undefined;
+/** How long the tests take. */
+let testsMs: number;
 let stop: AbortController;
 /** The 1-minute load average this machine reports. */
 let load: number;
@@ -85,6 +89,8 @@ beforeEach(() => {
   orphans = [];
   behave = () => "pass";
   during = () => {};
+  install = undefined;
+  testsMs = 0;
   stop = new AbortController();
   load = 3;
   loadWaitMs = 50;
@@ -131,10 +137,17 @@ function fakeHarbor(configPath: string): HarborJob {
     if (!docker.images.includes(image)) docker.images.push(image);
     docker.event("create", composeProject(trialName), image);
     docker.event("start", composeProject(trialName), image);
+    await install?.();
+    const agentStarted = Date.now();
     const behaviour = behave(call);
     const write = (fixture: keyof typeof fixtures, over: object = {}) => {
       const result = structuredClone(fixtures[fixture]) as Record<string, any>;
       result.agent_info.version = version;
+      const agent = result.agent_execution;
+      if (install && agent) {
+        const span = Date.parse(agent.finished_at) - Date.parse(agent.started_at);
+        result.agent_execution = { started_at: new Date(agentStarted).toISOString(), finished_at: new Date(agentStarted + span).toISOString() };
+      }
       writeFileSync(join(trialDir, "result.json"), JSON.stringify({ ...result, ...over }));
     };
     if (behaviour === "setup-failure") {
@@ -169,8 +182,9 @@ function fakeHarbor(configPath: string): HarborJob {
       malformed: "smoke-error",
     } as const;
     // The tests ran just now.
-    const now = new Date().toISOString();
-    write(fixture[behaviour], { verifier: { started_at: now, finished_at: now } });
+    const tests = new Date().toISOString();
+    if (testsMs > 0) await Bun.sleep(testsMs);
+    write(fixture[behaviour], { verifier: { started_at: tests, finished_at: new Date().toISOString() } });
   };
   return {
     exited: work(),
@@ -228,7 +242,7 @@ function go(setup: Setup = {}) {
     started_at: "2026-12-20T00:00:00.000Z",
     finished_at: null,
     repeats: {},
-    voids: { server: 0, load: 0 },
+    voids: {},
     repairs: [],
   };
   // Like run.ts: a second start goes on with the run file of the first.
@@ -866,7 +880,7 @@ describe("a model server that a server command manages", () => {
     expect(calls).toHaveLength(5);
     expect(rows()).toMatchObject([{ passed: true, error: null }]);
     expect(voidKinds()).toEqual(["server", "server", "server", "server", null]);
-    expect(runFile().voids).toEqual({ server: 4, load: 0 });
+    expect(runFile().voids).toEqual({ "pi 1.10.0": { server: 4, load: 0 } });
     expect(runFile().repeats).toEqual({});
     expect(lines[0]).toContain(": void, because the model server was not ready from the start of the try to its end; it runs again later");
     const waits = lines.filter((line) => line.includes("waiting since"));
@@ -900,7 +914,7 @@ describe("a model server that a server command manages", () => {
     expect(rows()).toMatchObject([
       { passed: false, error: "infrastructure: the model server was lost during the try, also after 3 void tries" },
     ]);
-    expect(runFile().voids).toEqual({ server: 3, load: 0 });
+    expect(runFile().voids).toEqual({ "pi 1.10.0": { server: 3, load: 0 } });
     expect(runFile().repeats).toEqual({ "pi 1.10.0": 2 });
   });
 
@@ -1052,7 +1066,7 @@ describe("a busy machine", () => {
     expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();
     expect(loads()).toEqual(["load", "load", "load", null]);
     expect(rows()).toMatchObject([{ passed: true, load_mean: 4.5, load_max: 4.5, load_over_limit: true }]);
-    expect(runFile().voids).toEqual({ server: 0, load: 3 });
+    expect(runFile().voids).toEqual({ "pi 1.10.0": { server: 0, load: 3 } });
     expect(lines.find((line) => line.includes("void"))).toContain(
       "void, because this machine was too busy: a mean load of 4.5, over 4.0; it runs again later",
     );
@@ -1060,6 +1074,7 @@ describe("a busy machine", () => {
 
   test("the mean and the highest load of the trial go into its row", async () => {
     load = 1;
+    testsMs = 100;
     during = () => {
       load = 3.9;
     };
@@ -1069,6 +1084,19 @@ describe("a busy machine", () => {
     expect(row!.load_mean!).toBeGreaterThan(1);
     expect(row!.load_mean!).toBeLessThan(3.9);
     expect(loads()).toEqual([null]);
+  });
+
+  test("the load of a trial is taken from the agent's start to the end of the tests, not while the harness is installed", async () => {
+    load = 1;
+    install = async () => {
+      load = 100;
+      await Bun.sleep(100);
+      load = 1;
+    };
+    testsMs = 50;
+    expect(await go({ tasks: 1, loadRule: rule })).toBeUndefined();
+    expect(loads()).toEqual([null]);
+    expect(rows()).toMatchObject([{ passed: true, load_mean: 1, load_max: 1, load_over_limit: false }]);
   });
 
   test("without a load rule nothing is watched", async () => {

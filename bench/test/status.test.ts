@@ -30,7 +30,7 @@ describe("status", () => {
     // Four planned trials, one of them done.
     const rows = side(BASELINE, [1, 0, 0, 0], 1);
     const { manifest } = run(name, rows, {}, false);
-    manifest.voids = { server: 1, load: 2 };
+    manifest.voids = { [`monad-native ${BASELINE}`]: { server: 1, load: 1 }, "pi 1.10.0": { server: 0, load: 1 } };
     manifest.repeats = { [`monad-native ${BASELINE}`]: 3 };
     writeFileSync(manifestPath(results, name), JSON.stringify(manifest));
     // And the runner is in the middle of writing the second.

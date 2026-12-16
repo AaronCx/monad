@@ -29,7 +29,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { type Outcome, OUT_OF_MEMORY, outcome, readHarborResult, spoiled, trialDirectory } from "../collect.ts";
+import { type HarborResult, type Outcome, OUT_OF_MEMORY, outcome, readHarborResult, spoiled, trialDirectory } from "../collect.ts";
 import { type TrialUsage, startProxy } from "../proxy.ts";
 import { pruneHoldout } from "./cache.ts";
 import { type Docker, composeProject, imageName } from "./docker.ts";
@@ -158,6 +158,22 @@ class Stop extends Error {}
 
 /** A job's directory, and the files next to it that start with the same number. */
 const JOB_NAME = /^(\d{5})(\.|$)/;
+
+/**
+ * The load from the agent's start to the end of the tests. Pulling an image and
+ * installing a harness are not part of the trial, and some harnesses install far
+ * more than others. Without the agent's start Harbor did not get to it, and the
+ * whole try counts. A trial too short for a sample of its own is stood for by
+ * the last one, taken when Harbor had ended.
+ */
+function loadDuring(samples: { at: number; value: number }[], result: HarborResult | undefined): { mean: number; max: number } {
+  const start = Date.parse(result?.agent_execution?.started_at ?? "");
+  const end = Date.parse(result?.verifier?.finished_at ?? "");
+  const inside = samples.filter(({ at }) => (Number.isNaN(start) || at >= start) && (Number.isNaN(end) || at <= end));
+  const values = (inside.length > 0 ? inside : samples.slice(-1)).map(({ value }) => value);
+  const round2 = (value: number): number => Math.round(value * 100) / 100;
+  return { mean: round2(values.reduce((sum, value) => sum + value, 0) / values.length), max: round2(Math.max(...values)) };
+}
 
 /**
  * Cuts a list into parts of `size` or one less. A last part of one task would have
@@ -567,9 +583,9 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
 
     const started = new Date();
     tellStatus({ trial_since: started.toISOString() });
-    const loads: number[] = [];
+    const loads: { at: number; value: number }[] = [];
     const sampleLoad = (): void => {
-      if (plan.load) loads.push(deps.loadAverage());
+      if (plan.load) loads.push({ at: Date.now(), value: deps.loadAverage() });
     };
     sampleLoad();
     const loadTimer = setInterval(sampleLoad, deps.loadPollMs);
@@ -616,10 +632,8 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
     clearInterval(networkTimer);
     clearInterval(loadTimer);
     sampleLoad();
-    const round2 = (value: number): number => Math.round(value * 100) / 100;
-    const load = plan.load
-      ? { mean: round2(loads.reduce((sum, value) => sum + value, 0) / loads.length), max: round2(Math.max(...loads)) }
-      : null;
+    const result = readHarborResult(jobDir);
+    const load = plan.load ? loadDuring(loads, result) : null;
     const trialName = trialDirectory(jobDir);
     const { images, outOfMemory, interrupted } = await containers(trialName);
     const expected = readImages(runDir);
@@ -633,7 +647,6 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
       await discardJob(jobDir);
       throw error;
     }
-    const result = readHarborResult(jobDir);
     networkChecks.push(askNetwork());
     await Promise.all(networkChecks);
     const upstream = server.current();
@@ -801,12 +814,14 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
         const { done, stop } = await attempt(spec, { round, repeat }, mark);
         const final =
           !done.void && (!isInfrastructure(done.outcome) || (tries.get(specKey(spec)) ?? 0) + 1 >= plan.max_attempts);
+        const name = harnessName(spec.harness);
         if (final) record(spec, done);
         else if (done.void) {
-          manifest.voids[done.void] = (manifest.voids[done.void] ?? 0) + 1;
+          const voids = manifest.voids[name] ?? { server: 0, load: 0 };
+          voids[done.void]++;
+          manifest.voids[name] = voids;
           writeJson(manifestPath(resultsDir, options.name), manifest);
         } else {
-          const name = harnessName(spec.harness);
           manifest.repeats[name] = (manifest.repeats[name] ?? 0) + 1;
           writeJson(manifestPath(resultsDir, options.name), manifest);
         }

@@ -28,7 +28,7 @@ describe("the report", () => {
     expect(text).toContain("### Dev suite, run 2026-12-20");
     // 15 of 75, with 5 of 25 tasks solved every time: 4% to 36%, as in stats.test.ts.
     expect(text).toContain(
-      "| monad-native | aaaaaaaaaa | 15 of 75 | 20.0% | 4.0% to 36.0% | 0 | 12,000 | 90 s | $0.00 |",
+      "| monad-native | aaaaaaaaaa | 15 of 75 | 20.0% | 4.0% to 36.0% | 0 | 12,000 | 90 s | $0.00 | 0 | 0 | 0 | 0 |",
     );
     expect(text).toMatch(/\| pi \| 1\.10\.0 \| 1 of 75 \| 1\.3% \| 0\.0% to \d\.\d% \| 1 \| 1,000 \| 60 s \| \$0\.00 \|/);
     expect(text).toContain("- pi: the model server was down (1)");
@@ -85,8 +85,8 @@ describe("the report", () => {
     both.manifest.repairs.push({ at: "2026-12-24T10:00:00.000Z", trials: 4 });
     const text = renderReport([both]);
     expect(text).toContain("| Cost | Repeated tries |");
-    expect(text).toMatch(/\| aaaaaaaaaa \|.*\| \$0\.00 \| 0 \|\n/);
-    expect(text).toMatch(/\| bbbbbbbbbb \|.*\| \$0\.00 \| 7 \|\n/);
+    expect(text).toMatch(/\| aaaaaaaaaa \|.*\| \$0\.00 \| 0 \| 0 \| 0 \| 0 \|\n/);
+    expect(text).toMatch(/\| bbbbbbbbbb \|.*\| \$0\.00 \| 7 \| 0 \| 0 \| 0 \|\n/);
     expect(text).toContain("- Repaired on 2026-12-24: 4 trials without a valid result were run again, later than the rest.");
     // A harness that never worked has valid results, so the table alone looks like a bad harness.
     expect(text).toContain("- monad-native aaaaaaaaaa: NonZeroAgentExitCodeError, before any request to the model (72)");
@@ -106,13 +106,20 @@ describe("the report", () => {
     expect(hidden).not.toContain("holdout-aaa");
   });
 
-  test("says how the machine's load was watched, and what was void", () => {
-    const rows = side(BASELINE, twentyFive(3)).map((row, index) => (index < 2 ? { ...row, load_over_limit: true } : row));
-    const watched = run("2026-12-20", rows);
-    watched.manifest.voids = { server: 4, load: 7 };
+  test("says how the machine's load was watched, and what was void, per harness and in all", () => {
+    const monad = side(BASELINE, twentyFive(3)).map((row, index) => (index < 2 ? { ...row, load_over_limit: true } : row));
+    const other = side("", twentyFive(1), 3, pi).map((row, index) => (index < 1 ? { ...row, load_over_limit: true } : row));
+    const watched = run("2026-12-20", [...monad, ...other]);
+    watched.manifest.voids = {
+      [harnessName({ id: "monad-native", version: BASELINE })]: { server: 3, load: 5 },
+      [harnessName({ id: "pi", version: "1.10.0" })]: { server: 1, load: 2 },
+    };
     const text = renderReport([watched]);
+    expect(text).toContain("| Repeated tries | Void tries, server | Void tries, load | Counted over the load limit |");
+    expect(text).toMatch(/\| monad-native \| aaaaaaaaaa \|.*\| 0 \| 3 \| 5 \| 2 \|\n/);
+    expect(text).toMatch(/\| pi \| 1\.10\.0 \|.*\| 0 \| 1 \| 2 \| 1 \|\n/);
     expect(text).toContain(
-      "- Machine load: a trial starts when the 1-minute load average is under 1.5 times the 10 CPUs, and is void when its mean is over 2 times, three times at most. Trials that counted with a mean over that: 2.",
+      "- Machine load: a trial starts when the 1-minute load average is under 1.5 times the 10 CPUs, and is void when its mean is over 2 times, three times at most. Trials that counted with a mean over that: 3.",
     );
     expect(text).toContain(
       "- Void tries, not counted and made again: 4 because the model server was taken away during the try, 7 because this machine was too busy.",

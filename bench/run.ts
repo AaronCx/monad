@@ -467,7 +467,7 @@ async function runIt(
       started_at: new Date().toISOString(),
       finished_at: null,
       repeats: {},
-      voids: { server: 0, load: 0 },
+      voids: {},
       repairs: [],
     };
     run = { name: nextRunName(RESULTS_DIR, new Date()), manifest };

@@ -10,6 +10,9 @@ How to read it:
 - **Repeated tries** were spoiled by the machine, the network or the model server, and made again. That is
   decided without looking at whether the tests passed, so a spoiled try that had passed is made again too.
   An outage in the middle of a trial that the harness got past stays in its result.
+- **Void tries** did not count at all and were made again, because the model server was taken away during
+  the try or this machine was too busy. They are shown per harness, next to the trials that counted over the
+  load limit, so that a harness that is hit more often than the others can be seen.
 - **The 95% interval** comes from drawing whole tasks again with repetition (10,000 times, fixed seed),
   because trials of one task are not independent. It says how much the result depends on which tasks are in
   the suite. An interval from 0% to 0% means that no task was ever solved. It does not mean that the true
