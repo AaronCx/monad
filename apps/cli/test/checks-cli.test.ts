@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fingerprint } from "@aaroncx/checks";
 import { makeFixtureRepo, type FixtureRepo } from "../../../packages/checks/test/fixtures/make-repo";
 
 /**
@@ -188,4 +189,134 @@ describe("monad checks --staged as the user's pre-commit hook", () => {
     expect(blocked.code).not.toBe(0);
     expect(gitIn(cwd, "log", "--format=%s", "-1").output.trim()).toBe("clean");
   }, 60_000);
+});
+
+/**
+ * `monad checks --untrusted --staged` on a pull request's changes staged in
+ * the user's checkout (`git merge --squash`, or `gh pr diff | git apply
+ * --index`): the checkout then holds the pull request's `.monad.yml` and
+ * baseline, staged with the rest. Neither may decide what is reported about
+ * the change (decision record 0009), so both are read at HEAD, the commit
+ * the staged change goes on top of.
+ */
+describe("monad checks --untrusted --staged", () => {
+  const SECRET = 'export const api_key = "synthetic-fixture-credential-003";\n';
+  const ONLY = ["--only", "secrets,file_patterns", "--json"];
+  let root: string;
+
+  const gitIn = (cwd: string, ...args: string[]) => {
+    const proc = Bun.spawnSync(["git", "-c", "user.name=f", "-c", "user.email=f@example.invalid", ...args], {
+      cwd,
+      env: { ...process.env },
+    });
+    expect(proc.exitCode).toBe(0);
+  };
+
+  /** The secrets check's status and findings, and the exit code. */
+  const secrets = (cwd: string, args: string[]) => {
+    const result = runCli(cwd, ["checks", ...args, ...ONLY]);
+    const checks = (
+      JSON.parse(result.stdout) as {
+        checks: Array<{
+          type: string;
+          status: string;
+          details: { findings?: Array<Record<string, unknown>> };
+        }>;
+      }
+    ).checks;
+    const check = checks.find((entry) => entry.type === "secrets");
+    return { code: result.code, status: check?.status, findings: check?.details.findings ?? [] };
+  };
+
+  /**
+   * A repository whose main has `atHead` in its one commit, and a pull
+   * request adding SECRET and `theirs`, squash-merged into main's index.
+   */
+  const staged = (atHead: Record<string, string>, theirs: Record<string, string>) => {
+    const dir = mkdtempSync(join(root, "repo-"));
+    gitIn(dir, "init", "-q", "-b", "main");
+    gitIn(dir, "config", "core.autocrlf", "false");
+    for (const [path, content] of Object.entries({ "README.md": "base\n", ...atHead })) {
+      writeFileSync(join(dir, path), content);
+    }
+    gitIn(dir, "add", "-A");
+    gitIn(dir, "commit", "-q", "-m", "base");
+    gitIn(dir, "checkout", "-q", "-b", "pr");
+    mkdirSync(join(dir, "src"), { recursive: true });
+    for (const [path, content] of Object.entries({ "src/config.ts": SECRET, ...theirs })) {
+      writeFileSync(join(dir, path), content);
+    }
+    gitIn(dir, "add", "-A");
+    gitIn(dir, "commit", "-q", "-m", "their pull request");
+    gitIn(dir, "checkout", "-q", "main");
+    gitIn(dir, "merge", "-q", "--squash", "pr");
+    return dir;
+  };
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "monad-untrusted-staged-"));
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test.each([
+    ["checks.secrets.enabled: false", "checks:\n  secrets:\n    enabled: false\n"],
+    ["checks.secrets.allow", "checks:\n  secrets:\n    allow: ['src/**']\n"],
+    ["a top-level allow", "allow: ['src/**']\n"],
+    ["checks.secrets.severity: warn", "checks:\n  secrets:\n    severity: warn\n"],
+  ])("a staged .monad.yml with %s does not quiet the staged secret", (_name, yaml) => {
+    const dir = staged({}, { ".monad.yml": yaml });
+    // Trusted, the checkout's config is the user's, so it decides.
+    expect(secrets(dir, ["--staged"]).code).toBe(0);
+    const untrusted = secrets(dir, ["--untrusted", "--staged"]);
+    expect([untrusted.code, untrusted.status]).toEqual([1, "fail"]);
+    expect(untrusted.findings).toContainEqual(
+      expect.objectContaining({ file: "src/config.ts", line: 1 }),
+    );
+  }, 30_000);
+
+  test("the config at HEAD is the one that counts", () => {
+    const dir = staged(
+      { ".monad.yml": "checks:\n  secrets:\n    severity: warn\n" },
+      { ".monad.yml": "checks:\n  secrets:\n    severity: fail\n" },
+    );
+    const untrusted = secrets(dir, ["--untrusted", "--staged"]);
+    expect([untrusted.code, untrusted.status]).toEqual([0, "warn"]);
+  }, 30_000);
+
+  test("a staged baseline does not count, and the one at HEAD does", () => {
+    const [finding] = secrets(staged({}, {}), ["--staged"]).findings;
+    const baseline = `${JSON.stringify({
+      version: 1,
+      fingerprints: [
+        fingerprint({
+          check: "secrets",
+          file: String(finding?.file),
+          rule: String(finding?.pattern),
+          redactedMatch: String(finding?.match),
+        }),
+      ],
+    })}\n`;
+
+    const theirs = staged({}, { ".monad-baseline.json": baseline });
+    expect(secrets(theirs, ["--staged"]).code).toBe(0);
+    expect(secrets(theirs, ["--untrusted", "--staged"]).code).toBe(1);
+
+    const ours = staged({ ".monad-baseline.json": baseline }, {});
+    expect(secrets(ours, ["--untrusted", "--staged"]).code).toBe(0);
+  }, 60_000);
+
+  test("before the first commit the defaults hold", () => {
+    const dir = mkdtempSync(join(root, "unborn-"));
+    gitIn(dir, "init", "-q", "-b", "main");
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/config.ts"), SECRET);
+    writeFileSync(join(dir, ".monad.yml"), "checks:\n  secrets:\n    enabled: false\n");
+    gitIn(dir, "add", "-A");
+    expect(secrets(dir, ["--staged"]).code).toBe(0);
+    const untrusted = secrets(dir, ["--untrusted", "--staged"]);
+    expect([untrusted.code, untrusted.status]).toEqual([1, "fail"]);
+  }, 30_000);
 });

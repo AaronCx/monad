@@ -1,18 +1,22 @@
+import { execFile } from "node:child_process";
 import {
   CHECK_ORDER,
   describeDroppedConfigFields,
   detectDefaultBranch,
   formatChecksMarkdown,
   getBranchDiff,
+  getDefaultConfig,
   getStagedDiff,
   LASTGATE_RENAME_NOTICE,
   loadConfig,
   loadConfigAtRef,
   runChecks,
+  SAFE_GIT_ARGS,
   sanitizeUntrustedConfig,
   type ChangedFile,
   type CheckRunResults,
   type CheckType,
+  type LoadedConfig,
 } from "@aaroncx/checks";
 
 /**
@@ -30,8 +34,9 @@ export interface ChecksFlags {
   json: boolean;
   /**
    * --untrusted: treat this checkout as somebody else's code (decision
-   * record 0009). Reads the config from the base, not from this checkout,
-   * drops its command fields, custom secret patterns, and review.prompt, and
+   * record 0009). Reads the config and the baseline at the base (with
+   * --staged, at HEAD), not from this checkout, drops the config's command
+   * fields, custom secret patterns, and review.prompt, and
    * refuses to run build and test. The default is trusted, because you cd'd
    * here.
    */
@@ -123,14 +128,38 @@ export interface ChecksOutcome {
   code: 0 | 1;
 }
 
+/**
+ * The commit HEAD names, or undefined before the first commit. Rejects when
+ * git cannot say.
+ */
+function headCommit(cwd: string): Promise<string | undefined> {
+  const args = [...SAFE_GIT_ARGS, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+  return new Promise((resolve, reject) => {
+    execFile("git", args, { cwd, windowsHide: true }, (error, stdout, stderr) => {
+      if (!error) {
+        resolve(stdout.trim());
+      } else if (error.code === 1 && stdout.trim() === "") {
+        resolve(undefined);
+      } else {
+        reject(new Error(`cannot resolve HEAD in ${cwd}: ${stderr.trim() || String(error)}`));
+      }
+    });
+  });
+}
+
 export async function runChecksCommand(flags: ChecksFlags, cwd: string): Promise<ChecksOutcome> {
   const scope = await resolveScope(flags, cwd);
   const trust = flags.untrusted ? "untrusted" : "trusted";
-  // A staged run has no base: its config is the checkout's, sanitized.
-  const loaded =
-    flags.untrusted && scope.base !== undefined
-      ? await loadConfigAtRef(cwd, scope.base)
-      : await loadConfig(cwd);
+  // An untrusted run reads its config and its baseline at a commit, never in
+  // the checkout, which may hold the pull request's own: at the base, or for
+  // staged changes at HEAD, the commit they go on top of. Before the first
+  // commit there is none, and the defaults hold with no baseline.
+  const configRef = flags.untrusted ? (scope.base ?? (await headCommit(cwd))) : undefined;
+  const loaded: LoadedConfig = !flags.untrusted
+    ? await loadConfig(cwd)
+    : configRef !== undefined
+      ? await loadConfigAtRef(cwd, configRef)
+      : { config: getDefaultConfig(), source: "defaults", warnings: [] };
   const sanitized = flags.untrusted
     ? sanitizeUntrustedConfig(loaded.config)
     : { config: loaded.config, dropped: [] as string[] };
@@ -146,7 +175,8 @@ export async function runChecksCommand(flags: ChecksFlags, cwd: string): Promise
   const results = await runChecks({
     cwd,
     files: scope.files,
-    base: scope.base,
+    // Where an untrusted run's pipeline reads the baseline.
+    base: flags.untrusted ? configRef : scope.base,
     head: scope.head,
     config: sanitized.config,
     profile: flags.full ? "full" : "fast",

@@ -51,8 +51,8 @@ trust.
 
 Nor may the worktree decide what monad keeps quiet about. An untrusted run reads its check config
 and its baseline of accepted findings at the base commit, and an ignore comment in a file does not
-count. A run with no base commit, such as `monad checks --untrusted --staged`, has no baseline, and
-its config is the checkout's without every field that names a command.
+count. `monad checks --untrusted --staged` reads both at HEAD, the commit the staged changes go on
+top of, and before the first commit it has the defaults and no baseline.
 
 Every session therefore carries a trust level, `trusted` or `untrusted`, stored on the session
 record. The caller resolves it (the review playbook does, from the pull request's origin or the

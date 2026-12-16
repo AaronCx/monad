@@ -26,8 +26,10 @@ monad checks [--staged | --base <ref>] [--only a,b] [--full] [--json]
   is treated (decision record 0009, and [Untrusted reviews](#untrusted-reviews) below): the config
   and the baseline are read at the base instead of the checkout, the config's `command` fields, its
   custom secret patterns, and `review.prompt` are dropped with a warning naming them, and `build`
-  and `test` never run. With `--staged` there is no base: the config is the checkout's, with the
-  same fields dropped, and no baseline counts.
+  and `test` never run. With `--staged` they are read at HEAD, the commit the staged changes go on
+  top of, since a staged pull request (`git merge --squash`) brings its own `.monad.yml` into the
+  checkout; before the first commit the defaults hold and no baseline counts. So HEAD has to be a
+  commit of yours: on the pull request's branch, use `--base`.
   Use it on a branch someone else pushed, and with the compiled `monad`: run from source
   (`bun apps/cli/src/main.ts`), bun itself loads the checkout's `bunfig.toml`, whose `preload` is
   code, and its `.env`, before monad starts.
@@ -48,7 +50,7 @@ makes no difference here: monad asks git for its default format.
 - One finding: its fingerprint in `.monad-baseline.json`, or in the file `baseline` names.
 
 None of these is the pull request's to use in an untrusted run: the config and the baseline count as
-the base commit has them, and no comment in a file counts. The last line of the result says
+the base commit has them (HEAD, with `--staged`), and no comment in a file counts. The last line of the result says
 `inline-ignore off` there.
 
 ## The pre-commit hook
