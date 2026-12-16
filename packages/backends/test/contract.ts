@@ -26,14 +26,18 @@ export function describeBackendContract(name: string, makeFactory: (dir: string)
       const sent: SessionNotification[] = [];
       const manager = new SessionManager({
         store,
-        createBackend: (record, hooks) =>
-          factory(record, {
-            ...hooks,
-            onUpdate: (params) => {
-              sent.push(structuredClone(params));
-              hooks.onUpdate(params);
+        createBackend: (record, hooks, signal) =>
+          factory(
+            record,
+            {
+              ...hooks,
+              onUpdate: (params) => {
+                sent.push(structuredClone(params));
+                hooks.onUpdate(params);
+              },
             },
-          }),
+            signal,
+          ),
       });
       managers.push(manager);
       return { manager, sent };

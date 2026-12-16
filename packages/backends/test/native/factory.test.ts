@@ -35,6 +35,29 @@ test("the id on the record chooses the backend", async () => {
   ]);
 });
 
+test("shutdown reaches a backend of either kind that is still starting", async () => {
+  const stopped: string[] = [];
+  // Never hands a backend back by itself, like a vendor that does not answer initialize.
+  const hanging = (name: string): BackendFactory => (_record, _hooks, signal) =>
+    new Promise((_, reject) => {
+      signal.addEventListener("abort", () => {
+        stopped.push(name);
+        reject(new Error("stopped"));
+      });
+    });
+  const store = new SessionStore({ dbPath: ":memory:" });
+  stores.push(store);
+  const createBackend = createBackendFactory({ claude: hanging("claude"), native: hanging("native") });
+  const manager = new SessionManager({ store, createBackend });
+  const cwd = process.cwd();
+  const starts = [undefined, "native:openai-compatible/m@http://127.0.0.1:8080/v1"].map((backend) =>
+    manager.create({ cwd, ...(backend && { backend }) }).catch(() => {}),
+  );
+  await manager.shutdown();
+  await Promise.all(starts);
+  expect(stopped.sort()).toEqual(["claude", "native"]);
+});
+
 test("an id this monad does not know fails its own session only, and says so", async () => {
   const { started, store, manager } = dispatching();
   const record = manager.createRecord({ cwd: process.cwd() });

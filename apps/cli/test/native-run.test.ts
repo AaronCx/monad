@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { removeDir } from "../../daemon/test/fixtures/remove-dir.ts";
 import { bootDaemon, type TestDaemon } from "../../daemon/test/helpers.ts";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /** The CLI as a user runs it, on a native session: the real monadd, and a fake OpenAI-compatible server. */
 

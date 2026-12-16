@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { methods } from "@agentclientprotocol/sdk";
 import { BACKEND_META_KEY, POLICY_META_KEY } from "@aaroncx/protocol";
-import { removeDir } from "./fixtures/remove-dir.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { bootDaemon, connectClient, control, DAEMON_MAIN, initialize, type TestDaemon } from "./helpers.ts";
 
 /** The policy that allows everything exists only inside `monad exec`. No session monadd serves can have it. */
