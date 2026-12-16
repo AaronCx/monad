@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agent, methods, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { bootDaemon, type TestDaemon } from "../../daemon/test/helpers.ts";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -31,11 +33,11 @@ afterAll(async () => {
 }, 30_000);
 
 /** `typed` answers the first output that contains its key. Without any, stdin is empty. */
-async function monad(args: string[], typed: Record<string, string> = {}) {
+async function monad(args: string[], typed: Record<string, string> = {}, home = daemon.home) {
   const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
     cwd,
     // A slow machine must not make the CLI start a monadd of its own, which would be on the user's port.
-    env: { ...process.env, MONAD_HOME: daemon.home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
+    env: { ...process.env, MONAD_HOME: home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -109,4 +111,52 @@ test("a backend monad does not know is refused before anything starts, and one m
     "could not start the session: Invalid params: monadd sends native requests only to a loopback base URL or to ",
   );
   expect(fake.requests).toHaveLength(requests);
+}, 30_000);
+
+test("a monadd from before --backend, which opens a claude-acp session whatever is asked, gets no prompt", async () => {
+  const home = join(root, "old-home");
+  mkdirSync(home, { mode: 0o700 });
+  const token = "old-daemon-token";
+  const prompts: unknown[] = [];
+  // How such a monadd answers session/new: with the session id alone, and a claude-acp session behind it.
+  const old = createAcpHttpServer(
+    () =>
+      agent({ name: "monadd" })
+        .onRequest(methods.agent.initialize, () => ({
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: true },
+        }))
+        .onRequest(methods.agent.session.new, () => ({ sessionId: "old-session" }))
+        .onRequest(methods.agent.session.prompt, (ctx) => {
+          prompts.push(ctx.params.prompt);
+          return { stopReason: "end_turn" as const };
+        }),
+    {
+      authToken: token,
+      fallback: (_request, response) => {
+        const status = { version: "0.1.0", startedAt: new Date().toISOString(), uptimeMs: 0, activeBackends: [] };
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(status));
+      },
+    },
+  );
+  const { port } = await old.listen(0, "127.0.0.1");
+  writeFileSync(join(home, "monadd.json"), JSON.stringify({ port, pid: process.pid, startedAt: new Date().toISOString() }));
+  writeFileSync(join(home, "token"), token);
+  try {
+    const requests = fake.requests.length;
+    const native = await monad(["run", "--backend", fake.backend, "-p", "local model only"], {}, home);
+    expect(native).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: `monad: the running monadd opened a session with another backend than ${fake.backend}, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.\n`,
+    });
+    expect(prompts).toEqual([]);
+    expect(fake.requests).toHaveLength(requests);
+    // claude-acp it does serve, named or not.
+    const vendor = await monad(["run", "--backend", "claude-acp", "-p", "hello"], {}, home);
+    expect([vendor.code, vendor.stdout, prompts.length]).toEqual([0, "session: old-session\n", 1]);
+  } finally {
+    await old.close();
+  }
 }, 30_000);

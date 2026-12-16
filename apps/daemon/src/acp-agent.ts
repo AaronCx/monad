@@ -255,7 +255,7 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
             client.sendUpdate(event.payload as SessionNotification);
           }
         }
-        return { sessionId: record.id };
+        return { sessionId: record.id, _meta: { [BACKEND_META_KEY]: record.backend } };
       })
       .onRequest(methods.agent.session.load, (ctx) => {
         const sessionId = ctx.params.sessionId;

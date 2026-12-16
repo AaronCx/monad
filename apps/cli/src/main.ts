@@ -112,7 +112,7 @@ async function cmdRun(argv: string[]): Promise<void> {
   const renderer = new Renderer({ thoughts: flags.thoughts, divider: false });
   const interactive = new InteractiveSession(renderer);
   const session = await connectAcp(handle, renderer, interactive);
-  let created: { sessionId: string };
+  let created: { sessionId: string; _meta?: Record<string, unknown> | null };
   try {
     created = await session.connection.agent.request(methods.agent.session.new, {
       cwd: process.cwd(),
@@ -123,6 +123,13 @@ async function cmdRun(argv: string[]): Promise<void> {
     console.error(describeSessionStartError(error));
     session.connection.close();
     process.exit(1);
+  }
+  // A monadd from before --backend ignores it, opens a claude-acp session and names no backend in its answer.
+  if (flags.backend !== undefined && (created._meta?.[BACKEND_META_KEY] ?? "claude-acp") !== flags.backend) {
+    session.connection.close();
+    fail(
+      `the running monadd opened a session with another backend than ${flags.backend}, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.`,
+    );
   }
   console.log(`session: ${created.sessionId}`);
   renderer.beginLive(0);

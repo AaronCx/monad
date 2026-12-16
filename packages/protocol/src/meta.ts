@@ -24,7 +24,10 @@ export const REPLAY_COUNT_META_KEY = "monad.sh/replayCount";
  */
 export const SESSION_STATUS_META_KEY = "monad.sh/status";
 
-/** _meta key on session/new naming the session's backend id (BackendIdSchema). Absent = claude-acp. */
+/**
+ * _meta key on session/new naming the session's backend id (BackendIdSchema). Absent = claude-acp. monadd's
+ * answer names the backend it opened: one that predates this key ignores it and names none.
+ */
 export const BACKEND_META_KEY = "monad.sh/backend";
 
 /**
