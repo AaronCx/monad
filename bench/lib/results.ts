@@ -53,7 +53,10 @@ export interface Row {
   agent_timeout_cap_s: number | null;
   /** How long its requests waited in the proxy for an earlier one of the same trial. */
   queue_ms: number;
-  /** This machine's 1-minute load average during the trial, sampled every 10 s; null where it is not watched. */
+  /**
+   * This machine's 1-minute load average from the agent's start to the end of the
+   * tests, sampled every 10 s; null where it is not watched.
+   */
   load_mean: number | null;
   load_max: number | null;
   /** The mean was over the plan's limit, and the trial counted anyway because it had been void too often. */

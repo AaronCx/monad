@@ -91,16 +91,19 @@ a server on a machine that is sometimes needed for other work. The command print
 {"state":"gone","why":"..."}         lost
 ```
 
-After `yielded` or `gone` it may print `ready` again, with another url and key. A line is printed only when the state
-changes, and `ready` only when the server lists the model and completes a request: when a run starts, the runner asks
-the server what it is at once, and a server that is still loading its model stops the run with exit code 1. The url
-has to be a loopback, private or tailnet address. The runner waits for `ready` before every trial, as long as it
-takes, and says what it waits for with the time. A try during which the server was not ready from start to end is
-void whatever its result: it is stopped, not counted, and made again later. Such voids do not use up a trial's
-tries. There is one limit: when the server was lost during a try (`gone`, or another `ready`, without `yielded`) for
-the fourth time in one trial, that try counts as one that failed for the infrastructure. The trial's own requests
-may be what brings the server down, and it would be made again for ever. So print `yielded` only when the machine is
-taken for someone else, and `gone` for everything else, a crash included.
+After `yielded` or `gone` it may print `ready` again, with another url and key. A `ready` line with the url and key
+that the runner has already changes nothing, so a command may print it again after every check of its server. Print
+`ready` only when the server lists the model and completes a request. The url has to be a loopback, private or
+tailnet address. The runner waits for `ready` when a run starts and before every trial, as long as it takes, and
+says what it waits for with the time. A server that is ready and does not answer as it should is asked again for up
+to 30 minutes, also when a run starts. A try during which the server was not ready from start to end, the check of
+the server right after the try included, is void whatever its result: it is stopped, not counted, and made again
+later. Such voids do not use up a trial's tries. There is one limit: when the server was lost during a try (`gone`,
+another `ready`, or the end of the command, without `yielded`) for the fourth time in one trial, that try counts as
+one that failed for the infrastructure. The trial's own requests may be what brings the server down, and it would be
+made again for ever. When this happens to many trials, for example to every trial of one harness, each of them gets
+such a row, and the run goes on with the others. So print `yielded` only when the machine is taken for someone else, and `gone`
+for everything else, a crash included.
 
 The key goes to the server in a header and nowhere else: not into a log, a row, a report, a file that stays or a
 command line. What the command writes to its standard error is thrown away, because a key may be in it (a shell's
@@ -110,33 +113,39 @@ command by hand to see them. A `why` is printed, so it must never hold a key.
 The command ends with the runner, however the runner ends, `kill -9` included. It is started by
 `lib/server-guard.ts` in a session of its own, which holds a pipe from the runner. When the runner is gone, the
 system closes the pipe, and the guard ends the command's whole process group: SIGTERM, and SIGKILL after 10
-seconds. A command that ends by itself stops the run with exit code 3, and a run started again at once would stop
-again at once. So when it cannot reach the server's machine, the command prints `gone` and keeps trying; it does not
-end. The repository holds the protocol and a fake for tests (`test/fake-server-cmd.ts`), nothing for a particular
-machine.
+seconds. A command that ends by itself is started again after a pause: 1 minute after its first end, 5 after its
+second, 15 after every later one. Each end is said once, with the time of the next start. At its third end within an
+hour the run stops with exit code 4: the command has to be mended before the run is started again. So when it
+cannot reach the server's machine, the command prints `gone` and keeps trying; it does not end. The repository holds
+the protocol and a fake for tests (`test/fake-server-cmd.ts`), nothing for a particular machine.
 
 ### This machine's load
 
 Before a trial the runner waits, up to 45 minutes, until the 1-minute load average is under 1.5 times the number of
-CPUs (`--start-load`), and then starts anyway. During the trial it samples the load every 10 seconds. A trial
-whose mean load is over 2 times the number of CPUs (`--void-load`) is void, passed or not, and made again later, at
-most three times; the try after that counts whatever the load, and its row says so (`load_over_limit`). The mean
-and the highest load go into every row. On Windows, which has no load average, nothing of this is done, and the
-report says so. The numbers are part of the plan.
+CPUs (`--start-load`), and then starts anyway. Only then does it check the machine (see below), so that what it
+finds still holds when the trial starts. During the trial it samples the load every 10 seconds. What counts is the
+load from the agent's start to the end of the tests: pulling the image and installing the harness do not, because
+some harnesses install far more than others. A trial whose mean load is over 2 times the number of CPUs
+(`--void-load`) is void, passed or not, and made again later, at most three times; the try after that counts
+whatever the load, and its row says so (`load_over_limit`). The mean and the highest load go into every row. The
+report's harness table shows, per harness, the void tries of each kind and the rows that counted over the limit, so
+that a harness that is hit more often than the others can be seen. On Windows, which has no load average, nothing
+of this is done, and the report says so. The numbers are part of the plan.
 
 ### Going on
 
-**To go on after a stop, a crash or a reboot, give the same command again.** A trial with a row is never
-repeated. Only one run can be active on a machine. A run started with `--new` goes on without `--new`, which would
-start yet another run; the message at the stop gives the whole command.
+**To go on after a stop, a crash or a reboot, give the same command again.** That is what exit code 3 means; exit
+code 4 means that the server command keeps ending, see above. A trial with a row is never repeated. Only one run can
+be active on a machine. A run started with `--new` goes on without `--new`, which would start yet another run; the
+message at the stop gives the whole command.
 
-Before every trial the runner checks the disk, Docker, the network and the model server, which has to complete a
-request and not only answer. It waits up to 30 minutes for what is missing and then stops with exit code 3 and the
-reason; for a server under `--server-cmd` that is not ready it waits without a limit. Every wait is printed once,
-with the time it began, and again every 30 minutes while it lasts, and `status.ts` shows it. The run also stops
-when nothing in a whole batch worked, and after Ctrl-C (a second one stops at once). It can be started again as
-often as needed: that does not use up any trial's tries. `--notify <program>` is called with one line of text when
-a run finishes or stops.
+Before every trial, after the wait for the load, the runner checks the disk, Docker, the network and the model
+server, which has to complete a request and not only answer. It waits up to 30 minutes for what is missing and then
+stops with exit code 3 and the reason; for a server under `--server-cmd` that is not ready it waits without a limit.
+Every wait is printed once, with the time it began, and again every 30 minutes while it lasts, and `status.ts` shows
+it. The run also stops when nothing in a whole batch worked, and after Ctrl-C (a second one stops at once). It can be
+started again as often as needed: that does not use up any trial's tries. `--notify <program>` is called with one
+line of text when a run finishes or stops.
 
 **When a finished run has trials without a valid result,** give the same command with `--repair <run>`. It runs
 those trials again and no others. When the repair stops early, the same command with `--repair` goes on with it.
@@ -152,10 +161,14 @@ Remove old builds from `bench/dist/` and old transcripts from `bench/.jobs/` by 
   rotates. One trial runs at a time.
 - **The proxy.** All model requests go through `proxy.ts`. It counts tokens from the server's own answers and
   sets the same model name, settings and output limit on every request, removing whatever of these a harness
-  sent. It ends a stream right after `data: [DONE]`, also when the server holds the connection open. When the
-  server has one slot, it passes the requests of a trial on one after the other and counts the waiting
-  (`--parallel-requests` turns that off). Each trial has its own path, which stops working when the trial's
-  time is up. It stores numbers only.
+  sent. Of the rest it passes on only the fields on a list per API (`PASSED`): the messages or input, the tools
+  and how to call them, streaming, the response format, stop words, and a few that only a server's cache or logs
+  read. Any other field, such as a sampler that only llama-server knows, is dropped and counted by name, and the
+  report names it per harness. [harnesses.md](harnesses.md) says how the list was made. It ends a stream right
+  after `data: [DONE]`, also when the server holds the connection open. When the server has one slot, it passes
+  the requests of a trial on one after the other and counts the waiting (`--parallel-requests` turns that off).
+  Each trial has its own path, which stops working when the trial's time is up. It stores numbers only, and the
+  names of the fields it dropped.
 - **The machine is watched.** During a trial the runner asks five public package hosts every 30 seconds for any
   answer, listens to Docker, and checks once whether the task's container can reach the proxy.
 - **One time cap for all.** Set in Harbor's job configuration, never in a task.
@@ -197,8 +210,9 @@ count is `null`, never zero.
 ## Rows
 
 `results/<day>.jsonl` holds one row per trial, and `results/<day>.run.json` the plan, the model settings and the
-machine in general terms. A second run on the same day is `<day>-2`. The run file also counts the tries that were
-repeated, per harness, and the void tries, per kind, and lists the repairs.
+machine in general terms. A second run on the same day is `<day>-2`. The run file also counts, per harness, the
+tries that were repeated, the void tries of each kind and the request fields that the proxy dropped, and lists the
+repairs.
 
 | Field | Meaning |
 |---|---|
@@ -217,7 +231,7 @@ repeated, per harness, and the void tries, per kind, and lists the repairs.
 | `error` | `null`, the name of what went wrong, or `infrastructure: ` and a reason |
 | `agent_timeout_cap_s` | The cap, or `null` for none |
 | `queue_ms` | How long the trial's requests waited in the proxy for an earlier one of the same trial |
-| `load_mean`, `load_max` | This machine's 1-minute load average during the trial; `null` on Windows |
+| `load_mean`, `load_max` | This machine's 1-minute load average from the agent's start to the end of the tests; `null` on Windows |
 | `load_over_limit` | The mean load was over the limit, and the trial counted anyway after three voids |
 
 ## Layout
