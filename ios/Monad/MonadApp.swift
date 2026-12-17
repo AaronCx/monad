@@ -36,6 +36,7 @@ struct MonadApp: App {
                 case .background:
                     lock.left()
                     Task { await app.becomeInactive() }
+                case .inactive: lock.stepsBack()
                 default: break
                 }
             }

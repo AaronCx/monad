@@ -13,10 +13,16 @@ struct ChatScreen: View {
     @State private var isNearTop = false
     @State private var sheet: Sheet?
     @FocusState private var isWriting: Bool
+    /// Between the bar above and the keyboard.
+    @State private var room: CGFloat = 0
+    @State private var composerHeight: CGFloat = 0
+    /// Where "Send" was is "Stop" a moment later, and a second tap would stop what the first one began.
+    @State private var isJustSent = false
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.verticalSizeClass) private var height
 
     enum Sheet: String, Identifiable {
-        case changes, session, commands
+        case changes, session, commands, questions
         var id: String { rawValue }
     }
 
@@ -72,6 +78,7 @@ struct ChatScreen: View {
         .overlay(alignment: .top) { connection }
         .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot }
+        .measuresVisibleArea { room = $0.height }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.
         .toolbarBackground(Look.page, for: .navigationBar)
@@ -94,16 +101,23 @@ struct ChatScreen: View {
                 switch sheet {
                 case .changes: ChangesScreen(changes: ChangesModel(talk))
                 case .session: SessionScreen(talk: talk)
+                case .questions:
+                    QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice) { item, yes, note in await talk.machine.answer(item, yes: yes, note: note) }
+                        .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
+                        .onChange(of: talk.questions.isEmpty) { if talk.questions.isEmpty, talk.machine.notice == nil { self.sheet = nil } }
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
             }
-            .tint(Look.act).presentationDetents(sheet == .changes ? [.large] : [.medium, .large])
+            .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions ? [.large] : [.medium, .large])
         }
         .task {
             await talk.open()
             await talk.loadOptions()
         }
-        .onDisappear { Task { await talk.close() } }
+        .onDisappear {
+            talk.machine.forgetNotice()
+            Task { await talk.close() }
+        }
     }
 
     private struct Top: Equatable {
@@ -169,15 +183,32 @@ struct ChatScreen: View {
     private var foot: some View {
         VStack(spacing: Look.Gap.small) {
             if let problem = talk.problem { ProblemLine(text: problem) }
-            ForEach(talk.questions.prefix(1)) { item in
-                PermissionCard(item: item) { yes, note in await talk.machine.answer(item, yes: yes, note: note) }.id(item.id)
-            }
-            if talk.questions.count > 1 { Text("\(talk.questions.count - 1) more after this one").font(.caption).foregroundStyle(Look.quiet) }
-            // With very large letters the question needs the place. A no can have a note.
+            if let notice = talk.machine.notice { ProblemLine(text: notice) }
+            if let item = talk.questions.first, room > 0 { question(item) }
             if talk.summary?.writable == false {
                 Text("This session can only be read here.").font(.footnote).foregroundStyle(Look.quiet).padding(.vertical, Look.Gap.small)
-            } else if talk.questions.isEmpty || !type.isAccessibilitySize {
-                composer
+            } else if hasComposer {
+                composer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+            }
+        }
+    }
+
+    /// With very large letters, or on a phone that lies, the question needs the place. A no can have a note.
+    private var hasComposer: Bool { talk.questions.isEmpty || isWriting || !type.isAccessibilitySize && height != .compact }
+
+    /// The card, when all of it has room: between the bar above and what is below it. Otherwise it is opened on its own screen,
+    /// because a part of it that nobody sees could be the one that matters.
+    private func question(_ item: QuestionItem) -> some View {
+        Capped(height: max(60, room - (hasComposer ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: Look.Gap.small) {
+                    PermissionCard(item: item) { yes, note in await talk.machine.answer(item, yes: yes, note: note) }.id(item.id)
+                    if talk.questions.count > 1 { Text("\(talk.questions.count - 1) more after this one").font(.caption).foregroundStyle(Look.quiet) }
+                }
+                QuestionStrip(count: talk.questions.count) {
+                    isWriting = false
+                    sheet = .questions
+                }
             }
         }
     }
@@ -197,9 +228,16 @@ struct ChatScreen: View {
                 Spacer(minLength: 0)
                 // While it works, the button stops it, until there is something to send.
                 if talk.isWorking, !hasText {
-                    round("stop.fill", "Stop", on: Look.ink, Look.page) { await talk.stop() }
+                    round("stop.fill", "Stop", on: Look.ink, Look.page) { await talk.stop() }.disabled(isJustSent)
                 } else {
-                    round("arrow.up", "Send", on: Look.act, Look.onAct) { await talk.send() }.disabled(!hasText).opacity(hasText ? 1 : 0.4)
+                    round("arrow.up", "Send", on: Look.act, Look.onAct) {
+                        isJustSent = true
+                        async let pause: Void? = try? Task.sleep(for: .seconds(1))
+                        await talk.send()
+                        _ = await pause
+                        isJustSent = false
+                    }
+                    .disabled(!hasText || !talk.canSend).opacity(hasText && talk.canSend ? 1 : 0.4)
                 }
             }
         }
@@ -307,7 +345,7 @@ struct SessionScreen: View {
                     line
                     fact("Model", talk.summary?.model ?? talk.summary?.backend ?? "")
                     line
-                    fact("Permissions", talk.summary?.mode == .fix ? "Fixes by itself" : "Asks")
+                    fact("Permissions", talk.summary.map { $0.mode == .fix ? "Fixes by itself" : "Asks" } ?? "")
                 }
                 .card()
                 if let problem { ProblemLine(text: problem) }

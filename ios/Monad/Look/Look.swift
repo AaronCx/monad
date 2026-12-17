@@ -279,6 +279,19 @@ struct ButtonPair: Layout {
     }
 }
 
+/// Offers no more than this height to what is in it, and is as high as that is.
+struct Capped: Layout {
+    var height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: height))
+    }
+}
+
 struct MainButton: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 

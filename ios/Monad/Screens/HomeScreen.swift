@@ -15,7 +15,7 @@ struct HomeScreen: View {
 
     var body: some View {
         Group {
-            if app.machines.isEmpty, app.isLoaded { NoComputer(lost: app.lost) { sheet = .pair } } else { list }
+            if app.machines.isEmpty, app.isLoaded { NoComputer { sheet = .pair } } else { list }
         }
         .background {
             ZStack(alignment: .top) {
@@ -48,7 +48,7 @@ struct HomeScreen: View {
     private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if let problem = problem ?? app.problem { ProblemLine(text: problem).padding([.horizontal, .bottom], Look.Gap.large) }
+                if let problem = problem ?? app.notice ?? app.problem { ProblemLine(text: problem).padding([.horizontal, .bottom], Look.Gap.large) }
                 if app.machines.count > 1 { filters }
                 ForEach(app.machines.filter { app.filter == nil || $0.id == app.filter }) { machine in
                     if app.machines.count == 1 || app.filter != nil { MachineNotice(machine: machine) { sheet = .pair } }
@@ -179,6 +179,11 @@ struct MachineNotice: View {
 
     var body: some View {
         switch machine.reach {
+        case .online where machine.isKeyGone, .connecting where machine.isKeyGone:
+            notice("This phone can only look at \(machine.name)", "key.slash") {
+                Text("Its key is gone, as it is after a change of Face ID or Touch ID.")
+                Button("Pair again", action: pair).fontWeight(.semibold).foregroundStyle(Look.act)
+            }
         case .online, .connecting: EmptyView()
         case .unpaired:
             notice("\(machine.name) does not know this phone any more", "person.crop.circle.badge.xmark") {
@@ -205,8 +210,6 @@ struct MachineNotice: View {
 
 /// The first start.
 struct NoComputer: View {
-    /// Computers of which the key is gone.
-    var lost: [String]
     var pair: () -> Void
 
     var body: some View {
@@ -217,9 +220,6 @@ struct NoComputer: View {
                 Text("Your computer is the one that works").font(.title3.weight(.semibold)).foregroundStyle(Look.ink)
                 Text("monad runs the coding sessions there. Connect it once, and you can follow them, answer their questions and start new ones from here.")
                     .font(.subheadline).foregroundStyle(Look.quiet)
-                if !lost.isEmpty {
-                    Text("The key for \(lost.formatted()) is gone, as it is after a change of Face ID or Touch ID. Pair again.").font(.footnote).foregroundStyle(Look.failed)
-                }
             }
             .multilineTextAlignment(.center)
             Spacer(minLength: 0)

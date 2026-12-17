@@ -7,29 +7,13 @@ struct NeedsYouScreen: View {
     var open: (String) -> Void
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Look.Gap.wide) {
-                if app.questions.isEmpty { Text("Nothing waits for you.").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 80) }
-                ForEach(app.questions) { item in
-                    VStack(alignment: .leading, spacing: Look.Gap.small) {
-                        HStack {
-                            Text(item.session).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
-                            Spacer()
-                            Button("Open") { open("\(item.machineId) \(item.question.sessionId)") }.font(.subheadline)
-                        }
-                        .padding(.horizontal, Look.Gap.hair)
-                        PermissionCard(item: item, waited: Ago.text(item.question.askedAt, now: app.environment.now()), tallest: 220) { yes, note in
-                            await app.machine(item.machineId)?.answer(item, yes: yes, note: note)
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).frame(maxWidth: .infinity)
+        QuestionList(items: app.questions, now: app.environment.now(), open: { open("\($0.machineId) \($0.question.sessionId)") }, notice: app.notice) { item, yes, note in
+            await app.machine(item.machineId)?.answer(item, yes: yes, note: note)
         }
-        .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Needs you")
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()
+        .onDisappear { app.forgetNotice() }
     }
 }
 

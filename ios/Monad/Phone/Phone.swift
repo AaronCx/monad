@@ -11,27 +11,47 @@ extension AppEnvironment {
         AppEnvironment(
             secrets: Keychain(), folder: URL.applicationSupportDirectory.appending(path: "computers"), transport: { NetworkTransport() },
             newKey: {
-                #if targetEnvironment(simulator)
+                #if DEBUG && targetEnvironment(simulator)
                 // A simulator has no Secure Enclave. monadd refuses this key, unless a test started it to take one.
                 return SoftwareKey()
                 #else
-                return try SecureEnclaveKey()
+                return AskingKey(key: try SecureEnclaveKey())
                 #endif
             },
             key: { handle in
-                #if targetEnvironment(simulator)
+                #if DEBUG && targetEnvironment(simulator)
                 return try SoftwareKey(rawRepresentation: handle)
                 #else
-                return try SecureEnclaveKey(handle: handle)
+                return AskingKey(key: try SecureEnclaveKey(handle: handle))
                 #endif
             },
             handle: { key in
-                #if targetEnvironment(simulator)
+                #if DEBUG && targetEnvironment(simulator)
                 return (key as? SoftwareKey)?.rawRepresentation ?? Data()
                 #else
-                return (key as? SecureEnclaveKey)?.handle ?? Data()
+                return ((key as? AskingKey)?.key as? SecureEnclaveKey)?.handle ?? Data()
                 #endif
             }, phoneName: UIDevice.current.name)
+    }
+}
+
+/// A key that says when the phone asks for a finger or a face, because the app is not in front then, and its cover must stay
+/// away from what is being confirmed.
+private struct AskingKey: DeviceKey {
+    var key: any DeviceKey
+    var kind: String { key.kind }
+    var publicKey: Data { key.publicKey }
+
+    func signature(for data: Data, reason: String) async throws -> Data {
+        await Lock.asks(1)
+        do {
+            let signature = try await key.signature(for: data, reason: reason)
+            await Lock.asks(-1)
+            return signature
+        } catch {
+            await Lock.asks(-1)
+            throw error
+        }
     }
 }
 
@@ -54,7 +74,11 @@ struct CodeCamera: UIViewRepresentable {
 
     static var isAllowed: Bool { AVCaptureDevice.authorizationStatus(for: .video) == .authorized }
 
-    static func ask() async -> Bool { await AVCaptureDevice.requestAccess(for: .video) }
+    @MainActor static func ask() async -> Bool {
+        Lock.asks(1)
+        defer { Lock.asks(-1) }
+        return await AVCaptureDevice.requestAccess(for: .video)
+    }
 
     final class Eye: UIView {
         override static var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }

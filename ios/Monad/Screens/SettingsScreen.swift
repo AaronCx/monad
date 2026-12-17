@@ -43,7 +43,7 @@ struct SettingsScreen: View {
                     .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding(Look.Gap.large).card()
                 }
                 section("Privacy") {
-                    Toggle(isOn: $locks) {
+                    Toggle(isOn: Binding(get: { locks }, set: { locks = $0 && Lock.canAsk; problem = $0 && !Lock.canAsk ? "This phone has no passcode, so it cannot ask who you are." : nil })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Ask for Face ID or Touch ID when the app opens").foregroundStyle(Look.ink)
                             Text("Allowing something on a computer asks for it every time, also without this.").font(.footnote).foregroundStyle(Look.quiet)
@@ -92,6 +92,7 @@ struct SettingsScreen: View {
     private func state(_ machine: MachineModel) -> String {
         switch machine.reach {
         case .connecting: "Connecting"
+        case .online where machine.isKeyGone: "Can only be read: pair it again"
         case .online: "Online\(machine.info.map { ", monad \($0.version)" } ?? "")"
         case .off: "Cannot be reached"
         case .unpaired: "Does not know this phone any more"

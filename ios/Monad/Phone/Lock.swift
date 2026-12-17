@@ -16,6 +16,16 @@ final class Lock {
     private(set) var isCovered = false
     private var leftAt: ContinuousClock.Instant?
     private var isAsking = false
+    /// Questions of the phone itself that are open, for a finger or for the camera. They put the app aside too.
+    private static var asking = 0
+
+    static func asks(_ change: Int) { asking += change }
+
+    /// Without a passcode nobody could answer.
+    static var canAsk: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
+
+    /// The app is still there but not in front: the first picture of the app switcher is taken from this.
+    func stepsBack() { if Self.asking == 0, !isAsking { isCovered = true } }
 
     func left() {
         isCovered = true
@@ -32,9 +42,13 @@ final class Lock {
         guard isLocked, !isAsking else { return }
         isAsking = true
         defer { isAsking = false }
-        let context = LAContext()
-        // With the passcode as a way out, so that nobody is locked out by a bandaged finger.
-        if (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open your sessions")) == true { isLocked = false }
+        // With the passcode as a way out, so that nobody is locked out by a bandaged finger. A phone that has none any more
+        // cannot ask, and has no lock of its own either.
+        do {
+            if try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open your sessions") { isLocked = false }
+        } catch LAError.passcodeNotSet {
+            isLocked = false
+        } catch {}
     }
 }
 

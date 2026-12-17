@@ -23,7 +23,7 @@ struct RootView: View {
         } detail: {
             NavigationStack {
                 if let talk = conversation {
-                    ChatScreen(talk: talk).id(talk.id)
+                    ChatScreen(talk: talk).id(ObjectIdentifier(talk))
                 } else {
                     nothing
                 }

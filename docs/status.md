@@ -207,12 +207,13 @@ acted on, and every fix came with a test that failed before it.
 | 5, the scoreboard | `r1/bench` | not started |
 | 6, the improvement loop | `r1/exp-*` | not started |
 
-## The phone app: its engine (branch `app/kit`)
+## The phone app
 
 `ios/MonadKit` is everything of the iPhone app that has no screen: the event stream that opens itself again,
 the client of the app API with its signed requests, pairing, the rows of a conversation, the copy on the
-phone, Markdown, diffs and colours. `ios/README.md` says what is where, and which rules it keeps. The
-screens come next; until then the app only starts.
+phone, Markdown, diffs and colours; and, as a second part, what each screen knows and does. `ios/Monad` has
+the screens, the Keychain, the camera and the lock. `ios/README.md` says what is where, and which rules it
+keeps. It was seen on a simulator with the computers of its demo, and not on a phone yet.
 
 - Tested with `swift test` on a Mac, without a simulator: 136 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
@@ -223,6 +224,9 @@ screens come next; until then the app only starts.
   of them in the signing itself; then 6 medium and 8 low ones over the fixes; then three small ones, with
   the review of the screens. All are fixed with tests but one: a card with the same field twice is read as
   its first one. monadd writes none.
+- A question can be allowed when every line of it was on screen, which is measured, and a moment after that.
+  UI tests (`make uitest`, and the workflow "Look") look for it with the keyboard up, with very large letters,
+  on a phone that lies, with a long command, and when the card changes while it is open.
 - It speaks the routes of decision record 0014 and those that follow it in milestones 3 to 5, which do
   not exist in monadd yet. So nothing here has talked to a real monadd.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.
