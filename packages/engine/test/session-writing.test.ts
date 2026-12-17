@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
-import { QUEUE_MAX } from "@aaroncx/protocol";
+import { QUEUE_MAX, type SessionMode } from "@aaroncx/protocol";
 import {
   type BackendHooks,
   type QueueVerdict,
@@ -52,6 +52,8 @@ class Backend implements SessionBackend {
   closed = false;
   /** When set, close() waits for it. */
   closing?: Promise<void>;
+  /** When set, a switch of mode opens the vendor session again (SessionBackend.needsReopenFor). */
+  needsReopenFor?: (mode: SessionMode) => boolean;
   constructor(readonly hooks: BackendHooks) {}
   prompt(params: PromptRequest): Promise<PromptResponse> {
     return new Promise((resolve, reject) =>
@@ -75,7 +77,16 @@ function newDir(): string {
 
 function open(
   dbPath: string,
-  options: { idleEndMs?: number; backend?: string; pid?: number; processAlive?: (pid: number) => boolean } = {},
+  options: {
+    idleEndMs?: number;
+    backend?: string;
+    pid?: number;
+    processAlive?: (pid: number) => boolean;
+    /** Every backend needs a reopen to switch modes. */
+    reopen?: boolean;
+    /** How long every start after the first takes. */
+    laterStartMs?: number;
+  } = {},
 ) {
   const store = new SessionStore({ dbPath, index: false });
   closers.push(() => store.close());
@@ -89,9 +100,15 @@ function open(
     ...(options.processAlive === undefined ? {} : { processAlive: options.processAlive }),
     createBackend: (_record, hooks) => {
       starts += 1;
-      const backend = new Backend(hooks);
-      backends.push(backend);
-      return backend;
+      const make = () => {
+        const backend = new Backend(hooks);
+        if (options.reopen) {
+          backend.needsReopenFor = () => true;
+        }
+        backends.push(backend);
+        return backend;
+      };
+      return starts > 1 && options.laterStartMs !== undefined ? Bun.sleep(options.laterStartMs).then(make) : make();
     },
   });
   const changes: SessionChange[] = [];
@@ -304,6 +321,19 @@ describe("the queue", () => {
     expect(manager.submit(record.id, message("waits"))).toEqual({ state: "withdrawn" });
     expect(() => manager.submit(record.id, message("new"))).toThrow(SessionWriteError);
     expect(store.get(record.id)?.status).toBe("closed");
+  });
+
+  test("a turn that ends with a refusal, without a cancel, holds the queue", async () => {
+    const { manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("refused"));
+    manager.submit(record.id, message("next"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    backend.turns[0]?.end("refusal");
+    await until(() => manager.queue(record.id).held, "the hold");
+    await Bun.sleep(20);
+    expect(backend.turns).toHaveLength(1);
   });
 
   test("the ACP path still refuses a second prompt, and a prompt of its own releases a held queue", async () => {
@@ -584,6 +614,16 @@ describe("the idle end", () => {
     backends[1]?.turns[0]?.end();
     await until(() => store.get(record.id)?.status === "idle", "the end");
     expect(promptsOf(store, record.id)).toHaveLength(1);
+  });
+
+  test("a switch that opens the vendor session again ends the new process once it sits idle", async () => {
+    const { manager, backends } = open(join(newDir(), "monad.db"), { idleEndMs: 30, reopen: true, laterStartMs: 80 });
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    // The first process's idle end comes due while the switch waits for the new one to start.
+    await manager.setMode(record.id, "fix");
+    expect(backends[0]?.closed).toBe(true);
+    expect(backends).toHaveLength(2);
+    await until(() => backends[1]?.closed === true, "the idle end of the new process");
   });
 
   test("never with a question open, nor for a native session", async () => {

@@ -779,7 +779,10 @@ export class SessionManager {
       if (lock && session) {
         lock.release();
         // A phone's message may have queued behind the reopen, which is no turn: it goes on now, unless held.
-        this.startNext(id, session);
+        // Otherwise the idle end counts from here: the new vendor process skipped it while the reopen held the lock.
+        if (!this.startNext(id, session)) {
+          this.scheduleIdleEnd(id, session);
+        }
       }
     }
     return this.mustGet(id);
