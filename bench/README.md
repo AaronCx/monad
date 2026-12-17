@@ -212,8 +212,8 @@ count is `null`, never zero.
 
 `results/<day>.jsonl` holds one row per trial, and `results/<day>.run.json` the plan, the model settings and the
 machine in general terms. A second run on the same day is `<day>-2`. The run file also counts, per harness, the
-tries that were repeated, the void tries of each kind and the request fields that the proxy dropped, and lists the
-repairs.
+tries that were repeated, the void tries of each kind, the request fields that the proxy dropped and the requests that
+the model server answered with an error, and lists the repairs.
 
 | Field | Meaning |
 |---|---|

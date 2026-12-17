@@ -147,6 +147,11 @@ export interface RunManifest {
   voids: Record<string, { server: number; load: number }>;
   /** Fields of requests that the proxy did not pass on, by `harnessName` and name, and how often. */
   dropped: Record<string, Record<string, number>>;
+  /**
+   * Requests that the model server answered with an error, by `harnessName`: those it failed on (500), those it
+   * refused (4xx), and in how many tries. Void tries are not in it.
+   */
+  server_errors: Record<string, { tries: number; failed: number; refused: number }>;
   /** Each time the invalid trials of the finished run were taken up again, and how many there were. */
   repairs: { at: string; trials: number }[];
 }

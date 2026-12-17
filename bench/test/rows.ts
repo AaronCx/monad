@@ -95,6 +95,7 @@ export function run(name: string, rows: Row[], plan: Partial<Plan> = {}, finishe
       repeats: {},
       voids: {},
       dropped: {},
+      server_errors: {},
       repairs: [],
     },
   };

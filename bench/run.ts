@@ -469,6 +469,7 @@ async function runIt(
       repeats: {},
       voids: {},
       dropped: {},
+      server_errors: {},
       repairs: [],
     };
     run = { name: nextRunName(RESULTS_DIR, new Date()), manifest };

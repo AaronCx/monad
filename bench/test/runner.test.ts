@@ -255,6 +255,7 @@ function go(setup: Setup = {}) {
     repeats: {},
     voids: {},
     dropped: {},
+    server_errors: {},
     repairs: [],
   };
   // Like run.ts: a second start goes on with the run file of the first.
@@ -360,6 +361,14 @@ describe("a run", () => {
     expect(await go({ tasks: 2 })).toBeUndefined();
     expect(llama.requests.some((request) => "logit_bias" in request || "grammar" in request)).toBe(false);
     expect(runFile().dropped).toEqual({ "pi 1.10.0": { logit_bias: 2, grammar: 2 } });
+  });
+
+  test("counts per harness the requests that the model server answered with an error, and the tries they were in", async () => {
+    // The first task's only request is refused. The second has an error 500 and then an answer. The third is fine.
+    llama.next({ prompt: 1, cached: 0, output: 1, status: 400 });
+    behave = (call) => (call.task === ids()[1] ? "malformed" : "pass");
+    expect(await go({ tasks: 3 })).toBeUndefined();
+    expect(runFile().server_errors).toEqual({ "pi 1.10.0": { tries: 2, failed: 1, refused: 1 } });
   });
 
   test("a timed out agent cannot use the model while the tests run", async () => {

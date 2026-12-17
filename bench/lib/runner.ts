@@ -834,13 +834,23 @@ async function runLocked(options: RunnerOptions, deps: RunnerDeps, signal: Abort
           for (const [field, count] of dropped) counts[field] = (counts[field] ?? 0) + count;
           manifest.dropped[name] = counts;
         }
+        const { failed, refused } = done.proxy;
+        const errors = !done.void && failed + refused > 0;
+        if (errors) {
+          const counts = manifest.server_errors[name] ?? { tries: 0, failed: 0, refused: 0 };
+          manifest.server_errors[name] = {
+            tries: counts.tries + 1,
+            failed: counts.failed + failed,
+            refused: counts.refused + refused,
+          };
+        }
         if (final) record(spec, done);
         else if (done.void) {
           const voids = manifest.voids[name] ?? { server: 0, load: 0 };
           voids[done.void]++;
           manifest.voids[name] = voids;
         } else manifest.repeats[name] = (manifest.repeats[name] ?? 0) + 1;
-        if (!final || dropped.length > 0) writeJson(manifestPath(resultsDir, options.name), manifest);
+        if (!final || dropped.length > 0 || errors) writeJson(manifestPath(resultsDir, options.name), manifest);
         counted ||= !done.void;
         appendLine(attemptsPath, done);
         attempts.push(done);

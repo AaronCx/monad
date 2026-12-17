@@ -150,6 +150,29 @@ function droppedLines({ manifest: { plan, dropped } }: Run): string[] {
   return ["", "Fields of requests that the proxy dropped, because they are not on its list:", "", ...lines];
 }
 
+/**
+ * Harnesses whose requests the model server answered with an error. Such a trial
+ * is a result like any other, so a fault in how the server is set up looks like a
+ * weak harness everywhere but here.
+ */
+function serverErrorLines({ manifest: { plan, server_errors } }: Run): string[] {
+  const lines = plan.harnesses.flatMap(({ id, version }) => {
+    const counts = server_errors[harnessName({ id, version })];
+    if (!counts) return [];
+    const { tries, failed, refused } = counts;
+    return [
+      `- ${id} ${version.slice(0, 10)}: ${failed + refused} requests in ${tries} tries (${failed} the server failed on, ${refused} it refused)`,
+    ];
+  });
+  if (lines.length === 0) return [];
+  return [
+    "",
+    "Requests that the model server answered with an error. The trials count. A harness with many may have met a fault of the server's setup, and not its own limits; a conversation longer than the window is refused too:",
+    "",
+    ...lines,
+  ];
+}
+
 function runSection(run: Run): string[] {
   const { name, manifest, rows } = run;
   const { plan, machine } = manifest;
@@ -185,6 +208,7 @@ function runSection(run: Run): string[] {
     ...harnessTable(run),
     ...endingLines(rows),
     ...droppedLines(run),
+    ...serverErrorLines(run),
     "",
     `- Tasks and trials: ${plan.tasks} tasks, ${plan.trials} trials each.`,
     `- Left out for every harness, because they ask for more memory than Docker has here: ${leftOut(plan)}.`,

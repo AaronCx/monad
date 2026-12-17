@@ -97,6 +97,9 @@ export function describeRun(resultsDir: string, workDir: string, wanted?: string
     `run ${name}, ${plan.split}: ${planned} trials (${plan.tasks} tasks, ${plan.trials} trials, ${plan.harnesses.length} harnesses), ${state}`,
     `done ${done}, left ${planned - done}; tries made again after a fault: ${repeated}; void tries: ${voids.server} for the model server, ${voids.load} for a busy machine`,
   ];
+  for (const [name, { tries, failed, refused }] of Object.entries(manifest.server_errors)) {
+    out.push(`the model server answered requests of ${name.slice(0, 30)} with an error: ${failed + refused} in ${tries} tries`);
+  }
   if (running && status.waiting) out.push(`now: waiting since ${clock(new Date(status.waiting.since))}: ${status.waiting.for}`);
   else if (running && status.trial_since) out.push(`now: a trial, since ${clock(new Date(status.trial_since))}`);
 

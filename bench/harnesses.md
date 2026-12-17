@@ -79,6 +79,26 @@ length: for no effort, low, medium and xhigh, the same question took 65, 53, 23 
 `/v1/chat/completions` and on `/v1/responses`, and the answers had the same length too. Check it again for another
 server or model.
 
+## The chat template
+
+A model's chat template can refuse what a harness sends, and then the harness looks weak for no reason of its own.
+That happened in the first try-out, on 2026-12-16: while a command is still running, codex adds a `developer` message
+to the conversation, and the template in the Qwen3.8 file raises an error for a system message that is not at the
+beginning. The server answered every later request of codex with an error 500.
+
+So the server gets the model's own template with one line changed (llama-server's `--chat-template-file`). Such a
+message is written as a system turn where it stands:
+
+```
+-        {{- raise_exception('System message must be at the beginning.') }}
++        {{- '<|im_start|>system\n' + content + '<|im_end|>' + '\n' }}
+```
+
+Nothing else changes for anyone: whatever reached that line got an error before. The server still reports the same
+abilities for the template, and four conversations that worked before give the same prompt to the letter. The report
+lists, per harness, the requests that the model server answered with an error. Look there first when a harness does
+badly with a new model.
+
 ## Notes per harness
 
 **monad-native.** `harbor_monad/agent.py` copies the binary for the container's machine and libc, writes

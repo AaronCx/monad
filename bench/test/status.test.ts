@@ -32,6 +32,7 @@ describe("status", () => {
     const { manifest } = run(name, rows, {}, false);
     manifest.voids = { [`monad-native ${BASELINE}`]: { server: 1, load: 1 }, "pi 1.10.0": { server: 0, load: 1 } };
     manifest.repeats = { [`monad-native ${BASELINE}`]: 3 };
+    manifest.server_errors = { "pi 1.10.0": { tries: 2, failed: 5, refused: 1 } };
     writeFileSync(manifestPath(results, name), JSON.stringify(manifest));
     // And the runner is in the middle of writing the second.
     writeFileSync(rowsPath(results, name), `${JSON.stringify(rows[0])}\n${JSON.stringify(rows[1]).slice(0, 30)}`);
@@ -51,6 +52,7 @@ describe("status", () => {
     const text = describeRun(results, jobs).join("\n");
     expect(text).toContain(`run ${name}, dev: 4 trials (4 tasks, 1 trials, 1 harnesses), running (process ${process.pid})`);
     expect(text).toContain("done 1, left 3; tries made again after a fault: 3; void tries: 1 for the model server, 2 for a busy machine");
+    expect(text).toContain("the model server answered requests of pi 1.10.0 with an error: 6 in 2 tries");
     expect(text).toMatch(/now: waiting since \d{4}-\d\d-\d\d \d\d:\d\d: the model server was taken down for someone else: a game/);
     // 30 minutes for one trial so far, three to go.
     expect(text).toContain("to go: about 1.5 hours, at 30.0 min per trial so far, tries and voids included");

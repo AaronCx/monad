@@ -137,6 +137,15 @@ describe("the report", () => {
     expect(text).not.toContain("- monad-native aaaaaaaaaa:");
   });
 
+  test("names the harnesses whose requests the model server answered with an error", () => {
+    const both = run("2026-12-20", [...side(BASELINE, twentyFive(3)), ...side("", twentyFive(1), 3, pi)]);
+    expect(renderReport([both])).not.toContain("answered with an error");
+    both.manifest.server_errors = { [harnessName({ id: "pi", version: "1.10.0" })]: { tries: 4, failed: 30, refused: 2 } };
+    const text = renderReport([both]);
+    expect(text).toContain("- pi 1.10.0: 32 requests in 4 tries (30 the server failed on, 2 it refused)\n");
+    expect(text).not.toContain("- monad-native aaaaaaaaaa:");
+  });
+
   test("a try-out is not a result", () => {
     const text = renderReport([run("2026-12-20", side(BASELINE, [3, 3]))]);
     expect(text).toContain("## No results yet");
