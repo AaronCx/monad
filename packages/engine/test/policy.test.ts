@@ -165,6 +165,52 @@ describe("InteractivePermissionPolicy", () => {
     expect(await held).toBe("Error: store closed");
   });
 
+  test("an answer that is on record reaches the vendor, also when the status cannot be written", async () => {
+    const { hooks, log } = makeHooks();
+    const policy = new InteractivePermissionPolicy({
+      ...hooks,
+      setStatus: (id, status) => {
+        if (status === "running") {
+          throw new Error("store busy");
+        }
+        hooks.setStatus(id, status);
+      },
+    });
+    const held = policy.request(SESSION_ID, makePermissionRequest(), undefined);
+    policy.deliverPending(SESSION_ID, answeringClient(ALLOW));
+    expect(await held).toEqual(ALLOW);
+    expect([log.resolved, policy.pendingRequests(SESSION_ID)]).toEqual([[ALLOW], []]);
+  });
+
+  test("a request that cannot be held is an error for the vendor, and is gone", async () => {
+    const { hooks, log } = makeHooks();
+    let failures = 2;
+    const policy = new InteractivePermissionPolicy({
+      ...hooks,
+      setStatus: (id, status) => {
+        if (failures > 0) {
+          failures -= 1;
+          throw new Error("store busy");
+        }
+        hooks.setStatus(id, status);
+      },
+    });
+    const gone: PermissionClient = { requestPermission: () => Promise.reject(new Error("connection closed")) };
+    for (const asked of [undefined, gone]) {
+      expect(await policy.request(SESSION_ID, makePermissionRequest(), asked).catch(String)).toBe("Error: store busy");
+      const next = answeringClient(ALLOW);
+      expect([policy.pendingRequests(SESSION_ID), policy.deliverPending(SESSION_ID, next), next.asked]).toEqual([[], [], []]);
+    }
+    // Nothing of them is left: not for a cancel to end a second time, nor to keep the next one from moving the
+    // session.
+    policy.cancel(SESSION_ID);
+    expect(log.resolved).toEqual([]);
+    const held = policy.request(SESSION_ID, makePermissionRequest(), undefined);
+    expect(log.statuses).toEqual(["waiting_for_permission"]);
+    policy.deliverPending(SESSION_ID, answeringClient(ALLOW));
+    expect(await held).toEqual(ALLOW);
+  });
+
   test("a request without a tool call id gets one in the log only when it is held", async () => {
     const { hooks, log } = makeHooks();
     const policy = new InteractivePermissionPolicy(hooks);

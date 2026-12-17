@@ -55,33 +55,56 @@ afterEach(() => {
 async function setup() {
   const store = new SessionStore({ dbPath: ":memory:" });
   stores.push(store);
-  const answers: [string, RequestPermissionResponse][] = [];
+  const answers: [string, RequestPermissionResponse | string][] = [];
   let stop = () => {};
-  const createBackend = (_record: unknown, hooks: BackendHooks) => ({
-    prompt: async ({ prompt }: { prompt: { type: string; text?: string }[] }) => {
-      const stopped = new Promise<void>((resolve) => {
-        stop = resolve;
-      });
-      const ids = (prompt[0]?.text ?? "").split(" ");
-      const asking = ids.map(async (id) => {
-        answers.push([id, await hooks.requestPermission(question(id))]);
-      });
-      await Promise.race([Promise.all(asking), stopped]);
-      return { stopReason: "end_turn" as const };
-    },
-    cancel: async () => stop(),
-    close: async () => {
-      stop();
-      await Bun.sleep(1); // As a real one waits for its process: the turn has ended by then.
-    },
-  });
+  let cancels = 0;
+  let background: (id: string) => Promise<unknown> = async () => {};
+  const createBackend = (_record: unknown, hooks: BackendHooks) => {
+    background = (id) => hooks.requestPermission(question(id));
+    return {
+      prompt: async ({ prompt }: { prompt: { type: string; text?: string }[] }) => {
+        const stopped = new Promise<void>((resolve) => {
+          stop = resolve;
+        });
+        const ids = (prompt[0]?.text ?? "").split(" ");
+        const asking = ids.map(async (id) => {
+          const answer = await hooks.requestPermission(question(id)).catch((error): string => String(error));
+          answers.push([id, answer]);
+        });
+        await Promise.race([Promise.all(asking), stopped]);
+        return { stopReason: "end_turn" as const };
+      },
+      cancel: async () => {
+        cancels += 1;
+        stop();
+      },
+      close: async () => {
+        stop();
+        await Bun.sleep(1); // As a real one waits for its process: the turn has ended by then.
+      },
+    };
+  };
   const manager = new SessionManager({ store, createBackend });
   const { id } = await manager.create({ cwd: process.cwd() });
   const logged = (kind: string) => store.replay(id).filter((event) => event.kind === kind);
   return {
+    store,
     manager,
     id,
     answers,
+    cancels: () => cancels,
+    background: (id: string) => background(id),
+    /** The next permission_resolved cannot be written. */
+    breakLog: () => {
+      const append = store.append.bind(store);
+      store.append = ((session: string, kind: string, payload: unknown) => {
+        if (kind === "permission_resolved") {
+          store.append = append;
+          throw new Error("disk full");
+        }
+        return append(session, kind as never, payload);
+      }) as typeof store.append;
+    },
     status: () => manager.get(id)?.status,
     ask: (text: string, from?: SessionClient) =>
       manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text }] }, from),
@@ -218,6 +241,26 @@ describe("a turn cancelled while a client is asked", () => {
     expect(last.asked).toEqual(["live"]);
     last.answer("live");
     await next;
+  });
+
+  test("ends every question and the turn also when the log cannot be written", async () => {
+    const { store, manager, id, ask, attached, answers, cancels, status, breakLog } = await setup();
+    const turn = ask("one two", attached());
+    await settle();
+    breakLog();
+    expect(await manager.cancel(id).catch(String)).toBe("Error: disk full");
+    await turn;
+    expect([answers, cancels(), status()]).toEqual([[["one", CANCELLED], ["two", CANCELLED]], 1, "idle"]);
+    expect(store.replay(id).filter(({ kind }) => kind === "permission_resolved")).toHaveLength(1);
+  });
+
+  test("an idle session is idle again after a cancel whose log entry failed", async () => {
+    const { manager, id, background, status, breakLog } = await setup();
+    const asked = background("from a background task");
+    expect(status()).toBe("waiting_for_permission");
+    breakLog();
+    expect(await manager.cancel(id).catch(String)).toBe("Error: disk full");
+    expect([await asked, status()]).toEqual([CANCELLED, "idle"]);
   });
 
   test("closing the session does the same", async () => {

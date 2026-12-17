@@ -394,6 +394,20 @@ in `packages/engine/test/held-questions.test.ts` and, in two real terminals, in
   that was over. A cancel now settles every open question, also one a client is being asked, and the
   log says so. A later answer changes nothing.
 
+An independent security review found no approval that no attached client gave, and no loss in who
+decides. Fixed from it: a cancel or a hold whose log entry cannot be written no longer leaves the
+agent waiting or a question behind. Three things it named stay open, all older than this change and
+rare, for a later change to how monad follows the life of a vendor process:
+
+- When the vendor process ends by itself while a client is asked, the question stays open, and comes
+  back when that client disconnects, until a cancel or the next answer. Ending it with every failed
+  turn would be wrong: a turn can fail while the vendor runs on, with a background task that still
+  waits for its answer.
+- The vendor adapter can withdraw a question (`$/cancel_request`), and monad ignores that: the question
+  stays open until it is answered or the turn is cancelled.
+- A question the vendor asks while no turn runs (a background task), once answered, leaves the idle
+  session reading `running` until the next turn.
+
 ### Limits that remain
 
 Most are written up in decision record 0011, "Left open".

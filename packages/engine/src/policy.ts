@@ -204,8 +204,12 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
       open.set(key, entry);
       if (client) {
         this.ask(sessionId, entry, client);
-      } else {
+        return;
+      }
+      try {
         this.hold(sessionId, entry);
+      } catch (error) {
+        this.abandon(sessionId, entry, error);
       }
     });
   }
@@ -239,17 +243,25 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     // Status is left to the caller: session/cancel ends the turn and the
     // manager sets the session idle.
     this.pending.delete(sessionId);
-    for (const entry of open.values()) {
-      if (entry.settled) {
-        continue;
-      }
+    // Every one is answered, whatever becomes of the log: the agent must not
+    // wait for a question that nobody can answer any more.
+    const entries = [...open.values()].filter((entry) => !entry.settled);
+    const failures: unknown[] = [];
+    for (const entry of entries) {
       entry.settled = true;
-      this.hooks.persistResolved(
-        sessionId,
-        CANCELLED,
-        metaFor("human", entry.params, CANCELLED, "cancelled", entry.held ? entry.key : undefined),
-      );
       entry.resolve(CANCELLED);
+      try {
+        this.hooks.persistResolved(
+          sessionId,
+          CANCELLED,
+          metaFor("human", entry.params, CANCELLED, "cancelled", entry.held ? entry.key : undefined),
+        );
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) {
+      throw failures[0];
     }
   }
 
@@ -266,9 +278,28 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
       }
       this.settle(sessionId, entry, response);
     };
-    // What can still throw is the hooks (a store that is gone). The vendor
-    // then gets an error, never an answer nobody recorded.
-    answered().catch((error) => entry.reject(error));
+    answered().catch((error) => this.abandon(sessionId, entry, error));
+  }
+
+  /**
+   * A hook failed (the store cannot be written). The vendor gets an error,
+   * never an answer nobody recorded, and nobody is asked about it any more.
+   */
+  private abandon(sessionId: SessionId, entry: PendingPermission, error: unknown): void {
+    entry.settled = true;
+    this.drop(sessionId, entry);
+    entry.reject(error);
+  }
+
+  private drop(sessionId: SessionId, entry: PendingPermission): void {
+    const open = this.pending.get(sessionId);
+    if (open?.get(entry.key) !== entry) {
+      return;
+    }
+    open.delete(entry.key);
+    if (open.size === 0) {
+      this.pending.delete(sessionId);
+    }
   }
 
   private passOn(sessionId: SessionId, entry: PendingPermission): void {
@@ -288,11 +319,10 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     }
     // Only the FIRST hold moves the session; a second concurrent request
     // finds it already waiting_for_permission and leaves it there.
-    const first = this.heldEntries(sessionId).length === 0;
-    entry.held = true;
-    if (first) {
+    if (this.heldEntries(sessionId).length === 0) {
       this.hooks.setStatus(sessionId, "waiting_for_permission");
     }
+    entry.held = true;
   }
 
   private heldEntries(sessionId: SessionId): PendingPermission[] {
@@ -339,22 +369,19 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
       return; // Another client answered first, or the session was cancelled.
     }
     entry.settled = true;
-    const open = this.pending.get(sessionId);
-    open?.delete(entry.key);
-    if (open?.size === 0) {
-      this.pending.delete(sessionId);
-    }
+    this.drop(sessionId, entry);
     this.hooks.persistResolved(
       sessionId,
       response,
       metaFor("human", entry.params, response, undefined, entry.held ? entry.key : undefined),
     );
+    // It is on record now, so it counts, whatever becomes of the status.
+    entry.resolve(response);
     // Back to running only once the LAST held request has been answered;
     // with others still held the session stays waiting_for_permission.
     if (entry.held && this.heldEntries(sessionId).length === 0) {
       this.hooks.setStatus(sessionId, "running");
     }
-    entry.resolve(response);
   }
 }
 
