@@ -38,6 +38,8 @@ interface Pairing {
   /** The token went out a second time: the repeat that the decision record allows once. */
   reissued: boolean;
   reason?: string;
+  /** How often each refusal that anyone with the code can repeat at will was made. */
+  refusals: Map<string, number>;
 }
 
 /** What POST /v1/app/pairing hands to `monad device pair`: the secret leaves monadd here and nowhere else. */
@@ -101,6 +103,7 @@ export class PairingBook {
       wrongSecrets: 0,
       wrongDigits: 0,
       reissued: false,
+      refusals: new Map(),
     };
     this.current = pairing;
     this.deps.devices.audit("pairing_opened", { detail: { pairingId: pairing.id } });
@@ -140,6 +143,11 @@ export class PairingBook {
     }
     const secret = fromBase64Url(body.secret) ?? new Uint8Array(0);
     if (secret.length !== pairing.secret.length || !timingSafeEqual(secret, pairing.secret)) {
+      if (pairing.state === "paired") {
+        // Its device exists: there is nothing left to burn, and the pairing did not fail. A guess is refused as
+        // for a pairing that is not live, and only the listener's failure limit counts it.
+        return { ok: false, code: "pairing_invalid", failedAuth: true };
+      }
       pairing.wrongSecrets += 1;
       const left = WRONG_SECRETS_ALLOWED - pairing.wrongSecrets;
       this.deps.devices.audit("pairing_failed", { detail: { pairingId: pairing.id, reason: "wrong secret", left } });
@@ -149,7 +157,7 @@ export class PairingBook {
       return { ok: false, code: "pairing_invalid", failedAuth: true };
     }
     if (body.keyKind === "software" && !this.deps.testMode) {
-      this.deps.devices.audit("pairing_failed", { detail: { pairingId: pairing.id, reason: "software key" } });
+      this.auditRepeatable(pairing, "software key");
       return { ok: false, code: "software_key_refused", failedAuth: false };
     }
     if (pairing.phone) {
@@ -157,7 +165,7 @@ export class PairingBook {
       if (pairing.phone.publicKey === body.publicKey && pairing.phone.login === login) {
         return { ok: true, nonce: this.deps.nonces.issue(pairing.id) };
       }
-      this.deps.devices.audit("pairing_failed", { detail: { pairingId: pairing.id, reason: "already used" } });
+      this.auditRepeatable(pairing, "already used");
       return { ok: false, code: "pairing_used", failedAuth: false };
     }
     pairing.phone = { name: body.name, keyKind: body.keyKind, publicKey: body.publicKey, login };
@@ -276,6 +284,19 @@ export class PairingBook {
       ...(pairing.deviceId ? { deviceId: pairing.deviceId } : {}),
       ...(pairing.reason ? { reason: pairing.reason } : {}),
     };
+  }
+
+  /**
+   * A refusal that anyone with the secret can repeat for the pairing's whole life without using it up, so a
+   * row each time would let them fill the database: the 1st, 10th, 100th... of each kind are audited, with
+   * their count.
+   */
+  private auditRepeatable(pairing: Pairing, reason: string): void {
+    const count = (pairing.refusals.get(reason) ?? 0) + 1;
+    pairing.refusals.set(reason, count);
+    if (/^10*$/.test(String(count))) {
+      this.deps.devices.audit("pairing_failed", { detail: { pairingId: pairing.id, reason, count } });
+    }
   }
 
   private fail(pairing: Pairing, reason: string): void {

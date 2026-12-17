@@ -137,7 +137,8 @@ One pairing at a time, in memory only, for five minutes (`pairing.ts`).
    `pairing_used` and nothing else. The same key from the same login asking again gets a fresh nonce and
    changes nothing: its answer may have been lost. A wrong secret counts; the fifth burns the pairing. A wrong
    pairing id does not count against the pairing (the guesser does not even know it), but against the
-   listener's failure limit.
+   listener's failure limit. Once the pairing has made its device, a wrong secret is refused the same way
+   and changes nothing: the pairing did not fail, and its device stays.
 4. The phone computes six digits itself; the answer does not contain them: the first 8 hex digits of
    `SHA-256("monad-pair-v1" 0x00 secret 0x00 publicKey)` as a number, modulo 1,000,000, padded to six, over the
    raw bytes of both. The computer does not show digits: the person types the ones on the phone, and
@@ -171,7 +172,9 @@ a program's, never silently ends a pairing in progress; `DELETE` ends it. A pair
   (written at most once a minute), revoked at and by whom.
 - The audit: pairing opened, requested, confirmed, failed (with why and what is left), token issued (and
   issued again), revoked, removed by itself, and bursts of failed authentications. Never a token, a secret, a
-  nonce or the digits.
+  nonce or the digits. A refusal that anyone with the code can repeat at will without using the pairing up
+  ("already used", a software key) is audited the 1st, 10th, 100th... time of its kind, with the count, so
+  that a photo of the code cannot fill the database.
 
 `$MONAD_HOME/app.json` (`packages/engine/src/app-config.ts`): the machine id, random, made once, at the first
 pairing; the public address, which `monad device expose` sets; optionally a display name. Written 0600 in one

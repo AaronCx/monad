@@ -158,6 +158,50 @@ describe("PairingBook", () => {
     expect(ask(book, pairing, first).ok).toBe(true);
   });
 
+  test("refusals anyone with the code can repeat are audited the 1st, 10th, 100th time, not every time", () => {
+    const { book, devices, pairing } = setup({ testMode: false });
+    expect(ask(book, pairing, phone("First"), { keyKind: "secure-enclave" }).ok).toBe(true);
+    const second = phone("Second");
+    for (let i = 0; i < 25; i += 1) {
+      expect(ask(book, pairing, second, { keyKind: "secure-enclave" })).toMatchObject({ code: "pairing_used" });
+    }
+    const third = phone("Third");
+    for (let i = 0; i < 12; i += 1) {
+      expect(ask(book, pairing, third)).toMatchObject({ code: "software_key_refused" });
+    }
+    const failed = devices.auditLog().filter((entry) => entry.kind === "pairing_failed");
+    expect(failed.map((entry) => entry.detail)).toEqual([
+      { pairingId: pairing.id, reason: "already used", count: 1 },
+      { pairingId: pairing.id, reason: "already used", count: 10 },
+      { pairingId: pairing.id, reason: "software key", count: 1 },
+      { pairingId: pairing.id, reason: "software key", count: 10 },
+    ]);
+  });
+
+  test("once paired, a wrong secret is refused like an unknown pairing and changes nothing", () => {
+    const { book, devices, pairing } = setup();
+    const p = phone();
+    ask(book, pairing, p);
+    book.confirm(pairing.id, digitsOf(pairing, p));
+    const collected = book.collect(pairing.id, "owner@example.com");
+    if (!collected.ok || collected.body.status !== "paired") {
+      throw new Error("no token");
+    }
+    const audited = devices.auditLog().length;
+    for (let i = 1; i <= 6; i += 1) {
+      const outcome = ask(book, pairing, phone(), { secret: toBase64Url(new Uint8Array(32).fill(i)) });
+      expect(outcome).toEqual({ ok: false, code: "pairing_invalid", failedAuth: true });
+    }
+    const status = book.status(pairing.id);
+    expect(status).toMatchObject({ state: "paired", deviceId: collected.body.deviceId });
+    expect(status?.reason).toBeUndefined();
+    expect(devices.isActive(collected.body.deviceId)).toBe(true);
+    expect(devices.auditLog()).toHaveLength(audited);
+    // The one repeat for a lost answer is still there for the phone that paired.
+    expect(ask(book, pairing, p).ok).toBe(true);
+    expect(book.collect(pairing.id, "owner@example.com")).toMatchObject({ ok: true, body: { status: "paired" } });
+  });
+
   test("a software key is refused outside test mode, without using up the pairing", () => {
     const { book, pairing } = setup({ testMode: false });
     const p = phone();
