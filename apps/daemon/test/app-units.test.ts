@@ -274,7 +274,7 @@ describe("the route table's matcher and the query", () => {
     for (const path of [
       "/app/v1/sessions/x/events",
       `/app/v1/sessions/${id}%2Fevents`,
-      `/app/v1/sessions/${id.replace("-", "%2D")}/events`,
+      "/app/v1/sessions/01a2828f%2Dee81-7000-82f0-a9a7b63225da/events",
       `/app/v1/sessions/${id}/events/`,
       "/app/v1/sessions//events",
       "/app/v1/sessions/../events",
