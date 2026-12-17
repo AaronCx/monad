@@ -352,6 +352,9 @@ export class SessionManager {
   private readonly watchers = new Map<SessionId, Set<(event: EventRecord) => void>>();
   /** Observers of every session (observe). */
   private readonly observers = new Set<(change: SessionChange) => void>();
+  /** Events appended and not yet handed out, and whether a call hands them out now (appendAndPublish). */
+  private readonly toPublish: EventRecord[] = [];
+  private publishing = false;
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
@@ -746,8 +749,9 @@ export class SessionManager {
   /**
    * Tells `listener` of every change to any session: each appended event, and
    * each change of status, mode, title, marks or open questions. Called
-   * synchronously where the change happens; a listener must be quick, and one
-   * that throws is skipped. Returns how to stop.
+   * synchronously where the change happens (an event that a listener appends
+   * while another is handed out, right after that one); a listener must be
+   * quick, and one that throws is skipped. Returns how to stop.
    */
   observe(listener: (change: SessionChange) => void): () => void {
     const own = (change: SessionChange) => listener(change);
@@ -1195,6 +1199,25 @@ export class SessionManager {
 
   private appendAndPublish(id: SessionId, kind: EventRecord["kind"], payload: unknown): EventRecord {
     const event = this.store.append(id, kind, payload);
+    // An event that a subscriber, watcher or observer appends while another is handed out goes to everyone
+    // after that one, not in the middle of it: the outermost call hands out every event in the order of the log.
+    this.toPublish.push(event);
+    if (!this.publishing) {
+      this.publishing = true;
+      try {
+        for (let next = this.toPublish.shift(); next !== undefined; next = this.toPublish.shift()) {
+          this.publish(next);
+        }
+      } finally {
+        this.publishing = false;
+      }
+    }
+    return event;
+  }
+
+  /** Hands one appended event to the session's subscribers, its watchers and every observer. */
+  private publish(event: EventRecord): void {
+    const id = event.sessionId;
     const session = this.live.get(id);
     if (session) {
       for (const subscriber of session.subscribers) {
@@ -1213,7 +1236,6 @@ export class SessionManager {
       }
     }
     this.changed({ sessionId: id, kind: "event", event });
-    return event;
   }
 
   /** Sets a session's status and tells the observers. */

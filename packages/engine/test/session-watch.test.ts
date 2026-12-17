@@ -188,6 +188,47 @@ describe("watch", () => {
     expect(watched.at(-1)).toBe("update");
   });
 
+  test("an event appended by a listener while another is handed out comes after it, to everyone", async () => {
+    const { manager, store } = setup();
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const asked: number[] = [];
+    const client: SessionClient = { onEvent: (event) => asked.push(event.seq), requestPermission: async () => ({ outcome: { outcome: "cancelled" } }) };
+    manager.attach(record.id, client);
+    asked.length = 0;
+    let inner: number | undefined;
+    let wroteInner = false;
+    // The first watcher, and an observer, each write once when they hear the first event.
+    const first = manager.watch(record.id, store.newestSeq(record.id), () => {
+      if (!wroteInner) {
+        wroteInner = true;
+        inner = manager.appendEvent(record.id, "update", chunk(record.id, "inner")).seq;
+      }
+    });
+    const seen: number[] = [];
+    const second = manager.watch(record.id, store.newestSeq(record.id), (event) => seen.push(event.seq));
+    const told: number[] = [];
+    let wrote = false;
+    const stop = manager.observe((change) => {
+      if (change.kind === "event") {
+        told.push(change.event.seq);
+        if (!wrote) {
+          wrote = true;
+          manager.appendEvent(record.id, "update", chunk(record.id, "from the observer"));
+        }
+      }
+    });
+    const outer = manager.appendEvent(record.id, "update", chunk(record.id, "outer")).seq;
+    const all = store.eventsAfter(record.id, outer - 1, Number.MAX_SAFE_INTEGER, 10).map((event) => event.seq);
+    expect(all).toHaveLength(3);
+    expect(inner).toBe(outer + 1);
+    expect(seen).toEqual(all);
+    expect(told).toEqual(all);
+    expect(asked).toEqual(all);
+    first.close();
+    second.close();
+    stop();
+  });
+
   test("a listener that throws breaks nothing", async () => {
     const { manager } = setup();
     const record = await manager.create({ cwd: "/tmp/repo" });
