@@ -21,13 +21,15 @@ private struct Story {
             add(.prompt, ["prompt": [["type": "text", "text": .string("ask \(turn)")]]])
             for step in 0..<Int.random(in: 0...9, using: &dice) {
                 if chance(3) { cuts.append(events.count) }
-                let name = "\(turn).\(step)"
+                // Some vendors count their calls from the start in each turn.
+                let name = chance(4) ? "call_\(step)" : "\(turn).\(step)"
                 switch Int.random(in: 0...9, using: &dice) {
                 case 0...2:
                     for word in 0..<Int.random(in: 1...4, using: &dice) {
                         update(["sessionUpdate": "agent_message_chunk", "messageId": .string(name), "content": ["type": "text", "text": .string(" \(word)")]])
                         // Something from before ends while the agent speaks.
                         if chance(4), let old = calls.randomElement(using: &dice) { end(old) }
+                        if chance(9) { update(["sessionUpdate": "plan", "entries": [["content": .string("\(name) \(word)"), "status": "completed"]]]) }
                     }
                 case 3...5:
                     calls.append(name)
@@ -37,7 +39,12 @@ private struct Story {
                 case 6:
                     update(["sessionUpdate": "plan", "entries": [["content": .string(name), "status": "pending"]]])
                 case 7: add(.checks, .null)
-                case 8: if let old = calls.randomElement(using: &dice) { end(old) }
+                case 8:
+                    if let old = calls.randomElement(using: &dice) {
+                        end(old)
+                        // An id that is used again can only be told apart when its call is announced first.
+                        if chance(3), !old.hasPrefix("call_") { ask(about: old, isAnswered: !chance(2)) }
+                    }
                 default:
                     update(["sessionUpdate": "usage_update", "used": .integer(seq), "size": 1000])
                     update(["sessionUpdate": "available_commands_update", "availableCommands": [["name": .string(name)]]])
@@ -70,9 +77,10 @@ private struct Story {
         update(.object(fields))
     }
 
-    private mutating func ask(about call: String) {
+    private mutating func ask(about call: String, isAnswered: Bool = true) {
         add(.permissionRequested, ["toolCall": ["toolCallId": .string(call)], "options": [["optionId": "y", "kind": "allow_once"], ["optionId": "n", "kind": "reject_once"]]])
-        add(.permissionResolved, ["toolCallId": .string(call), "outcome": ["outcome": "selected", "optionId": chance(2) ? "y" : "n"], "by": "human"])
+        if !isAnswered { return }
+        add(.permissionResolved, ["requestSeq": .integer(seq), "toolCallId": .string(call), "outcome": ["outcome": "selected", "optionId": chance(2) ? "y" : "n"], "by": "human"])
     }
 
     /// Events as monadd sends them in a page: the pieces of a message that follow each other as one.
@@ -95,7 +103,7 @@ private struct Story {
 
 @Suite struct ArrivalTests {
     /// What someone sees who was there from the beginning is what everyone else sees.
-    @Test(arguments: 1...300) func theSameLogGivesTheSameRowsByEveryWay(seed: UInt64) async throws {
+    @Test(arguments: 1...500) func theSameLogGivesTheSameRowsByEveryWay(seed: UInt64) async throws {
         let story = Story(seed: seed)
         let expected = build(story.events)
         var dice = Dice(state: seed &* 7919)

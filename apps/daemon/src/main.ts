@@ -1,19 +1,24 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  appConfigPath,
   daemonInfoPath,
   daemonPidPath,
   deriveMountToken,
   ensureAuthToken,
   monadStateDir,
+  replaceOwnFile,
   SessionManager,
   SessionStore,
 } from "@aaroncx/engine";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { createBackendFactory, createClaudeBackend } from "@aaroncx/backends";
 import { createNativeBackend, httpChecksCaller, reapNativeLeftovers } from "@aaroncx/backends/native";
-import type { DaemonInfo } from "@aaroncx/protocol";
+import { APP_DEFAULT_PORT, type DaemonInfo } from "@aaroncx/protocol";
 import { createDaemonAgentFactory } from "./acp-agent.ts";
+import { AppDoor } from "./app/door.ts";
+import { createAppControlRoute } from "./app/master.ts";
+import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { createControlHandler } from "./control.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 
@@ -21,6 +26,7 @@ const VERSION = "0.1.0";
 
 interface Flags {
   port: number;
+  appPort: number;
   db?: string;
   foreground: boolean;
 }
@@ -29,34 +35,41 @@ function usage(): string {
   return [
     "monadd: the monad daemon. Serves ACP on /acp and the control API on /v1/*.",
     "",
-    "Usage: monadd [--port N] [--db PATH] [--foreground]",
+    "Usage: monadd [--port N] [--app-port N] [--db PATH] [--foreground]",
     "",
     "  --port N       TCP port on 127.0.0.1 (default 7331; 0 picks a free port)",
+    "  --app-port N   TCP port on 127.0.0.1 of the app listener, which runs only while",
+    `                 a pairing is open or a device is paired (default ${APP_DEFAULT_PORT}; 0 picks one)`,
     "  --db PATH      SQLite database path (default $MONAD_HOME/monad.db)",
     "  --foreground   run in the foreground (monadd always does; the flag is",
     "                 accepted so supervisors can pass it explicitly)",
     "  --version      print the version and exit",
     "",
-    "State lives under $MONAD_HOME (default ~/.monad): monad.db, token,",
+    "State lives under $MONAD_HOME (default ~/.monad): monad.db, token, app.json,",
     "monadd.pid, monadd.json, logs/, scratch/.",
   ].join("\n");
 }
 
+function parsePort(flag: string, value: string | undefined): number {
+  const port = Number(value);
+  if (value === undefined || value.trim() === "" || !Number.isInteger(port) || port < 0 || port > 65535) {
+    console.error(`monadd: invalid ${flag} ${value ?? "(missing)"}`);
+    process.exit(2);
+  }
+  return port;
+}
+
 function parseFlags(argv: string[]): Flags {
-  const flags: Flags = { port: 7331, foreground: false };
+  const flags: Flags = { port: 7331, appPort: APP_DEFAULT_PORT, foreground: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     switch (arg) {
-      case "--port": {
-        const value = argv[++i];
-        const port = Number(value);
-        if (!Number.isInteger(port) || port < 0 || port > 65535) {
-          console.error(`monadd: invalid --port ${value ?? "(missing)"}`);
-          process.exit(2);
-        }
-        flags.port = port;
+      case "--port":
+        flags.port = parsePort(arg, argv[++i]);
         break;
-      }
+      case "--app-port":
+        flags.appPort = parsePort(arg, argv[++i]);
+        break;
       case "--db": {
         const value = argv[++i];
         if (!value) {
@@ -98,12 +111,27 @@ if (process.env.MONAD_SANDBOX !== undefined) {
 const flags = parseFlags(process.argv.slice(2));
 
 const stateDir = monadStateDir();
+// The app listener's test mode opens it to software keys and requests without Tailscale's headers: never in
+// the state directory where a real monadd keeps its real devices (decision record 0014).
+const testMode = appTestMode();
+if (testMode && isDefaultStateDir(stateDir)) {
+  console.error(
+    `monadd: refusing to start: ${APP_TEST_ENV}=1 is for tests, and needs a MONAD_HOME of its own, never ~/.monad.`,
+  );
+  process.exit(2);
+}
+if (testMode) {
+  console.error(
+    `monadd: ${APP_TEST_ENV}=1: TEST MODE. The app listener accepts its loopback Host, requests without Tailscale's headers and software keys. Never run a monadd that serves a real phone like this.`,
+  );
+}
 mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 const logDir = join(stateDir, "logs");
 mkdirSync(logDir, { recursive: true, mode: 0o700 });
 
 const token = ensureAuthToken(join(stateDir, "token"));
-const store = new SessionStore({ dbPath: flags.db ?? join(stateDir, "monad.db") });
+const dbPath = flags.db ?? join(stateDir, "monad.db");
+const store = new SessionStore({ dbPath });
 // The bound port is only known after listen(); backends start later (first
 // session/new at the earliest), so the checksMcp thunk is safe by then.
 const bound: { port?: number } = {};
@@ -145,6 +173,17 @@ const sseGraceEnv = Number(process.env.MONAD_SSE_GRACE_MS ?? "");
 // which authenticate themselves against that session's mount token and
 // refuse the daemon token), then the authenticated /v1/* control API.
 const mcpRoute = createMcpRoute({ manager, daemonToken: token });
+// The phone's door: a listener of its own with its own routes, on only while a pairing is open or a device
+// is paired (decision record 0014). Its port goes into monadd.json while it listens.
+const door = new AppDoor({
+  dbPath,
+  configPath: appConfigPath(),
+  port: flags.appPort,
+  testMode,
+  version: VERSION,
+  onListening: (appPort) => writeDaemonInfo(appPort),
+});
+const appControlRoute = createAppControlRoute(door);
 const controlHandler = createControlHandler({
   manager,
   version: VERSION,
@@ -161,7 +200,7 @@ const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: 
   // check must not run in front of it (decision record 0009).
   selfAuthenticated: isMcpMountPath,
   fallback: (req, res) => {
-    if (mcpRoute(req, res)) {
+    if (mcpRoute(req, res) || appControlRoute(req, res)) {
       return;
     }
     controlHandler(req, res);
@@ -192,13 +231,34 @@ if (!anotherMonaddServes()) {
 
 const infoPath = daemonInfoPath();
 const pidPath = daemonPidPath();
-const info: DaemonInfo = { port, pid: process.pid, startedAt: startedAt.toISOString() };
-writeFileSync(infoPath, `${JSON.stringify(info, null, 2)}\n`, { mode: 0o600 });
+let shuttingDown = false;
+/** monadd.json: where this monadd serves, with the app listener's port while it listens. */
+function writeDaemonInfo(appPort: number | undefined): void {
+  if (shuttingDown) {
+    return;
+  }
+  const info: DaemonInfo = {
+    port,
+    pid: process.pid,
+    startedAt: startedAt.toISOString(),
+    ...(appPort === undefined ? {} : { appPort }),
+  };
+  const text = `${JSON.stringify(info, null, 2)}\n`;
+  try {
+    // Rewritten while monadd runs, whenever the app listener starts or stops: a command line that read half of
+    // it would think no monadd runs and start another.
+    replaceOwnFile(infoPath, text);
+  } catch {
+    // Windows can refuse to replace a file that another process has open at that moment; in place beats stale.
+    writeFileSync(infoPath, text, { mode: 0o600 });
+  }
+}
+writeDaemonInfo(door.port);
 writeFileSync(pidPath, `${process.pid}\n`, { mode: 0o600 });
 
 console.log(`monadd ${VERSION} listening on http://127.0.0.1:${port} (state: ${stateDir})`);
-
-let shuttingDown = false;
+// Listens at once when a device is paired already; a port that is taken is logged, and monadd goes on.
+await door.start();
 
 /**
  * The daemon's one graceful shutdown, whatever asked for it: POST
@@ -221,6 +281,7 @@ async function shutdown(reason: string): Promise<void> {
       }
     }
     await manager.shutdown().catch(() => {});
+    await door.close().catch(() => {});
     await server.close().catch(() => {});
     store.close();
   } finally {

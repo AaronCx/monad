@@ -1,3 +1,5 @@
+import Foundation
+
 /// What changed in a file, line by line, with a little of what did not.
 public struct LineDiff: Hashable, Sendable {
     public struct Line: Hashable, Sendable {
@@ -30,12 +32,23 @@ public struct LineDiff: Hashable, Sendable {
 
     /// `skipped`: how many lines of the file are before both texts.
     public init(from old: String?, to new: String, context: Int = 3, skipped: Int = 0) {
-        let before = Self.lines(old ?? "")
-        let after = Self.lines(new)
+        // Each line that is another one gets a number, once, and then only the numbers are compared: two lines can begin with
+        // the same thousand letters.
+        var numbers: [Source: Int] = [:]
+        func lines(_ text: String) -> [(text: Substring, end: Source.End, number: Int)] {
+            Self.lines(text).map { line in
+                let next = numbers.count
+                let number = numbers[line.source, default: next]
+                if number == next { numbers[line.source] = next }
+                return (line.source.text, line.end, number)
+            }
+        }
+        let before = lines(old ?? "")
+        let after = lines(new)
         var start = 0
-        while start < before.count, start < after.count, before[start] == after[start] { start += 1 }
+        while start < before.count, start < after.count, before[start].number == after[start].number { start += 1 }
         var end = 0
-        while end < before.count - start, end < after.count - start, before[before.count - 1 - end] == after[after.count - 1 - end] { end += 1 }
+        while end < before.count - start, end < after.count - start, before[before.count - 1 - end].number == after[after.count - 1 - end].number { end += 1 }
         let gone = Array(before[start..<(before.count - end)])
         let come = Array(after[start..<(after.count - end)])
 
@@ -66,37 +79,49 @@ public struct LineDiff: Hashable, Sendable {
     }
 
     /// A line and how it ends. Two are the same when their bytes are: Swift also calls two letters the same that look it.
-    private struct Source: Equatable {
+    private struct Source: Hashable {
         enum End { case none, feed, returnAndFeed }
         var text: Substring
-        var end: End
 
-        static func == (a: Source, b: Source) -> Bool { a.text.utf8.elementsEqual(b.text.utf8) }
+        static func == (a: Source, b: Source) -> Bool {
+            a.text.utf8.withContiguousStorageIfAvailable { a in
+                b.text.utf8.withContiguousStorageIfAvailable { b in
+                    a.count == b.count && (a.isEmpty || memcmp(a.baseAddress!, b.baseAddress!, a.count) == 0)
+                }
+            }?.flatMap(\.self) ?? a.text.utf8.elementsEqual(b.text.utf8)
+        }
+
+        func hash(into hasher: inout Hasher) {
+            let isDone: Void? = text.utf8.withContiguousStorageIfAvailable { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+            if isDone == nil { Array(text.utf8).withUnsafeBytes { hasher.combine(bytes: $0) } }
+        }
     }
 
-    private static func lines(_ text: String) -> [Source] {
-        var lines: [Source] = []
+    private static func lines(_ text: String) -> [(source: Source, end: Source.End)] {
+        var lines: [(source: Source, end: Source.End)] = []
         let bytes = text.utf8
         var start = bytes.startIndex
         while start < bytes.endIndex {
             guard let feed = bytes[start...].firstIndex(of: 0x0A) else {
-                lines.append(Source(text: text[start...], end: .none))
+                lines.append((Source(text: text[start...]), .none))
                 break
             }
             let last = feed > start ? bytes.index(before: feed) : feed
             let isPair = last < feed && bytes[last] == 0x0D
-            lines.append(Source(text: text[start..<(isPair ? last : feed)], end: isPair ? .returnAndFeed : .feed))
+            lines.append((Source(text: text[start..<(isPair ? last : feed)]), isPair ? .returnAndFeed : .feed))
             start = bytes.index(after: feed)
         }
         return lines
     }
 
-    private static func middle(_ gone: [Source], _ come: [Source], oldStart: Int, newStart: Int) -> [Line] {
+    private static func middle(
+        _ gone: [(text: Substring, end: Source.End, number: Int)], _ come: [(text: Substring, end: Source.End, number: Int)], oldStart: Int, newStart: Int
+    ) -> [Line] {
         var removals: Set<Int> = Set(gone.indices)
         var insertions: Set<Int> = Set(come.indices)
         if gone.count <= limit, come.count <= limit {
             (removals, insertions) = ([], [])
-            for change in come.difference(from: gone) {
+            for change in come.map(\.number).difference(from: gone.map(\.number)) {
                 switch change {
                 case .remove(let offset, _, _): removals.insert(offset)
                 case .insert(let offset, _, _): insertions.insert(offset)

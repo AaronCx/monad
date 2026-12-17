@@ -1,0 +1,62 @@
+import type { Terminal } from "../../src/terminal.ts";
+
+/** An answer: a line, undefined for Ctrl-C, or a function that answers once the question is asked. */
+export type Answer = string | undefined | ((question: string, signal?: AbortSignal) => Promise<string | undefined>);
+
+/** A terminal for tests: it keeps what was written and answers questions from a script. */
+export class FakeTerminal implements Terminal {
+  readonly interactive: boolean;
+  output = "";
+  readonly questions: string[] = [];
+  readonly typed: (string | undefined)[] = [];
+  private readonly answers: Answer[];
+  private readonly width: number | undefined;
+  private interrupt: (() => void) | undefined;
+
+  constructor(options: { interactive?: boolean; answers?: Answer[]; columns?: number } = {}) {
+    this.interactive = options.interactive ?? true;
+    this.answers = [...(options.answers ?? [])];
+    this.width = options.columns;
+  }
+
+  columns(): number | undefined {
+    return this.width;
+  }
+
+  write(text: string): void {
+    this.output += text;
+  }
+
+  async ask(question: string, signal?: AbortSignal): Promise<string | undefined> {
+    this.questions.push(question);
+    this.output += question;
+    if (this.answers.length === 0) {
+      throw new Error(`no answer scripted for: ${question}`);
+    }
+    const next = this.answers.shift();
+    const answer = typeof next === "function" ? await next(question, signal) : next;
+    // What the person types is not in `output`: that holds only what the program wrote.
+    this.typed.push(answer);
+    this.output += "\n";
+    return signal?.aborted ? undefined : answer;
+  }
+
+  onInterrupt(handler: () => void): () => void {
+    this.interrupt = handler;
+    return () => {
+      this.interrupt = undefined;
+    };
+  }
+
+  /** Ctrl-C while no question is open. */
+  pressCtrlC(): void {
+    this.interrupt?.();
+  }
+}
+
+/** Waits until `signal` aborts: a person who never types. */
+export function never(_question: string, signal?: AbortSignal): Promise<undefined> {
+  return new Promise((resolve) => {
+    signal?.addEventListener("abort", () => resolve(undefined), { once: true });
+  });
+}

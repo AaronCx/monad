@@ -19,6 +19,10 @@ The daemon speaks the Agent Client Protocol (ACP) on both sides.
   extension) can therefore drive monad with a stdio bridge, for free.
 - What ACP does not cover (cross-repo session listing, webhook-triggered sessions, check
   results) goes in a small control API beside it, not in a new protocol.
+- The phone app is the exception: it speaks a small API of its own, plain JSON and one event
+  stream, on a listener of its own (decision record 0014), because a phone loses every
+  connection soon after it leaves the screen and an ACP permission question belongs to one live
+  connection.
 - A session can also run on monad's own agent loop, the native loop (decision record 0011),
   instead of a vendor agent. It runs inside monadd, calls a model server over HTTP, and writes
   the same ACP updates and permission requests a vendor sends, so a client tells the two apart
@@ -176,8 +180,9 @@ through the same code path.
 - `apps/daemon` (`@aaroncx/monadd`, binary `monadd`): owns sessions, the event log, the
   permission policy, the ACP HTTP server, and the control API.
 - `apps/cli` (`@aaroncx/monad`, binary `monad`): thin ACP client over HTTP; also provides
-  `monad acp-stdio`, the bridge editors spawn, and `monad exec`, which runs one native session in
-  its own process with no daemon.
+  `monad acp-stdio`, the bridge editors spawn, `monad exec`, which runs one native session in
+  its own process with no daemon, and `monad device`, which pairs phones and publishes their door
+  (below).
 - `packages/protocol` (`@aaroncx/protocol`): shared zod schemas, session and event types,
   control API types.
 - `packages/engine` (`@aaroncx/engine`): sessions, event log, policy, transport adapter. The
@@ -276,10 +281,66 @@ scripts). The four command overrides are split on whitespace, so each takes a si
 whole command line such as `bun fake-gh.ts`. `MONAD_GH_BIN` and `MONAD_BUN_BIN` first take a
 value that names an existing file as that one path, so theirs can contain a space;
 `MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can
-hold a path that contains a space. `MONAD_SANDBOX` is a gate, not an override: `monad exec
+hold a path that contains a space. `MONAD_TAILSCALE_BIN` swaps the `tailscale` that `monad device
+expose` and `unexpose` run, the same way as `MONAD_GH_BIN` (tests point it at a fake). `MONAD_APP_TEST=1`
+is the app door's test mode (below). `MONAD_SANDBOX` is a gate, not an override: `monad exec
 --policy sandbox` needs it set to `1`, and monadd refuses to start when it is set at all. With
 `HTTP_PROXY` set, `NO_PROXY` must name 127.0.0.1, or the CLI refuses to talk to monadd, and the host
 of a plain http model server on loopback, or a native session that uses it does not start.
+
+## The app door
+
+A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
+`monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
+listener is never published. The app listener runs only while a pairing is open or a device is paired,
+and has its own six routes under `/app/v1` (pair, collect the token, a nonce, the machine, a stream,
+remove itself); nothing of the master listener exists on it, and everything else is 404. A request to
+switch protocols (Upgrade) or for a tunnel (CONNECT) is cut on both listeners. Every other request
+meets the same filters first (Host exactly the saved address, no browser headers, no Funnel, a Tailscale
+login), then the device token, then a signature where the route declares one. A phone holds a token of
+its own, of which monad keeps only the SHA-256 (`DeviceStore`, tables `app_devices` and `app_audit` in
+monad's database), and a P-256 key that signs what changes the computer. `$MONAD_HOME/app.json` holds the
+machine id and the public address. The master listener gained the `/v1/app` routes that open and confirm
+a pairing and list and revoke devices, and a check of its own before the token: Host must be `127.0.0.1`,
+`localhost` or `[::1]` with its port, and a request with `Origin` or `Sec-Fetch-Site` is refused. Pairing,
+the token, the signed text, `MONAD_APP_TEST=1` (the test mode, refused in the default state directory) and
+what this does not protect against are in decision record 0014.
+
+Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine>.<tailnet>.ts.net:7443`:
+
+- `POST /app/v1/pair` and `POST /app/v1/pair/token` (the second signed by the phone's key), only while a
+  pairing is live;
+- `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`, with the
+  device token.
+
+The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE
+/v1/app/pairing/<id>`, `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`), `GET /v1/app/devices`,
+`DELETE /v1/app/devices/<id>`. The schemas of both are in `packages/protocol/src/app.ts`, with the test
+vectors for the phone in `app-vectors.json` beside it.
+
+The command line (`apps/cli/src/device.ts`), against the local monadd:
+
+- `monad device expose [--yes] [--app-port N]` (`expose.ts`, `tailscale.ts`) finds `tailscale`
+  (`MONAD_TAILSCALE_BIN`, PATH, the macOS app's binary, `%ProgramFiles%\Tailscale\tailscale.exe`), reads
+  the machine's DNS name from `tailscale status --json`, refuses when Tailscale is not running, when the
+  tailnet gives no HTTPS certificates (and says where to switch them on), when Funnel is on for port 7443
+  or the port serves something else (`tailscale serve status --json`). It says that the certificate puts the
+  machine's name in the public certificate logs for good and that only devices of the same tailnet can
+  connect, asks, prints and runs `tailscale serve --bg --https=7443 http://127.0.0.1:<app port>` (7443 is
+  a port Funnel cannot use), writes the address into `app.json`, and fetches it once, because the first
+  connection waits for the certificate. The app port is `--app-port`, else the one in `monadd.json`, else
+  7332. `monad device unexpose` runs `tailscale serve --https=7443 off` when the port forwards to
+  127.0.0.1, leaves any other serve alone, and removes the address.
+- `monad device pair [--name <text>]` (`pair.ts`) needs a terminal on stdin and stdout. It opens a
+  pairing, draws the link as a QR code (`qr.ts`, byte mode, level L or M; `qr-terminal.ts`, half blocks,
+  black on white from the fixed part of the 256-colour palette, about 61 columns for a typical link, a
+  narrower quiet zone or the link alone in a narrower window), prints the link under it and the minutes
+  left, and reads the pairing's state every second. When a phone has asked it shows the phone's name and
+  asks for the six digits the phone shows; it never shows digits itself. Ctrl-C cancels the pairing. Exit
+  0 when paired, 1 when the pairing failed, 130 when it was cancelled. `--name` sets the name the phone
+  shows for this computer, in `app.json`.
+- `monad device list` and `monad device revoke <name or id>`; a name two phones share is asked about,
+  or refused without a terminal.
 
 ## The native loop in monadd
 

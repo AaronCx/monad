@@ -31,6 +31,7 @@ import {
   type AcpServerOptions,
 } from "@agentclientprotocol/sdk/experimental/server";
 import { checkBearer } from "../auth.ts";
+import { cutProtocolSwitches, loopbackRequestRefusal } from "../http-guard.ts";
 
 // Client-side transport, re-exported for the CLI and tests so they never
 // touch the experimental paths directly.
@@ -141,6 +142,8 @@ export function createAcpHttpServer(
   const sseReceivers = new Map<string, number>();
   const graceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let serverClosed = false;
+  /** Known once listen() resolves; no request arrives before. */
+  let boundPort = -1;
 
   function reapConnection(connectionId: string): void {
     graceTimers.delete(connectionId);
@@ -213,6 +216,13 @@ export function createAcpHttpServer(
   }
 
   const nodeServer: Server = createServer((req, res) => {
+    // Before the token and before any route, self-authenticated ones included (decision record 0014): a
+    // browser page, or a name rebound to 127.0.0.1, never reaches either.
+    const refusal = loopbackRequestRefusal(req.rawHeaders, boundPort);
+    if (refusal) {
+      sendJson(res, refusal.status, { error: refusal.error });
+      return;
+    }
     const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
     if (options.selfAuthenticated?.(pathname) === true) {
       if (options.fallback) {
@@ -242,6 +252,7 @@ export function createAcpHttpServer(
     }
     sendJson(res, 404, { error: "not found" });
   });
+  cutProtocolSwitches(nodeServer);
 
   return {
     listen(port: number, host = "127.0.0.1") {
@@ -254,6 +265,7 @@ export function createAcpHttpServer(
             reject(new Error("unexpected server address"));
             return;
           }
+          boundPort = address.port;
           resolve({ port: address.port, host: address.address });
         });
       });

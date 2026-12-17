@@ -181,6 +181,33 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(third.map(\.id) == ["s"])
     }
 
+    /// One row that cannot be read costs its conversation, which comes again, and nothing else.
+    @Test func oneBadRowCostsOneConversation() async throws {
+        let store = try MachineStore(file: temporaryFile())
+        for id in ["a", "b"] {
+            await store.begin(id, with: EventPage(events: [asks(1, "go")], isFirst: true))
+            try await store.save([summary(id)])
+            try await store.save(draft: "unsent", for: id)
+            try await store.release(id)
+        }
+        try await store.spoil("a")
+        await #expect(throws: MachineStore.Missing()) { try await store.rows(of: "a") }
+        #expect(try await store.place(of: "a") == nil)
+        #expect(try await store.draft(for: "a") == "unsent")
+        #expect(try await store.rows(of: "b").count == 1)
+        #expect(try await store.sessions().count == 2)
+    }
+
+    /// A page that was asked for before the copy was made anew does not fit to the new one.
+    @Test func aPageForAnotherPlaceIsNotTaken() async throws {
+        let store = try MachineStore()
+        let events = (1...100).map { asks($0, "\($0)") }
+        await store.begin("s", with: EventPage(events: Array(events[89...]), isFirst: false))
+        await store.begin("s", with: EventPage(events: Array(events[95...]), isFirst: false))
+        await #expect(throws: MachineStore.Moved()) { try await store.prepend(EventPage(events: Array(events[79..<89]), isFirst: false), to: "s", before: 90) }
+        #expect(try await store.rows(of: "s").map(\.position) == Array(96...100))
+    }
+
     /// A full disk takes nothing, and everything goes on in memory.
     @Test func aFullDiskHidesNothing() async throws {
         let store = try MachineStore(file: temporaryFile())
@@ -440,6 +467,64 @@ private actor Machine: SessionSource {
         try await eventually("the end") { await seen.isOver }
         #expect(await machine.pages == [nil])
         #expect(await screen(seen.items) == build(events + [asks(100_000, "live")]))
+    }
+
+    /// The copy is lost again and again, also while older rows are asked for. It does not ask without a pause, and leaves nothing.
+    @Test func beginningAnewIsNotARace() async throws {
+        actor Slow: SessionSource {
+            private(set) var asked = 0
+            private(set) var open = 0
+            func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage {
+                asked += 1
+                try? await Task.sleep(for: .milliseconds(3))
+                return EventPage(events: (100...110).map { asks($0, "go") }, isFirst: false)
+            }
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+                open += 1
+                let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
+                out.onTermination = { _ in Task { await self.close() } }
+                return stream
+            }
+            private func close() { open -= 1 }
+        }
+        let machine = Slow()
+        let store = try MachineStore()
+        var backoff = Backoff()
+        (backoff.first, backoff.longest, backoff.random) = (.milliseconds(20), .milliseconds(40), { 1 })
+        let feed = SessionFeed(session: "s", source: machine, store: store, clock: ContinuousClock(), backoff: backoff)
+        let seen = Collector(feed.news)
+        await feed.start()
+        let started = ContinuousClock.now
+        while ContinuousClock.now - started < .milliseconds(400) {
+            try await store.forget(session: "s")
+            _ = try? await feed.older(than: 100)
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        await feed.stop()
+        try await eventually("the end") { await seen.isOver }
+        try await eventually("no connection") { await machine.open == 0 }
+        #expect(await seen.items.count { if case .reset = $0 { true } else { false } } < 25)
+    }
+
+    /// A new screen opens before the old one is closed. Each gets everything.
+    @Test func twoScreensOfOneSessionSeeTheSame() async throws {
+        let events = long(6)
+        let store = try MachineStore()
+        await store.begin("s", with: EventPage(events: Array(events[..<24]), isFirst: true))
+        let machines = [Machine(events, seed: 3), Machine(events, seed: 8)]
+        let feeds = machines.map { SessionFeed(session: "s", source: $0, store: store, clock: ContinuousClock(), backoff: quick(), gather: .milliseconds(1)) }
+        let seen = feeds.map { Collector($0.news) }
+        for feed in feeds { await feed.start() }
+        try await eventually("all of it") { try await store.place(of: "s")?.cursor == events.last?.seq }
+        // One more, which each hears of: what the other one took in comes with it.
+        for machine in machines { try await eventually("a connection that stays") { await machine.connections % 5 == 0 } }
+        for machine in machines { await machine.add(asks(100_000, "live")) }
+        let expected = build(events + [asks(100_000, "live")])
+        for (feed, seen) in zip(feeds, seen) {
+            try await eventually("the same rows") { await screen(seen.items) == expected }
+            await feed.stop()
+        }
+        #expect(try await store.rows(of: "s", limit: 1000) == expected)
     }
 
     @Test func saysWhenASessionIsGone() async throws {

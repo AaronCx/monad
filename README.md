@@ -12,8 +12,9 @@ attach, ls, acp-stdio), Claude via `claude-agent-acp`, sessions persisted in SQL
 deterministic check engine in `packages/checks`, served to every session as the `monad-checks` MCP
 server; git worktrees; `monad review <pr>` and `monad checks`. R1 so far: monad's own agent loop
 (the native loop, below), and Windows next to macOS and Linux in CI, not yet tried on a Windows PC
-outside it. Interfaces and storage are still unstable, there are no packaged releases yet (build
-from source with `bun run build`), and everything past R1 on the roadmap does not exist.
+outside it. Begun beyond R1: the phone's door in monadd and `monad device` (pairing, below). Interfaces
+and storage are still unstable, there are no packaged releases yet (build from source with
+`bun run build`), and the rest of the roadmap past R1 does not exist.
 `docs/status.md` says where the work stands, `docs/architecture.md` how it is built.
 
 ## How it works
@@ -29,7 +30,9 @@ from source with `bun run build`), and everything past R1 on the roadmap does no
   The native loop never uses a Claude or ChatGPT subscription. Subscriptions are reached only
   through the vendor's own agent over ACP (`claude-agent-acp`, `codex-acp`), which is the approved
   path and keeps auth inside the vendor binary.
-- Local-first: one SQLite file under `~/.monad`, loopback only, zero telemetry, MIT.
+- Local-first: one SQLite file under `~/.monad`, loopback only, zero telemetry, MIT. A phone gets in
+  only through `tailscale serve` inside your own tailnet, which `monad device expose` switches on when
+  you run it.
 
 ## Reviewing a pull request
 
@@ -137,6 +140,25 @@ process, with no daemon, prints the transcript, then one JSON summary line. `--p
 allows every tool call without asking and runs only with `MONAD_SANDBOX=1`, inside a disposable
 container; monadd refuses to start with that variable set. Decision record 0011 has the details.
 
+## Pairing a phone
+
+The computer's side exists; the iPhone app that uses it is still being built (the roadmap's R2 and R4).
+
+```
+monad device expose              # once per computer: publish monad's door for phones; asks first
+monad device pair                # a code to scan; you type here the six digits the phone shows
+monad device list
+monad device revoke <name or id>
+monad device unexpose
+```
+
+`expose` needs Tailscale with MagicDNS and HTTPS certificates on in your tailnet. It says that the
+certificate puts this machine's name in the public certificate logs for good, asks, and runs
+`tailscale serve --bg --https=7443 http://127.0.0.1:7332`. Only devices of your own tailnet can reach
+that address, and of those only paired phones get in. The daemon's own token never leaves the computer.
+For a lost phone, run `monad device revoke` on each computer and remove the phone from your tailnet.
+Decision record 0014 has the design, and what it does not protect against.
+
 ## Honest limitations
 
 - monad's review reads attacker-controlled text: the diff, the PR title, and the PR body all
@@ -186,16 +208,20 @@ In progress:
   request supplied, and the native loop have landed. Being built: a scoreboard that runs the native
   loop and other open harnesses on Terminal-Bench with the same local model, and an improvement loop
   that keeps a change to the native loop only when the scoreboard says so.
+- **R2, reach any machine from the phone,** built together with **R4, the iOS client** (native
+  SwiftUI), ahead of R3. Built so far, not yet released: monadd's second listener on loopback with a
+  small API of its own for the phone (plain JSON and one event stream, not ACP, decision record 0014),
+  published inside your tailnet by `tailscale serve` on a port Funnel cannot use; a token per phone from
+  pairing with a QR code and six digits you type on the computer, never the daemon's own token; a key on
+  the phone that signs what changes the computer; `monad device pair`, `list`, `revoke`, `expose` and
+  `unexpose`. Still to come: sessions, questions and models over that API, a registry of repositories so
+  a phone can open a session in any of them on any paired machine, wake-on-LAN for a sleeping PC sent by
+  a machine on the same network that is always on, notifications through a channel you already run, and
+  the app itself.
 
 Next, in this order:
 
-- **R2, reach any machine from the phone:** the daemon listens on the Tailscale interface, with a
-  token per device from a QR pairing flow, never the daemon's own token; a registry of repositories,
-  so a phone can open a session in any of them on any paired machine; wake-on-LAN for a sleeping PC,
-  sent by a machine on the same network that is always on; notifications through a channel you already
-  run, not a new cloud service.
 - **R3, desktop and web client:** one client codebase over the daemon's ACP over HTTP.
-- **R4, iOS client:** native SwiftUI over the same protocol.
 - **R5, the GitHub App:** reviews triggered by GitHub, Check Runs and review comments.
 
 Ongoing: the improvement loop from R1, and Codex and Gemini over ACP.

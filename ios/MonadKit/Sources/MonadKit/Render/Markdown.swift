@@ -37,13 +37,20 @@ public struct MarkdownBlock: Hashable, Sendable, Identifiable {
 public struct MarkdownDocument: Sendable {
     /// Bytes. No one writes a paragraph like this, and a hostile one costs no more than this with every word.
     static let longest = 8000
-    /// How much further a line has to go on before it is cut.
-    private static let longestRest = 200
+    /// How much further a line has to go on before it is cut. One that opens a block of code is never longer.
+    private static let longestRest = 2000
 
     private var source = ""
     private var finished: [MarkdownBlock] = []
-    /// The number of the last finished item of a list that can go on.
-    private var number: ListNumber?
+    /// What the last finished part leaves for the next one.
+    private var carried = Carried()
+
+    private struct Carried {
+        /// The number of the last item of a list that can go on.
+        var number: ListNumber?
+        /// The first two lines of a table that was cut because it is long.
+        var table: Substring?
+    }
     /// Where the part starts that is not finished, in UTF-8 bytes.
     private var openAt = 0
     private var open: [MarkdownBlock] = []
@@ -59,45 +66,53 @@ public struct MarkdownDocument: Sendable {
         // A carriage return and a line feed are one character in Swift, and no line end to what is below.
         let text = text.utf8.contains(0x0D) ? text.replacing("\r\n", with: "\n") : text
         if text == source { return }
-        if !text.utf8.starts(with: source.utf8) { (finished, openAt, number) = ([], 0, nil) }
+        if !text.utf8.starts(with: source.utf8) { (finished, openAt, carried) = ([], 0, Carried()) }
         source = text
         let start = text.utf8.index(text.startIndex, offsetBy: openAt)
-        let parts = Self.parts(of: text[start...])
+        let parts = Self.parts(of: text[start...], after: carried.table)
         for part in parts.dropLast() {
-            finished += Self.blocks(of: part, from: finished.count, after: &number)
+            finished += Self.blocks(of: part, from: finished.count, after: &carried.number, table: carried.table)
+            if case .prose(_, let goesOn) = part { carried.table = goesOn } else { carried.table = nil }
             openAt += part.length
         }
-        var last = number
-        open = parts.last.map { Self.blocks(of: $0, from: finished.count, after: &last) } ?? []
+        var last = carried.number
+        open = parts.last.map { Self.blocks(of: $0, from: finished.count, after: &last, table: carried.table) } ?? []
     }
 
     // MARK: Parts
 
     private enum Part {
-        case prose(Substring)
-        case code(language: String?, text: String, isClosed: Bool, isInList: Bool, length: Int)
+        /// `table`: the head of the table that goes on in the next part.
+        case prose(Substring, table: Substring?)
+        /// `item`: the mark of a list that it begins beside, with its number.
+        case code(language: String?, text: String, isClosed: Bool, isInList: Bool, item: (number: ListNumber?, width: Int)?, length: Int)
 
         var length: Int {
             switch self {
-            case .prose(let text): text.utf8.count
-            case .code(_, _, _, _, let length): length
+            case .prose(let text, _): text.utf8.count
+            case .code(_, _, _, _, _, let length): length
             }
         }
     }
 
     /// Cuts a text where no later word can change what is before: at fences of code, at what comes to the margin after a blank
     /// line, and at the items of a list.
-    private static func parts(of text: Substring) -> [Part] {
+    private static func parts(of text: Substring, after table: Substring?) -> [Part] {
         var parts: [Part] = []
         var proseStart = text.startIndex
         var lineStart = text.startIndex
         var afterBlank = false
-        func endProse(at end: String.Index) {
-            if proseStart < end { parts.append(.prose(text[proseStart..<end])) }
+        var head = table
+        func endProse(at end: String.Index, isCut: Bool = false) {
+            if proseStart < end {
+                let part = text[proseStart..<end]
+                head = isCut ? tableHead(atEndOf: part, after: head) : nil
+                parts.append(.prose(part, table: head))
+            }
             proseStart = end
         }
         while lineStart < text.endIndex {
-            if text.utf8.distance(from: proseStart, to: lineStart) >= longest { endProse(at: lineStart) }
+            if text.utf8.distance(from: proseStart, to: lineStart) >= longest { endProse(at: lineStart, isCut: true) }
             let lineEnd = text.utf8[lineStart...].firstIndex(of: 0x0A) ?? text.endIndex
             let next = lineEnd < text.endIndex ? text.utf8.index(after: lineEnd) : lineEnd
             let line = text[lineStart..<lineEnd]
@@ -105,15 +120,20 @@ public struct MarkdownDocument: Sendable {
                 endProse(at: lineStart)
                 let (code, end, isClosed) = fence.body(in: text, from: next)
                 parts.append(
-                    .code(language: fence.language, text: code, isClosed: isClosed, isInList: fence.indent > 0, length: text[lineStart..<end].utf8.count))
-                (proseStart, lineStart, afterBlank) = (end, end, false)
+                    .code(
+                        language: fence.language, text: code, isClosed: isClosed, isInList: fence.indent > 0, item: nil, length: text[lineStart..<end].utf8.count))
+                (proseStart, lineStart, afterBlank, head) = (end, end, false, nil)
                 continue
             }
             let item = ListNumber.mark(of: line)
-            if let item, let fence = Fence(line.dropFirst(item.width)), lineEnd < text.endIndex {
+            if let item, var fence = Fence(line.dropFirst(item.width)), lineEnd < text.endIndex {
                 // Code that begins beside the mark of an item. What closes it opens nothing.
-                if afterBlank || startsItem(text[proseStart...]) { endProse(at: lineStart) }
-                (lineStart, afterBlank) = (fence.body(in: text, from: next).end, false)
+                endProse(at: lineStart)
+                fence.indent += item.width
+                let (code, end, isClosed) = fence.body(in: text, from: next)
+                parts.append(
+                    .code(language: fence.language, text: code, isClosed: isClosed, isInList: true, item: item, length: text[lineStart..<end].utf8.count))
+                (proseStart, lineStart, afterBlank, head) = (end, end, false, nil)
                 continue
             }
             if line.allSatisfy(\.isWhitespace) {
@@ -134,8 +154,21 @@ public struct MarkdownDocument: Sendable {
         return parts
     }
 
+    /// The first two lines of the table that a part ends in, if it does.
+    private static func tableHead(atEndOf part: Substring, after head: Substring?) -> Substring? {
+        let lines = part.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+        func isRule(_ line: Substring) -> Bool { line.contains("-") && line.allSatisfy { "|-: ".contains($0) } }
+        guard lines.allSatisfy({ $0.utf8.count < longestRest }) else { return nil }
+        let rows = lines.reversed().prefix { $0.contains("|") }.reversed()
+        for (first, second) in zip(rows, rows.dropFirst()) where !isRule(first) && isRule(second) {
+            return part[first.startIndex..<part.utf8.index(after: second.endIndex)]
+        }
+        return rows.count == lines.count ? head : nil
+    }
+
     private struct Fence {
-        let indent: Int
+        /// How many spaces of each line are not of the code.
+        var indent: Int
         let mark: Character
         let count: Int
         let language: String?
@@ -155,22 +188,29 @@ public struct MarkdownDocument: Sendable {
 
         /// The lines up to the fence that closes it, or up to the end.
         func body(in text: Substring, from start: String.Index) -> (code: String, end: String.Index, isClosed: Bool) {
-            var code = ""
+            // In bytes: an open block is read again with every word.
+            let bytes = text.utf8
+            let mark = self.mark.asciiValue ?? 0
+            var code: [UInt8] = []
+            code.reserveCapacity(bytes.distance(from: start, to: bytes.endIndex))
             var at = start
-            while at < text.endIndex {
-                let lineEnd = text[at...].firstIndex(of: "\n") ?? text.endIndex
-                let next = lineEnd < text.endIndex ? text.index(after: lineEnd) : lineEnd
-                let content = text[at..<lineEnd].drop { $0 == " " }
-                let closing = content.prefix { $0 == mark }.count
-                if closing >= count, content.dropFirst(closing).allSatisfy(\.isWhitespace) {
-                    return (code.hasSuffix("\n") ? String(code.dropLast()) : code, next, true)
+            while at < bytes.endIndex {
+                let lineEnd = bytes[at...].firstIndex(of: 0x0A) ?? bytes.endIndex
+                let next = lineEnd < bytes.endIndex ? bytes.index(after: lineEnd) : lineEnd
+                let content = bytes[at..<lineEnd].drop { $0 == 0x20 }
+                if content.first == mark {
+                    let closing = content.prefix { $0 == mark }.count
+                    if closing >= count, content.dropFirst(closing).allSatisfy({ $0 == 0x20 || $0 == 0x09 }) {
+                        if code.last == 0x0A { code.removeLast() }
+                        return (String(decoding: code, as: UTF8.self), next, true)
+                    }
                 }
-                var line = text[at..<next]
-                for _ in 0..<indent where line.first == " " { line = line.dropFirst() }
+                var line = bytes[at..<next]
+                for _ in 0..<indent where line.first == 0x20 { line = line.dropFirst() }
                 code += line
                 at = next
             }
-            return (code, text.endIndex, false)
+            return (String(decoding: code, as: UTF8.self), bytes.endIndex, false)
         }
     }
 
@@ -205,21 +245,58 @@ public struct MarkdownDocument: Sendable {
 
     // MARK: Blocks
 
-    private static func blocks(of part: Part, from id: Int, after number: inout ListNumber?) -> [MarkdownBlock] {
+    private static func blocks(of part: Part, from id: Int, after number: inout ListNumber?, table: Substring?) -> [MarkdownBlock] {
         switch part {
-        case .code(let language, let text, let isClosed, let isInList, _):
-            if !isInList { number = nil }
-            return [MarkdownBlock(id: id, kind: .code(language: language, isClosed: isClosed), text: AttributedString(text))]
-        case .prose(let text):
-            var blocks = parse(String(text))
+        case .code(let language, let text, let isClosed, let isInList, let item, _):
+            var block = MarkdownBlock(id: id, kind: .code(language: language, isClosed: isClosed), text: AttributedString(text))
+            if let item {
+                number = count(item.number, after: number)
+                block.listDepth = 1
+                block.mark = number.map { .number($0.value) } ?? .bullet
+            } else if !isInList {
+                number = nil
+            }
+            return [block]
+        case .prose(let text, _):
+            // What comes first in a long table is said again above its next part.
+            let goesOn = text.prefix { $0 != "\n" }.contains("|")
+            var blocks = parse((goesOn ? table.map(String.init) ?? "" : "") + text)
             for index in blocks.indices { blocks[index].id = id + index }
             // The items of a list count on from its first, whatever is written in front of them.
-            var own = ListNumber.mark(of: text)?.number
-            if let last = number, own?.delimiter == last.delimiter { own?.value = last.value + 1 }
+            let own = count(ListNumber.mark(of: text)?.number, after: number)
             if let own, blocks.first?.listDepth == 1, case .number = blocks.first?.mark { blocks[0].mark = .number(own.value) }
             number = own
             return blocks
         }
+    }
+
+    private static func count(_ own: ListNumber?, after last: ListNumber?) -> ListNumber? {
+        guard let own, let last, own.delimiter == last.delimiter else { return own }
+        return ListNumber(value: last.value + 1, delimiter: own.delimiter)
+    }
+
+    /// The target of a link, written by itself, would be taken in and never shown: `[a]: https://example.com "any words"`.
+    /// So it is no target but text.
+    private static func showingTargets(_ text: String) -> String {
+        guard text.utf8.contains(0x5B), text.contains("]:") else { return text }
+        let bytes = Array(text.utf8)
+        var out: [UInt8] = []
+        var isAtStart = true
+        for (index, byte) in bytes.enumerated() {
+            if byte == 0x0A {
+                isAtStart = true
+            } else if isAtStart, byte == 0x5B {
+                isAtStart = false
+                // A label has no more than 999 letters.
+                var end = index + 1
+                while end < min(bytes.count, index + 4000), bytes[end] != 0x5D { end += bytes[end] == 0x5C ? 2 : 1 }
+                if end + 1 < bytes.count, bytes[end] == 0x5D, bytes[end + 1] == 0x3A { out.append(0x5C) }
+            } else if isAtStart, !" \t>-*+.)0123456789".utf8.contains(byte) {
+                isAtStart = false
+            }
+            out.append(byte)
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 
     private static func parse(_ text: String) -> [MarkdownBlock] {
@@ -229,12 +306,11 @@ public struct MarkdownDocument: Sendable {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false, interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
         let raw = [MarkdownBlock(id: 0, kind: .paragraph, text: AttributedString(text))]
-        guard var parsed = try? AttributedString(markdown: text, options: options) else { return raw }
+        guard var parsed = try? AttributedString(markdown: showingTargets(text), options: options) else { return raw }
         Self.nameHosts(in: &parsed)
         var reader = IntentReader()
         for (intent, range) in parsed.runs[\.presentationIntent] { reader.take(intent, AttributedString(parsed[range])) }
         let blocks = reader.finish()
-        // A text of nothing but the targets of links shows nothing.
         return blocks.isEmpty ? raw : blocks
     }
 

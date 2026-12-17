@@ -46,6 +46,10 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
     private var isStopped = false
     /// The store lost its copy, so the feed has to begin with a new one.
     private var startsAnew = false
+    /// How often that happened without anything arriving in between.
+    private var starts = 0
+    /// How far the screen is, in the changes of the store.
+    private var seen = 0
     private var context: ContextUse?
     private var commands: [SlashCommand]?
 
@@ -66,7 +70,10 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
 
     public func start() {
         guard loop == nil, !isStopped else { return }
-        loop = Task { await run() }
+        loop = Task {
+            await store.hold(session)
+            await run()
+        }
     }
 
     /// Leaves the conversation, with everything on disk and no connection left, however far it had come.
@@ -77,7 +84,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         await stream?.stop()
         await loop?.value
         await flush()
-        try? await store.release(session)
+        if loop != nil { try? await store.release(session) }
         out.finish()
     }
 
@@ -96,7 +103,14 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
                 if !known.isEmpty { return MachineStore.Older(rows: known) }
                 guard try await store.place(of: session)?.hasStart != true else { return MachineStore.Older() }
                 let page = try await source.events(of: session, before: before, limit: limit)
-                let found = try await store.prepend(page, to: session)
+                let found: MachineStore.Older
+                do {
+                    found = try await store.prepend(page, to: session, before: position)
+                } catch let moved as MachineStore.Moved {
+                    // Another call was faster, or the copy is a new one, and then the screen hears of it.
+                    if try await store.rows(of: session, before: position, limit: 1).isEmpty { throw moved }
+                    continue
+                }
                 // A page can be full of events that nobody sees.
                 guard found.rows.isEmpty, !page.isFirst, let first = page.events.first?.seq, first < before else { return found }
                 before = first
@@ -110,6 +124,8 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
     private func run() async {
         repeat {
             startsAnew = false
+            if starts > 0 { try? await clock.sleep(for: backoff.delay(afterFailures: starts - 1)) }
+            starts += 1
             guard let cursor = await firstRows(), !isStopped else { return }
             let stream = ReconnectingStream(after: String(cursor), clock: clock, backoff: backoff) { [source, session] lastId in
                 try await source.openEvents(of: session, after: lastId.flatMap { Int64($0) } ?? cursor)
@@ -117,6 +133,8 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             self.stream = stream
             await stream.start()
             await read(stream)
+            // It can have ended for another reason than the stream.
+            await stream.stop()
         } while startsAnew && !isStopped
     }
 
@@ -148,7 +166,9 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
 
     /// What is on the phone, or else the newest page. Gives where to go on, or nil when it was stopped.
     private func firstRows() async -> Int64? {
+        let count = await store.changeCount
         if let place = try? await store.place(of: session), let rows = try? await store.rows(of: session) {
+            seen = count
             out.yield(.reset(rows))
             await tellState()
             return place.cursor
@@ -158,11 +178,13 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             do {
                 let page = try await source.events(of: session, before: nil, limit: 300)
                 if isStopped { return nil }
+                // One change. Whatever someone else does meanwhile comes with the next events.
+                seen = await store.changeCount + 1
                 out.yield(.reset(await store.begin(session, with: page)))
                 await tellState()
-                return try await store.place(of: session)?.cursor ?? 0
+                return page.events.last?.seq ?? 0
             } catch {
-                let failure = error as? MachineFailure ?? .unreadable(error.localizedDescription)
+                let failure = error
                 if failure.isFinal {
                     out.yield(.ended(failure))
                     return nil
@@ -206,7 +228,9 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         let events = waiting
         waiting = []
         do {
-            let rows = try await store.apply(events, to: session)
+            let (rows, count) = try await store.apply(events, to: session, since: seen)
+            seen = count
+            starts = 0
             if !rows.isEmpty { out.yield(.rows(rows)) }
         } catch is MachineStore.Missing {
             await beginAnew()

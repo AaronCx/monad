@@ -8,14 +8,36 @@ import Testing
 private struct Vectors: Decodable {
     struct Signed: Decodable, CustomTestStringConvertible {
         var name, method, target, machineId, subjectId, nonce, body, bodySha256, text, signature: String
+        /// Of another key than the one above all of them.
+        var publicKey: String?
         var valid: Bool
         var testDescription: String { name }
     }
     struct Digits: Decodable { var secret, publicKey, digits: String }
+    struct Headers: Decodable { var nonce, signature: String }
+    struct Keys: Decodable {
+        struct Wrong: Decodable { var name, value: String }
+        var valid: [String]
+        var invalid: [Wrong]
+    }
+    struct Tokens: Decodable {
+        struct Good: Decodable { var token, deviceId: String }
+        var valid: [Good]
+        var invalid: [String]
+    }
+    struct Names: Decodable {
+        struct Good: Decodable { var raw, name: String }
+        var valid: [Good]
+        var invalid: [String]
+    }
 
+    var headers: Headers
     var publicKey: String
     var signatures: [Signed]
     var digits: [Digits]
+    var publicKeys: Keys
+    var tokens: Tokens
+    var names: Names
 
     static let all = try! JSONDecoder().decode(Vectors.self, from: fixture("app-vectors"))
 }
@@ -28,7 +50,7 @@ private struct Vectors: Decodable {
         #expect(fields.bodySha256 == vector.bodySha256)
         let text = try #require(fields.text)
         #expect(text == vector.text)
-        let key = try P256.Signing.PublicKey(x963Representation: #require(Base64URL.decode(Vectors.all.publicKey)))
+        let key = try P256.Signing.PublicKey(x963Representation: #require(Base64URL.decode(vector.publicKey ?? Vectors.all.publicKey)))
         let signature = try P256.Signing.ECDSASignature(rawRepresentation: #require(Base64URL.decode(vector.signature)))
         #expect(key.isValidSignature(signature, for: Data(text.utf8)) == vector.valid)
     }
@@ -63,6 +85,45 @@ private struct Vectors: Decodable {
             #expect(fields.text == nil, "change \(index)")
             await #expect(throws: SigningFailure.unsignable) { try await SoftwareKey().sign(fields, reason: "") }
         }
+    }
+
+    /// The headers, the keys and the tokens, as monadd knows them.
+    @Test func theRestOfTheVectors() async throws {
+        let key = SoftwareKey()
+        let device = Vectors.all.tokens.valid[0]
+        let counter = Counter((200, #"{"nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}"#), (200, "{}"))
+        let credentials = Credentials(machineId: Vectors.all.signatures[0].machineId, address: "https://mac.example.ts.net:7332", deviceId: device.deviceId, token: device.token)
+        try await #require(MachineClient(credentials, key: key, transport: counter)).removeThisDevice()
+        #expect(counter.requests[1].value(forHTTPHeaderField: Vectors.all.headers.nonce) != nil)
+        #expect(counter.requests[1].value(forHTTPHeaderField: Vectors.all.headers.signature) != nil)
+        for text in Vectors.all.publicKeys.valid { #expect(throws: Never.self) { try P256.Signing.PublicKey(x963Representation: #require(Base64URL.decode(text))) } }
+        // What monadd refuses is nothing that the phone can have as its key.
+        for wrong in Vectors.all.publicKeys.invalid {
+            let key = Base64URL.decode(wrong.value).flatMap { try? P256.Signing.PublicKey(x963Representation: $0) }
+            #expect(key == nil || key?.x963Representation.count == 65 && Base64URL.encode(key!.x963Representation) != wrong.value, "\(wrong.name)")
+        }
+        // The client takes a token only for the device that it names.
+        func pair(_ token: String, _ id: String) async throws -> Credentials? {
+            let link = try #require(PairingLink(PairingLinkTests.good))
+            let body = try String(decoding: JSONEncoder().encode(["status": "paired", "deviceId": id, "token": token]), as: UTF8.self)
+            let answers = Counter((200, #"{"status":"requested","nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}"#), (200, body))
+            return try await PairingAttempt(link, name: "x", key: key, transport: answers).collect()
+        }
+        #expect(try await pair(device.token, device.deviceId)?.token == device.token)
+        for token in Vectors.all.tokens.invalid { await #expect(throws: MachineFailure.self, "\(token)") { try await pair(token, device.deviceId) } }
+    }
+
+    /// monadd refuses a name with something in it that nobody sees. The phone sends none.
+    @Test func thePhonesNameIsOneThatMonaddTakes() {
+        for name in Vectors.all.names.valid { #expect(Array(DeviceName.clean(name.raw).utf8) == Array(name.name.utf8), "\(name.raw.debugDescription)") }
+        for name in Vectors.all.names.invalid {
+            let clean = DeviceName.clean(name)
+            #expect(clean.utf8.elementsEqual(DeviceName.clean(clean).utf8) && !clean.isEmpty && !clean.utf8.elementsEqual(name.utf8), "\(name.debugDescription)")
+        }
+        #expect(DeviceName.clean("Kim\u{200B}s iPhone") == "Kims iPhone")
+        #expect(DeviceName.clean("phone\u{202E}kcab") == "phonekcab")
+        #expect(DeviceName.clean(" \u{200B} \u{3164}") == "iPhone")
+        #expect(DeviceName.clean(String(repeating: "\u{1F469}\u{200D}\u{1F4BB}", count: 20)).unicodeScalars.count == 39)
     }
 
     @Test func theSixDigitsAreThoseOfMonadd() throws {
