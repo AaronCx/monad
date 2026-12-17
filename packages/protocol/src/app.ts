@@ -22,7 +22,17 @@ export const APP_DEFAULT_PORT = 7332;
 export const FUNNEL_PORTS = [443, 8443, 10000] as const;
 export const PAIRING_LINK_PREFIX = "monad-pair://v1?";
 /** Phone-facing routes of this version: what GET /app/v1/machine says it can do. */
-export const APP_CAPABILITIES = ["pair-v1", "challenge-v1", "machine-v1", "stream-v1", "remove-self-v1"] as const;
+export const APP_CAPABILITIES = [
+  "pair-v1",
+  "challenge-v1",
+  "machine-v1",
+  "stream-v1",
+  "remove-self-v1",
+  // Milestone 3a: the list, the marks and the machine stream's sessions; pages and the stream of a log; search.
+  "sessions-v1",
+  "events-v1",
+  "search-v1",
+] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */
 export const APP_ERROR_CODES = [
@@ -40,6 +50,7 @@ export const APP_ERROR_CODES = [
   "pairing_used",
   "software_key_refused",
   "signature_invalid",
+  "too_many_streams",
   "internal",
 ] as const;
 export const AppErrorCodeSchema = z.enum(APP_ERROR_CODES);

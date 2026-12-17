@@ -175,6 +175,14 @@ from the log: `index_state` records how far each session is indexed, and a datab
 behind (or older than the index generation in `PRAGMA user_version`) is caught up at open
 through the same code path.
 
+A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
+table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
+turn ended, and which lists of commands and options are the newest. It is fed in the transaction of
+every append too, a streamed word in memory only, and a row that is missing or behind its log is
+brought up from the log at open; so the list reads no log (decision record 0014, "Reading"). The
+phone's marks, `pinned` and `archived`, are columns of `sessions`, set by a person and never
+activity.
+
 ## Layout
 
 - `apps/daemon` (`@aaroncx/monadd`, binary `monadd`): owns sessions, the event log, the
@@ -293,8 +301,9 @@ of a plain http model server on loopback, or a native session that uses it does 
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open or a device is paired,
-and has its own six routes under `/app/v1` (pair, collect the token, a nonce, the machine, a stream,
-remove itself); nothing of the master listener exists on it, and everything else is 404. A request to
+and has its own ten routes under `/app/v1` (pair, collect the token, a nonce, the machine, the machine
+stream, remove itself, and since milestone 3a the sessions, their marks, a session's log in pages or as a
+stream, and the search); nothing of the master listener exists on it, and everything else is 404. A request to
 switch protocols (Upgrade) or for a tunnel (CONNECT) is cut on both listeners. Every other request
 meets the same filters first (Host exactly the saved address, no browser headers, no Funnel, a Tailscale
 login), then the device token, then a signature where the route declares one. A phone holds a token of
@@ -311,7 +320,23 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
 - `POST /app/v1/pair` and `POST /app/v1/pair/token` (the second signed by the phone's key), only while a
   pairing is live;
 - `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`, with the
-  device token.
+  device token;
+- with the device token too, what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=`
+  (summaries, newest activity first, at most 100 a page), `GET /app/v1/sessions/<id>` (one summary),
+  `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
+  `archived`), `GET /app/v1/sessions/<id>/events?before=<seq|end>&limit=` (a page, the words of a message
+  joined, starting where a turn does), `GET /app/v1/sessions/<id>/events?after=<seq>` (every event after it,
+  then live, one `event: live` between the two, as `text/event-stream`), `GET /app/v1/search?q=&limit=`. The
+  machine stream says `hello`, then a `session` for each session that is not archived and whenever one
+  changes, and `session-gone`.
+
+A route declares the kind of each parameter of its path (a session id is a UUID, checked before the
+handler; the path is never decoded) and the schema of its query (a parameter it does not know, or one
+twice, is refused). A device holds at most 2 machine streams and 4 streams of logs; one more is refused
+with 429. A stream reads its backlog from the log as its connection takes it, and a phone for which more
+than 1 MiB waits is cut off and comes back by number. The streams follow sessions through
+`SessionManager.watch`, which is never a client: never asked a question, never handed a held one. Decision
+record 0014 has the rules, "Reading".
 
 The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE
 /v1/app/pairing/<id>`, `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`), `GET /v1/app/devices`,

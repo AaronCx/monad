@@ -82,16 +82,19 @@ const PROVENANCE_HEADER = /^\[message from (?:monad session |the human\b)/;
 const PLACEHOLDER_START = "[REDACTED:";
 
 /**
- * Cuts a title to MAX_DERIVED_TITLE_LENGTH code points, nothing appended. A
- * cut that lands inside a redaction placeholder drops the partial
- * placeholder, so a title never ends in half of one.
+ * Cuts a shown line to `max` code points, nothing appended. A cut that lands
+ * inside a redaction placeholder drops the partial placeholder, so a title or
+ * the last line of a session never ends in half of one.
  */
-function cutTitle(line: string): string {
-  const points = Array.from(line);
-  if (points.length <= MAX_DERIVED_TITLE_LENGTH) {
+export function cutShownLine(line: string, max: number): string {
+  if (line.length <= max) {
     return line;
   }
-  const cut = points.slice(0, MAX_DERIVED_TITLE_LENGTH).join("");
+  const points = Array.from(line);
+  if (points.length <= max) {
+    return line;
+  }
+  const cut = points.slice(0, max).join("");
   // `cut` is a prefix of `line`, so an index into one is an index into both.
   const open = cut.lastIndexOf("[");
   if (open !== -1 && !cut.includes("]", open) && line.startsWith(PLACEHOLDER_START, open)) {
@@ -135,7 +138,7 @@ export function deriveTitle(payload: unknown): string | undefined {
     if (shown.length === 0 || PROVENANCE_HEADER.test(shown)) {
       continue;
     }
-    const title = cutTitle(shown);
+    const title = cutShownLine(shown, MAX_DERIVED_TITLE_LENGTH);
     if (title.length > 0) {
       return title;
     }
@@ -450,6 +453,33 @@ const stem = (word: string) => {
   const root = word.replace(/(?:ings?|ed|ions?|ies|es|s|e|y)$/, "");
   return root.length >= 3 ? root : word;
 };
+
+/**
+ * The words of a query as foldedHasWords looks for them: without case or
+ * accents, each once, at most as many as a search reads, each after a space.
+ * Read once per search, not once per title.
+ */
+export function queryWords(query: string): string[] {
+  return [...new Set(queryParts(query).flatMap(({ words }) => words.map((word) => ` ${fold(word)}`)))];
+}
+
+/**
+ * The words of `text` without case or accents, each after a space (a folded
+ * word has none), for foldedHasWords: a title is folded once, not at every
+ * search. Empty for a text without a word.
+ */
+export function foldedWords(text: string): string {
+  return [...text.matchAll(WORD)].map(([word]) => ` ${fold(word)}`).join("");
+}
+
+/**
+ * Whether every one of `wanted` (queryWords) begins a word of `folded`
+ * (foldedWords): how a title is found, which is not in the index when a
+ * person set it. False when the query has no word.
+ */
+export function foldedHasWords(folded: string, wanted: readonly string[]): boolean {
+  return wanted.length > 0 && wanted.every((each) => folded.includes(each));
+}
 
 /**
  * The part of a row where most of the query's words are close together, as one

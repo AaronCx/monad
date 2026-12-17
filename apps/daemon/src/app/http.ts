@@ -23,15 +23,55 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   pairing_used: { status: 409, message: "This pairing code was already used by another device." },
   software_key_refused: { status: 403, message: "This computer accepts only a key kept in the phone's Secure Enclave." },
   signature_invalid: { status: 401, message: "The request's signature is not valid." },
+  too_many_streams: { status: 429, message: "This device has too many streams of this kind open. Close one first." },
   internal: { status: 500, message: "Something went wrong on the computer." },
 };
+
+/** A string with a lone surrogate, which JSON.stringify writes as an escape that decodes to the half again. */
+const HALF_ESCAPE = /\\ud[89a-f][0-9a-f]{2}/i;
+
+/** ES2024's methods, which the library types of this build do not name yet; Bun has them. */
+interface WellFormedText {
+  isWellFormed(): boolean;
+  toWellFormed(): string;
+}
+
+/** The text with every lone surrogate made U+FFFD. */
+export function wellFormedText(text: string): string {
+  const methods = text as unknown as WellFormedText;
+  return methods.isWellFormed() ? text : methods.toWellFormed();
+}
+
+/** `value` with every string and every key well formed: a lone surrogate becomes U+FFFD. The same value when nothing is. */
+export function wellFormed<T>(value: T): T {
+  if (typeof value === "string") {
+    return wellFormedText(value) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => wellFormed(item)) as T;
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [wellFormedText(key), wellFormed(item)])) as T;
+  }
+  return value;
+}
+
+/**
+ * JSON on one line in which every string is well formed: what a log holds can have half of an emoji, which
+ * JavaScript makes whenever it cuts a string, and a phone must not get that half back. Checked on the text, so
+ * that what is whole costs one look.
+ */
+export function wireJson(value: unknown): string {
+  const text = JSON.stringify(value);
+  return HALF_ESCAPE.test(text) ? JSON.stringify(wellFormed(value)) : text;
+}
 
 /** Writes a JSON answer once; a response that was answered or cut already is left alone. */
 export function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   if (res.headersSent || res.writableEnded || res.destroyed) {
     return;
   }
-  const text = JSON.stringify(body);
+  const text = wireJson(body);
   res.writeHead(status, {
     ...APP_HEADERS,
     "content-type": "application/json; charset=utf-8",

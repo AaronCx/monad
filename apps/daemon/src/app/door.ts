@@ -1,15 +1,25 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { hostname } from "node:os";
-import { type DeviceRecord, DeviceStore, ensureAppConfig, readAppConfig } from "@aaroncx/engine";
+import {
+  type DeviceRecord,
+  DeviceStore,
+  ensureAppConfig,
+  readAppConfig,
+  type SessionManager,
+  type SessionStore,
+} from "@aaroncx/engine";
 import { type AppConfig, type OpenPairingResponse, pairingLink, type PairingStatus } from "@aaroncx/protocol";
 import { DeviceConnections } from "./connections.ts";
 import { sendError, sendJson } from "./http.ts";
 import { FailureLimiter } from "./limiter.ts";
+import { openLogStream } from "./log-stream.ts";
+import { MachineFeed } from "./machine-feed.ts";
 import { NonceBook } from "./nonces.ts";
 import { PairingBook } from "./pairing.ts";
-import { APP_ROUTES, type AppRoute, type AppServices } from "./routes.ts";
+import { APP_ROUTES, type AppRoute, type AppServices, type StreamKind } from "./routes.ts";
 import { type AppServer, createAppServer } from "./server.ts";
-import { KEEPALIVE_MS, openDeviceStream } from "./stream.ts";
+import { AppSessions } from "./sessions.ts";
+import { type EventStreamDeps, KEEPALIVE_MS, openMachineStream } from "./stream.ts";
 
 export interface AppDoorOptions {
   /** monad's database; the door opens its own handle on it. */
@@ -24,6 +34,14 @@ export interface AppDoorOptions {
   /** How often a port that was taken is tried again while something needs the listener. */
   retryMs?: number;
   requestTimeoutMs?: number;
+  /** The sessions a phone reads: monadd's own manager and store. */
+  manager: SessionManager;
+  store: SessionStore;
+  /** For tests: how long the machine stream waits between two news of one session (500 ms). */
+  machineFeedIntervalMs?: number;
+  /** For tests: what may wait for a stream in monadd before it is cut off, and what goes to a connection at a time. */
+  streamWaitingLimit?: number;
+  streamHighWater?: number;
   /** For tests: another route table. monadd always serves APP_ROUTES. */
   routes?: readonly AppRoute[];
   log?: (line: string) => void;
@@ -50,9 +68,13 @@ export class AppDoor {
   readonly limiter = new FailureLimiter();
   /** Requests in flight and streams, per device. */
   readonly connections = new DeviceConnections();
-  /** Streams alone, for their cap per device. */
+  /** Machine streams alone, for their cap per device. */
   readonly streams = new DeviceConnections();
+  /** Streams of a session's log, for their cap per device. */
+  readonly logStreams = new DeviceConnections();
   readonly pairings: PairingBook;
+  readonly sessions: AppSessions;
+  readonly feed: MachineFeed;
   private server: AppServer | undefined;
   private listeningPort: number | undefined;
   private listenError: string | undefined;
@@ -65,6 +87,8 @@ export class AppDoor {
   constructor(private readonly options: AppDoorOptions) {
     this.log = options.log ?? ((line) => console.log(line));
     this.devices = new DeviceStore({ dbPath: options.dbPath });
+    this.sessions = new AppSessions(options.manager, options.store);
+    this.feed = new MachineFeed(options.manager, this.sessions, { intervalMs: options.machineFeedIntervalMs });
     this.pairings = new PairingBook({
       devices: this.devices,
       nonces: this.nonces,
@@ -73,7 +97,7 @@ export class AppDoor {
         void this.refresh();
       },
       onTokenReplaced: (deviceId) => {
-        this.streams.endDevice(deviceId);
+        this.endStreams(deviceId);
         this.connections.endDevice(deviceId);
       },
     });
@@ -181,7 +205,7 @@ export class AppDoor {
     }
     this.nonces.forget(deviceId);
     this.connections.endDevice(deviceId);
-    this.streams.endDevice(deviceId);
+    this.endStreams(deviceId);
     this.devices.audit(by === "self" ? "device_removed_self" : "device_revoked", {
       deviceId,
       detail: { name: device.name },
@@ -196,7 +220,26 @@ export class AppDoor {
     this.pairings.close();
     await this.queue;
     await this.stop();
+    this.feed.close();
     this.devices.close();
+  }
+
+  private endStreams(deviceId: string): void {
+    this.streams.endDevice(deviceId);
+    this.logStreams.endDevice(deviceId);
+  }
+
+  /** What a stream of a device needs: its signs of life, its device checked at each, and its place among its kind. */
+  private streamDeps(device: DeviceRecord, kind: StreamKind): EventStreamDeps {
+    const streams = kind === "machine" ? this.streams : this.logStreams;
+    return {
+      keepaliveMs: this.options.keepaliveMs ?? KEEPALIVE_MS,
+      stillPaired: () => this.devices.isActive(device.id),
+      seen: () => this.devices.touch(device.id),
+      track: (end) => streams.track(device.id, end),
+      waitingLimit: this.options.streamWaitingLimit,
+      highWater: this.options.streamHighWater,
+    };
   }
 
   private services(): AppServices {
@@ -206,14 +249,18 @@ export class AppDoor {
       devices: this.devices,
       pairings: this.pairings,
       nonces: this.nonces,
-      openStream: (req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string) => {
-        openDeviceStream(req, res, {
-          hello: { machineId, deviceId: device.id },
-          keepaliveMs: this.options.keepaliveMs ?? KEEPALIVE_MS,
-          stillPaired: () => this.devices.isActive(device.id),
-          seen: () => this.devices.touch(device.id),
-          streams: this.streams,
-        });
+      sessions: this.sessions,
+      streamCount: (deviceId, kind) => (kind === "machine" ? this.streams : this.logStreams).count(deviceId),
+      openMachineStream: (req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string) => {
+        openMachineStream(req, res, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine"));
+      },
+      openLogStream: (req: IncomingMessage, res: ServerResponse, device: DeviceRecord, sessionId: string, after: number) => {
+        openLogStream(
+          req,
+          res,
+          { manager: this.options.manager, store: this.options.store, id: sessionId, after },
+          this.streamDeps(device, "log"),
+        );
       },
       removeSelf: (device: DeviceRecord, res: ServerResponse) => {
         // Like a revocation, except that this request is answered first: ending the device's connections
@@ -224,7 +271,7 @@ export class AppDoor {
           return;
         }
         this.nonces.forget(device.id);
-        this.streams.endDevice(device.id);
+        this.endStreams(device.id);
         this.devices.audit("device_removed_self", { deviceId: device.id, detail: { name: device.name } });
         let refreshed = false;
         const refresh = (): void => {
@@ -299,6 +346,7 @@ export class AppDoor {
     this.server = undefined;
     this.listeningPort = undefined;
     this.streams.endAll();
+    this.logStreams.endAll();
     this.connections.endAll();
     await server.close();
     this.options.onListening?.(undefined);

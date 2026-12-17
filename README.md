@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.png" width="160" alt="The logo of monad: a ring of marbled paint around a white dot">
+</p>
+
 # monad
 
 One daemon for agentic coding and PR review.
@@ -12,9 +16,9 @@ attach, ls, acp-stdio), Claude via `claude-agent-acp`, sessions persisted in SQL
 deterministic check engine in `packages/checks`, served to every session as the `monad-checks` MCP
 server; git worktrees; `monad review <pr>` and `monad checks`. R1 so far: monad's own agent loop
 (the native loop, below), and Windows next to macOS and Linux in CI, not yet tried on a Windows PC
-outside it. Begun beyond R1: the phone's door in monadd and `monad device` (pairing, below). Interfaces
-and storage are still unstable, there are no packaged releases yet (build from source with
-`bun run build`), and the rest of the roadmap past R1 does not exist.
+outside it. Begun beyond R1: an iPhone app (below), of which the phone's door in monadd, pairing, the
+app's engine and reading sessions have landed. Interfaces and storage are still unstable, there are no
+packaged releases yet (build from source with `bun run build`), and the rest of the roadmap past R1 does not exist.
 `docs/status.md` says where the work stands, `docs/architecture.md` how it is built.
 
 ## How it works
@@ -140,9 +144,28 @@ process, with no daemon, prints the transcript, then one JSON summary line. `--p
 allows every tool call without asking and runs only with `MONAD_SANDBOX=1`, inside a disposable
 container; monadd refuses to start with that variable set. Decision record 0011 has the details.
 
-## Pairing a phone
+## The iPhone app
 
-The computer's side exists; the iPhone app that uses it is still being built (the roadmap's R2 and R4).
+Being built, not released, and not yet usable. It is meant to do from the phone what you do at the
+computer: follow your sessions live, start one on any of your paired machines, allow or deny a command,
+change the model, and see what was used. It talks to your own computers inside your own tailnet, and there
+is no server of ours in between.
+
+| Part | State |
+|---|---|
+| Pairing, and a listener in monadd for paired phones only | landed |
+| `ios/MonadKit`, the app's engine: live conversations, signed answers, the phone's copy | landed |
+| Reading over the phone's API: the list, live conversations, older pages, search, title, pin, archive | landed |
+| The screens, for iPhone and iPhone Duo (iOS 27.1 or later) | being built |
+| Starting sessions, questions, models and usage over the phone's API | next |
+
+An answer from the phone is signed by a key that never leaves it, over exactly the card that was shown.
+The phone can allow something once or deny it. "Always" stays with the computer. `ios/README.md` says how
+the app is built and tested.
+
+### Pairing a phone
+
+The computer's side works today, and the app that uses it is not released yet.
 
 ```
 monad device expose              # once per computer: publish monad's door for phones; asks first
@@ -214,10 +237,10 @@ In progress:
   published inside your tailnet by `tailscale serve` on a port Funnel cannot use; a token per phone from
   pairing with a QR code and six digits you type on the computer, never the daemon's own token; a key on
   the phone that signs what changes the computer; `monad device pair`, `list`, `revoke`, `expose` and
-  `unexpose`. Still to come: sessions, questions and models over that API, a registry of repositories so
-  a phone can open a session in any of them on any paired machine, wake-on-LAN for a sleeping PC sent by
-  a machine on the same network that is always on, notifications through a channel you already run, and
-  the app itself.
+  `unexpose`; reading sessions over that API, live and in pages; and the app's engine, `ios/MonadKit`. Still
+  to come: starting sessions, questions and models over that API, a registry of repositories so a phone can open a session in any of them on any paired machine,
+  wake-on-LAN for a sleeping PC sent by a machine on the same network that is always on, notifications
+  through a channel you already run, and the app's screens.
 
 Next, in this order:
 
