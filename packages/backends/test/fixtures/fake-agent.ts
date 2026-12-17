@@ -104,7 +104,11 @@
  * (default, opus, sonnet, haiku; current "default") and a select "effort"
  * whose values are the current model's (haiku has none but "default").
  * session/set_config_option refuses a value the option does not offer, and
- * answers with every option. --no-config-options leaves them out.
+ * answers with every option. --no-config-options leaves them out;
+ * --ignore-config-values answers set_config_option and keeps the old value.
+ * A prompt containing "fake-agent:switch-model=<model>" switches the
+ * session's model on the vendor's own, as the adapter can after a refusal or
+ * a model-list refresh, and says so with config_option_update.
  *
  *   --log=<file>   append one JSON line per process start, session/new,
  *                  session/load, session/set_config_option, session/prompt
@@ -132,6 +136,7 @@ const noMcpHttp = process.argv.includes("--no-mcp-http");
 const reviewBehavior = process.argv.includes("--review");
 const noModes = process.argv.includes("--no-modes");
 const noConfigOptions = process.argv.includes("--no-config-options");
+const ignoreConfigValues = process.argv.includes("--ignore-config-values");
 
 /** The value of a `--name=value` flag, or undefined when it is absent. */
 function flagValue(name: string): string | undefined {
@@ -758,6 +763,9 @@ const app = agent({ name: "fake-agent" })
     if (noConfigOptions || typeof value !== "string" || !offered.includes(value)) {
       throw RequestError.invalidParams(undefined, `Invalid value for ${configId}: ${String(value)}`);
     }
+    if (ignoreConfigValues) {
+      return configOptions(sessionId) as { configOptions: [] };
+    }
     configBySession.set(
       sessionId,
       configId === "model" ? { model: value, effort: efforts(value).includes(config.effort) ? config.effort : "default" } : { ...config, effort: value },
@@ -818,6 +826,14 @@ const app = agent({ name: "fake-agent" })
     recordCall(ctx.params.sessionId, "session/prompt");
     const config = configBySession.get(ctx.params.sessionId);
     log({ method: "session/prompt", sessionId: ctx.params.sessionId, text: promptText(ctx.params), ...config });
+    const switchTo = /fake-agent:switch-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
+    if (switchTo !== undefined && MODELS.includes(switchTo)) {
+      configBySession.set(ctx.params.sessionId, { model: switchTo, effort: "default" });
+      const { configOptions: options } = configOptions(ctx.params.sessionId);
+      if (options !== undefined) {
+        await notifyUpdate(ctx.client, ctx.params.sessionId, { sessionUpdate: "config_option_update", configOptions: options });
+      }
+    }
     const sleep = /fake-agent:sleep=(\d+)/.exec(promptText(ctx.params))?.[1];
     if (sleep !== undefined) {
       await Bun.sleep(Number(sleep));

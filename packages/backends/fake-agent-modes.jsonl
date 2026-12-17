@@ -1,0 +1,17 @@
+{"method":"session/set_mode","sessionId":"fake-vendor-c710679a-4461-4410-ba3e-943c82d9da3f","modeId":"default"}
+{"method":"session/prompt","sessionId":"fake-vendor-c710679a-4461-4410-ba3e-943c82d9da3f"}
+{"method":"session/set_mode","sessionId":"fake-vendor-6ddf40f4-2cd2-4563-9ee8-0054bf8f4bf3","modeId":"default"}
+{"method":"session/prompt","sessionId":"fake-vendor-6ddf40f4-2cd2-4563-9ee8-0054bf8f4bf3"}
+{"method":"session/set_mode","sessionId":"fake-vendor-9101f378-98ea-40da-8366-ef7f08294bf7","modeId":"default"}
+{"method":"session/prompt","sessionId":"fake-vendor-9101f378-98ea-40da-8366-ef7f08294bf7"}
+{"method":"session/set_mode","sessionId":"fake-vendor-4be31cea-d98b-4d3e-a99a-6fc887090bae","modeId":"default"}
+{"method":"session/prompt","sessionId":"fake-vendor-4be31cea-d98b-4d3e-a99a-6fc887090bae"}
+{"method":"session/set_mode","sessionId":"fake-vendor-4be31cea-d98b-4d3e-a99a-6fc887090bae","modeId":"default"}
+{"method":"session/prompt","sessionId":"fake-vendor-4be31cea-d98b-4d3e-a99a-6fc887090bae"}
+{"method":"session/set_mode","sessionId":"fake-vendor-0d93a02c-322b-46e3-848f-b0aa75a25170","modeId":"default"}
+{"method":"session/set_mode","sessionId":"fake-vendor-3a0eb849-c919-4030-935f-3957a068d810","modeId":"default"}
+{"method":"session/prompt","sessionId":"fake-vendor-3a0eb849-c919-4030-935f-3957a068d810"}
+{"method":"session/set_mode","sessionId":"fake-vendor-c89308cd-4408-4fa4-8598-c6e9f1ae2c65","modeId":"default"}
+{"method":"session/set_mode","sessionId":"fake-vendor-3275471d-d76c-4d90-857c-104a521bf6f2","modeId":"default"}
+{"method":"session/prompt","sessionId":"fake-vendor-3275471d-d76c-4d90-857c-104a521bf6f2"}
+{"method":"session/set_mode","sessionId":"fake-vendor-114fff77-243a-4c9a-b153-5bbb6d877e36","modeId":"default"}

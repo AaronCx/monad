@@ -187,6 +187,8 @@ export class AcpClientBackend implements SessionBackend {
    * session/new, session/load, session/set_config_option or config_option_update.
    */
   private configOptions?: SessionConfigOption[];
+  /** The model and effort the session keeps (applyOptions): set again before every prompt where the vendor left them. */
+  private wantedOptions?: { model?: string; effort?: string };
 
   private constructor(
     options: AcpClientBackendOptions,
@@ -367,9 +369,11 @@ export class AcpClientBackend implements SessionBackend {
    * (ACP session/set_config_option), the model first, because the efforts a vendor offers are the model's.
    * Called after every start and restore, before any prompt. A value the vendor does not offer, or one it does not
    * take, throws SessionOptionError: the session never runs on another model without a word. An absent value
-   * leaves the vendor's own.
+   * leaves the vendor's own. The values are kept, and set again before every prompt: the vendor can switch models
+   * on its own (after a refusal, or when its list of models changes), and the model shown must be the one that runs.
    */
   async applyOptions(wanted: { model?: string; effort?: string }): Promise<void> {
+    this.wantedOptions = wanted.model === undefined && wanted.effort === undefined ? undefined : wanted;
     const sessionId = this.requireVendorSessionId();
     for (const configId of ["model", "effort"] as const) {
       const value = wanted[configId];
@@ -428,6 +432,10 @@ export class AcpClientBackend implements SessionBackend {
 
   /** Forwards one prompt turn, rewriting monad id -> vendor id. */
   async prompt(params: PromptRequest): Promise<PromptResponse> {
+    if (this.wantedOptions !== undefined) {
+      // Sends nothing while the vendor still has them; a value it no longer offers fails the turn, with its reason.
+      await this.applyOptions(this.wantedOptions);
+    }
     return await this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
       sessionId: this.requireVendorSessionId(),

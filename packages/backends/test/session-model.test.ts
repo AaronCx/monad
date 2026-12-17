@@ -119,6 +119,41 @@ describe("Claude's model and effort", () => {
     expect(store.writing.catalog("claude-acp")).toMatchObject({ models: expect.arrayContaining([expect.objectContaining({ id: "sonnet" })]) });
   });
 
+  test("are set again before a prompt when the vendor changed them on its own, so the model shown is the one that runs", async () => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager, log } = setup(dir, store);
+    const record = await manager.create({ cwd: dir, model: "opus", effort: "high" });
+    await manager.prompt(record.id, say(record.id, "one"));
+    // The vendor switches to another model by itself during this turn, and says so.
+    await manager.prompt(record.id, say(record.id, "two fake-agent:switch-model=haiku"));
+    await manager.prompt(record.id, say(record.id, "three"));
+    const prompts = logged(log).filter((call) => call.method === "session/prompt");
+    expect(prompts.map((call) => [call.model, call.effort])).toEqual([
+      ["opus", "high"],
+      ["opus", "high"],
+      ["opus", "high"],
+    ]);
+    expect(store.get(record.id)).toMatchObject({ model: "opus", effort: "high" });
+  });
+
+  test("a vendor that answers a choice and keeps its own value stops the start", async () => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager, log } = setup(dir, store, "--ignore-config-values");
+    const record = manager.createRecord({ cwd: dir, model: "opus" });
+    let error: unknown;
+    try {
+      await manager.activate(record.id);
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(SessionOptionError);
+    expect((error as SessionOptionError).option).toBe("model");
+    expect(logged(log).filter((call) => call.method === "session/set_config_option")).toHaveLength(1);
+    expect(logged(log).filter((call) => call.method === "session/prompt")).toEqual([]);
+  });
+
   test("a vendor without config options refuses any choice, and takes none", async () => {
     const dir = tempDir();
     const store = fileStore(dir);
