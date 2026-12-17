@@ -104,11 +104,28 @@ describe("redactSecrets", () => {
     }
   });
 
+  test("two tokens of any kind in a row are both found", () => {
+    const header = j("eyJhbGciOiJIUzI1NiIs", "InR5cCI6IkpXVCJ9");
+    const jwt = `${header}.${j("eyJzdWIiOiIx", "MjM0NTY3ODkwIn0")}.${j("dozjgNryP4J3", "jVmNHl0w5N_X")}`;
+    const { text } = redactSecrets(`${jwt}${jwt} end`);
+    expect(text).toEndWith(" end");
+    expect(text).not.toContain("jVmNHl0w");
+    expect(text).not.toContain("dozjgNry");
+  });
+
   test("the end of a text that cuts a secret off is redacted, and words are not", () => {
     expect(redactSecrets(`use ${GITHUB_TOKEN.slice(0, 15)}`).text).toBe("use [REDACTED:cut-off]");
     expect(redactSecrets(`id ${AWS_KEY_ID.slice(0, 12)}`).text).toBe("id [REDACTED:cut-off]");
     expect(redactSecrets(`api_key: "Qw2Er9Ty4`).text).toBe("[REDACTED:cut-off]");
-    for (const words of ["a task-list", "use sk-learn", "the token = ", "AKIA", "see ghp_", 'he said "hello']) {
+    const aws = j("wJalrXUtnFEMI/", "K7MDENG/bPxRfi", "CYEXA");
+    for (const said of [`AWS_SECRET_ACCESS_KEY=${aws}`, `aws_secret_access_key = "${aws}`, `aws_secret: ${aws}\u2026`]) {
+      expect(redactSecrets(`export ${said}`).text).toStartWith("export [REDACTED:");
+      expect(redactSecrets(`export ${said}`).text).not.toContain(aws.slice(0, 8));
+    }
+    // An end in the middle counts where it is told.
+    const title = `curl ${GITHUB_TOKEN.slice(0, 15)}`;
+    expect(redactSecretsInWindow(`${title}\n/a/b`, 0, undefined, [title.length]).text).toBe("curl [REDACTED:cut-off]\n/a/b");
+    for (const words of ["a task-list", "use sk-learn", "the token = ", "AKIA", "see ghp_", 'he said "hello', "key = value", "token: abc", 'x = "a" and it is "b".']) {
       expect(redactSecrets(words).text).toBe(words);
     }
   });
@@ -121,6 +138,8 @@ describe("redactSecrets", () => {
     redactSecrets("ghp_".repeat(50_000));
     redactSecrets(`${GITHUB_TOKEN}`.repeat(5_000));
     redactSecrets("sk-ant-".repeat(30_000));
+    redactSecrets("redis://".repeat(30_000));
+    redactSecrets("token = ".repeat(30_000));
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 });

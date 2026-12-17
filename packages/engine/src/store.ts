@@ -81,6 +81,11 @@ export interface SearchOptions {
  */
 const CAPPED_SEARCH_SCAN = 5000;
 
+/** Whether another program held the database for longer than the busy timeout. */
+function isLock(error: unknown): boolean {
+  return /^SQLITE_(?:BUSY|LOCKED)/.test(reasonOf(error));
+}
+
 /** An error without its message, which can quote what was said: JSON's does. */
 function reasonOf(error: unknown): string {
   const { code, name } = error as { code?: unknown; name?: unknown };
@@ -375,6 +380,9 @@ export class SessionStore {
     this.searchable = false;
     this.indexCache.clear();
     console.warn(`monad: the session index failed and rests until the next start (${reasonOf(error)})`);
+    if (isLock(error)) {
+      return; // It is whole, and the next start goes on with it.
+    }
     try {
       this.db.exec("PRAGMA user_version = 0;");
     } catch {
@@ -455,6 +463,9 @@ export class SessionStore {
     } catch (error) {
       // What waits in memory may be ahead of what was rolled back.
       this.indexCache.delete(sessionId);
+      if (isLock(error)) {
+        throw error; // Another program writes. The index is not to blame, and the next append catches up.
+      }
       const event = write(false);
       this.stopIndexing(error);
       return event;
@@ -636,8 +647,17 @@ export class SessionStore {
         throw new Error(`resetTitle: unknown session ${id}`);
       }
       let title: string | undefined;
-      for (const event of this.replayKinds(id, ["prompt"])) {
-        title = deriveTitle(event.payload);
+      const prompts = this.db
+        .query<{ payload: string }, { id: string }>(
+          "SELECT payload FROM events WHERE session_id = $id AND kind = 'prompt' ORDER BY seq ASC",
+        )
+        .all({ id });
+      for (const { payload } of prompts) {
+        try {
+          title = deriveTitle(JSON.parse(payload));
+        } catch {
+          // One that cannot be read names nothing, and its error would quote it.
+        }
         if (title !== undefined) {
           break;
         }
@@ -707,9 +727,8 @@ export class SessionStore {
       });
       where.push(`kind IN (${names.join(", ")})`);
     }
-    let rows: SearchRow[];
     try {
-      rows = this.runSearch(where, params);
+      let rows = this.runSearch(where, params);
       // Every term must match by default, so a long question in plain words
       // finds nothing when no single row holds all of them. Only then, fall
       // back to rows matching any term; bm25 still ranks rows that match more
@@ -718,35 +737,37 @@ export class SessionStore {
       if (anyMatch !== undefined && anyMatch !== match) {
         rows = this.runSearch(where, { ...params, match: anyMatch });
       }
-    } catch (error) {
-      // toFtsQuery's output should never be a bad MATCH expression; if one
-      // ever is, a query the user typed is not a server error. Anything
-      // else (a locked or corrupt database) still throws.
-      if (error instanceof Error && /fts5: syntax error|unterminated string|malformed MATCH/i.test(error.message)) {
-        return [];
+      if (perSession !== undefined) {
+        const taken = new Map<string, number>();
+        rows = rows
+          .filter((row) => {
+            const count = taken.get(row.session_id) ?? 0;
+            taken.set(row.session_id, count + 1);
+            return count < perSession;
+          })
+          .slice(0, limit);
       }
-      throw error;
+      const text = this.db.query<{ text: string }, { rowid: number }>("SELECT text FROM search_fts WHERE rowid = $rowid");
+      return rows.map((row) => ({
+        sessionId: row.session_id,
+        kind: row.kind,
+        firstSeq: row.first_seq,
+        lastSeq: row.last_seq,
+        ts: row.ts,
+        snippet: snippetOf(text.get({ rowid: row.rowid })?.text ?? "", query),
+        rank: row.rank,
+      }));
+    } catch (error) {
+      if (isLock(error)) {
+        throw error;
+      }
+      // toFtsQuery's output should never be a bad MATCH expression; if one
+      // ever is, a query the user typed says nothing about the index.
+      if (!(error instanceof Error && /fts5: syntax error|unterminated string|malformed MATCH/i.test(error.message))) {
+        this.stopIndexing(error);
+      }
+      return [];
     }
-    if (perSession !== undefined) {
-      const taken = new Map<string, number>();
-      rows = rows
-        .filter((row) => {
-          const count = taken.get(row.session_id) ?? 0;
-          taken.set(row.session_id, count + 1);
-          return count < perSession;
-        })
-        .slice(0, limit);
-    }
-    const text = this.db.query<{ text: string }, { rowid: number }>("SELECT text FROM search_fts WHERE rowid = $rowid");
-    return rows.map((row) => ({
-      sessionId: row.session_id,
-      kind: row.kind,
-      firstSeq: row.first_seq,
-      lastSeq: row.last_seq,
-      ts: row.ts,
-      snippet: snippetOf(text.get({ rowid: row.rowid })?.text ?? "", query),
-      rank: row.rank,
-    }));
   }
 
   private runSearch(where: string[], params: Record<string, string | number>): SearchRow[] {

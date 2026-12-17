@@ -161,11 +161,12 @@ own: each turn rebuilds the model's messages from the log, which is how it survi
 restart.
 
 Three things are derived from the log, in the same transaction as every append (decision record
-0012; not for a store in memory, which is what `monad exec` uses): an SQLite FTS5 full-text index (prompts, agent text when its turn ends, tool call titles and paths,
-errors; every row carries its session id and seq range, and all text is passed through the
-secrets redactor before it is written), the repositories each session touched (resolved from
-tool call paths to their git toplevel, never guessed from the launch directory alone), and the
-session title (the first prompt's first line, or one set by hand). All three are rebuildable
+0012; not for a store in memory, which is what `monad exec` uses): an SQLite FTS5 full-text index
+(prompts, agent text when its turn ends, tool call titles and paths, errors; every row carries its
+session id and seq range, and all text is passed through the secrets redactor before it is
+written), the repositories each session touched (resolved from tool call paths to their git
+toplevel, never guessed from the launch directory alone), and the session title (the first
+prompt's first line, or one set by hand). All three are rebuildable
 from the log: `index_state` records how far each session is indexed, and a database that is
 behind (or older than the index generation in `PRAGMA user_version`) is caught up at open
 through the same code path.

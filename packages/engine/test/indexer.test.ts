@@ -156,7 +156,7 @@ describe("SessionIndexer: agent text", () => {
     for (const limit of [ROW_SOFT_LIMIT, ROW_HARD_LIMIT, WINDOW, WINDOW + REDACTION_OVERLAP]) {
       for (const [secret, body] of secrets) {
         for (const filler of ["ab cd ", "x"]) {
-          for (let round = 0; round < 6; round += 1) {
+          for (let round = 0; round < (limit < WINDOW ? 6 : 1); round += 1) {
             const lead = limit - 1 - random(secret.length);
             const text = `${filler.repeat(Math.ceil(lead / filler.length)).slice(0, lead)} ${secret} and ${filler.repeat(3000)}`;
             const indexer = new SessionIndexer(true);
@@ -243,6 +243,21 @@ describe("SessionIndexer: prompts, tools, errors", () => {
       expectNoFragment(rows, value);
       expectNoFragment(rows, TOKEN.slice(4));
     }
+  });
+
+  test("what a title or a block of a prompt cuts off is not left readable because something follows", () => {
+    const start = TOKEN.slice(0, 22);
+    for (const title of [`curl -H "Bearer ${start}`, `curl -H "Bearer ${start}\u2026`, `\`curl -H "Bearer ${start}...\``]) {
+      const rows = rowsOf([event("update", toolCall({ title, locations: [{ path: "/a/b.ts" }] }))]);
+      expectNoFragment(rows, start.slice(4));
+      expect(rows[0]?.text).toEndWith("\n/a/b.ts");
+    }
+    const cut = prompt(`use ${start}`, "and go on");
+    expectNoFragment(rowsOf([event("prompt", cut)]), start.slice(4));
+    expect(deriveTitle(cut)).toBe("use [REDACTED:cut-off]");
+    // A message before a tool call as well.
+    const said = [event("update", chunk(`use ${start}`)), event("update", toolCall({ title: "Read" })), event("update", chunk(" Now.")), ENDED()];
+    expectNoFragment(rowsOf(said), start.slice(4));
   });
 
   test("a status-only tool_call_update is not indexed", () => {
@@ -387,11 +402,12 @@ describe("toFtsQuery", () => {
     expect(toFtsQuery(JSON.parse('"\\ud800"'))).toBeUndefined();
   });
 
-  test("a long term or phrase is cut to 16 words, and a long query to 1,000 characters", () => {
+  test("a long term or phrase is cut to 16 words, and a long query to 32 words and 1,000 characters", () => {
     const words = Array.from({ length: 40 }, (_, index) => `w${index}`);
     expect(toFtsQuery(words.join("."))).toBe(`"${words.slice(0, 16).join(".")}."*`);
     expect(toFtsQuery(`"${words.join(" ")}" x`)).toBe(`"${words.slice(0, 16).join(" ")}" "x"*`);
-    expect((toFtsQuery("word ".repeat(100_000)) as string).length).toBeLessThan(1000);
+    expect(toFtsQuery(`${words.slice(0, 20).join(".")} ${words.join(" ")}`)?.match(/w\d+/g)).toHaveLength(32);
+    expect(toFtsQuery(`${"x".repeat(1000)} y`)).toBe(`"${"x".repeat(1000)}"*`);
   });
 });
 

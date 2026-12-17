@@ -256,6 +256,42 @@ describe("RepoResolver", () => {
     expect(resolver.resolve(join(repo, "src", "a.ts"))).toBe(repo);
   });
 
+  test.skipIf(process.platform === "win32")("nor is one reached in two steps, or through the .git file of a checkout", () => {
+    const parent = tempDir("monad-repos-");
+    const repo = makeRepo(parent, "alpha");
+    const mount = process.platform === "darwin" ? "home" : "net";
+    symlinkSync("/", join(repo, "root"));
+    symlinkSync(`/${mount}`, join(parent, "away"));
+    const checkout = join(parent, "checkout");
+    mkdirSync(checkout);
+    writeFileSync(join(checkout, ".git"), `gitdir: ${parent}/away/nobody/.git/worktrees/w\n`);
+    const resolver = new RepoResolver();
+    const started = performance.now();
+    for (let index = 0; index < 100; index += 1) {
+      expect(resolver.resolve(join(repo, "root", mount, `nobody${index}`, "a.ts"))).toBeUndefined();
+      expect(new RepoResolver().resolve(join(checkout, "a.ts"))).toBe(checkout);
+    }
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  test("a .git file that names another file has that left alone", () => {
+    const parent = tempDir("monad-repos-");
+    writeFileSync(join(parent, "private.txt"), "/nowhere/.git");
+    writeFileSync(join(parent, ".git"), `gitdir: ${join(parent, "private.txt")}\n`);
+    expect(new RepoResolver().resolve(join(parent, "a.ts"))).toBe(parent);
+  });
+
+  test("a deep folder takes no time worth noticing", () => {
+    const parent = tempDir("monad-repos-");
+    const deep = join(parent, ..."d".repeat(process.platform === "win32" ? 60 : 200));
+    mkdirSync(deep, { recursive: true });
+    const started = performance.now();
+    for (let index = 0; index < 10; index += 1) {
+      expect(new RepoResolver().resolve(join(deep, "a.ts"))).toBeUndefined();
+    }
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   test("the cache is bounded", () => {
     const parent = tempDir("monad-repos-");
     const repo = makeRepo(parent, "alpha");
@@ -388,9 +424,9 @@ describe("path extraction", () => {
           notebook_path: "/a/nb.ipynb",
           cwd: "/a",
           paths: ["/b/x", 7],
-          command: "ls /c",
+          command: "cd sub && ls",
         },
       }),
-    ).toEqual(["/a/one.ts", "/a/two.ts", "/a/three.ts", "rel/dir", "/a/nb.ipynb", "/a", "/b/x", "/c"]);
+    ).toEqual(["/a/one.ts", "/a/two.ts", "/a/three.ts", "rel/dir", "/a/nb.ipynb", "/a", "/b/x", "sub"]);
   });
 });

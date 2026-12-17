@@ -69,20 +69,80 @@ const REDACTION_PATTERNS: RedactionPattern[] = [
   ...SECRET_PATTERNS.map((p) => ({ id: slug(p.name), pattern: globalCopy(p.pattern) })),
 ];
 
-/**
- * What the end of a text may have cut off: a token with a prefix that only
- * tokens have, or an assignment whose quote never closes. Looked for in the
- * last CUT_OFF_LENGTH characters only, so that their `$` costs nothing.
- */
-const CUT_OFF: RegExp[] = [
-  /(?:gh[posr]_|github_pat_|sk_live_|sk_test_|sk-ant-|sk-proj-)[A-Za-z0-9_-]+$/,
-  /AKIA[0-9A-Z]+$/,
-  /(?:password|passwd|pwd|secret|token|api[_-]?key|aws_secret)\s*[=:]\s*["'][^"']+$/i,
+/** What a token starts with that nothing else starts with. */
+const TOKEN_PREFIXES = ["ghp_", "gho_", "ghs_", "ghr_", "github_pat_", "sk_live_", "sk_test_", "sk-ant-", "sk-proj-"];
+
+/** What an assignment of a secret calls it; a longer name before one it ends with. */
+const SECRET_NAMES = [
+  "aws_secret_access_key",
+  "aws_secret",
+  "password",
+  "passwd",
+  "pwd",
+  "secret",
+  "token",
+  "apikey",
+  "api_key",
+  "api-key",
 ];
+
+/** How far before an end the start of what it cuts off is looked for. */
 const CUT_OFF_LENGTH = 512;
 
-/** At least as long as what any token pattern starts with. */
-const LONGEST_PREFIX = 12;
+/** At least as long as what any pattern starts with; the header of a JWT is the longest. */
+const LONGEST_PREFIX = 40;
+
+/**
+ * Where a secret starts that `end` cuts off: a token with a known prefix, or
+ * an assignment whose quote never closes. An ellipsis there counts as a cut.
+ * Written out, because a pattern with `$` takes time with the square of a text
+ * that almost matches all the way.
+ */
+function cutOffStart(text: string, end: number): number | undefined {
+  const offset = Math.max(0, end - CUT_OFF_LENGTH);
+  const tail = text.slice(offset, end);
+  const back = (from: number, chars: RegExp) => {
+    let at = from;
+    while (at > 0 && chars.test(tail.charAt(at - 1))) {
+      at -= 1;
+    }
+    return at;
+  };
+  const starts: number[] = [];
+  // A title that was cut can also close what it opened.
+  const last = back(tail.length, /[\s.\u2026"'`)]/);
+  const word = back(last, /[A-Za-z0-9_-]/);
+  for (const prefix of TOKEN_PREFIXES) {
+    const at = tail.indexOf(prefix, word);
+    if (at !== -1 && at + prefix.length < last) {
+      starts.push(at);
+    }
+  }
+  const key = tail.indexOf("AKIA", word);
+  if (key !== -1 && /^[0-9A-Z]+$/.test(tail.slice(key + 4, last))) {
+    starts.push(key);
+  }
+  /** Where the name is that the value at `valueAt` is assigned to, if it is one of `names`. */
+  const assignedTo = (names: string[], valueAt: number): number[] => {
+    const sign = back(valueAt, /\s/) - 1;
+    if (!/[=:]/.test(tail.charAt(sign))) {
+      return [];
+    }
+    const nameEnd = back(sign, /\s/);
+    const name = names.find((each) => tail.slice(Math.max(0, nameEnd - each.length), nameEnd).toLowerCase() === each);
+    return name === undefined ? [] : [nameEnd - name.length];
+  };
+  const quote = Math.max(tail.lastIndexOf('"'), tail.lastIndexOf("'"));
+  if (quote !== -1 && quote < tail.length - 1) {
+    starts.push(...assignedTo(SECRET_NAMES, quote));
+  }
+  // The one that is a secret also without quotes.
+  const value = back(last, /[A-Za-z0-9/+]/);
+  if (value < last) {
+    starts.push(...assignedTo(SECRET_NAMES.slice(0, 2), value));
+  }
+  return starts.length === 0 ? undefined : offset + Math.min(...starts);
+}
 
 /**
  * Candidate runs for the entropy pass. `/`, `.`, `_` and `-` are deliberately
@@ -126,8 +186,12 @@ export interface SecretSpan {
  * pattern runs over the original text; spans that overlap or touch merge into
  * one, named by the span that starts first (on a tie, the earlier pattern,
  * so a named pattern beats the entropy pass).
+ *
+ * `ends` are places where something of its own ends: a title before paths, a
+ * block of a prompt. What such an end cuts off is found there as at the end
+ * of the text.
  */
-export function findSecretSpans(text: string): SecretSpan[] {
+export function findSecretSpans(text: string, ends: number[] = []): SecretSpan[] {
   const found: Array<SecretSpan & { order: number }> = [];
   REDACTION_PATTERNS.forEach(({ id, pattern }, order) => {
     pattern.lastIndex = 0;
@@ -149,11 +213,10 @@ export function findSecretSpans(text: string): SecretSpan[] {
       found.push({ start: match.index, end: match.index + match[0].length, id: "high-entropy", order: entropyOrder });
     }
   }
-  const tail = Math.max(0, text.length - CUT_OFF_LENGTH);
-  for (const pattern of CUT_OFF) {
-    const match = pattern.exec(text.slice(tail));
-    if (match) {
-      found.push({ start: tail + match.index, end: text.length, id: "cut-off", order: entropyOrder + 1 });
+  for (const end of [...ends.filter((each) => each < text.length), text.length]) {
+    const start = cutOffStart(text, end);
+    if (start !== undefined) {
+      found.push({ start, end, id: "cut-off", order: entropyOrder + 1 });
     }
   }
   found.sort((a, b) => a.start - b.start || a.order - b.order);
@@ -190,13 +253,18 @@ export function redactSecrets(text: string): RedactionResult {
  * index splits a long agent turn into rows) without a piece holding half a
  * token: redacted alone, neither half of a split token matches a pattern.
  */
-export function redactSecretsInWindow(text: string, start: number, end: number = text.length): RedactionResult {
+export function redactSecretsInWindow(
+  text: string,
+  start: number,
+  end: number = text.length,
+  ends: number[] = [],
+): RedactionResult {
   const from = Math.max(0, Math.min(start, text.length));
   const to = Math.max(from, Math.min(end, text.length));
   let out = "";
   let cursor = from;
   let redactions = 0;
-  for (const span of findSecretSpans(text)) {
+  for (const span of findSecretSpans(text, ends)) {
     if (span.end <= from || span.start >= to) {
       continue;
     }

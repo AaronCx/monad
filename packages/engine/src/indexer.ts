@@ -100,8 +100,12 @@ function cutTitle(line: string): string {
   return cut;
 }
 
-/** Controls, and the marks that make text run the other way: a title or a snippet could show as something else. */
-const UNSEEN = /[\p{Cc}\u2028\u2029\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]+/gu;
+/**
+ * Controls, blanks without width, and the marks that make text run the other
+ * way: with them a title or a snippet could show as something else. Not those
+ * that join letters or emoji.
+ */
+const UNSEEN = /[\p{Cc}\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/gu;
 
 /** Text as one line that shows what it says. */
 export function oneLine(text: string): string {
@@ -126,7 +130,7 @@ export function deriveTitle(payload: unknown): string | undefined {
   const texts = promptTexts(payload);
   const first = (texts[0] ?? "").slice(0, WINDOW);
   const whole = texts.join("\n").slice(0, WINDOW + REDACTION_OVERLAP);
-  for (const line of redactSecretsInWindow(whole, 0, first.length).text.split(/\r?\n/)) {
+  for (const line of redactSecretsInWindow(whole, 0, first.length, [first.length]).text.split(/\r?\n/)) {
     const shown = oneLine(line);
     if (shown.length === 0 || PROVENANCE_HEADER.test(shown)) {
       continue;
@@ -162,10 +166,17 @@ interface TextRow {
  * `text[from, to)` as rows, redacted with the rest of `text` as context, and
  * where the text after them starts. No row ends inside a secret. One that
  * `to` would cut is left for the next rows, or is in these whole when there
- * is nothing before it. A line break goes to each of `breaks` outside a secret.
+ * is nothing before it. A line break goes to each of `breaks` outside a secret,
+ * and what one of them or of `ends` cuts off is a secret too.
  */
-function redactedRows(text: string, from: number, to: number, breaks: number[] = []): { rows: TextRow[]; next: number } {
-  const spans = findSecretSpans(text).filter((span) => span.end > from && span.start < to);
+function redactedRows(
+  text: string,
+  from: number,
+  to: number,
+  breaks: number[] = [],
+  ends: number[] = breaks,
+): { rows: TextRow[]; next: number } {
+  const spans = findSecretSpans(text, ends).filter((span) => span.end > from && span.start < to);
   const last = spans.at(-1);
   const cut = last !== undefined && last.end > to;
   const next = !cut ? to : last.start > from ? last.start : last.end;
@@ -240,13 +251,19 @@ export class SessionIndexer {
    */
   feed(event: EventRecord): { rows: IndexRow[]; title?: string } {
     const { seq, ts } = event;
-    const rowsOf = (kind: SearchKind, text: string): IndexRow[] =>
-      redactedRows(text.slice(0, MAX_EVENT_TEXT + REDACTION_OVERLAP), 0, Math.min(text.length, MAX_EVENT_TEXT)).rows.map(
-        (row) => ({ kind, text: row.text, firstSeq: seq, lastSeq: seq, ts }),
-      );
+    const rowsOf = (kind: SearchKind, parts: string[]): IndexRow[] => {
+      const text = parts.join("\n");
+      const ends: number[] = [];
+      for (const part of parts.slice(0, 50)) {
+        ends.push((ends.at(-1) ?? -1) + 1 + part.length);
+      }
+      const to = Math.min(text.length, MAX_EVENT_TEXT);
+      const { rows } = redactedRows(text.slice(0, MAX_EVENT_TEXT + REDACTION_OVERLAP), 0, to, [], ends.filter((end) => end <= to));
+      return rows.map((row) => ({ kind, text: row.text, firstSeq: seq, lastSeq: seq, ts }));
+    };
     switch (event.kind) {
       case "prompt": {
-        const rows = [...this.finish(), ...rowsOf("prompt", promptTexts(event.payload).join("\n").trim())];
+        const rows = [...this.finish(), ...rowsOf("prompt", promptTexts(event.payload))];
         const title = this.titled ? undefined : deriveTitle(event.payload);
         this.titled ||= title !== undefined;
         return { rows, title };
@@ -268,11 +285,11 @@ export class SessionIndexer {
           this.breaks.push(this.raw.length);
         }
         const title = typeof update.title === "string" ? update.title.trim() : "";
-        return { rows: rowsOf("tool", [title, ...toolCallPaths(update)].filter((part) => part !== "").join("\n")) };
+        return { rows: rowsOf("tool", [title, ...toolCallPaths(update)].filter((part) => part !== "")) };
       }
       case "error": {
         const message = asRecord(event.payload)?.message;
-        return { rows: [...this.finish(), ...rowsOf("error", typeof message === "string" ? message.trim() : "")] };
+        return { rows: [...this.finish(), ...rowsOf("error", typeof message === "string" ? [message.trim()] : [])] };
       }
       case "turn_ended":
       case "closed":
@@ -322,29 +339,70 @@ export class SessionIndexer {
 /** How much of a query is read. */
 const MAX_QUERY_LENGTH = 1000;
 
-/** Most words of one term or phrase; SQLite compares a long one word by word. */
+/** Most words of one term or phrase, and of all of them; SQLite compares each with every place of the others. */
 const MAX_TERM_WORDS = 16;
+const MAX_QUERY_WORDS = 32;
 
 const WORD = /[\p{L}\p{N}\p{M}]+/gu;
-
-function firstWords(text: string): string {
-  const beyond = [...text.matchAll(WORD)][MAX_TERM_WORDS];
-  return beyond === undefined ? text : text.slice(0, beyond.index).trimEnd();
-}
 
 /** A high surrogate with no low one after it, or a low one with no high one before it. */
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
-/** Most terms a search query keeps; the rest are dropped. */
-const MAX_QUERY_TERMS = 32;
-
-function quoteTerm(term: string): string {
-  return `"${firstWords(term).replace(/"/g, '""')}"`;
-}
-
 /** True when the tokenizer would find at least one token in the text. */
 function hasToken(text: string): boolean {
   return /[\p{L}\p{N}]/u.test(text);
+}
+
+interface QueryPart {
+  value: string;
+  phrase: boolean;
+  words: string[];
+}
+
+/** The terms and phrases of a query that are searched for (see toFtsQuery). */
+function queryParts(input: string): QueryPart[] {
+  // NUL never belongs in a query; the rest of the control range is harmless
+  // inside a quoted string. A lone UTF-16 surrogate (JSON `"\ud800"` decodes
+  // to one) is not: bun:sqlite encodes it together with the code unit after
+  // it, so a lone high surrogate before the closing `"` swallows the quote
+  // and the query escapes its quoting. Both become separators.
+  const text = input.slice(0, MAX_QUERY_LENGTH).replace(LONE_SURROGATE, " ").replace(/\0/g, " ");
+  const parts: QueryPart[] = [];
+  let left = MAX_QUERY_WORDS;
+  const add = (value: string, phrase: boolean) => {
+    if (!hasToken(value) || left === 0) {
+      return;
+    }
+    const words = [...value.matchAll(WORD)];
+    const beyond = words[Math.min(MAX_TERM_WORDS, left)];
+    const kept = words.slice(0, Math.min(MAX_TERM_WORDS, left)).map(([word]) => word);
+    left -= kept.length;
+    parts.push({ value: beyond === undefined ? value : value.slice(0, beyond.index).trimEnd(), phrase, words: kept });
+  };
+  let i = 0;
+  while (i < text.length && left > 0) {
+    const ch = text[i] ?? "";
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      const close = text.indexOf('"', i + 1);
+      if (close !== -1) {
+        add(text.slice(i + 1, close), true);
+        i = close + 1;
+        continue;
+      }
+      // An unbalanced quote is just a character of the next term.
+    }
+    let end = i;
+    while (end < text.length && !/\s/.test(text[end] ?? "")) {
+      end += 1;
+    }
+    add(text.slice(i, end), false);
+    i = end;
+  }
+  return parts;
 }
 
 /**
@@ -360,53 +418,18 @@ function hasToken(text: string): boolean {
  * The last element gets a trailing `*` (prefix match, so search-as-you-type
  * works) when it is a bare term, not when it is a phrase the user quoted.
  * Elements join with spaces, which FTS5 reads as AND, or with OR. A query is
- * read up to 1,000 characters and 32 elements of 16 words. Returns undefined
- * when nothing searchable is left, and the caller returns no hits.
+ * read up to 1,000 characters and 32 words, 16 of one element. Returns
+ * undefined when nothing searchable is left, and the caller returns no hits.
  */
 export function toFtsQuery(input: string, join: "all" | "any" = "all"): string | undefined {
-  // NUL never belongs in a query; the rest of the control range is harmless
-  // inside a quoted string. A lone UTF-16 surrogate (JSON `"\ud800"` decodes
-  // to one) is not: bun:sqlite encodes it together with the code unit after
-  // it, so a lone high surrogate before the closing `"` swallows the quote
-  // and the query escapes its quoting. Both become separators.
-  const text = input.slice(0, MAX_QUERY_LENGTH).replace(LONE_SURROGATE, " ").replace(/\0/g, " ");
-  const parts: Array<{ value: string; phrase: boolean }> = [];
-  let i = 0;
-  while (i < text.length && parts.length < MAX_QUERY_TERMS) {
-    const ch = text[i] ?? "";
-    if (/\s/.test(ch)) {
-      i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      const close = text.indexOf('"', i + 1);
-      if (close !== -1) {
-        const phrase = text.slice(i + 1, close);
-        if (hasToken(phrase)) {
-          parts.push({ value: phrase, phrase: true });
-        }
-        i = close + 1;
-        continue;
-      }
-      // An unbalanced quote is just a character of the next term.
-    }
-    let end = i;
-    while (end < text.length && !/\s/.test(text[end] ?? "")) {
-      end += 1;
-    }
-    const term = text.slice(i, end);
-    if (hasToken(term)) {
-      parts.push({ value: term, phrase: false });
-    }
-    i = end;
-  }
+  const parts = queryParts(input);
   if (parts.length === 0) {
     return undefined;
   }
   return parts
-    .map((part, index) => {
-      const quoted = quoteTerm(part.value);
-      return index === parts.length - 1 && !part.phrase ? `${quoted}*` : quoted;
+    .map(({ value, phrase }, index) => {
+      const quoted = `"${value.replace(/"/g, '""')}"`;
+      return index === parts.length - 1 && !phrase ? `${quoted}*` : quoted;
     })
     .join(join === "all" ? " " : " OR ");
 }
@@ -435,7 +458,7 @@ const stem = (word: string) => {
  * minutes.
  */
 export function snippetOf(text: string, query: string): string {
-  const wanted = [...new Set([...query.slice(0, MAX_QUERY_LENGTH).matchAll(WORD)].map(([word]) => stem(fold(word))))];
+  const wanted = [...new Set(queryParts(query).flatMap(({ words }) => words.map((word) => stem(fold(word)))))];
   const found: { start: number; end: number; which: number }[] = [];
   for (const match of text.matchAll(WORD)) {
     const word = fold(match[0]);

@@ -25,13 +25,14 @@ It is the first part of what a phone app needs; there is no route for the search
   search results (hits per session, what was said before tool calls, any word when no row has all).
 - **Windows.** Paths with a drive, Git Bash's `/c/dir` and `~\` are recognized. The case and the short names of
   a path no longer make two repositories of one.
-- **An independent review found twelve defects in the October code**, and all are closed, with tests: one row or one
+- **An independent review found twelve defects in the October code**, and a second look at the fixes eight smaller ones.
+  All are closed, with tests: one row or one
   large message could hold up monadd for seconds to minutes, a damaged index failed appends, an event that cannot
   be read stopped the start, tokens next to letters stayed readable, and on Windows a path in a call nobody had
   approved could make the machine offer its login to a server. The part that writes the index is new: a turn is
   indexed when it ends, not with every word.
 - **Speed.** A streamed word costs 0.04 ms on disk, as before there was an index; in October it was 0.3. An 8 MB message
-  takes under 0.1 s. `monad exec` keeps its log in memory and has no index.
+  takes under half a second. `monad exec` keeps its log in memory and has no index.
 - **FTS5** is in Bun's SQLite on all three systems. Without it a store opens all the same and finds nothing.
 - A database from August with 10 sessions and 1,151 events opened in 27 ms, and all 10 have a title.
 

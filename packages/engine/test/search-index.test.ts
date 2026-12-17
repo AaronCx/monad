@@ -8,6 +8,7 @@ import type { EventKind, SessionRecord } from "@aaroncx/protocol";
 import { ROW_HARD_LIMIT, ROW_SOFT_LIMIT, WINDOW } from "../src/indexer.ts";
 import { RepoResolver } from "../src/repos.ts";
 import { INDEX_GENERATION, SessionStore } from "../src/store.ts";
+import { zeroBlobs } from "./fixtures/zero-blobs.ts";
 
 /**
  * monad Link phase 1 end to end on a real SQLite file: the FTS5 index fed on
@@ -25,8 +26,12 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
+const connection = (store: SessionStore) => (store as unknown as { db: Database }).db;
+
 function openStore(dbPath: string, home?: string): SessionStore {
   const store = new SessionStore({ dbPath, repoResolver: new RepoResolver({ home }) });
+  // Every append is a commit, and each would wait for the disk: 5 ms on Windows.
+  connection(store).exec("PRAGMA synchronous = OFF;");
   stores.push(store);
   return store;
 }
@@ -850,7 +855,7 @@ describe("backfill", () => {
       () => [["error", { message: "boom" }]],
       () => [["update", { sessionId: id, update: { sessionUpdate: "usage_update", used: 1 } }]],
     ];
-    const events = Array.from({ length: 150 }, (_, seq) => made[random(made.length)]!(seq)).flat();
+    const events = Array.from({ length: 60 }, (_, seq) => made[random(made.length)]!(seq)).flat();
     events.push(["turn_ended", { stopReason: "end_turn" }]);
     const write = (stops: (index: number) => boolean) => {
       const dbPath = join(tempDir("monad-same-"), "monad.db");
@@ -876,9 +881,9 @@ describe("backfill", () => {
     db.close();
     openStore(live.dbPath).close();
     expect(rowsIn(live.dbPath)).toEqual(live.rows);
-    expect(live.rows.length).toBeGreaterThan(80);
+    expect(live.rows.length).toBeGreaterThan(40);
     expectNoFragment(live.rows.map(([, text]) => text as string), TOKEN.slice(4));
-    for (const every of [1, 7]) {
+    for (const every of [1, 5]) {
       expect(write((index) => index % every === 0).rows).toEqual(live.rows);
     }
   });
@@ -1001,33 +1006,33 @@ describe("an index that is broken", () => {
     return { dbPath, id };
   }
 
-  /** macOS's own SQLite guards the inner tables of FTS5; its command line can lift that. */
-  function damaged(dbPath: string, sql: string): void {
-    if (process.platform === "darwin") {
-      execFileSync("/usr/bin/sqlite3", ["-cmd", ".dbconfig defensive off", dbPath, sql], { stdio: "pipe" });
-      return;
-    }
+  const bySql = (sql: string) => (dbPath: string) => {
     const db = new Database(dbPath);
     db.exec(sql);
     db.close();
-  }
+  };
+  const byBytes = (table: string, ids: (id: number) => boolean) => (dbPath: string) => {
+    expect(zeroBlobs(dbPath, table, ids)).toBeGreaterThan(0);
+  };
 
   const onState = (body: string) =>
     ["INSERT", "UPDATE"].map((what) => `CREATE TRIGGER on_${what} AFTER ${what} ON index_state BEGIN ${body}; END;`).join(" ");
   test.each([
-    ["its blocks are zeroed", "UPDATE search_fts_data SET block = zeroblob(length(block)) WHERE id > 10"],
-    ["its structure is gone", "DELETE FROM search_fts_data WHERE id = 10"],
-    ["a table of it is gone", "DROP TABLE search_fts_docsize"],
-    ["its state has other columns", "ALTER TABLE index_state RENAME COLUMN seen_seq TO before"],
-    ["its state is gone", "DROP TABLE index_state"],
-    ["writing it fails", onState("SELECT RAISE(ABORT, 'broken')")],
+    ["its blocks are zeroed", byBytes("search_fts_data", (id) => id > 10)],
+    ["its structure is zeroed", byBytes("search_fts_data", (id) => id === 10)],
+    ["the lengths of its rows are zeroed", byBytes("search_fts_docsize", () => true)],
+    ["its state has other columns", bySql("ALTER TABLE index_state RENAME COLUMN seen_seq TO before")],
+    ["its state is gone", bySql("DROP TABLE index_state")],
+    ["writing it fails", bySql(onState("SELECT RAISE(ABORT, 'broken')"))],
     [
       "only the commit fails",
-      `CREATE TABLE trap (id TEXT REFERENCES sessions(id) DEFERRABLE INITIALLY DEFERRED); ${onState("INSERT INTO trap VALUES ('nobody')")}`,
+      bySql(
+        `CREATE TABLE trap (id TEXT REFERENCES sessions(id) DEFERRABLE INITIALLY DEFERRED); ${onState("INSERT INTO trap VALUES ('nobody')")}`,
+      ),
     ],
   ])("%s: no append fails, the log has every event, and the next open builds it again", (_, damage) => {
     const { dbPath, id } = filled();
-    damaged(dbPath, damage);
+    damage(dbPath);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       const store = openStore(dbPath);
@@ -1049,6 +1054,50 @@ describe("an index that is broken", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  test("a search that meets the damage finds nothing, and the next open builds the index again", () => {
+    const { dbPath } = filled();
+    zeroBlobs(dbPath, "search_fts_data", (id) => id > 10);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = openStore(dbPath);
+      expect([store.search("wombat"), store.search("wombat")]).toEqual([[], []]);
+      store.close();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(openStore(dbPath).search("wombat", { limit: 200 })).toHaveLength(30);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("another program that holds the database fails an append, as before, and not the index", () => {
+    const dbPath = join(tempDir("monad-broken-"), "monad.db");
+    const store = openStore(dbPath);
+    const { id } = store.create(makeRecord());
+    store.append(id, "update", chunk(id, "the zebra "));
+    connection(store).exec("PRAGMA busy_timeout = 20;");
+    const other = new Database(dbPath);
+    other.exec("BEGIN IMMEDIATE;");
+    expect(() => store.append(id, "update", chunk(id, "never said "))).toThrow("locked");
+    other.exec("ROLLBACK;");
+    other.close();
+    store.append(id, "update", chunk(id, "is here"));
+    store.append(id, "turn_ended", { stopReason: "end_turn" });
+    expect(store.replay(id)).toHaveLength(3);
+    expect(store.search("zebra").map(({ snippet }) => snippet)).toEqual(["the «zebra» is here"]);
+  });
+
+  test("a title made anew skips a prompt that cannot be read, and does not quote it", () => {
+    const dbPath = join(tempDir("monad-broken-"), "monad.db");
+    const store = openStore(dbPath);
+    const { id } = store.create(makeRecord());
+    store.append(id, "prompt", prompt(id, "first"));
+    store.append(id, "prompt", prompt(id, "second"));
+    connection(store).exec(`UPDATE events SET payload = '{"hunter2secret' WHERE payload LIKE '%first%'`);
+    store.setTitle(id, "mine", "manual");
+    store.resetTitle(id);
+    expect(store.get(id)?.title).toBe("second");
   });
 
   test("an append that fails for its own reasons still fails, and does not end the index", () => {

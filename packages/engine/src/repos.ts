@@ -109,18 +109,18 @@ function locate(path: string): { dir: string; file?: string; kind: "dir" | "file
     names = names.slice(1);
     if (stat?.isSymbolicLink()) {
       links += 1;
-      let target: string | undefined;
+      let whole: string | undefined;
       try {
-        target = lookupPath(readlinkSync(next), dir);
+        const target = lookupPath(readlinkSync(next), dir);
+        // With what comes after the link: "/" is harmless, and "/" and then "home" is not.
+        whole = target && lookupPath(join(target, ...names));
       } catch {
         return undefined;
       }
-      if (target === undefined || links > MAX_LINKS) {
+      if (!whole || links > MAX_LINKS) {
         return undefined;
       }
-      const to = split(target);
-      dir = to.root;
-      names = [...to.names, ...names];
+      ({ root: dir, names } = split(whole));
     } else if (stat?.isDirectory()) {
       dir = next;
     } else {
@@ -128,6 +128,20 @@ function locate(path: string): { dir: string; file?: string; kind: "dir" | "file
     }
   }
   return { dir, kind: "dir" };
+}
+
+/** What `.git` is in a directory that locate gave. Only a link is worth the whole way again. */
+function gitIn(dir: string): ReturnType<typeof locate> {
+  const file = join(dir, ".git");
+  try {
+    const stat = lstatSync(file);
+    if (stat.isSymbolicLink()) {
+      return locate(file);
+    }
+    return { dir, file, kind: stat.isDirectory() ? "dir" : stat.isFile() ? "file" : "other" };
+  } catch {
+    return undefined;
+  }
 }
 
 function canonical(path: string): string {
@@ -189,18 +203,15 @@ function rootForGitFile(toplevel: string, gitFile: string): string {
     if (!gitdir) {
       return toplevel;
     }
-    let commondir: string | undefined;
-    try {
-      const file = locate(join(gitdir, "commondir"))?.file;
-      if (file === undefined) {
-        throw new Error("no commondir");
-      }
-      commondir = lookupPath(readPointer(file), gitdir);
-    } catch {
+    const pointer = locate(join(gitdir, "commondir"));
+    if (pointer?.kind !== "file" || pointer.file === undefined) {
       const worktrees = dirname(gitdir);
-      const dotGit = dirname(worktrees);
-      return basename(worktrees) === "worktrees" && basename(dotGit) === ".git" ? dirname(dotGit) : toplevel;
+      const main = dirname(dirname(worktrees));
+      const isLayout = basename(worktrees) === "worktrees" && basename(dirname(worktrees)) === ".git";
+      // Judged like any other path, because the answer is looked up once more for its spelling.
+      return isLayout && locate(main) !== undefined ? main : toplevel;
     }
+    const commondir = lookupPath(readPointer(pointer.file), gitdir);
     if (commondir !== undefined && basename(commondir) === ".git" && locate(commondir)?.kind === "dir") {
       return dirname(commondir);
     }
@@ -260,7 +271,7 @@ export class RepoResolver {
         break;
       }
       visited.push(dir);
-      const git = locate(join(dir, ".git"));
+      const git = gitIn(dir);
       if (git?.kind === "dir") {
         found = canonical(dir);
         break;
