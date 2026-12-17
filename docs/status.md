@@ -15,6 +15,25 @@ what landed, the numbers, open blockers, and every reading of the brief that had
 | 5, the scoreboard | `r1/bench` | not started |
 | 6, the improvement loop | `r1/exp-*` | not started |
 
+## Titles and search (after Unit 4, branch `app/titles-search`)
+
+Phase 1 of monad Link, written in October and never merged, brought onto today's main: sessions have
+titles, know which repositories they worked in, and can be searched. Decision record 0012 has the rules.
+It is the first part of what a phone app needs; there is no route for the search yet.
+
+- The 14 commits of `feat/link-1-index` as they were, plus the store's part of three later fixes to the order of
+  search results (hits per session, what was said before tool calls, any word when no row has all).
+- **Windows.** Paths with a drive, Git Bash's `/c/dir` and `~\` are recognized. The case and the short names of
+  a path no longer make two repositories of one.
+- **Looking up a path is harmless now.** The October code looked up whatever an agent named, approved or not. On
+  Windows that contacts `\\server\share` and offers it the user's login; these paths are refused by their spelling.
+  And a folder with a named pipe called `.git` stopped the process for good (measured); only small regular
+  files are read.
+- **`monad exec` does not pay for it.** Measured: 2,000 streamed words cost 244 ms with the index and 17 ms without, in
+  memory. A store in memory has no index. On disk a word costs 0.3 ms instead of 0.04.
+- **FTS5** is in Bun's SQLite on macOS and Linux. Without it a store opens all the same and finds nothing.
+- A database from August with 10 sessions and 1,151 events opened in 69 ms, and all 10 have a title.
+
 ## Unit 4: the native loop
 
 Done 2026-12-16: reviewed, green on three systems, and accepted against a real model server. monad
