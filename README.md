@@ -92,7 +92,8 @@ included) is forwarded to you as a permission prompt. No policy ever grants a pe
 permanently; only a human can.
 
 `monad ls` shows each session's mode and PR number. `monad gc [--older-than 7d]` removes the
-worktrees of closed sessions; event logs are never deleted.
+worktrees of closed sessions; event logs are never deleted. A session's own copy of a folder you
+registered for a phone goes only when it holds no uncommitted or untracked work, and its branch stays.
 
 ### Posting a review
 
