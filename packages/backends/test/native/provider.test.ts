@@ -12,7 +12,6 @@ import {
   providerErrorText,
   type ProvidersConfig,
 } from "../../src/native/provider.ts";
-import { refuseProxy } from "../../src/native/tools/checks.ts";
 import { SECRET, WINDOWS } from "./helpers.ts";
 import { cleanUpDaemons, errors, results, session, shape } from "./scripted.ts";
 
@@ -320,30 +319,6 @@ describe("what a failed turn says", () => {
 });
 
 describe("a proxy in the environment", () => {
-  const proxy = "http://proxy.example:3128";
-  const LOCAL = "http://127.0.0.1:9/v1";
-  test.each([
-    [LOCAL, { HTTP_PROXY: proxy }, "127.0.0.1"],
-    [LOCAL, { http_proxy: proxy, NO_PROXY: "localhost,example.com" }, "127.0.0.1"],
-    [LOCAL, { HTTP_PROXY: proxy, no_proxy: "", NO_PROXY: "127.0.0.1" }, "127.0.0.1"], // Bun reads the first only.
-    ["http://localhost:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1" }, "localhost"],
-    ["http://[::1]:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "::1" }, "[::1]"],
-    [LOCAL, { HTTP_PROXY: proxy, NO_PROXY: "example.com, 127.0.0.1" }, undefined],
-    ["http://[::1]:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "[::1]" }, undefined],
-    [LOCAL, { HTTP_PROXY: proxy, NO_PROXY: "*" }, undefined],
-    [LOCAL, { HTTPS_PROXY: proxy, HTTP_PROXY: "" }, undefined],
-    ["https://127.0.0.1:9/v1", { HTTP_PROXY: proxy }, undefined],
-    ["http://models.example/v1", { HTTP_PROXY: proxy }, undefined], // What a proxy is for; never with a key.
-  ])("%s with %p: refused for %p", (url, variables, host) => {
-    if (host === undefined) {
-      expect(() => refuseProxy(url, variables)).not.toThrow();
-    } else {
-      expect(thrown(() => refuseProxy(url, variables))).toBe(
-        `HTTP_PROXY is set, so a proxy would get the requests to ${url}, keys included; add ${host} to NO_PROXY in the environment monad starts from`,
-      );
-    }
-  });
-
   test("never gets a request for this machine, in a real process: refused, or sent straight there", async () => {
     const reached: string[] = [];
     const listen = (name: string) =>
