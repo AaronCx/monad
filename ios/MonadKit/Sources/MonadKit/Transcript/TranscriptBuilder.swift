@@ -257,6 +257,7 @@ public struct TranscriptBuilder: Sendable {
             if isNew { newest = tools[patch.id] }
             return
         }
+        if isNew { newest = position }
         change(position, event) { content in
             guard case .tool(var call) = content else { return }
             call.take(patch)
