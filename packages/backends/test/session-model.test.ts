@@ -137,6 +137,23 @@ describe("Claude's model and effort", () => {
     expect(store.get(record.id)).toMatchObject({ model: "opus", effort: "high" });
   });
 
+  test("a cancel while they are set again keeps the message from the vendor", async () => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager, log } = setup(dir, store);
+    const record = await manager.create({ cwd: dir, model: "opus", effort: "high" });
+    await manager.prompt(record.id, say(record.id, "one fake-agent:switch-model=haiku"));
+    const sets = () => logged(log).filter((call) => call.method === "session/set_config_option").length;
+    const before = sets();
+    const turn = manager.prompt(record.id, say(record.id, "two"));
+    while (sets() === before) {
+      await Bun.sleep(0);
+    }
+    await manager.cancel(record.id);
+    // Either the vendor never had it, or it had it before the cancel, which then ended it there.
+    expect((await turn).stopReason).toBe("cancelled");
+  });
+
   test("a vendor that answers a choice and keeps its own value stops the start", async () => {
     const dir = tempDir();
     const store = fileStore(dir);

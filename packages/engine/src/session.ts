@@ -1144,7 +1144,10 @@ export class SessionManager {
     let ended: "ok" | "stopped" | "failed" = "failed";
     try {
       const backend = await this.ensureBackend(id);
-      const response = await backend.prompt(forVendor(params));
+      // A cancel while the backend started found nothing to cancel there: the message must not go out after it.
+      const response: PromptResponse = session.cancelled
+        ? { stopReason: "cancelled" }
+        : await backend.prompt(forVendor(params));
       options?.beforeTurnEnded?.(response.stopReason);
       this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
       this.turnOver(id);

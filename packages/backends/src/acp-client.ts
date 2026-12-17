@@ -187,6 +187,8 @@ export class AcpClientBackend implements SessionBackend {
    * session/new, session/load, session/set_config_option or config_option_update.
    */
   private configOptions?: SessionConfigOption[];
+  /** Whether a cancel came since the last prompt() began: it may come before the vendor has the message. */
+  private cancelAsked = false;
   /** The model and effort the session keeps (applyOptions): set again before every prompt where the vendor left them. */
   private wantedOptions?: { model?: string; effort?: string };
 
@@ -432,9 +434,14 @@ export class AcpClientBackend implements SessionBackend {
 
   /** Forwards one prompt turn, rewriting monad id -> vendor id. */
   async prompt(params: PromptRequest): Promise<PromptResponse> {
+    this.cancelAsked = false;
     if (this.wantedOptions !== undefined) {
       // Sends nothing while the vendor still has them; a value it no longer offers fails the turn, with its reason.
       await this.applyOptions(this.wantedOptions);
+      if (this.cancelAsked) {
+        // The vendor had no turn to cancel when the cancel reached it, so the message must not follow it.
+        return { stopReason: "cancelled" };
+      }
     }
     return await this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
@@ -444,6 +451,7 @@ export class AcpClientBackend implements SessionBackend {
 
   /** Cancels the in-flight turn (fire-and-forget notification per ACP). */
   async cancel(): Promise<void> {
+    this.cancelAsked = true;
     if (!this.vendorSessionId) {
       return;
     }
