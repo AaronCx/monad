@@ -8,7 +8,7 @@ final class DemoTests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
     private func start(_ more: [String] = []) {
-        app.launchArguments = ["-demo", "YES", "-quick", "YES"] + more
+        app.launchArguments = ["-demo", "YES", "-quick", "YES", "-traces", "YES"] + more
         app.launch()
         XCTAssert(app.staticTexts["Retry uploads that time out"].waitForExistence(timeout: 20), "no sessions")
     }
@@ -31,7 +31,11 @@ final class DemoTests: XCTestCase {
         }
     }
 
-    private var allow: XCUIElement { app.buttons["Allow once"] }
+    /// The one in front: the conversation behind a sheet can have the same button.
+    private var allow: XCUIElement {
+        let all = app.buttons.matching(identifier: "Allow once")
+        return all.allElementsBoundByIndex.first { $0.exists && $0.isHittable } ?? all.firstMatch
+    }
 
     private func text(_ part: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
 
@@ -55,8 +59,8 @@ final class DemoTests: XCTestCase {
     /// The button comes at once and works a moment later.
     private func waitUntilItCanBeAllowed(_ message: String = "") {
         XCTAssert(allow.waitForExistence(timeout: 15), message)
-        let isEnabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: allow)
-        wait(for: [isEnabled], timeout: 5)
+        for _ in 0..<30 where !allow.isEnabled { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssert(allow.isEnabled, "it never works. \(message)")
     }
 
     /// Opens the question on a screen of its own, where it has no room in the conversation.
@@ -236,7 +240,8 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(allow.exists && allow.isEnabled)
         var pages = 2
         while !allow.exists, pages < 20 {
-            app.buttons["Read on"].tap()
+            // It can have turned into the other one since the last look.
+            if app.buttons["Read on"].exists { app.buttons["Read on"].tap() }
             pages += 1
             Thread.sleep(forTimeInterval: 0.5)
         }

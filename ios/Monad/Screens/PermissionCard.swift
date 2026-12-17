@@ -107,6 +107,9 @@ struct PermissionCard: View {
     private var isSettled: Bool { settledAmong == among }
 
     var body: some View {
+        #if DEBUG
+        let _ = Drawn.count("PermissionCard") { Self._logChanges() }
+        #endif
         VStack(alignment: .leading, spacing: Look.Gap.medium) {
             if let card = item.card {
                 head(question(card), card.reason)
