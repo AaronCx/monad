@@ -455,17 +455,30 @@ const stem = (word: string) => {
 };
 
 /**
- * Whether every word of a query begins a word of `text`, without case or
- * accents: how a title is found, which is not in the index when a person set
- * it. False when the query has no word.
+ * The words of a query as foldedHasWords looks for them: without case or
+ * accents, each once, at most as many as a search reads, each after a space.
+ * Read once per search, not once per title.
  */
-export function textMatchesQuery(text: string, query: string): boolean {
-  const wanted = queryParts(query).flatMap(({ words }) => words.map(fold));
-  if (wanted.length === 0) {
-    return false;
-  }
-  const words = [...text.matchAll(WORD)].map(([word]) => fold(word));
-  return wanted.every((each) => words.some((word) => word.startsWith(each)));
+export function queryWords(query: string): string[] {
+  return [...new Set(queryParts(query).flatMap(({ words }) => words.map((word) => ` ${fold(word)}`)))];
+}
+
+/**
+ * The words of `text` without case or accents, each after a space (a folded
+ * word has none), for foldedHasWords: a title is folded once, not at every
+ * search. Empty for a text without a word.
+ */
+export function foldedWords(text: string): string {
+  return [...text.matchAll(WORD)].map(([word]) => ` ${fold(word)}`).join("");
+}
+
+/**
+ * Whether every one of `wanted` (queryWords) begins a word of `folded`
+ * (foldedWords): how a title is found, which is not in the index when a
+ * person set it. False when the query has no word.
+ */
+export function foldedHasWords(folded: string, wanted: readonly string[]): boolean {
+  return wanted.length > 0 && wanted.every((each) => folded.includes(each));
 }
 
 /**

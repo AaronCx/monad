@@ -343,7 +343,10 @@ milestone 4.
 the search reads 1,000): first the sessions whose title has every word of the query at the start of one of its
 words, without case or accents (`kind` "title", `firstSeq` and `lastSeq` the session's newest event, `ts` its last
 activity, the title as the snippet), because a title a person set is not in the index; then `store.search` with
-at most three hits from one session (decision record 0012), each with its session's title.
+at most three hits from one session (decision record 0012), each with its session's title. The query is read
+once, and each title is folded once and kept in memory while it stays the same, whoever changes it: a search of
+10,000 titles took about 3 ms on the development Mac, whatever the query, and the first one, which folds them
+all, about 25 ms.
 
 **What goes out.** Every string is well formed: a lone surrogate, which a log holds when JavaScript cut an emoji
 in two, goes out as U+FFFD, in every answer and every event. An event whose row cannot be read goes out without

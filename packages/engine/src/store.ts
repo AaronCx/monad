@@ -16,7 +16,16 @@ import {
   StoredSessionRecordSchema,
   type TitleSource,
 } from "@aaroncx/protocol";
-import { deriveTitle, type IndexRow, SessionIndexer, snippetOf, textMatchesQuery, toFtsQuery } from "./indexer.ts";
+import {
+  deriveTitle,
+  foldedHasWords,
+  foldedWords,
+  type IndexRow,
+  queryWords,
+  SessionIndexer,
+  snippetOf,
+  toFtsQuery,
+} from "./indexer.ts";
 import { monadStateDir } from "./paths.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
 import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
@@ -326,6 +335,11 @@ export class SessionStore {
    * those sessions, because a streamed word is kept here and not in session_summary.
    */
   private readonly trackers = new Map<SessionId, SummaryTracker>();
+  /**
+   * Each title the search by title looked at, with its words folded (foldedWords): kept while the title stays
+   * the same, whoever changed it, and at most one per session.
+   */
+  private readonly foldedTitles = new Map<SessionId, { title: string; folded: string }>();
   /** False once writing session_summary failed: until the next open, which builds it again, only memory has it. */
   private summarized = true;
 
@@ -877,21 +891,32 @@ export class SessionStore {
   }
 
   /**
-   * Sessions whose title has every word of a query (textMatchesQuery), newest activity first, at most
-   * `limit`: a title that a person set is not in the index. Reads titles, no log.
+   * Sessions whose title has every word of a query at the start of one of its words, without case or accents
+   * (foldedHasWords), newest activity first, at most `limit`: a title that a person set is not in the index.
+   * Reads titles, no log. The query is read once, and each title is folded once while it stays the same
+   * (foldedTitles), so a search costs a look at each title's folded words in memory.
    */
   sessionsByTitle(query: string, limit: number): SessionListing[] {
-    const found: SessionListing[] = [];
+    const wanted = queryWords(query);
+    if (wanted.length === 0) {
+      return [];
+    }
     const titled = this.db
       .query<{ id: string; title: string }, []>(
         "SELECT id, title FROM sessions WHERE title IS NOT NULL ORDER BY updated_at DESC, id DESC",
       )
       .all();
+    const found: SessionListing[] = [];
     for (const { id, title } of titled) {
       if (found.length >= limit) {
         break;
       }
-      const listing = textMatchesQuery(title, query) ? this.listing(id) : undefined;
+      let known = this.foldedTitles.get(id);
+      if (known?.title !== title) {
+        known = { title, folded: foldedWords(title) };
+        this.foldedTitles.set(id, known);
+      }
+      const listing = foldedHasWords(known.folded, wanted) ? this.listing(id) : undefined;
       if (listing) {
         found.push(listing);
       }
@@ -1242,6 +1267,7 @@ export class SessionStore {
   close(): void {
     this.indexCache.clear();
     this.trackers.clear();
+    this.foldedTitles.clear();
     this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     this.db.close();
   }

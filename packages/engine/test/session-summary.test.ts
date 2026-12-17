@@ -399,4 +399,66 @@ describe("sessions by title", () => {
     expect(store.sessionsByTitle("afe", 10)).toEqual([]);
     expect(store.sessionsByTitle("  ", 10)).toEqual([]);
   });
+
+  test("a word begins after any character that is not a letter or digit, and a new title is found at once", () => {
+    const dbPath = tempDbPath();
+    const store = openStore(dbPath);
+    const record = store.create(makeRecord());
+    store.setTitle(record.id, "Fix (build)/release_2 of ÉCOLE", "manual");
+    const found = (query: string) => store.sessionsByTitle(query, 10).map(({ id }) => id);
+    for (const query of ["build", "release", "2", "ecole", "fix BUILD", "of"]) {
+      expect({ query, found: found(query) }).toEqual({ query, found: [record.id] });
+    }
+    for (const query of ["uild", "elease", "2 3", "x"]) {
+      expect({ query, found: found(query) }).toEqual({ query, found: [] });
+    }
+    // Changed here, and by another writer of the same database: the old words find nothing any more.
+    store.setTitle(record.id, "Deploy notes", "manual");
+    expect(found("build")).toEqual([]);
+    expect(found("deploy")).toEqual([record.id]);
+    const other = new Database(dbPath, { strict: true });
+    other.query("UPDATE sessions SET title = 'Zebra stripes' WHERE id = $id").run({ id: record.id });
+    other.close();
+    expect(found("deploy")).toEqual([]);
+    expect(found("zeb")).toEqual([record.id]);
+  });
+
+  test("a search of 10,000 titles reads the query once and folds each title once", () => {
+    const dbPath = tempDbPath();
+    new SessionStore({ dbPath, index: false }).close();
+    const db = new Database(dbPath, { create: true, strict: true });
+    db.transaction(() => {
+      for (let index = 0; index < 10_000; index += 1) {
+        const ts = new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString();
+        db.query(
+          `INSERT INTO sessions (id, cwd, backend, mode, status, trust, title, title_source, created_at, updated_at)
+           VALUES ($id, '/tmp/repo', 'claude-acp', 'interactive', 'idle', 'trusted', $title, 'manual', $ts, $ts)`,
+        ).run({ id: Bun.randomUUIDv7(), ts, title: `fix the build of package ${index} and the tests of module alpha beta` });
+      }
+    })();
+    db.close();
+    const store = openStore(dbPath);
+    // As long as a query may be: 4,096 characters of short words, of which the search reads 1,000.
+    const long = Array.from({ length: 2048 }, (_, index) => `${String.fromCharCode(97 + (index % 26))}x`).join(" ");
+    const first = performance.now();
+    expect(store.sessionsByTitle("zzzz", 30)).toEqual([]);
+    const firstMs = performance.now() - first;
+    const times: Record<string, number[]> = { short: [], long: [], all: [] };
+    for (let run = 0; run < 5; run += 1) {
+      for (const [name, query, hits] of [
+        ["short", "uild", 0],
+        ["long", long, 0],
+        ["all", "fix BUILD", 30],
+      ] as const) {
+        const started = performance.now();
+        expect(store.sessionsByTitle(query, 30)).toHaveLength(hits);
+        times[name]?.push(performance.now() - started);
+      }
+    }
+    const shown = Object.entries(times).map(([name, ms]) => `${name} ${ms.map((each) => each.toFixed(1)).join(", ")}`);
+    console.log(`search of 10,000 titles: first ${firstMs.toFixed(0)} ms; then ${shown.join("; ")} ms`);
+    for (const ms of Object.values(times)) {
+      expect(Math.min(...ms)).toBeLessThan(25);
+    }
+  });
 });
