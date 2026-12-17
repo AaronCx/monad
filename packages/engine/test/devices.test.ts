@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,6 +77,12 @@ describe("DeviceStore", () => {
     expect(store.get(id)?.revokedBy).toBe("self");
     const other = openDevices(dbPath); // A second handle reads the same file.
     expect(other.get(id)?.revokedAt).toBeDefined();
+    // The row itself: the hash is gone, not only ignored.
+    const db = new Database(dbPath, { readonly: true });
+    closers.push(() => db.close());
+    expect(db.query<{ token_hash: string }, [string]>("SELECT token_hash FROM app_devices WHERE id = ?").get(id)).toEqual({
+      token_hash: "",
+    });
   });
 
   test("revoking twice or an unknown device changes nothing", () => {

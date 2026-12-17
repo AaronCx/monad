@@ -236,6 +236,10 @@ describe("test mode", () => {
       expect(isDefaultStateDir(join(home, ".monad", "..", ".monad", "/"), home)).toBe(true);
       expect(isDefaultStateDir(join(home, "link"), home)).toBe(true);
       expect(isDefaultStateDir(join(home, ".MONAD"), home, "darwin")).toBe(true);
+      // Where nothing exists yet, only the comparison of the spelling can tell, on every OS.
+      expect(isDefaultStateDir(join(home, "Absent", ".MONAD"), join(home, "absent"), "darwin")).toBe(true);
+      expect(isDefaultStateDir(join(home, "Absent", ".MONAD"), join(home, "absent"), "win32")).toBe(true);
+      expect(isDefaultStateDir(join(home, "Absent", ".MONAD"), join(home, "absent"), "linux")).toBe(false);
       expect(isDefaultStateDir(join(home, ".monad-test"), home)).toBe(false);
       expect(isDefaultStateDir(join(home, "other"), home)).toBe(false);
     } finally {

@@ -325,6 +325,21 @@ describe("limits", () => {
     expect(chunked.text.split("\r\n")[0]).toContain("413");
   });
 
+  test("a declared length over 64 KiB is refused before a byte of the body arrives", async () => {
+    const s = setup();
+    const opened = await openPairing(s.door);
+    const started = Date.now();
+    const answer = await raw(
+      opened.appPort,
+      `POST /app/v1/pair HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nContent-Type: application/json\r\nContent-Length: 70000\r\n\r\n`,
+    );
+    expect({ status: answer.text.split("\r\n")[0], closed: answer.closed }).toEqual({
+      status: "HTTP/1.1 413 Payload Too Large",
+      closed: true,
+    });
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   test("a request whose body is too slow gets 408 and is cut", async () => {
     const s = setup({ requestTimeoutMs: 200 });
     const opened = await openPairing(s.door);
@@ -451,6 +466,31 @@ describe("streams and revocation", () => {
     const answer = await pending;
     expect(answer.text.split("\r\n")[0]).toContain("401");
     expect(answer.closed).toBe(true);
+  });
+
+  test("a device revoked elsewhere while its body arrives is refused once the body is there", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const socket = connect(s.door.port as number, "127.0.0.1");
+    let text = "";
+    socket.on("data", (chunk) => {
+      text += chunk;
+    });
+    socket.on("error", () => {});
+    const closed = new Promise<void>((resolve) => socket.on("close", () => resolve()));
+    await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+    socket.write(
+      `POST /app/v1/challenge HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{`,
+    );
+    await waitFor(() => s.door.connections.count(phone.deviceId) === 1, "the request to be in flight");
+    // Through another handle on the same database, so the door does not end the request itself.
+    const other = new DeviceStore({ dbPath: join(s.home, "monad.db") });
+    other.revoke(phone.deviceId as string, "computer");
+    other.close();
+    socket.write("}");
+    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 3000))]);
+    socket.destroy();
+    expect(text.split("\r\n")[0]).toBe("HTTP/1.1 401 Unauthorized");
   });
 
   test("a device holds at most four streams; a new one ends the oldest", async () => {
