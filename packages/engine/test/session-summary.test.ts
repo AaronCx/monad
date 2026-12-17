@@ -295,6 +295,66 @@ describe("the summary in the store", () => {
     expect(seen).toEqual([at(6), at(5), at(4), at(3), "01a00000-0000-7000-8000-000000000000", at(2), at(1), at(0)]);
   });
 
+  test("sessions of the same time on both sides of a page's end are each listed once", () => {
+    const store = openStore();
+    const ids: string[] = [];
+    for (let index = 0; index < 7; index += 1) {
+      ids.push(store.create(makeRecord({ updatedAt: "2026-01-01T00:00:00.000Z" })).id);
+    }
+    const seen: string[] = [];
+    let after: { updatedAt: string; id: string } | undefined;
+    for (;;) {
+      const page = store.listSessions({ archived: false, limit: 2, after });
+      seen.push(...page.map(({ id }) => id));
+      const last = page.at(-1);
+      if (page.length < 2 || !last) {
+        break;
+      }
+      after = { updatedAt: last.updatedAt, id: last.id };
+    }
+    expect(seen).toEqual([...ids].sort().reverse());
+  });
+
+  test("a write that failed and was made again takes no event twice", () => {
+    const dbPath = tempDbPath();
+    const store = openStore(dbPath);
+    const { id } = store.create(makeRecord());
+    store.append(id, "prompt", prompt(id, "go"));
+    // A commit that fails after the summary took the event, as on a full disk: a foreign key checked only then.
+    const other = new Database(dbPath, { strict: true });
+    other.exec(`
+      CREATE TABLE trap (ref TEXT REFERENCES sessions(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER poison AFTER INSERT ON events WHEN NEW.payload LIKE '%poison%'
+        BEGIN INSERT INTO trap VALUES ('nobody'); END;
+    `);
+    other.close();
+    // Both tries fail: the one with the index and the summary, and the one without.
+    expect(() => store.append(id, "update", chunk(id, "poison "))).toThrow();
+    store.append(id, "update", chunk(id, "the reply"));
+    expect(store.summaryOf(id)?.lastLine).toBe("the reply");
+  });
+
+  test("the row is at the newest event after every event that is not a streamed word", () => {
+    const dbPath = tempDbPath();
+    const store = openStore(dbPath);
+    const { id } = store.create(makeRecord());
+    const steps: Step[] = [...script(id), ["closed", null]];
+    const rowSeq = () => {
+      const db = new Database(dbPath, { strict: true });
+      try {
+        return db.query<{ seq: number }, { id: string }>("SELECT seq FROM session_summary WHERE session_id = $id").get({ id })?.seq;
+      } finally {
+        db.close();
+      }
+    };
+    for (const [kind, payload] of steps) {
+      const { seq } = store.append(id, kind, payload);
+      if (kind !== "update") {
+        expect({ kind, row: rowSeq() }).toEqual({ kind, row: seq });
+      }
+    }
+  });
+
   test("pins and archives without moving the last activity; archived ones are listed apart", () => {
     const store = openStore();
     const record = store.create(makeRecord({ updatedAt: "2026-01-01T00:00:00.000Z" }));
