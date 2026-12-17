@@ -338,6 +338,11 @@ export class SessionManager {
       setStatus: (id, status) => {
         this.store.setStatus(id, status);
       },
+      nextClient: (id, asked) => {
+        const live = this.live.get(id);
+        const others = [...(live?.subscribers ?? [])].filter((client) => !asked.has(client));
+        return others.find((client) => client === live?.lastActive) ?? others.at(-1);
+      },
     };
     const createPolicy =
       options.createPolicy ??
@@ -726,19 +731,23 @@ export class SessionManager {
   /** Cancels the in-flight turn and resolves any held permission request. */
   async cancel(id: SessionId): Promise<void> {
     const session = this.live.get(id);
-    this.policy.cancel(id);
-    if (session?.backend) {
-      await session.backend.cancel();
+    try {
+      this.policy.cancel(id);
+    } finally {
+      await session?.backend?.cancel();
+      this.store.setStatus(id, "idle");
     }
-    this.store.setStatus(id, "idle");
   }
 
   /** Closes a session for good: backend down, closed event, status closed. */
   async close(id: SessionId): Promise<void> {
     const session = this.live.get(id);
-    this.policy.cancel(id);
-    if (session?.backend) {
-      await this.closeLiveBackend(session.backend);
+    try {
+      this.policy.cancel(id);
+    } finally {
+      if (session?.backend) {
+        await this.closeLiveBackend(session.backend);
+      }
     }
     this.live.delete(id);
     this.appendAndPublish(id, "closed", null);
@@ -787,14 +796,16 @@ export class SessionManager {
     const backend = session.backend;
     session.backend = undefined;
     session.backendStarting = undefined;
-    this.policy.cancel(id);
-    if (!backend) {
-      return;
+    try {
+      this.policy.cancel(id);
+    } finally {
+      if (backend) {
+        const closing = backend.close().catch(() => {});
+        this.dropping.add(closing);
+        await closing;
+        this.dropping.delete(closing);
+      }
     }
-    const closing = backend.close().catch(() => {});
-    this.dropping.add(closing);
-    await closing;
-    this.dropping.delete(closing);
   }
 
   /**

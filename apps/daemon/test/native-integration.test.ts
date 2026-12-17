@@ -193,8 +193,32 @@ describe("a native session over the HTTP transport", () => {
     expect(sessions).toMatchObject([{ sessionId, cwd, _meta: { [SESSION_STATUS_META_KEY]: "idle" } }]);
   }, 30_000);
 
+  /** A session with nobody attached, so that a question whose client dies has nobody else to go to. */
+  const unattended = async () => {
+    const creator = await connect(daemon, "creator");
+    const { sessionId: id } = await newSession(creator, cwd, fake.backend);
+    creator.connection.close();
+    return id;
+  };
+
+  test("a client dying mid-permission hands the request to one that is attached already", async () => {
+    const before = clientA.permissionRequests.length;
+    const dying = await connect(daemon, "dying-beside-others");
+    dying.holdPermissions = true;
+    await load(dying, sessionId, cwd);
+    const inFlight = prompt(dying, sessionId, "perm handed on").catch(() => undefined);
+    await waitFor(() => dying.permissionRequests.length === 1, "permission reaches the dying client");
+    dying.connection.close();
+    await inFlight;
+    // client-b cannot answer and passes it on; client-a answers.
+    await waitFor(() => clientA.permissionRequests.length === before + 1, "the request to reach client-a");
+    expect(clientA.permissionRequests.at(-1)).toEqual(dying.permissionRequests[0] as never);
+    await waitFor(async () => (await statusOf(daemon, sessionId)) === "idle", "the turn to finish");
+  }, 30_000);
+
   test("a client dying mid-permission holds the request for the next attacher", async () => {
     rmSync(join(cwd, "held.txt"));
+    const sessionId = await unattended();
     const dying = await connect(daemon, "dying");
     dying.holdPermissions = true;
     await load(dying, sessionId, cwd);
@@ -216,6 +240,7 @@ describe("a native session over the HTTP transport", () => {
   }, 30_000);
 
   test("a SIGKILLed client (socket death, no DELETE) frees the held permission", async () => {
+    const sessionId = await unattended();
     const doomed = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures", "doomed-client.ts")], {
       env: {
         ...process.env,

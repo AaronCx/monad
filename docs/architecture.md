@@ -216,6 +216,12 @@ calls in parallel: two forwarded permissions inside one turn is normal, and the 
 tool call id is held under a synthetic one rather than dropped, and that id is what its
 resolution carries in the log.
 
+A new request goes to the most recently active client, or is held when nobody is attached. When a
+client fails while it is asked (its connection closed, or it cannot answer such requests), the
+request is held and goes at once to the next attached client that was not asked yet, each at most
+once. A cancel, a close or a dropped backend settles every open request as cancelled, also one a
+client is being asked right now; what that client answers later changes nothing.
+
 monad extensions on top of ACP, all under the `monad.sh` prefix: the `_meta` keys
 `monad.sh/replayCount` (session/load response) and `monad.sh/status` (session/list entries),
 plus the `_monad.sh/error` notification carrying appended error events (for example a failed

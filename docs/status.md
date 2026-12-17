@@ -29,8 +29,9 @@ built; decision 0009 has a new section on what an untrusted native session promi
 
 The unit is 2,601 added source lines against the brief's rough 1,500 (reading 39). Two independent
 review rounds, each with a security reviewer, a second reviewer and a recheck, reported 35
-findings, 29 once repeats are merged. 27 are fixed, each with a test; two are open (a question held
-after a cancel, and a stream held open after `[DONE]`; Limits that remain).
+findings, 29 once repeats are merged. 28 are fixed, each with a test, one of them after the unit (a
+question held after a cancel; "Held permission questions" below). One is open (a stream held open
+after `[DONE]`; Limits that remain).
 
 ### Gates
 
@@ -377,21 +378,42 @@ Skipped on Windows, each for a POSIX fact, among them: process groups, signals a
 the shell and exec tests, file mode checks of `providers.json`, FIFOs and device paths, and a second
 monadd on one state directory.
 
+### Held permission questions (after the unit, branch `r1/held-questions`)
+
+Two defects in the engine, older than this unit and the same for both backends, found by its review
+(V9) and by a test of its attach fix. Both are closed in `packages/engine/src/policy.ts`, with tests
+in `packages/engine/test/held-questions.test.ts` and, in two real terminals, in
+`apps/cli/test/native-run.test.ts`:
+
+- A question whose client died was held for the next attach, so a window that was attached already was
+  never asked: close one window while it is asked and attach another within the 3 seconds before
+  monadd notices. It is now handed to the most recently active client that was not asked yet, each at
+  most once, and stays held for every later attach.
+- A question on a client's screen when its turn was cancelled came back once that client disconnected:
+  the session read `waiting_for_permission` with no turn, and the next client was asked about a call
+  that was over. A cancel now settles every open question, also one a client is being asked, and the
+  log says so. A later answer changes nothing.
+
+An independent security review found no approval that no attached client gave, and no loss in who
+decides. Fixed from it: a cancel or a hold whose log entry cannot be written no longer leaves the
+agent waiting or a question behind. Three things it named stay open, all older than this change and
+rare, for a later change to how monad follows the life of a vendor process:
+
+- When the vendor process ends by itself while a client is asked, the question stays open, and comes
+  back when that client disconnects, until a cancel or the next answer. Ending it with every failed
+  turn would be wrong: a turn can fail while the vendor runs on, with a background task that still
+  waits for its answer.
+- The vendor adapter can withdraw a question (`$/cancel_request`), and monad ignores that: the question
+  stays open until it is answered or the turn is cancelled.
+- A question the vendor asks while no turn runs (a background task), once answered, leaves the idle
+  session reading `running` until the next turn.
+
 ### Limits that remain
 
 Most are written up in decision record 0011, "Left open".
 
-- **A permission question can stay held after its turn is cancelled** when the asked client
-  disconnects later; the session reads `waiting_for_permission` with no turn and the next client is
-  asked about a dead call. Nothing dead runs. Engine code older than this unit, both backends
-  (review finding V9); its own pull request.
 - **A stream held open after `data: [DONE]`** ends a complete step as `timeout` with `null` tokens
   (review finding C7). Unit 5's proxy must close its response after `[DONE]`.
-- **A permission question can miss a client that attaches too early.** When a client is killed while it
-  is asked, monadd notices after up to 3 seconds (`DEFAULT_SSE_GRACE_MS`) and holds the question, and
-  `deliverPending` runs only on an attach. A client that attached in between is not asked until it
-  attaches again (measured: not within 15 s). Engine code older than this unit, both backends; the
-  same pull request as the first point.
 - **The CLI's own requests to monadd go to an `HTTP_PROXY`** when `NO_PROXY` does not name the host,
   with the daemon token. Older; observed again in this unit, and the recheck confirmed it. Native
   sessions and checks calls refuse that case for themselves.
@@ -1352,7 +1374,7 @@ Each is written up in decision record 0009, "Re-verified for R1 Unit 2".
 - Older, found during R1 and not fixed in this unit: the CLI's requests to the daemon may go to an
   `HTTP_PROXY` when `NO_PROXY` is unset, carrying the daemon token (reported, not re-measured; its
   own security pull request, since Unit 3 did not take it up); a permission question can stay held
-  after its turn is cancelled (reported; its own pull request); `checkLint` hid why a linter could
+  after its turn is cancelled (closed after Unit 4, "Held permission questions"); `checkLint` hid why a linter could
   not start (closed in Unit 3: a command that cannot start fails with the system's reason);
   `cmdAcpStdio` drops the promises of its stdout writes; after a forced stop or a crash, a
   session stored as running or waiting for permission is not set back at the next start (read,
