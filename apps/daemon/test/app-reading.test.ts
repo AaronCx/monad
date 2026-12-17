@@ -2,10 +2,11 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
+import type { PromptRequest, PromptResponse, RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import {
   type BackendHooks,
   type SessionBackend,
+  type SessionClient,
   SessionManager,
   SessionStore,
   writeAppConfig,
@@ -150,6 +151,11 @@ function random(seed: number): () => number {
   };
 }
 
+/** How many watches of a session's log the manager holds. */
+function watchers(s: Setup, id: string): number {
+  return (s.manager as unknown as { watchers: Map<string, Set<unknown>> }).watchers.get(id)?.size ?? 0;
+}
+
 /** The log as the phone must have it at the end: every event, as the store holds it. */
 function storedLog(s: Setup, id: string): AppEvent[] {
   return s.store.eventsAfter(id, 0, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER).map(appEvent);
@@ -266,11 +272,15 @@ describe("the list, the marks, the pages and the search", () => {
   test("refuses a query it does not know, one twice, and a cursor that is not its own", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
+    const cursor = (value: unknown) => Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
     for (const target of [
       "/app/v1/sessions?limit=101",
       "/app/v1/sessions?limit=5&limit=6",
       "/app/v1/sessions?sort=title",
       "/app/v1/sessions?cursor=bm90IG91cnM",
+      // A cursor of the right shape whose id is not a session id.
+      `/app/v1/sessions?cursor=${cursor(["2026-01-01T00:00:00.000Z", "not-an-id"])}`,
+      `/app/v1/sessions?cursor=${cursor(["2026-01-01T00:00:00.000Z", "' OR 1=1 --"])}`,
       "/app/v1/sessions?archived=1",
       "/app/v1/sessions?limit=%ZZ",
       "/app/v1/machine?x=1",
@@ -281,6 +291,41 @@ describe("the list, the marks, the pages and the search", () => {
     }
     // Still paired: those were not failed authentications.
     expect((await phone.machine()).status).toBe(200);
+  });
+
+  test("a question asked on a client that is attached shows the session as waiting, until it is answered", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const record = await s.manager.create({ cwd: s.home });
+    let answer: (response: RequestPermissionResponse) => void = () => {};
+    const client: SessionClient = {
+      onEvent: () => {},
+      requestPermission: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    };
+    s.manager.attach(record.id, client);
+    s.script.next = async (hooks, params) => {
+      await hooks.requestPermission({
+        sessionId: params.sessionId,
+        toolCall: { toolCallId: "t1", title: "Run the tests", kind: "execute" },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      return { stopReason: "end_turn" };
+    };
+    const turn = s.manager.prompt(record.id, text(record.id, "run the tests"));
+    const listed = async () => SessionPageSchema.parse((await phone.send("GET", "/app/v1/sessions")).json).sessions[0];
+    await waitFor(() => s.manager.openQuestions(record.id) === 1, "the question");
+    // The client is asked, nothing is held: the record's status alone still says "running".
+    expect(s.store.get(record.id)?.status).toBe("running");
+    expect(await listed()).toMatchObject({ id: record.id, state: "waiting_for_permission", openQuestions: 1 });
+    answer({ outcome: { outcome: "selected", optionId: "allow" } });
+    await turn;
+    expect(await listed()).toMatchObject({ id: record.id, state: "idle", openQuestions: 0 });
   });
 
   test("a session id is checked before any handler: anything else finds no route", async () => {
@@ -551,6 +596,33 @@ describe("the stream of a log", () => {
     stream.close();
   });
 
+  test("live events never overtake the backlog on the wire, for a phone that reads slowly", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const record = await s.manager.create({ cwd: s.home });
+    for (let index = 0; index < 300; index += 1) {
+      s.manager.appendEvent(record.id, "update", {
+        sessionId: record.id,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${index} ${"y".repeat(16 * 1024)}` } },
+      });
+    }
+    // A socket of its own that reads nothing while 50 events come live behind 5 MB of backlog.
+    const raw = await phone.openRaw(`/app/v1/sessions/${record.id}/events?after=0`);
+    raw.pause();
+    for (let index = 0; index < 50; index += 1) {
+      s.manager.appendEvent(record.id, "update", {
+        sessionId: record.id,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `live ${index}` } },
+      });
+      await Bun.sleep(1);
+    }
+    raw.resume();
+    await waitFor(() => raw.text().includes("live 49"), "the backlog and the live events", 30_000);
+    const ids = [...raw.text().matchAll(/\nid: (\d+)\n/g)].map((match) => Number(match[1]));
+    expect(ids).toEqual(storedLog(s, record.id).map((event) => event.seq));
+    raw.close();
+  });
+
   test("a closed session's stream ends with its closed event, and stays until the phone leaves", async () => {
     const s = setup({ keepaliveMs: 50 });
     const phone = await pairedPhone(s);
@@ -570,9 +642,12 @@ describe("the stream of a log", () => {
       "closed",
     ]);
     expect(s.door.logStreams.count(phone.deviceId)).toBe(2);
+    expect(watchers(s, record.id)).toBe(2);
     stream.close();
     again.close();
     await waitFor(() => s.door.logStreams.count(phone.deviceId) === 0, "both streams to be forgotten");
+    // And the session forgets their watches: a phone that comes back again and again leaves nothing behind.
+    expect(watchers(s, record.id)).toBe(0);
   });
 
   test("a backend that dies leaves the stream open, and the next turn's backend is on it", async () => {
@@ -659,6 +734,32 @@ describe("the machine stream", () => {
     expect(news.at(-1)).toMatchObject({ state: "idle", lastLine: "line 299", lastSeq: s.store.newestSeq(busy.id) });
     machine.close();
   }, 30_000);
+
+  test("events that change nothing a list shows but the newest number are no news", async () => {
+    const s = setup({ feedMs: 20 });
+    const phone = await pairedPhone(s);
+    const record = await s.manager.create({ cwd: s.home });
+    const machine = await phone.openEvents("/app/v1/stream");
+    await waitFor(() => lastOf(machine, record.id) !== undefined, "the sessions");
+    const plan = () =>
+      s.manager.appendEvent(record.id, "update", { sessionId: record.id, update: { sessionUpdate: "plan", entries: [] } });
+    // The first change of a session since the feed began is told whatever it is: the feed does not know yet
+    // what was sent of it.
+    const first = plan();
+    await waitFor(() => (lastOf(machine, record.id) as { lastSeq?: number }).lastSeq === first.seq, "the first change");
+    const before = machine.events.length;
+    for (let index = 0; index < 5; index += 1) {
+      plan();
+      await Bun.sleep(30);
+    }
+    await Bun.sleep(100);
+    expect(machine.events.slice(before).filter((event) => event.name === "session")).toEqual([]);
+    // What a list shows is news at once.
+    s.manager.setMarks(record.id, { pinned: true });
+    await waitFor(() => (lastOf(machine, record.id) as { pinned?: boolean }).pinned === true, "the pin");
+    expect(lastOf(machine, record.id)).toMatchObject({ lastSeq: s.store.newestSeq(record.id) });
+    machine.close();
+  });
 
   test("a stream that opens while a change waits hears the last state, also when it goes back to what was sent", async () => {
     // A second stream at once: two phones, or one that comes back while its old stream is still open.
