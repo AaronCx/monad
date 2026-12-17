@@ -138,12 +138,12 @@ describe("registering a folder", () => {
     const { root, projects, store } = setup();
     const folder = repo(join(root, "work", "app"));
     const other = repo(join(root, "elsewhere", "deep", "other"));
-    symlinkSync(folder, join(root, "link"), "dir");
+    symlinkSync(folder, join(root, "link"), "junction");
     expect(projects.add(join(root, "link")).path).toBe(folder);
     // "<link to a deep folder>/.." is the target's parent for the kernel; monad refuses to guess. Spelled out, not
     // joined: path.join would take the ".." away before anyone sees it.
     mkdirSync(join(other, "inner"));
-    symlinkSync(join(other, "inner"), join(root, "deep-link"), "dir");
+    symlinkSync(join(other, "inner"), join(root, "deep-link"), "junction");
     const dotted = `${join(root, "deep-link")}${path.sep}..`;
     expect(refusal(() => projects.add(dotted))).toContain('without "." or ".."');
     expect(refusal(() => projects.add(`${folder}${path.sep}.`))).toContain('without "." or ".."');
@@ -157,7 +157,7 @@ describe("registering a folder", () => {
     const session = record(store, folder);
     const stranger = repo(join(root, "stranger"));
     rmSync(folder, { recursive: true, force: true });
-    symlinkSync(stranger, folder, "dir");
+    symlinkSync(stranger, folder, "junction");
     expect(projects.usable().map((project) => project.path)).toEqual([other]);
     expect(projects.writable(session).writable).toBe(false);
     expect(projects.writable(record(store, join(root, "link"))).writable).toBe(false);

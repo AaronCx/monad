@@ -395,7 +395,7 @@ describe("a message", () => {
     expect((await phone.send("POST", `/app/v1/sessions/${record.id}/close`, { body: {} })).json.error.code).toBe("not_writable");
     expect((await phone.send("DELETE", `/app/v1/sessions/${record.id}/queue/x`)).json.error.code).toBe("not_writable");
     // Through a link to it, registered under another name: the link is its target, which is what is registered.
-    symlinkSync(elsewhere, join(s.root, "link"), "dir");
+    symlinkSync(elsewhere, join(s.root, "link"), "junction");
     const project = s.door.projects.add(join(s.root, "link"));
     expect((await phone.send("GET", `/app/v1/sessions/${record.id}`)).json).toMatchObject({ writable: true, project: { id: project.id } });
     s.door.projects.remove(project.id);
