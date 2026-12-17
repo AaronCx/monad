@@ -33,9 +33,15 @@ jobs:
           have() { xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; print(any(r["platform"]=="iOS" and r["isAvailable"] and [int(x) for x in r["version"].split(".")][:2]>=[27,1] for r in json.load(sys.stdin)["runtimes"]))'; }
           [[ "$(have)" == True ]] || xcodebuild -downloadPlatform iOS | tail -1
           [[ "$(have)" == True ]]
+      - name: Install XcodeGen 2.45.4
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  xcodegen.zip" | shasum -a 256 -c
+          unzip -q xcodegen.zip
+          echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Build
         run: |
-          command -v xcodegen || brew install xcodegen
           set -o pipefail; make build | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
       - name: Draw
         run: scripts/gallery.sh "$RUNNER_TEMP/gallery"

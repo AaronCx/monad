@@ -19,24 +19,49 @@ struct HomeSession: Identifiable {
     }
 }
 
+struct HomeMachine: Identifiable {
+    var name: String
+    var isReachable = true
+    /// When it was seen last.
+    var seen: String?
+    var id: String { name }
+}
+
 struct HomeScreen: View {
     var sessions: [HomeSession]
-    var machines: [(name: String, isReachable: Bool)]
+    var machines: [HomeMachine]
     var waiting: Int
     @Binding var selection: String?
+    /// With a band of paint above.
+    var isBold = false
     @State private var search = ""
 
     var body: some View {
+        Group { if machines.isEmpty { nothing } else { list } }
+            .background { Look.page.ignoresSafeArea() }
+            .navigationTitle(machines.isEmpty ? "" : "Sessions")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Usage", systemImage: "chart.bar") {} }
+                ToolbarItem(placement: .topBarTrailing) { Button("Settings", systemImage: "gearshape") {} }
+            }
+            .tint(Look.act)
+    }
+
+    private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Look.Gap.small) {
-                        Chip(text: "All", isOn: true)
-                        ForEach(machines, id: \.name) { Chip(text: $0.name, symbol: $0.isReachable ? "desktopcomputer" : "moon.zzz") }
+                if isBold { band }
+                if machines.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Look.Gap.small) {
+                            Chip(text: "All", isOn: true)
+                            ForEach(machines) { Chip(text: $0.name, symbol: $0.isReachable ? "desktopcomputer" : "moon.zzz") }
+                        }
+                        .padding(.horizontal, Look.Gap.large)
                     }
-                    .padding(.horizontal, Look.Gap.large)
+                    .padding(.bottom, Look.Gap.medium)
                 }
-                .padding(.bottom, Look.Gap.medium)
+                ForEach(machines.filter { !$0.isReachable && machines.count == 1 }) { unreachable($0) }
                 if waiting > 0 { needsYou }
                 ForEach(sessions) { session in
                     SessionRow(session: session, isSelected: selection == session.id)
@@ -46,16 +71,25 @@ struct HomeScreen: View {
             }
             .padding(.top, Look.Gap.hair)
         }
-        .background(Look.paper)
-        .navigationTitle("Sessions")
-        .searchable(text: $search, prompt: "Titles and conversations")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { Button("Settings", systemImage: "gearshape") {} }
-            DefaultToolbarItem(kind: .search, placement: .bottomBar)
-            ToolbarSpacer(.fixed, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) { Button("New session", systemImage: "plus") {} }
+        .bottomBar {
+            HStack(spacing: Look.Gap.small) {
+                HStack(spacing: Look.Gap.small) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Look.quiet)
+                    TextField("Search", text: $search, prompt: Text("Titles and conversations").foregroundStyle(Look.quiet)).foregroundStyle(Look.ink)
+                }
+                .padding(.horizontal, Look.Gap.large).frame(minHeight: 48)
+                .background(Look.raised, in: .capsule).overlay { Capsule().strokeBorder(Look.line) }
+                Button("New session", systemImage: "plus") {}
+                    .labelStyle(.iconOnly).font(.title3.weight(.semibold)).foregroundStyle(Look.onAct)
+                    .frame(width: 50, height: 50).background(Look.act, in: .circle)
+            }
         }
-        .tint(Look.accent)
+    }
+
+    private var band: some View {
+        Marble(name: "home", flows: true).frame(height: 84).clipped()
+            .mask { LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom) }
+            .padding(.bottom, Look.Gap.small)
     }
 
     private var needsYou: some View {
@@ -65,12 +99,39 @@ struct HomeScreen: View {
             Spacer()
             Image(systemName: "chevron.right").font(.footnote.bold())
         }
-        .foregroundStyle(Look.signal)
+        .foregroundStyle(Look.waitsText)
         .padding(Look.Gap.medium)
-        .background(Look.signalWash, in: .rect(cornerRadius: Look.corner, style: .continuous))
+        .background(Look.waitsWash, in: .rect(cornerRadius: Look.corner, style: .continuous))
         .padding(.horizontal, Look.Gap.large)
         .padding(.bottom, Look.Gap.small)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+    }
+
+    private func unreachable(_ machine: HomeMachine) -> some View {
+        VStack(alignment: .leading, spacing: Look.Gap.small) {
+            Label("\(machine.name) cannot be reached", systemImage: "moon.zzz").font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
+            Text("Is it awake, and is Tailscale on here and there? Until then you see what was there at \(machine.seen ?? "the last time").")
+                .font(.footnote).foregroundStyle(Look.quiet)
+            Button("Try again") {}.font(.footnote.weight(.semibold)).foregroundStyle(Look.act)
+        }
+        .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
+        .padding(.horizontal, Look.Gap.large).padding(.bottom, Look.Gap.small)
+    }
+
+    private var nothing: some View {
+        VStack(spacing: Look.Gap.wide) {
+            Spacer(minLength: 0)
+            BigRing()
+            VStack(spacing: Look.Gap.small) {
+                Text("Your computer is the one that works").font(.title3.weight(.semibold)).foregroundStyle(Look.ink)
+                Text("monad runs the coding sessions there. Connect it once, and you can follow them, answer their questions and start new ones from here.")
+                    .font(.subheadline).foregroundStyle(Look.quiet)
+            }
+            .multilineTextAlignment(.center)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: 420).padding(.horizontal, Look.Gap.wide).frame(maxWidth: .infinity)
+        .bottomBar { Button("Add a computer") {}.buttonStyle(MainButton()) }
     }
 }
 
@@ -80,22 +141,22 @@ struct SessionRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Look.Gap.medium) {
-            StateRing(session.activity, context: session.summary.context?.share).padding(.top, 2)
+            StateRing(session.activity, context: session.summary.context?.share, name: session.id).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(session.summary.title ?? "New session").font(.body.weight(.semibold)).lineLimit(1)
                     Spacer(minLength: Look.Gap.small)
                     if session.summary.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Look.quiet) }
-                    Text(session.ago).font(.fact).foregroundStyle(session.activity == .waiting ? Look.signal : Look.quiet)
+                    Text(session.ago).font(.fact).foregroundStyle(session.activity == .waiting ? Look.waitsText : Look.quiet)
                 }
                 if let line = session.summary.lastLine { Text(line).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(2) }
                 Text(verbatim: facts).font(.caption.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
             }
         }
         .foregroundStyle(Look.ink)
-        .opacity(session.isReachable ? 1 : 0.55)
+        .opacity(session.isReachable ? 1 : 0.6)
         .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
-        .background(isSelected ? Look.accentWash : .clear)
+        .background { Rectangle().fill(isSelected ? Look.actWash : .clear) }
         .overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, 56) }
         .accessibilityElement(children: .combine)
     }

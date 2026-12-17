@@ -58,7 +58,7 @@ private struct MarkdownBlockView: View {
                 text[run.range].backgroundColor = Look.sunken
             }
             if run.link != nil {
-                text[run.range].foregroundColor = Look.accent
+                text[run.range].foregroundColor = Look.act
                 text[run.range].underlineStyle = .single
             }
         }
@@ -97,7 +97,7 @@ struct CodeBlock: View {
             }
             .padding(.leading, Look.Gap.medium)
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(CodeInk.colour(code, language: language)).font(.code).foregroundStyle(Look.ink)
+                Text(CodeInk.colour(Exact.shown(code), language: language)).font(.code).foregroundStyle(Look.ink)
                     .padding([.horizontal, .bottom], Look.Gap.medium)
             }
         }
@@ -112,9 +112,9 @@ enum CodeInk {
             guard let range = Range(span.range, in: text) else { continue }
             switch span.kind {
             case .comment: text[range].foregroundColor = Look.quiet
-            case .string: text[range].foregroundColor = Look.good
-            case .number: text[range].foregroundColor = Look.signal
-            case .keyword: text[range].foregroundColor = Look.accent
+            case .string: text[range].foregroundColor = Look.done
+            case .number: text[range].foregroundColor = Look.worksText
+            case .keyword: text[range].foregroundColor = Look.act
             case .type: text[range].font = .code.weight(.semibold)
             }
         }
@@ -125,33 +125,51 @@ enum CodeInk {
 /// What changed in one file.
 struct DiffView: View {
     var diff: LineDiff
+    /// For a question: a line goes on below, so that nothing is out of sight at the side.
+    var wraps = false
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(diff.hunks.enumerated()), id: \.offset) { index, hunk in
-                    if index > 0 { Text(verbatim: "  \u{22EF}").font(.code).foregroundStyle(Look.quiet).padding(.vertical, 2) }
-                    ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in row(line) }
+        VStack(alignment: .leading, spacing: 0) {
+            if wraps {
+                lines
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    // As wide as the widest line, and at least as the screen.
+                    lines.fixedSize(horizontal: true, vertical: false)
+                        .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in width }
+                        .frame(minWidth: 0, alignment: .leading)
                 }
             }
-            .frame(minWidth: 320, alignment: .leading)
+            if diff.changesLineEnds {
+                Label("The line ends change too.", systemImage: "arrow.turn.down.left").font(.caption).foregroundStyle(Look.quiet).padding(Look.Gap.small)
+            }
         }
-        .background(Look.sunken, in: .rect(cornerRadius: Look.smallCorner, style: .continuous))
+        .background { Look.sunken }
         .clipShape(.rect(cornerRadius: Look.smallCorner, style: .continuous))
     }
 
+    private var lines: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(diff.hunks.enumerated()), id: \.offset) { index, hunk in
+                if index > 0 { Text(verbatim: "  \u{22EF}").font(.code).foregroundStyle(Look.quiet).padding(.vertical, 2) }
+                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in row(line) }
+            }
+        }
+        .padding(.vertical, Look.Gap.hair)
+    }
+
     private func row(_ line: LineDiff.Line) -> some View {
-        HStack(spacing: Look.Gap.small) {
-            Text(verbatim: "\(line.new ?? line.old ?? 0)").foregroundStyle(Look.quiet).frame(width: 34, alignment: .trailing)
+        HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
+            Text(verbatim: "\(line.new ?? line.old ?? 0)").foregroundStyle(Look.quiet).frame(minWidth: 26, alignment: .trailing)
             Text(verbatim: line.kind == .added ? "+" : line.kind == .removed ? "\u{2212}" : " ")
-                .foregroundStyle(line.kind == .added ? Look.good : Look.bad)
-            Text(verbatim: line.text.isEmpty ? " " : line.text).foregroundStyle(Look.ink)
+                .foregroundStyle(line.kind == .added ? Look.done : Look.failed)
+            Text(verbatim: line.text.isEmpty ? " " : Exact.shown(line.text)).foregroundStyle(Look.ink)
             Spacer(minLength: 0)
         }
         .font(.code)
-        .padding(.vertical, 1)
+        .padding(.vertical, 1.5)
         .padding(.trailing, Look.Gap.medium)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(line.kind == .added ? Look.goodWash : line.kind == .removed ? Look.badWash : .clear)
+        .background { Rectangle().fill(line.kind == .added ? Look.doneWash : line.kind == .removed ? Look.failedWash : .clear) }
     }
 }

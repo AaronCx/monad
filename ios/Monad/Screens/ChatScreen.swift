@@ -2,6 +2,7 @@ import MonadKit
 import SwiftUI
 
 struct ChatScreen: View {
+    var name = ""
     var title: String
     var place: String
     var model: String
@@ -13,6 +14,7 @@ struct ChatScreen: View {
     /// Rows that are open when the screen appears.
     var open: Set<Int64> = []
     @State private var draft = ""
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         ScrollView {
@@ -28,8 +30,14 @@ struct ChatScreen: View {
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom)
-        .background(Look.paper)
-        .safeAreaInset(edge: .bottom, spacing: 0) { foot }
+        .background { Look.page.ignoresSafeArea() }
+        .bottomBar {
+            VStack(spacing: Look.Gap.small) {
+                if let question { PermissionCard(card: question, session: title, machine: machine) }
+                // With very large letters the question needs the place. A no can have a note.
+                if question == nil || !type.isAccessibilitySize { composer }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -40,10 +48,10 @@ struct ChatScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) { Button("Changes", systemImage: "plus.forwardslash.minus") {} }
             ToolbarItem(placement: .topBarTrailing) {
-                Button {} label: { StateRing(activity, context: context?.share, size: 24) }.accessibilityHint("Shows the session")
+                Button {} label: { StateRing(activity, context: context?.share, name: name, size: 24) }.accessibilityHint("Shows the session")
             }
         }
-        .tint(Look.accent)
+        .tint(Look.act)
     }
 
     private func isStep(_ index: Int) -> Bool {
@@ -51,31 +59,25 @@ struct ChatScreen: View {
         return true
     }
 
-    private var foot: some View {
-        VStack(spacing: Look.Gap.small) {
-            if let question { PermissionCard(card: question, session: title, machine: machine) }
-            composer
-        }
-        .frame(maxWidth: Look.readingWidth)
-        .padding(.horizontal, Look.Gap.medium).padding(.vertical, Look.Gap.small)
-        .frame(maxWidth: .infinity)
-        .background(Look.paper.opacity(0.94))
-    }
-
     private var composer: some View {
         VStack(alignment: .leading, spacing: Look.Gap.small) {
-            TextField("Message", text: $draft, prompt: Text(activity == .idle ? "What next?" : "Goes out when this turn ends").foregroundStyle(Look.quiet), axis: .vertical)
+            TextField("Message", text: $draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
                 .lineLimit(1...6).foregroundStyle(Look.ink)
+            if activity != .idle { Text("Sent when this turn ends").font(.caption).foregroundStyle(Look.quiet) }
             HStack(spacing: Look.Gap.small) {
-                Button("Commands", systemImage: "slash.circle") {}.labelStyle(.iconOnly).font(.title3).foregroundStyle(Look.quiet)
-                Button {} label: { Chip(text: model, symbol: "dial.medium") }.buttonStyle(.plain)
-                Spacer()
-                Button(activity == .idle ? "Send" : "Stop", systemImage: activity == .idle ? "arrow.up" : "stop.fill") {}
-                    .labelStyle(.iconOnly).font(.body.bold()).foregroundStyle(Look.paper)
-                    .frame(width: 36, height: 36).background(activity == .idle ? Look.accent : Look.ink, in: .circle)
+                Button {} label: { Text(verbatim: "/").font(.title3.monospaced().weight(.medium)).frame(minWidth: 32, minHeight: 32) }
+                    .foregroundStyle(Look.quiet).accessibilityLabel("Commands")
+                Button {} label: { Chip(text: model) }.buttonStyle(.plain).accessibilityHint("Chooses another model")
+                Spacer(minLength: 0)
+                Button {} label: {
+                    Image(systemName: activity == .idle ? "arrow.up" : "stop.fill").resizable().scaledToFit().fontWeight(.bold)
+                        .foregroundStyle(activity == .idle ? Look.onAct : Look.page).frame(width: 15, height: 15)
+                        .frame(width: 38, height: 38).background(activity == .idle ? Look.act : Look.ink, in: .circle)
+                }
+                .accessibilityLabel(activity == .idle ? "Send" : "Stop")
             }
         }
-        .padding(.leading, Look.Gap.large).padding([.trailing, .vertical], Look.Gap.small).padding(.top, 2)
+        .padding(.leading, Look.Gap.large).padding([.trailing, .vertical], Look.Gap.small).padding(.top, 4)
         .card()
     }
 }

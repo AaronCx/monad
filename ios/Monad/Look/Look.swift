@@ -3,28 +3,36 @@ import UIKit
 
 /// The colours, sizes and shapes of the app. Everything on a screen comes from here.
 ///
-/// The idea is the icon: a ring around a point. The ring is a session, the point is what it does. So there is one accent,
-/// the blue of the point, and one other colour that means something: amber, for what waits for the person. Green and red
-/// are for the result of a thing and for nothing else.
+/// The idea is the icon: a ring around a point. The ring is a session and is made of flowing paint, the point is what the
+/// session does. Around it everything is calm, and a colour always means the same: violet is what one can do, turquoise
+/// works, yellow waits for the person, crimson failed, lime green is done. None of them says it alone.
 enum Look {
-    /// Behind everything.
-    static let paper = Color(light: 0xF5F7FB, dark: 0x0A0E16)
-    /// Cards, bars, fields.
-    static let raised = Color(light: 0xFFFFFF, dark: 0x141B28)
+    /// Behind everything: a breath of lavender, or a violet black.
+    static let page = Color(light: 0xFAF8FC, dark: 0x0E0B14)
+    /// Cards, fields, bars.
+    static let raised = Color(light: 0xFFFFFF, dark: 0x1A1524)
     /// Code and output.
-    static let sunken = Color(light: 0xE9EDF5, dark: 0x0F1520)
-    static let line = Color(light: 0xD3DAE6, dark: 0x273349)
-    static let ink = Color(light: 0x10151F, dark: 0xE9EEF8)
+    static let sunken = Color(light: 0xF1EDF6, dark: 0x14101D)
+    static let line = Color(light: 0xE0D8EA, dark: 0x2E2640)
+    /// The part of a ring that is not filled.
+    static let track = Color(light: 0xDDD3E8, dark: 0x352C48)
+    static let ink = Color(light: 0x17121F, dark: 0xF0EBF8)
     /// Second in rank, still readable.
-    static let quiet = Color(light: 0x556073, dark: 0x97A4BA)
-    static let accent = Color(light: 0x1B63C4, dark: 0x73B8FF)
-    static let accentWash = Color(light: 0xDFEBFB, dark: 0x172A45)
-    static let signal = Color(light: 0x935000, dark: 0xFFB84D)
-    static let signalWash = Color(light: 0xFFF0D9, dark: 0x2C210E)
-    static let good = Color(light: 0x146B4C, dark: 0x5FCBA2)
-    static let goodWash = Color(light: 0xDDF3E9, dark: 0x10291F)
-    static let bad = Color(light: 0xB0261E, dark: 0xFF8F86)
-    static let badWash = Color(light: 0xFBE3E1, dark: 0x331715)
+    static let quiet = Color(light: 0x655C72, dark: 0xA79DB6)
+
+    static let act = Color(light: 0x7A35C9, dark: 0xBD93F7)
+    /// On a button of that colour.
+    static let onAct = Color(light: 0xFFFFFF, dark: 0x170E26)
+    static let actWash = Color(light: 0xEFE6FB, dark: 0x2A1D42)
+    static let works = Color(light: 0x12908A, dark: 0x74D3C8)
+    static let worksText = Color(light: 0x0B736E, dark: 0x74D3C8)
+    static let waits = Color(light: 0xF6CF3C, dark: 0xEFCF5A)
+    static let waitsText = Color(light: 0x7D5500, dark: 0xEFCF5A)
+    static let waitsWash = Color(light: 0xFCF3D0, dark: 0x2B2411)
+    static let failed = Color(light: 0xC4204A, dark: 0xFF7390)
+    static let failedWash = Color(light: 0xFBE5EB, dark: 0x35151F)
+    static let done = Color(light: 0x44771A, dark: 0xA6D977)
+    static let doneWash = Color(light: 0xE7F3DA, dark: 0x1B2A13)
 
     /// Steps of 4.
     enum Gap {
@@ -35,8 +43,8 @@ enum Look {
         static let wide: CGFloat = 24
     }
 
-    static let corner: CGFloat = 14
-    static let smallCorner: CGFloat = 8
+    static let corner: CGFloat = 16
+    static let smallCorner: CGFloat = 10
     /// Text is easier to read when a line is not longer than this.
     static let readingWidth: CGFloat = 640
 }
@@ -55,7 +63,7 @@ extension UIColor {
 }
 
 extension Font {
-    /// Facts as the machine has them: names of computers and folders, numbers, times.
+    /// Facts as the computer has them: names of computers and folders, numbers, times.
     static let fact = Font.footnote.monospaced()
     static let code = Font.footnote.monospaced()
 }
@@ -65,44 +73,93 @@ extension View {
         background(fill, in: .rect(cornerRadius: Look.corner, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: Look.corner, style: .continuous).strokeBorder(edge) }
     }
+
+    /// A bar at the lower edge that nothing shines through. What scrolls fades before it.
+    func bottomBar(@ViewBuilder _ content: () -> some View) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            content()
+                .frame(maxWidth: Look.readingWidth)
+                .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.small)
+                .frame(maxWidth: .infinity)
+                .background { Look.page.ignoresSafeArea(edges: .bottom) }
+                .overlay(alignment: .top) {
+                    LinearGradient(colors: [Look.page.opacity(0), Look.page], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 22).offset(y: -22).allowsHitTesting(false)
+                }
+        }
+    }
+}
+
+/// The paint. It is behind no text, no code and no question. Scripts/marble.swift makes it.
+struct Marble: View {
+    /// Everyone with the same name gets the same piece of it.
+    var name = ""
+    var flows = false
+    @Environment(\.accessibilityReduceMotion) private var isStill
+    @State private var isOn = false
+
+    var body: some View {
+        // Not Hasher, which gives another number each time the app starts.
+        let seed = name.unicodeScalars.reduce(UInt32(7)) { $0 &* 31 &+ $1.value }
+        GeometryReader { space in
+            let side = max(space.size.width, space.size.height) * 1.9
+            Image("Marble").resizable()
+                .frame(width: side, height: side)
+                .rotationEffect(.degrees(Double(seed % 360) + (isOn ? 360 : 0)))
+                .animation(flows && !isStill ? .linear(duration: 40).repeatForever(autoreverses: false) : nil, value: isOn)
+                .position(
+                    x: space.size.width / 2 + side * 0.16 * (CGFloat(seed / 360 % 7) / 3 - 1), y: space.size.height / 2 + side * 0.16 * (CGFloat(seed / 2520 % 7) / 3 - 1))
+                .onAppear { isOn = flows }
+        }
+        .accessibilityHidden(true)
+    }
 }
 
 /// A ring around a point. The ring fills with the context that is used. The point says what goes on: none when nothing
-/// does, blue and breathing at work, amber and large when the person is asked, red when something failed.
+/// does, small and breathing at work, large when the person is asked, a cross when something failed.
 struct StateRing: View {
     enum Activity { case idle, working, waiting, failed, off }
 
     var activity: Activity
     /// 0 to 1, or nil when it is not known.
     var context: Double?
+    var name: String
     @ScaledMetric private var unit: CGFloat
     @Environment(\.accessibilityReduceMotion) private var isStill
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
     @State private var isOut = false
 
-    init(_ activity: Activity, context: Double? = nil, size: CGFloat = 28) {
+    init(_ activity: Activity, context: Double? = nil, name: String = "", size: CGFloat = 28) {
         self.activity = activity
         self.context = context
+        self.name = name
         _unit = ScaledMetric(wrappedValue: size, relativeTo: .body)
     }
 
     var body: some View {
-        let width = unit * 0.13
+        let width = unit * 0.145
         ZStack {
-            Circle().inset(by: width / 2).stroke(Look.line, lineWidth: width)
+            Circle().inset(by: width / 2).stroke(Look.track, lineWidth: width)
             if let context, activity != .off {
-                Circle().inset(by: width / 2).trim(from: 0, to: max(0.03, context))
-                    .stroke(context > 0.85 ? Look.signal : Look.ink.opacity(0.75), style: StrokeStyle(lineWidth: width, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+                Group { if contrast == .increased { Look.ink } else { Marble(name: name, flows: activity == .working) } }
+                    .mask {
+                        Circle().inset(by: width / 2).trim(from: 0, to: min(1, max(0.04, context)))
+                            .stroke(style: StrokeStyle(lineWidth: width, lineCap: .round)).rotationEffect(.degrees(-90))
+                    }
             }
             switch activity {
             case .idle, .off: EmptyView()
             case .working:
-                Circle().fill(Look.accent).frame(width: unit * 0.3)
-                    .scaleEffect(isOut && !isStill ? 1.25 : 0.85)
+                Circle().fill(Look.works).frame(width: unit * 0.3)
+                    .scaleEffect(isOut && !isStill ? 1.2 : 0.9)
                     .animation(isStill ? nil : .easeInOut(duration: 0.9).repeatForever(), value: isOut)
                     .onAppear { isOut = true }
-            case .waiting: Circle().fill(Look.signal).frame(width: unit * 0.46)
-            case .failed: Circle().fill(Look.bad).frame(width: unit * 0.34)
+            case .waiting:
+                Circle().fill(Look.waits).frame(width: unit * 0.46)
+                    .overlay { if scheme == .light { Circle().strokeBorder(Look.waitsText, lineWidth: max(1, unit * 0.045)) } }
+            case .failed:
+                Image(systemName: "xmark").resizable().scaledToFit().fontWeight(.black).foregroundStyle(Look.failed).frame(width: unit * 0.3)
             }
         }
         .frame(width: unit, height: unit)
@@ -124,6 +181,29 @@ struct StateRing: View {
     }
 }
 
+/// The sign of the app, large: where there is nothing else to see yet.
+struct BigRing: View {
+    var size: CGFloat = 168
+    /// Nil for all of it.
+    var share: Double?
+    var point: Color? = Look.ink
+
+    var body: some View {
+        let width = size * 0.135
+        ZStack {
+            Circle().inset(by: width / 2).stroke(Look.track, lineWidth: width)
+            Marble(name: "monad", flows: true)
+                .mask {
+                    Circle().inset(by: width / 2).trim(from: 0, to: share ?? 1)
+                        .stroke(style: StrokeStyle(lineWidth: width, lineCap: .round)).rotationEffect(.degrees(-90))
+                }
+            if let point { Circle().fill(point).frame(width: size * 0.2) }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A small label that can be chosen.
 struct Chip: View {
     var text: String
@@ -135,25 +215,26 @@ struct Chip: View {
             if let symbol { Image(systemName: symbol).imageScale(.small) }
             Text(text)
         }
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(isOn ? Look.paper : Look.ink)
+        .font(.footnote.weight(isOn ? .semibold : .medium))
+        .foregroundStyle(isOn ? Look.act : Look.ink)
         .padding(.horizontal, Look.Gap.medium)
         .padding(.vertical, 7)
-        .background(isOn ? Look.ink : Look.raised, in: .capsule)
-        .overlay { if !isOn { Capsule().strokeBorder(Look.line) } }
+        .background(isOn ? Look.actWash : Look.raised, in: .capsule)
+        .overlay { Capsule().strokeBorder(isOn ? Look.act : Look.line, lineWidth: isOn ? 1.5 : 1) }
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
 struct MainButton: ButtonStyle {
-    var tint = Look.accent
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
-            .foregroundStyle(Look.paper)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(tint.opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.8 : 1), in: .rect(cornerRadius: Look.corner, style: .continuous))
+            .font(.body.weight(.semibold)).multilineTextAlignment(.center)
+            .foregroundStyle(Look.onAct)
+            .padding(.horizontal, Look.Gap.medium).padding(.vertical, Look.Gap.small)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(Look.act.opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.8 : 1), in: .rect(cornerRadius: Look.corner, style: .continuous))
     }
 }
 
@@ -162,9 +243,10 @@ struct QuietButton: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
+            .font(.body.weight(.semibold)).multilineTextAlignment(.center)
             .foregroundStyle(tint)
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.horizontal, Look.Gap.medium).padding(.vertical, Look.Gap.small)
+            .frame(maxWidth: .infinity, minHeight: 50)
             .background(Look.sunken.opacity(configuration.isPressed ? 0.6 : 1), in: .rect(cornerRadius: Look.corner, style: .continuous))
     }
 }

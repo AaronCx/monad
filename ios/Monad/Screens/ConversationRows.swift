@@ -18,7 +18,7 @@ struct ConversationRow: View {
         case .tool(let call): ToolStep(call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen)
         case .plan(let entries): plan(entries)
         case .stopped(let reason): note(reason == "cancelled" ? "You stopped it." : "It stopped: \(reason)", "stop.circle", Look.quiet)
-        case .failure(let message): note(message, "exclamationmark.triangle", Look.bad)
+        case .failure(let message): note(message, "exclamationmark.triangle", Look.failed)
         case .other(let kind): note(kind, "ellipsis.circle", Look.quiet)
         }
     }
@@ -29,7 +29,7 @@ struct ConversationRow: View {
             Text(text).foregroundStyle(Look.ink)
                 .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
                 .background(
-                    Look.accentWash,
+                    Look.actWash,
                     in: .rect(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous))
         }
         .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)")
@@ -53,7 +53,7 @@ struct ConversationRow: View {
                     Text(entry.content).strikethrough(isDone, color: Look.quiet).foregroundStyle(isDone ? Look.quiet : Look.ink)
                 } icon: {
                     Image(systemName: isDone ? "checkmark.circle.fill" : entry.status == .inProgress ? "circle.dotted" : "circle")
-                        .foregroundStyle(isDone ? Look.good : entry.status == .inProgress ? Look.accent : Look.quiet)
+                        .foregroundStyle(isDone ? Look.done : entry.status == .inProgress ? Look.act : Look.quiet)
                 }
                 .font(.subheadline)
             }
@@ -98,12 +98,11 @@ struct ToolStep: View {
 
     @ViewBuilder private var node: some View {
         switch call.status {
-        case .completed: Circle().fill(Look.quiet)
-        case .failed: Circle().fill(Look.bad)
-        case ToolCall.stopped: Circle().strokeBorder(Look.quiet, lineWidth: 2)
+        case .completed: Circle().fill(Look.done).padding(1.5)
+        case .failed: Image(systemName: "xmark").resizable().scaledToFit().fontWeight(.black).foregroundStyle(Look.failed).padding(2)
+        case ToolCall.stopped, ToolCall.unknown: Circle().strokeBorder(Look.quiet, lineWidth: 2).padding(1)
         default:
-            let isAsking = call.permission != nil && call.permission?.outcome == nil
-            StateRing(isAsking ? .waiting : .working, size: 14)
+            StateRing(call.isAsking ? .waiting : .working, size: 14)
         }
     }
 
@@ -115,32 +114,34 @@ struct ToolStep: View {
                 Spacer(minLength: 0)
                 counts
             }
-            if let line = secondLine { Text(line).font(.footnote).foregroundStyle(call.status == .failed ? Look.bad : Look.quiet).lineLimit(2) }
+            if let line = secondLine { Text(line).font(.footnote).foregroundStyle(call.status == .failed ? Look.failed : Look.quiet).lineLimit(2) }
         }
         .contentShape(.rect)
     }
 
     private var secondLine: String? {
-        switch call.permission?.outcome {
+        if let allowed = call.allowedInstead { return "Not what you allowed, which was: \(Exact.shown(allowed))" }
+        return switch call.permission?.outcome {
         case .denied: "Denied by \(call.permission?.by == "human" ? "you" : call.permission?.by ?? "someone")"
-        case .allowed where call.status != .completed && !call.isOver: "Allowed, running"
+        case .allowed where !call.isOver: "Allowed, running"
+        case .unclear: "Answered. The log does not say how."
         default: call.purpose
         }
     }
 
     @ViewBuilder private var counts: some View {
-        let diffs = call.changes.map { LineDiff(from: $0.old, to: $0.new) }
+        let diffs = call.changes.map { LineDiff($0) }
         if !diffs.isEmpty {
             HStack(spacing: Look.Gap.hair) {
-                Text(verbatim: "+\(diffs.map(\.added).reduce(0, +))").foregroundStyle(Look.good)
-                Text(verbatim: "\u{2212}\(diffs.map(\.removed).reduce(0, +))").foregroundStyle(Look.bad)
+                Text(verbatim: "+\(diffs.map(\.added).reduce(0, +))").foregroundStyle(Look.done)
+                Text(verbatim: "\u{2212}\(diffs.map(\.removed).reduce(0, +))").foregroundStyle(Look.failed)
             }
             .font(.fact)
         }
     }
 
     @ViewBuilder private var details: some View {
-        ForEach(call.changes, id: \.path) { DiffView(diff: LineDiff(from: $0.old, to: $0.new)) }
+        ForEach(call.changes, id: \.path) { DiffView(diff: LineDiff($0)) }
         if let output = call.output { MarkdownView(blocks: MarkdownDocument(output).blocks).font(.footnote) }
         if call.isCut { Text("The middle is left out here. The computer has all of it.").font(.caption).foregroundStyle(Look.quiet) }
     }
