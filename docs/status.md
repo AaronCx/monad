@@ -37,7 +37,7 @@ other work.
 |---|---|
 | `bun run lint` | ok, 319 files |
 | `turbo run typecheck --concurrency=1` | ok, 6 of 6 packages |
-| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-writing` 16, `projects` 8, `session-model` 4, `app-writing` 10, `app-writing-monadd` 3, `project` 3, `app-server` 40 |
+| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-writing` 17, `projects` 8, `session-model` 4, `app-writing` 10, `app-writing-monadd` 3, `project` 3, `app-server` 40 |
 | further files the change goes through, on 1.3.10 and 1.3.14 | all pass: every test file that runs the fake agent (12: `acp-client`, `contract`, `vendor-git-env` with its 2 skips, `vendor-mode`, `vendor-session-options`, `vendor-shutdown`, `app-reading-monadd`, `integration`, `mcp`, `node-client`, `session-trust`, `shutdown`), and of the engine `session`, `session-watch`, `session-summary`, `search-index`, `store`, `held-questions`, `session-shutdown`, `worktree`, `pages`, `devices`, `trust-pull-request-rows`, `fix-allowlist`; of the daemon `app-units`, `app-reading`; of the CLI `commands` |
 | a failure seen once | `pages.test.ts`, "a turn of more than 2,000 events is cut between whole tool calls", on 1.3.14, after 5,534 ms: past bun's 5 s for a test, while the machine's load was about 8. It passed in 5 other runs; the test writes 3,000 tool calls to a database and this change adds nothing to an append of an update |
 | the whole suite | not run here, by the rule for this Mac: CI runs it |

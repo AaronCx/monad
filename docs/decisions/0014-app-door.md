@@ -466,7 +466,8 @@ turn ends with `end_turn` and nobody cancelled it, the oldest message starts in 
 arrives as the turn ends goes behind the queue. A turn that ends any other way (a cancel, a refusal, an error), and
 a restart of monadd, hold the queue (`sessions.queue_held`): it does not go on by itself. It goes on when a person
 sends something, a phone's message or a prompt from the command line, which then waits behind it, or takes a waiting
-message back. `GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
+message back; one sent or taken back after a cancel, while the cancelled turn still ends, is that decision too, and
+the queue goes on once the turn has ended. `GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
 says every change of a queue at once, as `queue` with `{sessionId, held, prompts: [{id, queuedAt}]}`, also for every
 queue that has messages when a stream opens, so a phone sees a held queue there and asks for the texts; the stream

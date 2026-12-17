@@ -301,8 +301,10 @@ interface LiveSession {
   idleTimer?: ReturnType<typeof setTimeout>;
   /** A vendor process the idle end is stopping: a new one starts only once it has exited. */
   ending?: Promise<void>;
-  /** A cancel came during the running turn: its end holds the queue, however it ends. */
+  /** A cancel came during the running turn: its end holds the queue, however it ends... */
   cancelled?: boolean;
+  /** ...unless a person sent or took back a message after the cancel. */
+  actedAfterCancel?: boolean;
 }
 
 export interface SessionManagerOptions {
@@ -970,6 +972,7 @@ export class SessionManager {
       }
       writing.enqueue(id, prompt);
       this.releaseHold(id, false);
+      session.actedAfterCancel = session.cancelled === true;
       this.changed({ sessionId: id, kind: "queue" });
       if (!session.promptLock.held) {
         // The queue waited for a person, and no turn runs: its oldest message starts now.
@@ -1009,6 +1012,9 @@ export class SessionManager {
     }
     const session = this.live.get(id);
     this.releaseHold(id, false);
+    if (session?.cancelled) {
+      session.actedAfterCancel = true;
+    }
     this.changed({ sessionId: id, kind: "queue" });
     if (session && !session.promptLock.held && this.store.writing.queueLength(id) > 0) {
       this.startNext(id, session);
@@ -1031,6 +1037,7 @@ export class SessionManager {
       // A new turn: the vendor may leave the mode and be set back again.
       session.vendorModeRestores = undefined;
       session.cancelled = false;
+      session.actedAfterCancel = false;
       clearTimeout(session.idleTimer);
       append();
       this.setStatus(id, "running");
@@ -1076,8 +1083,10 @@ export class SessionManager {
 
   /**
    * A turn's end: the lock goes back, and in the same step the queue goes on with its oldest message when the turn
-   * ended well (end_turn) and nobody cancelled it, so a message that arrives meanwhile goes behind it. Any other
-   * end holds a queue that has messages: it waits for a person. Never throws: it runs where a turn ends.
+   * ended well (end_turn) and nobody cancelled it, so a message that arrives meanwhile goes behind it. A turn that
+   * failed, or ended otherwise without a cancel, holds a queue that has messages: it waits for a person. A cancelled
+   * turn holds it too, unless a person sent or took back a message after the cancel, which is the person deciding.
+   * Never throws: it runs where a turn ends.
    */
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
     session.promptLock.release();
@@ -1088,7 +1097,9 @@ export class SessionManager {
       }
       const writing = this.store.writing;
       if (writing.queueLength(id) > 0) {
-        if (ended !== "ok" || session.cancelled || writing.held(id)) {
+        const decided = session.cancelled === true && session.actedAfterCancel === true;
+        const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok");
+        if (holds || writing.held(id)) {
           this.holdQueue(id);
         } else {
           this.startNext(id, session);

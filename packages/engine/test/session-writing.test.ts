@@ -249,6 +249,26 @@ describe("the queue", () => {
     expect(promptsOf(store, record.id).map((prompt) => prompt.id)).toEqual(["long", "next", "after"]);
   });
 
+  test("a message sent after a cancel, while the cancelled turn still ends, is the person deciding: the queue goes on", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("long"));
+    manager.submit(record.id, message("waiting"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    await manager.cancel(record.id);
+    expect(manager.queue(record.id).held).toBe(true);
+    expect(manager.submit(record.id, message("after the cancel"))).toEqual({ state: "queued" });
+    expect(manager.queue(record.id).held).toBe(false);
+    backend.turns[0]?.end("cancelled");
+    await until(() => backend.turns.length === 2, "the queue going on");
+    backend.turns[1]?.end();
+    await until(() => backend.turns.length === 3, "the message sent after the cancel");
+    backend.turns[2]?.end();
+    await until(() => store.get(record.id)?.status === "idle" && manager.queue(record.id).prompts.length === 0, "the end");
+    expect(promptsOf(store, record.id).map((prompt) => prompt.id)).toEqual(["long", "waiting", "after the cancel"]);
+  });
+
   test("a failed turn holds the queue; taking a message back lets the rest go on", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/repo" });
