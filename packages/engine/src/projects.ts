@@ -250,6 +250,17 @@ function readSmall(file: string): string {
  * at most STATUS_TIMEOUT_MS. Undefined when git did not answer in time or at all.
  */
 export async function hasChanges(root: string, timeoutMs = STATUS_TIMEOUT_MS): Promise<boolean | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), timeoutMs * 2);
+  });
+  // The whole of it is bounded, the reading of the config that safeGitEnv does first included.
+  const answer = await Promise.race([gitStatusChanges(root, timeoutMs), late]);
+  clearTimeout(timer);
+  return answer;
+}
+
+async function gitStatusChanges(root: string, timeoutMs: number): Promise<boolean | undefined> {
   let env: Record<string, string>;
   try {
     env = await safeGitEnv(root);

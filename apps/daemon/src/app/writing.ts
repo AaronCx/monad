@@ -333,8 +333,12 @@ export class AppWriting {
 
   /** POST /app/v1/sessions/:id/cancel: ends the running turn, a question open in it included; holds the queue. */
   async cancel(device: DeviceRecord, id: SessionId): Promise<Outcome<SessionSummary>> {
-    if (!this.options.manager.get(id)) {
+    const record = this.options.manager.get(id);
+    if (!record) {
       return no("not_found");
+    }
+    if (record.status === "closed") {
+      return this.summary(id); // Nothing runs there, and a cancel must not make it look open again.
     }
     this.options.devices.audit("session_cancelled", { deviceId: device.id, detail: { sessionId: id } });
     await this.options.manager.cancel(id);
