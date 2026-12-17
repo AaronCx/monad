@@ -382,6 +382,78 @@ export async function ensureFixBranch(input: {
   return { created: true };
 }
 
+/** A branch name's part from a title: plain lower-case words of letters and digits, at most 40 characters. */
+export function branchSlug(title: string): string {
+  const words = title
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word !== "");
+  let slug = "";
+  for (const word of words) {
+    const next = slug === "" ? word : `${slug}-${word}`;
+    if (next.length > 40) {
+      break;
+    }
+    slug = next;
+  }
+  return slug === "" ? (words[0]?.slice(0, 40) ?? "") : slug;
+}
+
+/** monad/<short name>-<six hex digits of the session id>: the branch of a session's own copy of a folder. */
+export function copyBranchName(title: string, sessionId: string): string {
+  const tail = sessionId.replaceAll("-", "").slice(-6);
+  return `monad/${branchSlug(title) || "session"}-${tail}`;
+}
+
+/** Where monadd makes the folder of a plain chat: a directory of its own under the worktrees root. */
+export function chatFolder(sessionId: string, env: Record<string, string | undefined> = process.env): string {
+  return join(worktreesRoot(env), "chat", sessionId);
+}
+
+/**
+ * A session's own copy of a registered folder (decision record 0014): a new git worktree on a new branch
+ * `monad/<short name>-<id>` at the folder's current HEAD, at $MONAD_HOME/worktrees/<repoKey>/<sessionId>, made
+ * with monad's own git (no hook, no fsmonitor, no filter or driver of the repository or the user runs: the files
+ * are checked out as git stores them) and with no install.
+ */
+export async function createOwnCopy(input: {
+  repoRoot: string;
+  sessionId: string;
+  title: string;
+  env?: Record<string, string | undefined>;
+}): Promise<{ path: string; branch: string }> {
+  const key = await repoKey(input.repoRoot);
+  const path = join(worktreesRoot(input.env), key, input.sessionId);
+  if (existsSync(path)) {
+    throw new Error(`worktree path already exists: ${path}`);
+  }
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const branch = copyBranchName(input.title, input.sessionId);
+  await git(["worktree", "add", "-b", branch, path, "HEAD"], input.repoRoot);
+  return { path, branch };
+}
+
+/** Takes back a copy that no session ever used (its start was refused on the way): the worktree and its branch. */
+export async function discardOwnCopy(input: { repoRoot: string; path: string; branch: string }): Promise<void> {
+  await removeWorktree({ repoRoot: input.repoRoot, path: input.path });
+  await tryGit(["branch", "-D", input.branch], input.repoRoot);
+}
+
+/**
+ * Removes a session's own copy only when it holds no work: nothing uncommitted and nothing untracked, by monad's
+ * own git, and then through `git worktree remove` without force, which refuses such a copy too. Its branch stays.
+ * False when it was kept.
+ */
+async function removeCleanCopy(path: string, repoRoot: string): Promise<boolean> {
+  const status = await tryGit(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], path);
+  if (status === undefined || status.trim() !== "") {
+    return false;
+  }
+  return (await tryGit(["worktree", "remove", path], repoRoot)) !== undefined;
+}
+
 /** Parses a worktree's .git file to find the main repo root, if possible. */
 async function mainRepoRootOf(worktreePath: string): Promise<string | undefined> {
   try {
@@ -411,13 +483,21 @@ export interface GcWorktreesInput {
    * removed; event logs are never touched by gc.
    */
   isSessionClosed: (sessionId: string) => boolean;
+  /**
+   * Whether a session reviews a pull request: only its worktree is removed by force, as before. Every other one
+   * (a session's own copy of a registered folder, decision record 0014) is removed only when it holds no
+   * uncommitted or untracked work, and its branch stays. Absent: none is a review's.
+   */
+  isReviewSession?: (sessionId: string) => boolean;
   env?: Record<string, string | undefined>;
 }
 
 /**
  * Removes worktrees belonging to closed sessions older than the cutoff.
  * Directory names under $MONAD_HOME/worktrees are <repoKey>/<sessionId>, so
- * the session id is recoverable without a database join here.
+ * the session id is recoverable without a database join here. The folders of
+ * plain chats (`chat/<sessionId>`) are no worktrees and stay. A review's
+ * worktree goes by force; any other only when it is clean (removeCleanCopy).
  */
 export async function gcWorktrees(input: GcWorktreesInput): Promise<{ removed: string[] }> {
   const root = worktreesRoot(input.env);
@@ -430,6 +510,9 @@ export async function gcWorktrees(input: GcWorktreesInput): Promise<{ removed: s
     return { removed };
   }
   for (const key of repoKeys) {
+    if (key === "chat") {
+      continue;
+    }
     const keyDir = join(root, key);
     let sessionIds: string[];
     try {
@@ -449,6 +532,12 @@ export async function gcWorktrees(input: GcWorktreesInput): Promise<{ removed: s
         continue;
       }
       const repoRoot = await mainRepoRootOf(path);
+      if (input.isReviewSession?.(sessionId) !== true) {
+        if (repoRoot !== undefined && (await removeCleanCopy(path, repoRoot))) {
+          removed.push(path);
+        }
+        continue;
+      }
       if (repoRoot !== undefined) {
         await removeWorktree({ repoRoot, path });
       } else {

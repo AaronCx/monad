@@ -9,6 +9,7 @@ export * from "./own-file.ts";
 export * from "./pages.ts";
 export * from "./paths.ts";
 export * from "./playbooks/review.ts";
+export * from "./projects.ts";
 export * from "./policy.ts";
 export * from "./proxy.ts";
 export * from "./repos.ts";

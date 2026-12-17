@@ -11,6 +11,7 @@ import {
   type SessionChange,
   SessionManager,
   SessionWriteError,
+  type SubmitResult,
 } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 
@@ -156,7 +157,8 @@ describe("a message with an id", () => {
       second.manager.submit(record.id, message("a")),
       second.manager.submit(record.id, message("b")),
     ]);
-    expect(answers.flat()).toEqual(Array.from({ length: 10 }, () => [{ state: "started" }, { state: "queued" }]).flat());
+    const expected: SubmitResult[] = Array.from({ length: 10 }, (): SubmitResult[] => [{ state: "started" }, { state: "queued" }]).flat();
+    expect(answers.flat()).toEqual(expected);
     expect(second.starts()).toBe(0);
     expect(promptsOf(second.store, record.id)).toEqual([{ id: "a", text: "say a" }]);
   });
