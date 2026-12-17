@@ -116,17 +116,24 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(text.contains("x") == shown.contains("x"))
     }
 
+    static let long = String(repeating: "x", count: 300)
     /// However it is typed, a list counts as it does when it comes at once, and what is in an item stays in it.
-    @Test(arguments: [
+    static let lists: [(String, [String])] = [
         ("1. a\n\n1. b\n\n1. c\n\nx\n\n1. d", ["-p: 1. a", "-p: 2. b", "-p: 3. c", "p: x", "-p: 1. d"]),
         ("4. a\n5. b\n7. c", ["-p: 4. a", "-p: 5. b", "-p: 6. c"]),
         ("1. a\n1) b", ["-p: 1. a", "-p: 1. b"]),
         ("1. a\n   ```sh\n   ls\n   ```\n1. b", ["-p: 1. a", "code[sh]: ls", "-p: 2. b"]),
-        ("- ```js\n  x\n  ```\n\nAfter\n\n- y", ["-code[js]: * x\n", "p: After", "-p: * y"]),
-        ("x\n\n- ```\n  open", ["p: x", "-code[]: * open\n"]),
+        ("- ```js\n  x\n  ```\n\nAfter\n\n- y", ["-code[js]: * x", "p: After", "-p: * y"]),
+        ("x\n\n- ```\n  open", ["p: x", "-code[...]: * open"]),
         ("- a\n  - b\n\n  - c\n- d", ["-p: * a", "--p: * b", "--p: * c", "-p: * d"]),
         ("para\n2. no list", ["p: para 2. no list"]),
-    ]) func listsThatGrow(text: String, blocks: [String]) {
+        ("1. ```\n   a\n     b\n   ```\n1. c", ["-code[]: 1. a\n  b", "-p: 2. c"]),
+        ("```\(long)\na\n```\nb", ["code[\(long)]: a", "p: b"]),
+        ("[a]: https://x.example \"any words\"\nand more", ["p: [a]: https://x.example \"any words\" and more"]),
+        ("> [a\nb]: x\n\n- [c]: y", [">p: [a b]: x", "-p: * [c]: y"]),
+    ]
+
+    @Test(arguments: lists) func listsThatGrow(text: String, blocks: [String]) {
         #expect(plain(MarkdownDocument(text).blocks) == blocks)
         var document = MarkdownDocument()
         for end in text.indices { document.update(to: String(text[...end])) }
@@ -204,6 +211,37 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(ContinuousClock.now - started < .seconds(60), "\(name)")
     }
 
+    /// What is too long for one table is several, each with its head.
+    @Test func aLongTableKeepsItsHead() {
+        let text = "x\n\n| a | b |\n|---|---|\n" + (1...1500).map { "| \($0) | y |\n" }.joined() + "\nend"
+        let blocks = MarkdownDocument(text).blocks
+        var rows: [String] = []
+        for block in blocks.dropFirst().dropLast() {
+            guard case .table(let header, let body) = block.kind else { Issue.record("\(block.kind)"); continue }
+            #expect(header.map { String($0.characters) } == ["a", "b"])
+            rows += body.map { String($0[0].characters) }
+        }
+        #expect(rows == (1...1500).map(String.init))
+        #expect(plain([blocks.last!]) == ["p: end"])
+        var document = MarkdownDocument()
+        for end in stride(from: 0, through: text.utf8.count, by: 997) { document.update(to: String(text.prefix(end))) }
+        document.update(to: text)
+        #expect(document.blocks == blocks)
+    }
+
+    @Test(arguments: ["```\n", "- ```\n"]) func codeThatHasNoEndStaysFast(fence: String) {
+        var document = MarkdownDocument()
+        var text = fence
+        let started = ContinuousClock.now
+        for line in 0..<3000 {
+            text += "  let value\(line) = compute(\(line))\n"
+            document.update(to: text)
+        }
+        #expect(document.blocks == MarkdownDocument(text).blocks)
+        #expect(document.blocks.count == 1)
+        #expect(ContinuousClock.now - started < .seconds(60))
+    }
+
     @Test func aLongMessageStaysFast() {
         var document = MarkdownDocument()
         var text = ""
@@ -277,6 +315,17 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             #expect(lines.filter { $0.kind != .added }.map(\.text) == old)
             #expect(lines.filter { $0.kind != .removed }.map(\.text) == new)
         }
+    }
+
+    /// Lines that begin with the same thousand letters are compared once each.
+    @Test func longLinesThatAreNearlyTheSame() {
+        let same = String(repeating: "a", count: 2000)
+        let old = (0..<1500).map { "\(same)\($0)" }.joined(separator: "\n")
+        let new = (0..<1500).map { "\(same)\($0 + 750)" }.joined(separator: "\n")
+        let started = ContinuousClock.now
+        let diff = LineDiff(from: old, to: new)
+        #expect((diff.added, diff.removed) == (750, 750))
+        #expect(ContinuousClock.now - started < .seconds(5))
     }
 
     @Test func twoHugeFilesThatDifferAreNotCompared() {
