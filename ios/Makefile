@@ -15,8 +15,9 @@ build: generate
 	xcodebuild -project Monad.xcodeproj -scheme Monad -destination 'generic/platform=iOS Simulator' \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) CODE_SIGNING_ALLOWED=NO build
 
-# The app as a person uses it, on the computers of the demo. Needs a simulator: SIM is its name.
-SIM ?= iPhone 17
+# The app as a person uses it, on the computers of the demo. Needs a simulator: SIM is its name. iOS 27.1, the oldest that
+# the app runs on, exists for the iPhone Duo only.
+SIM ?= iPhone Duo
 uitest: generate
 	udid=$$(scripts/sim.sh "$(SIM)") && xcodebuild test -project Monad.xcodeproj -scheme Monad -destination "id=$$udid" \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- \

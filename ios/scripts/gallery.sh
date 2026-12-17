@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 OUT="${1:?usage: gallery.sh <folder>}"
 APP=build/DerivedData/Build/Products/Debug-iphonesimulator/Monad.app
 ID=com.aaroncx.monad
-UDID=$(scripts/sim.sh "${SIM:-iPhone 17}")
+UDID=$(scripts/sim.sh "${SIM:-iPhone Duo}")
 xcrun simctl boot "$UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$UDID" -b | tail -1
 xcrun simctl install "$UDID" "$APP"

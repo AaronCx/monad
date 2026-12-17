@@ -30,7 +30,7 @@ jobs:
           echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
       - name: An iOS 27.1 simulator runtime
         run: |
-          have() { xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; print(any(r["platform"]=="iOS" and r["isAvailable"] and [int(x) for x in r["version"].split(".")][:2]>=[27,1] for r in json.load(sys.stdin)["runtimes"]))'; }
+          have() { xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; print(any(r["platform"]=="iOS" and r["isAvailable"] and [int(x) for x in r["version"].split(".")][:2]==[27,1] for r in json.load(sys.stdin)["runtimes"]))'; }
           [[ "$(have)" == True ]] || xcodebuild -downloadPlatform iOS | tail -1
           [[ "$(have)" == True ]]
       - name: Install XcodeGen 2.45.4
