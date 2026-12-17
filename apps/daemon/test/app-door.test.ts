@@ -333,7 +333,7 @@ describe("monadd's app door", () => {
     expect((await master("GET", "/v1/app/devices")).json).toEqual({ devices: [] });
     // monadd itself goes on.
     expect((await master("GET", "/v1/status")).status).toBe(200);
-  });
+  }, 15_000); // Windows takes about 2 s to report a refused connection.
 
   test("the audit tells the story without a secret", () => {
     const store = new DeviceStore({ dbPath: join(home, "monad.db") });

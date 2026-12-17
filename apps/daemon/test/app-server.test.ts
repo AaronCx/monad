@@ -542,7 +542,7 @@ describe("when the listener runs", () => {
     await expect(phone.machine()).rejects.toThrow();
     expect(s.ports.filter((port) => port === undefined)).toHaveLength(2);
     expect(s.lines.join("\n")).toContain("the app listener closed");
-  });
+  }, 15_000); // Windows takes about 2 s to report a refused connection.
 
   test("a taken port is logged, the pairing is refused with the reason, and it is tried again", async () => {
     const holder: Server = createServer(() => {});
