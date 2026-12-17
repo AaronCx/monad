@@ -251,7 +251,15 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     }
 
     /// Whether all that an answer would allow can be shown.
-    public var isWhole: Bool { cut != true && missing == nil && !hasMore }
+    public var isWhole: Bool { cut != true && missing == nil && !hasMore && saysSomething }
+
+    /// An empty command, or a change of nothing, is a question that lost what it was about.
+    private var saysSomething: Bool {
+        func isBlank(_ text: String) -> Bool { Exact.shown(text).allSatisfy(\.isWhitespace) }
+        if let command { return !isBlank(command) }
+        if let changes { return !changes.isEmpty && changes.allSatisfy { !isBlank($0.path) } }
+        return !isBlank(title)
+    }
 
     /// The one way to say yes that a phone has: once. Nil when the question offers none, when it offers several, because
     /// then only a person at the computer can tell them apart, and when the card is not whole: what was not shown cannot

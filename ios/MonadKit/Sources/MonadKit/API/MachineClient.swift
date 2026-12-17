@@ -197,8 +197,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     }
 
     /// Answers a question with one of the choices of its card. "Always" is for the computer, so it is refused here already.
+    /// `machine` is its name, for the person who confirms.
     public func answer(
-        _ question: Question, with choice: QuestionCard.Choice, note: String? = nil
+        _ question: Question, with choice: QuestionCard.Choice, note: String? = nil, machine: String? = nil
     ) async throws(MachineFailure) -> AnswerReceipt {
         guard choice.kind == .allowOnce || choice.kind == .rejectOnce else {
             throw .refused(status: 0, code: "always_refused", message: "Only the computer can allow or deny something for good.")
@@ -211,12 +212,18 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let answer = Answer(choiceId: choice.id, cardSha256: SHA256.hex(Data(question.card.utf8)), note: isYes ? nil : note)
         return try await signed(
             "POST", "sessions/\(segment(question.sessionId))/permissions/\(segment(question.key))", answer, nonce: question.nonce,
-            reason: isYes ? "Allow this once" : "Deny this")
+            reason: Self.reason(isYes, card, machine))
     }
 
-    /// Forgets this phone on the machine.
+    /// What the phone asks to confirm says what it is about, in case the card is not the one that the person thinks.
+    static func reason(_ isYes: Bool, _ card: QuestionCard, _ machine: String?) -> String {
+        let subject = Exact.shown(card.command ?? card.changes?.first?.path ?? card.title).split(whereSeparator: \.isNewline).joined(separator: " ")
+        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(subject.count > 90 ? subject.prefix(90) + "..." : subject)"
+    }
+
+    /// Forgets this phone on the machine. Not signed: a phone whose key is void must still be able to leave.
     public func removeThisDevice() async throws(MachineFailure) {
-        let _: Empty = try await signed("DELETE", "device", nil as Empty?, reason: "Remove this phone from the computer")
+        let _: Empty = try await plain("DELETE", "device", nil as Empty?)
     }
 
     // MARK: Streams
