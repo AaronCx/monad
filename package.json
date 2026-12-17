@@ -7,7 +7,7 @@
   "scripts": {
     "lint": "biome check .",
     "format": "biome format --write .",
-    "typecheck": "turbo run typecheck",
+    "typecheck": "tsc --noEmit -p bench && turbo run typecheck",
     "build": "turbo run build",
     "test": "bun test"
   },
