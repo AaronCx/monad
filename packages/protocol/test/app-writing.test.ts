@@ -1,0 +1,100 @@
+import { describe, expect, test } from "bun:test";
+import {
+  MachineBackendSchema,
+  MachineResponseSchema,
+  NewPromptSchema,
+  NewSessionSchema,
+  PROMPT_TEXT_MAX_BYTES,
+  ProjectListSchema,
+  PromptReceiptSchema,
+  QueueNewsSchema,
+  QueueSchema,
+} from "../src/index.ts";
+
+/**
+ * The bodies of milestone 3b's routes against the phone's own types (ios/MonadKit/Sources/MonadKit/API/Shapes.swift):
+ * what monadd sends must decode there (every field that is not optional, not null; nothing it does not know), and
+ * what the phone's encoder sends (sorted keys, an optional that is nil left out) must parse here.
+ */
+
+/** Each field of a Swift type: true when it is not optional there, so it must be there and not null. */
+const SWIFT: Record<string, Record<string, boolean>> = {
+  Project: { id: true, name: true, branch: false, hasChanges: false, lastSessionAt: false },
+  Backend: { id: true, name: true, state: true, models: false },
+  ModelChoice: { id: true, name: true, description: false, efforts: false },
+  PromptReceipt: { id: true, state: true },
+};
+
+function expectSwiftReads(type: string, value: unknown): void {
+  const fields = SWIFT[type] as Record<string, boolean>;
+  const object = value as Record<string, unknown>;
+  for (const [name, needed] of Object.entries(fields)) {
+    if (needed) {
+      expect({ type, name, present: object[name] !== undefined && object[name] !== null }).toEqual({ type, name, present: true });
+    }
+  }
+  for (const name of Object.keys(object)) {
+    expect({ type, name, known: name in fields }).toEqual({ type, name, known: true });
+  }
+}
+
+describe("the shapes of milestone 3b, as the phone reads and sends them", () => {
+  test("what monadd answers", () => {
+    const list = ProjectListSchema.parse({
+      projects: [{ id: "01a2828f-ee81-7000-82f0-a9a7b63225da", name: "monad", branch: null, hasChanges: null, lastSessionAt: null }],
+    });
+    for (const project of list.projects) {
+      expectSwiftReads("Project", project);
+    }
+    const backend = MachineBackendSchema.parse({
+      id: "claude-acp",
+      name: "Claude",
+      state: "unknown",
+      models: [{ id: "opus", name: "Opus", efforts: ["low", "high"] }, { id: "haiku", name: "Haiku" }],
+    });
+    expectSwiftReads("Backend", backend);
+    for (const model of backend.models ?? []) {
+      expectSwiftReads("ModelChoice", model);
+    }
+    expect(
+      MachineResponseSchema.parse({
+        id: "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        name: "Build box",
+        platform: "darwin",
+        version: "0.1.0",
+        capabilities: ["start-v1"],
+        backends: [backend],
+      }).backends,
+    ).toHaveLength(1);
+    expectSwiftReads("PromptReceipt", PromptReceiptSchema.parse({ id: "m1", state: "queued" }));
+    expect(QueueSchema.parse({ sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: true, prompts: [] }).held).toBe(true);
+    expect(QueueNewsSchema.safeParse({ sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: false, prompts: [{ id: "m1", queuedAt: "t" }] }).success).toBe(true);
+  });
+
+  test("what the phone sends: its encoder sorts keys and leaves a nil optional out", () => {
+    const id = "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5";
+    expect(NewSessionSchema.parse(JSON.parse(`{"backend":"claude-acp","mode":"interactive","ownCopy":false,"prompt":{"id":"${id}","text":"hi"}}`))).toEqual({
+      backend: "claude-acp",
+      mode: "interactive",
+      ownCopy: false,
+      prompt: { id, text: "hi" },
+    });
+    const full = `{"backend":"claude-acp","effort":"high","mode":"fix","model":"opus","ownCopy":true,"projectId":"${id}","prompt":{"id":"${id}","text":"x"}}`;
+    expect(NewSessionSchema.parse(JSON.parse(full)).projectId).toBe(id);
+    expect(NewSessionSchema.parse({ ...JSON.parse(full), projectId: null }).projectId).toBeNull();
+    // Nothing that names a place or a program.
+    for (const extra of [{ cwd: "/" }, { command: ["sh"] }, { env: {} }, { mcpServers: [] }, { baseURL: "http://x" }]) {
+      expect(NewSessionSchema.safeParse({ ...JSON.parse(full), ...extra }).success).toBe(false);
+    }
+  });
+
+  test("a message: an id of a path segment's characters, a text of at most 256 KB", () => {
+    expect(NewPromptSchema.safeParse({ id: "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5", text: "x" }).success).toBe(true);
+    for (const id of ["", "a/b", "a.b", "a%2F", "x".repeat(65), "é"]) {
+      expect({ id, ok: NewPromptSchema.safeParse({ id, text: "x" }).success }).toEqual({ id, ok: false });
+    }
+    expect(NewPromptSchema.safeParse({ id: "a", text: "" }).success).toBe(false);
+    expect(NewPromptSchema.safeParse({ id: "a", text: "é".repeat(PROMPT_TEXT_MAX_BYTES / 2) }).success).toBe(true);
+    expect(NewPromptSchema.safeParse({ id: "a", text: "é".repeat(PROMPT_TEXT_MAX_BYTES / 2 + 1) }).success).toBe(false);
+  });
+});
