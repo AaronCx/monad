@@ -36,6 +36,12 @@ export const AUDIT_KINDS = [
   "device_revoked",
   "device_removed_self",
   "auth_failures",
+  // Milestone 3b: what a device wrote, with the session (and the message's id) in the detail.
+  "session_started",
+  "prompt_sent",
+  "prompt_withdrawn",
+  "session_cancelled",
+  "session_closed",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
 /** What an audit row may say. Never a secret: no token, pairing secret, nonce or digits. */

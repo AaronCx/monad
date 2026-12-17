@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { MachineBackendSchema } from "./app-writing.ts";
 
 /**
  * The app API: what a paired phone speaks to monadd's second listener, and the routes on the master listener
@@ -32,6 +33,10 @@ export const APP_CAPABILITIES = [
   "sessions-v1",
   "events-v1",
   "search-v1",
+  // Milestone 3b: starting a session, a message and its queue, cancel and close; the registered folders.
+  "start-v1",
+  "prompt-v1",
+  "projects-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */
@@ -51,6 +56,19 @@ export const APP_ERROR_CODES = [
   "software_key_refused",
   "signature_invalid",
   "too_many_streams",
+  // Milestone 3b, writing.
+  "signature_required",
+  "not_writable",
+  "session_closed",
+  "queue_full",
+  "prompt_id_reused",
+  "not_queued",
+  "project_unavailable",
+  "backend_unavailable",
+  "model_unavailable",
+  "effort_unavailable",
+  "mode_refused",
+  "start_failed",
   "internal",
 ] as const;
 export const AppErrorCodeSchema = z.enum(APP_ERROR_CODES);
@@ -406,6 +424,8 @@ export const MachineResponseSchema = z.object({
   version: z.string(),
   /** Strings, so that an app can ask an older monadd what it has. */
   capabilities: z.array(z.string()),
+  /** What this monadd can start a session with (milestone 3b). */
+  backends: z.array(MachineBackendSchema).optional(),
 });
 export type MachineResponse = z.infer<typeof MachineResponseSchema>;
 

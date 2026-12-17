@@ -138,7 +138,7 @@ function raw(port: number, text: string, waitMs = 3000): Promise<{ text: string;
 }
 
 describe("what exists on the app listener", () => {
-  test("exactly eleven routes, each with the authentication it declares", () => {
+  test("exactly eighteen routes, each with the authentication it declares", () => {
     expect(APP_ROUTES.map(({ method, path, auth }) => `${method} ${path} ${auth}`)).toEqual([
       "POST /app/v1/pair pairing",
       "POST /app/v1/pair/token pairing+signature",
@@ -151,6 +151,13 @@ describe("what exists on the app listener", () => {
       "PATCH /app/v1/sessions/:id device",
       "GET /app/v1/sessions/:id/events device",
       "GET /app/v1/search device",
+      "GET /app/v1/projects device",
+      "POST /app/v1/sessions device+signature",
+      "POST /app/v1/sessions/:id/prompt device+signature-in-fix",
+      "GET /app/v1/sessions/:id/queue device",
+      "DELETE /app/v1/sessions/:id/queue/:promptId device",
+      "POST /app/v1/sessions/:id/cancel device",
+      "POST /app/v1/sessions/:id/close device",
     ]);
   });
 
@@ -172,7 +179,13 @@ describe("what exists on the app listener", () => {
       ["GET", "/v1/app/devices"],
       ["POST", "/acp"],
       ["POST", `/mcp/${Bun.randomUUIDv7()}`],
-      ["POST", "/app/v1/sessions"],
+      ["PUT", "/app/v1/sessions"],
+      ["POST", "/app/v1/projects"],
+      ["POST", "/v1/projects"],
+      ["GET", `/app/v1/sessions/${Bun.randomUUIDv7()}/prompt`],
+      ["DELETE", `/app/v1/sessions/${Bun.randomUUIDv7()}/queue`],
+      ["DELETE", `/app/v1/sessions/${Bun.randomUUIDv7()}/queue/a.b`],
+      ["DELETE", `/app/v1/sessions/${Bun.randomUUIDv7()}/queue/a%2Fb`],
       ["GET", "/app/v1/sessions/"],
       ["GET", `/app/v1/sessions/${Bun.randomUUIDv7()}/other`],
       ["DELETE", `/app/v1/sessions/${Bun.randomUUIDv7()}`],
@@ -232,7 +245,7 @@ describe("what exists on the app listener", () => {
     const phone = await pairedPhone(s);
     const answer = await phone.machine();
     expect(answer.status).toBe(200);
-    expect(Object.keys(answer.json).sort()).toEqual(["capabilities", "id", "name", "platform", "version"]);
+    expect(Object.keys(answer.json).sort()).toEqual(["backends", "capabilities", "id", "name", "platform", "version"]);
     expect(answer.json).toMatchObject({ id: s.machineId, platform: process.platform, version: "0.0.0-test" });
     expect(answer.json.capabilities).toContain("pair-v1");
     expect(answer.headers["cache-control"]).toBe("no-store");

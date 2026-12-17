@@ -1,8 +1,10 @@
 import type { SessionManager } from "@aaroncx/engine";
 import {
   MACHINE_STREAM_PER_SECOND,
+  MACHINE_STREAM_QUEUE,
   MACHINE_STREAM_SESSION,
   MACHINE_STREAM_SESSION_GONE,
+  type QueueNews,
   type SessionId,
   type SessionSummary,
 } from "@aaroncx/protocol";
@@ -46,6 +48,16 @@ export class MachineFeed implements MachineSource {
     return this.sessions.newest();
   }
 
+  queues(): QueueNews[] {
+    return this.manager.queuedSessions().map((id) => this.queueNews(id));
+  }
+
+  /** What the machine stream says of a session's queue: whether it waits for a person, and the ids that wait. */
+  private queueNews(id: SessionId): QueueNews {
+    const { held, prompts } = this.manager.queue(id);
+    return { sessionId: id, held, prompts: prompts.map((entry) => ({ id: entry.promptId, queuedAt: entry.queuedAt })) };
+  }
+
   subscribe(listener: (news: MachineNews) => void): () => void {
     const own = (news: MachineNews) => listener(news);
     this.listeners.add(own);
@@ -57,7 +69,9 @@ export class MachineFeed implements MachineSource {
         entry.sent = undefined;
       }
     }
-    this.stopObserving ??= this.manager.observe((change) => this.changed(change.sessionId));
+    this.stopObserving ??= this.manager.observe((change) =>
+      change.kind === "queue" ? this.queueChanged(change.sessionId) : this.changed(change.sessionId),
+    );
     return () => {
       this.listeners.delete(own);
       if (this.listeners.size === 0) {
@@ -75,6 +89,23 @@ export class MachineFeed implements MachineSource {
     }
     this.pending.clear();
     this.listeners.clear();
+  }
+
+  /** A queue changed: every stream hears it at once, with the whole queue's ids; a phone asks for the texts. */
+  private queueChanged(id: SessionId): void {
+    let news: MachineNews;
+    try {
+      news = { name: MACHINE_STREAM_QUEUE, data: this.queueNews(id) };
+    } catch {
+      return; // The store is closing: monadd stops.
+    }
+    for (const listener of this.listeners) {
+      try {
+        listener(news);
+      } catch {
+        // One stream must not keep the others from hearing it.
+      }
+    }
   }
 
   private changed(id: SessionId): void {

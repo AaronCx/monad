@@ -1,4 +1,4 @@
-import type { BackendFactory } from "@aaroncx/engine";
+import { type BackendFactory, SessionOptionError } from "@aaroncx/engine";
 import { parseBackendId } from "@aaroncx/protocol";
 
 /**
@@ -11,6 +11,17 @@ export function createBackendFactory(backends: { claude: BackendFactory; native:
     if (kind === undefined) {
       throw new Error(`session ${record.id} names backend "${record.backend}", which this monad cannot run`);
     }
-    return kind === "native" ? backends.native(record, hooks, signal) : backends.claude(record, hooks, signal);
+    if (kind === "native") {
+      // A native session's model is its id's, and the loop has no effort to set (decision record 0014).
+      const spec = parseBackendId(record.backend);
+      if (record.model !== undefined && spec?.kind === "native" && record.model !== spec.model) {
+        throw new SessionOptionError("model", `a native session runs ${spec.model}, the model its backend id names`);
+      }
+      if (record.effort !== undefined) {
+        throw new SessionOptionError("effort", "a native session has no effort to choose");
+      }
+      return backends.native(record, hooks, signal);
+    }
+    return backends.claude(record, hooks, signal);
   };
 }

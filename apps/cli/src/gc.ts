@@ -4,7 +4,9 @@ import { ensureDaemon, fetchSessions } from "./daemon.ts";
 /**
  * monad gc: removes worktrees of closed sessions older than the cutoff.
  * Event logs are never deleted, and a session the daemon still knows as
- * open keeps its worktree no matter how old it is.
+ * open keeps its worktree no matter how old it is. A session's own copy of
+ * a registered folder goes only when it holds no uncommitted or untracked
+ * work and no ignored file, and its branch stays (decision record 0014).
  */
 
 const DEFAULT_OLDER_THAN = "7d";
@@ -54,9 +56,12 @@ export async function cmdGc(argv: string[]): Promise<void> {
   const closed = new Set(
     sessions.filter((session) => session.status === "closed").map((session) => session.id),
   );
+  // Only a review's worktree goes by force; a session's own copy of a folder only when it holds no work.
+  const reviews = new Set(sessions.filter((session) => session.pr !== undefined).map((session) => session.id));
   const { removed } = await gcWorktrees({
     olderThanDays: flags.olderThanDays,
     isSessionClosed: (sessionId) => closed.has(sessionId),
+    isReviewSession: (sessionId) => reviews.has(sessionId),
   });
   if (removed.length === 0) {
     console.log("no worktrees to remove");

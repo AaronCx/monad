@@ -4,7 +4,14 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
-import { type BackendSpec, isLoopbackUrl, NATIVE_PROVIDERS, NativeProviderSchema, safeBaseUrl } from "@aaroncx/protocol";
+import {
+  type BackendSpec,
+  isLoopbackUrl,
+  NATIVE_PROVIDERS,
+  NativeProviderSchema,
+  parseBackendId,
+  safeBaseUrl,
+} from "@aaroncx/protocol";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
 import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
@@ -78,6 +85,42 @@ function parseJson(text: string, path: string): unknown {
   } catch {
     throw new Error(`${path} is not valid JSON`); // The parser's own message can quote a key.
   }
+}
+
+/**
+ * The native backends a phone may start a session with (decision record 0014): each model that providers.json
+ * names whose provider it configures (openai-compatible with a base URL, the others with a key here or in the
+ * environment), by an id without a base URL, so the requests go where the file says. A phone never names an
+ * address. Unreadable or missing file: none.
+ */
+export function configuredNativeBackends(env: Env): Array<{ id: string; model: string }> {
+  let config: ProvidersConfig;
+  try {
+    config = loadProvidersConfig(env);
+  } catch {
+    return [];
+  }
+  const found: Array<{ id: string; model: string }> = [];
+  for (const key of Object.keys(config.models ?? {})) {
+    const slash = key.indexOf("/");
+    const provider = NativeProviderSchema.safeParse(key.slice(0, slash)).data;
+    if (slash === -1 || provider === undefined) {
+      continue;
+    }
+    const id = `native:${key}`;
+    const spec = parseBackendId(id);
+    if (spec?.kind !== "native" || spec.baseURL !== undefined) {
+      continue;
+    }
+    const configured =
+      provider === "openai-compatible"
+        ? config.providers?.["openai-compatible"]?.baseURL !== undefined
+        : keysOf(provider, config, env).length > 0;
+    if (configured) {
+      found.push({ id, model: spec.model });
+    }
+  }
+  return found;
 }
 
 /** A provider's configured keys, the one to use first: the environment wins over the file. */
