@@ -214,7 +214,7 @@ the client of the app API with its signed requests, pairing, the rows of a conve
 phone, Markdown, diffs and colours. `ios/README.md` says what is where, and which rules it keeps. The
 screens come next; until then the app only starts.
 
-- Tested with `swift test` on a Mac, without a simulator: 131 tests. The stream is cut at every byte. A
+- Tested with `swift test` on a Mac, without a simulator: 133 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
   and 500 made-up sessions give the same rows by four random ways each: live, in pages, and with the app
   ended between. The signatures are checked with the vectors that monadd is tested with, and the rows
