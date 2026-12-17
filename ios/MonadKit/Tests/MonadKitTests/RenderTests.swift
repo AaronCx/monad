@@ -1,3 +1,4 @@
+import CoreText
 import Foundation
 import Testing
 
@@ -60,9 +61,9 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         """
 
     static let blocks = [
-        "h1: Title", "p: Some text with code and a link. Second line.", "code[swift]: let x = 1\n\n# not a heading", "p: After.",
+        "h1: Title", "p: Some text with code and a link (example.com). Second line.", "code[swift]: let x = 1\n\n# not a heading", "p: After.",
         "-p: 1. one", "-p: 2. two", "--p: * inner", "-p: 3. three", "-p: more of three", ">p: quoted", ">-p: * item",
-        "table a|b/1|/2|3: ", "rule: ", "code[...]: open",
+        "table a|b/1/2|3: ", "rule: ", "code[...]: open",
     ]
 
     @Test func readsTheBlocks() {
@@ -109,10 +110,98 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(try run("d").link == URL(string: "https://example.com/x"))
     }
 
-    @Test(arguments: ["```", "``` a`b\nx", "    ```\nx", "`", "```\r\nx\r\n```\r\ny", "\n\n\n", "- \n- ", "|", "<b>x</b>", "\u{0}", "[a]: b", "1)", "\u{301}```\nx"])
+    @Test(arguments: ["```", "``` a`b\nx", "    ```\nx", "`", "```\r\nx\r\n```\r\ny", "\n\n\n", "- \n- ", "|", "<b>x</b>", "\u{0}", "[a]: x", "1)", "\u{301}```\nx"])
     func nothingIsLostInOddTexts(text: String) {
         let shown = plain(MarkdownDocument(text).blocks).joined()
         #expect(text.contains("x") == shown.contains("x"))
+    }
+
+    /// However it is typed, a list counts as it does when it comes at once, and what is in an item stays in it.
+    @Test(arguments: [
+        ("1. a\n\n1. b\n\n1. c\n\nx\n\n1. d", ["-p: 1. a", "-p: 2. b", "-p: 3. c", "p: x", "-p: 1. d"]),
+        ("4. a\n5. b\n7. c", ["-p: 4. a", "-p: 5. b", "-p: 6. c"]),
+        ("1. a\n1) b", ["-p: 1. a", "-p: 1. b"]),
+        ("1. a\n   ```sh\n   ls\n   ```\n1. b", ["-p: 1. a", "code[sh]: ls", "-p: 2. b"]),
+        ("- ```js\n  x\n  ```\n\nAfter\n\n- y", ["-code[js]: * x\n", "p: After", "-p: * y"]),
+        ("x\n\n- ```\n  open", ["p: x", "-code[]: * open\n"]),
+        ("- a\n  - b\n\n  - c\n- d", ["-p: * a", "--p: * b", "--p: * c", "-p: * d"]),
+        ("para\n2. no list", ["p: para 2. no list"]),
+    ]) func listsThatGrow(text: String, blocks: [String]) {
+        #expect(plain(MarkdownDocument(text).blocks) == blocks)
+        var document = MarkdownDocument()
+        for end in text.indices { document.update(to: String(text[...end])) }
+        #expect(document.blocks == MarkdownDocument(text).blocks)
+    }
+
+    /// Any text gives the same whether it came at once or in pieces.
+    @Test(arguments: 1...150) func randomTextsThatGrow(seed: UInt64) {
+        var dice = Dice(state: seed)
+        let pieces = ["1. ", "- ", "\n", "\n\n", "   ", "```", "```js\n", "word", " more", "# ", "> ", "| a ", "|---|", "|\n", "*", "`", "2) ", "\u{202E}", "\u{1F469}\u{200D}\u{1F4BB}", "[x](https://a.example)", "---\n", "\r\n", String(repeating: "long ", count: 2000)]
+        var text = ""
+        var document = MarkdownDocument()
+        for _ in 0..<60 {
+            text += pieces.randomElement(using: &dice)!
+            document.update(to: text)
+        }
+        #expect(document.blocks == MarkdownDocument(text).blocks)
+    }
+
+    @Test func aLinkSaysWhereItLeads() throws {
+        func shown(_ text: String) -> String { MarkdownDocument(text).blocks.map { String($0.text.characters) }.joined(separator: "/") }
+        func links(_ text: String) -> [URL] { MarkdownDocument(text).blocks.flatMap { $0.text.runs.compactMap(\.link) } }
+        #expect(shown("[https://github.com/me/repo](https://evil.example/x)") == "https://github.com/me/repo (evil.example)")
+        #expect(shown("[github.com](https://github.com@evil.example:8443/x)") == "github.com (evil.example:8443)")
+        #expect(shown("[github.com.evil.example](https://github.com)") == "github.com.evil.example (github.com)")
+        #expect(shown("[**docs** here](https://a.example) and [there](http://b.example)") == "docs here (a.example) and there (b.example)")
+        #expect(shown("[a](https://x.example)\n\n[b](https://x.example)") == "a (x.example)/b (x.example)")
+        #expect(shown("- [a](https://x.example)\n- b") == "a (x.example)/b")
+        #expect(shown("[https://github.com/a](https://github.com/b) <https://c.example/d>") == "https://github.com/a https://c.example/d")
+        #expect(links("[a](https://x.example) [b](HTTP://y.example)").count == 2)
+        for other in ["javascript:alert(1)", "file:///etc/passwd", "tel:112", "monad-pair://v1?u=x", "https:", "//x.example", "x"] {
+            #expect(links("[a](\(other))").isEmpty, "\(other)")
+            #expect(shown("[a](\(other))") == "a")
+        }
+        // Nothing turns the name around.
+        #expect(shown("[a\u{202E}](https://x.example)") == "a (x.example)")
+        guard case .table(let header, _)? = MarkdownDocument("| [a](https://x.example) | b |\n|---|---|\n| 1 | 2 |").blocks.first?.kind else { throw Unexpected("no table") }
+        #expect(header.map { String($0.characters) } == ["a (x.example)", "b"])
+    }
+
+    /// What an agent writes can be made to take long. None of it may.
+    static let hostile: [String: String] = {
+        func times(_ text: String, _ count: Int) -> String { String(repeating: text, count: count) }
+        var texts: [String: String] = [:]
+        texts["a wide table"] = times("|a", 400) + "|\n" + times("|-", 400) + "|\n" + times("|\n", 400)
+        texts["a long table"] = "|a|b|c|d|\n|-|-|-|-|\n" + times("|1|2|3|4|\n", 4000)
+        texts["one line"] = times("word ", 40_000)
+        texts["no spaces"] = times("\u{E9}", 100_000)
+        texts["a long list"] = times("7. item\n", 5000)
+        texts["quotes"] = times(">", 5000) + " x"
+        texts["brackets"] = times("[", 20_000)
+        texts["stars"] = times("*a ", 10_000)
+        texts["links"] = times("[a](https://x.example) ", 3000)
+        return texts
+    }()
+
+    @Test(arguments: hostile.keys.sorted()) func hostileTextsAreReadInTime(name: String) throws {
+        let text = try #require(Self.hostile[name])
+        let started = ContinuousClock.now
+        let blocks = MarkdownDocument(text).blocks
+        #expect(!blocks.isEmpty)
+        #expect(ContinuousClock.now - started < .seconds(5), "\(name)")
+    }
+
+    @Test(arguments: [("a paragraph", "word **bold** "), ("a list", "- an item\n"), ("rows", "| a | b |\n")])
+    func whatHasNoEndStaysFast(name: String, piece: String) {
+        var document = MarkdownDocument()
+        var text = ""
+        let started = ContinuousClock.now
+        for _ in 0..<1000 {
+            text += String(repeating: piece, count: 4)
+            document.update(to: text)
+        }
+        #expect(document.blocks == MarkdownDocument(text).blocks)
+        #expect(ContinuousClock.now - started < .seconds(60), "\(name)")
     }
 
     @Test func aLongMessageStaysFast() {
@@ -161,6 +250,17 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(LineDiff(from: "a\nb", to: "a\nb").hunks.isEmpty)
         #expect(LineDiff(from: "", to: "").hunks.isEmpty)
         #expect(LineDiff(from: "a\r\nb\r\n", to: "a\nb\n").hunks.isEmpty)
+    }
+
+    /// A change that cannot be seen in the letters is one all the same.
+    @Test func whatLooksTheSameAndIsNotIsSaid() {
+        for (old, new) in [("a\r\nb\r\n", "a\nb\n"), ("a\nb", "a\nb\n"), ("1\na\r\n2\nx\n", "1\na\n2\ny\n"), ("a\r\nx\nb\n", "a\nb\n")] {
+            #expect(LineDiff(from: old, to: new).changesLineEnds, "\(old.debugDescription)")
+        }
+        #expect(!LineDiff(from: "a\r\nb", to: "a\r\nc").changesLineEnds)
+        #expect(!LineDiff(from: nil, to: "a").changesLineEnds)
+        let accents = LineDiff(from: "caf\u{E9}", to: "cafe\u{301}")
+        #expect((accents.added, accents.removed) == (1, 1))
     }
 
     /// Both files can be read back from what it found.
@@ -238,5 +338,26 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(Exact.shown("a\u{200B}b\u{A0}c\u{3000}d\u{FEFF}\u{AD}\u{2028}") == "a\\u{200B}b\\u{A0}c\\u{3000}d\\u{FEFF}\\u{AD}\\u{2028}")
         #expect(Exact.shown("\u{3164}\u{E0041}\u{E000}\u{FE0F}") == "\\u{3164}\\u{E0041}\\u{E000}\\u{FE0F}")
         #expect(Exact.shown("a\r\nb") == "a\\u{D}\nb")
+        #expect(Exact.shown("a\u{FFFC}\u{1D159}\u{115F}\u{2800}\u{16FE4}\u{E0101}") == "a\\u{FFFC}\\u{1D159}\\u{115F}\\u{2800}\\u{16FE4}\\u{E0101}")
+    }
+
+    /// The letters of a command are drawn in the order in which they are run.
+    @Test(arguments: ["cp \u{5D0}\u{5D1} \u{5D2}\u{5D3}", "rm \u{627}\u{628}/x \u{661}\u{662}", "a \u{10800}\u{10801} \u{1E900}\u{1E901}"]) func nothingChangesPlaces(text: String) {
+        func places(_ text: String) -> [CFIndex] {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text))
+            let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+            let glyphs = runs.flatMap { run -> [(CGFloat, CFIndex)] in
+                let count = CTRunGetGlyphCount(run)
+                var (points, indices) = ([CGPoint](repeating: .zero, count: count), [CFIndex](repeating: 0, count: count))
+                CTRunGetPositions(run, CFRange(), &points)
+                CTRunGetStringIndices(run, CFRange(), &indices)
+                return zip(points.map(\.x), indices).map { ($0, $1) }
+            }
+            return glyphs.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.1)
+        }
+        #expect(places(text) != places(text).sorted())
+        let shown = places(Exact.shown(text))
+        #expect(shown == shown.sorted())
+        #expect(Exact.shown("a\n\(text)\nb").split(separator: "\n").map(String.init) == ["a", Exact.shown(text), "b"])
     }
 }
