@@ -25,6 +25,7 @@ Needs Xcode 27.1 or later and XcodeGen (`brew install xcodegen`).
 ```sh
 make test      # MonadKit, on the Mac, without a simulator
 make build     # the app, for the simulator
+make release   # the same as it is released, and that the key of the tests is not in it
 ```
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
@@ -38,8 +39,14 @@ them, with neutral names and paths.
 - What starts or allows something is signed by a key that cannot leave the phone, and each signature asks
   for the person. An answer is signed over the bytes of the card that was on screen.
 - The phone can allow a thing once, and deny it. It cannot allow something for good, nor what its card
-  does not show whole.
-- What it does not know stays visible: unknown events, states and kinds are kept as they came.
+  does not show whole: a card that was cut, or that says something this version has no place for, can
+  only be denied. An answer names a choice by its id, so without an id of its own for each, there is none.
+- What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
+  cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
+- The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended
+  anywhere between.
+- Text of an agent can be hostile. Reading it takes time in proportion to its length, a command shows
+  the characters that hide, and a link names the host it leads to.
 
 ## TestFlight
 
