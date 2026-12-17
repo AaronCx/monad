@@ -339,6 +339,38 @@ describe("limits", () => {
     expect(Date.now() - started).toBeLessThan(2500);
   });
 
+  test("a refusal before the body is read closes the connection, so the rest cannot trickle in for ever", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const port = s.door.port as number;
+    const cases = [
+      { status: "401", head: `POST /app/v1/challenge HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}` },
+      { status: "421", head: `POST /app/v1/challenge HTTP/1.1\r\nHost: evil.example\r\nTailscale-User-Login: ${LOGIN}` },
+      {
+        status: "404",
+        head: `POST /app/v1/nothing HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}`,
+      },
+      {
+        status: "400",
+        head: `GET /app/v1/machine HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}`,
+      },
+    ];
+    for (const { status, head } of cases) {
+      const started = Date.now();
+      // A body announced at 1000 bytes of which one arrives; the client never sends the rest.
+      const answer = await raw(port, `${head}\r\nContent-Length: 1000\r\n\r\n{`, 3000);
+      expect({ head, status: answer.text.split("\r\n")[0]?.split(" ")[1], closed: answer.closed }).toEqual({
+        head,
+        status,
+        closed: true,
+      });
+      expect(Date.now() - started).toBeLessThan(2000);
+    }
+    // A refusal of a request without a body keeps its connection: nothing more is coming.
+    const kept = await raw(port, `GET /app/v1/nothing HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\n\r\n`, 500);
+    expect({ status: kept.text.split("\r\n")[0], closed: kept.closed }).toEqual({ status: "HTTP/1.1 404 Not Found", closed: false });
+  });
+
   test("a GET that carries a body is refused", async () => {
     const s = setup();
     const phone = await pairedPhone(s);

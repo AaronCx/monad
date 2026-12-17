@@ -3,7 +3,7 @@ import { cutProtocolSwitches, type DeviceRecord, singleHeader } from "@aaroncx/e
 import type { AppConfig, AppErrorCode } from "@aaroncx/protocol";
 import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
-import { BodyError, readBody, refuseAndClose, sendError } from "./http.ts";
+import { announcesBody, BodyError, readBody, refuseAndClose, sendError } from "./http.ts";
 import { FAILURE_LIMIT, FAILURE_WINDOW_MS, type FailureLimiter } from "./limiter.ts";
 import type { AppRoute, AppServices } from "./routes.ts";
 import { type Signer, verifySignedRequest } from "./signature.ts";
@@ -25,6 +25,9 @@ export interface AppServerOptions {
   log?: (line: string) => void;
 }
 
+/** Answers a refusal; see dispatch() for when it also closes the connection. */
+type Refuse = (code: AppErrorCode, headers?: Record<string, string>) => void;
+
 export interface AppServer {
   /** Binds 127.0.0.1 only; `tailscale serve` is what puts it on the tailnet. Resolves with the port. */
   listen(port: number): Promise<number>;
@@ -45,7 +48,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
   const { services, limiter } = options;
   let boundPort = -1;
 
-  function refuseAuth(res: ServerResponse, code: AppErrorCode): void {
+  function refuseAuth(refuse: Refuse, code: AppErrorCode): void {
     const wait = limiter.retryAfterSeconds();
     if (limiter.record()) {
       services.devices.audit("auth_failures", {
@@ -54,13 +57,23 @@ export function createAppServer(options: AppServerOptions): AppServer {
       log(`monadd: the app listener saw ${FAILURE_LIMIT} failed authentications within a minute`);
     }
     if (wait === undefined) {
-      sendError(res, code);
+      refuse(code);
     } else {
-      sendError(res, "too_many_failures", { "retry-after": String(wait) });
+      refuse("too_many_failures", { "retry-after": String(wait) });
     }
   }
 
   async function dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let bodyRead = false;
+    // A refusal before the body was read takes the connection with it: the time limit covers only a body
+    // that is read, and the rest of one that is not could otherwise trickle in for as long as its sender likes.
+    const refuse: Refuse = (code, headers = {}) => {
+      if (!bodyRead && announcesBody(req)) {
+        refuseAndClose(req, res, code, headers);
+      } else {
+        sendError(res, code, headers);
+      }
+    };
     const config = options.config();
     const screened = screenAppRequest(req.rawHeaders, {
       address: config?.address,
@@ -68,7 +81,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       port: boundPort,
     });
     if (!screened.ok) {
-      sendError(res, screened.code);
+      refuse(screened.code);
       return;
     }
     // The target as received; an absolute-form target ("http://...") has no route.
@@ -78,13 +91,13 @@ export function createAppServer(options: AppServerOptions): AppServer {
     const forPairing = route?.auth === "pairing" || route?.auth === "pairing+signature";
     // The pairing routes exist only while a pairing is live, and are unknown otherwise.
     if (!route || (forPairing && !services.pairings.live())) {
-      sendError(res, "not_found");
+      refuse("not_found");
       return;
     }
     const machineId = config?.machineId;
     if (machineId === undefined) {
       log("monadd: the app listener has no machine id; $MONAD_HOME/app.json is missing or unreadable");
-      sendError(res, "internal");
+      refuse("internal");
       return;
     }
 
@@ -95,7 +108,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       device = token === undefined ? undefined : services.devices.authenticate(token);
       // Another Tailscale user than at pairing looks exactly like no token at all.
       if (!device || device.login !== screened.login) {
-        refuseAuth(res, "unauthorized");
+        refuseAuth(refuse, "unauthorized");
         return;
       }
       const untrack = options.connections.track(device.id, () => {
@@ -123,14 +136,15 @@ export function createAppServer(options: AppServerOptions): AppServer {
     if (req.method === "GET") {
       // A GET has no body, and its body is not read: on Bun 1.3.10 a request whose body was read never
       // reports that its peer went away (measured), and a stream must notice that.
-      if (req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? "0") !== 0) {
-        sendError(res, "invalid_request");
+      if (announcesBody(req)) {
+        refuse("invalid_request");
         return;
       }
       body = Buffer.alloc(0);
     } else {
       try {
         body = await readBody(req, bodyLimit, timeoutMs);
+        bodyRead = true;
       } catch (error) {
         if (error instanceof BodyError && error.code !== "aborted") {
           refuseAndClose(req, res, error.code);
@@ -169,7 +183,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       device,
       machineId,
       services,
-      refuseAuth: (code) => refuseAuth(res, code),
+      refuseAuth: (code) => refuseAuth(refuse, code),
     });
   }
 

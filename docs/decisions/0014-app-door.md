@@ -77,7 +77,9 @@ hands it to an event of its own, where both listeners close its connection witho
 3. The device token, for a device route: `Authorization: Bearer mnd_...`, and the login must equal the one
    seen at pairing. Unknown, malformed, wrong, revoked and another login all get the same 401.
 4. The body: at most 64 KiB (a declared larger length is refused before a byte is read), within 10 seconds.
-   A GET has none: one that carries a body is refused.
+   A GET has none: one that carries a body is refused. A request refused before its body was read (by a
+   filter, the route, the token, or a GET's body) loses its connection with the refusal, so the rest of the
+   body cannot trickle in for as long as its sender likes.
 5. The signature, for a route that declares one.
 6. The handler.
 
@@ -275,7 +277,9 @@ signatures verify).
   notices (the phone says "used", the digits do not fit), but they cannot complete it.
 - **A slow sender of headers.** Bun 1.3.10's `node:http` applies neither `headersTimeout` nor `requestTimeout`
   (measured); it closes a connection whose headers stall after about 10 idle seconds. monad's own 10 second
-  limit covers the body. The listener's only client in practice is `tailscale serve` on the same computer.
+  limit covers a body it reads, and a refusal before the body closes the connection. The master listener
+  does neither: a local program can keep a refused request's body trickling there. The app listener's only
+  client in practice is `tailscale serve` on the same computer.
 - **Timing of the token check.** The hashes compare in constant time, but a known device id costs a row read
   that an unknown one does not. A device id says nothing without its 32 random bytes.
 - **The failure limit is shared.** A flood of wrong tokens makes the phone's own failing requests wait; its
@@ -302,6 +306,7 @@ signatures verify).
   `destroyed: false`. So a GET's body is never read (a GET that carries one is refused), and a stream, which
   is a GET, still learns that its phone is gone. The cap of 4 streams per device bounds what a missed close
   could leave behind.
+- Destroying the request of a body nobody read leaves its connection open; destroying the socket closes it.
 - A request with `Upgrade` or the method `CONNECT` goes to the server's `upgrade` or `connect` event and never
   to the request handler; with no listener for the event, an Upgrade request's socket stays open until the
   client leaves. Bytes written to that socket are not delivered, so it is closed without an answer.

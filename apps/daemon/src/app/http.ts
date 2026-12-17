@@ -48,11 +48,26 @@ export function sendError(res: ServerResponse, code: AppErrorCode, headers: Reco
 
 /**
  * Refuses and drops the connection: for a body that is too large or too slow, whose rest must not be read,
- * and for a request in flight from a device that was just revoked.
+ * for any refusal before a body was read, and for a request in flight from a device that was just revoked.
  */
-export function refuseAndClose(req: IncomingMessage, res: ServerResponse, code: AppErrorCode): void {
-  sendError(res, code, { connection: "close" });
-  setImmediate(() => req.destroy());
+export function refuseAndClose(
+  req: IncomingMessage,
+  res: ServerResponse,
+  code: AppErrorCode,
+  headers: Record<string, string> = {},
+): void {
+  sendError(res, code, { ...headers, connection: "close" });
+  // Bun 1.3.10 keeps the connection of a request whose body nobody read when only the request is destroyed
+  // (measured); destroying the socket ends it either way.
+  setImmediate(() => {
+    req.destroy();
+    req.socket?.destroy();
+  });
+}
+
+/** True when the request announces a body: a length above zero, or chunks. */
+export function announcesBody(req: IncomingMessage): boolean {
+  return req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? "0") !== 0;
 }
 
 export class BodyError extends Error {
