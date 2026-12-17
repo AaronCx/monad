@@ -682,7 +682,8 @@ could not work as written:
   `apps/daemon/test/app-writing.test.ts` (every new route, each wrong kind of authentication, fix mode without a
   signature, for another session and with a mode that changes in between, a revoked device's start in flight),
   `app-writing-monadd.test.ts` (a real monadd and the fake agent: the idle end and the wake, a crash in a turn with a
-  queue), `apps/cli/test/project.test.ts`.
+  queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
+  phone's field names).
 - `apps/cli/test/qr.test.ts`: the encoder against python-qrcode's matrices, its choices, the drawing read
   back module by module.
 - `apps/cli/test/device-expose.test.ts`: `expose` and `unexpose` against a fake tailscale program
