@@ -355,6 +355,23 @@ export interface SessionManagerOptions {
    * one). The session stays, and its next message starts the vendor again. Injectable for tests.
    */
   idleEndMs?: number;
+  /**
+   * This monadd's process id, written on a session while it runs a turn there (`sessions.runner_pid`), so that a
+   * monadd beside it on the same state directory never takes that session for stopped. process.pid when absent.
+   */
+  pid?: number;
+  /** Whether a process runs (`process.kill(pid, 0)` when absent). Injectable for tests. */
+  processAlive?: (pid: number) => boolean;
+}
+
+/** Whether a process runs: one that exists and belongs to another user (EPERM) counts. */
+function processRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 export interface CreateSessionParams {
@@ -435,6 +452,8 @@ export class SessionManager {
   private readonly closing = new Set<SessionId>();
   private readonly shutdownStartWaitMs: number;
   private readonly idleEndMs: number;
+  private readonly pid: number;
+  private readonly processAlive: (pid: number) => boolean;
   /**
    * Sessions known to have edited package.json or a lockfile. Editing one is
    * monotone, so this only ever grows and only ever saves a log scan; it is
@@ -460,6 +479,8 @@ export class SessionManager {
     this.containment = options.containment;
     this.shutdownStartWaitMs = options.shutdownStartWaitMs ?? SHUTDOWN_START_WAIT_MS;
     this.idleEndMs = options.idleEndMs ?? IDLE_END_MS;
+    this.pid = options.pid ?? process.pid;
+    this.processAlive = options.processAlive ?? processRuns;
     const hooks: PermissionPolicyHooks = {
       persistRequested: (id, params) => {
         this.appendAndPublish(id, "permission_requested", params);
@@ -1244,9 +1265,15 @@ export class SessionManager {
     }
   }
 
-  /** Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. */
+  /**
+   * Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. A
+   * turn that another live monadd runs on the same state directory is not this one's: nothing changes.
+   */
   async cancel(id: SessionId): Promise<void> {
     const session = this.live.get(id);
+    if (!session?.promptLock.held && this.runByAnother(id)) {
+      return;
+    }
     if (session?.promptLock.held) {
       session.cancelled = true;
     }
@@ -1300,12 +1327,17 @@ export class SessionManager {
   /**
    * At monadd's start, before anything else runs: a session that the last monadd left running or waiting for a
    * question did not stop on its own, so it is idle now, with one error event in its log that says why (and that
-   * the turn failed), and a queue it had waits for a person. Only when no other monadd serves this state
-   * directory: its sessions are live (main.ts decides). Returns how many sessions it changed.
+   * the turn failed), and a queue it had waits for a person. Never a session whose runner (`sessions.runner_pid`)
+   * is another process that still runs: another monadd on this state directory runs it, whatever monadd.json says
+   * by now. main.ts calls this only when the monadd that monadd.json names is not alive either. Returns how many
+   * sessions it changed.
    */
   recoverStates(): number {
     let changed = 0;
     for (const record of this.store.list()) {
+      if (this.runByAnother(record.id)) {
+        continue;
+      }
       if (record.status === "running" || record.status === "waiting_for_permission") {
         this.appendAndPublish(record.id, "error", {
           message: "monad stopped while this session was working, so its turn did not finish",
@@ -1731,9 +1763,15 @@ export class SessionManager {
     this.changed({ sessionId: id, kind: "event", event });
   }
 
-  /** Sets a session's status and tells the observers. */
+  /** Whether another process that still runs set this session running or waiting: another monadd's turn. */
+  private runByAnother(id: SessionId): boolean {
+    const runner = this.store.writing.runner(id);
+    return runner !== undefined && runner !== this.pid && this.processAlive(runner);
+  }
+
+  /** Sets a session's status, with this monadd as its runner while it runs or waits, and tells the observers. */
   private setStatus(id: SessionId, status: SessionRecord["status"]): void {
-    this.store.setStatus(id, status);
+    this.store.setStatus(id, status, status === "running" || status === "waiting_for_permission" ? this.pid : null);
     this.changed({ sessionId: id, kind: "status" });
   }
 

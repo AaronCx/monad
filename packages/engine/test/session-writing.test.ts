@@ -73,7 +73,10 @@ function newDir(): string {
   return dir;
 }
 
-function open(dbPath: string, options: { idleEndMs?: number; backend?: string } = {}) {
+function open(
+  dbPath: string,
+  options: { idleEndMs?: number; backend?: string; pid?: number; processAlive?: (pid: number) => boolean } = {},
+) {
   const store = new SessionStore({ dbPath, index: false });
   closers.push(() => store.close());
   const backends: Backend[] = [];
@@ -82,6 +85,8 @@ function open(dbPath: string, options: { idleEndMs?: number; backend?: string } 
   const manager = new SessionManager({
     store,
     idleEndMs: options.idleEndMs ?? 0,
+    ...(options.pid === undefined ? {} : { pid: options.pid }),
+    ...(options.processAlive === undefined ? {} : { processAlive: options.processAlive }),
     createBackend: (_record, hooks) => {
       starts += 1;
       const backend = new Backend(hooks);
@@ -510,6 +515,35 @@ describe("after a crash", () => {
   });
 });
 
+describe("a session another monadd runs", () => {
+  test("is neither made idle nor cancelled by a monadd beside it, and is made idle once that monadd is gone", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    let firstAlive = true;
+    const first = open(dbPath, { pid: 4242 });
+    const record = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(record.id, message("working"));
+    first.manager.submit(record.id, message("queued"));
+    await until(() => (first.backends[0]?.turns.length ?? 0) === 1, "the turn");
+
+    // A second monadd on the same state directory, whatever monadd.json says by now.
+    const second = open(dbPath, { pid: 5151, processAlive: (pid) => pid === 4242 && firstAlive });
+    expect(second.manager.recoverStates()).toBe(0);
+    // Its shutdown cancels what it sees running; a phone's cancel there does the same.
+    await second.manager.cancel(record.id);
+    expect(second.store.get(record.id)?.status).toBe("running");
+    expect(second.manager.queue(record.id).held).toBe(false);
+    expect(second.store.replayKinds(record.id, ["error"])).toEqual([]);
+    expect(first.backends[0]?.cancels).toBe(0);
+
+    // The first one dies without a word.
+    firstAlive = false;
+    first.store.close();
+    expect(second.manager.recoverStates()).toBe(1);
+    expect(second.store.get(record.id)?.status).toBe("idle");
+    expect(second.manager.queue(record.id).held).toBe(true);
+  });
+});
+
 describe("the idle end", () => {
   test("ends an idle vendor process, keeps the session, and the next message wakes it", async () => {
     const { store, manager, backends, starts } = open(join(newDir(), "monad.db"), { idleEndMs: 40 });
@@ -594,6 +628,7 @@ function as1602c05LeftIt(dbPath: string): void {
     DROP TABLE projects; DROP TABLE session_origins; DROP TABLE app_prompts; DROP TABLE prompt_queue;
     DROP TABLE app_starts; DROP TABLE backend_catalog;
     ALTER TABLE sessions DROP COLUMN model; ALTER TABLE sessions DROP COLUMN effort; ALTER TABLE sessions DROP COLUMN queue_held;
+    ALTER TABLE sessions DROP COLUMN runner_pid;
   `);
   db.close();
 }

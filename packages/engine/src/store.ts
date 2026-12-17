@@ -421,6 +421,9 @@ export class SessionStore {
       ["model", "TEXT"],
       ["effort", "TEXT"],
       ["queue_held", "INTEGER"],
+      // The process id of the monadd that set the session running or waiting for a question; null otherwise. A
+      // monadd beside it never calls such a session stopped while that process runs (SessionManager.recoverStates).
+      ["runner_pid", "INTEGER"],
     ];
     for (const [column, type] of columns) {
       try {
@@ -1032,10 +1035,11 @@ export class SessionStore {
     return this.trackers.get(sessionId)?.seq ?? this.lastSeq(sessionId);
   }
 
-  setStatus(id: SessionId, status: SessionStatus): void {
+  /** Sets a session's status, and with it the process that runs it (`runnerPid`, null when none does). */
+  setStatus(id: SessionId, status: SessionStatus, runnerPid: number | null = null): void {
     const result = this.db
-      .query("UPDATE sessions SET status = $status, updated_at = $updatedAt WHERE id = $id")
-      .run({ id, status, updatedAt: new Date().toISOString() });
+      .query("UPDATE sessions SET status = $status, runner_pid = $runnerPid, updated_at = $updatedAt WHERE id = $id")
+      .run({ id, status, runnerPid, updatedAt: new Date().toISOString() });
     if (result.changes === 0) {
       throw new Error(`setStatus: unknown session ${id}`);
     }

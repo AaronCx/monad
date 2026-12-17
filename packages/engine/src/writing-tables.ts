@@ -16,7 +16,8 @@ import type { SessionId } from "@aaroncx/protocol";
  * - `app_starts`: which session a phone's start made, by device and first message id, so a start is safe to repeat.
  * - `backend_catalog`: what a backend last said it offers (Claude's models and efforts), for the machine's list.
  *
- * And three columns of `sessions`: `model`, `effort` and `queue_held`. A monad that predates them reads past them.
+ * And four columns of `sessions`: `model`, `effort`, `queue_held` and `runner_pid`. A monad that predates them reads
+ * past them. A waiting message keeps whether its device signed it (`prompt_queue.signed`).
  */
 
 export interface ProjectRow {
@@ -411,6 +412,14 @@ export class WritingTables {
         .query<{ queue_held: number | null }, { sessionId: string }>("SELECT queue_held FROM sessions WHERE id = $sessionId")
         .get({ sessionId })?.queue_held === 1
     );
+  }
+
+  /** The process id of the monadd that set the session running or waiting, if one did (SessionStore.setStatus). */
+  runner(sessionId: SessionId): number | undefined {
+    const pid = this.db
+      .query<{ runner_pid: number | null }, { sessionId: string }>("SELECT runner_pid FROM sessions WHERE id = $sessionId")
+      .get({ sessionId })?.runner_pid;
+    return typeof pid === "number" ? pid : undefined;
   }
 
   setHeld(sessionId: SessionId, held: boolean): void {
