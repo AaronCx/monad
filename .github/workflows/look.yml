@@ -1,0 +1,46 @@
+name: Look
+
+# Pictures of the app's screens with invented data, as files of the run. Not a check.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["app/look*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pictures:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Select Xcode 27.1 (27A9275)
+        run: |
+          app=/Applications/Xcode_27.1.app
+          build=$("$app/Contents/Developer/usr/bin/xcodebuild" -version | awk '/^Build version/ {print $3}')
+          [[ "$build" == 27A9275 ]] || { echo "$app is build $build, not 27A9275" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: An iOS 27.1 simulator runtime
+        run: |
+          have() { xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; print(any(r["platform"]=="iOS" and r["isAvailable"] and [int(x) for x in r["version"].split(".")][:2]>=[27,1] for r in json.load(sys.stdin)["runtimes"]))'; }
+          [[ "$(have)" == True ]] || xcodebuild -downloadPlatform iOS | tail -1
+          [[ "$(have)" == True ]]
+      - name: Build
+        run: |
+          command -v xcodegen || brew install xcodegen
+          set -o pipefail; make build | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
+      - name: Draw
+        run: scripts/gallery.sh "$RUNNER_TEMP/gallery"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gallery
+          path: ${{ runner.temp }}/gallery
+          retention-days: 14
