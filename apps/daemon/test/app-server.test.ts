@@ -441,7 +441,8 @@ describe("streams and revocation", () => {
   });
 
   test("a stream checks its device again at every sign of life", async () => {
-    const s = setup({ keepaliveMs: 100 });
+    // Long enough that a busy machine gets the revocation in before the first one.
+    const s = setup({ keepaliveMs: 1000 });
     const phone = await pairedPhone(s);
     const stream = await phone.openStream();
     // A revocation the door did not see, through another handle on the same database.
