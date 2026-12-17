@@ -180,7 +180,7 @@ restart.
 - `packages/checks` (`@aaroncx/checks`): placeholder in M1. The LastGate check engine port
   lands here in M2.
 - `packages/github` (`@aaroncx/github`): placeholder in M1. The LastGate GitHub App port lands
-  here in M3.
+  here with the GitHub App (R5).
 
 ## Wire surface (M1)
 

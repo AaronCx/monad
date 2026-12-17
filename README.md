@@ -7,19 +7,20 @@ from the CLI, an editor, or (later) a phone; attach to it from anywhere else. Re
 open from GitHub pull requests, run diff-scoped checks, and are the same sessions you talk to
 when something fails.
 
-**Status: pre-alpha. Milestones 1 and 2 landed.** M1: `monadd` + `monad` (run, attach, ls,
-acp-stdio), Claude via `claude-agent-acp`, sessions persisted in SQLite. M2: the deterministic
-check engine in `packages/checks`, served to every session as the `monad-checks` MCP server;
-git worktrees; `monad review <pr>` and `monad checks`. Interfaces and storage are still
-unstable, there are no packaged releases yet (build from source with `bun run build`), and
-everything past M2 on the roadmap does not exist, except monad's own agent loop (the native loop,
-below). See `docs/architecture.md`.
+**Status: pre-alpha. Milestones 1 and 2 landed, R1 is in progress.** M1: `monadd` + `monad` (run,
+attach, ls, acp-stdio), Claude via `claude-agent-acp`, sessions persisted in SQLite. M2: the
+deterministic check engine in `packages/checks`, served to every session as the `monad-checks` MCP
+server; git worktrees; `monad review <pr>` and `monad checks`. R1 so far: monad's own agent loop
+(the native loop, below), and Windows next to macOS and Linux in CI, not yet tried on a Windows PC
+outside it. Interfaces and storage are still unstable, there are no packaged releases yet (build
+from source with `bun run build`), and everything past R1 on the roadmap does not exist.
+`docs/status.md` says where the work stands, `docs/architecture.md` how it is built.
 
 ## How it works
 
 - The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) on
   both sides. Toward vendor agents it is an ACP client, spawning one agent process per session
-  (`claude-agent-acp` today; `codex-acp` and Gemini CLI are M4). Toward its own clients it is
+  (`claude-agent-acp` today; `codex-acp` and Gemini CLI are planned). Toward its own clients it is
   an ACP agent over HTTP.
 - Sessions are an append-only event log in SQLite. Attaching is a replay plus a live subscription.
 - Vendor auth stays inside the vendor binaries. monad never stores or forwards an API token for
@@ -92,7 +93,7 @@ worktrees of closed sessions; event logs are never deleted.
 that anchor to an added or context line of the diff become inline comments; the rest go in the
 review body next to the summary and the checks table. Re-running against the same head sha
 posts nothing. monad never posts `APPROVE` or `REQUEST_CHANGES`; a review that carries a
-verdict for you belongs to the GitHub App in M3.
+verdict for you belongs to the GitHub App (R5 on the roadmap).
 
 ## Checks
 
@@ -168,23 +169,42 @@ container; monadd refuses to start with that variable set. Decision record 0011 
   mypy. A Swift repo gets secrets, file patterns, dependency review, agent patterns, and
   swiftlint, and nothing else.
 - `--post` ties a review to your own GitHub identity. That is right for a local tool and wrong
-  for a shared one; the M3 App replaces it.
+  for a shared one; the GitHub App (R5) replaces it.
 
 ## Roadmap
 
-1. M1 (landed): daemon, CLI (`run`, `attach`, `ls`), Claude via `claude-agent-acp`, stdio bridge for Zed
-2. M2 (landed): checks as tools (secrets, file patterns, lint, typecheck, dependencies, agent
-   patterns, build, test), worktrees, `monad review <pr>` and `monad checks` run locally, opt-in
-   `--post` COMMENT reviews
-3. M3: GitHub App trigger, Check Runs and review comments
-4. M4: Codex and Gemini backends, native loop for API-key and self-hosted models
-5. Later: desktop (Tauri sidecar), web, phone attach
+Landed:
+
+- **M1:** daemon, CLI (`run`, `attach`, `ls`), Claude via `claude-agent-acp`, stdio bridge for Zed.
+- **M2:** checks as tools (secrets, file patterns, lint, typecheck, dependencies, agent patterns,
+  build, test), worktrees, `monad review <pr>` and `monad checks` run locally, opt-in `--post`
+  COMMENT reviews.
+
+In progress:
+
+- **R1, the engine:** current dependencies, Windows, no tool for an untrusted check that the pull
+  request supplied, and the native loop have landed. Being built: a scoreboard that runs the native
+  loop and other open harnesses on Terminal-Bench with the same local model, and an improvement loop
+  that keeps a change to the native loop only when the scoreboard says so.
+
+Next, in this order:
+
+- **R2, reach any machine from the phone:** the daemon listens on the Tailscale interface, with a
+  token per device from a QR pairing flow, never the daemon's own token; a registry of repositories,
+  so a phone can open a session in any of them on any paired machine; wake-on-LAN for a sleeping PC,
+  sent by a machine on the same network that is always on; notifications through a channel you already
+  run, not a new cloud service.
+- **R3, desktop and web client:** one client codebase over the daemon's ACP over HTTP.
+- **R4, iOS client:** native SwiftUI over the same protocol.
+- **R5, the GitHub App:** reviews triggered by GitHub, Check Runs and review comments.
+
+Ongoing: the improvement loop from R1, and Codex and Gemini over ACP.
 
 ## Lineage
 
 monad replaces [Forge](https://github.com/AaronCx/Forge) (its provider-neutral agent loop and
 test suite are the engine spec) and [LastGate](https://github.com/AaronCx/LastGate) (its check
-engine is ported into `packages/checks`; its GitHub App plumbing lands in M3). Both repos are
+engine is ported into `packages/checks`; its GitHub App plumbing comes with R5). Both repos are
 archived.
 
 ## License
