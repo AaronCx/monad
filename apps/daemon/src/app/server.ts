@@ -98,27 +98,47 @@ export function createAppServer(options: AppServerOptions): AppServer {
         refuseAuth(res, "unauthorized");
         return;
       }
-      const forget = options.connections.track(device.id, () => {
+      const untrack = options.connections.track(device.id, () => {
         if (!res.headersSent) {
           refuseAndClose(req, res, "unauthorized");
         } else if (!res.writableEnded) {
           res.end();
         }
       });
+      // Bun reports a peer that died on the socket only; the listeners go again, because a keep-alive socket
+      // carries many requests.
+      const socket = req.socket;
+      const forget = (): void => {
+        untrack();
+        res.off("finish", forget);
+        res.off("close", forget);
+        socket?.off("close", forget);
+      };
       res.once("finish", forget);
       res.once("close", forget);
+      socket?.once("close", forget);
     }
 
     let body: Buffer;
-    try {
-      body = await readBody(req, bodyLimit, timeoutMs);
-    } catch (error) {
-      if (error instanceof BodyError && error.code !== "aborted") {
-        refuseAndClose(req, res, error.code);
-      } else {
-        req.destroy();
+    if (req.method === "GET") {
+      // A GET has no body, and its body is not read: on Bun 1.3.10 a request whose body was read never
+      // reports that its peer went away (measured), and a stream must notice that.
+      if (req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? "0") !== 0) {
+        sendError(res, "invalid_request");
+        return;
       }
-      return;
+      body = Buffer.alloc(0);
+    } else {
+      try {
+        body = await readBody(req, bodyLimit, timeoutMs);
+      } catch (error) {
+        if (error instanceof BodyError && error.code !== "aborted") {
+          refuseAndClose(req, res, error.code);
+        } else {
+          req.destroy();
+        }
+        return;
+      }
     }
     // Revoked while the body arrived: the revocation answered already, or does now.
     if (res.headersSent || res.writableEnded) {

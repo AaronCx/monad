@@ -314,6 +314,17 @@ describe("limits", () => {
     expect(Date.now() - started).toBeLessThan(2500);
   });
 
+  test("a GET that carries a body is refused", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const answer = await raw(
+      s.door.port as number,
+      `GET /app/v1/machine HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
+    );
+    expect(answer.text.split("\r\n")[0]).toContain("400");
+    expect(answer.text).toContain("invalid_request");
+  });
+
   test("a JSON body needs its content type", async () => {
     const s = setup();
     const opened = await openPairing(s.door);
@@ -580,5 +591,23 @@ describe("test mode", () => {
     const link = parsePairingLink(opened.link);
     const answer = await phone.pair(link as NonNullable<typeof link>);
     expect({ status: answer.status, code: answer.json.error.code }).toEqual({ status: 403, code: "software_key_refused" });
+  });
+});
+
+describe("bookkeeping", () => {
+  test("a stream whose phone vanished is forgotten, and so is every answered request", async () => {
+    const s = setup({ keepaliveMs: 60_000 });
+    const phone = await pairedPhone(s);
+    for (let i = 0; i < 5; i += 1) {
+      expect((await phone.machine()).status).toBe(200);
+    }
+    const stream = await phone.openStream();
+    expect(s.door.connections.count(phone.deviceId)).toBe(1);
+    expect(s.door.streams.count(phone.deviceId)).toBe(1);
+    stream.close();
+    await waitFor(
+      () => s.door.connections.count(phone.deviceId) === 0 && s.door.streams.count(phone.deviceId) === 0,
+      "the vanished stream to be forgotten",
+    );
   });
 });
