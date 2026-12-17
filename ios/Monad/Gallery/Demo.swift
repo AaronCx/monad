@@ -209,6 +209,7 @@ struct DemoScreen: View {
 
     var body: some View {
         RootView(app: demo.app)
+            .overlay(alignment: .topLeading) { if UserDefaults.standard.bool(forKey: "counts") { DrawnCounts() } }
             .task {
                 await demo.start()
                 switch UserDefaults.standard.string(forKey: "asks") {

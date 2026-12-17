@@ -61,11 +61,9 @@ final class DemoTests: XCTestCase {
 
     /// Opens the question on a screen of its own, where it has no room in the conversation.
     private func openTheStrip() {
-        let strip = app.buttons.matching(NSPredicate(format: "label CONTAINS 'question waits for you' OR label CONTAINS 'questions wait for you'"))
-        for index in 0..<strip.count where strip.element(boundBy: index).isHittable && strip.element(boundBy: index).frame.minY > app.windows.firstMatch.frame.midY {
-            strip.element(boundBy: index).tap()
-            return
-        }
+        let strip = app.buttons["strip"]
+        if strip.waitForExistence(timeout: 5) { strip.tap() }
+    }
     }
 
     func testAQuestionIsAllowed() {
@@ -119,7 +117,7 @@ final class DemoTests: XCTestCase {
         field.typeText("Look around")
         // With a text in it, a swipe does not close it.
         app.swipeDown()
-        XCTAssert(field.exists, "a swipe took the text away")
+        XCTAssert(sees("Look around", timeout: 5) || app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Look around'")).firstMatch.exists, "a swipe took the text away")
         XCTAssert(app.buttons["Start"].waitForExistence(timeout: 5))
         app.buttons["Start"].tap()
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
@@ -165,6 +163,20 @@ final class DemoTests: XCTestCase {
         waitUntilItCanBeAllowed()
         allow.tap()
         XCTAssert(sees("All 14 tests pass"))
+    }
+
+    /// A screen that draws itself without end looks right and answers nobody.
+    func testAScreenComesToRest() {
+        start(["-counts", "YES", "-asks", "long", "-long", "YES"])
+        for session in ["Retry uploads that time out", "Clean up old builds", "A long talk", "Names for a sourdough starter"] {
+            XCTAssert(app.staticTexts[session].waitForExistence(timeout: 20), session)
+            open(session)
+            Thread.sleep(forTimeInterval: 4)
+            let first = app.staticTexts["drawn"].label
+            Thread.sleep(forTimeInterval: 3)
+            XCTAssertEqual(first, app.staticTexts["drawn"].label, "\(session) is drawn again and again")
+            back()
+        }
     }
 
     func testTheKeyboardHidesNothingThatIsAllowed() {

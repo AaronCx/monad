@@ -10,6 +10,8 @@ struct ChatScreen: View {
     /// It follows the end until the person scrolls away from it.
     @State private var isFollowing = true
     @State private var isTouched = false
+    @State private var isNearEnd = true
+    @State private var footHeight = 0
     @State private var isNearTop = false
     /// All of it has room on the screen.
     @State private var isShort = false
@@ -40,6 +42,9 @@ struct ChatScreen: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = Drawn.count("ChatScreen") { Self._printChanges() }
+        #endif
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !talk.isAtStart, !talk.items.isEmpty {
@@ -64,15 +69,20 @@ struct ChatScreen: View {
         .defaultScrollAnchor(.bottom)
         // While someone reads further up, nothing moves under their eyes.
         .defaultScrollAnchor(isFollowing ? .bottom : .top, for: .sizeChanges)
-        .onScrollPhaseChange { _, phase in isTouched = phase == .interacting || phase == .decelerating || phase == .tracking }
-        // Not only new words move the end: a question takes room below, the keyboard comes, the phone is folded.
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.contentOffset.y - $0.containerSize.height + $0.contentInsets.bottom } action: { _, left in
-            if isTouched {
-                isFollowing = left < 80
-            } else if isFollowing, left > 1 {
-                position.scrollTo(edge: .bottom)
-            }
+        .onScrollPhaseChange { _, phase in
+            let now = phase == .interacting || phase == .decelerating || phase == .tracking
+            // Where it came to rest counts, also when the last step of it was not measured.
+            if isTouched, !now { isFollowing = isNearEnd }
+            if isTouched != now { isTouched = now }
         }
+        // Only a finger decides whether it follows. Nothing here scrolls: what is measured would change by it, without end.
+        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height - $0.contentOffset.y - $0.containerSize.height + $0.contentInsets.bottom < 80 } action: { _, isNear in
+            isNearEnd = isNear
+            if isTouched, isFollowing != isNear { isFollowing = isNear }
+        }
+        // New words keep the end in sight by the anchor above. When a question takes room below, the keyboard comes or the phone
+        // is folded, it is brought back once.
+        .onChange(of: Below(room: Int(room), foot: footHeight)) { if isFollowing { position.scrollTo(edge: .bottom) } }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
         .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
@@ -85,8 +95,8 @@ struct ChatScreen: View {
         .overlay { if talk.isEmpty, talk.items.isEmpty { empty } }
         .overlay(alignment: .top) { connection }
         .overlay(alignment: .bottomTrailing) { down }
-        .bottomBar { foot }
-        .measuresVisibleArea(isCovered: sheet != nil) { room = $0.height }
+        .bottomBar { foot.onGeometryChange(for: Int.self) { Int($0.size.height.rounded()) } action: { footHeight = $0 } }
+        .measuresVisibleArea(isCovered: sheet != nil) { if abs(room - $0.height) >= 1 { room = $0.height } }
         .asksForNote($noting) { item, note in Task { await talk.machine.answer(item, yes: false, note: note) } }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.
@@ -127,6 +137,11 @@ struct ChatScreen: View {
             talk.machine.forgetNotice()
             Task { await talk.close() }
         }
+    }
+
+    private struct Below: Equatable {
+        var room: Int
+        var foot: Int
     }
 
     private struct Top: Equatable {
@@ -195,12 +210,12 @@ struct ChatScreen: View {
                 if let problem = talk.problem { ProblemLine(text: problem) }
                 if let notice = talk.machine.notice { ProblemLine(text: notice) }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { linesHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
             if let item = talk.questions.first, room > 0 { question(item) }
             if talk.summary?.writable == false {
                 Text("This session can only be read here.").font(.footnote).foregroundStyle(Look.quiet).padding(.vertical, Look.Gap.small)
             } else if hasComposer {
-                composer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+                composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             }
         }
     }

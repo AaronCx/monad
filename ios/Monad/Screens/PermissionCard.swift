@@ -10,6 +10,11 @@ extension EnvironmentValues {
     @Entry var isUnderSomething = false
 }
 
+extension CGRect {
+    /// To whole points: a half one more or less is no news, and one that comes and goes would never end.
+    fileprivate var rounded: CGRect { CGRect(x: minX.rounded(), y: minY.rounded(), width: width.rounded(), height: height.rounded()) }
+}
+
 private struct MeasuredArea: ViewModifier {
     @State private var area = CGRect.null
     @Environment(\.isUnderSomething) private var isUnder
@@ -20,7 +25,7 @@ private struct MeasuredArea: ViewModifier {
         content
             .environment(\.visibleArea, isCovered || isUnder ? .null : area)
             .background {
-                Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global).rounded } action: {
                     area = $0
                     changed($0)
                 }
@@ -188,12 +193,12 @@ struct PermissionCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(Look.ink).padding(Look.Gap.medium)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { text = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).rounded } action: { text = $0 }
         }
         .scrollPosition($position)
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: min(tallest, max(90, area.isNull ? tallest : area.height * 0.5))).fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).rounded } action: { box = $0 }
         // All three of one moment: the new place of one with the old one of another would be a view that never was.
         .onChange(of: [text, box, area], initial: true) { look() }
         .background { Look.sunken }
@@ -211,7 +216,10 @@ struct PermissionCard: View {
         guard !text.isNull, !box.isNull, !area.isNull else { return }
         let window = box.intersection(area)
         guard !window.isNull, window.height > 0 else { return }
-        reading.saw(from: window.minY - text.minY, to: window.maxY - text.minY - (goesOn ? Self.fade : 0), of: text.height)
+        // Written only when there is something new in it.
+        var now = reading
+        now.saw(from: window.minY - text.minY, to: window.maxY - text.minY - (goesOn ? Self.fade : 0), of: text.height)
+        if now != reading { reading = now }
     }
 
     /// To the first part that was not seen, with a line of what was: mostly a page further, and after folding the phone also
@@ -296,6 +304,7 @@ struct QuestionStrip: View {
             .background(Look.waitsWash, in: .rect(cornerRadius: Look.corner, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("strip")
     }
 }
 
