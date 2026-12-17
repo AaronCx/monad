@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct MonadApp: App {
     @State private var app = AppModel(.phone())
+    @State private var lock = Lock()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -25,11 +26,16 @@ struct MonadApp: App {
 
     private var real: some View {
         RootView(app: app)
+            .background { CoverWindow(lock: lock, isUp: lock.isLocked || lock.isCovered) }
             .task { for await _ in NetworkWatch().changes() { await app.networkChanged() } }
             .onChange(of: phase, initial: true) { _, now in
                 switch now {
-                case .active: Task { await app.becomeActive() }
-                case .background: Task { await app.becomeInactive() }
+                case .active:
+                    Task { await lock.came() }
+                    Task { await app.becomeActive() }
+                case .background:
+                    lock.left()
+                    Task { await app.becomeInactive() }
                 default: break
                 }
             }

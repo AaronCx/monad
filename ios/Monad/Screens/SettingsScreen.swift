@@ -8,6 +8,7 @@ struct SettingsScreen: View {
     @State private var icon = AppIcon.current
     @State private var removing: MachineModel?
     @State private var problem: String?
+    @AppStorage(Lock.setting) private var locks = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -41,6 +42,15 @@ struct SettingsScreen: View {
                         }
                     }
                     .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding(Look.Gap.large).card()
+                }
+                section("Privacy") {
+                    Toggle(isOn: $locks) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ask for Face ID or Touch ID when the app opens").foregroundStyle(Look.ink)
+                            Text("Allowing something on a computer asks for it every time, also without this.").font(.footnote).foregroundStyle(Look.quiet)
+                        }
+                    }
+                    .tint(Look.act).padding(Look.Gap.large).card()
                 }
                 Text("monad \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
                     .font(.fact).foregroundStyle(Look.quiet).frame(maxWidth: .infinity)
