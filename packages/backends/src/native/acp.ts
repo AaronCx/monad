@@ -29,6 +29,11 @@ export class AcpOutlet {
     this.hooks.onUpdate({ sessionId: this.sessionId, update });
   }
 
+  /** Logs what the loop itself tells the model between two steps, so that a rebuild of the conversation has it too. */
+  tell(text: string): void {
+    this.send({ sessionUpdate: "user_message_chunk", messageId: crypto.randomUUID(), content: { type: "text", text } });
+  }
+
   /**
    * One step's agent text or thoughts. What could be the start of a key is held back, so a key split across
    * deltas is still caught, whatever else the model sends in between.

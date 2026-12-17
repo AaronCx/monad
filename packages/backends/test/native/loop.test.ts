@@ -144,7 +144,6 @@ describe("a turn", () => {
   });
 
   test.each([
-    ["length", "max_tokens", "max_tokens"],
     ["content-filter", "refusal", "refusal"],
     ["other", "end_turn", "end_turn"],
   ] as const)("without a call, finish reason %s ends it as %s", async (reason, stopReason, stop) => {
@@ -283,6 +282,86 @@ describe("calls that fail, and go on", () => {
       "wrote 1 bytes to a.txt (created)",
       "The model's tool call was cut off. Your output hit the token limit in the middle of the call; send smaller pieces.",
     ]);
+  });
+});
+
+describe("an answer cut off at the output limit before any call", () => {
+  const cut = (said = "So the") => [...say(said), finish("length")];
+  const told = { role: "user", content: [{ type: "text", text: expect.stringContaining("cut off at the output limit") }] };
+
+  test("is not the end: the model keeps its text, is told, and goes on", async () => {
+    const run = await session([
+      [...write("a.txt"), finish("tool-calls")],
+      [...think("long thoughts"), ...cut("I will now")],
+      [...write("b.txt"), finish("tool-calls")],
+      [...say("done"), finish()],
+    ]);
+    expect((await run.prompt("go")).stopReason).toBe("end_turn");
+    expect(results(run.log())).toEqual(["wrote 1 bytes to a.txt (created)", "wrote 1 bytes to b.txt (created)"]);
+    const [before, after] = [sent(run.model.doStreamCalls[1]), sent(run.model.doStreamCalls[2])];
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(after.slice(before.length)).toMatchObject([
+      { role: "assistant", content: [{ type: "text", text: "I will now" }] },
+      told,
+    ]);
+    expect(JSON.stringify(after)).not.toContain("long thoughts");
+    expect(run.stats.at(-1)).toMatchObject({ steps: 4, stop: "end_turn" });
+    // In the log, where whoever looks on sees it too.
+    expect(shape(run.log()).filter((kind) => kind === "user_message_chunk")).toHaveLength(1);
+  });
+
+  test("also when it was all thoughts, of which the model gets nothing back", async () => {
+    const run = await session([[...think("hm"), finish("length")], [...say("done"), finish()]]);
+    await run.prompt("go");
+    expect(sent(run.model.doStreamCalls[1])).toMatchObject([{ role: "user", content: [{ text: "go" }] }, told]);
+  });
+
+  test("ends the turn when it happens a fourth time in a row; a call starts the count anew", async () => {
+    const always = await session([cut(), cut(), cut(), cut()]);
+    expect((await always.prompt("go")).stopReason).toBe("max_tokens");
+    expect(always.stats.at(-1)).toMatchObject({ steps: 4, stop: "max_tokens" });
+    expect(shape(always.log()).filter((kind) => kind === "user_message_chunk")).toHaveLength(3);
+    const called = [...write("a.txt"), finish("tool-calls")];
+    const between = await session([cut(), cut(), cut(), called, cut(), cut(), cut(), cut()]);
+    expect((await between.prompt("go")).stopReason).toBe("max_tokens");
+    expect(between.stats.at(-1)).toMatchObject({ steps: 8, stop: "max_tokens" });
+    // And so does the next prompt.
+    const next = await restart(always, [cut(), [...say("done"), finish()]]);
+    expect((await next.prompt("go on")).stopReason).toBe("end_turn");
+  });
+
+  test("the step limit and the context window still count", async () => {
+    const run = await session([cut(), cut()], limits({ maxSteps: 2 }));
+    await run.prompt("go");
+    expect(run.stats.at(-1)).toMatchObject({ steps: 2, stop: "max_steps" });
+    const config = { models: { "openai-compatible/test": { contextWindow: 9000, maxOutputTokens: 3000 } } };
+    const full = await session([cut("x".repeat(40_000)), cut("x".repeat(40_000)), cut(), cut()], { config });
+    await full.prompt("go");
+    for (const { prompt } of full.model.doStreamCalls) {
+      expect(JSON.stringify(prompt).length / 4).toBeLessThan(6000);
+    }
+  });
+
+  test("with a call in the same step nothing changes: the call's result says what is needed", async () => {
+    const run = await session([[...write("a.txt"), finish("length")], [...say("done"), finish()]]);
+    await run.prompt("go");
+    expect(sent(run.model.doStreamCalls[1]).map(({ role }) => role)).toEqual(["user", "assistant", "tool"]);
+    expect(shape(run.log())).not.toContain("user_message_chunk");
+  });
+
+  test("a rebuild from the log has what the model was told, at the same place", async () => {
+    const run = await session([
+      cut("one"),
+      [...think("only thoughts"), finish("length")],
+      [...write("a.txt"), finish("tool-calls")],
+      [...say("done"), finish()],
+    ]);
+    await run.prompt("go");
+    const live = sent(run.model.doStreamCalls[3]);
+    expect(live.map(({ role }) => role)).toEqual(["user", "assistant", "user", "user", "assistant", "tool"]);
+    const next = await restart(run, [[...say("ok"), finish()]]);
+    await next.prompt("and now?");
+    expect(sent(next.model.doStreamCalls[0]).slice(0, live.length)).toEqual(live);
   });
 });
 
@@ -1128,7 +1207,7 @@ describe("keys", () => {
   test("one that the end of the answer cuts off is redacted, unless only a few letters had come", async () => {
     for (const [at, shown] of [[SECRET.length - 1, "[redacted]"], [8, "[redacted]"], [7, "sk-test"]] as const) {
       const parts = [...think(`it is ${SECRET.slice(0, at)}`), ...say(`so ${SECRET.slice(0, at)}`)];
-      const run = await session([[...parts, finish("length")]], { config });
+      const run = await session([[...parts, finish("content-filter")]], { config });
       await run.prompt("go");
       expect(said(run.log(), "agent_thought_chunk")).toBe(`it is ${shown}`);
       expect(said(run.log())).toBe(`so ${shown}`);

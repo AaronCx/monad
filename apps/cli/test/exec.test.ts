@@ -222,7 +222,9 @@ test("a limit ends the run with exit code 3", async () => {
 
 test("an answer cut at the token limit, and a refusal, are limits too: exit code 3", async () => {
   const where = place();
+  const before = fake.requests.length;
   const cut = await exec(["--backend", fake.backend, "length"], where);
+  expect([cut.summary.steps, fake.requests.length - before]).toEqual([4, 4]); // It goes on three times.
   const refused = await exec(["--backend", fake.backend, "refuse"], where);
   expect([cut.code, cut.summary.status, refused.code, refused.summary.status]).toEqual([3, "max_tokens", 3, "refusal"]);
 }, 30_000);

@@ -87,6 +87,7 @@ const update = <T extends string>(value: T) => ({ sessionUpdate: z.literal(value
 const Update = z.discriminatedUnion("sessionUpdate", [
   z.object({ ...update("agent_message_chunk"), messageId: z.string(), content: Text }),
   z.object(update("agent_thought_chunk")),
+  z.object({ ...update("user_message_chunk"), content: Text }),
   z.object({ ...update("tool_call"), toolCallId: z.string(), name: z.string(), rawInput: z.unknown().optional() }),
   z.object({
     ...update("tool_call_update"),
@@ -141,7 +142,10 @@ export function messagesFromLog(events: EventRecord[], ownCalls: ReadonlySet<str
     if (starts && [...step.calls.values()].some(({ result }) => result !== undefined)) {
       flush();
     }
-    if (event?.sessionUpdate === "agent_message_chunk") {
+    if (event?.sessionUpdate === "user_message_chunk") {
+      flush();
+      messages.push({ role: "user", content: event.content.text });
+    } else if (event?.sessionUpdate === "agent_message_chunk") {
       if (step.messageId !== undefined && step.messageId !== event.messageId) {
         flush();
       }

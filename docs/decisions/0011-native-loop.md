@@ -372,6 +372,10 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   a cancel still works at once. Bun's own 300 s fetch limit is off.
 - Steps: 100 per turn by default (`loop.maxSteps`, `--max-steps`). The calls of the last step still
   run.
+- Output limit: an answer that hits it before any call does not end the turn. The model is told so in
+  one message in the user's place, which is in the log as `user_message_chunk`, and goes on, at most
+  three times in a row; a step with a call starts the count anew. The fourth ends the turn
+  (`max_tokens`). A call cut off in the middle is answered with an error, which says the same.
 - Wall clock in monadd: 60 minutes of model and tool time per turn (`loop.wallClockMs`). It stops
   while a human is being asked, so a request held for hours still runs when it is approved, as in a
   vendor session.

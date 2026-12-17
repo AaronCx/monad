@@ -19,6 +19,11 @@ const PART_SIZE = 16;
 const LEAST_SAID = 500;
 /** The least a token count is taken to be. A server that cuts a long prompt reports fewer than it got. */
 const TOKENS_PER_CHAR = 0.25;
+/** How often in a row a turn goes on after an answer that hit the output limit before any call. */
+const MAX_CUT_STEPS = 3;
+/** What the model is told then. Of its thoughts it gets nothing back, so what it wrote is all it has. */
+const GO_ON =
+  "[Automatic message: your last answer was cut off at the output limit of one step. Go on from where it stopped, in a smaller step: think briefly, and split long content over several tool calls.]";
 
 export interface Limits {
   /** Model steps in one turn. */
@@ -101,6 +106,7 @@ export class Turn {
   private readonly stats: TurnStats = { steps: 0, ...NO_TOKENS, stop: "running" };
   private stopped: { ending: Ending; message?: string } | undefined;
   private messages: ModelMessage[] = [];
+  private cutSteps = 0;
   private timeLeft: number;
   private runningSince = 0;
   private timer: Timer | undefined;
@@ -239,6 +245,13 @@ export class Turn {
       agent.onError({ message: `the model's answer failed after a whole call; the turn goes on: ${why}` });
     }
     if (calls.length > 0 || signal.aborted) {
+      this.cutSteps = 0;
+      return undefined;
+    }
+    if (finishReason === "length" && this.cutSteps < MAX_CUT_STEPS) {
+      this.cutSteps += 1;
+      agent.outlet.tell(GO_ON);
+      messages.push({ role: "user", content: GO_ON });
       return undefined;
     }
     const endings: Partial<Record<FinishReason, Ending>> = { length: "max_tokens", "content-filter": "refusal" };

@@ -82,7 +82,9 @@ function acceptance(text: string, before: ChatMessage[], model: string): string 
 
 /** The deltas of one answer, and why it ends; undefined when it never does. */
 function answer(messages: ChatMessage[], model: string): { deltas: Delta[]; finish?: Finish; noUsage?: boolean } {
-  const said = messages.findLastIndex(({ role }) => role === "user");
+  // The prompt decides, not what the loop tells the model after a cut answer.
+  const isPrompt = ({ role, content }: (typeof messages)[number]) => role === "user" && !content?.startsWith("[Automatic");
+  const said = messages.findLastIndex(isPrompt);
   const text = messages[said]?.content ?? "";
   const word = text.split(" ", 1)[0] as string;
   const shell: [string, unknown] = ["shell", { command: text.slice("shell ".length) }];
