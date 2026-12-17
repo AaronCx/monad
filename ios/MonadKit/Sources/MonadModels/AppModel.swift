@@ -33,6 +33,8 @@ public final class AppModel {
     public private(set) var isLoaded = false
 
     public let environment: AppEnvironment
+    /// What the computers call this phone.
+    public var phoneName: String { DeviceName.clean(environment.phoneName) }
     private var saved: [SavedMachine] = []
     private var isActive = false
     private var searching: Task<Void, Never>?

@@ -104,6 +104,8 @@ enum Gallery {
                 try image.pngData()?.write(to: folder.appending(path: "\(shot.name)-\(style == .dark ? "dark" : "light").png"))
                 window.isHidden = true
                 count += 1
+                // How far it is, for whoever waits for it.
+                try? Data("\(count) \(shot.name)".utf8).write(to: folder.appending(path: "progress"))
             }
         }
         return count

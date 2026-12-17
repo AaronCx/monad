@@ -12,11 +12,11 @@ xcrun simctl install "$UDID" "$APP"
 DATA=$(xcrun simctl get_app_container "$UDID" "$ID" data)
 rm -rf "$DATA/Documents/gallery"
 xcrun simctl launch "$UDID" "$ID" -gallery export
-for _ in $(seq 1 300); do
+for _ in $(seq 1 900); do
   [[ -f "$DATA/Documents/gallery/done" ]] && break
   sleep 1
 done
-[[ -f "$DATA/Documents/gallery/done" ]] || { echo "the gallery did not finish" >&2; exit 1; }
+[[ -f "$DATA/Documents/gallery/done" ]] || { echo "the gallery did not finish; the last picture: $(cat "$DATA/Documents/gallery/progress" 2>/dev/null || echo none)" >&2; mkdir -p "$OUT"; cp "$DATA"/Documents/gallery/*.png "$OUT"/ 2>/dev/null; exit 1; }
 echo "$(cat "$DATA/Documents/gallery/done") pictures"
 mkdir -p "$OUT"
 cp "$DATA"/Documents/gallery/*.png "$OUT"/

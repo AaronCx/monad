@@ -69,6 +69,19 @@ public enum Words {
     }
 }
 
+extension Words {
+    /// Who answered a question, as the log has it: a person at the computer, a rule, or a device by its name.
+    public static func who(_ by: String?, phone: String) -> String {
+        switch by {
+        case nil: "by someone"
+        case "this", phone: "by you"
+        case "human", "computer": "on the computer"
+        case let by? where by.hasPrefix("policy:"): "by a rule"
+        case let by?: "by \(by)"
+        }
+    }
+}
+
 /// When something was, as short as a list has room for.
 public enum Ago {
     public static func text(_ time: String, now: Date, calendar: Calendar = .current) -> String {

@@ -101,6 +101,8 @@ struct NewSessionScreen: View {
         }
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
+        // A swipe would take with it what was written.
+        .interactiveDismissDisabled(!new.text.isEmpty)
         .closeButton()
         .task { await new.load() }
     }

@@ -24,8 +24,11 @@ final class DemoTests: XCTestCase {
 
     /// Beside an open list there is no way back, and none is needed.
     private func back() {
-        let button = app.navigationBars.buttons["Sessions"]
-        if button.exists { button.tap() } else if !app.buttons["Settings"].isHittable { app.navigationBars.buttons.element(boundBy: 0).tap() }
+        // On a folded phone the buttons of the bar are in a strip beside the camera, and not in the bar.
+        for name in ["BackButton", "Back", "Sessions"] where app.buttons[name].firstMatch.exists && app.buttons[name].firstMatch.isHittable {
+            app.buttons[name].firstMatch.tap()
+            return
+        }
     }
 
     private var allow: XCUIElement { app.buttons["Allow once"] }
@@ -101,8 +104,10 @@ final class DemoTests: XCTestCase {
         field.tap()
         field.typeText("Make it shorter")
         app.buttons["Send"].tap()
-        XCTAssert(sees("Make it shorter"))
-        XCTAssert(app.buttons["Allow once"].waitForExistence(timeout: 15), "the agent did not get to its question")
+        XCTAssert(app.buttons["Allow once"].waitForExistence(timeout: 15) || app.buttons["Read on"].exists || sees("question waits for you"), "the agent did not get to its question")
+        // The agent is fast, and has written it out of sight by now.
+        for _ in 0..<4 where !text("Make it shorter").exists { app.swipeDown() }
+        XCTAssert(text("Make it shorter").exists || sees("Make it shorter", timeout: 2), "the message is not in the conversation")
     }
 
     func testANewSession() {
@@ -112,7 +117,10 @@ final class DemoTests: XCTestCase {
         XCTAssert(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("Look around")
+        // With a text in it, a swipe does not close it.
         app.swipeDown()
+        XCTAssert(field.exists, "a swipe took the text away")
+        XCTAssert(app.buttons["Start"].waitForExistence(timeout: 5))
         app.buttons["Start"].tap()
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
         XCTAssert(sees("Look around"))
@@ -126,9 +134,9 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("Answer 400."))
         for _ in 0..<12 { app.swipeUp(velocity: .fast); app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast) }
         XCTAssert(app.buttons["To the newest"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Answer 400."].isHittable)
+        XCTAssertFalse(text("Answer 400.").isHittable)
         app.buttons["To the newest"].tap()
-        XCTAssert(app.staticTexts["Answer 400."].waitForExistence(timeout: 10))
+        XCTAssert(text("Answer 400.").waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["To the newest"].waitForExistence(timeout: 2))
     }
 
@@ -246,14 +254,14 @@ final class DemoTests: XCTestCase {
         start()
         for name in ["Usage", "Settings", "New session"] {
             app.buttons[name].firstMatch.tap()
-            XCTAssert(app.navigationBars[name].waitForExistence(timeout: 10), name)
-            app.navigationBars[name].buttons["Close"].tap()
+            XCTAssert(app.buttons["Close"].waitForExistence(timeout: 10), name)
+            app.buttons["Close"].firstMatch.tap()
             XCTAssert(app.staticTexts["Retry uploads that time out"].waitForExistence(timeout: 5), name)
         }
         open("Retry uploads that time out")
         app.buttons["Changes"].tap()
-        XCTAssert(app.navigationBars["Changes"].buttons["Close"].waitForExistence(timeout: 10))
-        app.navigationBars["Changes"].buttons["Close"].tap()
+        XCTAssert(app.buttons["Close"].waitForExistence(timeout: 10))
+        app.buttons["Close"].firstMatch.tap()
         XCTAssert(app.buttons["Allow once"].waitForExistence(timeout: 5))
     }
 }

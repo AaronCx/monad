@@ -11,6 +11,8 @@ struct ChatScreen: View {
     @State private var isFollowing = true
     @State private var isTouched = false
     @State private var isNearTop = false
+    /// All of it has room on the screen.
+    @State private var isShort = false
     @State private var sheet: Sheet?
     @FocusState private var isWriting: Bool
     /// Between the bar above and the keyboard.
@@ -72,8 +74,12 @@ struct ChatScreen: View {
             }
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
-        // Once for each first row that comes near, so a page that is shorter than the screen brings the next.
-        .task(id: Top(isNear: isNearTop, first: talk.items.first?.id)) { if isNearTop, talk.items.first != nil { await loadOlder() } }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
+        // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
+        // the place of its end.
+        .task(id: Top(isNear: isNearTop && (!isFollowing || isShort), first: talk.items.first?.id)) {
+            if isNearTop, !isFollowing || isShort, talk.items.first != nil { await loadOlder() }
+        }
         .scrollDismissesKeyboard(.interactively)
         .background { Look.page.ignoresSafeArea() }
         .overlay { if talk.isEmpty, talk.items.isEmpty { empty } }

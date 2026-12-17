@@ -32,6 +32,7 @@ struct RootView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .environment(\.isUnderSomething, isUnder || sheet != nil)
+        .environment(\.phoneName, app.phoneName)
         .tint(Look.act)
         .onChange(of: selection, initial: true) { column = selection == nil ? .sidebar : .detail }
         // Back in the list of a folded phone nothing is open, so the same session can be opened again.

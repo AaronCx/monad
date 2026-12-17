@@ -250,6 +250,7 @@ import Testing
         #expect(text("2026-12-13T09:05:00Z") == "Sun")
         #expect(text("2026-11-03T09:05:00Z").contains("Nov"))
         #expect(text("nonsense") == "")
+        #expect(["this", "Duo", "human", "policy:review", "Kim's iPad", nil].map { Words.who($0, phone: "Duo") } == ["by you", "by you", "on the computer", "by a rule", "by Kim's iPad", "by someone"])
         #expect(Ago.since("2026-12-16T19:56:00Z", now: now, calendar: calendar) == "4 min ago")
         #expect(Ago.since("2026-12-13T09:05:00Z", now: now, calendar: calendar) == "on Sun")
         #expect(Ago.until("2026-12-18T17:10:00Z", now: now, calendar: calendar).hasPrefix("Fri at "))
