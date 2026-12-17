@@ -242,12 +242,24 @@ describe("monadd over the HTTP transport", () => {
     30_000,
   );
 
+  /** A session with nobody attached, so that a question whose client dies has nobody else to go to. */
+  const unattended = async () => {
+    const creator = makeClient("creator");
+    await initialize(creator);
+    const created = await creator.connection.agent.request(methods.agent.session.new, { cwd: home, mcpServers: [] });
+    creator.connection.close();
+    return created.sessionId;
+  };
+
   test(
     "a client dying mid-permission holds the request for the next attacher",
     async () => {
       // The acceptance-run regression: close every answering client while
       // the agent is asking, then confirm ls shows waiting_for_permission
       // and a fresh attach is immediately asked and can finish the turn.
+      // A session of its own: in the shared one, client-a is still attached
+      // and would be asked next.
+      const sessionId = await unattended();
       const dying = makeClient("dying");
       dying.holdPermissions = true;
       await initialize(dying);
@@ -270,8 +282,8 @@ describe("monadd over the HTTP transport", () => {
       await waitFor(async () => {
         const body = (await (
           await fetch(`http://127.0.0.1:${port}/v1/sessions`, { headers })
-        ).json()) as { sessions: Array<{ status: string }> };
-        return body.sessions[0]?.status === "waiting_for_permission";
+        ).json()) as { sessions: Array<{ id: string; status: string }> };
+        return body.sessions.find(({ id }) => id === sessionId)?.status === "waiting_for_permission";
       }, "session to report waiting_for_permission");
 
       const rescuer = makeClient("rescuer", {
@@ -287,8 +299,8 @@ describe("monadd over the HTTP transport", () => {
       await waitFor(async () => {
         const body = (await (
           await fetch(`http://127.0.0.1:${port}/v1/sessions`, { headers })
-        ).json()) as { sessions: Array<{ status: string }> };
-        return body.sessions[0]?.status === "idle";
+        ).json()) as { sessions: Array<{ id: string; status: string }> };
+        return body.sessions.find(({ id }) => id === sessionId)?.status === "idle";
       }, "turn to finish after the rescuer answers");
       await waitFor(
         () =>
@@ -296,7 +308,7 @@ describe("monadd over the HTTP transport", () => {
             (u) =>
               u.update.sessionUpdate === "agent_message_chunk" &&
               u.update.content.type === "text" &&
-              u.update.content.text === "permission outcome: allow",
+              u.update.content.text === "permission outcome: allow_once",
           ),
         "post-permission outcome reaches the rescuer",
       );
@@ -312,6 +324,7 @@ describe("monadd over the HTTP transport", () => {
       // SIGKILL sends no DELETE: only the SSE/TCP sockets die, which the
       // SDK's AcpServer never treats as connection death. The transport's
       // liveness reaper must notice and run the DELETE teardown itself.
+      const sessionId = await unattended();
       const fixture = fileURLToPath(new URL("./fixtures/doomed-client.ts", import.meta.url));
       const doomed = Bun.spawn([process.execPath, fixture], {
         env: {
@@ -344,8 +357,8 @@ describe("monadd over the HTTP transport", () => {
         async () => {
           const body = (await (
             await fetch(`http://127.0.0.1:${port}/v1/sessions`, { headers })
-          ).json()) as { sessions: Array<{ status: string }> };
-          return body.sessions[0]?.status === "waiting_for_permission";
+          ).json()) as { sessions: Array<{ id: string; status: string }> };
+          return body.sessions.find(({ id }) => id === sessionId)?.status === "waiting_for_permission";
         },
         "session to report waiting_for_permission after SIGKILL",
         10_000,
@@ -370,8 +383,8 @@ describe("monadd over the HTTP transport", () => {
       await waitFor(async () => {
         const body = (await (
           await fetch(`http://127.0.0.1:${port}/v1/sessions`, { headers })
-        ).json()) as { sessions: Array<{ status: string }> };
-        return body.sessions[0]?.status === "idle";
+        ).json()) as { sessions: Array<{ id: string; status: string }> };
+        return body.sessions.find(({ id }) => id === sessionId)?.status === "idle";
       }, "turn to finish after the rescuer answers");
       // The live outcome must land after the replayed history (an earlier
       // test also logged an allow_once outcome, so slice past the replay).
