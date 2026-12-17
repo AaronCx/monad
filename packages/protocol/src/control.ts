@@ -184,6 +184,6 @@ export type UpdateSessionRequest = z.infer<typeof UpdateSessionRequestSchema>;
 
 /** Response of PATCH /v1/sessions/<id>. */
 export const UpdateSessionResponseSchema = z.object({
-  session: SessionRecordSchema,
+  session: StoredSessionRecordSchema,
 });
 export type UpdateSessionResponse = z.infer<typeof UpdateSessionResponseSchema>;

@@ -203,9 +203,9 @@ describe("path extraction", () => {
   test("commandPaths: absolute and ~ tokens, cd / pushd / git -C targets, --flag=/path", () => {
     expect(
       commandPaths(
-        'cd ~/Developer/github/meshyy && git -C ../monad status; cat "/etc/hosts" | grep x --file=/tmp/f',
+        'cd ~/Developer/github/kestrel && git -C ../monad status; cat "/etc/hosts" | grep x --file=/tmp/f',
       ),
-    ).toEqual(["~/Developer/github/meshyy", "../monad", "/etc/hosts", "/tmp/f"]);
+    ).toEqual(["~/Developer/github/kestrel", "../monad", "/etc/hosts", "/tmp/f"]);
     expect(commandPaths("pushd sub && ls -la")).toEqual(["sub"]);
     expect(commandPaths("echo hello world")).toEqual([]);
     expect(commandPaths("cd -")).toEqual([]);

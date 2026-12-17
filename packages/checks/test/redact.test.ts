@@ -75,7 +75,7 @@ describe("redactSecrets", () => {
 
   test("prose, paths, uuids, shas and identifiers come back unchanged", () => {
     const prose = [
-      "The meshyy scrolling bug had four reports. Build 72 clamps the status row,",
+      "The kestrel scrolling bug had four reports. Build 72 clamps the status row,",
       "and two divergences were deferred. See /private/tmp/claude-501/-Users-acx/",
       "a9f9ea07-2748-4af6-a37d-8eb019af6689/scratchpad/link-design.md and commit",
       "2fc172f0b1c9e8d7a6b5c4d3e2f1a0b9c8d7e6f5 in packages/engine/src/store.ts.",

@@ -94,7 +94,7 @@ function derivedSnapshot(dbPath: string) {
 /** One scripted turn: prompt, streamed agent text around a tool call, turn end. */
 function scriptTurn(store: SessionStore, id: string, repoFile: string) {
   const seqs: Record<string, number> = {};
-  seqs.prompt = store.append(id, "prompt", prompt(id, "What broke with meshyy scrolling?")).seq;
+  seqs.prompt = store.append(id, "prompt", prompt(id, "What broke with kestrel scrolling?")).seq;
   store.append(id, "update", chunk(id, "Let me look.", "agent_thought_chunk"));
   seqs.firstChunk = store.append(id, "update", chunk(id, "The status row ")).seq;
   store.append(id, "update", tool(id, { title: "Read file", kind: "read", locations: [{ path: repoFile }] }));
@@ -158,7 +158,7 @@ describe("full-text index fed on append", () => {
     expect(span).toBe("The status row was not clamped; build 72 clamps it.");
 
     // The prompt is its own row at its own seq; thoughts are not indexed.
-    expect(store.search("meshyy").map((h) => [h.kind, h.firstSeq, h.lastSeq])).toEqual([
+    expect(store.search("kestrel").map((h) => [h.kind, h.firstSeq, h.lastSeq])).toEqual([
       ["prompt", seqs.prompt!, seqs.prompt!],
     ]);
     expect(store.search("look")).toEqual([]);
@@ -431,21 +431,21 @@ describe("full-text index fed on append", () => {
 describe("repos touched", () => {
   test("REQUIRED: a session started in ~ that edits files in two repos is tagged with both, not with ~", () => {
     const home = tempDir("monad-home-");
-    const meshyy = makeRepo(join(home, "Developer"), "meshyy");
+    const kestrel = makeRepo(join(home, "Developer"), "kestrel");
     const monad = makeRepo(join(home, "Developer"), "monad");
     const store = openStore(join(home, "monad.db"), home);
     const record = store.create(makeRecord({ cwd: home }));
     const created = store.append(record.id, "session_created", record).seq;
     store.append(record.id, "prompt", prompt(record.id, "fix both"));
-    // An ACP edit with a diff in meshyy (absolute path).
+    // An ACP edit with a diff in kestrel (absolute path).
     const firstEdit = store.append(
       record.id,
       "update",
       tool(record.id, {
         title: "Edit TerminalView.swift",
         kind: "edit",
-        content: [{ type: "diff", path: join(meshyy, "src", "TerminalView.swift"), oldText: "a", newText: "b" }],
-        locations: [{ path: join(meshyy, "src", "TerminalView.swift") }],
+        content: [{ type: "diff", path: join(kestrel, "src", "TerminalView.swift"), oldText: "a", newText: "b" }],
+        locations: [{ path: join(kestrel, "src", "TerminalView.swift") }],
       }),
     ).seq;
     // A shell command that cds into monad via ~.
@@ -458,17 +458,17 @@ describe("repos touched", () => {
     const lastEdit = store.append(
       record.id,
       "update",
-      tool(record.id, { title: "Read", kind: "read", rawInput: { file_path: "Developer/meshyy/src/main.ts" } }, "tool_call_update"),
+      tool(record.id, { title: "Read", kind: "read", rawInput: { file_path: "Developer/kestrel/src/main.ts" } }, "tool_call_update"),
     ).seq;
 
     const repos = store.reposFor(record.id);
-    expect(repos.map((r) => r.repoRoot).sort()).toEqual([meshyy, monad].sort());
-    expect(repos.find((r) => r.repoRoot === meshyy)).toEqual({ repoRoot: meshyy, firstSeq: firstEdit, lastSeq: lastEdit });
+    expect(repos.map((r) => r.repoRoot).sort()).toEqual([kestrel, monad].sort());
+    expect(repos.find((r) => r.repoRoot === kestrel)).toEqual({ repoRoot: kestrel, firstSeq: firstEdit, lastSeq: lastEdit });
     expect(repos.find((r) => r.repoRoot === monad)).toEqual({ repoRoot: monad, firstSeq: shell, lastSeq: shell });
     // The cwd was ~, which is not a repo: session_created recorded nothing.
     expect(repos.some((r) => r.repoRoot === home)).toBe(false);
     expect(repos.every((r) => r.firstSeq > created)).toBe(true);
-    expect(store.sessionsForRepo(meshyy)).toEqual([record.id]);
+    expect(store.sessionsForRepo(kestrel)).toEqual([record.id]);
     expect(store.sessionsForRepo(home)).toEqual([]);
   });
 
@@ -624,14 +624,14 @@ function writePreLinkDatabase(dbPath: string, sessions: Array<{ id: string; cwd:
 
 describe("backfill", () => {
   function preLinkFixture(home: string) {
-    const meshyy = makeRepo(join(home, "Developer"), "meshyy");
+    const kestrel = makeRepo(join(home, "Developer"), "kestrel");
     const a = Bun.randomUUIDv7();
     const b = Bun.randomUUIDv7();
     const events = (id: string): Array<[EventKind, unknown]> => [
       ["session_created", { id, cwd: home }],
-      ["prompt", prompt(id, "what broke with meshyy scrolling?")],
+      ["prompt", prompt(id, "what broke with kestrel scrolling?")],
       ["update", chunk(id, "Four reports; ")],
-      ["update", tool(id, { title: "Edit", locations: [{ path: join(meshyy, "src", "main.ts") }] })],
+      ["update", tool(id, { title: "Edit", locations: [{ path: join(kestrel, "src", "main.ts") }] })],
       ["update", chunk(id, "the status-row clamp landed in build 72.")],
       ["turn_ended", { stopReason: "end_turn" }],
       ["prompt", prompt(id, "and what is left?")],
@@ -641,18 +641,18 @@ describe("backfill", () => {
       { id: a, cwd: home, events: events(a) },
       { id: b, cwd: home, events: events(b) },
     ]);
-    return { meshyy, a, b };
+    return { kestrel, a, b };
   }
 
   test("REQUIRED: backfill indexes a pre-Link database and is idempotent", () => {
     const home = tempDir("monad-backfill-");
     const dbPath = join(home, "monad.db");
-    const { meshyy, a, b } = preLinkFixture(home);
+    const { kestrel, a, b } = preLinkFixture(home);
 
     const store = openStore(dbPath, home);
     expect(store.search("clamp").map((h) => h.sessionId).sort()).toEqual([a, b].sort());
-    expect(store.reposFor(a).map((r) => r.repoRoot)).toEqual([meshyy]);
-    expect(store.get(a)?.title).toBe("what broke with meshyy scrolling?");
+    expect(store.reposFor(a).map((r) => r.repoRoot)).toEqual([kestrel]);
+    expect(store.get(a)?.title).toBe("what broke with kestrel scrolling?");
     const once = derivedSnapshot(dbPath);
 
     // Running it again (explicitly, and by reopening) changes nothing.

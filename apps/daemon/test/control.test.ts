@@ -30,7 +30,7 @@ beforeAll(async () => {
       throw new Error("no backend in this test");
     },
   });
-  server = createServer(createControlHandler({ manager, version: "test", startedAt: new Date() }));
+  server = createServer(createControlHandler({ manager, version: "test", startedAt: new Date(), requestShutdown: () => {} }));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -73,17 +73,17 @@ describe("PATCH /v1/sessions/<id>", () => {
   test("sets a manual title, one line, and later prompts do not replace it", async () => {
     const record = newSession();
     const updatedAt = store.get(record.id)?.updatedAt;
-    const response = await patch(record.id, { title: "  meshyy\n scrolling  " });
+    const response = await patch(record.id, { title: "  kestrel\n scrolling  " });
     expect(response.status).toBe(200);
     const { session } = (await response.json()) as { session: SessionRecord };
-    expect(session).toMatchObject({ id: record.id, title: "meshyy scrolling", titleSource: "manual" });
+    expect(session).toMatchObject({ id: record.id, title: "kestrel scrolling", titleSource: "manual" });
     expect(session.updatedAt).toBe(updatedAt ?? "");
 
     store.append(record.id, "prompt", {
       sessionId: record.id,
       prompt: [{ type: "text", text: "another ask" }],
     });
-    expect(store.get(record.id)?.title).toBe("meshyy scrolling");
+    expect(store.get(record.id)?.title).toBe("kestrel scrolling");
   });
 
   test("null drops the manual title and re-derives from the first prompt", async () => {

@@ -318,7 +318,7 @@ describe("titles", () => {
   });
 
   test("first non-empty line, whitespace collapsed, at most 80 characters, nothing appended", () => {
-    expect(deriveTitle(prompt("\n\n   what   broke\twith  meshyy?  \nrest"))).toBe("what broke with meshyy?");
+    expect(deriveTitle(prompt("\n\n   what   broke\twith  kestrel?  \nrest"))).toBe("what broke with kestrel?");
     const long = "x".repeat(200);
     expect(deriveTitle(prompt(long))).toBe("x".repeat(80));
   });
@@ -376,7 +376,7 @@ describe("titles", () => {
 
 describe("toFtsQuery", () => {
   test("terms are quoted, joined with AND, and the last bare term is a prefix", () => {
-    expect(toFtsQuery("meshyy scroll")).toBe('"meshyy" "scroll"*');
+    expect(toFtsQuery("kestrel scroll")).toBe('"kestrel" "scroll"*');
   });
 
   test("quoted phrases stay phrases and are not prefixed", () => {
