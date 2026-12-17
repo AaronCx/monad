@@ -1,0 +1,412 @@
+import CoreText
+import Foundation
+import Testing
+
+@testable import MonadKit
+
+private func plain(_ blocks: [MarkdownBlock]) -> [String] {
+    blocks.map { block in
+        let mark =
+            switch block.mark {
+            case .bullet: "* "
+            case .number(let number): "\(number). "
+            case nil: ""
+            }
+        let kind =
+            switch block.kind {
+            case .paragraph: "p"
+            case .heading(let level): "h\(level)"
+            case .code(let language, let isClosed): "code[\(language ?? "")\(isClosed ? "" : "...")]"
+            case .table(let header, let rows): "table \(([header] + rows).map { $0.map { String($0.characters) }.joined(separator: "|") }.joined(separator: "/"))"
+            case .rule: "rule"
+            }
+        return "\(String(repeating: ">", count: block.quoteDepth))\(String(repeating: "-", count: block.listDepth))\(kind): \(mark)\(String(block.text.characters))"
+    }
+}
+
+@Suite struct MarkdownTests {
+    static let text = """
+        # Title
+
+        Some *text* with `code` and a [link](https://example.com).
+        Second line.
+
+        ```swift
+        let x = 1
+
+        # not a heading
+        ```
+        After.
+
+        1. one
+        2. two
+           - inner
+
+        3. three
+
+           more of three
+
+        > quoted
+        > - item
+
+        | a | b |
+        |---|---|
+        | 1 |   |
+        | 2 | **3** |
+
+        ---
+
+        ~~~
+        open
+        """
+
+    static let blocks = [
+        "h1: Title", "p: Some text with code and a link (example.com). Second line.", "code[swift]: let x = 1\n\n# not a heading", "p: After.",
+        "-p: 1. one", "-p: 2. two", "--p: * inner", "-p: 3. three", "-p: more of three", ">p: quoted", ">-p: * item",
+        "table a|b/1/2|3: ", "rule: ", "code[...]: open",
+    ]
+
+    @Test func readsTheBlocks() {
+        #expect(plain(MarkdownDocument(Self.text).blocks) == Self.blocks)
+    }
+
+    @Test func aMessageThatGrowsEndsTheSameAndItsFinishedBlocksStay() {
+        for step in [1, 3, 17] {
+            var document = MarkdownDocument()
+            var settled: [MarkdownBlock] = []
+            var end = Self.text.startIndex
+            while end < Self.text.endIndex {
+                end = Self.text.index(end, offsetBy: step, limitedBy: Self.text.endIndex) ?? Self.text.endIndex
+                document.update(to: String(Self.text[..<end]))
+                let blocks = document.blocks
+                #expect(blocks.map(\.id) == Array(blocks.indices))
+                // What was followed by another part does not change any more.
+                #expect(Array(blocks.prefix(settled.count)) == settled)
+                if let last = blocks.lastIndex(where: { if case .code(_, true) = $0.kind { true } else { false } }), last + 1 > settled.count, last + 1 < blocks.count {
+                    settled = Array(blocks[...last])
+                }
+            }
+            #expect(document.blocks == MarkdownDocument(Self.text).blocks, "step \(step)")
+        }
+    }
+
+    @Test func windowsLineEndsAreLineEnds() {
+        #expect(plain(MarkdownDocument(Self.text.replacing("\n", with: "\r\n")).blocks) == Self.blocks)
+    }
+
+    @Test func anotherTextStartsAnew() {
+        var document = MarkdownDocument("one\n\ntwo\n\nthree")
+        document.update(to: "four")
+        #expect(plain(document.blocks) == ["p: four"])
+        document.update(to: "")
+        #expect(document.blocks.isEmpty)
+    }
+
+    @Test func boldCodeAndLinksAreMarked() throws {
+        let text = try #require(MarkdownDocument("a **b** `c` [d](https://example.com/x)").blocks.first?.text)
+        func run(_ word: String) throws -> AttributedString.Runs.Run { text[try #require(text.range(of: word))].runs.first! }
+        #expect(try run("b").inlinePresentationIntent == .stronglyEmphasized)
+        #expect(try run("c").inlinePresentationIntent == .code)
+        #expect(try run("d").link == URL(string: "https://example.com/x"))
+    }
+
+    @Test(arguments: ["```", "``` a`b\nx", "    ```\nx", "`", "```\r\nx\r\n```\r\ny", "\n\n\n", "- \n- ", "|", "<b>x</b>", "\u{0}", "[a]: x", "1)", "\u{301}```\nx"])
+    func nothingIsLostInOddTexts(text: String) {
+        let shown = plain(MarkdownDocument(text).blocks).joined()
+        #expect(text.contains("x") == shown.contains("x"))
+    }
+
+    static let long = String(repeating: "x", count: 300)
+    /// However it is typed, a list counts as it does when it comes at once, and what is in an item stays in it.
+    static let lists: [(String, [String])] = [
+        ("1. a\n\n1. b\n\n1. c\n\nx\n\n1. d", ["-p: 1. a", "-p: 2. b", "-p: 3. c", "p: x", "-p: 1. d"]),
+        ("4. a\n5. b\n7. c", ["-p: 4. a", "-p: 5. b", "-p: 6. c"]),
+        ("1. a\n1) b", ["-p: 1. a", "-p: 1. b"]),
+        ("1. a\n   ```sh\n   ls\n   ```\n1. b", ["-p: 1. a", "code[sh]: ls", "-p: 2. b"]),
+        ("- ```js\n  x\n  ```\n\nAfter\n\n- y", ["-code[js]: * x", "p: After", "-p: * y"]),
+        ("x\n\n- ```\n  open", ["p: x", "-code[...]: * open"]),
+        ("- a\n  - b\n\n  - c\n- d", ["-p: * a", "--p: * b", "--p: * c", "-p: * d"]),
+        ("para\n2. no list", ["p: para 2. no list"]),
+        ("1. ```\n   a\n     b\n   ```\n1. c", ["-code[]: 1. a\n  b", "-p: 2. c"]),
+        ("```\(long)\na\n```\nb", ["code[\(long)]: a", "p: b"]),
+        ("[a]: https://x.example \"any words\"\nand more", ["p: [a]: https://x.example \"any words\" and more"]),
+        ("> [a\nb]: x\n\n- [c]: y", [">p: [a b]: x", "-p: * [c]: y"]),
+    ]
+
+    @Test(arguments: lists) func listsThatGrow(text: String, blocks: [String]) {
+        #expect(plain(MarkdownDocument(text).blocks) == blocks)
+        var document = MarkdownDocument()
+        for end in text.indices { document.update(to: String(text[...end])) }
+        #expect(document.blocks == MarkdownDocument(text).blocks)
+    }
+
+    /// Any text gives the same whether it came at once or in pieces.
+    @Test(arguments: 1...150) func randomTextsThatGrow(seed: UInt64) {
+        var dice = Dice(state: seed)
+        let pieces = ["1. ", "- ", "\n", "\n\n", "   ", "```", "```js\n", "word", " more", "# ", "> ", "| a ", "|---|", "|\n", "*", "`", "2) ", "\u{202E}", "\u{1F469}\u{200D}\u{1F4BB}", "[x](https://a.example)", "---\n", "\r\n", String(repeating: "long ", count: 2000)]
+        var text = ""
+        var document = MarkdownDocument()
+        for _ in 0..<60 {
+            text += pieces.randomElement(using: &dice)!
+            document.update(to: text)
+        }
+        #expect(document.blocks == MarkdownDocument(text).blocks)
+    }
+
+    @Test func aLinkSaysWhereItLeads() throws {
+        func shown(_ text: String) -> String { MarkdownDocument(text).blocks.map { String($0.text.characters) }.joined(separator: "/") }
+        func links(_ text: String) -> [URL] { MarkdownDocument(text).blocks.flatMap { $0.text.runs.compactMap(\.link) } }
+        #expect(shown("[https://github.com/me/repo](https://evil.example/x)") == "https://github.com/me/repo (evil.example)")
+        #expect(shown("[github.com](https://github.com@evil.example:8443/x)") == "github.com (evil.example:8443)")
+        #expect(shown("[github.com.evil.example](https://github.com)") == "github.com.evil.example (github.com)")
+        #expect(shown("[**docs** here](https://a.example) and [there](http://b.example)") == "docs here (a.example) and there (b.example)")
+        #expect(shown("[a](https://x.example)\n\n[b](https://x.example)") == "a (x.example)/b (x.example)")
+        #expect(shown("- [a](https://x.example)\n- b") == "a (x.example)/b")
+        #expect(shown("[https://github.com/a](https://github.com/b) <https://c.example/d>") == "https://github.com/a https://c.example/d")
+        #expect(links("[a](https://x.example) [b](HTTP://y.example)").count == 2)
+        for other in ["javascript:alert(1)", "file:///etc/passwd", "tel:112", "monad-pair://v1?u=x", "https:", "//x.example", "x"] {
+            #expect(links("[a](\(other))").isEmpty, "\(other)")
+            #expect(shown("[a](\(other))") == "a")
+        }
+        // Nothing turns the name around.
+        #expect(shown("[a\u{202E}](https://x.example)") == "a (x.example)")
+        guard case .table(let header, _)? = MarkdownDocument("| [a](https://x.example) | b |\n|---|---|\n| 1 | 2 |").blocks.first?.kind else { throw Unexpected("no table") }
+        #expect(header.map { String($0.characters) } == ["a (x.example)", "b"])
+    }
+
+    /// What an agent writes can be made to take long. None of it may.
+    static let hostile: [String: String] = {
+        func times(_ text: String, _ count: Int) -> String { String(repeating: text, count: count) }
+        var texts: [String: String] = [:]
+        texts["a wide table"] = times("|a", 400) + "|\n" + times("|-", 400) + "|\n" + times("|\n", 400)
+        texts["a long table"] = "|a|b|c|d|\n|-|-|-|-|\n" + times("|1|2|3|4|\n", 4000)
+        texts["one line"] = times("word ", 40_000)
+        texts["no spaces"] = times("\u{E9}", 100_000)
+        texts["a long list"] = times("7. item\n", 5000)
+        texts["quotes"] = times(">", 5000) + " x"
+        texts["brackets"] = times("[", 20_000)
+        texts["stars"] = times("*a ", 10_000)
+        texts["links"] = times("[a](https://x.example) ", 3000)
+        return texts
+    }()
+
+    @Test(arguments: hostile.keys.sorted()) func hostileTextsAreReadInTime(name: String) throws {
+        let text = try #require(Self.hostile[name])
+        let started = ContinuousClock.now
+        let blocks = MarkdownDocument(text).blocks
+        #expect(!blocks.isEmpty)
+        #expect(ContinuousClock.now - started < .seconds(5), "\(name)")
+    }
+
+    @Test(arguments: [("a paragraph", "word **bold** "), ("a list", "- an item\n"), ("rows", "| a | b |\n")])
+    func whatHasNoEndStaysFast(name: String, piece: String) {
+        var document = MarkdownDocument()
+        var text = ""
+        let started = ContinuousClock.now
+        for _ in 0..<1000 {
+            text += String(repeating: piece, count: 4)
+            document.update(to: text)
+        }
+        #expect(document.blocks == MarkdownDocument(text).blocks)
+        #expect(ContinuousClock.now - started < .seconds(60), "\(name)")
+    }
+
+    /// What is too long for one table is several, each with its head.
+    @Test func aLongTableKeepsItsHead() {
+        let text = "x\n\n| a | b |\n|---|---|\n" + (1...1500).map { "| \($0) | y |\n" }.joined() + "\nend"
+        let blocks = MarkdownDocument(text).blocks
+        var rows: [String] = []
+        for block in blocks.dropFirst().dropLast() {
+            guard case .table(let header, let body) = block.kind else { Issue.record("\(block.kind)"); continue }
+            #expect(header.map { String($0.characters) } == ["a", "b"])
+            rows += body.map { String($0[0].characters) }
+        }
+        #expect(rows == (1...1500).map(String.init))
+        #expect(plain([blocks.last!]) == ["p: end"])
+        var document = MarkdownDocument()
+        for end in stride(from: 0, through: text.utf8.count, by: 997) { document.update(to: String(text.prefix(end))) }
+        document.update(to: text)
+        #expect(document.blocks == blocks)
+    }
+
+    @Test(arguments: ["```\n", "- ```\n"]) func codeThatHasNoEndStaysFast(fence: String) {
+        var document = MarkdownDocument()
+        var text = fence
+        let started = ContinuousClock.now
+        for line in 0..<3000 {
+            text += "  let value\(line) = compute(\(line))\n"
+            document.update(to: text)
+        }
+        #expect(document.blocks == MarkdownDocument(text).blocks)
+        #expect(document.blocks.count == 1)
+        #expect(ContinuousClock.now - started < .seconds(60))
+    }
+
+    @Test func aLongMessageStaysFast() {
+        var document = MarkdownDocument()
+        var text = ""
+        let started = ContinuousClock.now
+        for index in 0..<2000 {
+            text += index % 40 == 39 ? "end.\n\n```js\nconst a = \(index)\n```\n\n" : "word **bold** "
+            document.update(to: text)
+        }
+        #expect(document.blocks.count == 100)
+        // With every word parsing all of it, this took minutes.
+        #expect(ContinuousClock.now - started < .seconds(20))
+    }
+}
+
+@Suite struct LineDiffTests {
+    private func shown(_ diff: LineDiff) -> [[String]] {
+        diff.hunks.map { $0.lines.map { line in ["same": " ", "removed": "-", "added": "+"]["\(line.kind)"]! + line.text } }
+    }
+
+    @Test func aChangeWithThreeLinesAround() {
+        let old = (1...20).map { "line \($0)" }.joined(separator: "\n") + "\n"
+        let new = old.replacing("line 10\n", with: "line ten\nand more\n")
+        let diff = LineDiff(from: old, to: new)
+        #expect(shown(diff) == [[" line 7", " line 8", " line 9", "-line 10", "+line ten", "+and more", " line 11", " line 12", " line 13"]])
+        #expect((diff.added, diff.removed) == (2, 1))
+        #expect(diff.hunks[0].lines.map(\.old) == [7, 8, 9, 10, nil, nil, 11, 12, 13])
+        #expect(diff.hunks[0].lines.map(\.new) == [7, 8, 9, nil, 10, 11, 12, 13, 14])
+    }
+
+    @Test func changesFarApartAreTwoHunksAndNearOnesOne() {
+        let old = (1...40).map(String.init).joined(separator: "\n")
+        func changed(_ lines: Int...) -> String {
+            (1...40).map { lines.contains($0) ? "x\($0)" : "\($0)" }.joined(separator: "\n")
+        }
+        #expect(LineDiff(from: old, to: changed(5, 30)).hunks.count == 2)
+        #expect(LineDiff(from: old, to: changed(5, 12)).hunks.count == 1)
+        #expect(LineDiff(from: old, to: changed(5, 13)).hunks.count == 2)
+        #expect(Set(LineDiff(from: old, to: changed(5, 30)).hunks.map(\.id)).count == 2)
+    }
+
+    @Test func newGoneAndEqualFiles() {
+        #expect(shown(LineDiff(from: nil, to: "a\nb\n")) == [["+a", "+b"]])
+        #expect(shown(LineDiff(from: "a", to: "")) == [["-a"]])
+        #expect(LineDiff(from: "a\nb", to: "a\nb").hunks.isEmpty)
+        #expect(LineDiff(from: "", to: "").hunks.isEmpty)
+        #expect(LineDiff(from: "a\r\nb\r\n", to: "a\nb\n").hunks.isEmpty)
+    }
+
+    /// A change that cannot be seen in the letters is one all the same.
+    @Test func whatLooksTheSameAndIsNotIsSaid() {
+        for (old, new) in [("a\r\nb\r\n", "a\nb\n"), ("a\nb", "a\nb\n"), ("1\na\r\n2\nx\n", "1\na\n2\ny\n"), ("a\r\nx\nb\n", "a\nb\n")] {
+            #expect(LineDiff(from: old, to: new).changesLineEnds, "\(old.debugDescription)")
+        }
+        #expect(!LineDiff(from: "a\r\nb", to: "a\r\nc").changesLineEnds)
+        #expect(!LineDiff(from: nil, to: "a").changesLineEnds)
+        let accents = LineDiff(from: "caf\u{E9}", to: "cafe\u{301}")
+        #expect((accents.added, accents.removed) == (1, 1))
+    }
+
+    /// Both files can be read back from what it found.
+    @Test(arguments: 1...30) func losesNothing(seed: UInt64) {
+        var dice = Dice(state: seed)
+        let old = (0..<Int.random(in: 0...40, using: &dice)).map { _ in "\(Int.random(in: 0...6, using: &dice))" }
+        var new = old
+        for _ in 0..<Int.random(in: 0...8, using: &dice) {
+            let at = Int.random(in: 0...new.count, using: &dice)
+            if Bool.random(using: &dice), at < new.count { new.remove(at: at) } else { new.insert("n\(Int.random(in: 0...3, using: &dice))", at: at) }
+        }
+        let lines = LineDiff(from: old.joined(separator: "\n"), to: new.joined(separator: "\n"), context: 1000).hunks.flatMap(\.lines)
+        if old != new {
+            #expect(lines.filter { $0.kind != .added }.map(\.text) == old)
+            #expect(lines.filter { $0.kind != .removed }.map(\.text) == new)
+        }
+    }
+
+    /// Lines that begin with the same thousand letters are compared once each.
+    @Test func longLinesThatAreNearlyTheSame() {
+        let same = String(repeating: "a", count: 2000)
+        let old = (0..<1500).map { "\(same)\($0)" }.joined(separator: "\n")
+        let new = (0..<1500).map { "\(same)\($0 + 750)" }.joined(separator: "\n")
+        let started = ContinuousClock.now
+        let diff = LineDiff(from: old, to: new)
+        #expect((diff.added, diff.removed) == (750, 750))
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    @Test func twoHugeFilesThatDifferAreNotCompared() {
+        let old = (0..<30_000).map { "a\($0)" }.joined(separator: "\n")
+        let new = (0..<30_000).map { "b\($0)" }.joined(separator: "\n")
+        let started = ContinuousClock.now
+        let diff = LineDiff(from: old, to: new)
+        #expect((diff.added, diff.removed) == (30_000, 30_000))
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+}
+
+@Suite struct CodeColorTests {
+    private func found(_ code: String, _ language: String) -> [String] {
+        CodeColor.spans(in: code, language: language).map { "\($0.kind) \(code[$0.range])" }
+    }
+
+    @Test func swift() {
+        #expect(
+            found("let url = URL(\"a\\\"b\") // no \"string\"\nif x1 == 0x1F { /* a\nb */ Thing.go() }", "swift") == [
+                "keyword let", "string \"a\\\"b\"", "comment // no \"string\"", "keyword if", "number 0x1F", "comment /* a\nb */", "type Thing",
+            ])
+        #expect(found("\"\"\"\na \"b\"\n\"\"\" + 1", "swift") == ["string \"\"\"\na \"b\"\n\"\"\"", "number 1"])
+    }
+
+    @Test func shell() {
+        #expect(found("for f in *.txt; do echo \"$f\" $# a#b; done # all", "bash") == [
+            "keyword for", "keyword in", "keyword do", "keyword echo", "string \"$f\"", "keyword done", "comment # all",
+        ])
+        #expect(found("echo it's fine\necho 2", "sh") == ["keyword echo", "string 's fine", "keyword echo", "number 2"])
+    }
+
+    @Test func python() {
+        #expect(found("def f(x):\n  '''doc'''\n  return None  # x", "python") == ["keyword def", "string '''doc'''", "keyword return", "keyword None", "comment # x"])
+    }
+
+    @Test func unknownLanguagesHaveNoColoursAndUnfinishedCodeHas() {
+        #expect(found("let x = 1", "brainfuck").isEmpty)
+        #expect(CodeColor.spans(in: "x", language: nil).isEmpty)
+        #expect(found("/* open", "js") == ["comment /* open"])
+        #expect(found("\"open", "js") == ["string \"open"])
+        #expect(found("\"\\", "js") == ["string \"\\"])
+        #expect(found("`a\nb", "js") == ["string `a\nb"])
+    }
+
+    @Test(arguments: ["\"", "/*", "a", "#", "'''", "\\\"", "1", "@"]) func anyTextTakesOnePass(piece: String) {
+        let code = String(repeating: piece, count: 40_000)
+        let started = ContinuousClock.now
+        for language in ["swift", "python", "bash", "js"] { _ = CodeColor.spans(in: code, language: language) }
+        #expect(ContinuousClock.now - started < .seconds(10))
+    }
+}
+
+@Suite struct ExactTests {
+    @Test func showsWhatShowsNothing() {
+        #expect(Exact.shown("rm -r build\n\techo \u{FC} \u{6771} \u{1F600}") == "rm -r build\n\techo \u{FC} \u{6771} \u{1F600}")
+        #expect(Exact.shown("ls \u{202E}txt.exe\u{202C}") == "ls \\u{202E}txt.exe\\u{202C}")
+        #expect(Exact.shown("a\rb\u{1B}[2K\u{0}\u{7F}") == "a\\u{D}b\\u{1B}[2K\\u{0}\\u{7F}")
+        #expect(Exact.shown("a\u{200B}b\u{A0}c\u{3000}d\u{FEFF}\u{AD}\u{2028}") == "a\\u{200B}b\\u{A0}c\\u{3000}d\\u{FEFF}\\u{AD}\\u{2028}")
+        #expect(Exact.shown("\u{3164}\u{E0041}\u{E000}\u{FE0F}") == "\\u{3164}\\u{E0041}\\u{E000}\\u{FE0F}")
+        #expect(Exact.shown("a\r\nb") == "a\\u{D}\nb")
+        #expect(Exact.shown("a\u{FFFC}\u{1D159}\u{115F}\u{2800}\u{16FE4}\u{E0101}") == "a\\u{FFFC}\\u{1D159}\\u{115F}\\u{2800}\\u{16FE4}\\u{E0101}")
+    }
+
+    /// The letters of a command are drawn in the order in which they are run.
+    @Test(arguments: ["cp \u{5D0}\u{5D1} \u{5D2}\u{5D3}", "rm \u{627}\u{628}/x \u{661}\u{662}", "a \u{10800}\u{10801} \u{1E900}\u{1E901}"]) func nothingChangesPlaces(text: String) {
+        func places(_ text: String) -> [CFIndex] {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text))
+            let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+            let glyphs = runs.flatMap { run -> [(CGFloat, CFIndex)] in
+                let count = CTRunGetGlyphCount(run)
+                var (points, indices) = ([CGPoint](repeating: .zero, count: count), [CFIndex](repeating: 0, count: count))
+                CTRunGetPositions(run, CFRange(), &points)
+                CTRunGetStringIndices(run, CFRange(), &indices)
+                return zip(points.map(\.x), indices).map { ($0, $1) }
+            }
+            return glyphs.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.1)
+        }
+        #expect(places(text) != places(text).sorted())
+        let shown = places(Exact.shown(text))
+        #expect(shown == shown.sorted())
+        #expect(Exact.shown("a\n\(text)\nb").split(separator: "\n").map(String.init) == ["a", Exact.shown(text), "b"])
+    }
+}
