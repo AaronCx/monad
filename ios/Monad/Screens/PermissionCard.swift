@@ -96,6 +96,7 @@ struct PermissionCard: View {
             isSettled = true
         }
         .task(id: reading.isComplete) {
+            isReady = false
             guard reading.isComplete else { return }
             try? await Task.sleep(for: Self.pause)
             if !Task.isCancelled { isReady = true }

@@ -36,8 +36,23 @@ import Testing
         #expect(!reading.isComplete)
         reading.saw(from: 0, to: 300, of: 500)
         #expect(reading.isComplete)
-        // What was read stays read.
-        reading.saw(from: 0, to: 10, of: 900)
+    }
+
+    /// Unfolded all of it was there at once. Folded, the card is narrower and the text longer, and its end is out of sight:
+    /// it is unread again until that was seen too.
+    @Test func foldingTakesItBack() {
+        var reading = Reading()
+        reading.saw(from: 0, to: 180, of: 160)
+        #expect(reading.isComplete)
+        reading.saw(from: 0, to: 180, of: 310)
+        #expect(!reading.isComplete)
+        reading.saw(from: 130, to: 310, of: 310)
+        #expect(reading.isComplete)
+        // Unfolded again, and all of it is there.
+        reading.saw(from: 0, to: 180, of: 160)
+        #expect(reading.isComplete)
+        // While nothing moves, scrolling back takes nothing away.
+        reading.saw(from: 0, to: 20, of: 160)
         #expect(reading.isComplete)
     }
 
