@@ -43,6 +43,9 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
     private var waiting: [LogEvent] = []
     private var last: Task<Void, Never>?
     private var savedAt: C.Instant
+    private var isStopped = false
+    /// The store lost its copy, so the feed has to begin with a new one.
+    private var startsAnew = false
     private var context: ContextUse?
     private var commands: [SlashCommand]?
 
@@ -62,15 +65,17 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
     }
 
     public func start() {
-        guard loop == nil else { return }
+        guard loop == nil, !isStopped else { return }
         loop = Task { await run() }
     }
 
-    /// Leaves the conversation, with everything on disk.
+    /// Leaves the conversation, with everything on disk and no connection left, however far it had come.
     public func stop() async {
+        isStopped = true
         loop?.cancel()
         flushing?.cancel()
         await stream?.stop()
+        await loop?.value
         await flush()
         try? await store.release(session)
         out.finish()
@@ -81,24 +86,49 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         await stream?.retryNow()
     }
 
-    /// Gets what is before the rows that the phone has. Gives the rows that are new, or none at the beginning of the session.
-    public func older(than position: Int64, limit: Int = 300) async throws -> [TranscriptRow] {
-        let known = try await store.rows(of: session, before: position, limit: limit)
-        if !known.isEmpty { return known }
-        guard try await store.place(of: session)?.hasStart != true else { return [] }
-        let page = try await source.events(of: session, before: position, limit: limit)
-        return try await store.prepend(page, to: session)
+    /// Gets what is before the rows that the screen has. No rows at the beginning of the session.
+    public func older(than position: Int64, limit: Int = 300) async throws -> MachineStore.Older {
+        var before = position
+        do {
+            while true {
+                // Looked at again after each page: another call can have been faster.
+                let known = try await store.rows(of: session, before: position, limit: limit)
+                if !known.isEmpty { return MachineStore.Older(rows: known) }
+                guard try await store.place(of: session)?.hasStart != true else { return MachineStore.Older() }
+                let page = try await source.events(of: session, before: before, limit: limit)
+                let found = try await store.prepend(page, to: session)
+                // A page can be full of events that nobody sees.
+                guard found.rows.isEmpty, !page.isFirst, let first = page.events.first?.seq, first < before else { return found }
+                before = first
+            }
+        } catch let missing as MachineStore.Missing {
+            await beginAnew()
+            throw missing
+        }
     }
 
     private func run() async {
-        guard let cursor = await firstRows() else { return }
-        let stream = ReconnectingStream(after: String(cursor), clock: clock, backoff: backoff) { [source, session] lastId in
-            try await source.openEvents(of: session, after: lastId.flatMap { Int64($0) } ?? cursor)
-        }
-        self.stream = stream
-        await stream.start()
+        repeat {
+            startsAnew = false
+            guard let cursor = await firstRows(), !isStopped else { return }
+            let stream = ReconnectingStream(after: String(cursor), clock: clock, backoff: backoff) { [source, session] lastId in
+                try await source.openEvents(of: session, after: lastId.flatMap { Int64($0) } ?? cursor)
+            }
+            self.stream = stream
+            await stream.start()
+            await read(stream)
+        } while startsAnew && !isStopped
+    }
+
+    private func beginAnew() async {
+        waiting = []
+        startsAnew = true
+        await stream?.stop()
+    }
+
+    private func read(_ stream: ReconnectingStream<C>) async {
         for await item in stream.items {
-            if Task.isCancelled { break }
+            if isStopped || startsAnew { break }
             switch item {
             case .opened:
                 out.yield(.connected)
@@ -118,8 +148,8 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
 
     /// What is on the phone, or else the newest page. Gives where to go on, or nil when it was stopped.
     private func firstRows() async -> Int64? {
-        if let place = try? await store.place(of: session) {
-            out.yield(.reset((try? await store.rows(of: session)) ?? []))
+        if let place = try? await store.place(of: session), let rows = try? await store.rows(of: session) {
+            out.yield(.reset(rows))
             await tellState()
             return place.cursor
         }
@@ -127,11 +157,12 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         while !Task.isCancelled {
             do {
                 let page = try await source.events(of: session, before: nil, limit: 300)
-                out.yield(.reset(try await store.begin(session, with: page)))
+                if isStopped { return nil }
+                out.yield(.reset(await store.begin(session, with: page)))
                 await tellState()
                 return try await store.place(of: session)?.cursor ?? 0
             } catch {
-                let failure = error as? MachineFailure ?? .unreadable(String(describing: error))
+                let failure = error as? MachineFailure ?? .unreadable(error.localizedDescription)
                 if failure.isFinal {
                     out.yield(.ended(failure))
                     return nil
@@ -146,7 +177,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
     }
 
     private func take(_ event: ServerSentEvent) {
-        guard let read = try? JSONDecoder().decode(LogEvent.self, from: Data(event.data.utf8)) else { return }
+        guard let read = LogEvent(event) else { return }
         waiting.append(read)
         flushSoon()
     }
@@ -177,6 +208,9 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         do {
             let rows = try await store.apply(events, to: session)
             if !rows.isEmpty { out.yield(.rows(rows)) }
+        } catch is MachineStore.Missing {
+            await beginAnew()
+            return
         } catch {
             // Nothing after them may be taken in without them.
             waiting = events + waiting
@@ -185,7 +219,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         await tellState()
         let isAnEnd = events.contains { [.turnEnded, .closed, .permissionRequested, .error].contains($0.kind) }
         if isAnEnd || savedAt.duration(to: clock.now) >= saveEvery {
-            // When the disk does not take it, it stays gathered for the next time.
+            // When the disk does not take it, it stays in memory for the next time.
             try? await store.save(session: session)
             savedAt = clock.now
         }

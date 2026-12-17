@@ -28,7 +28,7 @@ final class SQLite {
         }
     }
 
-    private let handle: OpaquePointer
+    private var handle: OpaquePointer?
     private var statements: [String: OpaquePointer] = [:]
 
     init(path: String) throws {
@@ -42,12 +42,19 @@ final class SQLite {
         sqlite3_busy_timeout(handle, 2000)
     }
 
-    deinit {
+    deinit { close() }
+
+    /// Nothing works after this, and the file can be deleted: SQLite deletes what it keeps beside it by name, also when there
+    /// is another database of that name by then.
+    func close() {
         statements.values.forEach { sqlite3_finalize($0) }
+        statements = [:]
         sqlite3_close_v2(handle)
+        handle = nil
     }
 
     func script(_ sql: String) throws {
+        guard handle != nil else { throw Failure(code: SQLITE_MISUSE, message: "closed") }
         guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw failure() }
     }
 
@@ -56,6 +63,10 @@ final class SQLite {
     }
 
     func query<T>(_ sql: String, _ values: Value..., read: (Row) throws -> T) throws -> [T] {
+        try query(sql, values: values, read: read)
+    }
+
+    func query<T>(_ sql: String, values: [Value], read: (Row) throws -> T) throws -> [T] {
         var found: [T] = []
         try step(sql, values) { found.append(try read($0)) }
         return found
@@ -103,6 +114,7 @@ final class SQLite {
     }
 
     private func prepared(_ sql: String) throws -> OpaquePointer {
+        guard handle != nil else { throw Failure(code: SQLITE_MISUSE, message: "closed") }
         if let known = statements[sql] { return known }
         var made: OpaquePointer?
         guard sqlite3_prepare_v3(handle, sql, -1, UInt32(SQLITE_PREPARE_PERSISTENT), &made, nil) == SQLITE_OK, let made else { throw failure() }
