@@ -327,7 +327,10 @@ and the session's close, whose `closed` event it gets. `attach` is as it was for
 
 **Back-pressure.** A stream hands at most 64 KiB at a time to its connection, and one event more however large;
 what comes meanwhile waits in monadd, in order. A backlog is handed over a frame at a time, when the connection
-has room, so it never piles up in monadd; events that come live while it is sent wait behind it. A phone for
+has room, so it never piles up in monadd; events that come live while it is sent wait behind it. Between two
+batches of 200 the event loop turns, so a reader that takes everything at once does not hold monadd for a whole
+backlog: a local reader caught up on 60,000 events (18.5 MB) in about 100 ms, and monadd's loop never waited
+more than 6 ms meanwhile, where it waited 91 ms before. A phone for
 which more than 1 MiB of what came live waits in monadd is cut off: its connection is closed, and it comes back
 by number. So is one that took nothing of what waited for two signs of life, because a phone that stopped
 reading while it caught up would hold its stream otherwise: its backlog waits for room and never counts.

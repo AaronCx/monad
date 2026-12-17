@@ -477,6 +477,45 @@ describe("an event stream's back-pressure", () => {
     }
   });
 
+  test("the stream of a log lets others run between two batches of its backlog, however fast the phone reads", async () => {
+    const home = mkdtempSync(join(tmpdir(), "monad-log-stream-"));
+    const store = new SessionStore({ dbPath: join(home, "monad.db"), index: false });
+    const manager = new SessionManager({
+      store,
+      createBackend: () => {
+        throw new Error("no backend here");
+      },
+    });
+    try {
+      const { id } = manager.createRecord({ cwd: home });
+      for (let index = 0; index < 1000; index += 1) {
+        manager.appendEvent(id, "update", { sessionId: id, update: { sessionUpdate: "plan", entries: [] } });
+      }
+      // A phone that takes every byte at once: the connection always has room.
+      const res = new FakeResponse();
+      res.write = (text: string) => {
+        res.written.push(text);
+        return true;
+      };
+      const req = { socket: Object.assign(new EventEmitter(), { destroy: () => {} }) } as unknown as IncomingMessage;
+      const stream = openLogStream(req, res as unknown as ServerResponse, { manager, store, id, after: 0 }, {
+        keepaliveMs: 60_000,
+        stillPaired: () => true,
+        seen: () => {},
+        track: () => () => {},
+      });
+      const atFirstTurn = await new Promise<number>((resolve) => setImmediate(() => resolve(res.written.length)));
+      expect(atFirstTurn).toBeLessThanOrEqual(200);
+      await waitUntil(() => res.written.some((text) => text.startsWith("event: live")), 5000);
+      const ids = res.written.flatMap((text) => (text.startsWith("id: ") ? [Number(text.slice(4, text.indexOf("\n")))] : []));
+      expect(ids).toEqual(store.eventsAfter(id, 0, Number.MAX_SAFE_INTEGER, 2000).map((event) => event.seq));
+      stream.end();
+    } finally {
+      store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("cuts off a phone that took nothing of what waited for two signs of life, and keeps one that reads", async () => {
     const slow = eventStream({ keepaliveMs: 30, highWater: 10 });
     slow.stream.send("x".repeat(50));

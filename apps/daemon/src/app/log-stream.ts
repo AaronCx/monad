@@ -21,7 +21,8 @@ export function appEvent(event: Pick<LoggedEvent, "seq" | "sessionId" | "ts" | "
  * closed session's stream ends with its "closed" event, and stays open until the phone leaves.
  *
  * The backlog is read from the log a batch at a time and handed to the connection a frame at a time, when it
- * has room; what is appended meanwhile waits behind it and counts against the stream's limit.
+ * has room, with a turn of the event loop between two batches; what is appended meanwhile waits behind it and
+ * counts against the stream's limit.
  */
 export function openLogStream(
   req: IncomingMessage,
@@ -48,6 +49,9 @@ export function openLogStream(
         }
         stream.sendAhead(frame(LOG_STREAM_EVENT, appEvent(event), event.seq));
       }
+      // room() answers at once while the connection has room, so a phone that reads fast would hold monadd's
+      // loop for the whole backlog: other sessions and other phones get it between two batches.
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
     if (!(await stream.room())) {
       return;
