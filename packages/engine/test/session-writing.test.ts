@@ -1,0 +1,468 @@
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
+import { QUEUE_MAX } from "@aaroncx/protocol";
+import {
+  type BackendHooks,
+  type SessionBackend,
+  type SessionChange,
+  SessionManager,
+  SessionWriteError,
+} from "../src/session.ts";
+import { SessionStore } from "../src/store.ts";
+
+/**
+ * A phone's writing in the engine (decision record 0014, milestone 3b): messages with an id of the phone's making
+ * that never run twice, the queue of messages that wait for a turn, its hold after a cancel, a failure or a
+ * restart, the states a crash leaves, and the end of an idle vendor process.
+ */
+
+let dirs: string[] = [];
+let closers: Array<() => void> = [];
+
+afterEach(() => {
+  for (const close of closers.reverse()) {
+    try {
+      close();
+    } catch {
+      // Closed by the test already.
+    }
+  }
+  closers = [];
+  for (const dir of dirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  dirs = [];
+});
+
+interface Turn {
+  params: PromptRequest;
+  end: (stopReason?: PromptResponse["stopReason"]) => void;
+  fail: (error: Error) => void;
+}
+
+class Backend implements SessionBackend {
+  turns: Turn[] = [];
+  cancels = 0;
+  closed = false;
+  /** When set, close() waits for it. */
+  closing?: Promise<void>;
+  constructor(readonly hooks: BackendHooks) {}
+  prompt(params: PromptRequest): Promise<PromptResponse> {
+    return new Promise((resolve, reject) =>
+      this.turns.push({ params, end: (stopReason = "end_turn") => resolve({ stopReason }), fail: reject }),
+    );
+  }
+  async cancel(): Promise<void> {
+    this.cancels += 1;
+  }
+  async close(): Promise<void> {
+    await this.closing;
+    this.closed = true;
+  }
+}
+
+function newDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "monad-writing-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function open(dbPath: string, options: { idleEndMs?: number; backend?: string } = {}) {
+  const store = new SessionStore({ dbPath, index: false });
+  closers.push(() => store.close());
+  const backends: Backend[] = [];
+  closers.push(() => void manager.shutdown().catch(() => {}));
+  let starts = 0;
+  const manager = new SessionManager({
+    store,
+    idleEndMs: options.idleEndMs ?? 0,
+    createBackend: (_record, hooks) => {
+      starts += 1;
+      const backend = new Backend(hooks);
+      backends.push(backend);
+      return backend;
+    },
+  });
+  const changes: SessionChange[] = [];
+  manager.observe((change) => changes.push(change));
+  return { store, manager, backends, changes, starts: () => starts };
+}
+
+/** Waits until `ready` is true; the turns here run on promises, so a few turns of the event loop do. */
+async function until(ready: () => boolean, what: string): Promise<void> {
+  for (let tries = 0; tries < 400; tries += 1) {
+    if (ready()) {
+      return;
+    }
+    await Bun.sleep(2);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+const message = (promptId: string, text = `say ${promptId}`, deviceId = "device-1") => ({ promptId, text, deviceId });
+
+function promptsOf(store: SessionStore, id: string): Array<{ id: unknown; text: unknown }> {
+  return store.replayKinds(id, ["prompt"]).map((event) => {
+    const payload = event.payload as { prompt: Array<{ text: string }>; _meta?: Record<string, unknown> };
+    return { id: payload._meta?.["monad.sh/promptId"], text: payload.prompt[0]?.text };
+  });
+}
+
+describe("a message with an id", () => {
+  test("starts a turn, keeps its id and device in the log, and the vendor gets neither", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    expect(manager.submit(record.id, message("p1", "hello"))).toEqual({ state: "started" });
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    expect(backend.turns[0]?.params).toEqual({ sessionId: record.id, prompt: [{ type: "text", text: "hello" }] });
+    const prompt = store.replayKinds(record.id, ["prompt"])[0]?.payload;
+    expect(prompt).toMatchObject({ _meta: { "monad.sh/promptId": "p1", "monad.sh/device": "device-1" } });
+    expect(store.get(record.id)?.status).toBe("running");
+    backend.turns[0]?.end();
+    await until(() => store.get(record.id)?.status === "idle", "the end of the turn");
+  });
+
+  test("sent ten times at once runs once; another text under the same id is refused", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const answers = await Promise.all(Array.from({ length: 10 }, async () => manager.submit(record.id, message("same", "once"))));
+    expect(answers).toEqual(Array.from({ length: 10 }, () => ({ state: "started" })));
+    await until(() => (backends[0]?.turns.length ?? 0) === 1, "the turn");
+    expect(() => manager.submit(record.id, message("same", "another text"))).toThrow(SessionWriteError);
+    backends[0]?.turns[0]?.end();
+    await until(() => store.get(record.id)?.status === "idle", "the end");
+    expect(manager.submit(record.id, message("same", "once"))).toEqual({ state: "started" });
+    expect(promptsOf(store, record.id)).toEqual([{ id: "same", text: "once" }]);
+    expect(backends[0]?.turns).toHaveLength(1);
+  });
+
+  test("sent again after a restart, waiting or sent, it does not run twice", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath);
+    const record = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(record.id, message("a"));
+    first.manager.submit(record.id, message("b"));
+    expect(first.manager.queue(record.id).prompts.map((entry) => entry.promptId)).toEqual(["b"]);
+    first.store.close();
+
+    const second = open(dbPath);
+    expect(second.manager.recoverStates()).toBe(1);
+    const answers = Array.from({ length: 10 }, () => [
+      second.manager.submit(record.id, message("a")),
+      second.manager.submit(record.id, message("b")),
+    ]);
+    expect(answers.flat()).toEqual(Array.from({ length: 10 }, () => [{ state: "started" }, { state: "queued" }]).flat());
+    expect(second.starts()).toBe(0);
+    expect(promptsOf(second.store, record.id)).toEqual([{ id: "a", text: "say a" }]);
+  });
+});
+
+describe("the queue", () => {
+  test("messages during a turn wait, in order, and each starts when the one before ended well", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("1"));
+    expect(manager.submit(record.id, message("2"))).toEqual({ state: "queued" });
+    expect(manager.submit(record.id, message("3"))).toEqual({ state: "queued" });
+    expect(manager.submit(record.id, message("2"))).toEqual({ state: "queued" });
+    const backend = backends[0] as Backend;
+    for (const done of [1, 2, 3]) {
+      await until(() => backend.turns.length === done, `turn ${done}`);
+      backend.turns[done - 1]?.end();
+    }
+    await until(() => store.get(record.id)?.status === "idle" && manager.queue(record.id).prompts.length === 0, "the end");
+    expect(promptsOf(store, record.id).map((prompt) => prompt.id)).toEqual(["1", "2", "3"]);
+    expect(manager.submit(record.id, message("2"))).toEqual({ state: "started" });
+  });
+
+  test(`holds at most ${QUEUE_MAX} messages`, async () => {
+    const { manager } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("running"));
+    for (let index = 0; index < QUEUE_MAX; index += 1) {
+      expect(manager.submit(record.id, message(`q${index}`))).toEqual({ state: "queued" });
+    }
+    let refused: unknown;
+    try {
+      manager.submit(record.id, message("one-too-many"));
+    } catch (error) {
+      refused = error;
+    }
+    expect((refused as SessionWriteError).code).toBe("queue_full");
+    // Refused, it left no trace: sent again once there is room, it is taken.
+    expect(manager.submit(record.id, message("q0"))).toEqual({ state: "queued" });
+  });
+
+  test("a message that arrives in the moment a turn ends goes behind the queue, and nothing runs twice", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("first"));
+    manager.submit(record.id, message("waiting"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the first turn");
+    const answers: unknown[] = [];
+    // The turn's end and the message are handed out in one turn of the event loop, the message right after.
+    backend.turns[0]?.end();
+    queueMicrotask(() => answers.push(manager.submit(record.id, message("late"))));
+    await Promise.resolve();
+    answers.push(manager.submit(record.id, message("late")));
+    await until(() => backend.turns.length === 2, "the second turn");
+    expect(answers).toEqual([{ state: "queued" }, { state: "queued" }]);
+    backend.turns[1]?.end();
+    await until(() => backend.turns.length === 3, "the third turn");
+    backend.turns[2]?.end();
+    await until(() => store.get(record.id)?.status === "idle" && manager.queue(record.id).prompts.length === 0, "the end");
+    expect(promptsOf(store, record.id).map((prompt) => prompt.id)).toEqual(["first", "waiting", "late"]);
+  });
+
+  test("a cancel holds the queue until a person sends something; then the oldest goes first", async () => {
+    const { store, manager, backends, changes } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("long"));
+    manager.submit(record.id, message("next"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    await manager.cancel(record.id);
+    expect(backend.cancels).toBe(1);
+    expect(manager.queue(record.id).held).toBe(true);
+    // The vendor ends the turn as it would after a cancel, or finished it anyway: either way it holds.
+    backend.turns[0]?.end("end_turn");
+    await until(() => store.get(record.id)?.status === "idle", "the end of the cancelled turn");
+    await Bun.sleep(20);
+    expect(backend.turns).toHaveLength(1);
+    expect(manager.queue(record.id)).toMatchObject({ held: true, prompts: [{ promptId: "next" }] });
+    expect(changes.some((change) => change.kind === "queue")).toBe(true);
+    expect(manager.submit(record.id, message("after"))).toEqual({ state: "queued" });
+    await until(() => backend.turns.length === 2, "the held message");
+    expect(manager.queue(record.id)).toMatchObject({ held: false, prompts: [{ promptId: "after" }] });
+    backend.turns[1]?.end();
+    await until(() => backend.turns.length === 3, "the new message");
+    backend.turns[2]?.end();
+    await until(() => store.get(record.id)?.status === "idle" && manager.queue(record.id).prompts.length === 0, "the end");
+    expect(promptsOf(store, record.id).map((prompt) => prompt.id)).toEqual(["long", "next", "after"]);
+  });
+
+  test("a failed turn holds the queue; taking a message back lets the rest go on", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("fails"));
+    manager.submit(record.id, message("unwanted"));
+    manager.submit(record.id, message("wanted"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    backend.turns[0]?.fail(new Error("the vendor went away"));
+    await until(() => manager.queue(record.id).held, "the hold");
+    expect(() => manager.withdraw(record.id, "fails")).toThrow(SessionWriteError);
+    manager.withdraw(record.id, "unwanted");
+    await until(() => backend.turns.length === 2, "the rest");
+    expect(manager.submit(record.id, message("unwanted"))).toEqual({ state: "withdrawn" });
+    backend.turns[1]?.end();
+    await until(() => store.get(record.id)?.status === "idle", "the end");
+    expect(promptsOf(store, record.id).map((prompt) => prompt.id)).toEqual(["fails", "wanted"]);
+  });
+
+  test("a close takes every waiting message back", async () => {
+    const { store, manager } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("running"));
+    manager.submit(record.id, message("waits"));
+    await manager.close(record.id);
+    expect(manager.queue(record.id).prompts).toEqual([]);
+    expect(manager.submit(record.id, message("waits"))).toEqual({ state: "withdrawn" });
+    expect(() => manager.submit(record.id, message("new"))).toThrow(SessionWriteError);
+    expect(store.get(record.id)?.status).toBe("closed");
+  });
+
+  test("the ACP path still refuses a second prompt, and a prompt of its own releases a held queue", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const acp = manager.prompt(record.id, { sessionId: record.id, prompt: [{ type: "text", text: "from the CLI" }] });
+    await expect(manager.prompt(record.id, { sessionId: record.id, prompt: [{ type: "text", text: "again" }] })).rejects.toThrow(
+      "already in flight",
+    );
+    manager.submit(record.id, message("phone"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the CLI turn");
+    await manager.cancel(record.id);
+    backend.turns[0]?.end("cancelled");
+    await acp;
+    expect(manager.queue(record.id).held).toBe(true);
+    const second = manager.prompt(record.id, { sessionId: record.id, prompt: [{ type: "text", text: "the CLI again" }] });
+    await until(() => backend.turns.length === 2, "the second CLI turn");
+    expect(manager.queue(record.id).held).toBe(false);
+    backend.turns[1]?.end();
+    await second;
+    await until(() => backend.turns.length === 3, "the phone's message");
+    backend.turns[2]?.end();
+    await until(() => store.get(record.id)?.status === "idle" && manager.queue(record.id).prompts.length === 0, "the end");
+  });
+});
+
+describe("after a crash", () => {
+  test("a session left running is idle with one event that says so, and its queue waits for a person", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath);
+    const record = await first.manager.create({ cwd: "/tmp/repo" });
+    const idle = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(record.id, message("working"));
+    first.manager.submit(record.id, message("queued"));
+    await until(() => (first.backends[0]?.turns.length ?? 0) === 1, "the turn");
+    // monadd dies here: nothing ends the turn.
+    first.store.close();
+
+    const second = open(dbPath);
+    expect(second.store.get(record.id)?.status).toBe("running");
+    expect(second.manager.recoverStates()).toBe(1);
+    expect(second.store.get(record.id)?.status).toBe("idle");
+    expect(second.store.get(idle.id)?.status).toBe("idle");
+    const errors = second.store.replayKinds(record.id, ["error"]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.payload).toMatchObject({ interrupted: "running" });
+    expect(second.store.summaryOf(record.id)?.outcome).toBe("failed");
+    expect(second.manager.queue(record.id)).toMatchObject({ held: true, prompts: [{ promptId: "queued" }] });
+    // Once more changes nothing.
+    expect(second.manager.recoverStates()).toBe(0);
+    expect(second.store.replayKinds(record.id, ["error"])).toHaveLength(1);
+    expect(second.starts()).toBe(0);
+  });
+});
+
+describe("the idle end", () => {
+  test("ends an idle vendor process, keeps the session, and the next message wakes it", async () => {
+    const { store, manager, backends, starts } = open(join(newDir(), "monad.db"), { idleEndMs: 40 });
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const watched: string[] = [];
+    const watch = manager.watch(record.id, store.newestSeq(record.id), (event) => watched.push(event.kind));
+    manager.submit(record.id, message("one"));
+    await until(() => (backends[0]?.turns.length ?? 0) === 1, "the turn");
+    await Bun.sleep(80);
+    expect(backends[0]?.closed).toBe(false); // Never during a turn.
+    backends[0]?.turns[0]?.end();
+    await until(() => backends[0]?.closed === true, "the idle end");
+    expect(store.get(record.id)?.status).toBe("idle");
+    manager.submit(record.id, message("two"));
+    await until(() => (backends[1]?.turns.length ?? 0) === 1, "the woken vendor");
+    expect(starts()).toBe(2);
+    backends[1]?.turns[0]?.end();
+    await until(() => watched.filter((kind) => kind === "turn_ended").length === 2, "both ends, watched");
+    watch.close();
+  });
+
+  test("a message racing with the end waits for the old process to exit, and runs once", async () => {
+    const { store, manager, backends, starts } = open(join(newDir(), "monad.db"), { idleEndMs: 30 });
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const old = backends[0] as Backend;
+    let exited = () => {};
+    old.closing = new Promise((resolve) => {
+      exited = resolve;
+    });
+    await until(() => old.closing !== undefined && starts() === 1, "the start");
+    await Bun.sleep(60); // The end begins; the old process is slow to exit.
+    expect(manager.submit(record.id, message("now"))).toEqual({ state: "started" });
+    await Bun.sleep(30);
+    expect(starts()).toBe(1);
+    exited();
+    await until(() => (backends[1]?.turns.length ?? 0) === 1, "the new process");
+    expect(old.turns).toHaveLength(0);
+    backends[1]?.turns[0]?.end();
+    await until(() => store.get(record.id)?.status === "idle", "the end");
+    expect(promptsOf(store, record.id)).toHaveLength(1);
+  });
+
+  test("never with a question open, nor for a native session", async () => {
+    const { manager, backends } = open(join(newDir(), "monad.db"), { idleEndMs: 20 });
+    const native = await manager.create({ cwd: "/tmp/repo", backend: "native:openai-compatible/qwen" });
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const vendor = backends[1] as Backend;
+    manager.submit(record.id, message("asks"));
+    await until(() => vendor.turns.length === 1, "the turn");
+    const question = vendor.hooks.requestPermission({
+      sessionId: record.id,
+      toolCall: { toolCallId: "t1", title: "Run tests", kind: "execute" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    await Bun.sleep(60);
+    expect(vendor.closed).toBe(false);
+    expect(backends[0]?.closed).toBe(false);
+    await manager.cancel(record.id);
+    await question;
+    vendor.turns[0]?.end("cancelled");
+    await until(() => vendor.closed, "the end once the question is settled");
+    expect(backends[0]?.closed).toBe(false);
+    expect(manager.get(native.id)?.status).toBe("idle");
+  });
+});
+
+describe("the model and effort", () => {
+  test("are kept with the session", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const { manager, store } = open(dbPath);
+    const record = manager.createRecord({ cwd: "/tmp/repo", model: "opus", effort: "high" });
+    store.close();
+    const again = open(dbPath);
+    expect(again.store.get(record.id)).toMatchObject({ model: "opus", effort: "high" });
+  });
+});
+
+/** Takes the database back to how 1602c05 (milestone 3a) left it: no writing tables, no columns of their own. */
+function as1602c05LeftIt(dbPath: string): void {
+  const db = new Database(dbPath, { strict: true });
+  db.exec(`
+    DROP TABLE projects; DROP TABLE session_origins; DROP TABLE app_prompts; DROP TABLE prompt_queue;
+    DROP TABLE app_starts; DROP TABLE backend_catalog;
+    ALTER TABLE sessions DROP COLUMN model; ALTER TABLE sessions DROP COLUMN effort; ALTER TABLE sessions DROP COLUMN queue_held;
+  `);
+  db.close();
+}
+
+describe("a database of 1602c05", () => {
+  test("opens in this version, and is still one that 1602c05 can use, and back", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const old = new SessionStore({ dbPath });
+    const now = new Date().toISOString();
+    const id = Bun.randomUUIDv7();
+    old.create({ id, cwd: "/tmp/repo", backend: "claude-acp", mode: "interactive", status: "idle", trust: "trusted", createdAt: now, updatedAt: now });
+    old.append(id, "prompt", { sessionId: id, prompt: [{ type: "text", text: "from before" }] });
+    old.close();
+    as1602c05LeftIt(dbPath);
+
+    const store = new SessionStore({ dbPath });
+    const manager = new SessionManager({ store, createBackend: (_record, hooks) => new Backend(hooks), idleEndMs: 0 });
+    expect(store.get(id)).toMatchObject({ id, title: "from before" });
+    expect(store.get(id)?.model).toBeUndefined();
+    expect(manager.queue(id)).toEqual({ held: false, prompts: [] });
+    manager.createRecord({ cwd: "/tmp/repo", model: "sonnet" });
+    store.writing.enqueue(id, { promptId: "kept", text: "waits", deviceId: "d" });
+    store.writing.setHeld(id, true);
+    store.close();
+
+    // What 1602c05's store does with it: its own queries, its own columns.
+    const db = new Database(dbPath, { strict: true });
+    const next = Bun.randomUUIDv7();
+    db.query(
+      `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, created_at, updated_at)
+       VALUES ($id, '/tmp/repo', 'claude-acp', NULL, 'interactive', 'idle', 'trusted', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, $now, $now)`,
+    ).run({ id: next, now });
+    db.query("INSERT INTO events (session_id, ts, kind, payload) VALUES ($id, $now, 'prompt', $payload)").run({
+      id: next,
+      now,
+      payload: JSON.stringify({ sessionId: next, prompt: [{ type: "text", text: "written by 1602c05" }] }),
+    });
+    const rows = db.query<Record<string, unknown>, []>("SELECT * FROM sessions").all();
+    expect(rows).toHaveLength(3);
+    db.close();
+
+    // And back.
+    const again = new SessionStore({ dbPath });
+    closers.push(() => again.close());
+    expect(again.get(next)).toMatchObject({ id: next, title: "written by 1602c05" });
+    expect(again.writing.queue(id)).toMatchObject([{ promptId: "kept", text: "waits" }]);
+    expect(again.writing.held(id)).toBe(true);
+    expect(again.list().find((record) => record.model === "sonnet")).toBeDefined();
+  });
+});

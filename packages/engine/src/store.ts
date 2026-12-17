@@ -29,6 +29,7 @@ import {
 import { monadStateDir } from "./paths.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
 import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
+import { WritingTables } from "./writing-tables.ts";
 
 export interface SessionStoreOptions {
   /** Database file path. Defaults to ~/.monad/monad.db. Injectable for tests. */
@@ -122,6 +123,8 @@ interface SessionRow {
   title_source: string | null;
   parent_id: string | null;
   spawn_depth: number | null;
+  model?: string | null;
+  effort?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -280,6 +283,8 @@ function rowToSession(row: SessionRow): SessionRecord {
     titleSource: row.title_source ?? undefined,
     parentId: row.parent_id ?? undefined,
     spawnDepth: row.spawn_depth ?? undefined,
+    model: row.model ?? undefined,
+    effort: row.effort ?? undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });
@@ -344,6 +349,8 @@ export class SessionStore {
   private readonly foldedTitles = new Map<SessionId, { title: string; folded: string }>();
   /** False once writing session_summary failed: until the next open, which builds it again, only memory has it. */
   private summarized = true;
+  /** What the phone's writing keeps (writing-tables.ts), on this handle. */
+  readonly writing: WritingTables;
 
   constructor(options: SessionStoreOptions = {}) {
     this.repos = options.repoResolver ?? new RepoResolver();
@@ -409,6 +416,11 @@ export class SessionStore {
       // The phone's marks (decision record 0014): set by a person, never derived, never activity.
       ["pinned", "INTEGER"],
       ["archived", "INTEGER"],
+      // The phone's writing (decision record 0014, milestone 3b): the model and effort chosen for the session, and
+      // whether its queue waits for a person.
+      ["model", "TEXT"],
+      ["effort", "TEXT"],
+      ["queue_held", "INTEGER"],
     ];
     for (const [column, type] of columns) {
       try {
@@ -417,6 +429,7 @@ export class SessionStore {
         // Column already present.
       }
     }
+    this.writing = new WritingTables(this.db);
     if (this.indexed) {
       try {
         this.createIndexTables();
@@ -658,8 +671,8 @@ export class SessionStore {
     const parsed = SessionRecordSchema.parse(record);
     this.db
       .query(
-        `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, created_at, updated_at)
-         VALUES ($id, $cwd, $backend, $agentSessionId, $mode, $status, $trust, $base, $head, $pr, $execAllowlist, $title, $titleSource, $parentId, $spawnDepth, $createdAt, $updatedAt)`,
+        `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, model, effort, created_at, updated_at)
+         VALUES ($id, $cwd, $backend, $agentSessionId, $mode, $status, $trust, $base, $head, $pr, $execAllowlist, $title, $titleSource, $parentId, $spawnDepth, $model, $effort, $createdAt, $updatedAt)`,
       )
       .run({
         id: parsed.id,
@@ -678,6 +691,8 @@ export class SessionStore {
         titleSource: parsed.title === undefined ? null : (parsed.titleSource ?? null),
         parentId: parsed.parentId ?? null,
         spawnDepth: parsed.spawnDepth ?? null,
+        model: parsed.model ?? null,
+        effort: parsed.effort ?? null,
         createdAt: parsed.createdAt,
         updatedAt: parsed.updatedAt,
       });
@@ -696,20 +711,25 @@ export class SessionStore {
    * them, and a crash of monad none. Everything else waits, and what waits
    * takes all before it to the disk too. So an approval is there before its
    * command runs, and no event is ever missing in the middle.
+   *
+   * A prompt that carries a phone's message id notes it in app_prompts in the
+   * same transaction, and `alongside` runs in it too (the queue takes a message
+   * out as its prompt goes in): both are in the database with the event or not
+   * at all.
    */
-  append(sessionId: SessionId, kind: EventKind, payload: unknown): EventRecord {
+  append(sessionId: SessionId, kind: EventKind, payload: unknown, alongside?: () => void): EventRecord {
     if (kind !== "update") {
-      return this.write(sessionId, kind, payload);
+      return this.write(sessionId, kind, payload, alongside);
     }
     this.db.exec("PRAGMA synchronous = NORMAL;");
     try {
-      return this.write(sessionId, kind, payload);
+      return this.write(sessionId, kind, payload, alongside);
     } finally {
       this.db.exec("PRAGMA synchronous = FULL;");
     }
   }
 
-  private write(sessionId: SessionId, kind: EventKind, payload: unknown): EventRecord {
+  private write(sessionId: SessionId, kind: EventKind, payload: unknown, alongside?: () => void): EventRecord {
     const ts = new Date().toISOString();
     const json = JSON.stringify(payload ?? null);
     const tracker = this.tracker(sessionId);
@@ -718,6 +738,7 @@ export class SessionStore {
       const restore = tracker.snapshot();
       try {
         return this.db.transaction(() => {
+          alongside?.();
           const row = this.db
             .query<{ seq: number }, { sessionId: string; ts: string; kind: string; payload: string }>(
               `INSERT INTO events (session_id, ts, kind, payload)
@@ -729,6 +750,9 @@ export class SessionStore {
             throw new Error(`append failed for session ${sessionId}`);
           }
           this.touch(sessionId);
+          if (kind === "prompt") {
+            this.writing.notePromptEvent(sessionId, payload, ts);
+          }
           const event: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
           if (index) {
             const cache = this.indexCache.get(sessionId);

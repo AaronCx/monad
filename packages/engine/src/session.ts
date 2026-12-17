@@ -18,7 +18,12 @@ import type {
   SessionRecord,
   TrustLevel,
 } from "@aaroncx/protocol";
-import { parseBackendId } from "@aaroncx/protocol";
+import {
+  PROMPT_DEVICE_META_KEY,
+  PROMPT_ID_META_KEY,
+  parseBackendId,
+  QUEUE_MAX,
+} from "@aaroncx/protocol";
 import {
   type ContainmentHost,
   containmentOf,
@@ -36,6 +41,7 @@ import {
 } from "./policy.ts";
 import { LOG_READ_BATCH, type LoggedEvent, type SessionStore } from "./store.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
+import { type QueueEntry, textSha256 } from "./writing-tables.ts";
 
 /**
  * JSON-RPC error code returned when a prompt is already in flight.
@@ -45,6 +51,54 @@ import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./
  * for the current turn" by code alone.
  */
 export const PROMPT_IN_FLIGHT_ERROR_CODE = -32001;
+
+/** How long a vendor process may sit without a turn before it is ended (SessionManagerOptions.idleEndMs). */
+export const IDLE_END_MS = 30 * 60 * 1000;
+
+/**
+ * Why a phone's message, or the queue it would go to, was refused (SessionManager.submit, withdraw). The code is
+ * the app API's for it (decision record 0014).
+ */
+export class SessionWriteError extends Error {
+  constructor(
+    readonly code: "session_closed" | "queue_full" | "prompt_id_reused" | "not_queued",
+    message: string,
+  ) {
+    super(message);
+    this.name = "SessionWriteError";
+  }
+}
+
+/**
+ * A model or effort that a session asks for and its backend does not offer: thrown by the backend while it starts,
+ * so that the session never runs on another one without a word.
+ */
+export class SessionOptionError extends Error {
+  constructor(
+    readonly option: "model" | "effort",
+    message: string,
+  ) {
+    super(message);
+    this.name = "SessionOptionError";
+  }
+}
+
+/** What a backend said it offers: its models, each with its efforts where they are known. */
+export interface BackendOffer {
+  models: Array<{ id: string; name: string; description?: string; efforts?: string[] }>;
+}
+
+/** A message from a phone (decision record 0014): its id, of the phone's making, its text, and the device. */
+export interface SubmittedPrompt {
+  promptId: string;
+  text: string;
+  deviceId?: string;
+}
+
+/** What became of a message: it started a turn, waits in the queue, or was taken back before (a repeat of it). */
+export interface SubmitResult {
+  state: "started" | "queued" | "withdrawn";
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -65,7 +119,7 @@ export interface SessionClient extends PermissionClient {
  */
 export type SessionChange =
   | { sessionId: SessionId; kind: "event"; event: EventRecord }
-  | { sessionId: SessionId; kind: "status" | "mode" | "title" | "marks" | "questions" };
+  | { sessionId: SessionId; kind: "status" | "mode" | "title" | "marks" | "questions" | "queue" };
 
 /**
  * A reader of one session's log that is never a client (SessionManager.watch):
@@ -167,6 +221,11 @@ export interface BackendHooks {
    * or a dropped backend.
    */
   replayLog(): EventRecord[];
+  /**
+   * What the backend offers, as it said when it started (Claude's models and efforts): kept for the phone's list
+   * of what a session can be started with. Optional, and never a reason for a start to fail.
+   */
+  noteOffer?(offer: BackendOffer): void;
 }
 
 /**
@@ -184,18 +243,22 @@ export type BackendFactory = (
 
 /** Try-lock mutex: one prompt in flight per session, a second one errors. */
 class PromptLock {
-  private held = false;
+  private taken = false;
+
+  get held(): boolean {
+    return this.taken;
+  }
 
   tryAcquire(): boolean {
-    if (this.held) {
+    if (this.taken) {
       return false;
     }
-    this.held = true;
+    this.taken = true;
     return true;
   }
 
   release(): void {
-    this.held = false;
+    this.taken = false;
   }
 }
 
@@ -232,6 +295,14 @@ interface LiveSession {
    * Cleared when a prompt starts; a different backend starts from zero.
    */
   vendorModeRestores?: { backend: SessionBackend; count: number; stopped: boolean };
+  /** When its last turn ended, or its backend started: what the idle end counts from. */
+  lastTurnAt: number;
+  /** The idle end's timer (scheduleIdleEnd). */
+  idleTimer?: ReturnType<typeof setTimeout>;
+  /** A vendor process the idle end is stopping: a new one starts only once it has exited. */
+  ending?: Promise<void>;
+  /** A cancel came during the running turn: its end holds the queue, however it ends. */
+  cancelled?: boolean;
 }
 
 export interface SessionManagerOptions {
@@ -266,6 +337,11 @@ export interface SessionManagerOptions {
    * Injectable for tests.
    */
   shutdownStartWaitMs?: number;
+  /**
+   * How long a vendor process may sit without a turn before it is ended (IDLE_END_MS when absent; 0 never ends
+   * one). The session stays, and its next message starts the vendor again. Injectable for tests.
+   */
+  idleEndMs?: number;
 }
 
 export interface CreateSessionParams {
@@ -288,6 +364,9 @@ export interface CreateSessionParams {
   base?: string;
   head?: string;
   pr?: SessionPr;
+  /** The model and effort the backend is set to at every start (decision record 0014); absent is its default. */
+  model?: string;
+  effort?: string;
 }
 
 export interface AttachResult {
@@ -340,6 +419,7 @@ export class SessionManager {
   /** Set when shutdown begins; from then on no backend starts. */
   private shuttingDown = false;
   private readonly shutdownStartWaitMs: number;
+  private readonly idleEndMs: number;
   /**
    * Sessions known to have edited package.json or a lockfile. Editing one is
    * monotone, so this only ever grows and only ever saves a log scan; it is
@@ -362,6 +442,7 @@ export class SessionManager {
     this.env = options.env ?? process.env;
     this.containment = options.containment;
     this.shutdownStartWaitMs = options.shutdownStartWaitMs ?? SHUTDOWN_START_WAIT_MS;
+    this.idleEndMs = options.idleEndMs ?? IDLE_END_MS;
     const hooks: PermissionPolicyHooks = {
       persistRequested: (id, params) => {
         this.appendAndPublish(id, "permission_requested", params);
@@ -455,6 +536,8 @@ export class SessionManager {
       base: params.base,
       head: params.head,
       pr: params.pr,
+      model: params.model,
+      effort: params.effort,
       createdAt: now,
       updatedAt: now,
     };
@@ -655,7 +738,13 @@ export class SessionManager {
         }
       }
     } finally {
-      lock?.release();
+      if (lock && session) {
+        lock.release();
+        // A phone's message may have queued behind the reopen, which is no turn: it goes on now, unless held.
+        if (this.store.writing.queueLength(id) > 0 && !this.store.writing.held(id)) {
+          this.startNext(id, session);
+        }
+      }
     }
     return this.mustGet(id);
   }
@@ -824,10 +913,12 @@ export class SessionManager {
   /**
    * Runs one prompt turn. Appends the prompt verbatim, forwards it to the
    * backend, and appends turn_ended with the backend's stopReason. A second
-   * prompt while one is in flight fails with a JSON-RPC error; M1 does not
-   * queue. options.beforeTurnEnded runs after the backend's turn resolves
-   * but before turn_ended is appended; the review playbook uses it to place
-   * its review_report event inside the turn (it must never throw).
+   * prompt while one is in flight fails with a JSON-RPC error: the ACP path
+   * does not queue (a phone's messages do, submit). options.beforeTurnEnded
+   * runs after the backend's turn resolves but before turn_ended is appended;
+   * the review playbook uses it to place its review_report event inside the
+   * turn (it must never throw). A prompt is a person sending something, so a
+   * queue that waits for one goes on once this turn has ended well.
    */
   async prompt(
     id: SessionId,
@@ -847,16 +938,125 @@ export class SessionManager {
         { sessionId: id },
       );
     }
+    this.releaseHold(id);
+    return await this.startTurn(id, session, () => this.appendAndPublish(id, "prompt", params), params, options);
+  }
+
+  /**
+   * A phone's message (decision record 0014): starts a turn when none runs, or waits in the session's queue, at
+   * most QUEUE_MAX. Answers at once; the turn's result is in the log. Safe to repeat: a message id that the
+   * session has had (sent, waiting or taken back) changes nothing and gives what became of it, also after a
+   * restart, and the same id with another text is refused. A message is a person sending something, so a queue
+   * that waits for one goes on: behind it, starting with its oldest message.
+   */
+  submit(id: SessionId, prompt: SubmittedPrompt): SubmitResult {
+    const record = this.mustGet(id);
+    const writing = this.store.writing;
+    const known = writing.promptRow(id, prompt.promptId);
+    if (known) {
+      if (known.textSha256 !== textSha256(prompt.text)) {
+        throw new SessionWriteError("prompt_id_reused", "this message id was used for another text");
+      }
+      return { state: known.state === "sent" ? "started" : known.state };
+    }
+    if (record.status === "closed") {
+      throw new SessionWriteError("session_closed", `session ${id} is closed`);
+    }
+    const session = this.ensureLive(id);
+    const waiting = writing.queueLength(id);
+    if (session.promptLock.held || waiting > 0) {
+      if (waiting >= QUEUE_MAX) {
+        throw new SessionWriteError("queue_full", `${QUEUE_MAX} messages wait for session ${id} already`);
+      }
+      writing.enqueue(id, prompt);
+      this.releaseHold(id, false);
+      this.changed({ sessionId: id, kind: "queue" });
+      if (!session.promptLock.held) {
+        // The queue waited for a person, and no turn runs: its oldest message starts now.
+        this.startNext(id, session);
+      }
+      return { state: "queued" };
+    }
+    session.promptLock.tryAcquire();
+    this.releaseHold(id, false);
+    const params = phonePrompt(id, prompt);
+    this.startTurn(id, session, () => this.appendAndPublish(id, "prompt", params), params).catch(() => {
+      // In the log already: the error event of the turn.
+    });
+    return { state: "started" };
+  }
+
+  /** The messages that wait for a session's turn to end, oldest first, and whether they wait for a person. */
+  queue(id: SessionId): { held: boolean; prompts: QueueEntry[] } {
+    this.mustGet(id);
+    return { held: this.store.writing.held(id), prompts: this.store.writing.queue(id) };
+  }
+
+  /**
+   * Takes a waiting message back: it never runs, and a repeat of its id does not queue it again. Taking one back
+   * is a person deciding about the queue, so a queue that waited for one goes on with the rest. Throws
+   * SessionWriteError "not_queued" for a message that started (or never waited).
+   */
+  withdraw(id: SessionId, promptId: string): void {
+    this.mustGet(id);
+    if (!this.store.writing.withdraw(id, promptId)) {
+      throw new SessionWriteError("not_queued", "this message does not wait");
+    }
+    const session = this.live.get(id);
+    this.releaseHold(id, false);
+    this.changed({ sessionId: id, kind: "queue" });
+    if (session && !session.promptLock.held && this.store.writing.queueLength(id) > 0) {
+      this.startNext(id, session);
+    }
+  }
+
+  /**
+   * The part of a turn that cannot wait: the prompt goes into the log (`append`) and the session is running, both
+   * before this returns. A failure there is in the log as before (an error event, the session idle) and is thrown
+   * here, at once. The caller holds the prompt lock; the turn gives it back when it ends.
+   */
+  private startTurn(
+    id: SessionId,
+    session: LiveSession,
+    append: () => void,
+    params: PromptRequest,
+    options?: { beforeTurnEnded?: (stopReason: string) => void },
+  ): Promise<PromptResponse> {
     try {
       // A new turn: the vendor may leave the mode and be set back again.
       session.vendorModeRestores = undefined;
-      this.appendAndPublish(id, "prompt", params);
+      session.cancelled = false;
+      clearTimeout(session.idleTimer);
+      append();
       this.setStatus(id, "running");
+    } catch (error) {
+      try {
+        this.appendAndPublish(id, "error", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+        this.setStatus(id, "idle");
+      } finally {
+        this.finishTurn(id, session, "failed");
+      }
+      throw error;
+    }
+    return this.runTurn(id, session, params, options);
+  }
+
+  private async runTurn(
+    id: SessionId,
+    session: LiveSession,
+    params: PromptRequest,
+    options?: { beforeTurnEnded?: (stopReason: string) => void },
+  ): Promise<PromptResponse> {
+    let ended: "ok" | "stopped" | "failed" = "failed";
+    try {
       const backend = await this.ensureBackend(id);
-      const response = await backend.prompt(params);
+      const response = await backend.prompt(forVendor(params));
       options?.beforeTurnEnded?.(response.stopReason);
       this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
       this.setStatus(id, "idle");
+      ended = response.stopReason === "end_turn" ? "ok" : "stopped";
       return response;
     } catch (error) {
       this.appendAndPublish(id, "error", {
@@ -865,13 +1065,90 @@ export class SessionManager {
       this.setStatus(id, "idle");
       throw error;
     } finally {
-      session.promptLock.release();
+      this.finishTurn(id, session, ended);
     }
   }
 
-  /** Cancels the in-flight turn and resolves any held permission request. */
+  /**
+   * A turn's end: the lock goes back, and in the same step the queue goes on with its oldest message when the turn
+   * ended well (end_turn) and nobody cancelled it, so a message that arrives meanwhile goes behind it. Any other
+   * end holds a queue that has messages: it waits for a person. Never throws: it runs where a turn ends.
+   */
+  private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
+    session.promptLock.release();
+    session.lastTurnAt = Date.now();
+    try {
+      if (this.live.get(id) !== session || this.store.get(id)?.status === "closed") {
+        return;
+      }
+      const writing = this.store.writing;
+      if (writing.queueLength(id) > 0) {
+        if (ended !== "ok" || session.cancelled || writing.held(id)) {
+          this.holdQueue(id);
+        } else {
+          this.startNext(id, session);
+          return;
+        }
+      }
+      this.scheduleIdleEnd(id, session);
+    } catch (error) {
+      console.error(`monadd: what follows the turn of session ${id} failed: ${errorMessage(error)}`);
+    }
+  }
+
+  /** Starts the oldest waiting message, if no turn runs: its prompt goes in as it leaves the queue, in one step. */
+  private startNext(id: SessionId, session: LiveSession): void {
+    const head = this.store.writing.queue(id)[0];
+    if (head === undefined || !session.promptLock.tryAcquire()) {
+      return;
+    }
+    const params = phonePrompt(id, head);
+    try {
+      this.startTurn(
+        id,
+        session,
+        () => {
+          this.appendAndPublish(id, "prompt", params, () => {
+            this.store.writing.dequeue(id, head.promptId);
+          });
+          this.changed({ sessionId: id, kind: "queue" });
+        },
+        params,
+      ).catch(() => {
+        // In the log already.
+      });
+    } catch {
+      // Its prompt did not go in: it still waits, and the queue is held (finishTurn).
+    }
+  }
+
+  /** The queue waits for a person: after a cancel, a turn that did not end well, a restart. */
+  private holdQueue(id: SessionId): void {
+    if (!this.store.writing.held(id)) {
+      this.store.writing.setHeld(id, true);
+      this.changed({ sessionId: id, kind: "queue" });
+    }
+  }
+
+  /** A person sent or took back something: a held queue goes on. `tell` says so to the observers at once. */
+  private releaseHold(id: SessionId, tell = true): void {
+    if (this.store.writing.held(id)) {
+      this.store.writing.setHeld(id, false);
+      if (tell) {
+        this.changed({ sessionId: id, kind: "queue" });
+      }
+    }
+  }
+
+  /** Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. */
   async cancel(id: SessionId): Promise<void> {
     const session = this.live.get(id);
+    if (session?.promptLock.held) {
+      session.cancelled = true;
+    }
+    if (this.store.writing.queueLength(id) > 0) {
+      this.holdQueue(id);
+    }
     try {
       this.policy.cancel(id);
     } finally {
@@ -880,9 +1157,12 @@ export class SessionManager {
     }
   }
 
-  /** Closes a session for good: backend down, closed event, status closed. */
+  /** Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs. */
   async close(id: SessionId): Promise<void> {
     const session = this.live.get(id);
+    if (session) {
+      clearTimeout(session.idleTimer);
+    }
     try {
       this.policy.cancel(id);
     } finally {
@@ -891,8 +1171,89 @@ export class SessionManager {
       }
     }
     this.live.delete(id);
+    if (this.store.writing.withdrawAll(id) > 0) {
+      this.changed({ sessionId: id, kind: "queue" });
+    }
     this.appendAndPublish(id, "closed", null);
     this.setStatus(id, "closed");
+  }
+
+  /**
+   * At monadd's start, before anything else runs: a session that the last monadd left running or waiting for a
+   * question did not stop on its own, so it is idle now, with one error event in its log that says why (and that
+   * the turn failed), and a queue it had waits for a person. Only when no other monadd serves this state
+   * directory: its sessions are live (main.ts decides). Returns how many sessions it changed.
+   */
+  recoverStates(): number {
+    let changed = 0;
+    for (const record of this.store.list()) {
+      if (record.status === "running" || record.status === "waiting_for_permission") {
+        this.appendAndPublish(record.id, "error", {
+          message: "monad stopped while this session was working, so its turn did not finish",
+          interrupted: record.status,
+        });
+        this.setStatus(record.id, "idle");
+        changed += 1;
+      }
+      if (this.store.writing.queueLength(record.id) > 0) {
+        this.holdQueue(record.id);
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Ends a vendor process that sat without a turn for idleEndMs (decision record 0014): never during a turn, with
+   * a question held or asked, or with a queue that goes on by itself; never a native session's, whose background
+   * commands live in monadd. The session stays live, its clients and watchers stay, and its next turn starts the
+   * vendor again, once this one has exited (ensureBackend), with its model and effort set again.
+   */
+  private scheduleIdleEnd(id: SessionId, session: LiveSession, waitMs = this.idleEndMs): void {
+    clearTimeout(session.idleTimer);
+    session.idleTimer = undefined;
+    if (!(this.idleEndMs > 0) || !session.backend || this.shuttingDown) {
+      return;
+    }
+    if (parseBackendId(this.store.get(id)?.backend ?? "")?.kind !== "claude-acp") {
+      return;
+    }
+    session.idleTimer = setTimeout(() => {
+      try {
+        this.idleEnd(id, session);
+      } catch (error) {
+        // A store that closes as monadd stops; a timer must never take monadd down.
+        console.error(`monadd: the idle end of session ${id} failed: ${errorMessage(error)}`);
+      }
+    }, Math.max(0, waitMs));
+    session.idleTimer.unref?.();
+  }
+
+  private idleEnd(id: SessionId, session: LiveSession): void {
+    session.idleTimer = undefined;
+    const backend = session.backend;
+    if (this.live.get(id) !== session || !backend || this.stopping.has(backend) || this.shuttingDown) {
+      return;
+    }
+    if (session.promptLock.held) {
+      return; // Its end schedules the next look.
+    }
+    const left = session.lastTurnAt + this.idleEndMs - Date.now();
+    const queueGoesOn = this.store.writing.queueLength(id) > 0 && !this.store.writing.held(id);
+    if (left > 0 || (this.policy.openCount?.(id) ?? 0) > 0 || queueGoesOn) {
+      this.scheduleIdleEnd(id, session, left > 0 ? left : this.idleEndMs);
+      return;
+    }
+    session.backend = undefined;
+    session.backendStarting = undefined;
+    const ending = backend.close().catch(() => {});
+    session.ending = ending;
+    this.dropping.add(ending);
+    void ending.then(() => {
+      this.dropping.delete(ending);
+      if (session.ending === ending) {
+        session.ending = undefined;
+      }
+    });
   }
 
   /**
@@ -1089,6 +1450,9 @@ export class SessionManager {
    */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    for (const session of this.live.values()) {
+      clearTimeout(session.idleTimer);
+    }
     const starts = [...this.starting];
     for (const [, abort] of starts) {
       abort.abort(new Error(SHUTTING_DOWN));
@@ -1202,8 +1566,13 @@ export class SessionManager {
     return edited;
   }
 
-  private appendAndPublish(id: SessionId, kind: EventRecord["kind"], payload: unknown): EventRecord {
-    const event = this.store.append(id, kind, payload);
+  private appendAndPublish(
+    id: SessionId,
+    kind: EventRecord["kind"],
+    payload: unknown,
+    alongside?: () => void,
+  ): EventRecord {
+    const event = this.store.append(id, kind, payload, alongside);
     // An event that a subscriber, watcher or observer appends while another is handed out goes to everyone
     // after that one, not in the middle of it: the outermost call hands out every event in the order of the log.
     this.toPublish.push(event);
@@ -1263,7 +1632,7 @@ export class SessionManager {
     let session = this.live.get(id);
     if (!session) {
       this.mustGet(id);
-      session = { id, subscribers: new Set(), promptLock: new PromptLock() };
+      session = { id, subscribers: new Set(), promptLock: new PromptLock(), lastTurnAt: Date.now() };
       this.live.set(id, session);
     }
     return session;
@@ -1271,6 +1640,13 @@ export class SessionManager {
 
   private async ensureBackend(id: SessionId): Promise<SessionBackend> {
     const session = this.ensureLive(id);
+    if (session.backend) {
+      return session.backend;
+    }
+    // A vendor process the idle end is stopping goes first: two must not run one vendor session at once.
+    while (session.ending && !session.backendStarting && !session.backend) {
+      await session.ending;
+    }
     if (session.backend) {
       return session.backend;
     }
@@ -1309,6 +1685,13 @@ export class SessionManager {
           });
         },
         replayLog: () => this.store.replayKinds(id, ["prompt", "update"]),
+        noteOffer: (offer) => {
+          try {
+            this.store.writing.setCatalog(record.backend, offer);
+          } catch {
+            // Only the phone's list of models misses it.
+          }
+        },
       };
       const abort = new AbortController();
       const start = Promise.resolve(this.createBackend(record, hooks, abort.signal));
@@ -1326,6 +1709,10 @@ export class SessionManager {
       // never finds it in neither place.
       this.starting.delete(start);
     }
+    session.lastTurnAt = Date.now();
+    if (!session.promptLock.held) {
+      this.scheduleIdleEnd(id, session);
+    }
     return session.backend;
   }
 
@@ -1336,4 +1723,27 @@ export class SessionManager {
     }
     return record;
   }
+}
+
+/** The prompt of a phone's message: one text block, and its id and device in _meta (decision record 0014). */
+function phonePrompt(id: SessionId, prompt: SubmittedPrompt): PromptRequest {
+  return {
+    sessionId: id,
+    prompt: [{ type: "text", text: prompt.text }],
+    _meta: {
+      [PROMPT_ID_META_KEY]: prompt.promptId,
+      ...(prompt.deviceId === undefined ? {} : { [PROMPT_DEVICE_META_KEY]: prompt.deviceId }),
+    },
+  };
+}
+
+/** What the backend gets of a prompt: monad's own _meta keys stay in monad's log. */
+function forVendor(params: PromptRequest): PromptRequest {
+  const meta = params._meta;
+  if (meta === null || meta === undefined || !(PROMPT_ID_META_KEY in meta || PROMPT_DEVICE_META_KEY in meta)) {
+    return params;
+  }
+  const { [PROMPT_ID_META_KEY]: _id, [PROMPT_DEVICE_META_KEY]: _device, ...rest } = meta;
+  const { _meta: _old, ...without } = params;
+  return Object.keys(rest).length === 0 ? without : { ...without, _meta: rest };
 }

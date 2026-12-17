@@ -1,0 +1,455 @@
+import type { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import type { SessionId } from "@aaroncx/protocol";
+
+/**
+ * What the phone's writing keeps in monad's database (decision record 0014, milestone 3b), on the session store's
+ * own handle, so that a message's id, its place in the queue and its prompt event change in one transaction:
+ *
+ * - `projects`: the folders the computer registered (`monad project add`), by their real path. A removed one keeps
+ *   its row with `removed_at`, so that adding the same folder again gives it its id back.
+ * - `session_origins`: the folders monadd made for a session, a copy of a registered folder or the folder of a
+ *   plain chat, by real path.
+ * - `app_prompts`: every message id a phone sent, with the SHA-256 of its text and whether it waits, was sent or
+ *   was taken back. A prompt event that carries an id writes its row in its own transaction (SessionStore.append).
+ * - `prompt_queue`: the messages that wait for a turn to end, in order.
+ * - `app_starts`: which session a phone's start made, by device and first message id, so a start is safe to repeat.
+ * - `backend_catalog`: what a backend last said it offers (Claude's models and efforts), for the machine's list.
+ *
+ * And three columns of `sessions`: `model`, `effort` and `queue_held`. A monad that predates them reads past them.
+ */
+
+export interface ProjectRow {
+  id: string;
+  name: string;
+  /** The real path, as the operating system spelled it when the folder was registered. */
+  path: string;
+  addedAt: string;
+}
+
+export type OriginKind = "copy" | "chat";
+
+export interface SessionOrigin {
+  sessionId: SessionId;
+  kind: OriginKind;
+  /** The real path monadd made. */
+  path: string;
+  /** The registered folder a copy was made from. */
+  projectId?: string;
+  branch?: string;
+  madeAt: string;
+}
+
+export type PromptRowState = "queued" | "sent" | "withdrawn";
+
+export interface PromptRow {
+  sessionId: SessionId;
+  promptId: string;
+  textSha256: string;
+  deviceId?: string;
+  state: PromptRowState;
+  at: string;
+}
+
+export interface QueueEntry {
+  promptId: string;
+  text: string;
+  deviceId?: string;
+  queuedAt: string;
+}
+
+export interface StartRow {
+  deviceId: string;
+  promptId: string;
+  bodySha256: string;
+  sessionId: SessionId;
+  /** An app error code when the start failed. */
+  failed?: string;
+  at: string;
+}
+
+export function textSha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** The text of a prompt a phone sent: its text blocks, joined as the phone sent them (one). */
+export function promptText(payload: unknown): string {
+  const blocks = (payload as { prompt?: unknown })?.prompt;
+  if (!Array.isArray(blocks)) {
+    return "";
+  }
+  return blocks
+    .map((block) => ((block as { type?: unknown })?.type === "text" ? String((block as { text?: unknown }).text ?? "") : ""))
+    .join("");
+}
+
+/** A prompt payload's message id and device, from its _meta; undefined for a prompt without an id. */
+export function promptIdOf(payload: unknown): { promptId: string; deviceId?: string } | undefined {
+  const meta = (payload as { _meta?: unknown })?._meta;
+  if (meta === null || typeof meta !== "object") {
+    return undefined;
+  }
+  const promptId = (meta as Record<string, unknown>)["monad.sh/promptId"];
+  const deviceId = (meta as Record<string, unknown>)["monad.sh/device"];
+  if (typeof promptId !== "string") {
+    return undefined;
+  }
+  return { promptId, ...(typeof deviceId === "string" ? { deviceId } : {}) };
+}
+
+export class WritingTables {
+  constructor(private readonly db: Database) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        removed_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS session_origins (
+        session_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        path TEXT NOT NULL,
+        project_id TEXT,
+        branch TEXT,
+        made_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS app_prompts (
+        session_id TEXT NOT NULL,
+        prompt_id TEXT NOT NULL,
+        text_sha256 TEXT NOT NULL,
+        device_id TEXT,
+        state TEXT NOT NULL,
+        at TEXT NOT NULL,
+        PRIMARY KEY (session_id, prompt_id)
+      );
+      CREATE TABLE IF NOT EXISTS prompt_queue (
+        position INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL,
+        prompt_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        device_id TEXT,
+        queued_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_prompt_queue_session ON prompt_queue(session_id, position);
+      CREATE TABLE IF NOT EXISTS app_starts (
+        device_id TEXT NOT NULL,
+        prompt_id TEXT NOT NULL,
+        body_sha256 TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        failed TEXT,
+        at TEXT NOT NULL,
+        PRIMARY KEY (device_id, prompt_id)
+      );
+      CREATE TABLE IF NOT EXISTS backend_catalog (
+        backend TEXT PRIMARY KEY,
+        options TEXT NOT NULL,
+        seen_at TEXT NOT NULL
+      );
+    `);
+  }
+
+  /** Runs `work` in one transaction (a savepoint inside one that runs already). */
+  atomically<T>(work: () => T): T {
+    return this.db.transaction(work)();
+  }
+
+  // ------------------------------------------------------------ projects
+
+  /** Adds a folder by its real path, or gives a removed one with that path its id back. */
+  addProject(path: string, name: string): ProjectRow {
+    const now = new Date().toISOString();
+    return this.atomically(() => {
+      const known = this.db
+        .query<{ id: string; removed_at: string | null }, { path: string }>("SELECT id, removed_at FROM projects WHERE path = $path")
+        .get({ path });
+      if (known) {
+        this.db
+          .query("UPDATE projects SET name = $name, removed_at = NULL, added_at = CASE WHEN removed_at IS NULL THEN added_at ELSE $now END WHERE id = $id")
+          .run({ id: known.id, name, now });
+        return this.project(known.id) as ProjectRow;
+      }
+      const id = crypto.randomUUID();
+      this.db.query("INSERT INTO projects (id, path, name, added_at) VALUES ($id, $path, $name, $now)").run({ id, path, name, now });
+      return { id, name, path, addedAt: now };
+    });
+  }
+
+  /** A registered folder; undefined for an unknown or removed one. */
+  project(id: string): ProjectRow | undefined {
+    const row = this.db
+      .query<{ id: string; name: string; path: string; added_at: string }, { id: string }>(
+        "SELECT id, name, path, added_at FROM projects WHERE id = $id AND removed_at IS NULL",
+      )
+      .get({ id });
+    return row ? { id: row.id, name: row.name, path: row.path, addedAt: row.added_at } : undefined;
+  }
+
+  /** The registered folders, by name. */
+  projects(): ProjectRow[] {
+    return this.db
+      .query<{ id: string; name: string; path: string; added_at: string }, []>(
+        "SELECT id, name, path, added_at FROM projects WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE, id",
+      )
+      .all()
+      .map((row) => ({ id: row.id, name: row.name, path: row.path, addedAt: row.added_at }));
+  }
+
+  /** Removes a folder from the list; undefined when it was not in it. Its sessions stay as they are. */
+  removeProject(id: string): ProjectRow | undefined {
+    const project = this.project(id);
+    if (project) {
+      this.db.query("UPDATE projects SET removed_at = $now WHERE id = $id").run({ id, now: new Date().toISOString() });
+    }
+    return project;
+  }
+
+  // ------------------------------------------------------------ origins
+
+  setOrigin(origin: Omit<SessionOrigin, "madeAt">): void {
+    this.db
+      .query(
+        `INSERT INTO session_origins (session_id, kind, path, project_id, branch, made_at)
+         VALUES ($sessionId, $kind, $path, $projectId, $branch, $madeAt)`,
+      )
+      .run({
+        sessionId: origin.sessionId,
+        kind: origin.kind,
+        path: origin.path,
+        projectId: origin.projectId ?? null,
+        branch: origin.branch ?? null,
+        madeAt: new Date().toISOString(),
+      });
+  }
+
+  origin(sessionId: SessionId): SessionOrigin | undefined {
+    const row = this.db
+      .query<
+        { session_id: string; kind: string; path: string; project_id: string | null; branch: string | null; made_at: string },
+        { sessionId: string }
+      >("SELECT * FROM session_origins WHERE session_id = $sessionId")
+      .get({ sessionId });
+    if (!row || (row.kind !== "copy" && row.kind !== "chat")) {
+      return undefined;
+    }
+    return {
+      sessionId: row.session_id,
+      kind: row.kind,
+      path: row.path,
+      ...(row.project_id === null ? {} : { projectId: row.project_id }),
+      ...(row.branch === null ? {} : { branch: row.branch }),
+      madeAt: row.made_at,
+    };
+  }
+
+  /** The newest activity of the sessions a folder holds: those monadd made from it, and those opened in it. */
+  lastSessionAt(project: ProjectRow): string | undefined {
+    const row = this.db
+      .query<{ at: string | null }, { id: string; path: string }>(
+        `SELECT MAX(s.updated_at) AS at FROM sessions s
+         WHERE s.cwd = $path OR s.id IN (SELECT session_id FROM session_origins WHERE project_id = $id)`,
+      )
+      .get({ id: project.id, path: project.path });
+    return row?.at ?? undefined;
+  }
+
+  // ------------------------------------------------------------ message ids
+
+  promptRow(sessionId: SessionId, promptId: string): PromptRow | undefined {
+    const row = this.db
+      .query<
+        { session_id: string; prompt_id: string; text_sha256: string; device_id: string | null; state: string; at: string },
+        { sessionId: string; promptId: string }
+      >("SELECT * FROM app_prompts WHERE session_id = $sessionId AND prompt_id = $promptId")
+      .get({ sessionId, promptId });
+    if (!row) {
+      return undefined;
+    }
+    const state: PromptRowState = row.state === "queued" || row.state === "withdrawn" ? row.state : "sent";
+    return {
+      sessionId: row.session_id,
+      promptId: row.prompt_id,
+      textSha256: row.text_sha256,
+      ...(row.device_id === null ? {} : { deviceId: row.device_id }),
+      state,
+      at: row.at,
+    };
+  }
+
+  /**
+   * Notes a prompt event that carries a message id as sent: called by SessionStore inside the transaction of its
+   * append, so that the id and the event are in the database together or not at all.
+   */
+  notePromptEvent(sessionId: SessionId, payload: unknown, at: string): void {
+    const id = promptIdOf(payload);
+    if (!id) {
+      return;
+    }
+    this.db
+      .query(
+        `INSERT INTO app_prompts (session_id, prompt_id, text_sha256, device_id, state, at)
+         VALUES ($sessionId, $promptId, $hash, $deviceId, 'sent', $at)
+         ON CONFLICT (session_id, prompt_id) DO UPDATE SET state = 'sent', at = excluded.at`,
+      )
+      .run({ sessionId, promptId: id.promptId, hash: textSha256(promptText(payload)), deviceId: id.deviceId ?? null, at });
+  }
+
+  // ------------------------------------------------------------ the queue
+
+  queue(sessionId: SessionId): QueueEntry[] {
+    return this.db
+      .query<{ prompt_id: string; text: string; device_id: string | null; queued_at: string }, { sessionId: string }>(
+        "SELECT prompt_id, text, device_id, queued_at FROM prompt_queue WHERE session_id = $sessionId ORDER BY position ASC",
+      )
+      .all({ sessionId })
+      .map((row) => ({
+        promptId: row.prompt_id,
+        text: row.text,
+        ...(row.device_id === null ? {} : { deviceId: row.device_id }),
+        queuedAt: row.queued_at,
+      }));
+  }
+
+  queueLength(sessionId: SessionId): number {
+    return (
+      this.db
+        .query<{ n: number }, { sessionId: string }>("SELECT count(*) AS n FROM prompt_queue WHERE session_id = $sessionId")
+        .get({ sessionId })?.n ?? 0
+    );
+  }
+
+  /** The sessions that have messages waiting. */
+  queuedSessions(): SessionId[] {
+    return this.db
+      .query<{ session_id: string }, []>("SELECT DISTINCT session_id FROM prompt_queue")
+      .all()
+      .map((row) => row.session_id);
+  }
+
+  /** Puts a message at the end of a session's queue, with its id, in one step. */
+  enqueue(sessionId: SessionId, entry: { promptId: string; text: string; deviceId?: string }): void {
+    const now = new Date().toISOString();
+    this.atomically(() => {
+      this.db
+        .query(
+          `INSERT INTO app_prompts (session_id, prompt_id, text_sha256, device_id, state, at)
+           VALUES ($sessionId, $promptId, $hash, $deviceId, 'queued', $now)`,
+        )
+        .run({ sessionId, promptId: entry.promptId, hash: textSha256(entry.text), deviceId: entry.deviceId ?? null, now });
+      this.db
+        .query(
+          `INSERT INTO prompt_queue (session_id, prompt_id, text, device_id, queued_at)
+           VALUES ($sessionId, $promptId, $text, $deviceId, $now)`,
+        )
+        .run({ sessionId, promptId: entry.promptId, text: entry.text, deviceId: entry.deviceId ?? null, now });
+    });
+  }
+
+  /** Takes a message out of the queue, as it starts (the caller appends its prompt in the same transaction). */
+  dequeue(sessionId: SessionId, promptId: string): boolean {
+    return (
+      this.db
+        .query("DELETE FROM prompt_queue WHERE session_id = $sessionId AND prompt_id = $promptId")
+        .run({ sessionId, promptId }).changes > 0
+    );
+  }
+
+  /** Takes a message back: out of the queue, and its id marked so that a repeat never queues it again. */
+  withdraw(sessionId: SessionId, promptId: string): boolean {
+    return this.atomically(() => {
+      if (!this.dequeue(sessionId, promptId)) {
+        return false;
+      }
+      this.db
+        .query("UPDATE app_prompts SET state = 'withdrawn', at = $now WHERE session_id = $sessionId AND prompt_id = $promptId")
+        .run({ sessionId, promptId, now: new Date().toISOString() });
+      return true;
+    });
+  }
+
+  /** Takes back every message of a session's queue (it closed). Returns how many there were. */
+  withdrawAll(sessionId: SessionId): number {
+    return this.atomically(() => {
+      const ids = this.queue(sessionId).map((entry) => entry.promptId);
+      for (const promptId of ids) {
+        this.withdraw(sessionId, promptId);
+      }
+      this.setHeld(sessionId, false);
+      return ids.length;
+    });
+  }
+
+  held(sessionId: SessionId): boolean {
+    return (
+      this.db
+        .query<{ queue_held: number | null }, { sessionId: string }>("SELECT queue_held FROM sessions WHERE id = $sessionId")
+        .get({ sessionId })?.queue_held === 1
+    );
+  }
+
+  setHeld(sessionId: SessionId, held: boolean): void {
+    this.db.query("UPDATE sessions SET queue_held = $held WHERE id = $sessionId").run({ sessionId, held: held ? 1 : 0 });
+  }
+
+  // ------------------------------------------------------------ starts
+
+  start(deviceId: string, promptId: string): StartRow | undefined {
+    const row = this.db
+      .query<
+        { device_id: string; prompt_id: string; body_sha256: string; session_id: string; failed: string | null; at: string },
+        { deviceId: string; promptId: string }
+      >("SELECT * FROM app_starts WHERE device_id = $deviceId AND prompt_id = $promptId")
+      .get({ deviceId, promptId });
+    return row
+      ? {
+          deviceId: row.device_id,
+          promptId: row.prompt_id,
+          bodySha256: row.body_sha256,
+          sessionId: row.session_id,
+          ...(row.failed === null ? {} : { failed: row.failed }),
+          at: row.at,
+        }
+      : undefined;
+  }
+
+  recordStart(row: Omit<StartRow, "at" | "failed">): void {
+    this.db
+      .query(
+        `INSERT INTO app_starts (device_id, prompt_id, body_sha256, session_id, at)
+         VALUES ($deviceId, $promptId, $bodySha256, $sessionId, $at)`,
+      )
+      .run({ ...row, at: new Date().toISOString() });
+  }
+
+  failStart(deviceId: string, promptId: string, code: string): void {
+    this.db
+      .query("UPDATE app_starts SET failed = $code WHERE device_id = $deviceId AND prompt_id = $promptId")
+      .run({ deviceId, promptId, code });
+  }
+
+  // ------------------------------------------------------------ what backends offer
+
+  setCatalog(backend: string, options: unknown): void {
+    this.db
+      .query(
+        `INSERT INTO backend_catalog (backend, options, seen_at) VALUES ($backend, $options, $now)
+         ON CONFLICT (backend) DO UPDATE SET options = excluded.options, seen_at = excluded.seen_at`,
+      )
+      .run({ backend, options: JSON.stringify(options ?? null), now: new Date().toISOString() });
+  }
+
+  catalog(backend: string): unknown {
+    const row = this.db
+      .query<{ options: string }, { backend: string }>("SELECT options FROM backend_catalog WHERE backend = $backend")
+      .get({ backend });
+    if (!row) {
+      return undefined;
+    }
+    try {
+      return JSON.parse(row.options);
+    } catch {
+      return undefined;
+    }
+  }
+}
