@@ -92,4 +92,25 @@ holdout trial may be read, and nothing of one is kept but its row.
 
 ## Experiments
 
-None yet.
+### 1. Go on after a cut answer
+
+- Date: written 2026-12-16, committed 2026-12-17. Run: not yet.
+- Seen before this was committed: two try-outs of the runner, and the first two trials of monad-native in the baseline run, both on
+  one dev task. Both ended as `max_tokens` and did not pass. The entry was written before those two.
+- Hypothesis: some trials fail because monad stops, not because the model cannot do the task. A step that hits the output limit before any
+  tool call (10,000 tokens here) ends the turn as `max_tokens`, with time and context left. If the model is told that its answer was cut
+  and is asked for a smaller step, some of these trials pass.
+- Change, in one sentence: after a step that hit the output limit without a tool call, the loop adds one fixed message in the user's place
+  and goes on, at most three times in a row, where it ended the turn before.
+- Expected effect, with a number: +5 points in pass rate, about 4 more passed trials of 75. It assumes that a quarter of the trials end as
+  `max_tokens` and that a fifth of those then pass. Both are guesses. The effect can only come from tasks with such trials; every other
+  task differs by chance alone. Median tokens per task: up by less than 10%.
+- Run only if at least five dev tasks have a failed trial of monad-native in the baseline run that ended as `max_tokens`. With fewer, the
+  change cannot pass rule 2 except by luck, because at least five tasks have to get better and none worse. Not running it then is a reason
+  to set the idea aside, not a result against it. A script counts this after the baseline and starts the run or does not; nobody looks at
+  the results in between.
+- Builds: baseline db030c9cd (`main` when this was committed), change 861fd2937 (one commit on exactly that).
+- Run, and earlier runs of the same builds with the reason they do not count: none.
+- Result:
+- Verdict:
+- What it means, and what to try next:
