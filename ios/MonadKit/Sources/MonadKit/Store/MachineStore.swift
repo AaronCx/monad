@@ -49,7 +49,7 @@ public actor MachineStore {
     /// Counts changes, over all conversations and never back.
     public private(set) var changeCount = 0
 
-    private static let version: Int64 = 1
+    private static let version: Int64 = 2
 
     /// Without a file it lives in memory.
     public init(file: URL? = nil) throws {
@@ -96,7 +96,7 @@ public actor MachineStore {
         open[session] = nil
         try onAnyDisk { db in
             try db.transaction {
-                for sql in ["DELETE FROM rows WHERE session = ?", "DELETE FROM sessions WHERE id = ?", "DELETE FROM drafts WHERE session = ?"] {
+                for sql in ["DELETE FROM rows WHERE session = ?", "DELETE FROM sessions WHERE id = ?", "DELETE FROM drafts WHERE session = ?", "DELETE FROM outbox WHERE session = ?"] {
                     try db.run(sql, .text(session))
                 }
             }
@@ -114,6 +114,21 @@ public actor MachineStore {
                 try db.run("DELETE FROM drafts WHERE session = ?", .text(session))
             } else {
                 try db.run("INSERT OR REPLACE INTO drafts (session, text) VALUES (?, ?)", .text(session), .text(draft))
+            }
+        }
+    }
+
+    /// Messages that were sent and are not in the conversation yet, as whoever asks writes them.
+    public func outbox(for session: String) throws -> Data? {
+        try onAnyDisk { try $0.query("SELECT body FROM outbox WHERE session = ?", .text(session)) { $0.blob(0) }.first }
+    }
+
+    public func save(outbox: Data?, for session: String) throws {
+        try onAnyDisk { db in
+            if let outbox {
+                try db.run("INSERT OR REPLACE INTO outbox (session, body) VALUES (?, ?)", .text(session), .blob(outbox))
+            } else {
+                try db.run("DELETE FROM outbox WHERE session = ?", .text(session))
             }
         }
     }
@@ -345,6 +360,7 @@ public actor MachineStore {
             try db.script(
                 """
                 DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS rows; DROP TABLE IF EXISTS drafts;
+                DROP TABLE IF EXISTS outbox;
                 CREATE TABLE sessions (
                     id TEXT PRIMARY KEY, active_at TEXT NOT NULL DEFAULT '', summary BLOB,
                     cursor INTEGER, has_start INTEGER NOT NULL DEFAULT 0, opened_at REAL, state BLOB
@@ -355,6 +371,7 @@ public actor MachineStore {
                 );
                 CREATE INDEX rows_key ON rows (session, key) WHERE key IS NOT NULL;
                 CREATE TABLE drafts (session TEXT PRIMARY KEY, text TEXT NOT NULL) WITHOUT ROWID;
+                CREATE TABLE outbox (session TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
                 PRAGMA user_version = \(Self.version);
                 """)
         }

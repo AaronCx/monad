@@ -1,7 +1,7 @@
 # monad status
 
-Updated 2026-12-17: R1 after Unit 4; of the phone app, pairing, the engine of the app and reading have landed,
-writing is built and reviewed and its review's findings are fixed, and its screens are being built. The R1 brief and the app's brief are the plans; this file is where the work
+Updated 2026-12-17: R1 after Unit 4; of the phone app, pairing, the engine, the screens, reading and writing have
+landed. The R1 brief and the app's brief are the plans; this file is where the work
 stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 
 # The phone app
@@ -16,7 +16,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 3a, reading | `app/sessions` | reviewed, its findings fixed and checked again: see below |
 | 3b, writing | `app/writing` | reviewed twice, its findings fixed and checked again: see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
-| 6b, the screens | `app/screens` | being built and tested on simulators |
+| 6b, the screens | `app/screens` | built, reviewed and tested on simulators; a real phone and a first build are still to come |
 | 4, 5, 7 to 10 | | not started |
 
 ## Milestone 3b: writing
@@ -501,12 +501,13 @@ acted on, and every fix came with a test that failed before it.
 | 5, the scoreboard | `r1/bench` | not started |
 | 6, the improvement loop | `r1/exp-*` | not started |
 
-## The phone app: its engine (branch `app/kit`)
+## The phone app
 
 `ios/MonadKit` is everything of the iPhone app that has no screen: the event stream that opens itself again,
 the client of the app API with its signed requests, pairing, the rows of a conversation, the copy on the
-phone, Markdown, diffs and colours. `ios/README.md` says what is where, and which rules it keeps. The
-screens come next; until then the app only starts.
+phone, Markdown, diffs and colours; and, as a second part, what each screen knows and does. `ios/Monad` has
+the screens, the Keychain, the camera and the lock. `ios/README.md` says what is where, and which rules it
+keeps. It was seen on a simulator with the computers of its demo, and not on a phone yet.
 
 - Tested with `swift test` on a Mac, without a simulator: 136 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
@@ -517,6 +518,9 @@ screens come next; until then the app only starts.
   of them in the signing itself; then 6 medium and 8 low ones over the fixes; then three small ones, with
   the review of the screens. All are fixed with tests but one: a card with the same field twice is read as
   its first one. monadd writes none.
+- A question can be allowed when every line of it was on screen, which is measured, and a moment after that.
+  UI tests (`make uitest`, and the workflow "Look") look for it with the keyboard up, with very large letters,
+  on a phone that lies, with a long command, and when the card changes while it is open.
 - It speaks the routes of decision record 0014 and those that follow it in milestones 3 to 5, which do
   not exist in monadd yet. So nothing here has talked to a real monadd.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.

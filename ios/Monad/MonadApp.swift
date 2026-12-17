@@ -1,16 +1,45 @@
 import MonadKit
+import MonadModels
 import SwiftUI
 
 @main
 struct MonadApp: App {
+    @State private var app = AppModel(.phone())
+    @State private var lock = Lock()
+    @Environment(\.scenePhase) private var phase
+
     var body: some Scene {
         WindowGroup {
-            // The screens come with milestone 6b. This one shows that the app starts with its engine in it.
-            ContentUnavailableView {
-                Label("No computer yet", systemImage: "desktopcomputer")
-            } description: {
-                Text(SecureEnclaveKey.isAvailable ? "Pairing comes with the next build." : "This device has no Secure Enclave.")
+            #if DEBUG
+            if UserDefaults.standard.string(forKey: "gallery") != nil {
+                GalleryScreen()
+            } else if UserDefaults.standard.bool(forKey: "demo") {
+                DemoScreen()
+            } else {
+                real
             }
+            #else
+            real
+            #endif
         }
+    }
+
+    private var real: some View {
+        RootView(app: app)
+            .environment(\.isUnderSomething, lock.isLocked || lock.isCovered)
+            .background { CoverWindow(lock: lock, isUp: lock.isLocked || lock.isCovered) }
+            .task { for await _ in NetworkWatch().changes() { await app.networkChanged() } }
+            .onChange(of: phase, initial: true) { _, now in
+                switch now {
+                case .active:
+                    Task { await lock.came() }
+                    Task { await app.becomeActive() }
+                case .background:
+                    lock.left()
+                    Task { await app.becomeInactive() }
+                case .inactive: lock.stepsBack()
+                default: break
+                }
+            }
     }
 }

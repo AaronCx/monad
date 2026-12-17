@@ -1,0 +1,209 @@
+import Foundation
+import MonadKit
+import Observation
+
+/// A session of any computer, as the list shows it.
+public struct SessionItem: Identifiable, Equatable, Sendable {
+    public var summary: SessionSummary
+    public var machineId: String
+    public var machine: String
+    public var isReachable: Bool
+
+    public var id: String { "\(machineId) \(summary.id)" }
+    /// What was said last, without the marks of Markdown.
+    public var line: String? { summary.lastLine.map { MarkdownDocument($0).plain } }
+}
+
+public struct SearchItem: Identifiable, Equatable, Sendable {
+    public var hit: SearchHit
+    public var machineId: String
+    public var machine: String
+    public var id: String { "\(machineId) \(hit.sessionId) \(hit.firstSeq)" }
+    public var snippet: String { MarkdownDocument(hit.snippet).plain }
+}
+
+/// All computers of this phone.
+@Observable @MainActor
+public final class AppModel {
+    public private(set) var machines: [MachineModel] = []
+    public private(set) var problem: String?
+    /// Only this computer, or all of them.
+    public var filter: String?
+    public private(set) var hits: [SearchItem]?
+    public private(set) var isLoaded = false
+
+    public let environment: AppEnvironment
+    /// What the computers call this phone.
+    public var phoneName: String { DeviceName.clean(environment.phoneName) }
+    private var saved: [SavedMachine] = []
+    private var isActive = false
+    private var searching: Task<Void, Never>?
+    private static let place = "computers"
+
+    public init(_ environment: AppEnvironment) {
+        self.environment = environment
+    }
+
+    /// Reads the Keychain. It cannot be read while the phone is locked, and then nothing is thrown away.
+    public func load() async {
+        do {
+            saved = try savedNow()
+            problem = nil
+        } catch {
+            problem = "The computers of this phone cannot be read now. Unlock it and open the app again."
+            return
+        }
+        machines = saved.compactMap { one in machines.first { $0.id == one.credentials.machineId } ?? model(of: one) }
+        nameApart()
+        isLoaded = true
+        if isActive { machines.forEach { $0.start() } }
+    }
+
+    private func model(of saved: SavedMachine) -> MachineModel? {
+        // A copy that cannot be opened is no reason to have no computer.
+        let file = environment.folder?.appending(path: "\(saved.credentials.machineId).sqlite")
+        guard let store = (try? MachineStore(file: file)) ?? (try? MachineStore()) else { return nil }
+        return MachineModel(saved, store: store, environment: environment)
+    }
+
+    /// Two computers with the same name have to be told apart wherever something is allowed on one of them.
+    private func nameApart() {
+        for machine in machines {
+            machine.renamed = { [weak self] in self?.nameApart() }
+            machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1
+        }
+    }
+
+    // MARK: The app on screen
+
+    public func becomeActive() async {
+        isActive = true
+        if !isLoaded { await load() }
+        for machine in machines {
+            machine.start()
+            await machine.networkChanged()
+        }
+    }
+
+    /// The lists stop while nobody looks. An open conversation goes on until the phone suspends the app, and from where it was
+    /// when the app is back, so that it does not begin anew.
+    public func becomeInactive() async {
+        isActive = false
+        for machine in machines {
+            // Someone can be back before all of them have ended.
+            if isActive { return }
+            await machine.stop()
+            if isActive { machine.start() }
+        }
+    }
+
+    public func networkChanged() async {
+        for machine in machines { await machine.networkChanged() }
+    }
+
+    /// As when the app ends: the files can be opened by another one.
+    func end() async {
+        for machine in machines { await machine.end() }
+    }
+
+    // MARK: Computers
+
+    /// The Keychain does not answer, or does not take something.
+    struct NoKeychain: Error {}
+
+    /// What the Keychain has, read now: what was read before can be nothing only because the phone was locked.
+    private func savedNow() throws -> [SavedMachine] {
+        let data: Data?
+        do { data = try environment.secrets.read(Self.place) } catch { throw NoKeychain() }
+        guard let data else { return [] }
+        if let known = try? JSONDecoder().decode([SavedMachine].self, from: data) { return known }
+        // Nobody can read it, and nobody should be kept from pairing for good. It is put aside.
+        do {
+            try environment.secrets.write(data, as: Self.place + ".unreadable")
+            try environment.secrets.delete(Self.place)
+        } catch { throw NoKeychain() }
+        return []
+    }
+
+    func checkKeychain() throws { _ = try savedNow() }
+
+    func add(_ credentials: Credentials, name: String, key: any DeviceKey) async throws {
+        let one = SavedMachine(credentials: credentials, name: name, key: environment.handle(key))
+        let all = try savedNow().filter { $0.credentials.machineId != credentials.machineId } + [one]
+        do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { throw NoKeychain() }
+        saved = all
+        // The old one lets go of the file first, with what was written and not sent.
+        if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) { await machines.remove(at: old).end() }
+        guard let model = model(of: one) else { throw SigningFailure.unsignable }
+        machines.append(model)
+        nameApart()
+        if isActive { model.start() }
+    }
+
+    #if DEBUG
+    /// A computer that did not have to be paired, for the demo.
+    public func adopt(_ credentials: Credentials, name: String, key: any DeviceKey) async { try? await add(credentials, name: name, key: key) }
+    #endif
+
+    /// Takes the phone off the computer, if it can be reached, and the computer off the phone in any case. Says when the
+    /// computer still knows this phone.
+    public func remove(_ machine: MachineModel) async -> String? {
+        var problem: String?
+        do {
+            try await machine.client.removeThisDevice()
+        } catch MachineFailure.unpaired {
+        } catch {
+            problem = "\(machine.name) could not be told. Run \"monad device revoke\" there as well."
+        }
+        guard let all = try? savedNow().filter({ $0.credentials.machineId != machine.id }) else { return "The Keychain cannot be read now. Try it again." }
+        do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { return "The Keychain did not take the change." }
+        saved = all
+        machines.removeAll { $0.id == machine.id }
+        if filter == machine.id { filter = nil }
+        hits = hits?.filter { $0.machineId != machine.id }
+        nameApart()
+        await machine.end()
+        if let folder = environment.folder { try? MachineStore.remove(folder.appending(path: "\(machine.id).sqlite")) }
+        return problem
+    }
+
+    // MARK: What the list shows
+
+    public var sessions: [SessionItem] {
+        machines.filter { filter == nil || $0.id == filter }.flatMap { machine in
+            machine.sessions.map { SessionItem(summary: $0, machineId: machine.id, machine: machine.name, isReachable: machine.reach.isHopeful) }
+        }.sorted { ($0.summary.pinned ? 1 : 0, $0.summary.lastActiveAt, $0.id) > ($1.summary.pinned ? 1 : 0, $1.summary.lastActiveAt, $1.id) }
+    }
+
+    /// Of all computers, whatever the filter says: a question waits for a person. The one that waits longest first. None of
+    /// a computer that is out of reach, because it could not be answered.
+    public var questions: [QuestionItem] {
+        machines.filter(\.reach.isHopeful).flatMap(\.questionItems).sorted { ($0.question.askedAt, $0.id) < ($1.question.askedAt, $1.id) }
+    }
+
+    /// Why an answer did not count, of any computer.
+    public var notice: String? { machines.compactMap(\.notice).first }
+    public func forgetNotice() { machines.forEach { $0.forgetNotice() } }
+
+    public func machine(_ id: String) -> MachineModel? { machines.first { $0.id == id } }
+
+    /// Looks in the titles and conversations of every computer that can be reached.
+    public func search(_ words: String) {
+        searching?.cancel()
+        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.count > 1 else {
+            hits = nil
+            return
+        }
+        searching = Task {
+            // Not for every letter.
+            try? await Task.sleep(for: .milliseconds(250))
+            if Task.isCancelled { return }
+            var found: [SearchItem] = []
+            for machine in machines where machine.reach.isOnline {
+                found += ((try? await machine.client.search(words)) ?? []).map { SearchItem(hit: $0, machineId: machine.id, machine: machine.name) }
+            }
+            if !Task.isCancelled { hits = found.sorted { ($0.hit.ts, $0.id) > ($1.hit.ts, $1.id) } }
+        }
+    }
+}

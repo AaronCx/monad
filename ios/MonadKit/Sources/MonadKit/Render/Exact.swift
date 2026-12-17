@@ -8,17 +8,21 @@ public enum Exact {
         var out = ""
         var line = ""
         var isMixed = false
+        var marks = 0
         func endLine() {
             out += isMixed ? "\u{202D}\(line)\u{202C}" : line
             (line, isMixed) = ("", false)
         }
         for scalar in text.unicodeScalars {
+            let isMark = [.nonspacingMark, .enclosingMark].contains(scalar.properties.generalCategory)
+            marks = isMark ? marks + 1 : 0
             switch scalar {
             case "\n":
                 endLine()
                 out += "\n"
             case "\t": line.unicodeScalars.append(scalar)
-            case _ where isHidden(scalar): line += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            // No script puts more than two on one letter. A heap of them is drawn over the lines above and below.
+            case _ where isHidden(scalar) || marks > 2: line += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
             default:
                 isMixed = isMixed || isFromTheRight(scalar)
                 line.unicodeScalars.append(scalar)

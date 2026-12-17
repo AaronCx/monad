@@ -116,6 +116,11 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         try await get("sessions", ["cursor": cursor, "limit": String(limit)])
     }
 
+    /// One session, also one that is on no page that was loaded.
+    public func session(_ id: String) async throws(MachineFailure) -> SessionSummary {
+        try await get("sessions/\(segment(id))")
+    }
+
     /// The events before a number, or the newest ones without one. At least `limit` of them, if there are as many,
     /// because a page starts where a turn does.
     public func events(of session: String, before seq: Int64? = nil, limit: Int = 300) async throws(MachineFailure) -> EventPage {

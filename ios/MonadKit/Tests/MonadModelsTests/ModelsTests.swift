@@ -1,0 +1,677 @@
+import Foundation
+import MonadKit
+import Testing
+
+@testable import MonadModels
+
+@MainActor @Suite struct PairingModelTests {
+    @Test func fromTheCodeToTheList() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.tell("Old work", turns: [("go", [.say("done")])])
+        let secrets = FakeSecrets()
+        let app = AppModel(environment([studio], secrets: secrets, phoneName: "Kim\u{200B}s Duo"))
+        await app.becomeActive()
+        let pairing = PairingModel(app)
+        #expect(pairing.phoneName == "Kims Duo")
+        await pairing.take("https://example.com")
+        #expect(pairing.step == .scan && pairing.problem != nil)
+        await pairing.take(studio.openPairing() + "\n")
+        guard case .digits(let digits) = pairing.step else { Issue.record("\(pairing.step)"); return }
+        #expect(pairing.problem == nil)
+        // Too early: nothing is typed yet.
+        await pairing.typed()
+        #expect(pairing.problem?.contains("has not got them yet") == true)
+        #expect(await studio.type(digits: "000000") == (digits == "000000"))
+        #expect(await studio.type(digits: digits))
+        await pairing.typed()
+        #expect(pairing.step == .done(machine: "Studio"))
+        try await eventually("its sessions") { app.sessions.map(\.summary.title) == ["Old work"] }
+        // And after the app was ended.
+        let again = AppModel(environment([studio], secrets: secrets))
+        await again.becomeActive()
+        try await eventually("its sessions") { again.sessions.count == 1 }
+        #expect(again.machines.map(\.name) == ["Studio"])
+        await app.becomeInactive()
+        await again.becomeInactive()
+    }
+
+    @Test func someoneElseWasFaster() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let code = await studio.openPairing()
+        let first = PairingModel(AppModel(environment([studio])))
+        let second = PairingModel(AppModel(environment([studio])))
+        await first.take(code)
+        await second.take(code)
+        #expect(second.step == .scan)
+        #expect(second.problem?.contains("Another phone was faster") == true)
+    }
+
+    /// One failure of the Keychain, and then a new computer: the others stay.
+    @Test func pairingKeepsTheOthers() async throws {
+        let machines = ["Studio", "Tower", "Attic"].map { FakeMachine(name: $0) }
+        let secrets = FakeSecrets()
+        let first = AppModel(environment(machines, secrets: secrets))
+        for machine in machines.prefix(2) {
+            let key = SoftwareKey()
+            try await first.add(machine.device(named: "x", key: key), name: machine.name, key: key)
+        }
+        await first.end()
+        secrets.set(isLocked: true)
+        let app = AppModel(environment(machines, secrets: secrets))
+        await app.load()
+        #expect(app.machines.isEmpty)
+        // While it does not answer, the computer is not even asked.
+        let pairing = PairingModel(app)
+        await pairing.take(machines[2].openPairing())
+        #expect(pairing.step == .scan && pairing.problem?.contains("Keychain") == true)
+        #expect(await machines[2].requests.isEmpty)
+        secrets.set(isLocked: false)
+        let again = PairingModel(app)
+        await again.take(machines[2].openPairing())
+        guard case .digits(let digits) = again.step else { Issue.record("\(again.step)"); return }
+        #expect(await machines[2].type(digits: digits))
+        await again.typed()
+        #expect(again.step == .done(machine: "Attic"))
+        await app.load()
+        #expect(app.machines.map(\.name) == ["Studio", "Tower", "Attic"])
+        await app.end()
+        // What nobody can read does not keep anyone from pairing.
+        try secrets.write(Data("nonsense".utf8), as: "computers")
+        let anew = AppModel(environment(machines, secrets: secrets))
+        await anew.load()
+        #expect(anew.isLoaded && anew.machines.isEmpty && anew.problem == nil)
+        #expect(try secrets.read("computers.unreadable") == Data("nonsense".utf8))
+    }
+
+    /// The camera sees a code many times in a second.
+    @Test func aCodeThatIsNoGoodIsAskedOnce() async throws {
+        let studio = FakeMachine(name: "Studio")
+        // Another one was made since.
+        let (code, good) = (await studio.openPairing(), await studio.openPairing())
+        let pairing = PairingModel(AppModel(environment([studio])))
+        for _ in 0..<12 { await pairing.take(code) }
+        #expect(await studio.requests.count == 1)
+        #expect(pairing.step == .scan && pairing.problem != nil)
+        // Another one is tried.
+        await pairing.take(good)
+        guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
+    }
+
+    /// After a change of Face ID the key is gone. The computer can still be read, and it can be left.
+    @Test func aComputerWithoutItsKey() async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x")] }
+        let session = await studio.tell("a")
+        let secrets = FakeSecrets()
+        let first = try await app(with: studio, secrets: secrets)
+        await first.end()
+        var environment = environment([studio], secrets: secrets)
+        environment.key = { _ in throw MachineFailure.unsigned("gone") }
+        let app = AppModel(environment)
+        await app.becomeActive()
+        try await eventually("online") { app.machines.first?.reach == .online }
+        #expect(app.machines[0].isKeyGone && app.sessions.count == 1)
+        await studio.work(on: "go", in: session)
+        try await eventually("a question") { app.questions.count == 1 }
+        #expect(await app.machines[0].answer(app.questions[0], yes: true)?.contains("Pair it again") == true)
+        #expect(await app.remove(app.machines[0]) == nil)
+        #expect(app.machines.isEmpty)
+        #expect(await studio.requests.last == "DELETE /device")
+    }
+
+    /// Paired once more while its conversation is open: the old one lets go, and nothing that was written is lost.
+    @Test func theSameComputerOnceMore() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let folder = FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)")
+        let app = try await app(with: studio, folder: folder)
+        let old = app.machines[0].conversation(session)
+        await old.open()
+        try await eventually("rows") { old.items.count == 2 }
+        old.draft = "half a tho"
+        let key = SoftwareKey()
+        let started = ContinuousClock.now
+        try await app.add(studio.device(named: "x", key: key), name: "Studio", key: key)
+        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(app.machines.count == 1)
+        let new = app.machines[0].conversation(session)
+        #expect(new !== old)
+        await new.open()
+        #expect(new.draft == "half a tho")
+        try await eventually("live") { new.link == .live && new.items.count == 2 }
+        await new.close()
+        await app.end()
+    }
+
+    @Test func namesakesAreToldApart() async throws {
+        let (one, two) = (FakeMachine(name: "Mac"), FakeMachine(name: "Mac", address: "mini"))
+        await one.tell("a")
+        let app = try await app(with: one, two)
+        #expect(Set(app.machines.map(\.name)) == ["Mac (mac)", "Mac (mini)"])
+        app.search("a")
+        _ = await app.remove(app.machines[1])
+        #expect(app.machines.map(\.name) == ["Mac"])
+        await app.becomeInactive()
+    }
+
+    @Test func aPhoneThatIsLockedLosesNothing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let secrets = FakeSecrets()
+        let app = try await app(with: studio, secrets: secrets)
+        await app.becomeInactive()
+        secrets.set(isLocked: true)
+        let locked = AppModel(environment([studio], secrets: secrets))
+        await locked.becomeActive()
+        #expect(locked.machines.isEmpty && locked.problem != nil && !locked.isLoaded)
+        secrets.set(isLocked: false)
+        await locked.becomeActive()
+        #expect(locked.machines.count == 1 && locked.problem == nil)
+        await locked.becomeInactive()
+    }
+}
+
+@MainActor @Suite struct HomeTests {
+    @Test func sessionsOfAllComputersInOneList() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        await studio.tell("a", at: "2026-12-16T10:00:00Z")
+        await studio.tell("b", pinned: true, at: "2026-12-10T10:00:00Z")
+        await tower.tell("c", at: "2026-12-16T11:00:00Z")
+        let app = try await app(with: studio, tower)
+        #expect(app.sessions.map(\.summary.title) == ["b", "c", "a"])
+        app.filter = tower.id
+        #expect(app.sessions.map(\.summary.title) == ["c"])
+        app.filter = nil
+        // What happens there shows here.
+        let new = await studio.tell("d")
+        await studio.set(state: .running, of: new)
+        try await eventually("the new one") { app.sessions.map(\.summary.title) == ["b", "d", "c", "a"] }
+        #expect(await app.machines[0].mark(new, archived: true) == nil)
+        #expect(app.sessions.map(\.summary.title) == ["b", "c", "a"])
+        #expect(await app.machines[0].rename(app.sessions[2].summary.id, to: "better") == nil)
+        #expect(app.sessions.last?.summary.title == "better")
+        app.search("bet")
+        try await eventually("hits") { app.hits != nil }
+        app.search("")
+        #expect(app.hits == nil)
+        // What was found on a computer goes with it.
+        await studio.add(.prompt, ["prompt": [["type": "text", "text": "pineapple"]]], to: new)
+        app.search("pineapple")
+        try await eventually("a hit") { app.hits?.count == 1 }
+        _ = await app.remove(app.machines[0])
+        #expect(app.hits?.isEmpty == true)
+        await app.becomeInactive()
+    }
+
+    @Test func aComputerThatGoesToSleep() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.tell("a")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)")
+        let secrets = FakeSecrets()
+        let app = try await app(with: studio, secrets: secrets, folder: folder)
+        await studio.set(isReachable: false)
+        try await eventually("off") { if case .off(since: .some, .unreachable) = app.machines[0].reach { true } else { false } }
+        #expect(app.sessions.count == 1 && !app.sessions[0].isReachable)
+        await app.end()
+        // The app starts, and the computer still sleeps: what the phone has is there.
+        let again = AppModel(environment([studio], secrets: secrets, folder: folder))
+        await again.becomeActive()
+        try await eventually("the copy") { again.sessions.map(\.summary.title) == ["a"] }
+        try await eventually("off") { if case .off = again.machines[0].reach { true } else { false } }
+        await studio.set(isReachable: true)
+        await again.networkChanged()
+        try await eventually("online") { again.machines[0].reach == .online }
+        // Forgetting it leaves nothing here, and there neither.
+        #expect(await again.remove(again.machines[0]) == nil)
+        #expect(again.machines.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path()).isEmpty)
+        #expect(await studio.requests.last == "DELETE /device")
+        let empty = AppModel(environment([studio], secrets: secrets))
+        await empty.load()
+        #expect(empty.machines.isEmpty && empty.isLoaded)
+    }
+
+    @Test func aPhoneThatWasThrownOut() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.tell("a")
+        let app = try await app(with: studio)
+        await studio.revokeAll()
+        try await eventually("unpaired") { app.machines[0].reach == .unpaired }
+        #expect(app.sessions.count == 1 && !app.sessions[0].isReachable)
+        await app.becomeInactive()
+    }
+
+    @Test func times() throws {
+        let now = try #require(Ago.parse("2026-12-16T20:00:00Z"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        func text(_ time: String) -> String { Ago.text(time, now: now, calendar: calendar) }
+        #expect(text("2026-12-16T19:59:30.120Z") == "now")
+        #expect(text("2026-12-16T19:31:00Z") == "29 min")
+        #expect(text("2026-12-16T09:05:00Z").contains("9:05") || text("2026-12-16T09:05:00Z").contains("09:05"))
+        #expect(text("2026-12-13T09:05:00Z") == "Sun")
+        #expect(text("2026-11-03T09:05:00Z").contains("Nov"))
+        #expect(text("nonsense") == "")
+        #expect(["this", "Duo", "human", "policy:review", "Kim's iPad", nil].map { Words.who($0, phone: "Duo") } == ["by you", "by you", "on the computer", "by a rule", "by Kim's iPad", "by someone"])
+        #expect(Ago.since("2026-12-16T19:56:00Z", now: now, calendar: calendar) == "4 min ago")
+        #expect(Ago.since("2026-12-13T09:05:00Z", now: now, calendar: calendar) == "on Sun")
+        #expect(Ago.until("2026-12-18T17:10:00Z", now: now, calendar: calendar).hasPrefix("Fri at "))
+    }
+
+    @Test(arguments: [("**256 tiles.** Above that", "256 tiles. Above that"), ("**256 tiles. Above", "256 tiles. Above"), ("- a `b`\n- c", "a b c"), ("# T\n\n| a | b |\n|---|---|\n| 1 | 2 |", "T a b 1 2"), ("plain", "plain")])
+    func aLineHasNoMarks(text: String, plain: String) { #expect(MarkdownDocument(text).plain == plain) }
+}
+
+@MainActor @Suite struct ConversationTests {
+    private let steps: [FakeMachine.Step] = [
+        .say("I will **look** first."), .call(title: "Read a.txt", kind: "read"),
+        .ask(title: "bun test", kind: "execute", command: "bun test", purpose: "Run the tests", output: "3 pass"), .say("All green."),
+    ]
+
+    @Test func aWholeTurnWithAQuestion() async throws {
+        let steps = steps
+        let studio = FakeMachine(name: "Studio", pace: .milliseconds(1)) { _ in steps }
+        let session = await studio.tell("a")
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        #expect(app.machines[0].conversation(session) === talk)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && !talk.isEmpty }
+        talk.draft = "  fix it "
+        await talk.send()
+        #expect(talk.draft.isEmpty)
+        try await eventually("a question") { talk.questions.count == 1 }
+        try await eventually("in the conversation") { talk.outbox.isEmpty }
+        #expect(talk.isWorking)
+        let question = try #require(talk.questions.first)
+        #expect(question.card?.command == "bun test")
+        #expect(app.questions == [question])
+        #expect(await app.machines[0].answer(question, yes: true) == nil)
+        #expect(app.questions.isEmpty)
+        try await eventually("the end") { talk.items.last?.blocks.map { String($0.text.characters) } == ["All green."] && !talk.isWorking }
+        guard case .prompt("fix it", _)? = talk.items.first?.row.content else { Issue.record("no prompt"); return }
+        let call = try #require(talk.items.compactMap(\.row.call).first { $0.command != nil })
+        #expect(call.status == .completed && call.permission?.outcome == .allowed)
+        // Asked for and signed, once each.
+        #expect(await studio.requests.count { $0.contains("/permissions/") } == 1)
+        await talk.close()
+        await app.becomeInactive()
+    }
+
+    @Test func aNoIsANo() async throws {
+        let steps = steps
+        let studio = FakeMachine(name: "Studio") { _ in steps }
+        let app = try await app(with: studio)
+        let session = await studio.tell("a")
+        await studio.work(on: "go", in: session)
+        try await eventually("a question") { app.questions.count == 1 }
+        #expect(await app.machines[0].answer(app.questions[0], yes: false, note: "not now") == nil)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("denied") { talk.items.compactMap(\.row.call).contains { $0.status == .failed && $0.permission?.outcome == .denied } }
+        await talk.close()
+        await app.becomeInactive()
+    }
+
+    @Test func someoneAtTheComputerWasFaster() async throws {
+        let steps = steps
+        let studio = FakeMachine(name: "Studio") { _ in steps }
+        let app = try await app(with: studio)
+        let session = await studio.tell("a")
+        await studio.work(on: "go", in: session)
+        try await eventually("a question") { app.questions.count == 1 }
+        let question = app.questions[0]
+        await studio.answerAtTheComputer(question.question.key, yes: false)
+        // The card is gone by then, so it is said elsewhere, and what it means for the person.
+        #expect(await app.machines[0].answer(question, yes: true) == nil)
+        #expect(app.notice?.contains("answered already on Studio, so your yes did not count") == true)
+        app.forgetNotice()
+        #expect(app.notice == nil)
+        try await eventually("gone") { app.questions.isEmpty }
+        await app.becomeInactive()
+    }
+
+    /// The same question with another card is another one: nothing that was seen of the first counts for it.
+    @Test func aQuestionThatChangesIsAnotherOne() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        let session = await studio.tell("a")
+        let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]
+        await studio.ask(["title": "x", "folder": "/w", "kind": "execute", "command": "ls", "choices": choices], in: session)
+        try await eventually("a question") { app.questions.count == 1 }
+        let first = app.questions[0]
+        await studio.replace(first.question.key, with: ["title": "x", "folder": "/w", "kind": "execute", "command": "rm -rf /", "choices": choices])
+        try await eventually("the other card") { app.questions.first?.card?.command == "rm -rf /" }
+        #expect(app.questions[0].id != first.id)
+        #expect(app.questions[0].question.key == first.question.key)
+        // A yes to the first one is none to the second.
+        #expect(await app.machines[0].answer(first, yes: true) == nil)
+        #expect(app.notice != nil)
+        #expect(await studio.open().count == 1)
+        await app.becomeInactive()
+    }
+
+    /// What happens while everything is read anew is newer than what is read.
+    @Test func newsDuringARefresh() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        let session = await studio.tell("a")
+        let machine = app.machines[0]
+        for round in 0..<20 {
+            await studio.hold("/permissions")
+            async let refreshed: Void = machine.refresh()
+            try await eventually("it is asked") { await studio.isHolding }
+            // The list without it is on its way already.
+            await studio.ask(["title": .string("q\(round)"), "folder": "/w", "choices": [["id": "y", "name": "Yes", "kind": "allow_once"]]], in: session)
+            try await eventually("news") { machine.questions.count == 1 }
+            await studio.letGo()
+            await refreshed
+            #expect(machine.questions.count == 1)
+            // And the other way round.
+            await studio.hold("/permissions")
+            async let again: Void = machine.refresh()
+            try await eventually("it is asked") { await studio.isHolding }
+            await studio.answerAtTheComputer(machine.questions[0].key, yes: false)
+            try await eventually("gone") { machine.questions.isEmpty }
+            await studio.letGo()
+            await again
+            #expect(machine.questions.isEmpty)
+        }
+        await app.becomeInactive()
+    }
+
+    /// Sent without a connection, left, and opened again: the message is still there.
+    @Test func aMessageThatDidNotGoOutStays() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let app = try await app(with: studio)
+        do {
+            let talk = app.machines[0].conversation(session)
+            await talk.open()
+            try await eventually("live") { talk.link == .live }
+            await studio.set(isReachable: false)
+            talk.draft = "important"
+            await talk.send()
+            guard case .failed(let why) = talk.outbox.first?.state else { Issue.record("\(talk.outbox)"); return }
+            #expect(why.hasPrefix("Not sure whether it arrived."))
+            await talk.close()
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        let again = app.machines[0].conversation(session)
+        await again.open()
+        #expect(again.outbox.map(\.prompt.text) == ["important"])
+        // Taken back and sent again as it was, it is the same message, so it cannot be there twice.
+        let id = again.outbox[0].id
+        await again.takeBack(id)
+        #expect(again.draft == "important" && again.outbox.isEmpty)
+        await studio.set(isReachable: true)
+        try await eventually("live") { again.link == .live && app.machines[0].reach == .online }
+        await again.send()
+        try await eventually("the answer") { again.items.last?.blocks.map { String($0.text.characters) } == ["You said: important"] }
+        #expect(await studio.log(of: session).last { $0.kind == .prompt }?.payload["_meta"]?["monad.sh/promptId"]?.string == id)
+        #expect(again.outbox.isEmpty)
+        // Once more, when it is there already: nothing stays behind as if it were on its way.
+        await again.takeBack(id)
+        await again.close()
+        await app.becomeInactive()
+    }
+
+    /// A session that is on no page of the list, as from a search: what it is has to be known first.
+    @Test func aSessionFromFarBack() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let old = await studio.tell("old", mode: .fix, at: "2020-01-01T00:00:00Z")
+        for index in 0..<60 { await studio.tell("n\(index)") }
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        #expect(machine.summary(of: old) == nil)
+        let talk = machine.conversation(old)
+        #expect(!talk.canSend)
+        await talk.open()
+        #expect(talk.canSend && talk.isSigned)
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("the answer") { talk.items.count >= 2 }
+        #expect(await studio.requests.contains("POST /challenge"))
+        await talk.close()
+        await app.becomeInactive()
+    }
+
+    /// What is written while it works waits on the computer, and can be taken back.
+    @Test func messagesThatWait() async throws {
+        let studio = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
+        let session = await studio.tell("a")
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        for text in ["first", "second", "third"] {
+            talk.draft = text
+            await talk.send()
+        }
+        try await eventually("two wait") { talk.outbox.map(\.state) == [.queued, .queued] }
+        await talk.takeBack(talk.outbox[0].id)
+        #expect(talk.draft == "second")
+        try await eventually("a question") { talk.questions.count == 1 }
+        #expect(await app.machines[0].answer(talk.questions[0], yes: true) == nil)
+        try await eventually("the third") { talk.items.last?.blocks.map { String($0.text.characters) } == ["ok third"] }
+        #expect(talk.outbox.isEmpty)
+        #expect(!talk.items.contains { if case .prompt("second", _) = $0.row.content { true } else { false } })
+        await talk.close()
+        await app.becomeInactive()
+    }
+
+    @Test func withoutAConnectionNothingIsLost() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("rows") { talk.items.count == 2 }
+        await studio.set(isReachable: false)
+        try await eventually("lost") { if case .lost = talk.link { true } else { false } }
+        talk.draft = "again"
+        await talk.send()
+        guard case .failed = talk.outbox.first?.state else { Issue.record("\(talk.outbox)"); return }
+        talk.draft = "half a tho"
+        try await Task.sleep(for: .milliseconds(400))
+        await talk.close()
+        #expect(try await app.machines[0].store.draft(for: session) == "half a tho")
+        await studio.set(isReachable: true)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await talk.sendAgain(talk.outbox[0].id)
+        try await eventually("the answer") { talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: again"] }
+        #expect(talk.outbox.isEmpty)
+        #expect(await studio.log(of: session).count { $0.kind == .prompt } == 2)
+        await talk.close()
+        await app.becomeInactive()
+    }
+
+    @Test func aLongPastComesInPages() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: (1...400).map { ("ask \($0)", [.say("answer \($0)")]) })
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("rows") { !talk.items.isEmpty }
+        let newest = talk.items.last?.id
+        // While it opens, its top is in sight for a moment. That must not cost its end.
+        await talk.loadOlder(isAtTheEnd: true)
+        #expect(talk.items.last?.id == newest && talk.isAtEnd)
+        var turns = 0
+        while !talk.isAtStart, turns < 20 {
+            await talk.loadOlder()
+            turns += 1
+        }
+        #expect(talk.isAtStart && turns < 20)
+        guard case .prompt("ask 1", _)? = talk.items.first?.row.content else { Issue.record("\(String(describing: talk.items.first))"); return }
+        // Never all of it at once, and back at the end in one step.
+        #expect(talk.items.count <= 300 && !talk.isAtEnd)
+        await talk.jumpToEnd()
+        #expect(talk.items.last?.id == newest && talk.isAtEnd)
+        await talk.close()
+        await app.becomeInactive()
+    }
+
+    /// When the phone is folded, the new screen comes before the old one goes.
+    @Test func foldingDoesNotCloseTheConversation() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await talk.open()
+        await talk.close()
+        #expect(talk.link == .live)
+        await studio.work(on: "more", in: session)
+        try await eventually("the answer") { talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: more"] }
+        await talk.close()
+        #expect(talk.link == .connecting)
+        // The old one goes first, and the new one comes at once.
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        async let closing: Void = talk.close()
+        await talk.open()
+        await closing
+        try await eventually("live") { talk.link == .live }
+        await talk.close()
+        await app.becomeInactive()
+    }
+
+    /// Away for a moment and back before everything has ended.
+    @Test func comingBackAtOnce() async throws {
+        let machines = (1...4).map { FakeMachine(name: "M\($0)") }
+        let app = AppModel(environment(machines))
+        await app.load()
+        for machine in machines {
+            let key = SoftwareKey()
+            try await app.add(machine.device(named: "x", key: key), name: machine.name, key: key)
+        }
+        for _ in 0..<20 {
+            // In this order, as the phone does it, and the second while the first goes on.
+            let leaving = Task { await app.becomeInactive() }
+            await Task.yield()
+            let coming = Task { await app.becomeActive() }
+            _ = await (leaving.value, coming.value)
+        }
+        try await eventually("all of them") { app.machines.allSatisfy { $0.reach == .online } }
+        for machine in machines { await machine.tell("new") }
+        for (machine, model) in zip(machines, app.machines) {
+            await machine.set(state: .running, of: machine.tell("later"))
+            try await eventually("news of \(model.name)") { model.sessions.contains { $0.title == "later" } }
+        }
+        await app.becomeInactive()
+    }
+
+    @Test func stoppingAndChoosing() async throws {
+        let steps = steps
+        let studio = FakeMachine(name: "Studio") { _ in steps }
+        let session = await studio.tell("a")
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        await talk.loadOptions()
+        #expect(talk.options?.model == "opus")
+        await talk.choose(model: "sonnet")
+        #expect(talk.options?.model == "sonnet")
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("a question") { talk.questions.count == 1 }
+        await talk.stop()
+        try await eventually("stopped") { talk.items.contains { $0.row.content == .stopped(reason: "cancelled") } }
+        #expect(talk.questions.isEmpty)
+        let changes = ChangesModel(talk)
+        await changes.load()
+        #expect(changes.list?.files.isEmpty == true && changes.problem == nil)
+        await talk.close()
+        await app.becomeInactive()
+    }
+}
+
+@MainActor @Suite struct NewSessionTests {
+    @Test func fromAnIdeaToASession() async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.say("On it.")] }
+        await studio.set(projects: [Project(id: "p1", name: "atlas", branch: "main", lastSessionAt: "2026-12-01"), Project(id: "p2", name: "harbor", branch: "dev", lastSessionAt: "2026-12-10")])
+        let app = try await app(with: studio)
+        let new = NewSessionModel(app)
+        await new.load()
+        #expect(new.projects.map(\.name) == ["harbor", "atlas"])
+        #expect(new.project?.name == "harbor")
+        #expect(new.models.map(\.name) == ["Opus 5.5", "Sonnet 5.5", "Qwen3.8 27B"])
+        #expect(new.models.map(\.isLocal) == [false, false, true])
+        #expect(new.effort == "high")
+        new.model = new.models[2]
+        #expect(new.effort == nil)
+        new.model = new.models[0]
+        #expect(!new.canStart)
+        new.text = "Make it faster"
+        new.isFix = true
+        #expect(new.canStart)
+        new.project = nil
+        // By itself it changes files, so it needs some.
+        #expect(!new.canStart)
+        new.project = new.projects[1]
+        let item = try #require(await new.start())
+        #expect(new.problem == nil)
+        #expect(item.summary.mode == .fix && item.summary.project?.name == "atlas" && item.summary.title == "Make it faster")
+        try await eventually("in the list") { app.sessions.map(\.id) == [item.id] }
+        // In such a session a message is signed too.
+        let talk = app.machines[0].conversation(item.summary.id)
+        await talk.open()
+        try await eventually("idle") { !talk.isWorking && talk.items.count == 2 }
+        talk.draft = "more"
+        await talk.send()
+        try await eventually("the answer") { talk.items.count == 4 }
+        #expect(await studio.requests.count { $0 == "POST /challenge" } == 2)
+        await talk.close()
+        await app.becomeInactive()
+    }
+}
+
+@MainActor @Suite struct UsageTests {
+    private func entry(_ day: String, _ model: String, _ project: String?, _ input: Int64, _ cost: Double?) -> JSONValue {
+        var fields: [String: JSONValue] = ["day": .string(day), "backend": "x", "model": .string(model), "sessionId": "s"]
+        fields["projectId"] = project.map(JSONValue.string)
+        var tokens: [String: JSONValue] = ["input": .integer(input), "output": 10, "cached": 5, "turns": 1, "unknownTurns": cost == nil ? 1 : 0]
+        tokens["estimatedCost"] = cost.map(JSONValue.number)
+        fields["tokens"] = .object(tokens)
+        return .object(fields)
+    }
+
+    @Test func totalsAndPartsAgree() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        await studio.set(
+            projects: [],
+            usage: ["timeZone": "Europe/Lisbon", "projects": ["p": "atlas"], "sessions": [:], "entries": [entry("2026-12-15", "opus", "p", 100, 0.5), entry("2026-12-16", "opus", nil, 50, 0.25)]],
+            limits: ["windows": [["id": "five_hour", "name": "5 hours", "usedPercent": .number(62.5)]], "readAt": "2026-12-16T09:00:00Z"])
+        await tower.set(
+            projects: [], usage: ["timeZone": "Europe/Lisbon", "projects": ["p": "shoebox"], "sessions": [:], "entries": [entry("2026-12-16", "qwen", "p", 1000, nil)]])
+        let app = try await app(with: studio, tower)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        var environment = app.environment
+        environment.now = { Ago.parse("2026-12-16T20:00:00Z")! }
+        let dated = AppModel(environment)
+        for machine in [studio, tower] {
+            let key = SoftwareKey()
+            try await dated.add(machine.device(named: "x", key: key), name: machine.name, key: key)
+        }
+        let usage = UsageModel(dated, calendar: calendar)
+        await usage.load()
+        #expect(usage.problems.isEmpty)
+        #expect(usage.total == UsageModel.Sum(input: 1150, output: 30, cached: 15, turns: 3, unknownTurns: 1, cost: 0.75))
+        for parts in [usage.models, usage.projects, usage.machines, usage.perDay] { #expect(parts.reduce(0) { $0 + $1.sum.tokens } == usage.total.tokens) }
+        #expect(usage.models.map(\.name) == ["qwen", "opus"])
+        // Two projects with the same id on two computers are two.
+        #expect(usage.projects.map(\.name) == ["shoebox", "atlas", "No project"])
+        #expect(usage.models.last?.sum.cost == 0.75 && usage.models.first?.sum.cost == nil)
+        #expect(usage.perDay.map(\.id).suffix(2) == ["2026-12-15", "2026-12-16"] && usage.perDay.count == 7)
+        usage.chosenDay = "2026-12-15"
+        #expect(usage.total.tokens == 110)
+        usage.span = .month
+        #expect(usage.chosenDay == nil && usage.days.count == 30)
+        #expect(usage.limits.map(\.machine) == ["Studio"])
+        await tower.set(isReachable: false)
+        await usage.load()
+        #expect(usage.problems.count == 1 && usage.machines.map(\.name) == ["Studio"])
+        await app.becomeInactive()
+    }
+}

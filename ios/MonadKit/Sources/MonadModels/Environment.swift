@@ -1,0 +1,120 @@
+import Foundation
+import MonadKit
+
+/// What the app needs from the phone it runs on. Tests, pictures and the demo have others.
+public struct AppEnvironment: Sendable {
+    public var secrets: any SecretStore
+    /// Where the copies of the computers are kept. Without one they are in memory.
+    public var folder: URL?
+    /// How requests go to one computer.
+    public var transport: @Sendable () -> any Transport
+    public var newKey: @Sendable () throws -> any DeviceKey
+    /// A key from what was kept of it.
+    public var key: @Sendable (_ handle: Data) throws -> any DeviceKey
+    public var handle: @Sendable (_ key: any DeviceKey) -> Data
+    public var phoneName: String
+    public var backoff = Backoff()
+    /// How long a computer can be silent before it counts as out of reach. A short break is none.
+    public var patience: Duration = .seconds(4)
+    /// Between two looks at what cannot be pushed.
+    public var now: @Sendable () -> Date = { .now }
+
+    public init(
+        secrets: any SecretStore, folder: URL?, transport: @escaping @Sendable () -> any Transport, newKey: @escaping @Sendable () throws -> any DeviceKey,
+        key: @escaping @Sendable (Data) throws -> any DeviceKey, handle: @escaping @Sendable (any DeviceKey) -> Data, phoneName: String
+    ) {
+        self.secrets = secrets
+        self.folder = folder
+        self.transport = transport
+        self.newKey = newKey
+        self.key = key
+        self.handle = handle
+        self.phoneName = phoneName
+    }
+}
+
+/// What the Keychain has of a computer.
+struct SavedMachine: Codable {
+    var credentials: Credentials
+    var name: String
+    /// What the Secure Enclave needs to find the key again. It is of no use anywhere else.
+    var key: Data
+}
+
+/// Stands where a key was that is void: after a change of Face ID or Touch ID the Secure Enclave does not give it back. The
+/// computer can still be read, and be left.
+struct VoidKey: DeviceKey {
+    struct Gone: Error {}
+    var kind: String { "none" }
+    var publicKey: Data { Data() }
+    func signature(for _: Data, reason _: String) async throws -> Data { throw Gone() }
+}
+
+/// What went wrong, for a person.
+public enum Words {
+    public static func of(_ failure: MachineFailure, _ machine: String) -> String {
+        switch failure {
+        case .unreachable: "\(machine) cannot be reached. Is it awake, and is Tailscale on here and there?"
+        case .unpaired: "This phone is not paired with \(machine) any more."
+        case .refused(_, "login_refused", _): "Tailscale on this phone is signed in as someone else than on \(machine)."
+        case .refused(_, "too_many_failures", _): "\(machine) had too many wrong tries. Wait a minute."
+        case .refused(_, "signature_invalid", _): "That took too long. Try it once more."
+        case .refused(_, "pairing_invalid", _): "This code is not good any more. Make a new one on the computer."
+        case .refused(_, "pairing_used", _): "Another phone was faster with this code. If that was not you, say no on the computer and make a new one."
+        case .refused(_, "software_key_refused", _): "\(machine) takes only a phone with a Secure Enclave."
+        case .refused(_, _, let message): message.isEmpty ? "\(machine) said no." : message
+        case .unreadable: "\(machine) answered in a way that this app does not understand. One of the two may need an update."
+        case .unsigned: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
+        }
+    }
+}
+
+extension Words {
+    /// Who answered a question, as the log has it: a person at the computer, a rule, or a device by its name.
+    public static func who(_ by: String?, phone: String) -> String {
+        switch by {
+        case nil: "by someone"
+        case "this", phone: "by you"
+        case "human", "computer": "on the computer"
+        case let by? where by.hasPrefix("policy:"): "by a rule"
+        case let by?: "by \(by)"
+        }
+    }
+}
+
+/// When something was, as short as a list has room for.
+public enum Ago {
+    public static func text(_ time: String, now: Date, calendar: Calendar = .current) -> String {
+        guard let date = parse(time) else { return "" }
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 60 { return "now" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) min" }
+        var style = Date.FormatStyle(timeZone: calendar.timeZone)
+        if calendar.isDate(date, inSameDayAs: now) { return date.formatted(style.hour(.defaultDigits(amPM: .abbreviated)).minute()) }
+        style = Date.FormatStyle(timeZone: calendar.timeZone)
+        return seconds < 6 * 86400 ? date.formatted(style.weekday(.abbreviated)) : date.formatted(style.day().month(.abbreviated))
+    }
+
+    /// In a sentence: "just now", "4 min ago", "at 14:20", "on Mon".
+    public static func since(_ time: String, now: Date, calendar: Calendar = .current) -> String {
+        let text = text(time, now: now, calendar: calendar)
+        guard let date = parse(time) else { return text }
+        if text == "now" { return "just now" }
+        if text.hasSuffix(" min") { return "\(text) ago" }
+        return calendar.isDate(date, inSameDayAs: now) ? "at \(text)" : "on \(text)"
+    }
+
+    /// When something will be: "at 23:40", "Fri at 09:00". The words as they came when they are no time.
+    public static func until(_ time: String, now: Date, calendar: Calendar = .current) -> String {
+        guard let date = parse(time) else { return "at \(time)" }
+        let clock = date.formatted(Date.FormatStyle(timeZone: calendar.timeZone).hour(.defaultDigits(amPM: .abbreviated)).minute())
+        if calendar.isDate(date, inSameDayAs: now) { return "at \(clock)" }
+        let isNear = date.timeIntervalSince(now) < 6 * 86400
+        let style = Date.FormatStyle(timeZone: calendar.timeZone)
+        return "\(date.formatted(isNear ? style.weekday(.abbreviated) : style.day().month(.abbreviated))) at \(clock)"
+    }
+
+    static func parse(_ time: String) -> Date? {
+        (try? Date(time, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(time, strategy: .iso8601))
+    }
+}

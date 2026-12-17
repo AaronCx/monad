@@ -1,0 +1,38 @@
+import Foundation
+import MonadKit
+import Testing
+
+@testable import MonadModels
+
+func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets(), folder: URL? = nil, phoneName: String = "Duo") -> AppEnvironment {
+    var environment = AppEnvironment(
+        secrets: secrets, folder: folder, transport: { FakeNetwork(machines) }, newKey: { SoftwareKey() },
+        key: { try SoftwareKey(rawRepresentation: $0) }, handle: { ($0 as? SoftwareKey)?.rawRepresentation ?? Data() }, phoneName: phoneName)
+    var backoff = Backoff()
+    (backoff.first, backoff.longest) = (.milliseconds(2), .milliseconds(10))
+    environment.backoff = backoff
+    environment.patience = .milliseconds(20)
+    return environment
+}
+
+/// Waits for something that other tasks bring about.
+@MainActor func eventually(_ what: Comment, _ isSo: () async throws -> Bool) async throws {
+    for _ in 0..<1500 {
+        if try await isSo() { return }
+        try await Task.sleep(for: .milliseconds(2))
+    }
+    Issue.record("never: \(what)")
+}
+
+/// An app that is paired with these computers and on screen.
+@MainActor func app(with machines: FakeMachine..., secrets: FakeSecrets = FakeSecrets(), folder: URL? = nil) async throws -> AppModel {
+    let app = AppModel(environment(machines, secrets: secrets, folder: folder))
+    await app.load()
+    for machine in machines {
+        let key = SoftwareKey()
+        try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
+    }
+    await app.becomeActive()
+    try await eventually("all computers") { app.machines.allSatisfy { $0.reach == .online } }
+    return app
+}
