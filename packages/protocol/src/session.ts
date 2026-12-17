@@ -120,6 +120,13 @@ export const SessionRecordSchema = z.object({
    */
   parentId: SessionIdSchema.optional(),
   spawnDepth: z.number().int().nonnegative().optional(),
+  /**
+   * The model and effort chosen for the session (decision record 0014, milestone 3b), set again on its backend
+   * after every start or wake. Absent means the backend's own default. A native session's model is its backend
+   * id's.
+   */
+  model: z.string().optional(),
+  effort: z.string().optional(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 });

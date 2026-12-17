@@ -1,0 +1,172 @@
+import { z } from "zod";
+import { SessionIdSchema } from "./session.ts";
+
+/**
+ * What a paired phone writes (decision record 0014, milestone 3b): the registered folders it may start in, a new
+ * session, a message, the queue of messages that wait for a turn to end, a cancel and a close. Names are those of
+ * the phone's own code (ios/MonadKit, API/Shapes.swift and API/MachineClient.swift). The master listener's routes
+ * for the folders are at the end: only the computer registers one.
+ */
+
+// ---------------------------------------------------------------- limits
+
+/** The longest text of one message, in UTF-8 bytes. */
+export const PROMPT_TEXT_MAX_BYTES = 256 * 1024;
+/** Messages that may wait for the turn of one session to end. */
+export const QUEUE_MAX = 20;
+/**
+ * The body of a start or a message may be this large: a text of PROMPT_TEXT_MAX_BYTES in JSON, where a control
+ * character takes six bytes. Every other route keeps the listener's 64 KiB.
+ */
+export const WRITE_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
+
+/** The machine stream's event when the queue of a session changed (QueueNewsSchema). */
+export const MACHINE_STREAM_QUEUE = "queue";
+
+// ---------------------------------------------------------------- ids
+
+/**
+ * A message's id, of the phone's making (a UUID in lower case from MonadKit), kept with the message in the log
+ * as `_meta["monad.sh/promptId"]`. Only the characters a path segment carries as they are, because a message
+ * that waits is taken back by its id in the path.
+ */
+export const PromptIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
+/** A registered folder's id: a UUID, which the routes take in a path segment of the same kind as a session's. */
+export const ProjectIdSchema = z.uuid();
+
+/** The _meta keys of a prompt that a phone sent: its id, and the device that sent it. */
+export const PROMPT_ID_META_KEY = "monad.sh/promptId";
+export const PROMPT_DEVICE_META_KEY = "monad.sh/device";
+
+// ---------------------------------------------------------------- bodies
+
+const PromptTextSchema = z
+  .string()
+  .min(1)
+  .refine((text) => Buffer.byteLength(text, "utf8") <= PROMPT_TEXT_MAX_BYTES, {
+    error: `a message holds at most ${PROMPT_TEXT_MAX_BYTES} bytes`,
+  });
+
+/** POST /app/v1/sessions/:id/prompt, and the first message of a start. NewPrompt in the phone's code. */
+export const NewPromptSchema = z.strictObject({ id: PromptIdSchema, text: PromptTextSchema });
+export type NewPrompt = z.infer<typeof NewPromptSchema>;
+
+/**
+ * POST /app/v1/sessions, signed. A projectId that is absent or null is a plain chat in a folder of its own. The
+ * phone omits model and effort when it has none. mode is read as a string here: "review" and any mode the
+ * handler does not take get a refusal of their own (mode_refused), so the phone can say why.
+ */
+export const NewSessionSchema = z.strictObject({
+  projectId: z.string().max(64).nullable().optional(),
+  backend: z.string().min(1).max(300),
+  model: z.string().min(1).max(200).nullable().optional(),
+  effort: z.string().min(1).max(100).nullable().optional(),
+  mode: z.string().max(32),
+  ownCopy: z.boolean().optional(),
+  prompt: NewPromptSchema,
+});
+export type NewSession = z.infer<typeof NewSessionSchema>;
+
+/** The answer to a message: it started a turn, or waits in the queue; "withdrawn" when its id was taken back. */
+export const PromptStateSchema = z.enum(["started", "queued", "withdrawn"]);
+export type PromptState = z.infer<typeof PromptStateSchema>;
+
+export const PromptReceiptSchema = z.strictObject({ id: PromptIdSchema, state: PromptStateSchema });
+export type PromptReceipt = z.infer<typeof PromptReceiptSchema>;
+
+/** The body of POST /app/v1/sessions/:id/cancel and /close: nothing, as an empty object. */
+export const EmptyBodySchema = z.strictObject({});
+
+// ---------------------------------------------------------------- the queue
+
+export const QueuedPromptSchema = z.strictObject({
+  id: PromptIdSchema,
+  text: z.string(),
+  queuedAt: z.string(),
+  /** The device that sent it; null for one that the computer queued. */
+  deviceId: z.string().nullable(),
+});
+export type QueuedPrompt = z.infer<typeof QueuedPromptSchema>;
+
+/**
+ * GET /app/v1/sessions/:id/queue, and the answer of DELETE .../queue/:promptId. `held` is true when the queue
+ * does not go on by itself: after a cancel, a failed turn or a restart of monadd. It goes on when a person sends a
+ * message or takes one of them back.
+ */
+export const QueueSchema = z.strictObject({
+  sessionId: SessionIdSchema,
+  held: z.boolean(),
+  prompts: z.array(QueuedPromptSchema),
+});
+export type Queue = z.infer<typeof QueueSchema>;
+
+/** The machine stream's "queue": that the queue of a session changed. The texts are in GET .../queue. */
+export const QueueNewsSchema = z.strictObject({
+  sessionId: SessionIdSchema,
+  held: z.boolean(),
+  prompts: z.array(z.strictObject({ id: PromptIdSchema, queuedAt: z.string() })),
+});
+export type QueueNews = z.infer<typeof QueueNewsSchema>;
+
+// ---------------------------------------------------------------- folders and backends
+
+/** GET /app/v1/projects: a registered folder as a phone sees it, without its path. Project in the phone's code. */
+export const ProjectSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  /** The branch checked out, null when HEAD is detached or cannot be read. */
+  branch: z.string().nullable(),
+  /** Whether git sees changes or untracked files; null when git did not answer in time. */
+  hasChanges: z.boolean().nullable(),
+  /** The newest activity of a session in it or in a copy of it; null for none. */
+  lastSessionAt: z.string().nullable(),
+});
+export type Project = z.infer<typeof ProjectSchema>;
+
+export const ProjectListSchema = z.strictObject({ projects: z.array(ProjectSchema) });
+export type ProjectList = z.infer<typeof ProjectListSchema>;
+
+/** A model a backend offers, with its efforts where they are known. ModelChoice in the phone's code. */
+export const ModelChoiceSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  efforts: z.array(z.string()).optional(),
+});
+export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
+
+export const BackendStateSchema = z.enum(["ready", "not_signed_in", "unreachable", "unknown"]);
+
+/** A backend this monadd offers, in GET /app/v1/machine. MachineInfo.Backend in the phone's code. */
+export const MachineBackendSchema = z.strictObject({
+  /** As a session names it: "claude-acp", "native:openai-compatible/qwen". */
+  id: z.string(),
+  name: z.string(),
+  state: BackendStateSchema,
+  /** Absent where they are not known without starting one. */
+  models: z.array(ModelChoiceSchema).optional(),
+});
+export type MachineBackend = z.infer<typeof MachineBackendSchema>;
+
+// ---------------------------------------------------------------- the master listener's /v1/projects
+
+/** POST /v1/projects: an absolute path, which monadd takes by its real path. */
+export const AddProjectRequestSchema = z.strictObject({
+  path: z.string().min(1).max(4096),
+  name: z.string().trim().min(1).max(80).optional(),
+});
+export type AddProjectRequest = z.infer<typeof AddProjectRequestSchema>;
+
+/** A registered folder as the computer sees it: with its path. */
+export const ProjectRecordSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  path: z.string(),
+  addedAt: z.string(),
+});
+export type ProjectRecord = z.infer<typeof ProjectRecordSchema>;
+
+export const AddProjectResponseSchema = z.object({ project: ProjectRecordSchema });
+export const ListProjectsResponseSchema = z.object({ projects: z.array(ProjectRecordSchema) });
+export const RemoveProjectResponseSchema = z.object({ removed: z.literal(true), project: ProjectRecordSchema });
