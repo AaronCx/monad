@@ -7,7 +7,9 @@ public actor PairingAttempt {
     public nonisolated let digits: String
     public nonisolated let link: PairingLink
 
-    private let name: String
+    /// What the computer will call this phone. Without what nobody can see, so it can differ from the one that was given.
+    public nonisolated let name: String
+
     private let key: any DeviceKey
     private let transport: any Transport
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -21,7 +23,7 @@ public actor PairingAttempt {
     ) {
         self.link = link
         self.now = now
-        self.name = name
+        self.name = DeviceName.clean(name)
         self.key = key
         self.transport = transport
         digits = link.digits(for: key.publicKey)
@@ -61,7 +63,9 @@ public actor PairingAttempt {
             number = reply.nonce.map { ($0, now()) }
             return nil
         }
-        guard reply.status == "paired", let device = reply.deviceId, let token = reply.token, token.hasPrefix("mnd_\(device)_") else {
+        guard reply.status == "paired", let device = reply.deviceId, let token = reply.token, device.utf8.count == 36,
+            token.hasPrefix("mnd_\(device)_"), Base64URL.decode(String(token.dropFirst("mnd_\(device)_".count)))?.count == 32
+        else {
             throw .unreadable("not a token")
         }
         return Credentials(machineId: link.machineId, address: link.address.absoluteString, deviceId: device, token: token)

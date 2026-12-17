@@ -44,9 +44,13 @@ them, with neutral names and paths.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
 - The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended
-  anywhere between.
-- Text of an agent can be hostile. Reading it takes time in proportion to its length, a command shows
-  the characters that hide, and a link names the host it leads to.
+  anywhere between. This needs two things of monadd: an answer names its question (`requestSeq`), and no
+  page begins within a message.
+- What was allowed is what was asked. A call that is about another command or more files later says so,
+  and an answer of which nobody can say what it meant is not shown as a yes.
+- Text of an agent can be hostile. With every word only the last part of a message is read again, which
+  is never longer than 8 KB, or an open block of code. A command shows the characters that hide, and a
+  link names the host it leads to.
 
 ## TestFlight
 
