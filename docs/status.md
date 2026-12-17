@@ -37,8 +37,9 @@ other work.
 |---|---|
 | `bun run lint` | ok, 319 files |
 | `turbo run typecheck --concurrency=1` | ok, 6 of 6 packages |
-| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-writing` 17, `projects` 8, `session-model` 4, `app-writing` 10, `app-writing-monadd` 3, `project` 3, `app-server` 40 |
-| further files the change goes through, on 1.3.10 and 1.3.14 | all pass: `native-integration` 20, `review` 25, `app-door` 22, `control` 4, `device-pair` 16, `app` 85, `app-sessions` 6; every test file that runs the fake agent (12: `acp-client`, `contract`, `vendor-git-env` with its 2 skips, `vendor-mode`, `vendor-session-options`, `vendor-shutdown`, `app-reading-monadd`, `integration`, `mcp`, `node-client`, `session-trust`, `shutdown`), and of the engine `session`, `session-watch`, `session-summary`, `search-index`, `store`, `held-questions`, `session-shutdown`, `worktree`, `pages`, `devices`, `trust-pull-request-rows`, `fix-allowlist`; of the daemon `app-units`, `app-reading`; of the CLI `commands` |
+| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-writing` 17, `projects` 8, `session-model` 4, `app-writing` 10, `app-writing-monadd` 3, `project` 3, `app-server` 40, `native-integration` 20, `provider` 42 |
+| further files the change goes through, on 1.3.10 and 1.3.14 | all pass: `review` 25, `factory` 3, `app-door` 22, `control` 4, `device-pair` 16, `app` 85, `app-sessions` 6; every test file that runs the fake agent (12: `acp-client`, `contract`, `vendor-git-env` with its 2 skips, `vendor-mode`, `vendor-session-options`, `vendor-shutdown`, `app-reading-monadd`, `integration`, `mcp`, `node-client`, `session-trust`, `shutdown`), and of the engine `session`, `session-watch`, `session-summary`, `search-index`, `store`, `held-questions`, `session-shutdown`, `worktree`, `pages`, `devices`, `trust-pull-request-rows`, `fix-allowlist`; of the daemon `app-units`, `app-reading`; of the CLI `commands` |
+| unchanged files that use the engine or monadd, on 1.3.10 | all pass: `mode-policy` 106, `policy` 17, `native-policy` 13, `untrusted-exec` 4, `review-head` 2, `git-metadata` 10, `relative-monad-home` 3, `dot-segments` 4, `indexer` 40, `repos` 31, the native `loop` 80 and `history` 15; of the CLI `daemon` 13, `native-run` 8, `exec` 18, `device-expose` 20 |
 | a failure seen once | `pages.test.ts`, "a turn of more than 2,000 events is cut between whole tool calls", on 1.3.14, after 5,534 ms: past bun's 5 s for a test, while the machine's load was about 8. It passed in 5 other runs; the test writes 3,000 tool calls to a database and this change adds nothing to an append of an update |
 | the whole suite | not run here, by the rule for this Mac: CI runs it |
 
@@ -88,8 +89,12 @@ turn.
 - A repository whose config names an fsmonitor, filters, a textconv, a diff and a merge driver and a config hook,
   with hooks in `.git/hooks`, and a file changed after the index: its listing, a copy of it, a start in the copy and
   gc of the copy wrote no mark, where `git status` run as a person writes one.
-- A database that 1602c05 left was opened by this version, used with 1602c05's own queries, and opened again
-  (`session-writing.test.ts`).
+- Across versions, with the code of `1602c05` itself (from `git archive`, in a scratch folder, its packages linked to
+  each other): a database this version made, with a registered folder, a copy's origin, a session with a model and
+  an effort, a message with an id and a held queue, was read by `1602c05` (records, replays, summaries), which then
+  prompted the old session, made and pinned another and searched; then this version opened it again and had all of
+  that, the queue still held and the message id still known. The repository's test does the same with the schema of
+  `1602c05` (`session-writing.test.ts`).
 - Bun's HTTP client lost a log stream's connection once in the real-monadd test when a request of node:http went out
   beside it; curl and fetch on a connection of their own kept theirs while the same requests went out (measured on
   1.3.10 and 1.3.14). The test's reader comes back by number, as the phone does.
