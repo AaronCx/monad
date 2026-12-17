@@ -34,7 +34,7 @@ import {
   type PermissionPolicy,
   type PermissionPolicyHooks,
 } from "./policy.ts";
-import type { SessionStore } from "./store.ts";
+import { LOG_READ_BATCH, type LoggedEvent, type SessionStore } from "./store.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 
 /**
@@ -56,6 +56,33 @@ function errorMessage(error: unknown): string {
  */
 export interface SessionClient extends PermissionClient {
   onEvent(event: EventRecord): void;
+}
+
+/**
+ * What changed about a session, for an observer of every session
+ * (SessionManager.observe): an event appended to its log, or a change of its
+ * record or of its open questions that appends nothing.
+ */
+export type SessionChange =
+  | { sessionId: SessionId; kind: "event"; event: EventRecord }
+  | { sessionId: SessionId; kind: "status" | "mode" | "title" | "marks" | "questions" };
+
+/**
+ * A reader of one session's log that is never a client (SessionManager.watch):
+ * it is not asked questions, not handed held ones, and never the most recently
+ * active one. It outlives the session's backend and its close.
+ */
+export interface SessionWatch {
+  /** The newest event when the watch began. The listener gets every event after it, as each is appended. */
+  readonly through: number;
+  /**
+   * The events after the number the watch asked for, up to `through`, oldest
+   * first, read from the log in batches as they are asked for: nothing changes
+   * them, so a slow reader holds no copy of a long log.
+   */
+  backlog(batchSize?: number): IterableIterator<LoggedEvent[]>;
+  /** Stops the listener. */
+  close(): void;
 }
 
 /**
@@ -321,6 +348,10 @@ export class SessionManager {
   private readonly allowlistInputsEdited = new Set<SessionId>();
   private readonly env: Record<string, string | undefined>;
   private readonly containment: ContainmentHost | undefined;
+  /** Each session's watchers (watch). Not in the live map: they outlive its backend and its close. */
+  private readonly watchers = new Map<SessionId, Set<(event: EventRecord) => void>>();
+  /** Observers of every session (observe). */
+  private readonly observers = new Set<(change: SessionChange) => void>();
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
@@ -336,7 +367,7 @@ export class SessionManager {
         this.appendAndPublish(id, "permission_resolved", { ...response, ...meta });
       },
       setStatus: (id, status) => {
-        this.store.setStatus(id, status);
+        this.setStatus(id, status);
       },
       nextClient: (id, asked) => {
         const live = this.live.get(id);
@@ -585,6 +616,7 @@ export class SessionManager {
     }
     try {
       this.store.setMode(id, mode);
+      this.changed({ sessionId: id, kind: "mode" });
       if (mode === "fix") {
         await this.freezeExecAllowlist(id);
       }
@@ -637,7 +669,86 @@ export class SessionManager {
     } else {
       this.store.setTitle(id, title, "manual");
     }
+    this.changed({ sessionId: id, kind: "title" });
     return this.mustGet(id);
+  }
+
+  /**
+   * Pins or archives a session, or takes either back (the phone's marks,
+   * decision record 0014). Neither is activity, and neither starts anything:
+   * an archived session is only left out of the phone's list. False for a
+   * session that does not exist.
+   */
+  setMarks(id: SessionId, marks: { pinned?: boolean; archived?: boolean }): boolean {
+    if (!this.store.setMarks(id, marks)) {
+      return false;
+    }
+    this.changed({ sessionId: id, kind: "marks" });
+    return true;
+  }
+
+  /** How many questions of a session wait for a person: asked on a client now, or held for one. */
+  openQuestions(id: SessionId): number {
+    return this.policy.openCount?.(id) ?? 0;
+  }
+
+  /**
+   * Follows a session's log without being a client: in one synchronous step,
+   * notes the newest event and adds the listener, so the backlog (the events
+   * after `afterSeq` up to that one) and what the listener gets meet without a
+   * gap or a double. The listener is called for every event appended after
+   * that, in order, for as long as the watch is open: also after the
+   * session's backend ends and after it is closed, whose "closed" event it
+   * gets. It is never asked a question, never handed a held one, never the
+   * most recently active client, and replays nothing it did not ask for.
+   * A listener that throws is skipped, like a dead subscriber.
+   */
+  watch(id: SessionId, afterSeq: number, listener: (event: EventRecord) => void): SessionWatch {
+    this.mustGet(id);
+    const through = this.store.newestSeq(id);
+    let watchers = this.watchers.get(id);
+    if (!watchers) {
+      watchers = new Set();
+      this.watchers.set(id, watchers);
+    }
+    const own = (event: EventRecord) => listener(event);
+    watchers.add(own);
+    const store = this.store;
+    const set = watchers;
+    return {
+      through,
+      *backlog(batchSize = LOG_READ_BATCH) {
+        for (let after = afterSeq; after < through; ) {
+          const events = store.eventsAfter(id, after, through, batchSize);
+          const last = events.at(-1);
+          if (last === undefined) {
+            return;
+          }
+          yield events;
+          after = last.seq;
+        }
+      },
+      close: () => {
+        set.delete(own);
+        if (set.size === 0 && this.watchers.get(id) === set) {
+          this.watchers.delete(id);
+        }
+      },
+    };
+  }
+
+  /**
+   * Tells `listener` of every change to any session: each appended event, and
+   * each change of status, mode, title, marks or open questions. Called
+   * synchronously where the change happens; a listener must be quick, and one
+   * that throws is skipped. Returns how to stop.
+   */
+  observe(listener: (change: SessionChange) => void): () => void {
+    const own = (change: SessionChange) => listener(change);
+    this.observers.add(own);
+    return () => {
+      this.observers.delete(own);
+    };
   }
 
   list(): SessionRecord[] {
@@ -725,18 +836,18 @@ export class SessionManager {
       // A new turn: the vendor may leave the mode and be set back again.
       session.vendorModeRestores = undefined;
       this.appendAndPublish(id, "prompt", params);
-      this.store.setStatus(id, "running");
+      this.setStatus(id, "running");
       const backend = await this.ensureBackend(id);
       const response = await backend.prompt(params);
       options?.beforeTurnEnded?.(response.stopReason);
       this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
-      this.store.setStatus(id, "idle");
+      this.setStatus(id, "idle");
       return response;
     } catch (error) {
       this.appendAndPublish(id, "error", {
         message: error instanceof Error ? error.message : String(error),
       });
-      this.store.setStatus(id, "idle");
+      this.setStatus(id, "idle");
       throw error;
     } finally {
       session.promptLock.release();
@@ -750,7 +861,7 @@ export class SessionManager {
       this.policy.cancel(id);
     } finally {
       await session?.backend?.cancel();
-      this.store.setStatus(id, "idle");
+      this.setStatus(id, "idle");
     }
   }
 
@@ -766,7 +877,7 @@ export class SessionManager {
     }
     this.live.delete(id);
     this.appendAndPublish(id, "closed", null);
-    this.store.setStatus(id, "closed");
+    this.setStatus(id, "closed");
   }
 
   /**
@@ -1088,7 +1199,31 @@ export class SessionManager {
         }
       }
     }
+    for (const watcher of this.watchers.get(id) ?? []) {
+      try {
+        watcher(event);
+      } catch {
+        // Nor a watcher.
+      }
+    }
+    this.changed({ sessionId: id, kind: "event", event });
     return event;
+  }
+
+  /** Sets a session's status and tells the observers. */
+  private setStatus(id: SessionId, status: SessionRecord["status"]): void {
+    this.store.setStatus(id, status);
+    this.changed({ sessionId: id, kind: "status" });
+  }
+
+  private changed(change: SessionChange): void {
+    for (const observer of this.observers) {
+      try {
+        observer(change);
+      } catch {
+        // An observer must not break what it observes.
+      }
+    }
   }
 
   private ensureLive(id: SessionId): LiveSession {
@@ -1117,7 +1252,12 @@ export class SessionManager {
         },
         requestPermission: (params) => {
           const live = this.live.get(id);
-          return this.policy.request(id, params, live?.lastActive);
+          const answer = this.policy.request(id, params, live?.lastActive);
+          // The count of open questions moved, and moves again when this one is settled.
+          this.changed({ sessionId: id, kind: "questions" });
+          const settled = () => this.changed({ sessionId: id, kind: "questions" });
+          answer.then(settled, settled);
+          return answer;
         },
         setAgentSessionId: (agentSessionId) => {
           this.store.setAgentSessionId(id, agentSessionId);
