@@ -487,8 +487,9 @@ describe("a permission request held while monadd goes away", () => {
       proc.kill("SIGKILL");
       await proc.exited;
     });
-    // The record says waiting until the next turn: nothing was left to change it.
-    const expected = { ...askedAfresh, status: "waiting_for_permission", answers: [["permission_requested"]] };
+    // The next monadd makes a session the last one left waiting idle at its start, with one error event that says
+    // so (decision record 0014, milestone 3b; app-writing-monadd.test.ts reads the event). The question is lost.
+    const expected = { ...askedAfresh, status: "idle", answers: [["permission_requested"]] };
     expect(seen).toEqual([expected, expected] as typeof seen);
     expect(told).toBe("The call did not complete.");
   }, 60_000);

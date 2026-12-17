@@ -1,0 +1,421 @@
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  branchOf,
+  chatFolder,
+  createOwnCopy,
+  type DeviceRecord,
+  type DeviceStore,
+  discardOwnCopy,
+  hasChanges,
+  oneLine,
+  type ProjectRow,
+  type Projects,
+  type SessionManager,
+  SessionOptionError,
+  type SessionStore,
+  SessionWriteError,
+} from "@aaroncx/engine";
+import {
+  type AppErrorCode,
+  type MachineBackend,
+  type ModelChoice,
+  type NewPrompt,
+  type NewSession,
+  type ProjectList,
+  type PromptReceipt,
+  parseBackendId,
+  type Queue,
+  type SessionId,
+  type SessionSummary,
+} from "@aaroncx/protocol";
+import type { AppSessions } from "./sessions.ts";
+
+/** What an action gives: its answer, or the app API's code for why not. */
+export type Outcome<T> = { ok: true; value: T } | { ok: false; code: AppErrorCode };
+
+const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
+const no = <T>(code: AppErrorCode): Outcome<T> => ({ ok: false, code });
+
+export interface AppWritingOptions {
+  manager: SessionManager;
+  store: SessionStore;
+  projects: Projects;
+  devices: DeviceStore;
+  sessions: AppSessions;
+  /** The native backends providers.json configures, by id (main.ts reads it); none by default. */
+  nativeBackends?: () => Array<{ id: string; model: string }>;
+  /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
+  env?: Record<string, string | undefined>;
+}
+
+/** The model a backend offers, in the phone's shape. */
+function choices(offer: unknown): ModelChoice[] | undefined {
+  const models = (offer as { models?: unknown })?.models;
+  if (!Array.isArray(models)) {
+    return undefined;
+  }
+  return models.flatMap((model: { id?: unknown; name?: unknown; description?: unknown; efforts?: unknown }) =>
+    typeof model?.id === "string" && typeof model.name === "string"
+      ? [
+          {
+            id: model.id,
+            name: model.name,
+            ...(typeof model.description === "string" ? { description: model.description } : {}),
+            ...(Array.isArray(model.efforts) && model.efforts.every((effort) => typeof effort === "string")
+              ? { efforts: model.efforts as string[] }
+              : {}),
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * What a paired phone writes (decision record 0014, milestone 3b): a new session in a registered folder, a copy
+ * of one or a plain chat; a message, and the queue of those that wait; a cancel and a close. Every write asks
+ * Projects.writable at the time it is made, says in the audit which device made it, and never says a path.
+ */
+export class AppWriting {
+  /** Starts in progress, by device and first message id: a repeat waits for the first and gets what it made. */
+  private readonly starting = new Map<string, Promise<Outcome<SessionSummary>>>();
+  /** The listing of the registered folders under way: requests meanwhile share it, so git runs once per folder. */
+  private listing: Promise<ProjectList> | undefined;
+  private readonly env: Record<string, string | undefined>;
+
+  constructor(private readonly options: AppWritingOptions) {
+    this.env = options.env ?? process.env;
+    // A waiting message is judged again as it starts: its device must still be paired (or it is taken back), and
+    // the phone must still be allowed to write there (or the queue holds until a person acts).
+    options.manager.gateQueue((record, entry) => {
+      if (entry.deviceId !== undefined && !options.devices.isActive(entry.deviceId)) {
+        return "withdraw";
+      }
+      return options.projects.writable(record).writable ? "start" : "hold";
+    });
+  }
+
+  /** The backends this monadd starts sessions with: Claude, and the native ones providers.json configures. */
+  backends(): MachineBackend[] {
+    const claude: MachineBackend = { id: "claude-acp", name: "Claude", state: "unknown" };
+    const models = choices(this.options.store.writing.catalog("claude-acp"));
+    const native = (this.options.nativeBackends?.() ?? []).map(
+      ({ id, model }): MachineBackend => ({ id, name: model, state: "ready", models: [{ id: model, name: model }] }),
+    );
+    return [models ? { ...claude, models } : claude, ...native];
+  }
+
+  /** GET /app/v1/projects: the registered folders that are usable now, without their paths. */
+  projectList(): Promise<ProjectList> {
+    if (this.listing === undefined) {
+      const listing = this.readProjects().finally(() => {
+        if (this.listing === listing) {
+          this.listing = undefined;
+        }
+      });
+      this.listing = listing;
+    }
+    return this.listing;
+  }
+
+  private async readProjects(): Promise<ProjectList> {
+    const usable = this.options.projects.usable();
+    const changes = await Promise.all(usable.map((project) => hasChanges(project.path)));
+    return {
+      projects: usable.map((project, index) => ({
+        id: project.id,
+        name: project.name,
+        branch: branchOf(project.path) ?? null,
+        hasChanges: changes[index] ?? null,
+        lastSessionAt: this.options.store.writing.lastSessionAt(project) ?? null,
+      })),
+    };
+  }
+
+  /**
+   * POST /app/v1/sessions, signed. Safe to repeat: the same first message id from the same device gives the
+   * session it made (or the same refusal), also after a restart; ten at once make one.
+   */
+  async start(device: DeviceRecord, body: NewSession, bodySha256: string): Promise<Outcome<SessionSummary>> {
+    const key = `${device.id}\n${body.prompt.id}`;
+    const running = this.starting.get(key);
+    if (running) {
+      await running.catch(() => undefined);
+      return await this.start(device, body, bodySha256);
+    }
+    const row = this.options.store.writing.start(device.id, body.prompt.id);
+    if (row) {
+      if (row.bodySha256 !== bodySha256) {
+        return no("prompt_id_reused");
+      }
+      if (row.failed !== undefined) {
+        return no(row.failed as AppErrorCode);
+      }
+      // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
+      // went in is a new write, and needs the folder to be writable now.
+      const record = this.options.manager.get(row.sessionId);
+      if (
+        record !== undefined &&
+        this.options.store.writing.promptRow(row.sessionId, body.prompt.id) === undefined &&
+        !this.options.projects.writable(record).writable
+      ) {
+        return no(record.status === "closed" ? "session_closed" : "not_writable");
+      }
+      try {
+        this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true });
+      } catch (error) {
+        if (!(error instanceof SessionWriteError)) {
+          throw error;
+        }
+      }
+      return this.summary(row.sessionId);
+    }
+    const work = this.firstStart(device, body, bodySha256);
+    this.starting.set(key, work);
+    try {
+      return await work;
+    } finally {
+      this.starting.delete(key);
+    }
+  }
+
+  private async firstStart(device: DeviceRecord, body: NewSession, bodySha256: string): Promise<Outcome<SessionSummary>> {
+    const { manager, store, projects, devices } = this.options;
+    const ownCopy = body.ownCopy === true;
+    const chat = body.projectId === undefined || body.projectId === null;
+    // Fix mode only in a copy of a registered folder: there its edits need no question (D12).
+    if ((body.mode !== "interactive" && body.mode !== "fix") || (body.mode === "fix" && (!ownCopy || chat))) {
+      return no("mode_refused");
+    }
+    if (chat && ownCopy) {
+      return no("invalid_request");
+    }
+    const refused = this.offerRefusal(body);
+    if (refused) {
+      return no(refused);
+    }
+    let project: ProjectRow | undefined;
+    if (!chat) {
+      project = projects.usableById(body.projectId as string);
+      if (!project) {
+        return no("project_unavailable");
+      }
+    }
+    const sessionId = Bun.randomUUIDv7();
+    let folder: { cwd: string; discard: () => Promise<void>; origin?: { kind: "copy" | "chat"; branch?: string } };
+    try {
+      folder = await this.makeFolder(sessionId, project, ownCopy, body.prompt.text);
+    } catch {
+      return no("start_failed");
+    }
+    // A revocation that answered while the folder was made: nothing more happens for this device.
+    if (!devices.isActive(device.id)) {
+      await folder.discard().catch(() => {});
+      return no("unauthorized");
+    }
+    store.writing.atomically(() => {
+      manager.createRecord({
+        id: sessionId,
+        cwd: folder.cwd,
+        mode: body.mode as "interactive" | "fix",
+        backend: body.backend,
+        ...(body.model ? { model: body.model } : {}),
+        ...(body.effort ? { effort: body.effort } : {}),
+      });
+      store.writing.recordStart({ deviceId: device.id, promptId: body.prompt.id, bodySha256, sessionId });
+      if (folder.origin) {
+        store.writing.setOrigin({ sessionId, path: folder.cwd, ...folder.origin, ...(project ? { projectId: project.id } : {}) });
+      }
+    });
+    devices.audit("session_started", {
+      deviceId: device.id,
+      detail: { sessionId, promptId: body.prompt.id, mode: body.mode, ownCopy, chat, backend: body.backend },
+    });
+    try {
+      await manager.activate(sessionId);
+    } catch (error) {
+      const code: AppErrorCode = error instanceof SessionOptionError ? `${error.option}_unavailable` : "start_failed";
+      return await this.failStart(device, body, sessionId, code);
+    }
+    if (!devices.isActive(device.id)) {
+      return await this.failStart(device, body, sessionId, "unauthorized");
+    }
+    // The first message is a write like any other: the folder must still be writable, and the session still open.
+    const record = manager.get(sessionId);
+    if (record === undefined || !projects.writable(record).writable) {
+      return await this.failStart(device, body, sessionId, record?.status === "closed" ? "session_closed" : "not_writable");
+    }
+    try {
+      manager.submit(sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true });
+    } catch (error) {
+      if (error instanceof SessionWriteError) {
+        return await this.failStart(device, body, sessionId, error.code);
+      }
+      throw error;
+    }
+    devices.audit("prompt_sent", { deviceId: device.id, detail: { sessionId, promptId: body.prompt.id } });
+    return this.summary(sessionId);
+  }
+
+  /** A start that cannot go on: kept as refused for its repeats, and its session closed. */
+  private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, code: AppErrorCode): Promise<Outcome<SessionSummary>> {
+    this.options.store.writing.failStart(device.id, body.prompt.id, code);
+    if (this.options.manager.get(sessionId)?.status !== "closed") {
+      await this.options.manager.close(sessionId).catch(() => {});
+    }
+    return no(code);
+  }
+
+  /** Why the backend, model or effort a start names is not one this monadd offers; undefined when it is. */
+  private offerRefusal(body: NewSession): AppErrorCode | undefined {
+    const offer = this.backends().find((backend) => backend.id === body.backend);
+    const spec = parseBackendId(body.backend);
+    if (!offer || !spec) {
+      return "backend_unavailable";
+    }
+    const model = body.model ?? undefined;
+    const effort = body.effort ?? undefined;
+    if (spec.kind === "native") {
+      if (model !== undefined && model !== spec.model) {
+        return "model_unavailable";
+      }
+      return effort === undefined ? undefined : "effort_unavailable";
+    }
+    // Claude's: by what it said it offers when it last started; what it never said, its start checks.
+    const known = model === undefined ? undefined : offer.models?.find((choice) => choice.id === model);
+    if (model !== undefined && offer.models !== undefined && known === undefined) {
+      return "model_unavailable";
+    }
+    if (effort !== undefined && known?.efforts !== undefined && !known.efforts.includes(effort)) {
+      return "effort_unavailable";
+    }
+    return undefined;
+  }
+
+  /** The session's folder: the registered one, a copy of it, or a new empty one for a chat. */
+  private async makeFolder(
+    sessionId: SessionId,
+    project: ProjectRow | undefined,
+    ownCopy: boolean,
+    text: string,
+  ): Promise<{ cwd: string; discard: () => Promise<void>; origin?: { kind: "copy" | "chat"; branch?: string } }> {
+    if (!project) {
+      const made = chatFolder(sessionId, this.env);
+      mkdirSync(made, { recursive: true, mode: 0o700 });
+      const cwd = realpathSync.native(made);
+      return { cwd, origin: { kind: "chat" }, discard: async () => rmSync(cwd, { recursive: true, force: true }) };
+    }
+    if (!ownCopy) {
+      return { cwd: project.path, discard: async () => {} };
+    }
+    const copy = await createOwnCopy({ repoRoot: project.path, sessionId, title: oneLine(text), env: this.env });
+    const cwd = realpathSync.native(copy.path);
+    return {
+      cwd,
+      origin: { kind: "copy", branch: copy.branch },
+      discard: () => discardOwnCopy({ repoRoot: project.path, path: copy.path, branch: copy.branch }),
+    };
+  }
+
+  /**
+   * POST /app/v1/sessions/:id/prompt. A repeat of a message id it has answers what became of it, also here. `signed`
+   * says whether the dispatcher verified the device's signature: in fix mode only a signed message lets a held queue
+   * go on, and one that waits unsigned never starts in fix mode.
+   */
+  prompt(device: DeviceRecord, id: SessionId, prompt: NewPrompt, signed = false): Outcome<PromptReceipt> {
+    const { manager, store, projects, devices } = this.options;
+    const record = manager.get(id);
+    if (!record) {
+      return no("not_found");
+    }
+    const known = store.writing.promptRow(id, prompt.id);
+    if (!known && !projects.writable(record).writable) {
+      return no(record.status === "closed" ? "session_closed" : "not_writable");
+    }
+    let state: PromptReceipt["state"];
+    try {
+      state = manager.submit(id, { promptId: prompt.id, text: prompt.text, deviceId: device.id, signed }).state;
+    } catch (error) {
+      if (error instanceof SessionWriteError) {
+        return no(error.code);
+      }
+      throw error;
+    }
+    if (!known) {
+      devices.audit("prompt_sent", { deviceId: device.id, detail: { sessionId: id, promptId: prompt.id, state } });
+    }
+    return ok({ id: prompt.id, state });
+  }
+
+  /** GET /app/v1/sessions/:id/queue. */
+  queue(id: SessionId): Outcome<Queue> {
+    if (!this.options.manager.get(id)) {
+      return no("not_found");
+    }
+    const { held, prompts } = this.options.manager.queue(id);
+    return ok({
+      sessionId: id,
+      held,
+      prompts: prompts.map((entry) => ({ id: entry.promptId, text: entry.text, queuedAt: entry.queuedAt, deviceId: entry.deviceId ?? null })),
+    });
+  }
+
+  /**
+   * DELETE /app/v1/sessions/:id/queue/:promptId: a waiting message is taken back, and the rest goes on, except in
+   * fix mode: the route is not signed, so there it lets a held queue go on only once a signed message comes.
+   */
+  withdraw(device: DeviceRecord, id: SessionId, promptId: string): Outcome<Queue> {
+    const record = this.options.manager.get(id);
+    if (!record) {
+      return no("not_found");
+    }
+    if (!this.options.projects.writable(record).writable) {
+      return no("not_writable");
+    }
+    try {
+      this.options.manager.withdraw(id, promptId);
+    } catch (error) {
+      if (error instanceof SessionWriteError) {
+        return no(error.code);
+      }
+      throw error;
+    }
+    this.options.devices.audit("prompt_withdrawn", { deviceId: device.id, detail: { sessionId: id, promptId } });
+    return this.queue(id);
+  }
+
+  /** POST /app/v1/sessions/:id/cancel: ends the running turn, a question open in it included; holds the queue. */
+  async cancel(device: DeviceRecord, id: SessionId): Promise<Outcome<SessionSummary>> {
+    const record = this.options.manager.get(id);
+    if (!record) {
+      return no("not_found");
+    }
+    if (record.status === "closed") {
+      return this.summary(id); // Nothing runs there, and a cancel must not make it look open again.
+    }
+    this.options.devices.audit("session_cancelled", { deviceId: device.id, detail: { sessionId: id } });
+    await this.options.manager.cancel(id);
+    return this.summary(id);
+  }
+
+  /** POST /app/v1/sessions/:id/close: refused where the phone may not write; closing a closed one changes nothing. */
+  async close(device: DeviceRecord, id: SessionId): Promise<Outcome<SessionSummary>> {
+    const record = this.options.manager.get(id);
+    if (!record) {
+      return no("not_found");
+    }
+    if (record.status === "closed") {
+      return this.summary(id);
+    }
+    if (!this.options.projects.writable(record).writable) {
+      return no("not_writable");
+    }
+    this.options.devices.audit("session_closed", { deviceId: device.id, detail: { sessionId: id } });
+    await this.options.manager.close(id);
+    return this.summary(id);
+  }
+
+  private summary(id: SessionId): Outcome<SessionSummary> {
+    const summary = this.options.sessions.summary(id);
+    return summary ? ok(summary) : no("not_found");
+  }
+}

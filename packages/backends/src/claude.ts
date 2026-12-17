@@ -633,6 +633,22 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       // overrides options.permissionMode with its own resolution (the
       // NewSessionMeta docs, and createSession in dist/v1/acp-agent.js).
       await backend.setSessionMode(record.mode);
+      // What it offers goes to the phone's list before the session's own choice is tried, so a refusal there
+      // still teaches monadd the vendor's models.
+      const offer = backend.offer();
+      if (offer) {
+        hooks.noteOffer?.(offer);
+      }
+      // The model and effort the session keeps, set again at every start and wake (decision record 0014): the
+      // vendor would otherwise take the one of its own settings on this machine without a word.
+      await backend.applyOptions({ model: record.model, effort: record.effort });
+      if (record.model !== undefined) {
+        // And the efforts of the model it runs now.
+        const chosen = backend.offer();
+        if (chosen) {
+          hooks.noteOffer?.(chosen);
+        }
+      }
       return backend;
     } catch (error) {
       await backend.close().catch(() => {});

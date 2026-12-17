@@ -1,10 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  MACHINE_STREAM_QUEUE,
   MACHINE_STREAM_SESSION,
   type MACHINE_STREAM_SESSION_GONE,
   type SessionGone,
   type SessionSummary,
   type StreamHello,
+  type QueueNews,
 } from "@aaroncx/protocol";
 import { APP_HEADERS, wireJson } from "./http.ts";
 
@@ -269,12 +271,15 @@ export class EventStream {
 /** What the machine stream is told after its hello: a session that is new or changed, or one that left the list. */
 export type MachineNews =
   | { name: typeof MACHINE_STREAM_SESSION; data: SessionSummary }
-  | { name: typeof MACHINE_STREAM_SESSION_GONE; data: SessionGone };
+  | { name: typeof MACHINE_STREAM_SESSION_GONE; data: SessionGone }
+  | { name: typeof MACHINE_STREAM_QUEUE; data: QueueNews };
 
 /** Where the machine stream gets its sessions: the door's MachineFeed. */
 export interface MachineSource {
   /** The newest sessions that are not archived, at most MACHINE_STREAM_SESSIONS. */
   snapshot(): SessionSummary[];
+  /** The queues that have messages now (milestone 3b), told after the snapshot. */
+  queues?(): QueueNews[];
   /** Every change from now on; gives how to stop. */
   subscribe(listener: (news: MachineNews) => void): () => void;
 }
@@ -296,6 +301,9 @@ export function openMachineStream(
   // In one step with the subscription, so that nothing falls between the two.
   for (const summary of source.snapshot()) {
     stream.send(frame(MACHINE_STREAM_SESSION, summary));
+  }
+  for (const queue of source.queues?.() ?? []) {
+    stream.send(frame(MACHINE_STREAM_QUEUE, queue));
   }
   const stop = source.subscribe((news) => stream.send(frame(news.name, news.data)));
   stream.onEnd(stop);

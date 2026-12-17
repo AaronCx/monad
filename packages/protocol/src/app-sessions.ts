@@ -52,11 +52,11 @@ export const ProjectNameSchema = z.strictObject({ id: z.string(), name: z.string
 export const SessionSummarySchema = z.strictObject({
   id: SessionIdSchema,
   title: z.string().nullable(),
-  /** Null for now: registered folders come in milestone 3b. */
+  /** The registered folder it is in, or that its copy was made from; null for a plain chat and anything else. */
   project: ProjectNameSchema.nullable(),
   /** As the session names it: "claude-acp", "native:<provider>/<model>[@<base url>]". */
   backend: z.string(),
-  /** Null where it is not known: for a native session it is its backend's model. */
+  /** The model chosen for it; for a native session its backend's; null for the backend's own default. */
   model: z.string().nullable(),
   effort: z.string().nullable(),
   /** "interactive", "review" or "fix". */
@@ -72,7 +72,7 @@ export const SessionSummarySchema = z.strictObject({
   lastActiveAt: z.string(),
   pinned: z.boolean(),
   archived: z.boolean(),
-  /** Whether this phone may write to it. False for now: registered folders come in milestone 3b. */
+  /** Whether this phone may write to it now (Projects.writable, decision record 0014). */
   writable: z.boolean(),
   /** The number of its newest event. */
   lastSeq: z.int().nonnegative(),

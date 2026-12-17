@@ -7,13 +7,19 @@ import {
   deriveMountToken,
   ensureAuthToken,
   monadStateDir,
+  Projects,
   replaceOwnFile,
   SessionManager,
   SessionStore,
 } from "@aaroncx/engine";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { createBackendFactory, createClaudeBackend } from "@aaroncx/backends";
-import { createNativeBackend, httpChecksCaller, reapNativeLeftovers } from "@aaroncx/backends/native";
+import {
+  configuredNativeBackends,
+  createNativeBackend,
+  httpChecksCaller,
+  reapNativeLeftovers,
+} from "@aaroncx/backends/native";
 import { APP_DEFAULT_PORT, type DaemonInfo } from "@aaroncx/protocol";
 import { createDaemonAgentFactory } from "./acp-agent.ts";
 import { AppDoor } from "./app/door.ts";
@@ -21,6 +27,7 @@ import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { createControlHandler } from "./control.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
+import { createProjectControlRoute } from "./project-control.ts";
 
 const VERSION = "0.1.0";
 
@@ -143,8 +150,11 @@ const checksMcp = (sessionId: string) =>
     ? undefined
     : { port: bound.port, mountToken: deriveMountToken(token, sessionId) };
 const scratchRoot = join(stateDir, "scratch");
+// MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
+const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
 const manager = new SessionManager({
   store,
+  ...(Number.isFinite(idleEndEnv) && idleEndEnv > 0 ? { idleEndMs: idleEndEnv } : {}),
   createBackend: createBackendFactory({
     // MONAD_BACKEND_CMD (read per backend start) overrides the vendor command
     // for tests; CLAUDE_AGENT_LOGS makes the adapter log under $MONAD_HOME.
@@ -175,10 +185,14 @@ const sseGraceEnv = Number(process.env.MONAD_SSE_GRACE_MS ?? "");
 const mcpRoute = createMcpRoute({ manager, daemonToken: token });
 // The phone's door: a listener of its own with its own routes, on only while a pairing is open or a device
 // is paired (decision record 0014). Its port goes into monadd.json while it listens.
+// The folders a phone may write to: registered over the master listener only (/v1/projects).
+const projects = new Projects(store);
 const door = new AppDoor({
   dbPath,
   manager,
   store,
+  projects,
+  nativeBackends: () => configuredNativeBackends(process.env),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,
@@ -186,6 +200,7 @@ const door = new AppDoor({
   onListening: (appPort) => writeDaemonInfo(appPort),
 });
 const appControlRoute = createAppControlRoute(door);
+const projectRoute = createProjectControlRoute(projects);
 const controlHandler = createControlHandler({
   manager,
   version: VERSION,
@@ -202,7 +217,7 @@ const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: 
   // check must not run in front of it (decision record 0009).
   selfAuthenticated: isMcpMountPath,
   fallback: (req, res) => {
-    if (mcpRoute(req, res) || appControlRoute(req, res)) {
+    if (mcpRoute(req, res) || appControlRoute(req, res) || projectRoute(req, res)) {
       return;
     }
     controlHandler(req, res);
@@ -226,9 +241,15 @@ function anotherMonaddServes(): boolean {
     return false;
   }
 }
-// Only now, and not beside a monadd on another port: a second one must not stop what the first one's sessions run.
+// Only now, and not beside a monadd on another port: a second one must not stop what the first one's sessions run,
+// nor call them stopped. A session the last monadd left running or waiting is idle now, with an event that says so,
+// and its queue waits for a person (decision record 0014). Before this monadd serves anything: no request has run.
 if (!anotherMonaddServes()) {
   reapNativeLeftovers(scratchRoot);
+  const recovered = manager.recoverStates();
+  if (recovered > 0) {
+    console.log(`monadd: ${recovered} session(s) were left working by a monad that stopped; they are idle now`);
+  }
 }
 
 const infoPath = daemonInfoPath();

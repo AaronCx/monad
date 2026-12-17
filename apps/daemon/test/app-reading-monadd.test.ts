@@ -94,7 +94,14 @@ function take(stream: PhoneEventStream, got: AppEvent[], last: number): number {
 
 /** Reads after `last`, cut at `cutAt` bytes when it is given, else until `done`. */
 async function readOnce(from: TestPhone, id: string, got: AppEvent[], last: number, cutAt?: number, done?: () => boolean) {
-  const stream = await from.openEvents(`/app/v1/sessions/${id}/events?after=${last}`, { cutAt });
+  let stream = await from.openEvents(`/app/v1/sessions/${id}/events?after=${last}`, { cutAt });
+  // monadd hears a moment later that a stream was cut. Until then it counts as one of the phone's four, and the phone
+  // asks again.
+  for (let tries = 0; stream.status === 429 && tries < 100; tries += 1) {
+    stream.close();
+    await Bun.sleep(50);
+    stream = await from.openEvents(`/app/v1/sessions/${id}/events?after=${last}`, { cutAt });
+  }
   expect(stream.status).toBe(200);
   if (cutAt !== undefined) {
     await Promise.race([stream.ended, Bun.sleep(400)]);

@@ -24,6 +24,18 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   software_key_refused: { status: 403, message: "This computer accepts only a key kept in the phone's Secure Enclave." },
   signature_invalid: { status: 401, message: "The request's signature is not valid." },
   too_many_streams: { status: 429, message: "This device has too many streams of this kind open. Close one first." },
+  signature_required: { status: 401, message: "This request must be signed: the session changes files by itself." },
+  not_writable: { status: 403, message: "A phone can read this session but not write to it." },
+  session_closed: { status: 409, message: "This session is closed." },
+  queue_full: { status: 409, message: "Too many messages wait for this session already." },
+  prompt_id_reused: { status: 409, message: "This message id was already used for another text." },
+  not_queued: { status: 409, message: "This message does not wait any more." },
+  project_unavailable: { status: 404, message: "That folder is not registered on this computer, or not usable now." },
+  backend_unavailable: { status: 400, message: "This computer does not offer that agent." },
+  model_unavailable: { status: 400, message: "That model is not offered here." },
+  effort_unavailable: { status: 400, message: "That effort is not offered for this model." },
+  mode_refused: { status: 400, message: "A phone starts interactive sessions, or fix sessions in their own copy." },
+  start_failed: { status: 502, message: "The session's agent could not start." },
   internal: { status: 500, message: "Something went wrong on the computer." },
 };
 

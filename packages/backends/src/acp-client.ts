@@ -11,9 +11,16 @@ import {
   type PromptResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
+  type SessionConfigOption,
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
-import type { BackendHooks, SessionBackend, SetSessionModeOptions } from "@aaroncx/engine";
+import {
+  type BackendHooks,
+  type BackendOffer,
+  type SessionBackend,
+  SessionOptionError,
+  type SetSessionModeOptions,
+} from "@aaroncx/engine";
 import type { SessionId, SessionMode } from "@aaroncx/protocol";
 
 /**
@@ -126,6 +133,18 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The values a select option offers, its groups flattened; undefined for an option that is no select. */
+function selectValues(option: SessionConfigOption): Array<{ value: string; name: string; description?: string }> | undefined {
+  if (option.type !== "select") {
+    return undefined;
+  }
+  return option.options.flatMap((entry) =>
+    "group" in entry
+      ? entry.options.map(({ value, name, description }) => ({ value, name, ...(description ? { description } : {}) }))
+      : [{ value: entry.value, name: entry.name, ...(entry.description ? { description: entry.description } : {}) }],
+  );
+}
+
 /**
  * ACP client side of the daemon: one spawned vendor agent subprocess per
  * session, stdio wrapped in ndJsonStream, driven through the SDK's stable
@@ -163,6 +182,15 @@ export class AcpClientBackend implements SessionBackend {
   private appliedMode?: SessionMode;
   /** True while a session/set_mode request is in flight. */
   private settingMode = false;
+  /**
+   * The vendor's session config options (ACP's configOptions: model, effort and others), from its last
+   * session/new, session/load, session/set_config_option or config_option_update.
+   */
+  private configOptions?: SessionConfigOption[];
+  /** Whether a cancel came since the last prompt() began: it may come before the vendor has the message. */
+  private cancelAsked = false;
+  /** The model and effort the session keeps (applyOptions): set again before every prompt where the vendor left them. */
+  private wantedOptions?: { model?: string; effort?: string };
 
   private constructor(
     options: AcpClientBackendOptions,
@@ -241,6 +269,7 @@ export class AcpClientBackend implements SessionBackend {
     });
     this.vendorSessionId = response.sessionId;
     this.offeredModes = response.modes?.availableModes.map((mode) => mode.id);
+    this.configOptions = response.configOptions ?? undefined;
     this.options.hooks.setAgentSessionId(response.sessionId);
     return response.sessionId;
   }
@@ -262,6 +291,7 @@ export class AcpClientBackend implements SessionBackend {
       });
       this.vendorSessionId = agentSessionId;
       this.offeredModes = response?.modes?.availableModes.map((mode) => mode.id);
+      this.configOptions = response?.configOptions ?? undefined;
     } finally {
       this.restoring = false;
     }
@@ -336,6 +366,67 @@ export class AcpClientBackend implements SessionBackend {
     return reported !== undefined && !vendorModeAllowed(mode, reported) ? reported : undefined;
   }
 
+  /**
+   * Sets the model and effort a session keeps (decision record 0014) through the vendor's own config options
+   * (ACP session/set_config_option), the model first, because the efforts a vendor offers are the model's.
+   * Called after every start and restore, before any prompt. A value the vendor does not offer, or one it does not
+   * take, throws SessionOptionError: the session never runs on another model without a word. An absent value
+   * leaves the vendor's own. The values are kept, and set again before every prompt: the vendor can switch models
+   * on its own (after a refusal, or when its list of models changes), and the model shown must be the one that runs.
+   */
+  async applyOptions(wanted: { model?: string; effort?: string }): Promise<void> {
+    this.wantedOptions = wanted.model === undefined && wanted.effort === undefined ? undefined : wanted;
+    const sessionId = this.requireVendorSessionId();
+    for (const configId of ["model", "effort"] as const) {
+      const value = wanted[configId];
+      if (value === undefined) {
+        continue;
+      }
+      const option = this.configOptions?.find((candidate) => candidate.id === configId);
+      const values = option && selectValues(option);
+      if (!option || !values?.some((offered) => offered.value === value)) {
+        const offered = values?.map((entry) => entry.value).join(", ") || "none";
+        throw new SessionOptionError(configId, `the vendor does not offer ${configId} "${value}" (offered: ${offered})`);
+      }
+      if (option.currentValue !== value) {
+        let response: { configOptions?: SessionConfigOption[] | null };
+        try {
+          response = await this.connection.agent.request(methods.agent.session.setConfigOption, {
+            sessionId,
+            configId,
+            value,
+          });
+        } catch (error) {
+          throw new SessionOptionError(configId, `the vendor refused ${configId} "${value}": ${errorMessage(error)}`);
+        }
+        this.configOptions = response.configOptions ?? this.configOptions;
+      }
+      const now = this.configOptions?.find((candidate) => candidate.id === configId);
+      if (now?.currentValue !== value) {
+        throw new SessionOptionError(configId, `the vendor did not take ${configId} "${value}"`);
+      }
+    }
+  }
+
+  /** What the vendor offers of models and efforts, from its config options: the efforts of its current model. */
+  offer(): BackendOffer | undefined {
+    const model = this.configOptions?.find((option) => option.id === "model");
+    const models = model && selectValues(model);
+    if (!model || !models) {
+      return undefined;
+    }
+    const effort = this.configOptions?.find((option) => option.id === "effort");
+    const efforts = effort && selectValues(effort)?.map((entry) => entry.value);
+    return {
+      models: models.map((entry) => ({
+        id: entry.value,
+        name: entry.name,
+        ...(entry.description === undefined ? {} : { description: entry.description }),
+        ...(efforts && entry.value === model.currentValue ? { efforts } : {}),
+      })),
+    };
+  }
+
   /** See AcpClientBackendOptions.needsReopenFor. */
   needsReopenFor(mode: SessionMode): boolean {
     return this.options.needsReopenFor?.(mode) ?? false;
@@ -343,6 +434,15 @@ export class AcpClientBackend implements SessionBackend {
 
   /** Forwards one prompt turn, rewriting monad id -> vendor id. */
   async prompt(params: PromptRequest): Promise<PromptResponse> {
+    this.cancelAsked = false;
+    if (this.wantedOptions !== undefined) {
+      // Sends nothing while the vendor still has them; a value it no longer offers fails the turn, with its reason.
+      await this.applyOptions(this.wantedOptions);
+      if (this.cancelAsked) {
+        // The vendor had no turn to cancel when the cancel reached it, so the message must not follow it.
+        return { stopReason: "cancelled" };
+      }
+    }
     return await this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
       sessionId: this.requireVendorSessionId(),
@@ -351,6 +451,7 @@ export class AcpClientBackend implements SessionBackend {
 
   /** Cancels the in-flight turn (fire-and-forget notification per ACP). */
   async cancel(): Promise<void> {
+    this.cancelAsked = true;
     if (!this.vendorSessionId) {
       return;
     }
@@ -387,6 +488,9 @@ export class AcpClientBackend implements SessionBackend {
     const update = params.update;
     if (update.sessionUpdate === "current_mode_update") {
       this.reportedModeId = update.currentModeId;
+    }
+    if (update.sessionUpdate === "config_option_update") {
+      this.configOptions = update.configOptions;
     }
     if (this.restoring) {
       return;

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { cutProtocolSwitches, type DeviceRecord, singleHeader } from "@aaroncx/engine";
-import type { AppConfig, AppErrorCode } from "@aaroncx/protocol";
+import { type AppConfig, type AppErrorCode, NONCE_HEADER, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
 import { announcesBody, BodyError, readBody, refuseAndClose, sendError } from "./http.ts";
@@ -158,7 +158,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       body = Buffer.alloc(0);
     } else {
       try {
-        body = await readBody(req, bodyLimit, timeoutMs);
+        body = await readBody(req, route.bodyLimitBytes ?? bodyLimit, timeoutMs);
         bodyRead = true;
       } catch (error) {
         if (error instanceof BodyError && error.code !== "aborted") {
@@ -177,7 +177,15 @@ export function createAppServer(options: AppServerOptions): AppServer {
       sendError(res, "unauthorized");
       return;
     }
-    if (route.auth === "pairing+signature" || route.auth === "device+signature") {
+    // A message to a session in fix mode at this moment must be signed; the handler runs in this same step, so the
+    // mode it was judged by is the mode it is taken in.
+    const conditional = route.auth === "device+signature-in-fix" && route.signatureWhen?.(matched?.params ?? {}, services) === true;
+    if (conditional && (singleHeader(req.rawHeaders, NONCE_HEADER) === undefined || singleHeader(req.rawHeaders, SIGNATURE_HEADER) === undefined)) {
+      sendError(res, "signature_required");
+      return;
+    }
+    const signatureDue = route.auth === "pairing+signature" || route.auth === "device+signature" || conditional;
+    if (signatureDue) {
       const signer: Signer | undefined = device
         ? { machineId, subjectId: device.id, publicKey: device.publicKey }
         : services.pairings.signer(machineId);
@@ -200,6 +208,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       services,
       params: matched?.params ?? {},
       query: parsedQuery.data ?? {},
+      signed: signatureDue,
       refuseAuth: (code) => refuseAuth(refuse, code),
     });
   }

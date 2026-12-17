@@ -6,6 +6,7 @@ import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
 import {
   buildNativeModel,
+  configuredNativeBackends,
   idBaseUrlRefusal,
   loadProvidersConfig,
   type NativeSpec,
@@ -39,6 +40,32 @@ beforeEach(() => {
 afterEach(async () => {
   rmSync(home, { recursive: true, force: true });
   await cleanUpDaemons();
+});
+
+describe("the native backends a phone may start (decision record 0014)", () => {
+  test("each model providers.json names whose provider it configures, by an id without a base URL", () => {
+    write({
+      providers: { "openai-compatible": { baseURL: "http://127.0.0.1:8080/v1" } },
+      models: {
+        "openai-compatible/qwen": { contextWindow: 32_768 },
+        "openai-compatible/x@http://192.0.2.1/v1": {},
+        "anthropic/claude-x": {},
+        "bogus/m": {},
+        "no-slash": {},
+      },
+    });
+    expect(configuredNativeBackends(env)).toEqual([{ id: "native:openai-compatible/qwen", model: "qwen" }]);
+    // A key in the environment configures its provider.
+    expect(configuredNativeBackends({ ...env, ANTHROPIC_API_KEY: "sk-test" }).map(({ id }) => id)).toEqual([
+      "native:openai-compatible/qwen",
+      "native:anthropic/claude-x",
+    ]);
+    // None without the file, and none with one that cannot be read.
+    write("{");
+    expect(configuredNativeBackends(env)).toEqual([]);
+    rmSync(file());
+    expect(configuredNativeBackends(env)).toEqual([]);
+  });
 });
 
 describe("providers.json", () => {

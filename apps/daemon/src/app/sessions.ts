@@ -1,5 +1,6 @@
 import {
   oneLine,
+  type Projects,
   readEventPage,
   type SessionListing,
   type SessionManager,
@@ -57,11 +58,21 @@ export class AppSessions {
   constructor(
     readonly manager: SessionManager,
     readonly store: SessionStore,
+    readonly projects: Projects,
   ) {}
 
+  /** A session's mode as stored, for the dispatcher's question whether a message to it must be signed. */
+  modeOf(id: SessionId): string | undefined {
+    return this.store.get(id)?.mode;
+  }
+
   /** The summary of one listing: what a list, the machine stream and PATCH answer with. */
-  summaryOf(listing: SessionListing): SessionSummary {
+  summaryOf(listing: SessionListing, usable = this.projects.usable()): SessionSummary {
     const backend = parseBackendId(listing.backend);
+    // The one answer to whether a phone may write to it (Projects.writable), asked now, as every write asks it;
+    // a list reads the usable folders once for all its summaries.
+    const record = this.store.get(listing.id);
+    const { writable, project } = record ? this.projects.writable(record, usable) : { writable: false, project: undefined };
     const openQuestions = this.manager.openQuestions(listing.id);
     const { summary } = listing;
     let state: SessionState;
@@ -77,10 +88,10 @@ export class AppSessions {
     return {
       id: listing.id,
       title: listing.title ?? null,
-      project: null,
+      project: project ? { id: project.id, name: project.name } : null,
       backend: listing.backend,
-      model: backend?.kind === "native" ? backend.model : null,
-      effort: null,
+      model: record?.model ?? (backend?.kind === "native" ? backend.model : null),
+      effort: record?.effort ?? null,
       mode: listing.mode,
       state,
       openQuestions,
@@ -90,7 +101,7 @@ export class AppSessions {
       lastActiveAt: listing.updatedAt,
       pinned: listing.pinned,
       archived: listing.archived,
-      writable: false,
+      writable,
       lastSeq: summary.seq,
     };
   }
@@ -111,17 +122,19 @@ export class AppSessions {
     const listings = this.store.listSessions({ archived: query.archived ?? false, after, limit: limit + 1 });
     const page = listings.slice(0, limit);
     const last = page.at(-1);
+    const usable = this.projects.usable();
     return {
-      sessions: page.map((listing) => this.summaryOf(listing)),
+      sessions: page.map((listing) => this.summaryOf(listing, usable)),
       next: listings.length > limit && last ? cursorOf(last) : null,
     };
   }
 
   /** What the machine stream starts with: the newest sessions that are not archived. */
   newest(): SessionSummary[] {
+    const usable = this.projects.usable();
     return this.store
       .listSessions({ archived: false, limit: MACHINE_STREAM_SESSIONS })
-      .map((listing) => this.summaryOf(listing));
+      .map((listing) => this.summaryOf(listing, usable));
   }
 
   /** GET /app/v1/sessions/:id/events?before=. Undefined for a session that does not exist. */
