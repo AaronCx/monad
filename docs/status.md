@@ -18,7 +18,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 
 ## Milestone 2: the door and the keys
 
-Built 2026-12-16, not yet reviewed or merged. monadd has a second listener for phones, on loopback,
+Built 2026-12-16 and reviewed the same day by two agents that did not write it; not merged. monadd has
+a second listener for phones, on loopback,
 with six routes of its own and nothing of the master listener; a phone pairs with a QR code and six
 digits the person types on the computer, gets a token of its own, and signs with a key of its own
 what changes the computer. `monad device` pairs, lists, revokes and publishes the door with
@@ -126,10 +127,47 @@ New: `packages/protocol/test/app.test.ts`, `packages/engine/test/devices.test.ts
 record 0014 says what each covers. The test phone (`apps/daemon/test/fixtures/test-phone.ts`) and the fake
 tailscale (`apps/cli/test/fixtures/fake-tailscale.ts`) are for later milestones too.
 
+### The review
+
+Two agents that did not write the code attacked it against a bar fixed before the review: A is a way
+to a route that is not in the table, in without a valid token, to a token without the person typing that
+phone's digits, a signed route without a fresh signature over exactly that request, a secret where it
+must not be, a browser or another user getting more than "no", a request that stalls monadd, an existing
+test or behaviour broken, a documented promise not kept, or a Windows failure. Everything else is B.
+
+One found no A and seven B; the other one A and eight B. Every finding was checked again before it was
+acted on, and every fix came with a test that failed before it.
+
+- **A, fixed:** a request with `Upgrade` or the method `CONNECT` never reached the pipeline. `node:http`
+  hands it to an event of its own, which had no listener, so no filter ran, nothing answered, and Bun held
+  the socket open until the client left: a descriptor per request from anyone in the tailnet, and the
+  promise "every request meets the filters" broken. Both listeners now close such a connection at once.
+- **B, fixed:** an async route handler is awaited, so a later route's failure is answered 500; a refusal
+  before the body is read closes the connection, so a body cannot trickle in for ever; "already used" and
+  software-key refusals are audited the 1st, 10th, 100th time, not every time; a wrong secret no longer
+  turns a paired pairing into a failed one; the win32 warning about a state file outside the profile comes
+  once per path, not per request; the machine id is taken in lower case only, the form the signature
+  names; names with invisible characters (zero width, soft hyphen, tags) are refused outside emoji;
+  `monadd.json` is replaced in one step, so the command line never reads half of it; the vectors hold an
+  encoded query and name the headers; four promises no test held are now pinned, each checked against
+  its mutation.
+- **Read and left as they are:** a combining mark over a letter (one reviewer's example, U+0338) shows on
+  screen, and whole scripts need combining marks, so names keep them. The high-s twin of a valid
+  signature verifies, which is harmless because the nonce works once.
+
+### Review findings left for later
+
+| Milestone | Finding |
+|---|---|
+| 3a, before 6a builds the phone's client | The phone does not authenticate monadd: whatever holds the app port while monadd's door is down (stopped, starting, or the port taken) gets a phone's token. A machine key given at pairing that signs monadd's answers would close it; the API changes, so it comes before the client is written. Decision record 0014 says so meanwhile. |
+| 3a | The route table matches exact paths only: no path parameters (`/app/v1/sessions/:id/events`), no `PATCH` or `PUT`, no parameters in `RouteContext`, and one stream cap of 4 per device that the session streams would share with `/app/v1/stream`. A matcher of typed segments, one raw segment of a fixed character class, never decoded, with tests for `%2F`, `..` and empty segments. |
+| 6b, with `monad daemon install` | `monad device expose` for a monadd started with another `--app-port` forwards to 7332, because `monadd.json` names `appPort` only while the door listens, which it never does before the first pairing. `expose --app-port N` is the way meanwhile. |
+| 6b, with the simulator's harness | The refusal of test mode in the default state directory follows `HOME`: Bun's `os.userInfo().homedir` follows it too (measured), so the reviewer's fix does not work under Bun. Needs the user database (`getent`, `dscl`) or another rule. Decision record 0014 says so. |
+| R1 hardening | The master listener, like the app listener before this round, leaves a refused request's unread body open while its sender trickles it. Only a local program can do that there. |
+
 ### Limits that remain
 
-- Not reviewed yet. The brief asks for a review by an agent that did not write the code and that looks
-  for a way through, before the last round; the bar is in the brief's milestone table.
+- Reviewed, not yet re-reviewed after the fixes of the review.
 - Never run on Windows: the taken-port tests rely on `EADDRINUSE` from a second bind under Bun there, and
   the test-mode refusal by `HOME` is skipped on win32. CI will tell.
 - Never run through the real `tailscale serve`: the Host it passes on, its `Tailscale-User-Login` and
@@ -145,7 +183,7 @@ tailscale (`apps/cli/test/fixtures/fake-tailscale.ts`) are for later milestones 
 
 ### Human steps
 
-- Before the pull request: the adversarial review above, then the pull request based on main, green on
+- Before the pull request: a last look at the fixes of the review, then the pull request based on main, green on
   Ubuntu, macOS and Windows.
 - To use it: stop the running monadd with the CLI installed now (`monad daemon stop`), install the new
   binaries, then `monad device expose` on the computer. It names the machine and asks; only the owner

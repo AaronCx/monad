@@ -292,6 +292,17 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   that an unknown one does not. A device id says nothing without its 32 random bytes.
 - **The failure limit is shared.** A flood of wrong tokens makes the phone's own failing requests wait; its
   valid ones are always served.
+- **Whoever holds the port.** The phone does not authenticate monadd: whatever listens on the app port
+  on 127.0.0.1 gets what `tailscale serve` forwards, the device token and the Tailscale login included.
+  While monadd's door is up nobody else can bind the port (measured), but while monadd is stopped, before
+  it starts, or while the port is taken (monadd then only logs it and tries again), another program,
+  another user's included, can hold it and collect a phone's token, and later use it on loopback against
+  the real door. A machine key that the phone learns at pairing and that signs monadd's answers would
+  close this; it is planned before the phone's client is built (docs/status.md).
+- **Test mode's refusal follows HOME.** The default state directory is judged by the home directory, and
+  Bun's `os.homedir()` and `os.userInfo().homedir` both follow `HOME` (measured on 1.3.10). A monadd started
+  with `HOME` elsewhere, `MONAD_HOME` at the real `~/.monad` and `MONAD_APP_TEST=1` is not refused. Setting
+  all three takes someone who can run any program as the user anyway; the refusal is against accidents.
 - **The machine's name.** An HTTPS certificate from `tailscale serve` puts the machine's name in the public
   Certificate Transparency logs for good. Nothing in monadd switches that on; `monad device expose` does,
   only when the owner runs it, and says so before it asks.
@@ -328,9 +339,10 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
 - `packages/engine/test/devices.test.ts`, `app-config.test.ts`, `master-guard.test.ts`.
 - `apps/daemon/test/app-units.test.ts` (filters, nonces, limiter, signatures, connections, test mode),
   `app-pairing.test.ts` (every pairing rule on a hand-moved clock, expiry included),
-  `app-server.test.ts` (the listener in process on a real socket: the route table, 404s, filters, limits, slow
-  and large bodies, streams, revocation in flight, the token's one repeat, a signed device route, when the
-  listener runs, the taken port).
+  `app-server.test.ts` (the listener in process on a real socket: the route table, 404s, filters, Upgrade and
+  CONNECT, limits, slow and large bodies, a refusal that leaves a body unread, streams, revocation in flight,
+  the token's one repeat, a signed device route, a handler that fails later, when the listener runs, the
+  taken port).
 - `apps/daemon/test/app-door.test.ts`: a real monadd with `--app-port 0`, a temporary `MONAD_HOME` and test
   mode, and test phones (`apps/daemon/test/fixtures/test-phone.ts`, a phone with a software key for later
   milestones): the whole pairing, a second phone racing for the code, a token asked for early and by another
