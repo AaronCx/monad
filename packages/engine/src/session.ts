@@ -705,7 +705,9 @@ export class SessionManager {
    * gets. It is never asked a question, never handed a held one, never the
    * most recently active client, and replays nothing it did not ask for: no
    * event numbered `afterSeq` or less reaches the listener, also when that
-   * number is past the newest event (one of another database).
+   * number is past the newest event (one of another database), and none of
+   * the backlog, also one that was appended and waits to be handed out
+   * because the watch began inside a listener.
    * A listener that throws is skipped, like a dead subscriber.
    */
   watch(id: SessionId, afterSeq: number, listener: (event: EventRecord) => void): SessionWatch {
@@ -716,8 +718,9 @@ export class SessionManager {
       watchers = new Set();
       this.watchers.set(id, watchers);
     }
+    const floor = Math.max(afterSeq, through);
     const own = (event: EventRecord) => {
-      if (event.seq > afterSeq) {
+      if (event.seq > floor) {
         listener(event);
       }
     };

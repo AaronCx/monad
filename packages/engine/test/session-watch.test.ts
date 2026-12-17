@@ -229,6 +229,27 @@ describe("watch", () => {
     stop();
   });
 
+  test("a watch that begins while an appended event waits to be handed out gets it once", async () => {
+    const { manager, store } = setup();
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const got: number[] = [];
+    let opened = false;
+    const stop = manager.observe((change) => {
+      if (change.kind !== "event" || opened) {
+        return;
+      }
+      opened = true;
+      // Appended while this event is handed out: it waits for it. Then a watch begins, from this event on.
+      manager.appendEvent(record.id, "update", chunk(record.id, "inner"));
+      const watch = manager.watch(record.id, change.event.seq, (event) => got.push(event.seq));
+      got.push(...[...watch.backlog()].flat().map((event) => event.seq));
+    });
+    const outer = manager.appendEvent(record.id, "update", chunk(record.id, "outer")).seq;
+    expect(got).toEqual([outer + 1]);
+    expect(store.newestSeq(record.id)).toBe(outer + 1);
+    stop();
+  });
+
   test("a listener that throws breaks nothing", async () => {
     const { manager } = setup();
     const record = await manager.create({ cwd: "/tmp/repo" });
