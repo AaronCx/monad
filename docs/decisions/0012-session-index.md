@@ -56,5 +56,8 @@ and a search over what was said. None of this is in the log as such, and the log
 - A repository counts as touched when a call names a path in it, also when the call was then denied.
 - A link that is changed between the look at it and the look behind it is followed. That takes a program that already
   runs on the machine.
-- When even the settings of the FTS5 table are damaged, SQLite cannot remove it, and there is no search with that file.
+- Damage is noticed only when SQLite reports it. Some of it just gives no hits, until an append meets it: an index
+  without its list of parts does that in every version tried, one with empty blocks in 3.53.0.
+- When the inner tables of FTS5 are damaged as tables, or its settings are, SQLite cannot remove them, and there is no
+  search with that file. Nothing else is affected.
 - There is no route for the search yet. The route for titles is in `docs/architecture.md`.

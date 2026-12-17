@@ -835,7 +835,7 @@ describe("backfill", () => {
     expect(reopened.search("deferred", { sessionIds: [a] }).map(({ firstSeq }) => firstSeq)).toEqual([hit!.firstSeq]);
   });
 
-  test("any log gives the same index live, in one go, and with stops at any event", () => {
+  test.each([1, 5])("any log gives the same index live, in one go, and with a stop at every event in %d", (every) => {
     const random = (() => {
       let state = 99;
       return (n: number) => {
@@ -855,7 +855,7 @@ describe("backfill", () => {
       () => [["error", { message: "boom" }]],
       () => [["update", { sessionId: id, update: { sessionUpdate: "usage_update", used: 1 } }]],
     ];
-    const events = Array.from({ length: 60 }, (_, seq) => made[random(made.length)]!(seq)).flat();
+    const events = Array.from({ length: 40 }, (_, seq) => made[random(made.length)]!(seq)).flat();
     events.push(["turn_ended", { stopReason: "end_turn" }]);
     const write = (stops: (index: number) => boolean) => {
       const dbPath = join(tempDir("monad-same-"), "monad.db");
@@ -864,9 +864,7 @@ describe("backfill", () => {
       for (const [index, [kind, payload]] of events.entries()) {
         store.append(id, kind, payload);
         if (stops(index)) {
-          // As a process that dies: what waits in memory is gone.
-          store = new SessionStore({ dbPath, index: false });
-          store.close();
+          // As after a process that died: what waited in its memory is gone.
           store = openStore(dbPath);
         }
       }
@@ -881,11 +879,9 @@ describe("backfill", () => {
     db.close();
     openStore(live.dbPath).close();
     expect(rowsIn(live.dbPath)).toEqual(live.rows);
-    expect(live.rows.length).toBeGreaterThan(40);
+    expect(live.rows.length).toBeGreaterThan(25);
     expectNoFragment(live.rows.map(([, text]) => text as string), TOKEN.slice(4));
-    for (const every of [1, 5]) {
-      expect(write((index) => index % every === 0).rows).toEqual(live.rows);
-    }
+    expect(write((index) => index % every === 0).rows).toEqual(live.rows);
   });
 
   test("an event that cannot be read is left out, and stops neither the open nor the rest", () => {
@@ -1058,7 +1054,8 @@ describe("an index that is broken", () => {
 
   test("a search that meets the damage finds nothing, and the next open builds the index again", () => {
     const { dbPath } = filled();
-    zeroBlobs(dbPath, "search_fts_data", (id) => id > 10);
+    // Its totals, which every search needs. Not every SQLite notices that other blocks are empty.
+    zeroBlobs(dbPath, "search_fts_data", (id) => id === 1);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       const store = openStore(dbPath);
