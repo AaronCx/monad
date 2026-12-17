@@ -406,6 +406,23 @@ describe("a waiting message, judged again as it starts", () => {
     expect(promptsOf(store, record.id).map((prompt) => prompt.id)).toEqual(["long", "q2"]);
   });
 
+  test("a queue that a withdrawal empties is held no more, also when a revocation empties it", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo", mode: "fix" });
+    manager.submit(record.id, { ...message("long"), signed: true });
+    manager.submit(record.id, { ...message("q1"), signed: true });
+    manager.submit(record.id, { ...message("q2", "say q2", "device-2"), signed: true });
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    await manager.cancel(record.id);
+    backend.turns[0]?.end("cancelled");
+    await until(() => store.get(record.id)?.status === "idle", "the end of the cancelled turn");
+    manager.withdraw(record.id, "q1");
+    expect(manager.queue(record.id)).toMatchObject({ held: true, prompts: [{ promptId: "q2" }] });
+    manager.withdrawDevice("device-2");
+    expect(manager.queue(record.id)).toEqual({ held: false, prompts: [] });
+  });
+
   test("taking a message back after a restart lets the rest go on", async () => {
     const dbPath = join(newDir(), "monad.db");
     const first = open(dbPath);

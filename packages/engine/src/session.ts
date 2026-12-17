@@ -1059,6 +1059,7 @@ export class SessionManager {
         session.actedAfterCancel = true;
       }
     }
+    this.unholdEmpty(id);
     this.changed({ sessionId: id, kind: "queue" });
     if (decides && !session?.promptLock.held && this.store.writing.queueLength(id) > 0 && record.status !== "closed") {
       // After a restart the session is not live yet: the rest goes on all the same.
@@ -1073,9 +1074,17 @@ export class SessionManager {
   withdrawDevice(deviceId: string): number {
     const sessions = this.store.writing.withdrawDevice(deviceId);
     for (const id of sessions) {
+      this.unholdEmpty(id);
       this.changed({ sessionId: id, kind: "queue" });
     }
     return sessions.length;
+  }
+
+  /** A held queue that has nothing left to wait is held no more: nothing in it can run. */
+  private unholdEmpty(id: SessionId): void {
+    if (this.store.writing.queueLength(id) === 0) {
+      this.releaseHold(id, false);
+    }
   }
 
   /**
