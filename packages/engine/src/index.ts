@@ -2,6 +2,7 @@
 export * from "./auth.ts";
 export { containmentOf, isPathInside, resolvePhysicalPath } from "./containment.ts";
 export * from "./indexer.ts";
+export * from "./own-file.ts";
 export * from "./paths.ts";
 export * from "./playbooks/review.ts";
 export * from "./policy.ts";
