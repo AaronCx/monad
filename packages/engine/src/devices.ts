@@ -112,6 +112,8 @@ export class DeviceStore {
     }
     this.db = new Database(options.dbPath, { create: true, strict: true });
     this.db.exec("PRAGMA journal_mode = WAL;");
+    // Set, because macOS's SQLite has another default: a phone that was revoked stays so after a power cut.
+    this.db.exec("PRAGMA synchronous = FULL;");
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS app_devices (

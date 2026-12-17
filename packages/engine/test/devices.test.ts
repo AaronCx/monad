@@ -43,6 +43,11 @@ function pair(store: DeviceStore, name = "Test phone") {
 }
 
 describe("DeviceStore", () => {
+  test("every change waits for the disk, on every system", () => {
+    const { db } = openDevices() as unknown as { db: Database };
+    expect(db.query("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
+  });
+
   test("a minted token opens its device and nothing else", () => {
     const store = openDevices();
     const first = pair(store, "First");
