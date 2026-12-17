@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,9 @@ import {
   toolUpdate,
   usage,
 } from "./fixtures/log-events.ts";
+
+// The logs here have thousands of events, and each waits for the disk: 5 ms on Windows, more on a busy runner.
+setDefaultTimeout(60_000);
 
 /**
  * Pages of a session's log for the phone's chat (decision record 0014, milestone 3a): words of one message
@@ -214,8 +217,7 @@ describe("pages", () => {
       expect(pages[0]?.isFirst).toBe(true);
       expect(pages.slice(1).every((page) => !page.isFirst)).toBe(true);
     }
-    // Its log has thousands of events that each wait for the disk, 5 ms on Windows.
-  }, 60_000);
+  });
 
   test("a turn of more than 2,000 events is cut between whole tool calls", () => {
     const store = openStore();

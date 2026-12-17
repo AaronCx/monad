@@ -448,7 +448,8 @@ in between) sends it only where the phone may write now, and answers `not_writab
 at the folder's current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are
 checked out as git stores them) and with no install. `monad gc` removes such a copy of a closed session only when
 git sees no uncommitted or untracked work in it and no file the repository ignores (which `git worktree remove`
-without force would delete), with `git worktree remove` without force, and keeps its branch; a review's worktree
+without force would delete), its HEAD is a branch (commits on a detached one would go with it), and no file is
+marked as not to be looked at (skip-worktree, assume-unchanged), with `git worktree remove` without force, and keeps its branch; a review's worktree
 goes by force, as before; a chat's folder stays.
 
 **A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, declared `device+signature-in-fix`: the dispatcher asks

@@ -14,7 +14,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 1, titles and search | `app/titles-search` | merged (PR #47) |
 | 2, the door and the keys | `app/door` | merged (PR #51): see below |
 | 3a, reading | `app/sessions` | reviewed, its findings fixed and checked again: see below |
-| 3b, writing | `app/writing` | built from `1602c05`, reviewed twice, its findings fixed: see below |
+| 3b, writing | `app/writing` | reviewed twice, its findings fixed and checked again: see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
 | 6b, the screens | `app/screens` | being built and tested on simulators |
 | 4, 5, 7 to 10 | | not started |
@@ -168,7 +168,14 @@ New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packag
 
 ### Limits that remain
 
-- Reviewed twice; the fixes of those reviews were not reviewed again.
+- Reviewed twice, and the fixes checked by a third agent. It found all ten findings of bar A closed and two new
+  ones: a cancel that came before the vendor had the message was lost, and gc took a copy whose commits were on no
+  branch or whose changes git was told not to see. Both are fixed, each with a test that failed before; those two
+  fixes have had no other reader.
+- The process that runs a session is known by its pid alone. After a reboot another program can have it, and the
+  session then reads as running, and a cancel does nothing, until the next message (bar B, with milestone 4).
+- In fix mode, an unsigned message from before holds the queue in front of signed ones, and the phone cannot see
+  which one it is, because the queue does not say what was signed (bar B, with milestone 4).
 - Never run on Windows or Linux; CI will tell. A Windows short name is tested on a fake file system only.
 - Never run with the real `claude-agent-acp`: its config options are those the research read in 0.117.1, played by
   the fake agent.

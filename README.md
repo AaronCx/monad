@@ -17,8 +17,9 @@ deterministic check engine in `packages/checks`, served to every session as the 
 server; git worktrees; `monad review <pr>` and `monad checks`. R1 so far: monad's own agent loop
 (the native loop, below), and Windows next to macOS and Linux in CI, not yet tried on a Windows PC
 outside it. Begun beyond R1: an iPhone app (below), of which the phone's door in monadd, pairing, the
-app's engine and reading sessions have landed, and writing to them is built. Interfaces and storage are still unstable, there are no
-packaged releases yet (build from source with `bun run build`), and the rest of the roadmap past R1 does not exist.
+app's engine, reading sessions and writing to them have landed. Interfaces and storage are still unstable,
+there are no packaged releases yet (build from source with `bun run build`), and the rest of the roadmap past
+R1 does not exist.
 `docs/status.md` says where the work stands, `docs/architecture.md` how it is built.
 
 ## How it works
@@ -158,7 +159,7 @@ is no server of ours in between.
 | Pairing, and a listener in monadd for paired phones only | landed |
 | `ios/MonadKit`, the app's engine: live conversations, signed answers, the phone's copy | landed |
 | Reading over the phone's API: the list, live conversations, older pages, search, title, pin, archive | landed |
-| Writing over the phone's API: start a session in a folder you registered, its own copy or a plain chat; messages and their queue; stop, close | built, in review |
+| Writing over the phone's API: start a session in a folder you registered, its own copy or a plain chat; messages and their queue; stop, close | landed |
 | The screens, for iPhone and iPhone Duo (iOS 27.1 or later) | being built |
 | Questions, a change of model, and usage over the phone's API | next |
 
