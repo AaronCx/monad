@@ -1,7 +1,7 @@
 # monad status
 
 Updated 2026-12-17: R1 after Unit 4; of the phone app, pairing, the engine of the app and reading have landed, and
-its screens are being built. The R1 brief and the app's brief are the plans; this file is where the work
+its screens have landed. The R1 brief and the app's brief are the plans; this file is where the work
 stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 
 # The phone app
@@ -15,7 +15,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 2, the door and the keys | `app/door` | merged (PR #51): see below |
 | 3a, reading | `app/sessions` | reviewed, its findings fixed and checked again: see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
-| 6b, the screens | `app/screens` | being built and tested on simulators |
+| 6b, the screens | `app/screens` | built, reviewed and tested on simulators; a real phone and a first build are still to come |
 | 3b to 5, 7 to 10 | | not started |
 
 ## Milestone 3a: reading
