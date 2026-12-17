@@ -216,18 +216,26 @@ export function branchOf(root: string, path: PathFlavor = nodePath): string | un
   try {
     let gitDir = path.join(root, ".git");
     if (lstatSync(gitDir).isFile()) {
-      const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(readSmall(gitDir))?.[1];
-      if (pointer === undefined) {
+      const pointer = lineAfter(readSmall(gitDir), "gitdir:");
+      if (pointer === undefined || pointer === "") {
         return undefined;
       }
       gitDir = path.resolve(root, pointer);
     }
-    const head = readSmall(path.join(gitDir, "HEAD"));
-    const ref = /^ref: refs\/heads\/(.+?)\s*$/.exec(head)?.[1];
-    return ref;
+    const ref = lineAfter(readSmall(path.join(gitDir, "HEAD")), "ref: refs/heads/");
+    return ref === "" ? undefined : ref;
   } catch {
     return undefined;
   }
+}
+
+/** What follows `prefix` on the first line that starts with it, trimmed. */
+function lineAfter(text: string, prefix: string): string | undefined {
+  return text
+    .split("\n")
+    .find((line) => line.startsWith(prefix))
+    ?.slice(prefix.length)
+    .trim();
 }
 
 /** A small regular file's text; anything else throws, without waiting on a pipe. */
