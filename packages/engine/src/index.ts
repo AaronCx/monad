@@ -13,5 +13,6 @@ export * from "./proxy.ts";
 export * from "./repos.ts";
 export * from "./session.ts";
 export * from "./store.ts";
+export * from "./summary.ts";
 export * from "./transport/index.ts";
 export * from "./worktree.ts";

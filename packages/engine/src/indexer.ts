@@ -82,16 +82,19 @@ const PROVENANCE_HEADER = /^\[message from (?:monad session |the human\b)/;
 const PLACEHOLDER_START = "[REDACTED:";
 
 /**
- * Cuts a title to MAX_DERIVED_TITLE_LENGTH code points, nothing appended. A
- * cut that lands inside a redaction placeholder drops the partial
- * placeholder, so a title never ends in half of one.
+ * Cuts a shown line to `max` code points, nothing appended. A cut that lands
+ * inside a redaction placeholder drops the partial placeholder, so a title or
+ * the last line of a session never ends in half of one.
  */
-function cutTitle(line: string): string {
-  const points = Array.from(line);
-  if (points.length <= MAX_DERIVED_TITLE_LENGTH) {
+export function cutShownLine(line: string, max: number): string {
+  if (line.length <= max) {
     return line;
   }
-  const cut = points.slice(0, MAX_DERIVED_TITLE_LENGTH).join("");
+  const points = Array.from(line);
+  if (points.length <= max) {
+    return line;
+  }
+  const cut = points.slice(0, max).join("");
   // `cut` is a prefix of `line`, so an index into one is an index into both.
   const open = cut.lastIndexOf("[");
   if (open !== -1 && !cut.includes("]", open) && line.startsWith(PLACEHOLDER_START, open)) {
@@ -135,7 +138,7 @@ export function deriveTitle(payload: unknown): string | undefined {
     if (shown.length === 0 || PROVENANCE_HEADER.test(shown)) {
       continue;
     }
-    const title = cutTitle(shown);
+    const title = cutShownLine(shown, MAX_DERIVED_TITLE_LENGTH);
     if (title.length > 0) {
       return title;
     }

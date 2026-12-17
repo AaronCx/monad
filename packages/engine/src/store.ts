@@ -19,6 +19,7 @@ import {
 import { deriveTitle, type IndexRow, SessionIndexer, snippetOf, toFtsQuery } from "./indexer.ts";
 import { monadStateDir } from "./paths.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
+import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
 
 export interface SessionStoreOptions {
   /** Database file path. Defaults to ~/.monad/monad.db. Injectable for tests. */
@@ -145,6 +146,109 @@ interface EventRow {
   payload: string;
 }
 
+/** One row of the list of sessions: its record's columns that a list shows, and session_summary's. */
+interface ListingRow {
+  id: string;
+  backend: string;
+  mode: string;
+  status: string;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+  pinned: number | null;
+  archived: number | null;
+  version: number | null;
+  seq: number | null;
+  last_line: string | null;
+  context_used: number | null;
+  context_size: number | null;
+  outcome: string | null;
+  commands_seq: number | null;
+  config_seq: number | null;
+}
+
+/** A session as a list shows it: no path, nothing a policy reads (decision record 0014, milestone 3a). */
+export interface SessionListing {
+  id: SessionId;
+  backend: string;
+  /** As stored; a newer monad's mode is passed on as it is. */
+  mode: string;
+  status: string;
+  title?: string;
+  createdAt: string;
+  /** The last activity: every event, and a change of status or mode; never a title, a pin or an archive. */
+  updatedAt: string;
+  pinned: boolean;
+  archived: boolean;
+  summary: LogSummary;
+}
+
+/** Where a page of the list goes on from: the last listing of the page before. */
+export interface ListingCursor {
+  updatedAt: string;
+  id: SessionId;
+}
+
+export interface ListSessionsOptions {
+  /** Archived sessions only, or only those that are not. */
+  archived: boolean;
+  /** After this one, in the list's order. */
+  after?: ListingCursor;
+  limit: number;
+}
+
+/**
+ * An event as read for a reader of the log. `payload` is undefined when the row cannot be read; `kind` is
+ * whatever the row says, also a kind of a newer monad.
+ */
+export interface LoggedEvent {
+  seq: number;
+  sessionId: SessionId;
+  ts: string;
+  kind: string;
+  payload?: unknown;
+  /** The payload's JSON as stored, for a size without serializing it again. */
+  size: number;
+}
+
+/** Events per query of a reader that goes through a whole log. */
+export const LOG_READ_BATCH = 500;
+
+const LISTING_SELECT = `SELECT s.id, s.backend, s.mode, s.status, s.title, s.created_at, s.updated_at, s.pinned, s.archived,
+    m.version, m.seq, m.last_line, m.context_used, m.context_size, m.outcome, m.commands_seq, m.config_seq
+  FROM sessions s LEFT JOIN session_summary m ON m.session_id = s.id`;
+
+function rowToLogged(row: EventRow): LoggedEvent {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(row.payload);
+  } catch {
+    payload = undefined;
+  }
+  return { seq: row.seq, sessionId: row.session_id, ts: row.ts, kind: row.kind, payload, size: row.payload.length };
+}
+
+function rowToSummary(row: {
+  seq: number;
+  last_line: string | null;
+  context_used: number | null;
+  context_size: number | null;
+  outcome: string | null;
+  commands_seq: number | null;
+  config_seq: number | null;
+}): LogSummary {
+  return {
+    seq: row.seq,
+    ...(row.last_line === null ? {} : { lastLine: row.last_line }),
+    ...(row.context_used === null || row.context_size === null
+      ? {}
+      : { context: { used: row.context_used, size: row.context_size } }),
+    ...(row.outcome === "ok" || row.outcome === "failed" ? { outcome: row.outcome as TurnOutcome } : {}),
+    ...(row.commands_seq === null ? {} : { commandsSeq: row.commands_seq }),
+    ...(row.config_seq === null ? {} : { configSeq: row.config_seq }),
+  };
+}
+
 function rowToSession(row: SessionRow): SessionRecord {
   return StoredSessionRecordSchema.parse({
     id: row.id,
@@ -217,6 +321,13 @@ export class SessionStore {
   /** False also when this SQLite has no FTS5: titles and repositories work without it. */
   private searchable = false;
   private readonly indexCache = new Map<SessionId, IndexCache>();
+  /**
+   * The summaries of the sessions appended to since the open (summary.ts). They are what the list reads for
+   * those sessions, because a streamed word is kept here and not in session_summary.
+   */
+  private readonly trackers = new Map<SessionId, SummaryTracker>();
+  /** False once writing session_summary failed: until the next open, which builds it again, only memory has it. */
+  private summarized = true;
 
   constructor(options: SessionStoreOptions = {}) {
     this.repos = options.repoResolver ?? new RepoResolver();
@@ -279,6 +390,9 @@ export class SessionStore {
       ["title_source", "TEXT"],
       ["parent_id", "TEXT"],
       ["spawn_depth", "INTEGER"],
+      // The phone's marks (decision record 0014): set by a person, never derived, never activity.
+      ["pinned", "INTEGER"],
+      ["archived", "INTEGER"],
     ];
     for (const [column, type] of columns) {
       try {
@@ -295,6 +409,136 @@ export class SessionStore {
         this.stopIndexing(error);
       }
     }
+    try {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS session_summary (
+          session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+          version INTEGER NOT NULL,
+          seq INTEGER NOT NULL,
+          last_line TEXT,
+          context_used INTEGER,
+          context_size INTEGER,
+          outcome TEXT,
+          commands_seq INTEGER,
+          config_seq INTEGER
+        );
+      `);
+      this.catchUpSummaries();
+    } catch (error) {
+      this.stopSummaries(error);
+    }
+  }
+
+  /**
+   * Brings session_summary up to the log: every session whose row is missing, of another version, or behind
+   * its newest event (a process that stopped while text streamed, or a monad that predates the table) has
+   * the events after its row fed through the tracker that append() uses. Runs at open, when no turn can be
+   * going on, so text that waited is taken as ended. Returns how many sessions it brought up.
+   */
+  catchUpSummaries(): number {
+    if (!this.summarized) {
+      return 0;
+    }
+    const behind = this.db
+      .query<{ id: string }, { version: number }>(
+        `SELECT s.id AS id FROM sessions s LEFT JOIN session_summary m ON m.session_id = s.id
+         WHERE m.session_id IS NULL OR m.version != $version
+            OR m.seq < COALESCE((SELECT MAX(seq) FROM events e WHERE e.session_id = s.id), 0)`,
+      )
+      .all({ version: SUMMARY_VERSION });
+    for (const { id } of behind) {
+      this.trackers.delete(id);
+      const tracker = this.savedTracker(id);
+      for (let after = tracker.seq; ; ) {
+        const rows = this.db
+          .query<EventRow, { id: string; after: number; limit: number }>(
+            `SELECT seq, session_id, ts, kind, payload FROM events
+             WHERE session_id = $id AND seq > $after ORDER BY seq ASC LIMIT $limit`,
+          )
+          .all({ id, after, limit: LOG_READ_BATCH });
+        const last = rows.at(-1);
+        if (last === undefined) {
+          break;
+        }
+        for (const row of rows) {
+          // One that cannot be read says nothing, but it is in the log and ends the text before it.
+          const { seq, kind, payload } = rowToLogged(row);
+          tracker.feed({ seq, kind: payload === undefined ? "update" : kind, payload: payload ?? null });
+        }
+        after = last.seq;
+      }
+      tracker.settle();
+      this.writeSummary(id, tracker.saved());
+    }
+    return behind.length;
+  }
+
+  /** The summary that session_summary holds for a session, or a fresh one. */
+  private savedTracker(sessionId: SessionId): SummaryTracker {
+    const row = this.db
+      .query<
+        {
+          version: number;
+          seq: number;
+          last_line: string | null;
+          context_used: number | null;
+          context_size: number | null;
+          outcome: string | null;
+          commands_seq: number | null;
+          config_seq: number | null;
+        },
+        { sessionId: string }
+      >("SELECT * FROM session_summary WHERE session_id = $sessionId")
+      .get({ sessionId });
+    return new SummaryTracker(row && row.version === SUMMARY_VERSION ? rowToSummary(row) : { seq: 0 });
+  }
+
+  /** The tracker append() feeds: in memory once a session was appended to. */
+  private tracker(sessionId: SessionId): SummaryTracker {
+    let tracker = this.trackers.get(sessionId);
+    if (!tracker) {
+      try {
+        tracker = this.savedTracker(sessionId);
+      } catch {
+        // The table cannot be read: what memory sees from here on, after the newest event.
+        tracker = new SummaryTracker({ seq: this.lastSeq(sessionId) });
+      }
+      this.trackers.set(sessionId, tracker);
+    }
+    return tracker;
+  }
+
+  private writeSummary(sessionId: SessionId, summary: LogSummary): void {
+    this.db
+      .query(
+        `INSERT INTO session_summary
+           (session_id, version, seq, last_line, context_used, context_size, outcome, commands_seq, config_seq)
+         VALUES ($sessionId, $version, $seq, $lastLine, $used, $size, $outcome, $commandsSeq, $configSeq)
+         ON CONFLICT (session_id) DO UPDATE SET
+           version = excluded.version, seq = excluded.seq, last_line = excluded.last_line,
+           context_used = excluded.context_used, context_size = excluded.context_size, outcome = excluded.outcome,
+           commands_seq = excluded.commands_seq, config_seq = excluded.config_seq`,
+      )
+      .run({
+        sessionId,
+        version: SUMMARY_VERSION,
+        seq: summary.seq,
+        lastLine: summary.lastLine ?? null,
+        used: summary.context?.used ?? null,
+        size: summary.context?.size ?? null,
+        outcome: summary.outcome ?? null,
+        commandsSeq: summary.commandsSeq ?? null,
+        configSeq: summary.configSeq ?? null,
+      });
+  }
+
+  /**
+   * Writing session_summary failed. The summaries rest in memory until the next open, which builds the table
+   * again from the log; sessions go on without it. Never a reason to fail an append.
+   */
+  private stopSummaries(error: unknown): void {
+    this.summarized = false;
+    console.warn(`monad: the summaries of sessions failed and rest until the next start (${reasonOf(error)})`);
   }
 
   /**
@@ -452,43 +696,66 @@ export class SessionStore {
   private write(sessionId: SessionId, kind: EventKind, payload: unknown): EventRecord {
     const ts = new Date().toISOString();
     const json = JSON.stringify(payload ?? null);
-    const write = (index: boolean): EventRecord =>
-      this.db.transaction(() => {
-        const row = this.db
-          .query<{ seq: number }, { sessionId: string; ts: string; kind: string; payload: string }>(
-            `INSERT INTO events (session_id, ts, kind, payload)
-             VALUES ($sessionId, $ts, $kind, $payload)
-             RETURNING seq`,
-          )
-          .get({ sessionId, ts, kind, payload: json });
-        if (!row) {
-          throw new Error(`append failed for session ${sessionId}`);
-        }
-        this.touch(sessionId);
-        const event: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
-        if (index) {
-          const cache = this.indexCache.get(sessionId);
-          if (cache) {
-            this.indexEvents(sessionId, cache, [event]);
-          } else {
-            this.catchUp(sessionId);
+    const tracker = this.tracker(sessionId);
+    const write = (index: boolean, summary: boolean): EventRecord => {
+      // The tracker goes back with the transaction: a write that is made again must not take an event twice.
+      const restore = tracker.snapshot();
+      try {
+        return this.db.transaction(() => {
+          const row = this.db
+            .query<{ seq: number }, { sessionId: string; ts: string; kind: string; payload: string }>(
+              `INSERT INTO events (session_id, ts, kind, payload)
+               VALUES ($sessionId, $ts, $kind, $payload)
+               RETURNING seq`,
+            )
+            .get({ sessionId, ts, kind, payload: json });
+          if (!row) {
+            throw new Error(`append failed for session ${sessionId}`);
           }
-        }
-        return event;
-      })();
-    if (!this.indexed) {
-      return write(false);
+          this.touch(sessionId);
+          const event: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
+          if (index) {
+            const cache = this.indexCache.get(sessionId);
+            if (cache) {
+              this.indexEvents(sessionId, cache, [event]);
+            } else {
+              this.catchUp(sessionId);
+            }
+          }
+          // A streamed word stays in memory; anything else keeps the row at the event (summary.ts).
+          if (tracker.feed(event) || kind !== "update") {
+            if (summary) {
+              this.writeSummary(sessionId, tracker.saved());
+            }
+          }
+          return event;
+        })();
+      } catch (error) {
+        restore();
+        throw error;
+      }
+    };
+    const summary = this.summarized;
+    if (!this.indexed && !summary) {
+      return write(false, false);
     }
     try {
-      return write(true);
+      return write(this.indexed, summary);
     } catch (error) {
       // What waits in memory may be ahead of what was rolled back.
       this.indexCache.delete(sessionId);
       if (isLock(error)) {
         throw error; // Another program writes. The index is not to blame, and the next append catches up.
       }
-      const event = write(false);
-      this.stopIndexing(error);
+      // Once more without what is derived. When that works, the index or the summaries were to blame, and
+      // both rest until the next open builds them again; memory still has every summary of this run.
+      const event = write(false, false);
+      if (this.indexed) {
+        this.stopIndexing(error);
+      }
+      if (summary) {
+        this.stopSummaries(error);
+      }
       return event;
     }
   }
@@ -587,6 +854,108 @@ export class SessionStore {
       .query<SessionRow, { id: string }>("SELECT * FROM sessions WHERE id = $id")
       .get({ id });
     return row ? rowToSession(row) : undefined;
+  }
+
+  /**
+   * Sessions as a list shows them, newest activity first (updated_at, then id), from the sessions table and
+   * session_summary, with what streams right now from memory. Reads no log.
+   */
+  listSessions(options: ListSessionsOptions): SessionListing[] {
+    const where = ["COALESCE(s.archived, 0) = $archived"];
+    const params: Record<string, string | number> = { archived: options.archived ? 1 : 0, limit: options.limit };
+    if (options.after !== undefined) {
+      where.push("(s.updated_at < $updatedAt OR (s.updated_at = $updatedAt AND s.id < $id))");
+      params.updatedAt = options.after.updatedAt;
+      params.id = options.after.id;
+    }
+    return this.db
+      .query<ListingRow, Record<string, string | number>>(
+        `${LISTING_SELECT} WHERE ${where.join(" AND ")} ORDER BY s.updated_at DESC, s.id DESC LIMIT $limit`,
+      )
+      .all(params)
+      .map((row) => this.rowToListing(row));
+  }
+
+  /** One session as a list shows it. */
+  listing(id: SessionId): SessionListing | undefined {
+    const row = this.db.query<ListingRow, { id: string }>(`${LISTING_SELECT} WHERE s.id = $id`).get({ id });
+    return row ? this.rowToListing(row) : undefined;
+  }
+
+  /** What session_summary and memory have of a session's log; undefined for a session that does not exist. */
+  summaryOf(id: SessionId): LogSummary | undefined {
+    return this.listing(id)?.summary;
+  }
+
+  private rowToListing(row: ListingRow): SessionListing {
+    const tracker = this.trackers.get(row.id);
+    let summary: LogSummary;
+    if (tracker) {
+      summary = tracker.summary();
+    } else if (row.seq !== null && row.version === SUMMARY_VERSION) {
+      summary = rowToSummary({ ...row, seq: row.seq });
+    } else {
+      // No row: the summaries rest. The newest event is still known.
+      summary = { seq: this.lastSeq(row.id) };
+    }
+    return {
+      id: row.id,
+      backend: row.backend,
+      mode: row.mode,
+      status: row.status,
+      ...(row.title === null ? {} : { title: row.title }),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      pinned: row.pinned === 1,
+      archived: row.archived === 1,
+      summary,
+    };
+  }
+
+  /**
+   * Pins or archives a session, or takes either back. Neither is activity: updated_at stays. False for a
+   * session that does not exist.
+   */
+  setMarks(id: SessionId, marks: { pinned?: boolean; archived?: boolean }): boolean {
+    if (this.db.query("SELECT 1 FROM sessions WHERE id = $id").get({ id }) === null) {
+      return false;
+    }
+    this.db.transaction(() => {
+      if (marks.pinned !== undefined) {
+        this.db.query("UPDATE sessions SET pinned = $value WHERE id = $id").run({ id, value: marks.pinned ? 1 : 0 });
+      }
+      if (marks.archived !== undefined) {
+        this.db.query("UPDATE sessions SET archived = $value WHERE id = $id").run({ id, value: marks.archived ? 1 : 0 });
+      }
+    })();
+    return true;
+  }
+
+  /** A session's events before `before`, newest first, at most `limit`: for pages, which go back from the end. */
+  eventsBefore(sessionId: SessionId, before: number, limit: number): LoggedEvent[] {
+    return this.db
+      .query<EventRow, { sessionId: string; before: number; limit: number }>(
+        `SELECT seq, session_id, ts, kind, payload FROM events
+         WHERE session_id = $sessionId AND seq < $before ORDER BY seq DESC LIMIT $limit`,
+      )
+      .all({ sessionId, before, limit })
+      .map(rowToLogged);
+  }
+
+  /** A session's events after `after` and up to `through`, oldest first, at most `limit`. */
+  eventsAfter(sessionId: SessionId, after: number, through: number, limit: number): LoggedEvent[] {
+    return this.db
+      .query<EventRow, { sessionId: string; after: number; through: number; limit: number }>(
+        `SELECT seq, session_id, ts, kind, payload FROM events
+         WHERE session_id = $sessionId AND seq > $after AND seq <= $through ORDER BY seq ASC LIMIT $limit`,
+      )
+      .all({ sessionId, after, through, limit })
+      .map(rowToLogged);
+  }
+
+  /** The number of a session's newest event, 0 for none. */
+  newestSeq(sessionId: SessionId): number {
+    return this.trackers.get(sessionId)?.seq ?? this.lastSeq(sessionId);
   }
 
   setStatus(id: SessionId, status: SessionStatus): void {
@@ -849,6 +1218,7 @@ export class SessionStore {
   /** Checkpoints the WAL and closes the database. */
   close(): void {
     this.indexCache.clear();
+    this.trackers.clear();
     this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     this.db.close();
   }
