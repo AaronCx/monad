@@ -20,11 +20,11 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         for cut in [1, 9, 14, 20, 30, events.count - 1] {
             try MachineStore.remove(file)
             var store: MachineStore? = try MachineStore(file: file)
-            _ = try await store?.begin("s", with: EventPage(events: Array(events[..<cut]), isFirst: true))
+            await store?.begin("s", with: EventPage(events: Array(events[..<cut]), isFirst: true))
             store = nil
             let again = try MachineStore(file: file)
             #expect(try await again.place(of: "s") == .init(cursor: events[cut - 1].seq, hasStart: true))
-            _ = try await again.apply(Array(events[cut...]), to: "s")
+            try await again.apply(Array(events[cut...]), to: "s")
             #expect(try await again.rows(of: "s") == build(events), "ended after \(cut)")
             #expect(try await again.context(of: "s") == ContextUse(used: 42249, size: 1_000_000))
             #expect(try await again.commands(of: "s")?.map(\.name) == ["compact", "review"])
@@ -34,15 +34,15 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
     @Test func whatWasNotSavedIsNotCountedAsThere() async throws {
         let file = temporaryFile()
         var store: MachineStore? = try MachineStore(file: file)
-        _ = try await store?.begin("s", with: EventPage(events: [asks(1, "go")], isFirst: true))
+        await store?.begin("s", with: EventPage(events: [asks(1, "go")], isFirst: true))
         #expect(try await store?.apply([says(2, "one")], to: "s").count == 1)
         try await store?.save(session: "s")
-        _ = try await store?.apply([says(3, " two")], to: "s")
+        try await store?.apply([says(3, " two")], to: "s")
         #expect(try await store?.place(of: "s")?.cursor == 3)
         store = nil
         let again = try MachineStore(file: file)
         #expect(try await again.place(of: "s")?.cursor == 2)
-        _ = try await again.apply([says(3, " two"), says(4, " three")], to: "s")
+        try await again.apply([says(3, " two"), says(4, " three")], to: "s")
         #expect(try await again.rows(of: "s").last?.content == .agent(text: "one two three", messageId: "m1"))
     }
 
@@ -52,10 +52,10 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         for turn in Int64(1)...400 {
             events += [asks(turn * 10, "ask \(turn)"), calls(turn * 10 + 1, "t\(turn)"), says(turn * 10 + 2, "x")]
         }
-        _ = try await store.begin("s", with: EventPage(events: Array(events[900...]), isFirst: false))
+        await store.begin("s", with: EventPage(events: Array(events[900...]), isFirst: false))
         #expect(try await store.rows(of: "s", limit: 3).map(\.position) == [4000, 4001, 4002])
         // Pages may overlap: what is there stays as it is.
-        #expect(try await store.prepend(EventPage(events: Array(events[300..<910]), isFirst: false), to: "s").count == 600)
+        #expect(try await store.prepend(EventPage(events: Array(events[300..<910]), isFirst: false), to: "s").rows.count == 600)
         #expect(try await store.place(of: "s")?.hasStart == false)
         _ = try await store.prepend(EventPage(events: Array(events[..<300]), isFirst: true), to: "s")
         #expect(try await store.place(of: "s") == .init(cursor: 4002, hasStart: true))
@@ -71,18 +71,18 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
             events += [says(step * 10, "step \(step)", "m\(step)"), calls(step * 10 + 1, "t\(step)"), calls(step * 10 + 2, "t\(step)", ["status": "completed"], isNew: false)]
         }
         let store = try MachineStore()
-        _ = try await store.begin("s", with: EventPage(events: Array(events[91...]), isFirst: false, startsInTurn: true))
+        await store.begin("s", with: EventPage(events: Array(events[91...]), isFirst: false, startsInTurn: true))
         _ = try await store.prepend(EventPage(events: Array(events[..<91]), isFirst: true), to: "s")
         #expect(try await store.rows(of: "s") == build(events))
         // The turn goes on with what was said at its beginning.
-        _ = try await store.apply([calls(9000, "t3", ["title": "late"], isNew: false)], to: "s")
+        try await store.apply([calls(9000, "t3", ["title": "late"], isNew: false)], to: "s")
         guard case .tool(let call)? = try await store.rows(of: "s").first(where: { $0.key == "t3" })?.content else { throw Unexpected("no call") }
         #expect(call.title == "late")
     }
 
     @Test func theListIsTheNewestFirstAndKeepsItsConversations() async throws {
         let store = try MachineStore()
-        _ = try await store.begin("b", with: EventPage(events: [asks(1, "go")], isFirst: true))
+        await store.begin("b", with: EventPage(events: [asks(1, "go")], isFirst: true))
         try await store.save([summary("a", at: "2026-12-01T00:00:00Z"), summary("b", at: "2026-12-03T00:00:00Z"), summary("c", at: "2026-12-02T00:00:00Z")])
         #expect(try await store.sessions().map(\.id) == ["b", "c", "a"])
         #expect(try await store.place(of: "b")?.cursor == 1)
@@ -90,17 +90,38 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         try await store.forget(session: "b")
         #expect(try await store.sessions().map(\.id) == ["c", "a"])
         #expect(try await store.rows(of: "b") == [])
+        // Nothing can be added to what is not there.
+        await #expect(throws: MachineStore.Missing()) { try await store.apply([says(2, "x")], to: "b") }
+        try await store.save(draft: "unsent", for: "c")
+        try await store.forget(session: "c")
+        #expect(try await store.draft(for: "c") == "")
+    }
+
+    @Test func whatIsForgottenIsInNoFile() async throws {
+        let file = temporaryFile()
+        let store = try MachineStore(file: file)
+        await store.begin("s", with: EventPage(events: [asks(1, "pineapple")], isFirst: true))
+        try await store.save(draft: "pineapple", for: "s")
+        func isThere() throws -> Bool {
+            let folder = file.deletingLastPathComponent()
+            return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains {
+                try Data(contentsOf: $0).range(of: Data("pineapple".utf8)) != nil
+            }
+        }
+        #expect(try isThere())
+        try await store.forget(session: "s")
+        #expect(try !isThere())
     }
 
     @Test func theOldestConversationsGoWhenSpaceIsShort() async throws {
         let store = try MachineStore()
         let text = String(repeating: "word ", count: 2000)
         for id in ["a", "b", "c"] {
-            _ = try await store.begin(id, with: EventPage(events: [asks(1, text)], isFirst: true))
+            await store.begin(id, with: EventPage(events: [asks(1, text)], isFirst: true))
             if id != "c" { try await store.release(id) }
             try await Task.sleep(for: .milliseconds(5))
         }
-        _ = try await store.apply([], to: "a")
+        try await store.apply([], to: "a")
         try await store.release("a")
         let size = try await store.size()
         try await store.trim(to: size - 1)
@@ -129,10 +150,62 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(try await store.sessions().count == 1)
     }
 
+    /// Damage that shows only later: the store begins with a new file, and says that the conversation is gone.
+    @Test(arguments: [true, false]) func aFileThatIsDamagedLaterIsMadeAnewToo(isOpen: Bool) async throws {
+        let file = temporaryFile()
+        var store: MachineStore? = try MachineStore(file: file)
+        let long = (1...400).map { asks($0, "\($0) " + String(repeating: "word ", count: 200)) }
+        await store?.begin("s", with: EventPage(events: long, isFirst: true))
+        try await store?.save([summary("s")])
+        try await store?.release("s")
+        store = nil
+        let handle = try FileHandle(forUpdating: file)
+        let size = try handle.seekToEnd()
+        for page in stride(from: UInt64(4096 * 3), to: size, by: 4096 * 2) {
+            try handle.seek(toOffset: page)
+            try handle.write(contentsOf: Data(repeating: 0xA5, count: 4096))
+        }
+        try handle.close()
+        let again = try MachineStore(file: file)
+        if isOpen {
+            await #expect(throws: MachineStore.Missing.self) { try await again.apply([says(401, "more")], to: "s") }
+        } else {
+            _ = try? await again.rows(of: "s", limit: 1000)
+        }
+        #expect(try await again.place(of: "s") == nil)
+        // And it works.
+        await again.begin("s", with: EventPage(events: [asks(1, "go")], isFirst: true))
+        try await again.save([summary("s")])
+        #expect(try await again.rows(of: "s").count == 1)
+        let third = try await { try await again.release("s"); return try await again.sessions() }()
+        #expect(third.map(\.id) == ["s"])
+    }
+
+    /// A full disk takes nothing, and everything goes on in memory.
+    @Test func aFullDiskHidesNothing() async throws {
+        let store = try MachineStore(file: temporaryFile())
+        let turns = { (range: ClosedRange<Int64>) in range.map { asks($0, "\($0) " + String(repeating: "word ", count: 300)) } }
+        await store.begin("s", with: EventPage(events: turns(101...200), isFirst: false))
+        try await store.fill()
+        await #expect(throws: (any Error).self) { try await store.save(draft: String(repeating: "x", count: 1 << 20), for: "d") }
+        #expect(try await store.apply(turns(201...400), to: "s").count == 200)
+        #expect(try await store.prepend(EventPage(events: turns(1...100), isFirst: true), to: "s").rows.count == 100)
+        #expect(try await store.rows(of: "s", limit: 1000).map(\.position) == Array(1...400))
+        #expect(try await store.rows(of: "s", before: 51, limit: 10).map(\.position) == Array(41...50))
+        #expect(try await store.place(of: "s") == .init(cursor: 400, hasStart: true))
+        // A conversation that was never here opens too.
+        #expect(await store.begin("t", with: EventPage(events: turns(1...200), isFirst: true)).count == 200)
+        #expect(try await store.rows(of: "t", limit: 1000).count == 200)
+        // With room again all of it is saved.
+        try await store.fill(isFull: false)
+        try await store.release("s")
+        #expect(try await store.rows(of: "s", limit: 1000).map(\.position) == Array(1...400))
+    }
+
     @Test func forgettingAMachineLeavesNothing() async throws {
         let file = temporaryFile()
         var store: MachineStore? = try MachineStore(file: file)
-        _ = try await store?.begin("s", with: EventPage(events: [asks(1, "go")], isFirst: true))
+        await store?.begin("s", with: EventPage(events: [asks(1, "go")], isFirst: true))
         store = nil
         try MachineStore.remove(file)
         #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path()) == [])
@@ -234,7 +307,7 @@ private actor Machine: SessionSource {
         let events = long(30)
         let store = try MachineStore()
         // The phone has the first turns, and the machine went on since.
-        _ = try await store.begin("s", with: EventPage(events: Array(events[..<48]), isFirst: true))
+        await store.begin("s", with: EventPage(events: Array(events[..<48]), isFirst: true))
         let machine = Machine(events, seed: seed)
         let feed = SessionFeed(session: "s", source: machine, store: store, clock: ContinuousClock(), backoff: quick(), gather: .milliseconds(1), saveEvery: .zero)
         let seen = Collector(feed.news)
@@ -268,7 +341,7 @@ private actor Machine: SessionSource {
         var oldest = try #require(expected.suffix(39).first?.position)
         var all = Array(expected.suffix(39))
         while true {
-            let older = try await feed.older(than: oldest)
+            let older = try await feed.older(than: oldest).rows
             guard let first = older.first else { break }
             #expect(older.allSatisfy { $0.position < oldest })
             all = older + all
@@ -276,9 +349,97 @@ private actor Machine: SessionSource {
         }
         #expect(all == expected)
         let asked = await machine.pages.count
-        #expect(try await feed.older(than: oldest).isEmpty)
+        #expect(try await feed.older(than: oldest).rows.isEmpty)
         #expect(await machine.pages.count == asked)
         await feed.stop()
+    }
+
+    /// However early a conversation is left, its connection goes with it, and none is made later.
+    @Test(arguments: [0, 1, 3, 10, 40]) func leavingAtAnyTimeEndsEverything(after wait: Int) async throws {
+        actor Endless: SessionSource {
+            private(set) var open = 0
+            func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage {
+                try? await Task.sleep(for: .milliseconds(2))
+                return EventPage(events: [asks(1, "go")], isFirst: true)
+            }
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+                open += 1
+                let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
+                out.onTermination = { _ in Task { await self.close() } }
+                return stream
+            }
+            private func close() { open -= 1 }
+        }
+        for isKnown in [true, false] {
+            for _ in 0..<10 {
+                let machine = Endless()
+                let store = try MachineStore()
+                if isKnown { await store.begin("s", with: EventPage(events: (1...300).map { asks($0, "x") }, isFirst: true)) }
+                let feed = SessionFeed(session: "s", source: machine, store: store, clock: ContinuousClock(), backoff: quick())
+                let seen = Collector(feed.news)
+                if wait == 0 {
+                    await feed.stop()
+                    await feed.start()
+                } else {
+                    await feed.start()
+                    try await Task.sleep(for: .milliseconds(wait))
+                    await feed.stop()
+                }
+                try await eventually("the end") { await seen.isOver }
+                try await Task.sleep(for: .milliseconds(5))
+                try await eventually("no connection") { await machine.open == 0 }
+            }
+        }
+    }
+
+    /// What cannot be read has a place in the conversation, and stops nothing.
+    @Test func anEventThatCannotBeReadIsShownAsOne() async throws {
+        struct Odd: SessionSource {
+            func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage {
+                let deep = String(repeating: "[", count: 600) + String(repeating: "]", count: 600)
+                let page = #"{"isFirst":true,"events":[{"seq":1,"ts":"","kind":"prompt","payload":{"prompt":[{"type":"text","text":"half \ud83d!"}]}},{"seq":2,"kind":7},{"seq":3,"ts":"","kind":"new","payload":\#(deep)},{"kind":"lost"}]}"#
+                do { return try JSONText.read(EventPage.self, from: Data(page.utf8)) } catch { throw .unreadable("\(error)") }
+            }
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+                let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
+                let ask = #"{"seq":4,"ts":"","kind":"permission_requested","payload":{"toolCall":{"toolCallId":"t","title":"cut \ud83d"},"options":[]}}"#
+                out.yield(Data("id: 4\ndata: \(ask)\n\nid: 5\ndata: {\n\nid: 6\ndata: \(#"{"seq":6,"ts":"","kind":"prompt","payload":{}}"#)\n\n".utf8))
+                return stream
+            }
+        }
+        let store = try MachineStore()
+        let feed = SessionFeed(session: "s", source: Odd(), store: store, clock: ContinuousClock(), backoff: quick())
+        let seen = Collector(feed.news)
+        await feed.start()
+        try await eventually("all of it") { try await store.place(of: "s")?.cursor == 6 }
+        await feed.stop()
+        let rows = await screen(seen.items)
+        #expect(rows.map(\.position) == [1, 2, 3, 4, 5, 6])
+        #expect(rows[0].content == .prompt(text: "half \u{FFFD}!", id: nil))
+        #expect(rows[1].content == .other(kind: "unreadable"))
+        #expect(rows[2].content == .other(kind: "new"))
+        #expect(rows[3].call?.permission?.title == "cut \u{FFFD}")
+        #expect(rows[4].content == .other(kind: "unreadable"))
+    }
+
+    /// The copy on the phone breaks while the conversation is on screen: it comes again from the machine.
+    @Test func aFeedWhoseCopyIsLostBeginsAnew() async throws {
+        let events = long(3)
+        let machine = Machine(events)
+        let store = try MachineStore()
+        await store.begin("s", with: EventPage(events: events, isFirst: true))
+        let feed = SessionFeed(session: "s", source: machine, store: store, clock: ContinuousClock(), backoff: quick(), gather: .milliseconds(1))
+        let seen = Collector(feed.news)
+        await feed.start()
+        // It has all there is, so the first connection stays.
+        try await eventually("a connection") { await machine.connections == 1 }
+        try await store.forget(session: "s")
+        await machine.add(asks(100_000, "live"))
+        try await eventually("all of it") { try await store.place(of: "s")?.cursor == 100_000 }
+        await feed.stop()
+        try await eventually("the end") { await seen.isOver }
+        #expect(await machine.pages == [nil])
+        #expect(await screen(seen.items) == build(events + [asks(100_000, "live")]))
     }
 
     @Test func saysWhenASessionIsGone() async throws {
@@ -291,7 +452,7 @@ private actor Machine: SessionSource {
         await feed.start()
         try await eventually("news") { await seen.items == [.ended(.refused(status: 404, code: "not_found", message: ""))] }
         let store = try MachineStore()
-        _ = try await store.begin("s", with: EventPage(events: [asks(1, "go")], isFirst: true))
+        await store.begin("s", with: EventPage(events: [asks(1, "go")], isFirst: true))
         let unpaired = SessionFeed(session: "s", source: Gone(), store: store, clock: ContinuousClock())
         let last = Collector(unpaired.news)
         await unpaired.start()

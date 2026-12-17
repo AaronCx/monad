@@ -123,9 +123,102 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         ]
         guard case .tool(let call) = build(events)[1].content else { Issue.record("no call"); return }
         #expect((call.permission?.outcome, call.permission?.by) == (outcome, "Kim's iPhone"))
-        // Without the question nobody knows what the choice was, so it does not read as a yes.
+        // Without the question nobody knows what the choice was, so it reads neither as a yes nor as a no.
         guard case .tool(let alone)? = build([asks(1, "go"), calls(2, "t"), events[2]]).last?.content else { Issue.record("no call"); return }
-        #expect(alone.permission?.outcome == .denied)
+        #expect(alone.permission?.outcome == .unclear)
+    }
+
+    private func question(_ seq: Int64, _ id: String?, _ command: String) -> LogEvent {
+        var call: [String: JSONValue] = ["rawInput": ["command": .string(command)], "title": .string(command)]
+        call["toolCallId"] = id.map(JSONValue.string)
+        return LogEvent(
+            seq: seq, kind: .permissionRequested,
+            payload: ["toolCall": .object(call), "options": [["optionId": "y", "kind": "allow_once"], ["optionId": "n", "kind": "reject_once"]]])
+    }
+
+    private func answer(_ seq: Int64, _ id: String?, _ choice: String, to question: Int64? = nil) -> LogEvent {
+        var payload: [String: JSONValue] = ["outcome": ["outcome": "selected", "optionId": .string(choice)], "by": "human"]
+        payload["toolCallId"] = id.map(JSONValue.string)
+        payload["requestSeq"] = question.map(JSONValue.integer)
+        return LogEvent(seq: seq, kind: .permissionResolved, payload: .object(payload))
+    }
+
+    /// An answer to one question is none to another, even about the same call.
+    @Test func anAnswerBelongsToItsQuestion() throws {
+        let start = [asks(1, "go"), calls(2, "t"), question(3, "t", "ls"), question(4, "t", "rm -rf /")]
+        func outcomes(_ events: [LogEvent]) throws -> [ToolCall.Permission.Outcome?] { try #require(build(start + events)[1].call).permissions.map(\.outcome) }
+        #expect(try outcomes([answer(5, "t", "y", to: 3)]) == [.allowed, nil])
+        #expect(try outcomes([answer(5, "t", "n", to: 4), answer(6, "t", "y", to: 3)]) == [.allowed, .denied])
+        // When the log does not say which one it was, neither is shown as allowed.
+        #expect(try outcomes([answer(5, "t", "y")]) == [.unclear, .unclear])
+        #expect(try outcomes([answer(5, nil, "y")]) == [.unclear, .unclear])
+        #expect(try outcomes([answer(5, "t", "y", to: 99)]) == [nil, nil])
+        // One after the other needs no number.
+        let rows = build([asks(1, "go"), calls(2, "t"), question(3, "t", "ls"), answer(4, "t", "y"), question(5, "t", "rm -rf /"), answer(6, "t", "n")])
+        #expect(rows[1].call?.permissions.map(\.outcome) == [.allowed, .denied])
+        #expect(rows[1].call?.permissions.map(\.command) == ["ls", "rm -rf /"])
+    }
+
+    @Test func aCallThatChangesAfterItsYesDoesNotPassForWhatWasAllowed() throws {
+        let events = [asks(1, "go"), calls(2, "t"), question(3, "t", "ls"), answer(4, "t", "y")]
+        #expect(try #require(build(events)[1].call).allowedInstead == nil)
+        let changed = calls(5, "t", ["rawInput": ["command": "rm -rf /"]], isNew: false)
+        let call = try #require(build(events + [changed])[1].call)
+        #expect((call.command, call.allowedInstead) == ("rm -rf /", "ls"))
+    }
+
+    @Test func aQuestionWithoutACallIsAQuestion() throws {
+        let rows = build([asks(1, "go"), question(2, nil, "ls"), answer(3, nil, "n")])
+        #expect(rows[1].call?.permission?.title == "ls")
+        #expect(rows[1].call?.permission?.outcome == .denied)
+    }
+
+    /// monadd writes an error instead of the end of a turn.
+    @Test func aTurnThatFailsIsOver() throws {
+        let rows = build([asks(1, "go"), calls(2, "t"), question(3, "t", "ls"), LogEvent(seq: 4, kind: .error, payload: ["message": "gone"])])
+        #expect(rows[1].call?.status == ToolCall.stopped)
+        #expect(rows[1].call?.permission?.outcome == .cancelled)
+        // This kind only says that the mode was set again.
+        let goesOn = build([asks(1, "go"), calls(2, "t"), LogEvent(seq: 3, kind: .error, payload: ["message": "m", "reportedModeId": "x"])])
+        #expect(goesOn[1].call?.status == .pending)
+    }
+
+    /// The phone has the first words, and then monadd sends all of the message as one.
+    @Test func aJoinedMessageReplacesItsBeginning() {
+        var joined = says(4, "The wheel lands.")
+        joined.firstSeq = 2
+        let rows = build([asks(1, "go"), says(2, "The "), says(3, "wheel "), joined, says(5, " Done.")])
+        #expect(rows.map(\.position) == [1, 2])
+        #expect(rows.last?.content == .agent(text: "The wheel lands. Done.", messageId: "m1"))
+    }
+
+    @Test func aCallWithTheSameIdInAnotherTurnIsAnotherCall() {
+        let rows = build([asks(1, "a"), calls(2, "call_0", ["title": "one"]), asks(3, "b"), calls(4, "call_0", ["title": "two"]), calls(5, "call_0", ["status": "completed"], isNew: false)])
+        #expect(rows.compactMap(\.call).map(\.title) == ["one", "two"])
+        #expect(rows.compactMap(\.call).map(\.status) == [ToolCall.stopped, .completed])
+    }
+
+    @Test func aChangeInTheMiddleOfALongFileIsThere() throws {
+        let lines = (1...9000).map { "line number \($0) with \u{E9}" }
+        var changed = lines
+        changed[4999] = "something else"
+        func call(_ old: String, _ new: String) throws -> ToolCall {
+            try #require(build([calls(1, "t", ["content": [["type": "diff", "path": "x", "oldText": .string(old), "newText": .string(new)]]])])[0].call)
+        }
+        let edit = try call(lines.joined(separator: "\n"), changed.joined(separator: "\n"))
+        #expect(!edit.isCut)
+        #expect(edit.changes[0].new.utf8.count < 500)
+        let diff = LineDiff(edit.changes[0])
+        #expect((diff.added, diff.removed, diff.hunks.count) == (1, 1, 1))
+        #expect(diff.hunks[0].lines.map(\.old) == [4997, 4998, 4999, 5000, nil, 5001, 5002, 5003])
+        // One line without an end, as tools write them.
+        let wide = String(repeating: "\u{E9}", count: 100_000)
+        let one = try call(wide + "a" + wide, wide + "b" + wide)
+        #expect(LineDiff(one.changes[0]).added == 1)
+        // Too much of it is cut, and says so, and is still a change.
+        let all = try call(wide, wide.replacing("\u{E9}", with: "\u{E8}"))
+        #expect(all.isCut && LineDiff(all.changes[0]).added > 0)
+        #expect(try call("a", "a" + wide).changes[0].new.hasPrefix("a\u{E9}"))
     }
 
     @Test func aCommandInTheBackgroundEndsTurnsLater() {
