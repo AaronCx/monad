@@ -1,0 +1,326 @@
+import CryptoKit
+import Foundation
+
+/// Why something did not work, in terms the screens can act on.
+public enum MachineFailure: Error, Hashable, Sendable {
+    /// No connection: Tailscale is off, the computer is off, or monadd is not running.
+    case unreachable(String)
+    /// This phone is not paired with the machine any more.
+    case unpaired
+    /// monadd said no, with its code and its words.
+    case refused(status: Int, code: String, message: String)
+    /// An answer that this version cannot read.
+    case unreadable(String)
+    /// The person did not confirm, or the key is gone because the enrolled fingerprints changed.
+    case unsigned(String)
+
+    /// Trying again gives the same answer.
+    public var isFinal: Bool {
+        switch self {
+        case .unpaired: true
+        case .refused(let status, _, _): (400..<500).contains(status) && status != 408 && status != 429
+        case .unreachable, .unreadable, .unsigned: false
+        }
+    }
+
+    /// From an answer that is no success.
+    static func refusal(_ status: Int, _ body: Data) -> MachineFailure {
+        struct Refusal: Decodable {
+            struct Details: Decodable { var code: String; var message: String }
+            var error: Details
+        }
+        if status == 401 { return .unpaired }
+        let details = (try? JSONDecoder().decode(Refusal.self, from: body))?.error
+        return .refused(
+            status: status, code: details?.code ?? "http_\(status)",
+            message: details?.message ?? HTTPURLResponse.localizedString(forStatusCode: status))
+    }
+}
+
+/// What a phone is to one machine after pairing.
+public struct Credentials: Codable, Hashable, Sendable {
+    public var machineId: String
+    public var address: String
+    public var deviceId: String
+    public var token: String
+
+    public init(machineId: String, address: String, deviceId: String, token: String) {
+        self.machineId = machineId
+        self.address = address
+        self.deviceId = deviceId
+        self.token = token
+    }
+}
+
+/// One machine's app API. Requests that start something or allow something are signed by the phone's key.
+public struct MachineClient: Sendable {
+    public let machineId: String
+    private let base: URL
+    private let deviceId: String
+    private let token: String
+    private let key: any DeviceKey
+    private let transport: any Transport
+
+    /// Nil when the address is not one that a token may go to.
+    public init?(_ credentials: Credentials, key: any DeviceKey, transport: any Transport) {
+        guard let address = MachineAddress(credentials.address) else { return nil }
+        machineId = credentials.machineId
+        base = address.url
+        deviceId = credentials.deviceId
+        token = credentials.token
+        self.key = key
+        self.transport = transport
+    }
+
+    // MARK: Reading
+
+    public func machine() async throws(MachineFailure) -> MachineInfo {
+        let info: MachineInfo = try await get("machine")
+        // A certificate says which name answered, and this which machine: an address can move to another one.
+        guard info.id == machineId else { throw .unpaired }
+        return info
+    }
+
+    public func projects() async throws(MachineFailure) -> [Project] {
+        struct List: Decodable { var projects: [Project] }
+        let list: List = try await get("projects")
+        return list.projects
+    }
+
+    public func sessions(after cursor: String? = nil, limit: Int = 50) async throws(MachineFailure) -> SessionPage {
+        try await get("sessions", ["cursor": cursor, "limit": String(limit)])
+    }
+
+    /// The events before a number, or the newest ones without one. At least `limit` of them, if there are as many,
+    /// because a page starts where a turn does.
+    public func events(of session: String, before seq: Int64? = nil, limit: Int = 300) async throws(MachineFailure) -> EventPage {
+        try await get("sessions/\(segment(session))/events", ["before": seq.map { String($0) } ?? "end", "limit": String(limit)])
+    }
+
+    public func questions() async throws(MachineFailure) -> [Question] {
+        struct List: Decodable { var questions: [Question] }
+        let list: List = try await get("permissions")
+        return list.questions
+    }
+
+    public func options(of session: String) async throws(MachineFailure) -> SessionOptions {
+        try await get("sessions/\(segment(session))/options")
+    }
+
+    public func search(_ query: String, limit: Int = 30) async throws(MachineFailure) -> [SearchHit] {
+        struct List: Decodable { var hits: [SearchHit] }
+        let list: List = try await get("search", ["q": query, "limit": String(limit)])
+        return list.hits
+    }
+
+    /// Days as "2026-12-16", both included.
+    public func usage(from: String, to: String) async throws(MachineFailure) -> Usage {
+        try await get("usage", ["from": from, "to": to])
+    }
+
+    public func limits() async throws(MachineFailure) -> Limits {
+        try await get("limits")
+    }
+
+    public func changes(of session: String) async throws(MachineFailure) -> ChangeList {
+        try await get("sessions/\(segment(session))/changes")
+    }
+
+    /// Both sides of one file. `refused` with "changes_moved" when the list has changed since: get it again.
+    public func contents(of index: Int, in list: ChangeList, of session: String) async throws(MachineFailure) -> FileContents {
+        try await get("sessions/\(segment(session))/changes/\(index)", ["version": list.version])
+    }
+
+    // MARK: Writing
+
+    public func start(_ session: NewSession) async throws(MachineFailure) -> SessionSummary {
+        try await signed("POST", "sessions", session, reason: "Start a session")
+    }
+
+    /// `isSigned` for a session in fix mode, where a message alone can change files.
+    public func send(_ prompt: NewPrompt, to session: String, isSigned: Bool) async throws(MachineFailure) -> PromptReceipt {
+        let path = "sessions/\(segment(session))/prompt"
+        return isSigned
+            ? try await signed("POST", path, prompt, reason: "Send to a session that changes files by itself")
+            : try await plain("POST", path, prompt)
+    }
+
+    public func cancel(_ session: String) async throws(MachineFailure) {
+        let _: Empty = try await plain("POST", "sessions/\(segment(session))/cancel", Empty())
+    }
+
+    public func close(_ session: String) async throws(MachineFailure) {
+        let _: Empty = try await plain("POST", "sessions/\(segment(session))/close", Empty())
+    }
+
+    public func withdraw(prompt id: String, from session: String) async throws(MachineFailure) {
+        let _: Empty = try await plain("DELETE", "sessions/\(segment(session))/queue/\(segment(id))", nil as Empty?)
+    }
+
+    public func rename(_ session: String, to title: String?) async throws(MachineFailure) -> SessionSummary {
+        try await plain("PATCH", "sessions/\(segment(session))", ["title": title.map(JSONValue.string) ?? .null])
+    }
+
+    public func mark(_ session: String, pinned: Bool? = nil, archived: Bool? = nil) async throws(MachineFailure) -> SessionSummary {
+        var change: [String: JSONValue] = [:]
+        change["pinned"] = pinned.map(JSONValue.bool)
+        change["archived"] = archived.map(JSONValue.bool)
+        return try await plain("PATCH", "sessions/\(segment(session))", change)
+    }
+
+    public func choose(model: String?, effort: String?, in session: String) async throws(MachineFailure) -> SessionOptions {
+        struct Choice: Encodable { var model: String?; var effort: String? }
+        return try await plain("PUT", "sessions/\(segment(session))/options", Choice(model: model, effort: effort))
+    }
+
+    /// Answers a question with one of the choices of its card. "Always" is for the computer, so it is refused here already.
+    public func answer(
+        _ question: Question, with choice: QuestionCard.Choice, note: String? = nil
+    ) async throws(MachineFailure) -> AnswerReceipt {
+        guard choice.kind == .allowOnce || choice.kind == .rejectOnce else {
+            throw .refused(status: 0, code: "always_refused", message: "Only the computer can allow or deny something for good.")
+        }
+        // Read again from what is signed, so that no screen can offer more than the card does.
+        guard let card = try? question.readCard(), choice == (choice.kind == .allowOnce ? card.allowOnce : card.reject) else {
+            throw .refused(status: 0, code: "needs_computer", message: "This question needs the computer.")
+        }
+        let isYes = choice.kind == .allowOnce
+        let answer = Answer(choiceId: choice.id, cardSha256: SHA256.hex(Data(question.card.utf8)), note: isYes ? nil : note)
+        return try await signed(
+            "POST", "sessions/\(segment(question.sessionId))/permissions/\(segment(question.key))", answer, nonce: question.nonce,
+            reason: isYes ? "Allow this once" : "Deny this")
+    }
+
+    /// Forgets this phone on the machine.
+    public func removeThisDevice() async throws(MachineFailure) {
+        let _: Empty = try await signed("DELETE", "device", nil as Empty?, reason: "Remove this phone from the computer")
+    }
+
+    // MARK: Streams
+
+    /// Opens an event stream for a ReconnectingStream. `lastId` is where the last one got to.
+    public func openEvents(of session: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+        try await open("sessions/\(segment(session))/events", ["after": String(seq)])
+    }
+
+    public func openMachineStream() async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+        try await open("stream")
+    }
+
+    // MARK: How
+
+    struct Empty: Codable {}
+
+    private struct Challenge: Decodable { var nonce: String }
+
+    private func segment(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.intersection(.init(charactersIn: "\0"..."\u{7F}")).union(["-", "_"])) ?? ""
+    }
+
+    func request(_ method: String, _ path: String, _ query: KeyValuePairs<String, String?> = [:], body: Data? = nil) -> URLRequest {
+        var parts = URLComponents()
+        parts.percentEncodedPath = "/app/v1/\(path)"
+        let items = query.compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
+        if !items.isEmpty {
+            parts.queryItems = items
+            // URLComponents leaves "+" alone in a query, and a server reads it as a space.
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacing("+", with: "%2B")
+        }
+        // Both parts are made of characters that a URL can hold.
+        var request = URLRequest(url: parts.url(relativeTo: base)!.absoluteURL, timeoutInterval: 20)
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return request
+    }
+
+    private func get<T: Decodable>(_ path: String, _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> T {
+        try read(try await reply(to: request("GET", path, query)))
+    }
+
+    private func plain<T: Decodable>(_ method: String, _ path: String, _ body: (some Encodable)?) async throws(MachineFailure) -> T {
+        try read(try await reply(to: request(method, path, body: try encode(body))))
+    }
+
+    private func signed<T: Decodable>(
+        _ method: String, _ path: String, _ body: (some Encodable)?, nonce known: String? = nil, reason: String
+    ) async throws(MachineFailure) -> T {
+        var request = request(method, path, body: try encode(body))
+        let nonce: String
+        if let known {
+            nonce = known
+        } else {
+            let challenge: Challenge = try await plain("POST", "challenge", nil as Empty?)
+            nonce = challenge.nonce
+        }
+        let url = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
+        let target = (url?.percentEncodedPath ?? "") + (url?.percentEncodedQuery.map { "?\($0)" } ?? "")
+        let fields = SignedRequestFields(
+            method: method, target: target, machineId: machineId, subjectId: deviceId, nonce: nonce, body: request.httpBody ?? Data())
+        do {
+            request.setValue(try await key.sign(fields, reason: reason), forHTTPHeaderField: "Monad-Signature")
+        } catch {
+            throw .unsigned(error.localizedDescription)
+        }
+        request.setValue(nonce, forHTTPHeaderField: "Monad-Nonce")
+        return try read(try await reply(to: request))
+    }
+
+    private func open(_ path: String, _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+        var request = request("GET", path, query)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        // monadd gives a sign of life every 15 seconds.
+        request.timeoutInterval = 60
+        let head: HTTPURLResponse
+        let body: AsyncThrowingStream<Data, any Error>
+        do {
+            (head, body) = try await transport.open(request)
+        } catch {
+            throw .unreachable(error.localizedDescription)
+        }
+        guard head.statusCode == 200 else {
+            var said = Data()
+            do {
+                for try await chunk in body where said.count < 64 * 1024 { said.append(chunk) }
+            } catch {}
+            throw .refusal(head.statusCode, said)
+        }
+        guard head.mimeType == "text/event-stream" else { throw .unreadable("not an event stream") }
+        return body
+    }
+
+    private func reply(to request: URLRequest) async throws(MachineFailure) -> Data {
+        let data: Data
+        let head: HTTPURLResponse
+        do {
+            (data, head) = try await transport.send(request)
+        } catch {
+            throw .unreachable(error.localizedDescription)
+        }
+        guard (200..<300).contains(head.statusCode) else { throw .refusal(head.statusCode, data) }
+        return data
+    }
+
+    private func encode(_ body: (some Encodable)?) throws(MachineFailure) -> Data? {
+        guard let body else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        do {
+            return try encoder.encode(body)
+        } catch {
+            throw .unreadable(String(describing: error))
+        }
+    }
+
+    private func read<T: Decodable>(_ data: Data) throws(MachineFailure) -> T {
+        do {
+            return try JSONDecoder().decode(T.self, from: T.self == Empty.self ? Data("{}".utf8) : data)
+        } catch {
+            throw .unreadable(String(describing: error))
+        }
+    }
+}

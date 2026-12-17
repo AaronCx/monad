@@ -1,0 +1,382 @@
+import Foundation
+
+// The bodies of the app API (`/app/v1`). Names that the app does not know yet stay readable: see OpenEnum.
+
+public struct MachineInfo: Codable, Hashable, Sendable {
+    public struct Backend: Codable, Hashable, Sendable, Identifiable {
+        public struct State: OpenEnum {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public static let ready = State(rawValue: "ready")
+            public static let notSignedIn = State(rawValue: "not_signed_in")
+            public static let unreachable = State(rawValue: "unreachable")
+            public static let unknown = State(rawValue: "unknown")
+        }
+
+        /// As a session names it: "claude-acp", "native:openai-compatible/qwen".
+        public var id: String
+        public var name: String
+        public var state: State
+        public var models: [ModelChoice]?
+    }
+
+    public var id: String
+    public var name: String
+    public var platform: String
+    public var version: String
+    /// What this monadd can do, so that an app can talk to an older one.
+    public var capabilities: [String]
+    public var backends: [Backend]?
+}
+
+public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var description: String?
+    /// The efforts this model has; empty or missing when there is nothing to choose.
+    public var efforts: [String]?
+}
+
+public struct Project: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var branch: String?
+    public var hasChanges: Bool?
+    public var lastSessionAt: String?
+}
+
+public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
+    public struct State: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let idle = State(rawValue: "idle")
+        public static let running = State(rawValue: "running")
+        public static let waiting = State(rawValue: "waiting_for_permission")
+        public static let error = State(rawValue: "error")
+        public static let closed = State(rawValue: "closed")
+    }
+
+    public struct Mode: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let interactive = Mode(rawValue: "interactive")
+        public static let review = Mode(rawValue: "review")
+        public static let fix = Mode(rawValue: "fix")
+    }
+
+    public struct ProjectName: Codable, Hashable, Sendable {
+        public var id: String
+        public var name: String
+    }
+
+    public var id: String
+    public var title: String?
+    /// Nil for a plain chat, and for a session in a folder that is not registered.
+    public var project: ProjectName?
+    public var backend: String
+    public var model: String?
+    public var effort: String?
+    public var mode: Mode
+    public var state: State
+    public var openQuestions: Int
+    public var lastLine: String?
+    public var context: ContextUse?
+    public var createdAt: String
+    public var lastActiveAt: String
+    public var pinned: Bool
+    public var archived: Bool
+    /// Whether this phone may write to it.
+    public var writable: Bool
+    /// The number of its newest event.
+    public var lastSeq: Int64
+}
+
+public struct SessionPage: Codable, Hashable, Sendable {
+    public var sessions: [SessionSummary]
+    /// For the next page; nil after the last one.
+    public var next: String?
+}
+
+/// A stretch of a session's log. It starts at a prompt or at the beginning of the log, or else between two whole messages
+/// or tool calls of a very long turn, so none of them is ever cut in two.
+public struct EventPage: Codable, Hashable, Sendable {
+    public var events: [LogEvent]
+    /// True when nothing is before it.
+    public var isFirst: Bool
+    /// True when the turn it starts with began before it.
+    public var startsInTurn: Bool?
+
+    public init(events: [LogEvent], isFirst: Bool, startsInTurn: Bool? = nil) {
+        self.events = events
+        self.isFirst = isFirst
+        self.startsInTurn = startsInTurn
+    }
+}
+
+public struct NewSession: Codable, Hashable, Sendable {
+    /// Nil for a plain chat in a folder of its own.
+    public var projectId: String?
+    public var backend: String
+    public var model: String?
+    public var effort: String?
+    public var mode: SessionSummary.Mode
+    /// In a new git worktree.
+    public var ownCopy: Bool
+    public var prompt: NewPrompt
+
+    public init(
+        projectId: String?, backend: String, model: String? = nil, effort: String? = nil, mode: SessionSummary.Mode = .interactive,
+        ownCopy: Bool = false, prompt: NewPrompt
+    ) {
+        self.projectId = projectId
+        self.backend = backend
+        self.model = model
+        self.effort = effort
+        self.mode = mode
+        self.ownCopy = ownCopy
+        self.prompt = prompt
+    }
+}
+
+public struct NewPrompt: Codable, Hashable, Sendable, Identifiable {
+    /// The phone's own, kept in the log, so that sending it again after a lost connection does not say it twice.
+    public var id: String
+    public var text: String
+
+    public init(id: String = UUID().uuidString.lowercased(), text: String) {
+        self.id = id
+        self.text = text
+    }
+}
+
+public struct PromptReceipt: Codable, Hashable, Sendable {
+    public struct State: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let started = State(rawValue: "started")
+        public static let queued = State(rawValue: "queued")
+    }
+
+    public var id: String
+    public var state: State
+}
+
+/// A question that waits for a person.
+public struct Question: Codable, Hashable, Sendable, Identifiable {
+    /// Unique over restarts of monadd.
+    public var key: String
+    public var sessionId: String
+    public var sessionTitle: String?
+    /// Its number in the log.
+    public var seq: Int64
+    public var askedAt: String
+    /// The whole question as JSON text. The card shows what this says and nothing else, and an answer is signed with its
+    /// hash, so what was read is what is allowed.
+    public var card: String
+    /// For one signed answer. Nil when it is used up: then one is asked for.
+    public var nonce: String?
+
+    public var id: String { key }
+}
+
+/// What `Question.card` says.
+public struct QuestionCard: Codable, Hashable, Sendable {
+    public struct Choice: Codable, Hashable, Sendable, Identifiable {
+        public struct Kind: OpenEnum {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public static let allowOnce = Kind(rawValue: "allow_once")
+            public static let allowAlways = Kind(rawValue: "allow_always")
+            public static let rejectOnce = Kind(rawValue: "reject_once")
+            public static let rejectAlways = Kind(rawValue: "reject_always")
+        }
+
+        public var id: String
+        public var name: String
+        public var kind: Kind
+    }
+
+    public var title: String
+    public var tool: String?
+    public var kind: ToolPatch.Kind?
+    public var command: String?
+    public var folder: String
+    public var reason: String?
+    public var changes: [FileChange]?
+    public var paths: [String]?
+    public var choices: [Choice]
+    /// The question was too large for a card, and this is a part of it.
+    public var cut: Bool?
+    /// What is left out of it, in words.
+    public var missing: String?
+
+    /// The one way to say yes that a phone has: once. Nil when the question offers none, when it offers several, because
+    /// then only a person at the computer can tell them apart, and when the card is cut: what was not shown cannot be
+    /// allowed.
+    public var allowOnce: Choice? {
+        let all = choices.filter { $0.kind == .allowOnce }
+        return all.count == 1 && cut != true ? all[0] : nil
+    }
+
+    public var reject: Choice? {
+        choices.first { $0.kind == .rejectOnce }
+    }
+}
+
+extension Question {
+    public func readCard() throws -> QuestionCard {
+        try JSONDecoder().decode(QuestionCard.self, from: Data(card.utf8))
+    }
+}
+
+public struct Answer: Codable, Hashable, Sendable {
+    public var choiceId: String
+    /// Of the bytes of `Question.card`.
+    public var cardSha256: String
+    /// Why not, for the agent. Only with a denial.
+    public var note: String?
+}
+
+public struct AnswerReceipt: Codable, Hashable, Sendable {
+    /// False when someone else was first.
+    public var accepted: Bool
+    /// Who answered: "this", or the name of another device, or "computer".
+    public var by: String?
+}
+
+public struct SessionOptions: Codable, Hashable, Sendable {
+    public var models: [ModelChoice]
+    public var model: String?
+    public var effort: String?
+}
+
+public struct SearchHit: Codable, Hashable, Sendable {
+    public var sessionId: String
+    public var title: String?
+    /// "prompt", "agent", "tool" or "error".
+    public var kind: String
+    public var firstSeq: Int64
+    public var lastSeq: Int64
+    public var ts: String
+    /// With the words that match between « and ».
+    public var snippet: String
+}
+
+/// What the stream of a machine says (`GET /app/v1/stream`).
+public enum MachineEvent: Equatable, Sendable {
+    case hello(machineId: String)
+    /// New, or changed.
+    case session(SessionSummary)
+    case sessionGone(id: String)
+    case question(Question)
+    case questionSettled(key: String, by: String?)
+    case other(name: String)
+
+    init(_ event: ServerSentEvent) throws {
+        struct Hello: Decodable { var machineId: String }
+        struct Gone: Decodable { var id: String }
+        struct Settled: Decodable { var key: String; var by: String? }
+        func read<T: Decodable>(_: T.Type) throws -> T { try JSONDecoder().decode(T.self, from: Data(event.data.utf8)) }
+        switch event.name {
+        case "hello": self = .hello(machineId: try read(Hello.self).machineId)
+        case "session": self = .session(try read(SessionSummary.self))
+        case "session-gone": self = .sessionGone(id: try read(Gone.self).id)
+        case "question": self = .question(try read(Question.self))
+        case "question-settled":
+            let settled = try read(Settled.self)
+            self = .questionSettled(key: settled.key, by: settled.by)
+        default: self = .other(name: event.name)
+        }
+    }
+}
+
+// MARK: - Usage, limits, changes
+
+/// Tokens as the machine's log has them. Unknown is nil and never zero.
+public struct TokenCount: Codable, Hashable, Sendable {
+    public var input: Int64
+    public var output: Int64
+    /// Read from a cache, and part of `input`.
+    public var cached: Int64
+    /// Turns that are counted here.
+    public var turns: Int
+    /// Turns of which the tokens are not known: from before monad kept them, or from a server that does not say.
+    public var unknownTurns: Int
+    /// In dollars. Always an estimate, and nil when there is no price to estimate with.
+    public var estimatedCost: Double?
+}
+
+/// `GET usage?from=<day>&to=<day>`: whole days, in the time zone of the machine, which it names.
+public struct Usage: Codable, Hashable, Sendable {
+    /// One combination of a day, a model and a session; the sums by any of them are the phone's to make, so that totals
+    /// and parts always agree.
+    public struct Entry: Codable, Hashable, Sendable {
+        /// "2026-12-16".
+        public var day: String
+        public var backend: String
+        public var model: String?
+        public var projectId: String?
+        public var sessionId: String
+        public var tokens: TokenCount
+    }
+
+    public var timeZone: String
+    public var entries: [Entry]
+    /// Names for the ids in the entries, also of what is closed or gone by now.
+    public var projects: [String: String]
+    public var sessions: [String: String]
+}
+
+/// `GET limits`: what Claude last said about the plan's windows.
+public struct Limits: Codable, Hashable, Sendable {
+    public struct Window: Codable, Hashable, Sendable, Identifiable {
+        /// As Claude names it: "five_hour", "seven_day", "seven_day_opus".
+        public var id: String
+        public var name: String
+        /// 0 to 100.
+        public var usedPercent: Double
+        public var resetsAt: String?
+    }
+
+    /// Empty when Claude has not said anything since monadd started.
+    public var windows: [Window]
+    /// When it was said. Nil for "not reported".
+    public var readAt: String?
+}
+
+/// `GET sessions/:id/changes`.
+public struct ChangeList: Codable, Hashable, Sendable {
+    public struct File: Codable, Hashable, Sendable {
+        public struct Status: OpenEnum {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public static let added = Status(rawValue: "added")
+            public static let modified = Status(rawValue: "modified")
+            public static let deleted = Status(rawValue: "deleted")
+            public static let renamed = Status(rawValue: "renamed")
+        }
+
+        public var path: String
+        public var oldPath: String?
+        public var status: Status
+        /// Nil for a file that is no text.
+        public var added: Int?
+        public var removed: Int?
+    }
+
+    /// Changes when anything in the list does. A file is asked for by its place in this version of the list.
+    public var version: String
+    /// What it is compared with, in words: "the commit the session started from".
+    public var base: String?
+    public var files: [File]
+}
+
+/// `GET sessions/:id/changes/:index?version=`. 409 "changes_moved" when the list is another one by now.
+public struct FileContents: Codable, Hashable, Sendable {
+    /// Nil for a new file.
+    public var old: String?
+    /// Nil for a deleted one.
+    public var new: String?
+    /// True when a side was too long and is cut.
+    public var cut: Bool?
+}
