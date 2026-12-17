@@ -23,4 +23,6 @@ Rules:
 - Never store or log vendor auth tokens. Vendor agents authenticate inside their own binaries.
 - Out of scope until its milestone: checks, review mode, GitHub App, desktop, web, phone. Do
   not scaffold them early. The native loop is in scope since R1 Unit 4 (decision record 0011), and
-  the phone's door in monadd and `monad device` since decision record 0014.
+  the phone's door in monadd and `monad device` since decision record 0014. The iPhone app is in
+  `ios/` (`ios/README.md`): its project is made from `project.yml`, so never edit an `.xcodeproj`, and its
+  engine is tested with `make test`, without a simulator.
