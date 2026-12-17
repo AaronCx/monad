@@ -23,6 +23,7 @@ import {
   startDaemon,
   stopDaemon,
 } from "./daemon.ts";
+import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
 import { Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
@@ -47,6 +48,14 @@ function usage(): string {
     "  gc [--older-than 7d]             remove closed sessions' worktrees",
     "  ls                               list sessions",
     "  daemon start|stop|status         manage monadd",
+    "  device pair [--name <text>]      pair a phone: it scans a code, you type here",
+    "                                   the six digits it shows",
+    "  device list                      the paired phones",
+    "  device revoke <name or id>       a phone's key stops working at once",
+    "  device expose [--yes]            publish monad's door for phones in your",
+    "         [--app-port N]            Tailscale network (tailscale serve, port",
+    "                                   7443); asks first",
+    "  device unexpose                  undo expose",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
     "  exec --backend native:<p>/<m>    one native session in this process, no",
     "       [--policy sandbox]          daemon; the instruction is the text, - for",
@@ -66,6 +75,10 @@ function usage(): string {
     "exec exits 0 when the turn ends, 3 at a limit, 2 when nothing ran, 130",
     "on a signal, 1 on an error. Its sandbox policy allows every tool call",
     "without asking, for disposable containers only.",
+    "device pair needs a terminal, and never shows the digits: the person at",
+    "this computer types what the phone shows. Ctrl-C cancels the pairing.",
+    "It exits 0 when the phone is paired, 1 when the pairing failed, 130 when",
+    "it was cancelled (decision record 0014).",
   ].join("\n");
 }
 
@@ -355,6 +368,9 @@ try {
       break;
     case "daemon":
       await cmdDaemon(rest);
+      break;
+    case "device":
+      process.exit(await cmdDevice(rest));
       break;
     case "acp-stdio":
       await cmdAcpStdio();

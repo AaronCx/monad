@@ -43,13 +43,18 @@ export interface TestDaemon extends DaemonAddress {
 
 /**
  * Starts monadd on a free port over the state directory `home`. Its vendor command is one that ends at once,
- * unless `env` names another: no test may reach the real vendor and the login of whoever runs it.
+ * unless `env` names another: no test may reach the real vendor and the login of whoever runs it. `args` go
+ * after the defaults (a test of the app listener passes --app-port 0).
  */
-export async function bootDaemon(home: string, env: Record<string, string> = {}): Promise<TestDaemon> {
+export async function bootDaemon(
+  home: string,
+  env: Record<string, string> = {},
+  args: string[] = [],
+): Promise<TestDaemon> {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const info = join(home, "monadd.json");
   rmSync(info, { force: true });
-  const proc = Bun.spawn([process.execPath, DAEMON_MAIN, "--port", "0", "--foreground"], {
+  const proc = Bun.spawn([process.execPath, DAEMON_MAIN, "--port", "0", "--foreground", ...args], {
     // Short SSE liveness grace window, so a client that dies is noticed fast.
     env: {
       ...process.env,

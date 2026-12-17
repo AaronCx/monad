@@ -1,0 +1,130 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { ConfirmPairingRequestSchema, type DeviceSummary, type ListDevicesResponse } from "@aaroncx/protocol";
+import type { AppDoor, ControlAnswer } from "./door.ts";
+import { BodyError, readBody } from "./http.ts";
+import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./server.ts";
+
+/**
+ * The /v1/app routes of the master listener (decision record 0014), behind its daemon token and its loopback
+ * Host check: what `monad device pair`, `list` and `revoke` call. None of them exists on the app listener,
+ * which has its own table (apps/daemon/src/app/routes.ts), so a phone can neither open a pairing nor confirm
+ * one nor see or remove another device.
+ */
+
+function send(res: ServerResponse, { status, body }: ControlAnswer): void {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+function refuse(res: ServerResponse, status: number, code: string, error: string): void {
+  send(res, { status, body: { error, code } });
+}
+
+async function confirm(door: AppDoor, req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
+  let json: unknown;
+  try {
+    json = JSON.parse((await readBody(req, APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS)).toString("utf8"));
+  } catch (error) {
+    if (error instanceof BodyError && error.code === "body_too_large") {
+      refuse(res, 413, "body_too_large", "the request is too large");
+    } else {
+      refuse(res, 400, "invalid_request", "the body is not JSON");
+    }
+    return;
+  }
+  const parsed = ConfirmPairingRequestSchema.safeParse(json);
+  if (!parsed.success) {
+    refuse(res, 400, "invalid_request", "expected {\"digits\": \"<six digits>\"}");
+    return;
+  }
+  const outcome = door.pairings.confirm(id, parsed.data.digits);
+  if (outcome.ok) {
+    send(res, { status: 200, body: outcome.status });
+    return;
+  }
+  send(res, {
+    status: outcome.httpStatus,
+    body: { error: outcome.error, code: outcome.code, ...(outcome.status ? { pairing: outcome.status } : {}) },
+  });
+}
+
+function summary(device: {
+  id: string;
+  name: string;
+  keyKind: DeviceSummary["keyKind"];
+  pairedAt: string;
+  lastSeenAt?: string;
+}): DeviceSummary {
+  return {
+    id: device.id,
+    name: device.name,
+    keyKind: device.keyKind,
+    pairedAt: device.pairedAt,
+    ...(device.lastSeenAt ? { lastSeenAt: device.lastSeenAt } : {}),
+  };
+}
+
+async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
+  const method = req.method ?? "";
+  if (pathname === "/v1/app/pairing" && method === "POST") {
+    send(res, await door.openPairing());
+    return;
+  }
+  const pairing = pathname.match(/^\/v1\/app\/pairing\/([0-9a-f-]{36})(\/confirm)?$/);
+  if (pairing) {
+    const id = pairing[1] as string;
+    if (pairing[2] && method === "POST") {
+      await confirm(door, req, res, id);
+      return;
+    }
+    if (!pairing[2] && (method === "GET" || method === "DELETE")) {
+      const status = door.pairingStatus(id);
+      if (!status) {
+        refuse(res, 404, "unknown_pairing", "there is no such pairing");
+        return;
+      }
+      if (method === "GET") {
+        send(res, { status: 200, body: status });
+        return;
+      }
+      if (status.state === "paired") {
+        refuse(res, 409, "already_paired", "this pairing made a device already; revoke the device instead");
+        return;
+      }
+      send(res, { status: 200, body: door.pairings.cancel(id) ?? status });
+      return;
+    }
+  }
+  if (pathname === "/v1/app/devices" && method === "GET") {
+    const body: ListDevicesResponse = { devices: door.devices.active().map(summary) };
+    send(res, { status: 200, body });
+    return;
+  }
+  const device = pathname.match(/^\/v1\/app\/devices\/([0-9a-f-]{36})$/);
+  if (device && method === "DELETE") {
+    const revoked = door.revoke(device[1] as string, "computer");
+    if (!revoked) {
+      refuse(res, 404, "unknown_device", "no paired device has this id");
+      return;
+    }
+    send(res, { status: 200, body: { removed: true, device: summary(revoked) } });
+    return;
+  }
+  refuse(res, 404, "not_found", "not found");
+}
+
+/** Returns true when the request was a /v1/app request and was answered; false hands it on. */
+export function createAppControlRoute(door: AppDoor) {
+  return (req: IncomingMessage, res: ServerResponse): boolean => {
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    if (pathname !== "/v1/app" && !pathname.startsWith("/v1/app/")) {
+      return false;
+    }
+    route(door, req, res, pathname).catch((error: unknown) => {
+      if (!res.headersSent) {
+        refuse(res, 500, "internal", error instanceof Error ? error.message.split("\n", 1)[0] ?? "" : "request failed");
+      }
+    });
+    return true;
+  };
+}

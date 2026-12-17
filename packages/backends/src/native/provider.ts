@@ -1,10 +1,9 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { isPathInside, monadStateDir, refuseProxy } from "@aaroncx/engine";
+import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import { type BackendSpec, isLoopbackUrl, NATIVE_PROVIDERS, NativeProviderSchema, safeBaseUrl } from "@aaroncx/protocol";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
@@ -56,17 +55,8 @@ export function loadProvidersConfig(env: Env, fstat: typeof fstatSync = fstatSyn
   }
   const fd = openSync(path, "r");
   try {
-    const { uid, mode } = fstat(fd);
+    const mode = checkOwnFile(fd, path, "monad native", fstat);
     const posix = process.platform !== "win32"; // win32 has no mode bits: the user profile is the boundary.
-    if (posix && uid !== process.getuid?.()) {
-      throw new Error(`${path} is owned by another user`);
-    }
-    if (posix && (mode & 0o022) !== 0) {
-      throw new Error(`${path} is writable by other users; run chmod 600 ${path}`);
-    }
-    if (!posix && !isPathInside(homedir(), path)) {
-      console.error(`monad native: ${path} is outside your user profile; make sure only you can read and change it`);
-    }
     const { data, error } = ProvidersFileSchema.safeParse(parseJson(readFileSync(fd, "utf8"), path));
     if (error) {
       const where = (at: PropertyKey[]) => at.map((name) => (QUOTABLE.has(name) ? name : "<name>")).join(".");

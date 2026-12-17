@@ -1,0 +1,252 @@
+import { appConfigPath, ensureAppConfig, readAppConfig, writeAppConfig } from "@aaroncx/engine";
+import { APP_DEFAULT_PORT, AppAddressSchema } from "@aaroncx/protocol";
+import { pidAlive, readDaemonInfo } from "./daemon.ts";
+import {
+  ADMIN_DNS_PAGE,
+  findTailscale,
+  funnelOn,
+  parseStatus,
+  portUse,
+  runTailscale,
+  SERVE_PORT,
+  shown,
+  type TailscaleState,
+} from "./tailscale.ts";
+import { isYes, type Terminal } from "./terminal.ts";
+
+/**
+ * `monad device expose` and `unexpose` (decision record 0014): publish the app listener, which is on
+ * 127.0.0.1, in the person's Tailscale network with `tailscale serve` over HTTPS on port 7443, which Funnel
+ * cannot carry to the internet, and save that address in app.json; and undo it. The certificate this needs
+ * puts the machine's name in public logs for good, so expose says so and asks first.
+ */
+
+export interface DoorDeps {
+  /** The tailscale command line; undefined when none was found. */
+  tailscale: string[] | undefined;
+  terminal: Terminal;
+  /** $MONAD_HOME/app.json. */
+  configPath: string;
+  /** The app listener's port while a running monadd says it listens. */
+  runningAppPort?: number;
+  /** Fetches the address once; undefined when anything answered, otherwise why not. */
+  probe?: (address: string) => Promise<string | undefined>;
+}
+
+export interface ExposeFlags {
+  yes: boolean;
+  appPort?: number;
+}
+
+const PROBE_TIMEOUT_MS = 120_000;
+
+export function parseExposeFlags(argv: string[]): ExposeFlags {
+  const flags: ExposeFlags = { yes: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--yes" || arg === "-y") {
+      flags.yes = true;
+    } else if (arg === "--app-port") {
+      const value = argv[++i] ?? "";
+      const port = Number(value);
+      if (!/^\d+$/.test(value) || port < 1 || port > 65535) {
+        throw new Error("--app-port needs a port from 1 to 65535");
+      }
+      flags.appPort = port;
+    } else {
+      throw new Error(`unknown flag ${arg} for monad device expose`);
+    }
+  }
+  return flags;
+}
+
+/** Any HTTP answer at all means the name resolves and the certificate is there. */
+export async function probeAddress(address: string): Promise<string | undefined> {
+  try {
+    const response = await fetch(`${address}/`, { redirect: "manual", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+    await response.body?.cancel();
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** What the command needs from this machine: tailscale, app.json, and the port of a running monadd's door. */
+export function tailscaleForExpose(): Omit<DoorDeps, "terminal"> {
+  const info = readDaemonInfo();
+  return {
+    tailscale: findTailscale(),
+    configPath: appConfigPath(),
+    ...(info?.appPort !== undefined && pidAlive(info.pid) ? { runningAppPort: info.appPort } : {}),
+    probe: probeAddress,
+  };
+}
+
+const NOT_FOUND =
+  "tailscale was not found: not on PATH, not in the macOS app, not in Program Files. Install Tailscale, or set MONAD_TAILSCALE_BIN to its command line.";
+
+async function tailscaleState(tailscale: string[]): Promise<TailscaleState | string> {
+  const run = await runTailscale(tailscale, ["status", "--json"]);
+  // tailscale status exits non-zero when it is logged out or stopped, and still prints the state.
+  try {
+    return parseStatus(run.stdout);
+  } catch (error) {
+    const said = run.stderr.trim().split("\n")[0];
+    return `tailscale status failed${said ? `: ${said}` : ""} (${error instanceof Error ? error.message : String(error)}). Is Tailscale running?`;
+  }
+}
+
+async function serveConfig(tailscale: string[]): Promise<unknown | string> {
+  const run = await runTailscale(tailscale, ["serve", "status", "--json"]);
+  if (run.code !== 0) {
+    return `tailscale serve status failed: ${run.stderr.trim().split("\n")[0] || `exit ${run.code}`}`;
+  }
+  try {
+    return run.stdout.trim() === "" ? {} : (JSON.parse(run.stdout) as unknown);
+  } catch {
+    return "tailscale serve status --json did not answer JSON";
+  }
+}
+
+export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> {
+  const { terminal } = deps;
+  const say = (text: string): void => terminal.write(`${text}\n`);
+  const tailscale = deps.tailscale;
+  if (!tailscale) {
+    say(NOT_FOUND);
+    return 1;
+  }
+  const state = await tailscaleState(tailscale);
+  if (typeof state === "string") {
+    say(state);
+    return 1;
+  }
+  if (state.backendState !== "Running") {
+    say(`Tailscale is not connected (its state is ${state.backendState}). Start it and log in, then run this again.`);
+    return 1;
+  }
+  if (!state.dnsName) {
+    say(`This machine has no name in Tailscale's DNS. Switch MagicDNS on for the tailnet (${ADMIN_DNS_PAGE}), then run this again.`);
+    return 1;
+  }
+  if (!state.https) {
+    say(
+      `HTTPS certificates are off in this tailnet. Switch them on in Tailscale's admin console, on the DNS page under HTTPS Certificates (${ADMIN_DNS_PAGE}), then run this again.`,
+    );
+    return 1;
+  }
+  const address = `https://${state.dnsName}:${SERVE_PORT}`;
+  if (!AppAddressSchema.safeParse(address).success) {
+    say(`${address} cannot be monad's address for phones.`);
+    return 1;
+  }
+  const config = await serveConfig(tailscale);
+  if (typeof config === "string") {
+    say(config);
+    return 1;
+  }
+  if (funnelOn(config, SERVE_PORT)) {
+    say(
+      `Funnel is on for port ${SERVE_PORT} of this machine, which would put monad's door on the internet. Turn Funnel off for that port first; tailscale funnel status shows it.`,
+    );
+    return 1;
+  }
+  const appPort = deps.appPort ?? deps.runningAppPort ?? APP_DEFAULT_PORT;
+  const target = `http://127.0.0.1:${appPort}`;
+  const use = portUse(config, SERVE_PORT);
+  if (use.kind === "other") {
+    say(`tailscale serve uses port ${SERVE_PORT} for something else already (tailscale serve status shows it). monad leaves it alone.`);
+    return 1;
+  }
+  if (use.kind === "monad" && use.target !== target) {
+    say(
+      `tailscale serve forwards port ${SERVE_PORT} to ${use.target}, not to ${target} where monad's door is. Run monad device unexpose first, or pass --app-port.`,
+    );
+    return 1;
+  }
+
+  if (use.kind === "free") {
+    say(`This publishes monad's door for phones at ${address}.`);
+    say(
+      `Tailscale gets an HTTPS certificate for ${state.dnsName}, which puts this machine's name in the public certificate logs for good. Only devices in the same Tailscale network can connect to that address, and of those only phones you pair get in.`,
+    );
+    if (!deps.yes) {
+      if (!terminal.interactive) {
+        say("expose asks before it publishes anything: run it in a terminal, or pass --yes.");
+        return 1;
+      }
+      if (!isYes(await terminal.ask("Publish it? [y/N] "))) {
+        say("Nothing was published.");
+        return 1;
+      }
+    }
+    const args = ["serve", "--bg", `--https=${SERVE_PORT}`, target];
+    say(`Running: ${shown(tailscale, args)}`);
+    const run = await runTailscale(tailscale, args, true);
+    if (run.code !== 0) {
+      say(`tailscale serve failed (exit ${run.code}), so nothing was saved.`);
+      if (process.platform === "linux") {
+        say("On Linux, tailscale serve needs root, or once: sudo tailscale set --operator=$USER");
+      }
+      return 1;
+    }
+  } else {
+    say(`tailscale serve already publishes port ${SERVE_PORT} to ${target}.`);
+  }
+
+  const saved = ensureAppConfig(deps.configPath);
+  writeAppConfig({ ...saved, address }, deps.configPath);
+  say(`Saved ${address} as this computer's address for phones.`);
+  if (deps.probe) {
+    say("Checking that it answers. The first time, Tailscale gets the certificate now, which can take a minute.");
+    const failure = await deps.probe(address);
+    say(
+      failure === undefined
+        ? `${address} answers.`
+        : `It does not answer yet (${failure}). If Tailscale is still getting the certificate, give it a minute; monad device pair works once it answers.`,
+    );
+  }
+  say("Next: monad device pair.");
+  return 0;
+}
+
+export async function unexposeDoor(deps: DoorDeps): Promise<number> {
+  const { terminal } = deps;
+  const say = (text: string): void => terminal.write(`${text}\n`);
+  const saved = readAppConfig(deps.configPath);
+  const port = saved?.address === undefined ? SERVE_PORT : Number(new URL(saved.address).port);
+  let removed = false;
+  if (!deps.tailscale) {
+    say(`${NOT_FOUND} Nothing was changed in Tailscale.`);
+  } else {
+    const config = await serveConfig(deps.tailscale);
+    if (typeof config === "string") {
+      say(`${config}. Nothing was changed.`);
+      return 1;
+    }
+    const use = portUse(config, port);
+    if (use.kind === "monad") {
+      const args = ["serve", `--https=${port}`, "off"];
+      say(`Running: ${shown(deps.tailscale, args)}`);
+      const run = await runTailscale(deps.tailscale, args, true);
+      if (run.code !== 0) {
+        say(`tailscale serve failed (exit ${run.code}); the address stays saved.`);
+        return 1;
+      }
+      removed = true;
+    } else if (use.kind === "other") {
+      say(`tailscale serve uses port ${port} for something that is not monad's door; monad leaves it alone.`);
+    } else {
+      say(`tailscale serve does not publish port ${port}.`);
+    }
+  }
+  if (saved?.address !== undefined) {
+    const { address: _, ...rest } = saved;
+    writeAppConfig(rest, deps.configPath);
+    say("Removed the address: phones cannot reach monad here until monad device expose runs again.");
+    say("Paired phones stay paired; monad device list shows them, and monad device revoke removes one.");
+  } else if (!removed) {
+    say("monad's door was not published.");
+  }
+  return 0;
+}

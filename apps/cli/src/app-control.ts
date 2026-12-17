@@ -1,0 +1,113 @@
+import {
+  AppControlErrorSchema,
+  type DeviceSummary,
+  ListDevicesResponseSchema,
+  type OpenPairingResponse,
+  OpenPairingResponseSchema,
+  type PairingStatus,
+  PairingStatusSchema,
+  RevokeDeviceResponseSchema,
+} from "@aaroncx/protocol";
+import { authHeaders, type DaemonHandle } from "./daemon.ts";
+
+/**
+ * The master listener's /v1/app routes, as `monad device` calls them with the daemon token (decision record
+ * 0014). A refusal comes back as its code and monadd's sentence, so the command can say what went wrong in
+ * words of its own where it knows the code.
+ */
+
+const REQUEST_TIMEOUT_MS = 10_000;
+
+export interface Refusal {
+  ok: false;
+  status: number;
+  code: string;
+  error: string;
+  /** The pairing the refusal is about, when monadd names one. */
+  pairing?: PairingStatus;
+}
+
+export type Answer<T> = ({ ok: true } & T) | Refusal;
+
+/** What `monad device pair`, `list` and `revoke` need of monadd; tests can stand in for it. */
+export interface PairingControl {
+  openPairing(): Promise<Answer<{ pairing: OpenPairingResponse }>>;
+  pairing(id: string): Promise<Answer<{ status: PairingStatus }>>;
+  confirm(id: string, digits: string): Promise<Answer<{ status: PairingStatus }>>;
+  cancel(id: string): Promise<Answer<{ status: PairingStatus }>>;
+  devices(): Promise<DeviceSummary[]>;
+  revoke(id: string): Promise<Answer<{ device: DeviceSummary }>>;
+}
+
+async function call(handle: DaemonHandle, method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
+  const response = await fetch(`${handle.url}${path}`, {
+    method,
+    headers: { ...authHeaders(handle.token), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "manual",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  const text = await response.text();
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = undefined;
+  }
+  return { status: response.status, json };
+}
+
+function refusal(status: number, json: unknown, path: string): Refusal {
+  const parsed = AppControlErrorSchema.safeParse(json);
+  if (parsed.success) {
+    return { ok: false, status, ...parsed.data };
+  }
+  // A monadd from before the app door answers 404 without a code.
+  return { ok: false, status, code: status === 404 ? "not_found" : "unexpected", error: `${path} answered HTTP ${status}` };
+}
+
+function parsed<T>(schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, json: unknown, path: string): T {
+  const result = schema.safeParse(json);
+  if (!result.success) {
+    throw new Error(`monadd answered ${path} with something this monad does not understand`);
+  }
+  return result.data;
+}
+
+export function daemonPairingControl(handle: DaemonHandle): PairingControl {
+  const status = async (method: string, path: string, body?: unknown): Promise<Answer<{ status: PairingStatus }>> => {
+    const { status: code, json } = await call(handle, method, path, body);
+    return code === 200 ? { ok: true, status: parsed(PairingStatusSchema, json, path) } : refusal(code, json, path);
+  };
+  return {
+    async openPairing() {
+      const path = "/v1/app/pairing";
+      const { status: code, json } = await call(handle, "POST", path);
+      return code === 201 ? { ok: true, pairing: parsed(OpenPairingResponseSchema, json, path) } : refusal(code, json, path);
+    },
+    pairing: (id) => status("GET", `/v1/app/pairing/${encodeURIComponent(id)}`),
+    confirm: (id, digits) => status("POST", `/v1/app/pairing/${encodeURIComponent(id)}/confirm`, { digits }),
+    cancel: (id) => status("DELETE", `/v1/app/pairing/${encodeURIComponent(id)}`),
+    async devices() {
+      const path = "/v1/app/devices";
+      const { status: code, json } = await call(handle, "GET", path);
+      if (code !== 200) {
+        const refused = refusal(code, json, path);
+        throw new Error(
+          refused.code === "not_found"
+            ? "the running monadd has no paired devices to list: it is older than this monad. Run monad daemon stop, then try again."
+            : refused.error,
+        );
+      }
+      return parsed(ListDevicesResponseSchema, json, path).devices;
+    },
+    async revoke(id) {
+      const path = `/v1/app/devices/${encodeURIComponent(id)}`;
+      const { status: code, json } = await call(handle, "DELETE", path);
+      if (code !== 200) {
+        return refusal(code, json, path);
+      }
+      return { ok: true, device: parsed(RevokeDeviceResponseSchema, json, path).device };
+    },
+  };
+}
