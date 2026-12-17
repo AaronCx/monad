@@ -83,6 +83,8 @@ export interface RouteContext {
   params: Record<string, string>;
   /** The query as the route's schema read it; an empty object for a route without one. */
   query: unknown;
+  /** Whether the dispatcher verified a signature of this request (a route of a signed kind, or one whose signature was due). */
+  signed: boolean;
   /** Refuses as a failed authentication: counted, and 429 once there were too many. */
   refuseAuth(code: AppErrorCode): void;
 }
@@ -444,7 +446,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
       if (!body) {
         return;
       }
-      answer(ctx, ctx.services.writing.prompt(device(ctx), param(ctx, "id"), body));
+      answer(ctx, ctx.services.writing.prompt(device(ctx), param(ctx, "id"), body, ctx.signed));
     },
   },
   {

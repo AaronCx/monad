@@ -78,10 +78,20 @@ function choices(offer: unknown): ModelChoice[] | undefined {
 export class AppWriting {
   /** Starts in progress, by device and first message id: a repeat waits for the first and gets what it made. */
   private readonly starting = new Map<string, Promise<Outcome<SessionSummary>>>();
+  /** The listing of the registered folders under way: requests meanwhile share it, so git runs once per folder. */
+  private listing: Promise<ProjectList> | undefined;
   private readonly env: Record<string, string | undefined>;
 
   constructor(private readonly options: AppWritingOptions) {
     this.env = options.env ?? process.env;
+    // A waiting message is judged again as it starts: its device must still be paired (or it is taken back), and
+    // the phone must still be allowed to write there (or the queue holds until a person acts).
+    options.manager.gateQueue((record, entry) => {
+      if (entry.deviceId !== undefined && !options.devices.isActive(entry.deviceId)) {
+        return "withdraw";
+      }
+      return options.projects.writable(record).writable ? "start" : "hold";
+    });
   }
 
   /** The backends this monadd starts sessions with: Claude, and the native ones providers.json configures. */
@@ -95,7 +105,19 @@ export class AppWriting {
   }
 
   /** GET /app/v1/projects: the registered folders that are usable now, without their paths. */
-  async projectList(): Promise<ProjectList> {
+  projectList(): Promise<ProjectList> {
+    if (this.listing === undefined) {
+      const listing = this.readProjects().finally(() => {
+        if (this.listing === listing) {
+          this.listing = undefined;
+        }
+      });
+      this.listing = listing;
+    }
+    return this.listing;
+  }
+
+  private async readProjects(): Promise<ProjectList> {
     const usable = this.options.projects.usable();
     const changes = await Promise.all(usable.map((project) => hasChanges(project.path)));
     return {
@@ -128,9 +150,18 @@ export class AppWriting {
       if (row.failed !== undefined) {
         return no(row.failed as AppErrorCode);
       }
-      // Its first message is safe to send again: it is in the log already, or a crash came between.
+      // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
+      // went in is a new write, and needs the folder to be writable now.
+      const record = this.options.manager.get(row.sessionId);
+      if (
+        record !== undefined &&
+        this.options.store.writing.promptRow(row.sessionId, body.prompt.id) === undefined &&
+        !this.options.projects.writable(record).writable
+      ) {
+        return no(record.status === "closed" ? "session_closed" : "not_writable");
+      }
       try {
-        this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id });
+        this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true });
       } catch (error) {
         if (!(error instanceof SessionWriteError)) {
           throw error;
@@ -208,7 +239,19 @@ export class AppWriting {
     if (!devices.isActive(device.id)) {
       return await this.failStart(device, body, sessionId, "unauthorized");
     }
-    manager.submit(sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id });
+    // The first message is a write like any other: the folder must still be writable, and the session still open.
+    const record = manager.get(sessionId);
+    if (record === undefined || !projects.writable(record).writable) {
+      return await this.failStart(device, body, sessionId, record?.status === "closed" ? "session_closed" : "not_writable");
+    }
+    try {
+      manager.submit(sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true });
+    } catch (error) {
+      if (error instanceof SessionWriteError) {
+        return await this.failStart(device, body, sessionId, error.code);
+      }
+      throw error;
+    }
     devices.audit("prompt_sent", { deviceId: device.id, detail: { sessionId, promptId: body.prompt.id } });
     return this.summary(sessionId);
   }
@@ -216,7 +259,9 @@ export class AppWriting {
   /** A start that cannot go on: kept as refused for its repeats, and its session closed. */
   private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, code: AppErrorCode): Promise<Outcome<SessionSummary>> {
     this.options.store.writing.failStart(device.id, body.prompt.id, code);
-    await this.options.manager.close(sessionId).catch(() => {});
+    if (this.options.manager.get(sessionId)?.status !== "closed") {
+      await this.options.manager.close(sessionId).catch(() => {});
+    }
     return no(code);
   }
 
@@ -271,8 +316,12 @@ export class AppWriting {
     };
   }
 
-  /** POST /app/v1/sessions/:id/prompt. A repeat of a message id it has answers what became of it, also here. */
-  prompt(device: DeviceRecord, id: SessionId, prompt: NewPrompt): Outcome<PromptReceipt> {
+  /**
+   * POST /app/v1/sessions/:id/prompt. A repeat of a message id it has answers what became of it, also here. `signed`
+   * says whether the dispatcher verified the device's signature: in fix mode only a signed message lets a held queue
+   * go on, and one that waits unsigned never starts in fix mode.
+   */
+  prompt(device: DeviceRecord, id: SessionId, prompt: NewPrompt, signed = false): Outcome<PromptReceipt> {
     const { manager, store, projects, devices } = this.options;
     const record = manager.get(id);
     if (!record) {
@@ -284,7 +333,7 @@ export class AppWriting {
     }
     let state: PromptReceipt["state"];
     try {
-      state = manager.submit(id, { promptId: prompt.id, text: prompt.text, deviceId: device.id }).state;
+      state = manager.submit(id, { promptId: prompt.id, text: prompt.text, deviceId: device.id, signed }).state;
     } catch (error) {
       if (error instanceof SessionWriteError) {
         return no(error.code);
@@ -310,7 +359,10 @@ export class AppWriting {
     });
   }
 
-  /** DELETE /app/v1/sessions/:id/queue/:promptId: a waiting message is taken back, and the rest goes on. */
+  /**
+   * DELETE /app/v1/sessions/:id/queue/:promptId: a waiting message is taken back, and the rest goes on, except in
+   * fix mode: the route is not signed, so there it lets a held queue go on only once a signed message comes.
+   */
   withdraw(device: DeviceRecord, id: SessionId, promptId: string): Outcome<Queue> {
     const record = this.options.manager.get(id);
     if (!record) {

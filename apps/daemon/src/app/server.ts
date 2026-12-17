@@ -184,7 +184,8 @@ export function createAppServer(options: AppServerOptions): AppServer {
       sendError(res, "signature_required");
       return;
     }
-    if (route.auth === "pairing+signature" || route.auth === "device+signature" || conditional) {
+    const signatureDue = route.auth === "pairing+signature" || route.auth === "device+signature" || conditional;
+    if (signatureDue) {
       const signer: Signer | undefined = device
         ? { machineId, subjectId: device.id, publicKey: device.publicKey }
         : services.pairings.signer(machineId);
@@ -207,6 +208,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       services,
       params: matched?.params ?? {},
       query: parsedQuery.data ?? {},
+      signed: signatureDue,
       refuseAuth: (code) => refuseAuth(refuse, code),
     });
   }

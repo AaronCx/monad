@@ -7,6 +7,7 @@ import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
 import { QUEUE_MAX } from "@aaroncx/protocol";
 import {
   type BackendHooks,
+  type QueueVerdict,
   type SessionBackend,
   type SessionChange,
   SessionManager,
@@ -322,6 +323,115 @@ describe("the queue", () => {
     await until(() => backend.turns.length === 3, "the phone's message");
     backend.turns[2]?.end();
     await until(() => store.get(record.id)?.status === "idle" && manager.queue(record.id).prompts.length === 0, "the end");
+  });
+});
+
+describe("a waiting message, judged again as it starts", () => {
+  test("one that was not signed never starts in fix mode: the queue holds at its turn", async () => {
+    const { manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("running"));
+    expect(manager.submit(record.id, message("unsigned"))).toEqual({ state: "queued" });
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    // The computer switches the session to fix mode while the message waits.
+    await manager.setMode(record.id, "fix");
+    backend.turns[0]?.end();
+    await until(() => manager.queue(record.id).held, "the hold");
+    await Bun.sleep(20);
+    expect(backend.turns).toHaveLength(1);
+    // A signed message is the person, and the queue goes on: yet the unsigned one still does not start.
+    expect(manager.submit(record.id, { ...message("signed"), signed: true })).toEqual({ state: "queued" });
+    await Bun.sleep(20);
+    expect(backend.turns).toHaveLength(1);
+    expect(manager.queue(record.id)).toMatchObject({ held: true, prompts: [{ promptId: "unsigned" }, { promptId: "signed" }] });
+    // Taken back with a signature, the signed one runs.
+    manager.withdraw(record.id, "unsigned", { signed: true });
+    await until(() => backend.turns.length === 2, "the signed message");
+    expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say signed" }]);
+  });
+
+  test("in fix mode, taking a message back without a signature does not let a held queue go on", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo", mode: "fix" });
+    for (const id of ["long", "q1", "q2"]) {
+      manager.submit(record.id, { ...message(id), signed: true });
+    }
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    await manager.cancel(record.id);
+    backend.turns[0]?.end("cancelled");
+    await until(() => store.get(record.id)?.status === "idle", "the end of the cancelled turn");
+    manager.withdraw(record.id, "q1");
+    await Bun.sleep(20);
+    expect(backend.turns).toHaveLength(1);
+    expect(manager.queue(record.id)).toMatchObject({ held: true, prompts: [{ promptId: "q2" }] });
+    manager.submit(record.id, { ...message("q3"), signed: true });
+    await until(() => backend.turns.length === 2, "the queue going on");
+    expect(promptsOf(store, record.id).map((prompt) => prompt.id)).toEqual(["long", "q2"]);
+  });
+
+  test("taking a message back after a restart lets the rest go on", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath);
+    const record = await first.manager.create({ cwd: "/tmp/repo" });
+    for (const id of ["working", "b", "c"]) {
+      first.manager.submit(record.id, message(id));
+    }
+    await until(() => (first.backends[0]?.turns.length ?? 0) === 1, "the turn");
+    // monadd dies here.
+    first.store.close();
+
+    const second = open(dbPath);
+    second.manager.recoverStates();
+    expect(second.manager.queue(record.id).held).toBe(true);
+    second.manager.withdraw(record.id, "b");
+    await until(() => (second.backends[0]?.turns.length ?? 0) === 1, "the rest");
+    expect(second.backends[0]?.turns[0]?.params.prompt).toEqual([{ type: "text", text: "say c" }]);
+    expect(second.manager.queue(record.id)).toEqual({ held: false, prompts: [] });
+  });
+
+  test("the daemon's gate holds the queue, or takes the message back, and a person lets it go on", async () => {
+    const { manager, backends } = open(join(newDir(), "monad.db"));
+    let verdict: QueueVerdict = "hold";
+    const judged: string[] = [];
+    manager.gateQueue((_record, entry) => {
+      judged.push(entry.promptId);
+      return entry.promptId === "revoked" ? "withdraw" : verdict;
+    });
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    for (const id of ["running", "revoked", "kept"]) {
+      manager.submit(record.id, message(id));
+    }
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    backend.turns[0]?.end();
+    await until(() => manager.queue(record.id).held, "the hold");
+    expect(judged).toEqual(["revoked", "kept"]);
+    expect(manager.submit(record.id, message("revoked"))).toEqual({ state: "withdrawn" });
+    expect(backend.turns).toHaveLength(1);
+    verdict = "start";
+    manager.submit(record.id, message("later"));
+    await until(() => backend.turns.length === 2, "the kept message");
+    expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say kept" }]);
+  });
+
+  test("a revoked device's waiting messages are taken back at once, and the queue says so", async () => {
+    const { manager, backends, changes } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("running"));
+    manager.submit(record.id, message("theirs", "say theirs", "device-2"));
+    manager.submit(record.id, message("mine"));
+    const before = changes.length;
+    expect(manager.withdrawDevice("device-2")).toBe(1);
+    expect(manager.queue(record.id).prompts.map((entry) => entry.promptId)).toEqual(["mine"]);
+    expect(changes.slice(before)).toContainEqual({ sessionId: record.id, kind: "queue" });
+    expect(manager.submit(record.id, message("theirs", "say theirs", "device-2"))).toEqual({ state: "withdrawn" });
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    backend.turns[0]?.end();
+    await until(() => backend.turns.length === 2, "the next");
+    expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say mine" }]);
   });
 });
 

@@ -93,7 +93,18 @@ export interface SubmittedPrompt {
   promptId: string;
   text: string;
   deviceId?: string;
+  /**
+   * Whether the device signed it. Only a signed message is a person's decision about a held queue of a session in
+   * fix mode, and a message that waits unsigned never starts while its session is in fix mode.
+   */
+  signed?: boolean;
 }
+
+/**
+ * What the daemon says of a waiting message about to start (SessionManager.gateQueue): it starts; the queue holds
+ * (until a person sends or takes back something); or it is taken back and never runs (its device was revoked).
+ */
+export type QueueVerdict = "start" | "hold" | "withdraw";
 
 /** What became of a message: it started a turn, waits in the queue, or was taken back before (a repeat of it). */
 export interface SubmitResult {
@@ -439,6 +450,8 @@ export class SessionManager {
   /** Events appended and not yet handed out, and whether a call hands them out now (appendAndPublish). */
   private readonly toPublish: EventRecord[] = [];
   private publishing = false;
+  /** The daemon's judgment of a waiting message as it starts (gateQueue). */
+  private queueGate?: (record: SessionRecord, entry: QueueEntry) => QueueVerdict;
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
@@ -745,9 +758,7 @@ export class SessionManager {
       if (lock && session) {
         lock.release();
         // A phone's message may have queued behind the reopen, which is no turn: it goes on now, unless held.
-        if (this.store.writing.queueLength(id) > 0 && !this.store.writing.held(id)) {
-          this.startNext(id, session);
-        }
+        this.startNext(id, session);
       }
     }
     return this.mustGet(id);
@@ -967,17 +978,20 @@ export class SessionManager {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
     }
     const session = this.ensureLive(id);
+    const decides = this.decides(record, prompt.signed);
     const waiting = writing.queueLength(id);
     if (session.promptLock.held || waiting > 0) {
       if (waiting >= QUEUE_MAX) {
         throw new SessionWriteError("queue_full", `${QUEUE_MAX} messages wait for session ${id} already`);
       }
       writing.enqueue(id, prompt);
-      this.releaseHold(id, false);
-      session.actedAfterCancel = session.cancelled === true;
+      if (decides) {
+        this.releaseHold(id, false);
+        session.actedAfterCancel = session.cancelled === true;
+      }
       this.changed({ sessionId: id, kind: "queue" });
       if (!session.promptLock.held) {
-        // The queue waited for a person, and no turn runs: its oldest message starts now.
+        // The queue waited for a person, and no turn runs: its oldest message starts now, if it may.
         this.startNext(id, session);
       }
       return { state: "queued" };
@@ -1004,23 +1018,54 @@ export class SessionManager {
 
   /**
    * Takes a waiting message back: it never runs, and a repeat of its id does not queue it again. Taking one back
-   * is a person deciding about the queue, so a queue that waited for one goes on with the rest. Throws
-   * SessionWriteError "not_queued" for a message that started (or never waited).
+   * is a person deciding about the queue (in fix mode only when it is signed), so a queue that waited for one goes
+   * on with the rest, also after a restart. Throws SessionWriteError "not_queued" for a message that started (or
+   * never waited).
    */
-  withdraw(id: SessionId, promptId: string): void {
-    this.mustGet(id);
+  withdraw(id: SessionId, promptId: string, options: { signed?: boolean } = {}): void {
+    const record = this.mustGet(id);
     if (!this.store.writing.withdraw(id, promptId)) {
       throw new SessionWriteError("not_queued", "this message does not wait");
     }
+    const decides = this.decides(record, options.signed);
     const session = this.live.get(id);
-    this.releaseHold(id, false);
-    if (session?.cancelled) {
-      session.actedAfterCancel = true;
+    if (decides) {
+      this.releaseHold(id, false);
+      if (session?.cancelled) {
+        session.actedAfterCancel = true;
+      }
     }
     this.changed({ sessionId: id, kind: "queue" });
-    if (session && !session.promptLock.held && this.store.writing.queueLength(id) > 0) {
-      this.startNext(id, session);
+    if (decides && !session?.promptLock.held && this.store.writing.queueLength(id) > 0 && record.status !== "closed") {
+      // After a restart the session is not live yet: the rest goes on all the same.
+      this.startNext(id, session ?? this.ensureLive(id));
     }
+  }
+
+  /**
+   * Takes back every waiting message of a device, at once (decision record 0014): its device was revoked, so none
+   * of them runs. A hold stays as it was. Returns how many sessions' queues changed.
+   */
+  withdrawDevice(deviceId: string): number {
+    const sessions = this.store.writing.withdrawDevice(deviceId);
+    for (const id of sessions) {
+      this.changed({ sessionId: id, kind: "queue" });
+    }
+    return sessions.length;
+  }
+
+  /**
+   * How the daemon judges a waiting message as it starts, besides the engine's own rule (a message that was not
+   * signed never starts while its session is in fix mode): whether the phone may still write there, and whether
+   * its device is still paired. A gate that throws holds the queue.
+   */
+  gateQueue(gate: (record: SessionRecord, entry: QueueEntry) => QueueVerdict): void {
+    this.queueGate = gate;
+  }
+
+  /** Whether a phone's act is a person's decision about a held queue: in fix mode only a signed one is. */
+  private decides(record: SessionRecord, signed: boolean | undefined): boolean {
+    return signed === true || record.mode !== "fix";
   }
 
   /**
@@ -1103,8 +1148,7 @@ export class SessionManager {
         const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok");
         if (holds || writing.held(id)) {
           this.holdQueue(id);
-        } else {
-          this.startNext(id, session);
+        } else if (this.startNext(id, session)) {
           return;
         }
       }
@@ -1114,20 +1158,50 @@ export class SessionManager {
     }
   }
 
-  /** Starts the oldest waiting message, if no turn runs: its prompt goes in as it leaves the queue, in one step. */
-  private startNext(id: SessionId, session: LiveSession): void {
-    const head = this.store.writing.queue(id)[0];
-    if (head === undefined || !session.promptLock.tryAcquire()) {
-      return;
+  /**
+   * Starts the oldest waiting message, if no turn runs, the queue is not held and the session is not closing: its
+   * prompt goes in as it leaves the queue, in one step. The message is judged again first, as it starts now: one
+   * that was not signed never starts while the session is in fix mode, and the daemon's gate may hold the queue
+   * or take the message back. Returns whether a turn started.
+   */
+  private startNext(id: SessionId, session: LiveSession): boolean {
+    let head: QueueEntry | undefined;
+    for (;;) {
+      head = this.store.writing.queue(id)[0];
+      const record = this.store.get(id);
+      if (
+        head === undefined ||
+        record === undefined ||
+        record.status === "closed" ||
+        this.closing.has(id) ||
+        this.live.get(id) !== session ||
+        session.promptLock.held ||
+        this.store.writing.held(id)
+      ) {
+        return false;
+      }
+      const verdict = record.mode === "fix" && !head.signed ? "hold" : this.judge(record, head);
+      if (verdict === "start") {
+        break;
+      }
+      if (verdict === "hold") {
+        this.holdQueue(id);
+        return false;
+      }
+      if (this.store.writing.withdraw(id, head.promptId)) {
+        this.changed({ sessionId: id, kind: "queue" });
+      }
     }
-    const params = phonePrompt(id, head);
+    const next = head;
+    session.promptLock.tryAcquire();
+    const params = phonePrompt(id, next);
     try {
       this.startTurn(
         id,
         session,
         () => {
           this.appendAndPublish(id, "prompt", params, () => {
-            this.store.writing.dequeue(id, head.promptId);
+            this.store.writing.dequeue(id, next.promptId);
           });
           this.changed({ sessionId: id, kind: "queue" });
         },
@@ -1137,6 +1211,18 @@ export class SessionManager {
       });
     } catch {
       // Its prompt did not go in: it still waits, and the queue is held (finishTurn).
+      return false;
+    }
+    return true;
+  }
+
+  /** The daemon's verdict on a waiting message; a gate that fails holds the queue. */
+  private judge(record: SessionRecord, entry: QueueEntry): QueueVerdict {
+    try {
+      return this.queueGate?.(record, entry) ?? "start";
+    } catch (error) {
+      console.error(`monadd: judging a waiting message of session ${record.id} failed: ${errorMessage(error)}`);
+      return "hold";
     }
   }
 

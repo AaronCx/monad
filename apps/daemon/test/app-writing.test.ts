@@ -12,6 +12,7 @@ import {
   parsePairingLink,
   QueueSchema,
   SessionSummarySchema,
+  sha256Hex,
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
@@ -453,6 +454,120 @@ describe("a message", () => {
   });
 });
 
+describe("a waiting message, judged again as it starts", () => {
+  /** A session in a registered folder whose first turn still runs. */
+  async function busySession(s: Setup, phone: TestPhone, extra: Record<string, unknown> = {}) {
+    const project = s.door.projects.add(repo(join(s.root, "work", `app-${crypto.randomUUID().slice(0, 6)}`)));
+    const started = await start(phone, newSession({ id: crypto.randomUUID(), text: "first" }, { projectId: project.id, ...extra }));
+    expect(started.status).toBe(200);
+    const id = started.json.id as string;
+    await waitFor(() => s.backends.get(id)?.turns.length === 1, "the first turn");
+    return { id, project, backend: s.backends.get(id) as Backend, target: `/app/v1/sessions/${id}/prompt` };
+  }
+
+  test("a revoked device's waiting message never runs once the revocation answered", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, backend, target } = await busySession(s, phone);
+    expect((await phone.send("POST", target, { body: { id: "stolen", text: "stolen text" } })).json.state).toBe("queued");
+    s.door.revoke(phone.deviceId as string, "computer");
+    expect(s.manager.queue(id).prompts).toEqual([]);
+    backend.turns[0]?.end();
+    await waitFor(() => s.store.get(id)?.status === "idle", "idle");
+    await Bun.sleep(50);
+    expect(backend.turns).toHaveLength(1);
+    expect(promptsOf(s.store, id).map((prompt) => prompt.text)).toEqual(["first"]);
+  });
+
+  test("in fix mode, taking a message back without a signature does not let a held queue go on", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, backend, target } = await busySession(s, phone, { mode: "fix", ownCopy: true });
+    expect((await signed(phone, "POST", target, { id: "q1", text: "one" })).json.state).toBe("queued");
+    expect((await signed(phone, "POST", target, { id: "q2", text: "two" })).json.state).toBe("queued");
+    await phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} });
+    await waitFor(() => s.store.get(id)?.status === "idle", "idle");
+    const gone = await phone.send("DELETE", `/app/v1/sessions/${id}/queue/q1`);
+    expect([gone.status, gone.json]).toEqual([200, { sessionId: id, held: true, prompts: [expect.objectContaining({ id: "q2" })] }]);
+    await Bun.sleep(50);
+    expect(backend.turns).toHaveLength(1);
+    // The person, signed: the queue goes on.
+    expect((await signed(phone, "POST", target, { id: "q3", text: "three" })).json.state).toBe("queued");
+    await waitFor(() => backend.turns.length === 2, "the queue going on");
+    expect(promptsOf(s.store, id).map((prompt) => prompt.id)).toEqual([expect.any(String), "q2"]);
+  });
+
+  test("a message that waited unsigned does not start once the session is in fix mode", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, backend, target } = await busySession(s, phone, { ownCopy: true });
+    expect((await phone.send("POST", target, { body: { id: "u1", text: "unsigned text" } })).json.state).toBe("queued");
+    await s.manager.setMode(id, "fix");
+    backend.turns[0]?.end();
+    await waitFor(() => s.manager.queue(id).held, "the hold");
+    await Bun.sleep(50);
+    expect(backend.turns).toHaveLength(1);
+    expect(QueueSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json)).toMatchObject({ held: true, prompts: [{ id: "u1" }] });
+  });
+
+  test("a message that waits in a folder removed meanwhile does not start; once registered again, a person lets it go on", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, project, backend, target } = await busySession(s, phone);
+    expect((await phone.send("POST", target, { body: { id: "edit", text: "edit files" } })).json.state).toBe("queued");
+    s.door.projects.remove(project.id);
+    backend.turns[0]?.end();
+    await waitFor(() => s.manager.queue(id).held, "the hold");
+    await Bun.sleep(50);
+    expect(backend.turns).toHaveLength(1);
+    expect((await phone.send("GET", `/app/v1/sessions/${id}`)).json.writable).toBe(false);
+    s.door.projects.add(project.path);
+    expect((await phone.send("POST", target, { body: { id: "go", text: "go on" } })).json.state).toBe("queued");
+    await waitFor(() => backend.turns.length === 2, "the waiting message");
+    expect(promptsOf(s.store, id).map((prompt) => prompt.id)).toEqual([expect.any(String), "edit"]);
+  });
+
+  test("a repeated start whose first message never went in needs the folder to be writable now", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const body = newSession({ id: "crashed", text: "first" }, { projectId: project.id });
+    // As a crash leaves it: the session and the start's row are written, the first message is not.
+    const record = s.manager.createRecord({ cwd: project.path });
+    s.store.writing.recordStart({ deviceId: phone.deviceId as string, promptId: "crashed", bodySha256: sha256Hex(JSON.stringify(body)), sessionId: record.id });
+    s.door.projects.remove(project.id);
+    const again = await start(phone, body);
+    expect([again.status, again.json.error?.code]).toEqual([403, "not_writable"]);
+    expect(promptsOf(s.store, record.id)).toEqual([]);
+  });
+
+  test("a start whose session the computer closed before its first message is refused with a code, not an internal error", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    let release = () => {};
+    s.gate.wait = new Promise((resolve) => {
+      release = resolve;
+    });
+    const pending = start(phone, newSession({ id: "closing", text: "first" }, { projectId: project.id }));
+    await waitFor(() => s.manager.list().length === 1, "the session's record");
+    const id = s.manager.list()[0]?.id as string;
+    await s.manager.close(id);
+    release();
+    const answer = await pending;
+    expect([answer.status, answer.json.error?.code]).toEqual([409, "session_closed"]);
+    expect(promptsOf(s.store, id)).toEqual([]);
+  });
+
+  test("the list of folders read by requests at once runs git once for them all", async () => {
+    const s = setup();
+    s.door.projects.add(repo(join(s.root, "work", "app")));
+    const [first, second] = await Promise.all([s.door.writing.projectList(), s.door.writing.projectList()]);
+    expect(second).toBe(first);
+    expect(await s.door.writing.projectList()).not.toBe(first);
+  });
+});
+
 describe("authentication of every new route", () => {
   test("each wrong kind is refused, says nothing, and changes nothing", async () => {
     const s = setup();
@@ -514,8 +629,12 @@ describe("authentication of every new route", () => {
       const response = await phone.send(method, target, { body: routeBody });
       expect({ target, refused: [401, 429].includes(response.status) }).toEqual({ target, refused: true });
     }
-    expect(s.manager.queue(id).prompts.map((entry) => entry.promptId)).toEqual(["waits"]);
+    // The revocation itself took the device's waiting message back, so that it never runs; the refused requests
+    // changed nothing.
+    expect(s.manager.queue(id)).toEqual({ held: false, prompts: [] });
+    expect(s.store.writing.promptRow(id, "waits")?.state).toBe("withdrawn");
     expect(s.store.get(id)?.status).toBe("running");
+    expect(promptsOf(s.store, id).map((prompt) => prompt.id)).toEqual(["first"]);
   });
 
   test("a revoked device's start in flight does not take effect", async () => {

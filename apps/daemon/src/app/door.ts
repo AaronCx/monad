@@ -223,6 +223,8 @@ export class AppDoor {
     if (!device) {
       return undefined;
     }
+    // In the same step as the revocation: none of its waiting messages runs after the revocation answered.
+    this.options.manager.withdrawDevice(deviceId);
     this.nonces.forget(deviceId);
     this.connections.endDevice(deviceId);
     this.endStreams(deviceId);
@@ -291,6 +293,7 @@ export class AppDoor {
           sendError(res, "unauthorized");
           return;
         }
+        this.options.manager.withdrawDevice(device.id);
         this.nonces.forget(device.id);
         this.endStreams(device.id);
         this.devices.audit("device_removed_self", { deviceId: device.id, detail: { name: device.name } });

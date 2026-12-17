@@ -56,6 +56,8 @@ export interface QueueEntry {
   text: string;
   deviceId?: string;
   queuedAt: string;
+  /** Whether the device signed it: one that was not never starts while its session is in fix mode. */
+  signed: boolean;
 }
 
 export interface StartRow {
@@ -130,7 +132,8 @@ export class WritingTables {
         prompt_id TEXT NOT NULL,
         text TEXT NOT NULL,
         device_id TEXT,
-        queued_at TEXT NOT NULL
+        queued_at TEXT NOT NULL,
+        signed INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_prompt_queue_session ON prompt_queue(session_id, position);
       CREATE TABLE IF NOT EXISTS app_starts (
@@ -148,6 +151,12 @@ export class WritingTables {
         seen_at TEXT NOT NULL
       );
     `);
+    try {
+      // A queue made before a message kept whether it was signed: its messages count as not signed.
+      db.exec("ALTER TABLE prompt_queue ADD COLUMN signed INTEGER NOT NULL DEFAULT 0");
+    } catch {
+      // Column already present.
+    }
   }
 
   /** Runs `work` in one transaction (a savepoint inside one that runs already). */
@@ -299,8 +308,8 @@ export class WritingTables {
 
   queue(sessionId: SessionId): QueueEntry[] {
     return this.db
-      .query<{ prompt_id: string; text: string; device_id: string | null; queued_at: string }, { sessionId: string }>(
-        "SELECT prompt_id, text, device_id, queued_at FROM prompt_queue WHERE session_id = $sessionId ORDER BY position ASC",
+      .query<{ prompt_id: string; text: string; device_id: string | null; queued_at: string; signed: number }, { sessionId: string }>(
+        "SELECT prompt_id, text, device_id, queued_at, signed FROM prompt_queue WHERE session_id = $sessionId ORDER BY position ASC",
       )
       .all({ sessionId })
       .map((row) => ({
@@ -308,6 +317,7 @@ export class WritingTables {
         text: row.text,
         ...(row.device_id === null ? {} : { deviceId: row.device_id }),
         queuedAt: row.queued_at,
+        signed: row.signed === 1,
       }));
   }
 
@@ -328,7 +338,7 @@ export class WritingTables {
   }
 
   /** Puts a message at the end of a session's queue, with its id, in one step. */
-  enqueue(sessionId: SessionId, entry: { promptId: string; text: string; deviceId?: string }): void {
+  enqueue(sessionId: SessionId, entry: { promptId: string; text: string; deviceId?: string; signed?: boolean }): void {
     const now = new Date().toISOString();
     this.atomically(() => {
       this.db
@@ -339,10 +349,10 @@ export class WritingTables {
         .run({ sessionId, promptId: entry.promptId, hash: textSha256(entry.text), deviceId: entry.deviceId ?? null, now });
       this.db
         .query(
-          `INSERT INTO prompt_queue (session_id, prompt_id, text, device_id, queued_at)
-           VALUES ($sessionId, $promptId, $text, $deviceId, $now)`,
+          `INSERT INTO prompt_queue (session_id, prompt_id, text, device_id, queued_at, signed)
+           VALUES ($sessionId, $promptId, $text, $deviceId, $now, $signed)`,
         )
-        .run({ sessionId, promptId: entry.promptId, text: entry.text, deviceId: entry.deviceId ?? null, now });
+        .run({ sessionId, promptId: entry.promptId, text: entry.text, deviceId: entry.deviceId ?? null, now, signed: entry.signed === true ? 1 : 0 });
     });
   }
 
@@ -377,6 +387,21 @@ export class WritingTables {
       }
       this.setHeld(sessionId, false);
       return ids.length;
+    });
+  }
+
+  /** Takes back every waiting message of a device (it was revoked). Returns the sessions whose queue changed. */
+  withdrawDevice(deviceId: string): SessionId[] {
+    return this.atomically(() => {
+      const rows = this.db
+        .query<{ session_id: string; prompt_id: string }, { deviceId: string }>(
+          "SELECT session_id, prompt_id FROM prompt_queue WHERE device_id = $deviceId ORDER BY position ASC",
+        )
+        .all({ deviceId });
+      for (const row of rows) {
+        this.withdraw(row.session_id, row.prompt_id);
+      }
+      return [...new Set(rows.map((row) => row.session_id))];
     });
   }
 
