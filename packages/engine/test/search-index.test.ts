@@ -30,8 +30,6 @@ const connection = (store: SessionStore) => (store as unknown as { db: Database 
 
 function openStore(dbPath: string, home?: string): SessionStore {
   const store = new SessionStore({ dbPath, repoResolver: new RepoResolver({ home }) });
-  // Every append is a commit, and each would wait for the disk: 5 ms on Windows.
-  connection(store).exec("PRAGMA synchronous = OFF;");
   stores.push(store);
   return store;
 }
