@@ -10,10 +10,17 @@ public actor PairingAttempt {
     private let name: String
     private let key: any DeviceKey
     private let transport: any Transport
-    private var nonce: String?
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private var number: (nonce: String, at: ContinuousClock.Instant)?
+    /// monadd takes a number for a minute. The person may take a part of it to confirm.
+    private static let fresh: Duration = .seconds(30)
 
-    public init(_ link: PairingLink, name: String, key: any DeviceKey, transport: any Transport) {
+    public init(
+        _ link: PairingLink, name: String, key: any DeviceKey, transport: any Transport,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) {
         self.link = link
+        self.now = now
         self.name = name
         self.key = key
         self.transport = transport
@@ -27,17 +34,19 @@ public actor PairingAttempt {
         let request = Request(
             pairingId: link.pairingId, secret: Base64URL.encode(link.secret), name: name, publicKey: Base64URL.encode(key.publicKey), keyKind: key.kind)
         let reply: Reply = try await post("/app/v1/pair", encode(request))
-        nonce = reply.nonce
+        number = (reply.nonce, now())
     }
 
-    /// Nil as long as the digits are not typed. Every call asks for a signature.
+    /// Nil as long as the digits are not typed. Every call asks for a signature. What fails without being final can be
+    /// tried again for as long as the code is good.
     public func collect() async throws(MachineFailure) -> Credentials? {
         struct Request: Encodable { var pairingId: String }
         struct Reply: Decodable { var status: String; var nonce, deviceId, token: String? }
-        // After an answer that was lost, the machine gives the same key another number.
-        if nonce == nil { try await ask() }
-        guard let nonce else { throw .unreadable("no number to sign") }
-        self.nonce = nil
+        // The machine gives the same key another number, after an answer that was lost and when the last one is old: typing
+        // the digits takes its time.
+        if number.map({ $0.at.duration(to: now()) > Self.fresh }) ?? true { try await ask() }
+        guard let nonce = number?.nonce else { throw .unreadable("no number to sign") }
+        number = nil
         let path = "/app/v1/pair/token"
         let body = try encode(Request(pairingId: link.pairingId))
         let fields = SignedRequestFields(method: "POST", target: path, machineId: link.machineId, subjectId: link.pairingId, nonce: nonce, body: body)
@@ -45,12 +54,11 @@ public actor PairingAttempt {
         do {
             signature = try await key.sign(fields, reason: "Pair with this computer")
         } catch {
-            self.nonce = nonce
             throw .unsigned(error.localizedDescription)
         }
         let reply: Reply = try await post(path, body, ["Monad-Nonce": nonce, "Monad-Signature": signature])
         if reply.status == "waiting" {
-            self.nonce = reply.nonce
+            number = reply.nonce.map { ($0, now()) }
             return nil
         }
         guard reply.status == "paired", let device = reply.deviceId, let token = reply.token, token.hasPrefix("mnd_\(device)_") else {

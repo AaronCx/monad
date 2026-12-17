@@ -9,7 +9,58 @@ public protocol Transport: Sendable {
 
 /// Requests over the network. Nothing of them is written to the phone, and no redirect is followed: the token would go
 /// along to wherever it points.
-public final class NetworkTransport: NSObject, Transport, URLSessionDataDelegate, @unchecked Sendable {
+public final class NetworkTransport: Transport {
+    /// No answer of monadd comes near this.
+    public let largestAnswer: Int
+    private let requests = Requests()
+    /// It keeps its delegate until it is told to end, so the delegate is not this object, and this one can go.
+    private let session: URLSession
+
+    public init(largestAnswer: Int = 64 << 20) {
+        self.largestAnswer = largestAnswer
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.waitsForConnectivity = false
+        session = URLSession(configuration: configuration, delegate: requests, delegateQueue: nil)
+    }
+
+    deinit { close() }
+
+    /// Ends what is under way. Whatever is asked after this fails.
+    public func close() {
+        requests.close(session)
+    }
+
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (head, body) = try await open(request)
+        var data = Data()
+        for try await chunk in body {
+            data.append(chunk)
+            if data.count > largestAnswer { throw URLError(.dataLengthExceedsMaximum) }
+        }
+        // A body whose reader was cancelled just ends.
+        try Task.checkCancellation()
+        return (data, head)
+    }
+
+    public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        let (stream, body) = AsyncThrowingStream<Data, any Error>.makeStream()
+        let task = try requests.make(request, in: session, body: body)
+        // This object stays for as long as someone reads.
+        body.onTermination = { [self] _ in withExtendedLifetime(self) { task.cancel() } }
+        let head = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { requests.start(task, head: $0) }
+        } onCancel: {
+            task.cancel()
+        }
+        return (head, stream)
+    }
+}
+
+private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private struct Opening {
         var head: CheckedContinuation<HTTPURLResponse, any Error>?
         let body: AsyncThrowingStream<Data, any Error>.Continuation
@@ -17,44 +68,33 @@ public final class NetworkTransport: NSObject, Transport, URLSessionDataDelegate
 
     private let lock = NSLock()
     private var openings: [Int: Opening] = [:]
-    private lazy var session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-    }()
+    private var isClosed = false
 
-    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await lock.withLock { session }.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return (data, http)
+    func close(_ session: URLSession) {
+        lock.withLock { isClosed = true }
+        session.invalidateAndCancel()
     }
 
-    public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        let (stream, body) = AsyncThrowingStream<Data, any Error>.makeStream()
-        let task = lock.withLock { session }.dataTask(with: request)
-        body.onTermination = { _ in task.cancel() }
-        let head = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { head in
-                lock.withLock { openings[task.taskIdentifier] = Opening(head: head, body: body) }
-                task.resume()
-            }
-        } onCancel: {
-            task.cancel()
+    /// A session that has ended raises an exception for a new task, so nobody may end it between the look and the task.
+    func make(_ request: URLRequest, in session: URLSession, body: AsyncThrowingStream<Data, any Error>.Continuation) throws -> URLSessionDataTask {
+        try lock.withLock {
+            if isClosed { throw URLError(.cancelled) }
+            let task = session.dataTask(with: request)
+            openings[task.taskIdentifier] = Opening(body: body)
+            return task
         }
-        return (head, stream)
     }
 
-    public func close() {
-        lock.withLock { session }.invalidateAndCancel()
+    func start(_ task: URLSessionDataTask, head: CheckedContinuation<HTTPURLResponse, any Error>) {
+        let isThere = lock.withLock {
+            openings[task.taskIdentifier]?.head = head
+            return openings[task.taskIdentifier] != nil
+        }
+        // It can be over already, when it was cancelled before it began.
+        if isThere { task.resume() } else { head.resume(throwing: URLError(.cancelled)) }
     }
 
-    public func urlSession(_: URLSession, dataTask task: URLSessionDataTask, didReceive response: URLResponse) async
-        -> URLSession.ResponseDisposition
-    {
+    func urlSession(_: URLSession, dataTask task: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
         let head = lock.withLock {
             defer { openings[task.taskIdentifier]?.head = nil }
             return openings[task.taskIdentifier]?.head
@@ -67,17 +107,17 @@ public final class NetworkTransport: NSObject, Transport, URLSessionDataDelegate
         return .allow
     }
 
-    public func urlSession(_: URLSession, dataTask task: URLSessionDataTask, didReceive data: Data) {
+    func urlSession(_: URLSession, dataTask task: URLSessionDataTask, didReceive data: Data) {
         lock.withLock { openings[task.taskIdentifier]?.body }?.yield(data)
     }
 
-    public func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+    func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let opening = lock.withLock({ openings.removeValue(forKey: task.taskIdentifier) }) else { return }
         opening.head?.resume(throwing: error ?? URLError(.badServerResponse))
         opening.body.finish(throwing: error)
     }
 
-    public func urlSession(
+    func urlSession(
         _: URLSession, task _: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest
     ) async -> URLRequest? {
         nil

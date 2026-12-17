@@ -53,6 +53,29 @@ import Testing
         #expect(try isSigned(machine.requests[3], with: Self.second))
     }
 
+    /// A number is good for a minute, and walking to the computer takes longer.
+    @Test func takesAnotherNumberWhenTheLastOneIsOld() async throws {
+        let clock = ManualClock()
+        let begin = ContinuousClock.now
+        let machine = Counter(asked(Self.first), asked(Self.second), paired)
+        let attempt = PairingAttempt(link, name: "Duo", key: key, transport: machine) { begin + clock.now.offset }
+        try await attempt.ask()
+        clock.advance(by: .seconds(61))
+        #expect(try await attempt.collect()?.token == Self.token)
+        #expect(machine.requests.map { $0.url!.path() } == ["/app/v1/pair", "/app/v1/pair", "/app/v1/pair/token"])
+        #expect(try isSigned(machine.requests[2], with: Self.second))
+    }
+
+    @Test func aSignatureThatCameTooLateIsNotTheEnd() async throws {
+        let machine = Counter(asked(Self.first), (401, #"{"error":{"code":"signature_invalid","message":"x"}}"#), asked(Self.second), paired)
+        let attempt = PairingAttempt(link, name: "Duo", key: key, transport: machine)
+        do {
+            _ = try await attempt.collect()
+            Issue.record("paired")
+        } catch { #expect(!error.isFinal) }
+        #expect(try await attempt.collect()?.token == Self.token)
+    }
+
     @Test func saysWhenSomeoneElseWasFirst() async throws {
         let attempt = PairingAttempt(link, name: "Duo", key: key, transport: Counter((409, #"{"error":{"code":"pairing_used","message":"x"}}"#)))
         await #expect(throws: MachineFailure.refused(status: 409, code: "pairing_used", message: "x")) { try await attempt.ask() }

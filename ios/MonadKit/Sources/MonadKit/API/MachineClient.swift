@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 /// Why something did not work, in terms the screens can act on.
 public enum MachineFailure: Error, Hashable, Sendable {
@@ -14,10 +15,14 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// The person did not confirm, or the key is gone because the enrolled fingerprints changed.
     case unsigned(String)
 
+    /// monadd's word for a signature that does not hold. Nearly always its number was used, or is older than a minute.
+    static let signatureInvalid = "signature_invalid"
+
     /// Trying again gives the same answer.
     public var isFinal: Bool {
         switch self {
         case .unpaired: true
+        case .refused(_, Self.signatureInvalid, _): false
         case .refused(let status, _, _): (400..<500).contains(status) && status != 408 && status != 429
         case .unreachable, .unreadable, .unsigned: false
         }
@@ -29,8 +34,9 @@ public enum MachineFailure: Error, Hashable, Sendable {
             struct Details: Decodable { var code: String; var message: String }
             var error: Details
         }
-        if status == 401 { return .unpaired }
         let details = (try? JSONDecoder().decode(Refusal.self, from: body))?.error
+        // Only monadd can say that this phone is not paired, and only with this word.
+        if status == 401, details?.code == "unauthorized" { return .unpaired }
         return .refused(
             status: status, code: details?.code ?? "http_\(status)",
             message: details?.message ?? HTTPURLResponse.localizedString(forStatusCode: status))
@@ -52,14 +58,33 @@ public struct Credentials: Codable, Hashable, Sendable {
     }
 }
 
+extension Credentials: CustomStringConvertible, CustomReflectable {
+    /// Without the token, so that no message and no log has it by accident.
+    public var description: String { "Credentials(machine \(machineId), device \(deviceId))" }
+    public var customMirror: Mirror { Mirror(self, children: ["machineId": machineId, "address": address, "deviceId": deviceId]) }
+}
+
+/// Numbers that a signature was made for. monadd takes each once.
+private final class UsedNonces: Sendable {
+    private let all = Mutex<Set<String>>([])
+
+    /// False when it was used before.
+    func use(_ nonce: String) -> Bool { all.withLock { $0.insert(nonce).inserted } }
+}
+
 /// One machine's app API. Requests that start something or allow something are signed by the phone's key.
-public struct MachineClient: Sendable {
+public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectable {
     public let machineId: String
     private let base: URL
     private let deviceId: String
     private let token: String
     private let key: any DeviceKey
     private let transport: any Transport
+    private let used = UsedNonces()
+
+    /// Without the token.
+    public var description: String { "MachineClient(\(machineId))" }
+    public var customMirror: Mirror { Mirror(self, children: ["machineId": machineId, "base": base]) }
 
     /// Nil when the address is not one that a token may go to.
     public init?(_ credentials: Credentials, key: any DeviceKey, transport: any Transport) {
@@ -97,10 +122,8 @@ public struct MachineClient: Sendable {
         try await get("sessions/\(segment(session))/events", ["before": seq.map { String($0) } ?? "end", "limit": String(limit)])
     }
 
-    public func questions() async throws(MachineFailure) -> [Question] {
-        struct List: Decodable { var questions: [Question] }
-        let list: List = try await get("permissions")
-        return list.questions
+    public func questions() async throws(MachineFailure) -> QuestionList {
+        try await get("permissions")
     }
 
     public func options(of session: String) async throws(MachineFailure) -> SessionOptions {
@@ -249,14 +272,21 @@ public struct MachineClient: Sendable {
     private func signed<T: Decodable>(
         _ method: String, _ path: String, _ body: (some Encodable)?, nonce known: String? = nil, reason: String
     ) async throws(MachineFailure) -> T {
-        var request = request(method, path, body: try encode(body))
-        let nonce: String
-        if let known {
-            nonce = known
-        } else {
-            let challenge: Challenge = try await plain("POST", "challenge", nil as Empty?)
-            nonce = challenge.nonce
+        // A number that came with a question can be used up or too old by now. Then the person is asked once more, over a
+        // new one.
+        if let known, used.use(known) {
+            do {
+                return try await signed(method, path, body, with: known, reason: reason)
+            } catch .refused(_, MachineFailure.signatureInvalid, _) {}
         }
+        let challenge: Challenge = try await plain("POST", "challenge", nil as Empty?)
+        return try await signed(method, path, body, with: challenge.nonce, reason: reason)
+    }
+
+    private func signed<T: Decodable>(
+        _ method: String, _ path: String, _ body: (some Encodable)?, with nonce: String, reason: String
+    ) async throws(MachineFailure) -> T {
+        var request = request(method, path, body: try encode(body))
         let url = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
         let target = (url?.percentEncodedPath ?? "") + (url?.percentEncodedQuery.map { "?\($0)" } ?? "")
         let fields = SignedRequestFields(
@@ -285,7 +315,10 @@ public struct MachineClient: Sendable {
         guard head.statusCode == 200 else {
             var said = Data()
             do {
-                for try await chunk in body where said.count < 64 * 1024 { said.append(chunk) }
+                for try await chunk in body {
+                    said.append(chunk)
+                    if said.count > 64 * 1024 { break }
+                }
             } catch {}
             throw .refusal(head.statusCode, said)
         }
@@ -318,7 +351,7 @@ public struct MachineClient: Sendable {
 
     private func read<T: Decodable>(_ data: Data) throws(MachineFailure) -> T {
         do {
-            return try JSONDecoder().decode(T.self, from: T.self == Empty.self ? Data("{}".utf8) : data)
+            return try JSONText.read(T.self, from: T.self == Empty.self ? Data("{}".utf8) : data)
         } catch {
             throw .unreadable(String(describing: error))
         }
