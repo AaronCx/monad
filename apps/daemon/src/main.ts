@@ -177,6 +177,8 @@ const mcpRoute = createMcpRoute({ manager, daemonToken: token });
 // is paired (decision record 0014). Its port goes into monadd.json while it listens.
 const door = new AppDoor({
   dbPath,
+  manager,
+  store,
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,

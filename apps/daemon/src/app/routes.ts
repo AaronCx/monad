@@ -3,18 +3,26 @@ import type { DeviceRecord, DeviceStore } from "@aaroncx/engine";
 import {
   APP_CAPABILITIES,
   type AppErrorCode,
+  AppUpdateSessionRequestSchema,
   type ChallengeResponse,
+  type EventsQuery,
+  EventsQuerySchema,
   LOG_STREAMS_PER_DEVICE,
   MACHINE_STREAMS_PER_DEVICE,
   type MachineResponse,
   type PairResponse,
   PairRequestSchema,
   PairTokenRequestSchema,
+  type SearchQuery,
+  SearchQuerySchema,
   SessionIdSchema,
+  type SessionsQuery,
+  SessionsQuerySchema,
 } from "@aaroncx/protocol";
 import { sendError, sendJson } from "./http.ts";
 import type { NonceBook } from "./nonces.ts";
 import type { PairingBook } from "./pairing.ts";
+import type { AppSessions } from "./sessions.ts";
 
 /**
  * Who may call a route, and whether the dispatcher checks a signature before the handler runs:
@@ -41,9 +49,11 @@ export interface AppServices {
   devices: DeviceStore;
   pairings: PairingBook;
   nonces: NonceBook;
+  sessions: AppSessions;
   /** How many streams of a kind a device holds now. */
   streamCount(deviceId: string, kind: StreamKind): number;
   openMachineStream(req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string): void;
+  openLogStream(req: IncomingMessage, res: ServerResponse, device: DeviceRecord, sessionId: string, after: number): void;
   removeSelf(device: DeviceRecord, res: ServerResponse): void;
 }
 
@@ -186,6 +196,13 @@ function device(ctx: RouteContext): DeviceRecord {
   return ctx.device;
 }
 
+function param(ctx: RouteContext, name: string): string {
+  const value = ctx.params[name];
+  if (value === undefined) {
+    throw new Error("a route ran without its parameter");
+  }
+  return value;
+}
 
 /**
  * Every route of the app listener, and the only ones: anything else is 404 (decision record 0014). The
@@ -273,6 +290,79 @@ export const APP_ROUTES: readonly AppRoute[] = [
     auth: "device",
     handle(ctx) {
       ctx.services.removeSelf(device(ctx), ctx.res);
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/sessions",
+    query: SessionsQuerySchema,
+    auth: "device",
+    handle(ctx) {
+      const page = ctx.services.sessions.list(ctx.query as SessionsQuery);
+      if (!page) {
+        sendError(ctx.res, "invalid_request");
+        return;
+      }
+      sendJson(ctx.res, 200, page);
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/app/v1/sessions/:id",
+    params: { id: "session-id" },
+    auth: "device",
+    handle(ctx) {
+      const body = parseBody(ctx, AppUpdateSessionRequestSchema);
+      if (!body) {
+        return;
+      }
+      const summary = ctx.services.sessions.update(param(ctx, "id"), body);
+      if (summary === "invalid") {
+        sendError(ctx.res, "invalid_request");
+      } else if (summary === undefined) {
+        sendError(ctx.res, "not_found");
+      } else {
+        sendJson(ctx.res, 200, summary);
+      }
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/sessions/:id/events",
+    params: { id: "session-id" },
+    query: EventsQuerySchema,
+    auth: "device",
+    handle(ctx) {
+      const id = param(ctx, "id");
+      const query = ctx.query as EventsQuery;
+      if (query.before !== undefined) {
+        const page = ctx.services.sessions.page(id, query.before, query.limit);
+        if (page) {
+          sendJson(ctx.res, 200, page);
+        } else {
+          sendError(ctx.res, "not_found");
+        }
+        return;
+      }
+      if (ctx.services.sessions.summary(id) === undefined) {
+        sendError(ctx.res, "not_found");
+        return;
+      }
+      if (ctx.services.streamCount(device(ctx).id, "log") >= STREAM_CAPS.log) {
+        sendError(ctx.res, "too_many_streams");
+        return;
+      }
+      ctx.services.openLogStream(ctx.req, ctx.res, device(ctx), id, query.after ?? 0);
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/search",
+    query: SearchQuerySchema,
+    auth: "device",
+    handle(ctx) {
+      const query = ctx.query as SearchQuery;
+      sendJson(ctx.res, 200, { hits: ctx.services.sessions.search(query.q, query.limit) });
     },
   },
 ];

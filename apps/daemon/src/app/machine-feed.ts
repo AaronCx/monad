@@ -1,0 +1,125 @@
+import type { SessionManager } from "@aaroncx/engine";
+import {
+  MACHINE_STREAM_PER_SECOND,
+  MACHINE_STREAM_SESSION,
+  MACHINE_STREAM_SESSION_GONE,
+  type SessionId,
+  type SessionSummary,
+} from "@aaroncx/protocol";
+import type { AppSessions } from "./sessions.ts";
+import type { MachineNews, MachineSource } from "./stream.ts";
+
+/** What of a summary is news: everything but the newest event's number and time, which move with every word. */
+function newsKey(summary: SessionSummary): string {
+  const { lastSeq: _seq, lastActiveAt: _at, ...rest } = summary;
+  return JSON.stringify(rest);
+}
+
+interface Pending {
+  /** What was last sent for it: a key of newsKey, or "gone". */
+  sent?: string;
+  lastSentAt: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * The machine streams' one source (decision record 0014, milestone 3a): it observes every session while a
+ * stream is open, and tells each stream when a session's summary changed (state, title, last line, context,
+ * questions, marks), at most MACHINE_STREAM_PER_SECOND times a second per session and always with its last
+ * state, or that a session left the list (archived). Each summary is computed once for all streams.
+ */
+export class MachineFeed implements MachineSource {
+  private readonly listeners = new Set<(news: MachineNews) => void>();
+  private readonly pending = new Map<SessionId, Pending>();
+  private stopObserving: (() => void) | undefined;
+  private readonly intervalMs: number;
+
+  constructor(
+    private readonly manager: SessionManager,
+    private readonly sessions: AppSessions,
+    options: { intervalMs?: number } = {},
+  ) {
+    this.intervalMs = options.intervalMs ?? 1000 / MACHINE_STREAM_PER_SECOND;
+  }
+
+  snapshot(): SessionSummary[] {
+    return this.sessions.newest();
+  }
+
+  subscribe(listener: (news: MachineNews) => void): () => void {
+    const own = (news: MachineNews) => listener(news);
+    this.listeners.add(own);
+    this.stopObserving ??= this.manager.observe((change) => this.changed(change.sessionId));
+    return () => {
+      this.listeners.delete(own);
+      if (this.listeners.size === 0) {
+        this.close();
+      }
+    };
+  }
+
+  /** Stops observing and forgets every pending change. */
+  close(): void {
+    this.stopObserving?.();
+    this.stopObserving = undefined;
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+    }
+    this.pending.clear();
+    this.listeners.clear();
+  }
+
+  private changed(id: SessionId): void {
+    let entry = this.pending.get(id);
+    if (!entry) {
+      entry = { lastSentAt: Number.NEGATIVE_INFINITY };
+      this.pending.set(id, entry);
+    }
+    if (entry.timer !== undefined) {
+      return;
+    }
+    // Never at once: the change that is told is over when its caller returns, and a question is counted then.
+    const wait = Math.max(0, entry.lastSentAt + this.intervalMs - Date.now());
+    entry.timer = setTimeout(() => this.tell(id), wait);
+  }
+
+  private tell(id: SessionId): void {
+    const entry = this.pending.get(id);
+    if (!entry) {
+      return;
+    }
+    entry.timer = undefined;
+    let summary: SessionSummary | undefined;
+    try {
+      summary = this.sessions.summary(id);
+    } catch {
+      return; // The store is closing: monadd stops.
+    }
+    if (summary === undefined) {
+      return;
+    }
+    let news: MachineNews;
+    if (summary.archived) {
+      if (entry.sent === "gone") {
+        return;
+      }
+      entry.sent = "gone";
+      news = { name: MACHINE_STREAM_SESSION_GONE, data: { id } };
+    } else {
+      const key = newsKey(summary);
+      if (entry.sent === key) {
+        return;
+      }
+      entry.sent = key;
+      news = { name: MACHINE_STREAM_SESSION, data: summary };
+    }
+    entry.lastSentAt = Date.now();
+    for (const listener of this.listeners) {
+      try {
+        listener(news);
+      } catch {
+        // One stream must not keep the others from hearing it.
+      }
+    }
+  }
+}

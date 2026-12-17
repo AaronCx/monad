@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DeviceStore, writeAppConfig } from "@aaroncx/engine";
+import { DeviceStore, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import { type OpenPairingResponse, parsePairingLink } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
@@ -40,6 +40,18 @@ afterEach(async () => {
   cleanups = [];
 });
 
+/** The door reads the sessions of monadd's own store and manager; these tests have none to start. */
+function sessionsOf(home: string): { manager: SessionManager; store: SessionStore } {
+  const store = new SessionStore({ dbPath: join(home, "monad.db") });
+  const manager = new SessionManager({
+    store,
+    createBackend: () => {
+      throw new Error("no backend in these tests");
+    },
+  });
+  return { manager, store };
+}
+
 function setup(
   options: { testMode?: boolean; keepaliveMs?: number; requestTimeoutMs?: number; routes?: AppRoute[]; port?: number } = {},
 ): Setup {
@@ -48,7 +60,9 @@ function setup(
   writeAppConfig({ machineId, address: ADDRESS }, join(home, "app.json"));
   const lines: string[] = [];
   const ports: Array<number | undefined> = [];
+  const sessions = sessionsOf(home);
   const door = new AppDoor({
+    ...sessions,
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: options.port ?? 0,
@@ -63,6 +77,7 @@ function setup(
   });
   cleanups.push(async () => {
     await door.close();
+    sessions.store.close();
     await removeDir(home);
   });
   return { door, home, machineId, lines, ports };
@@ -123,7 +138,7 @@ function raw(port: number, text: string, waitMs = 3000): Promise<{ text: string;
 }
 
 describe("what exists on the app listener", () => {
-  test("exactly six routes, each with the authentication it declares", () => {
+  test("exactly ten routes, each with the authentication it declares", () => {
     expect(APP_ROUTES.map(({ method, path, auth }) => `${method} ${path} ${auth}`)).toEqual([
       "POST /app/v1/pair pairing",
       "POST /app/v1/pair/token pairing+signature",
@@ -131,6 +146,10 @@ describe("what exists on the app listener", () => {
       "GET /app/v1/machine device",
       "GET /app/v1/stream device",
       "DELETE /app/v1/device device",
+      "GET /app/v1/sessions device",
+      "PATCH /app/v1/sessions/:id device",
+      "GET /app/v1/sessions/:id/events device",
+      "GET /app/v1/search device",
     ]);
   });
 
@@ -152,7 +171,10 @@ describe("what exists on the app listener", () => {
       ["GET", "/v1/app/devices"],
       ["POST", "/acp"],
       ["POST", `/mcp/${Bun.randomUUIDv7()}`],
-      ["GET", "/app/v1/sessions"],
+      ["POST", "/app/v1/sessions"],
+      ["GET", "/app/v1/sessions/"],
+      ["GET", `/app/v1/sessions/${Bun.randomUUIDv7()}/other`],
+      ["DELETE", `/app/v1/sessions/${Bun.randomUUIDv7()}`],
       ["GET", "/"],
     ] as const) {
       const response = await phone.send(method, target);
@@ -712,7 +734,9 @@ describe("when the listener runs", () => {
     const s = setup();
     const phone = await pairedPhone(s);
     await s.door.close();
+    const sessions = sessionsOf(s.home);
     const again = new AppDoor({
+      ...sessions,
       dbPath: join(s.home, "monad.db"),
       configPath: join(s.home, "app.json"),
       port: 0,
@@ -720,7 +744,10 @@ describe("when the listener runs", () => {
       version: "0.0.0-test",
       log: () => {},
     });
-    cleanups.push(() => again.close());
+    cleanups.push(async () => {
+      await again.close();
+      sessions.store.close();
+    });
     await again.start();
     expect(again.port).toBeGreaterThan(0);
     const back = new TestPhone({ baseUrl: `http://127.0.0.1:${again.port}`, host: ADDRESS_HOST, login: LOGIN });

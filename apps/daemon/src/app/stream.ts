@@ -1,56 +1,293 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { StreamHello } from "@aaroncx/protocol";
-import type { DeviceConnections } from "./connections.ts";
-import { APP_HEADERS } from "./http.ts";
+import {
+  MACHINE_STREAM_SESSION,
+  type MACHINE_STREAM_SESSION_GONE,
+  type SessionGone,
+  type SessionSummary,
+  type StreamHello,
+} from "@aaroncx/protocol";
+import { APP_HEADERS, wireJson } from "./http.ts";
 
 /** A sign of life every 15 seconds, for the phone to notice a dead stream; injectable for tests. */
 export const KEEPALIVE_MS = 15_000;
 
-export interface StreamDeps {
-  hello: StreamHello;
+/** What a stream hands to its connection at a time; what comes while that much waits there, waits in monadd. */
+export const STREAM_HIGH_WATER = 64 * 1024;
+
+/** A phone for which more than this waits in monadd has stopped reading: its stream is closed. */
+export const STREAM_WAITING_LIMIT = 1024 * 1024;
+
+/** One server-sent event: an id when it has a number, its name, and its data as JSON on one line. */
+export function frame(name: string, data: unknown, id?: number): string {
+  return `${id === undefined ? "" : `id: ${id}\n`}event: ${name}\ndata: ${wireJson(data)}\n\n`;
+}
+
+export interface EventStreamDeps {
   keepaliveMs: number;
   /** Asked at every sign of life: a device revoked by any route ends its stream there at the latest. */
   stillPaired: () => boolean;
   /** Notes that the device is still there. */
   seen: () => void;
-  streams: DeviceConnections;
+  /** Registers how to end the stream among its device's streams of its kind; gives how to forget it. */
+  track: (end: () => void) => () => void;
+  /** For tests. */
+  waitingLimit?: number;
+  highWater?: number;
 }
 
 /**
- * GET /app/v1/stream: one "hello" event, then a comment at every sign of life. Milestone 3 fills it with the
- * machine's events.
+ * A text/event-stream to one phone, with back-pressure. At most STREAM_HIGH_WATER is handed to the connection
+ * at a time (and one event more, however large); what comes meanwhile waits here, in order, and goes when the
+ * connection takes it. A phone for which more than STREAM_WAITING_LIMIT waits here, or which took nothing of
+ * what waited for two signs of life, is cut off: it comes back by number. monadd cannot see a phone go away
+ * (its connection ends at `tailscale serve` on this computer), so a stream that takes nothing has to end
+ * this way.
  */
-export function openDeviceStream(req: IncomingMessage, res: ServerResponse, deps: StreamDeps): void {
-  let ended = false;
-  const end = (): void => {
-    if (ended) {
+export class EventStream {
+  private readonly waiting: string[] = [];
+  /** Frames that wait behind everything sent ahead of them (hold, sendAhead), until release. */
+  private held: string[] | undefined;
+  private waitingBytes = 0;
+  private ended = false;
+  private readonly endings: Array<() => void> = [];
+  private readonly forget: () => void;
+  private readonly timer: ReturnType<typeof setInterval>;
+  /** Whether bytes waited at the last sign of life, and whether any were taken since. */
+  private stalled = false;
+  private took = false;
+  /** What the connection held when it was last looked at: less now means the phone took some. */
+  private lastLength = 0;
+  /** Looks again while something waits: not every runtime says "drain" each time. */
+  private poller: ReturnType<typeof setTimeout> | undefined;
+  /** Who waits for room in the connection. */
+  private readonly roomWaiters: Array<() => void> = [];
+  private readonly limit: number;
+  private readonly highWater: number;
+
+  constructor(
+    private readonly req: IncomingMessage,
+    private readonly res: ServerResponse,
+    deps: EventStreamDeps,
+  ) {
+    this.limit = deps.waitingLimit ?? STREAM_WAITING_LIMIT;
+    this.highWater = deps.highWater ?? STREAM_HIGH_WATER;
+    this.timer = setInterval(() => {
+      // Ended from elsewhere (a revocation ends the request too), or the device is gone.
+      if (res.writableEnded || res.destroyed || !deps.stillPaired()) {
+        this.end();
+        return;
+      }
+      this.noteTaken();
+      const pending = res.writableLength > 0 || this.waiting.length > 0;
+      if (pending && this.stalled && !this.took) {
+        this.cut();
+        return;
+      }
+      this.stalled = pending;
+      this.took = false;
+      deps.seen();
+      this.push(": keepalive\n\n");
+    }, deps.keepaliveMs);
+    this.forget = deps.track(() => this.end());
+    res.writeHead(200, { ...APP_HEADERS, "content-type": "text/event-stream; charset=utf-8" });
+    // Bun reports a peer that vanished on the socket only, not on the response.
+    res.once("close", this.onClose);
+    res.once("finish", this.onClose);
+    req.socket?.once("close", this.onClose);
+    res.on("drain", this.onDrain);
+  }
+
+  get isEnded(): boolean {
+    return this.ended;
+  }
+
+  /** Runs when the stream ends, whatever ended it; at once when it has. */
+  onEnd(ending: () => void): void {
+    if (this.ended) {
+      ending();
+    } else {
+      this.endings.push(ending);
+    }
+  }
+
+  /** Sends one frame, now or once there is room; cuts the stream off when too much waits. */
+  send(text: string): void {
+    if (this.ended) {
       return;
     }
-    ended = true;
-    clearInterval(timer);
-    forget();
-    res.off("close", end);
-    res.off("finish", end);
-    req.socket?.off("close", end);
-    if (!res.writableEnded && !res.destroyed) {
-      res.end();
+    (this.held ?? this.waiting).push(text);
+    this.waitingBytes += text.length;
+    this.flush();
+    if (this.waitingBytes > this.limit) {
+      this.cut();
     }
+  }
+
+  /** From now on, what is sent waits behind what is sent ahead (sendAhead), until release. */
+  hold(): void {
+    this.held ??= [];
+  }
+
+  /** Sends one frame ahead of what is held: a backlog, written piece by piece after room(). */
+  sendAhead(text: string): void {
+    if (this.ended) {
+      return;
+    }
+    this.waiting.push(text);
+    this.waitingBytes += text.length;
+    this.flush();
+  }
+
+  /** What was held goes, after everything sent ahead of it. */
+  release(): void {
+    const held = this.held ?? [];
+    this.held = undefined;
+    this.waiting.push(...held);
+    this.flush();
+  }
+
+  /**
+   * Resolves once the connection has room and nothing waits here: for a reader that writes a long backlog
+   * piece by piece. False when the stream ended meanwhile.
+   */
+  room(): Promise<boolean> {
+    if (this.ended) {
+      return Promise.resolve(false);
+    }
+    if (this.hasRoom()) {
+      return Promise.resolve(true);
+    }
+    const waited = new Promise<boolean>((resolve) => {
+      this.roomWaiters.push(() => resolve(!this.ended));
+    });
+    this.flush();
+    return waited;
+  }
+
+  /** Ends it as a stream that is done: what was handed to the connection still goes. */
+  end(): void {
+    if (this.ended) {
+      return;
+    }
+    this.ended = true;
+    clearInterval(this.timer);
+    clearTimeout(this.poller);
+    this.forget();
+    this.res.off("close", this.onClose);
+    this.res.off("finish", this.onClose);
+    this.req.socket?.off("close", this.onClose);
+    this.res.off("drain", this.onDrain);
+    this.waiting.length = 0;
+    this.held = undefined;
+    this.waitingBytes = 0;
+    if (!this.res.writableEnded && !this.res.destroyed) {
+      this.res.end();
+    }
+    for (const wake of this.roomWaiters.splice(0)) {
+      wake();
+    }
+    for (const ending of this.endings.splice(0)) {
+      try {
+        ending();
+      } catch {
+        // One ending must not keep the others from running.
+      }
+    }
+  }
+
+  /** Ends it and drops the connection: a phone that does not read would otherwise keep what waits for it. */
+  private cut(): void {
+    const { socket } = this.req;
+    this.end();
+    this.res.destroy();
+    socket?.destroy();
+  }
+
+  private hasRoom(): boolean {
+    return this.waiting.length === 0 && this.res.writableLength <= this.highWater;
+  }
+
+  /** Hands what waits to the connection while it has room. */
+  private flush(): void {
+    if (this.ended) {
+      return;
+    }
+    this.noteTaken();
+    while (this.waiting.length > 0 && this.res.writableLength <= this.highWater) {
+      const text = this.waiting.shift() as string;
+      this.waitingBytes -= text.length;
+      this.res.write(text);
+    }
+    this.lastLength = this.res.writableLength;
+    if (this.hasRoom()) {
+      for (const wake of this.roomWaiters.splice(0)) {
+        wake();
+      }
+    } else if (this.poller === undefined && (this.waiting.length > 0 || this.roomWaiters.length > 0)) {
+      this.poller = setTimeout(() => {
+        this.poller = undefined;
+        this.flush();
+      }, 50);
+    }
+  }
+
+  private noteTaken(): void {
+    const now = this.res.writableLength;
+    if (now < this.lastLength) {
+      this.took = true;
+    }
+    this.lastLength = now;
+  }
+
+  /** A keepalive goes behind whatever waits, like any frame, without counting against the limit. */
+  private push(text: string): void {
+    this.waiting.push(text);
+    this.waitingBytes += text.length;
+    this.flush();
+  }
+
+  private readonly onDrain = (): void => {
+    this.took = true;
+    this.flush();
   };
-  const timer = setInterval(() => {
-    // Ended from elsewhere (a revocation ends the request too), or the device is gone.
-    if (res.writableEnded || res.destroyed || !deps.stillPaired()) {
-      end();
-      return;
-    }
-    deps.seen();
-    res.write(": keepalive\n\n");
-  }, deps.keepaliveMs);
-  // One more than the cap is refused before it gets here (routes.ts).
-  const forget = deps.streams.track(deps.hello.deviceId, end);
-  res.writeHead(200, { ...APP_HEADERS, "content-type": "text/event-stream; charset=utf-8" });
-  res.write(`event: hello\ndata: ${JSON.stringify(deps.hello)}\n\n`);
-  // Bun reports a peer that vanished on the socket only, not on the response.
-  res.once("close", end);
-  res.once("finish", end);
-  req.socket?.once("close", end);
+
+  private readonly onClose = (): void => {
+    this.end();
+  };
+}
+
+/** What the machine stream is told after its hello: a session that is new or changed, or one that left the list. */
+export type MachineNews =
+  | { name: typeof MACHINE_STREAM_SESSION; data: SessionSummary }
+  | { name: typeof MACHINE_STREAM_SESSION_GONE; data: SessionGone };
+
+/** Where the machine stream gets its sessions: the door's MachineFeed. */
+export interface MachineSource {
+  /** The newest sessions that are not archived, at most MACHINE_STREAM_SESSIONS. */
+  snapshot(): SessionSummary[];
+  /** Every change from now on; gives how to stop. */
+  subscribe(listener: (news: MachineNews) => void): () => void;
+}
+
+/**
+ * GET /app/v1/stream: "hello", then a "session" for each session that is not archived (the newest 200), then
+ * a "session" whenever one changes and a "session-gone" when one leaves the list, and a comment at every sign
+ * of life.
+ */
+export function openMachineStream(
+  req: IncomingMessage,
+  res: ServerResponse,
+  hello: StreamHello,
+  source: MachineSource,
+  deps: EventStreamDeps,
+): EventStream {
+  const stream = new EventStream(req, res, deps);
+  stream.send(frame("hello", hello));
+  // In one step with the subscription, so that nothing falls between the two.
+  for (const summary of source.snapshot()) {
+    stream.send(frame(MACHINE_STREAM_SESSION, summary));
+  }
+  const stop = source.subscribe((news) => stream.send(frame(news.name, news.data)));
+  stream.onEnd(stop);
+  return stream;
 }
