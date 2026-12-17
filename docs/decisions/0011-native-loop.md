@@ -416,17 +416,9 @@ calibration request, and the checks tools in `monad exec`.
 
 ## Left open
 
-- A permission question can stay held after its turn is cancelled, when the asked client disconnects
-  later: the session reads `waiting_for_permission` with no turn, and the next client is asked about
-  a dead call (nothing dead runs). Engine code older than this unit, both backends; its own pull
-  request.
 - A server or proxy that sends the whole answer and `data: [DONE]` but keeps the connection open makes
   the step wait until the deadline or the silence limit, so a complete answer ends as `timeout` with
   `null` tokens. Unit 5's proxy must close its response after `[DONE]`.
-- A permission question can miss a client that attaches too early. When a client is killed while it is
-  asked, monadd notices after up to 3 seconds and holds the question, and only an attach after that
-  gets it: a client that attached in between is never asked until it attaches again. Found by a test
-  of this unit; engine code older than it, both backends; the same pull request as the first point.
 - The CLI's own requests to monadd go to an `HTTP_PROXY` when `NO_PROXY` does not name the host,
   carrying the daemon token (older; measured again in this unit).
 - Review and fix reads reach any path but monad's state directory and device files, for both
