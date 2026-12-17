@@ -281,6 +281,23 @@ hold a path that contains a space. `MONAD_SANDBOX` is a gate, not an override: `
 `HTTP_PROXY` set, `NO_PROXY` must name 127.0.0.1, or the CLI refuses to talk to monadd, and the host
 of a plain http model server on loopback, or a native session that uses it does not start.
 
+## The app door
+
+A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
+`monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
+listener is never published. The app listener runs only while a pairing is open or a device is paired,
+and has its own six routes under `/app/v1` (pair, collect the token, a nonce, the machine, a stream,
+remove itself); nothing of the master listener exists on it, and everything else is 404. Every request
+meets the same filters first (Host exactly the saved address, no browser headers, no Funnel, a Tailscale
+login), then the device token, then a signature where the route declares one. A phone holds a token of
+its own, of which monad keeps only the SHA-256 (`DeviceStore`, tables `app_devices` and `app_audit` in
+monad's database), and a P-256 key that signs what changes the computer. `$MONAD_HOME/app.json` holds the
+machine id and the public address. The master listener gained the `/v1/app` routes that open and confirm
+a pairing and list and revoke devices, and a check of its own before the token: Host must be `127.0.0.1`,
+`localhost` or `[::1]` with its port, and a request with `Origin` or `Sec-Fetch-Site` is refused. Pairing,
+the token, the signed text, `MONAD_APP_TEST=1` (the test mode, refused in the default state directory) and
+what this does not protect against are in decision record 0014.
+
 ## The native loop in monadd
 
 monadd serves a native session with the shell environment reduced to a short list of variables

@@ -1,0 +1,291 @@
+# 0014: The app door: a listener of its own, device tokens and signed requests
+
+Date: 2026-12-16
+Status: accepted
+Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
+0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
+
+## Question
+
+A phone is to reach the coding sessions of a computer it does not sit next to: see them, and later answer a
+session's questions, start sessions and change models. Until now monadd had one listener, on 127.0.0.1, and
+one credential, the daemon token, which opens everything: shutdown, reviews with trust, any working directory,
+every session. How does a phone get in, through what, with what, and what can it never reach?
+
+## Decisions
+
+Four decisions frame this record. Each is expensive to change later.
+
+- **D1. The app speaks a small API of its own,** plain JSON requests and one event stream, not raw ACP. In ACP a
+  permission question belongs to one live connection, and a phone operating system cuts every connection soon
+  after the app leaves the screen; ACP also replays a whole session at every reconnect. The content the stream
+  will carry (milestone 3) is monad's event log as it is stored, so nothing is translated twice. ACP stays for
+  the command line and editors. This departs on purpose from the earlier plan to reach the phone "over the
+  same protocol".
+- **D2. Phones get a door of their own:** a second listener in monadd, also bound to 127.0.0.1, that has only
+  the routes a phone may use, and that `tailscale serve` publishes over HTTPS inside the tailnet. The master
+  listener stays on loopback with everything else and is never published. A route that does not exist on the
+  door cannot be reached through it, whatever a token check gets wrong, and the daemon token never leaves the
+  computer.
+- **D3. One token per phone and computer,** made by pairing, stored on the computer only as its SHA-256, and
+  revocable. A lost phone is one command per computer, and monad's database holds nothing that opens a door.
+- **D4. What can change the computer needs a signature by a key that cannot leave the phone** (in the Secure
+  Enclave, behind biometrics): answering a question, starting a session, a message to a session in fix mode.
+  These routes come in later milestones; this one builds the mechanism, and uses it for the pairing. A stolen
+  token alone can read, and later send messages to interactive sessions, which then run only what needs no
+  question. It cannot answer, start, or write to a fix session.
+
+## The door (contract 1, 9)
+
+- `apps/daemon/src/app/`, a `node:http` server on 127.0.0.1, default port 7332, `monadd --app-port N` (0 for
+  tests). `monadd.json` has `appPort` while it listens.
+- It listens only while a pairing is live or at least one device is paired, and closes when neither is true
+  (door.ts `refresh`). A computer that nobody paired has no second port open.
+- A port that is taken is logged once, monadd goes on, the opening of a pairing answers 503 with the reason
+  (`monad device pair` prints it), and the port is tried again every 30 seconds while something needs it.
+- The master listener changes only by the `/v1/app` routes below and by a check of its own, before the token
+  and before every route, the `/mcp` mounts included (`packages/engine/src/http-guard.ts`): Host must be
+  exactly `127.0.0.1`, `localhost` or `[::1]` with its port (421 otherwise, also for two Host headers), and a
+  request with `Origin` or `Sec-Fetch-Site` is refused (403). No client of monad sends either header: the CLI
+  and `acp-stdio` use the ACP SDK's client on Bun's fetch, the Node client (undici) passes
+  (`node-client.test.ts`), the native loop calls its mount with its own headers, and the MCP SDK's Streamable
+  HTTP client that a vendor uses for the mounts sets neither (read in `@modelcontextprotocol/sdk` 1.32.2).
+  Before this, only the bearer token stood between a web page in a local browser, or a name rebound to
+  127.0.0.1, and the daemon.
+
+**Test mode.** `MONAD_APP_TEST=1` (exactly "1") lets the app listener take the loopback Host of its actual
+port, requests without Tailscale's headers, and software keys. monadd refuses to start with it when the state
+directory is the default one, however it is spelled (relative, through a link, another case where the file
+system ignores case: `test-mode.ts`), and says on stderr at every start that it runs in test mode.
+
+## Every request (contract 2, 3)
+
+One pipeline in `server.ts`, in this order; no route can skip a step:
+
+1. Filters (`guard.ts`). Host exactly the host and port of the saved address (in test mode also
+   `127.0.0.1:<actual port>`); a second Host header is refused, because node keeps the first and Bun the last.
+   `Origin` or `Sec-Fetch-Site`: refused. `Tailscale-Funnel-Request`: refused. `Tailscale-User-Login` must be
+   there exactly once (test mode: may be absent). These are filters, never the proof: any program on the
+   computer can write them.
+2. The route, by exact method and path from a table (`routes.ts`). The path is never decoded or normalized,
+   so `//app/v1/machine`, `/app/v1/%6Dachine` and an absolute-form target find nothing. Anything else is 404
+   with the same body, `{"error":{"code":"not_found","message":"There is nothing here."}}`.
+3. The device token, for a device route: `Authorization: Bearer mnd_...`, and the login must equal the one
+   seen at pairing. Unknown, malformed, wrong, revoked and another login all get the same 401.
+4. The body: at most 64 KiB (a declared larger length is refused before a byte is read), within 10 seconds.
+   A GET has none: one that carries a body is refused.
+5. The signature, for a route that declares one.
+6. The handler.
+
+Every answer has `cache-control: no-store` and `x-content-type-options: nosniff`, and never a CORS header or
+a cookie. An error is `{"error":{"code","message"}}` with a fixed sentence per code
+(`APP_ERROR_CODES` in `packages/protocol/src/app.ts`); it never holds a path, a stack, an internal message or
+anything the request sent. A JSON body needs `content-type: application/json`.
+
+## The routes
+
+The app listener, and nothing else:
+
+| Route | Auth | What |
+|---|---|---|
+| `POST /app/v1/pair` | pairing | The phone takes the pairing: id, secret, name, public key, key kind. Answers a nonce |
+| `POST /app/v1/pair/token` | pairing+signature | "waiting" and the next nonce, until the digits are typed; then the token, once |
+| `POST /app/v1/challenge` | device | A nonce for the next signed request |
+| `GET /app/v1/machine` | device | Id, name, platform, monad version, capabilities |
+| `GET /app/v1/stream` | device | One `hello` event, then a comment every 15 seconds. Milestone 3 fills it |
+| `DELETE /app/v1/device` | device | The phone removes itself |
+
+The two pairing routes exist only while a pairing is live and are 404 otherwise. `GET /app/v1/machine`
+answers `{id, name, platform, version, capabilities}`: the machine id, the name from `app.json` or the host
+name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`, `stream-v1`,
+`remove-self-v1`) so that an app can ask an older monadd what it has. Nothing about accounts, paths or
+sessions.
+
+The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
+
+| Route | What |
+|---|---|
+| `POST /v1/app/pairing` | Opens a pairing: id, secret, machine id, address, expiry, the link, the app port. 409 `no_address` without an address, 409 `pairing_open` while one is open, 503 `app_port_unavailable` |
+| `GET /v1/app/pairing/:id` | State, expiry, the phone's name and key kind once it asked, digits left, the device once made, why it failed |
+| `POST /v1/app/pairing/:id/confirm` | `{"digits":"123456"}` as the person typed them |
+| `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
+| `GET /v1/app/devices` | The devices paired now |
+| `DELETE /v1/app/devices/:id` | Revokes one |
+
+Their errors have the control API's shape plus a code: `{"error":"...","code":"..."}`.
+
+## Pairing (contract 5)
+
+One pairing at a time, in memory only, for five minutes (`pairing.ts`).
+
+1. `monad device pair` asks the local monadd with the daemon token. The answer holds what the code and the
+   link need: `monad-pair://v1?u=<address>&p=<pairing id>&s=<secret>&m=<machine id>`. The secret is 32 random
+   bytes. No lasting key is in it.
+2. The phone sends the pairing id, the secret, its name, its P-256 public key and the key's kind to
+   `POST /app/v1/pair`. The name is cleaned (NFC, white space runs made one space, trimmed) and must then be 1
+   to 40 characters (code points) without a control or text-direction character; nothing is dropped silently.
+   The key is X9.63 uncompressed, base64url, and must be a point on the curve (checked with the curve
+   equation, not left to a library). `keyKind` is "secure-enclave" or "software"; "software" is refused
+   outside test mode, without using up the pairing.
+3. The first request with the right secret takes the pairing. Another phone, also with the right secret, gets
+   `pairing_used` and nothing else. The same key from the same login asking again gets a fresh nonce and
+   changes nothing: its answer may have been lost. A wrong secret counts; the fifth burns the pairing. A wrong
+   pairing id does not count against the pairing (the guesser does not even know it), but against the
+   listener's failure limit.
+4. The phone computes six digits itself; the answer does not contain them: the first 8 hex digits of
+   `SHA-256("monad-pair-v1" 0x00 secret 0x00 publicKey)` as a number, modulo 1,000,000, padded to six, over the
+   raw bytes of both. The computer does not show digits: the person types the ones on the phone, and
+   `POST /v1/app/pairing/:id/confirm` goes on only when they fit the key that took the pairing. Someone who
+   took the code first has another key and so other digits, and the real phone has nothing to type. Three
+   wrong entries burn the pairing. The confirmation exists only on the master listener.
+5. `POST /app/v1/pair/token`, signed by that key with the pairing id as subject and a nonce from the last
+   answer. Before the confirmation: `{"status":"waiting","nonce":...}`. After it: the device id and the token,
+   `mnd_` + device id (UUID v7) + `_` + 32 random bytes as base64url. monad stores its SHA-256.
+
+**A lost answer.** Within the pairing's five minutes, the same key may ask once more for the token after it
+went out (getting a nonce by repeating step 3). It gets a new token, which replaces the first; the first stops
+working, and whatever it opened ends. The contract allowed the same token again; a new one is chosen because
+then no token is ever kept, not even in memory, to be handed out again. Only the holder of the private key can
+ask, so the repeat gives nothing to anyone else; a phone that lost the answer is not sent back to the computer
+to type digits again; and once is enough for a lost answer without becoming a way to make tokens. A pairing's
+routes end with its five minutes, and earlier when the device it made is revoked.
+
+A pairing that is open blocks a new one (409, with its expiry), so a second `monad device pair`, a person's or
+a program's, never silently ends a pairing in progress; `DELETE` ends it. A pairing that cannot be reached
+(the port is taken) is cancelled at once. Every step is in the audit.
+
+## Tokens and devices (contract 4, 7)
+
+`packages/engine/src/devices.ts`, `DeviceStore`: its own `bun:sqlite` handle on monad's database file (WAL,
+`busy_timeout`), with its own tables `app_devices` and `app_audit`, so the session store's file is not touched.
+
+- Only the token's SHA-256 is stored: the token holds 32 random bytes, so a hash needs no key derivation.
+  The hashes are compared with `timingSafeStringEqual`. A revocation also blanks the hash.
+- A device row: id, name, key kind, public key, the Tailscale login seen at pairing, paired at, last seen
+  (written at most once a minute), revoked at and by whom.
+- The audit: pairing opened, requested, confirmed, failed (with why and what is left), token issued (and
+  issued again), revoked, removed by itself, and bursts of failed authentications. Never a token, a secret, a
+  nonce or the digits.
+
+`$MONAD_HOME/app.json` (`packages/engine/src/app-config.ts`): the machine id, random, made once, at the first
+pairing; the public address, which `monad device expose` sets; optionally a display name. Written 0600 in one
+step; read with the ownership check of `providers.json`, which moved to `packages/engine/src/own-file.ts` for
+both. The address must be `https://<host>:<port>` exactly as the URL parser prints it, with a port Funnel
+cannot use (not 443, 8443 or 10000). Without an address, a pairing is refused with the hint to run
+`monad device expose`. The file is read again for every request, so an address that changes applies at once.
+
+## Signed requests (contract 6)
+
+The format lives in `packages/protocol/src/app.ts`, with verify-only test vectors in
+`packages/protocol/src/app-vectors.json` for the phone's own tests (the key that made them was thrown away;
+ECDSA signatures are randomized, so a client checks that it builds the same text and hash and that the
+signatures verify).
+
+- Headers `Monad-Nonce` and `Monad-Signature`, each exactly once.
+- The signed text, UTF-8, lines joined with `\n`, no final newline: `monad-app-v1`, the method, the path with
+  its query exactly as sent, the machine id, the device id (the pairing id for `pair/token`), the nonce, the
+  SHA-256 of the body bytes in lowercase hex (of no bytes for an empty body). A field that could hold a line
+  break cannot be signed.
+- ECDSA P-256 with SHA-256; the signature is raw r||s, 64 bytes (CryptoKit's `rawRepresentation`), base64url.
+- A nonce comes from `POST /app/v1/challenge` or from an answer that names one. It is bound to its device (or
+  pairing), lives 60 seconds and works once: presenting it spends it, also when the signature is wrong and
+  whoever presents it. At most 8 are open per device; a new one pushes out the oldest.
+- `verifySignedRequest` (`apps/daemon/src/app/signature.ts`) is called only by the dispatcher, for a route
+  declared `"pairing+signature"` or `"device+signature"`. The contract named three kinds; a fourth,
+  "pairing+signature", exists because the token request is signed by the pairing's key before any device
+  exists, and it must go through the same dispatcher step rather than a handler's own call.
+
+## Failures, revocation, streams (contract 4, 8)
+
+- After 10 failed authentications within a minute (all callers together), a failing request gets 429 with
+  `Retry-After` instead of its 401. A valid token never asks the limiter, so a flood cannot lock the phone out.
+  The burst is audited once.
+- Revoking a device (`DELETE /v1/app/devices/:id`, or `DELETE /app/v1/device` by itself) stops its token, drops
+  its nonces, and at once ends its streams and refuses its requests in flight (401, connection closed).
+  monadd cannot see a phone go away (its connection ends at `tailscale serve` on the same computer), so
+  nothing waits for that.
+- A stream checks its device again at every sign of life, so a revocation by any other way ends it within 15
+  seconds. A device holds at most 4 streams; a new one ends the oldest, because a phone that reconnects leaves
+  half-open ones behind.
+
+## What was rejected
+
+- **Publishing the master listener** through `tailscale serve`: shutdown, reviews with trust and any working
+  directory would sit behind a token on the tailnet.
+- **Binding the tailnet address:** plain http, a token in clear on a network that may not be the tailnet when
+  Tailscale is off, a firewall rule on Windows, and a failure when monadd starts before Tailscale.
+- **Tailscale's identity headers as authentication:** any local program can write them, and they name the user,
+  not the device, while every device of one person has the same login.
+- **Answering "y/N" on the computer** instead of typing the digits: a careless yes lets the wrong phone in, and
+  when someone else took the code, the computer would show that person's digits.
+- **A token for whoever holds the pairing id and secret:** anyone with a photo of the code and a way into the
+  tailnet could collect it after the person confirmed. The token goes to the key the digits came from.
+- **Keeping the token in memory for a repeat**, and **a key derivation over the token**: see above.
+- **Refusing everything unknown with 401 or 403:** the 404 for routes that do not exist is the same for
+  everyone, with or without a token, and says nothing.
+- **App Attest** to prove the key is in the Secure Enclave: not in this milestone; see below.
+
+## What this does not protect against
+
+- **A program that runs as the user on the computer.** It can read the daemon token, which already opens
+  everything, open a pairing through the master listener, write Tailscale's headers on loopback, claim a key
+  kind, and confirm digits it computed itself. The door neither widens nor closes that limit of record 0009.
+  The person who types the digits is the lock against everyone else, which is why only the person, never an
+  agent, confirms a pairing on a real monadd.
+- **The key kind is the app's word.** monadd cannot tell a key in the Secure Enclave from one in memory that
+  says so; only test mode accepts one that says "software". A later App Attest check would close this.
+- **Anyone in the tailnet reaches the port.** Every device of the same Tailscale user has the same login, so
+  the token (and for D4 routes, the key) is the whole barrier; the login filter keeps out other users, tagged
+  devices and Funnel. A tailnet rule that limits the port to the phone is the owner's to add.
+- **Whoever sees the code** has the secret for five minutes. They can take the pairing first, which the person
+  notices (the phone says "used", the digits do not fit), but they cannot complete it.
+- **A slow sender of headers.** Bun 1.3.10's `node:http` applies neither `headersTimeout` nor `requestTimeout`
+  (measured); it closes a connection whose headers stall after about 10 idle seconds. monad's own 10 second
+  limit covers the body. The listener's only client in practice is `tailscale serve` on the same computer.
+- **Timing of the token check.** The hashes compare in constant time, but a known device id costs a row read
+  that an unknown one does not. A device id says nothing without its 32 random bytes.
+- **The failure limit is shared.** A flood of wrong tokens makes the phone's own failing requests wait; its
+  valid ones are always served.
+- **The machine's name.** An HTTPS certificate from `tailscale serve` puts the machine's name in the public
+  Certificate Transparency logs for good. Nothing in monadd switches that on; `monad device expose` will, only
+  when the owner runs it.
+
+## Facts this rests on (Bun 1.3.10, measured)
+
+- With two Host headers, `req.headers.host` is the last one (node keeps the first), so Host is read from
+  `rawHeaders` and two are refused.
+- An absolute-form target arrives as `req.url` beginning with `http://`; Bun's and node's clients collapse
+  `//` and resolve `..` before sending, so tests of such targets use raw sockets.
+- A server-sent event stream that writes nothing for 15 seconds stays open; a connection whose headers stall
+  is closed after about 10 seconds; `res` emits no `close` when the peer dies, the socket does.
+- Once a request's body has been read, the socket emits no `close` when the peer goes away, and stays
+  `destroyed: false`. So a GET's body is never read (a GET that carries one is refused), and a stream, which
+  is a GET, still learns that its phone is gone. The cap of 4 streams per device bounds what a missed close
+  could leave behind.
+- `node:crypto` verifies P-256 signatures in IEEE P1363 form (`dsaEncoding: "ieee-p1363"`) from an SPKI key,
+  and refuses an off-curve point.
+
+## Tests
+
+- `packages/protocol/test/app.test.ts`: the vectors (text, hash, signatures, digits, keys, tokens, names),
+  the address, the link, the pair request.
+- `packages/engine/test/devices.test.ts`, `app-config.test.ts`, `master-guard.test.ts`.
+- `apps/daemon/test/app-units.test.ts` (filters, nonces, limiter, signatures, connections, test mode),
+  `app-pairing.test.ts` (every pairing rule on a hand-moved clock, expiry included),
+  `app-server.test.ts` (the listener in process on a real socket: the route table, 404s, filters, limits, slow
+  and large bodies, streams, revocation in flight, the token's one repeat, a signed device route, when the
+  listener runs, the taken port).
+- `apps/daemon/test/app-door.test.ts`: a real monadd with `--app-port 0`, a temporary `MONAD_HOME` and test
+  mode, and test phones (`apps/daemon/test/fixtures/test-phone.ts`, a phone with a software key for later
+  milestones): the whole pairing, a second phone racing for the code, a token asked for early and by another
+  key, replayed and foreign nonces, signatures over another path, body, query or machine, wrong digits three
+  times, five wrong secrets, a revoked device with a stream open, the last device leaving and the listener
+  closing, the port taken, the refusal of test mode in the default state directory.
+
+## Revisit when
+
+- a route of D4 arrives (answers, starts, fix messages): it is declared `"device+signature"` and its signed
+  fields are written down here;
+- App Attest is added, or a key kind other than the two;
+- Bun applies `headersTimeout`, or the listener gets a client other than `tailscale serve`;
+- Tailscale changes what `serve` adds or strips (`Tailscale-User-Login`, `Tailscale-Funnel-Request`, Host).
