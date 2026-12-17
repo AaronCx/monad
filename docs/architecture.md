@@ -175,6 +175,13 @@ from the log: `index_state` records how far each session is indexed, and a datab
 behind (or older than the index generation in `PRAGMA user_version`) is caught up at open
 through the same code path.
 
+The phone's writing (decision record 0014, "Writing") keeps tables of its own in the same database, on the store's
+own handle (`packages/engine/src/writing-tables.ts`): the registered folders (`projects`), the folders monadd made
+for a session (`session_origins`), every message id a phone sent with the hash of its text (`app_prompts`, written
+in the transaction of the prompt's append or of the queue's insert), the queue (`prompt_queue`), the starts
+(`app_starts`) and what a backend offers (`backend_catalog`); and the columns `model`, `effort` and `queue_held` of
+`sessions`. A monad that predates them reads past them.
+
 A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
 table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
 turn ended, and which lists of commands and options are the newest. It is fed in the transaction of
@@ -291,7 +298,8 @@ value that names an existing file as that one path, so theirs can contain a spac
 `MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can
 hold a path that contains a space. `MONAD_TAILSCALE_BIN` swaps the `tailscale` that `monad device
 expose` and `unexpose` run, the same way as `MONAD_GH_BIN` (tests point it at a fake). `MONAD_APP_TEST=1`
-is the app door's test mode (below). `MONAD_SANDBOX` is a gate, not an override: `monad exec
+is the app door's test mode (below), and `MONAD_IDLE_END_MS` shortens the 30 minutes after which an idle vendor
+process ends. `MONAD_SANDBOX` is a gate, not an override: `monad exec
 --policy sandbox` needs it set to `1`, and monadd refuses to start when it is set at all. With
 `HTTP_PROXY` set, `NO_PROXY` must name 127.0.0.1, or the CLI refuses to talk to monadd, and the host
 of a plain http model server on loopback, or a native session that uses it does not start.
@@ -301,9 +309,10 @@ of a plain http model server on loopback, or a native session that uses it does 
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open or a device is paired,
-and has its own ten routes under `/app/v1` (pair, collect the token, a nonce, the machine, the machine
-stream, remove itself, and since milestone 3a the sessions, their marks, a session's log in pages or as a
-stream, and the search); nothing of the master listener exists on it, and everything else is 404. A request to
+and has its own eighteen routes under `/app/v1` (pair, collect the token, a nonce, the machine, the machine
+stream, remove itself, since milestone 3a the sessions, their marks, a session's log in pages or as a
+stream, and the search, and since milestone 3b the registered folders, a start, a message, the queue, cancel and
+close); nothing of the master listener exists on it, and everything else is 404. A request to
 switch protocols (Upgrade) or for a tunnel (CONNECT) is cut on both listeners. Every other request
 meets the same filters first (Host exactly the saved address, no browser headers, no Funnel, a Tailscale
 login), then the device token, then a signature where the route declares one. A phone holds a token of
@@ -328,7 +337,14 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   joined, starting where a turn does), `GET /app/v1/sessions/<id>/events?after=<seq>` (every event after it,
   then live, one `event: live` between the two, as `text/event-stream`), `GET /app/v1/search?q=&limit=`. The
   machine stream says `hello`, then a `session` for each session that is not archived and whenever one
-  changes, and `session-gone`.
+  changes, `session-gone`, and since milestone 3b a `queue` whenever the queue of a session changes;
+- what a phone writes (milestone 3b), with the device token: `GET /app/v1/projects` (the registered folders,
+  without their paths), `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy or a plain
+  chat; Claude or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message
+  with an id of the phone's making, signed when the session is in fix mode at that moment), `GET` and `DELETE
+  /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` and `/close`. A phone writes
+  only where `Projects.writable` says, at the time of each write: a registered folder, a copy monadd made of one,
+  or a chat's folder (`packages/engine/src/projects.ts`).
 
 A route declares the kind of each parameter of its path (a session id is a UUID, checked before the
 handler; the path is never decoded) and the schema of its query (a parameter it does not know, or one
@@ -340,8 +356,19 @@ record 0014 has the rules, "Reading".
 
 The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE
 /v1/app/pairing/<id>`, `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`), `GET /v1/app/devices`,
-`DELETE /v1/app/devices/<id>`. The schemas of both are in `packages/protocol/src/app.ts`, with the test
-vectors for the phone in `app-vectors.json` beside it.
+`DELETE /v1/app/devices/<id>`, and since milestone 3b `GET` and `POST /v1/projects` and `DELETE
+/v1/projects/<id>` (`apps/daemon/src/project-control.ts`), which only the computer calls. The schemas of both are
+in `packages/protocol/src/app.ts` and `app-writing.ts`, with the test vectors for the phone in `app-vectors.json`.
+
+The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
+message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
+step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back. The
+model and effort a session keeps are set on its vendor after every start and wake, through ACP's
+`session/set_config_option`, and a value it does not offer stops the start. A vendor process without a turn for 30
+minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message. At start, monadd makes the
+sessions a stopped monadd left running idle, with one error event each. A session's own copy of a folder is a git
+worktree on a branch `monad/<name>-<id>`, made with monad's own git; `monad gc` removes one only when it holds no
+work, and keeps its branch.
 
 The command line (`apps/cli/src/device.ts`), against the local monadd:
 
@@ -366,6 +393,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   shows for this computer, in `app.json`.
 - `monad device list` and `monad device revoke <name or id>`; a name two phones share is asked about,
   or refused without a terminal.
+- `monad project add <folder> [--name <text>]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
+  folders a paired phone may start sessions in and write to, by their real path; a `..` is left for monadd to
+  refuse.
 
 ## The native loop in monadd
 

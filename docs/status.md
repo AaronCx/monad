@@ -1,7 +1,7 @@
 # monad status
 
-Updated 2026-12-17: R1 after Unit 4; of the phone app, pairing, the engine of the app and reading have landed, and
-its screens are being built. The R1 brief and the app's brief are the plans; this file is where the work
+Updated 2026-12-17: R1 after Unit 4; of the phone app, pairing, the engine of the app and reading have landed,
+writing is built and waits for its review, and its screens are being built. The R1 brief and the app's brief are the plans; this file is where the work
 stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 
 # The phone app
@@ -14,9 +14,102 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 1, titles and search | `app/titles-search` | merged (PR #47) |
 | 2, the door and the keys | `app/door` | merged (PR #51): see below |
 | 3a, reading | `app/sessions` | reviewed, its findings fixed and checked again: see below |
+| 3b, writing | `app/writing` | built from `1602c05`, not yet reviewed: see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
 | 6b, the screens | `app/screens` | being built and tested on simulators |
-| 3b to 5, 7 to 10 | | not started |
+| 4, 5, 7 to 10 | | not started |
+
+## Milestone 3b: writing
+
+Built 2026-12-17 on `app/writing`, from `1602c05` (reading, milestone 3a). A paired phone writes: it starts a session
+in a folder the computer registered, in its own copy of one, or as a plain chat, with Claude or a native backend
+that `providers.json` configures, a model and an effort; it sends messages, which wait in a queue during a turn and
+never run twice; it takes a waiting one back, cancels a turn and closes a session. The computer registers the
+folders (`monad project`). Decision record 0014, section "Writing", has the design as built and its departures.
+Not yet reviewed by an agent that did not write it; the milestone's bar asks for that review.
+
+### Gates
+
+Measured on the development Mac (bun 1.3.10, and 1.3.14 as on CI), one process at a time, beside a benchmark and
+other work.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 319 files |
+| `turbo run typecheck --concurrency=1` | ok, 6 of 6 packages |
+| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-writing` 16, `projects` 8, `session-model` 4, `app-writing` 10, `app-writing-monadd` 3, `project` 3, `app-server` 40 |
+| further files the change goes through, on 1.3.10 and 1.3.14 | all pass: every test file that runs the fake agent (12: `acp-client`, `contract`, `vendor-git-env` with its 2 skips, `vendor-mode`, `vendor-session-options`, `vendor-shutdown`, `app-reading-monadd`, `integration`, `mcp`, `node-client`, `session-trust`, `shutdown`), and of the engine `session`, `session-watch`, `session-summary`, `search-index`, `store`, `held-questions`, `session-shutdown`, `worktree`, `pages`, `devices`, `trust-pull-request-rows`, `fix-allowlist`; of the daemon `app-units`, `app-reading`; of the CLI `commands` |
+| a failure seen once | `pages.test.ts`, "a turn of more than 2,000 events is cut between whole tool calls", on 1.3.14, after 5,534 ms: past bun's 5 s for a test, while the machine's load was about 8. It passed in 5 other runs; the test writes 3,000 tool calls to a database and this change adds nothing to an append of an update |
+| the whole suite | not run here, by the rule for this Mac: CI runs it |
+
+### What landed
+
+- The engine: the tables of the phone's writing on the store's own handle (`writing-tables.ts`); a message's id noted
+  in the transaction of its prompt's append; `SessionManager.submit`, the queue and its hold, `withdraw`, a cancel
+  that holds the queue, a close that takes it back, the idle end, `recoverStates`; the registered folders and the
+  one answer to who may write (`projects.ts`); a session's own copy of a folder and a gc that keeps work and branches
+  (`worktree.ts`); audit kinds for what a device wrote.
+- The backends: Claude's model and effort through `session/set_config_option` at every start and restore, refused
+  when not offered, and what it offers noted; a native session's model and effort checked against its id; the native
+  backends `providers.json` configures, for the machine's list. The fake agent offers config options, can log each
+  process's calls to a file, and has turns that wait for a cancel.
+- The door: seven routes (0014's table), the route kind `device+signature-in-fix` and a body limit per route, the
+  machine's `backends` and capabilities, the machine stream's `queue`, and `project`, `writable`, `model` and
+  `effort` in the summary. The master listener's `/v1/projects`. monadd makes the sessions a stopped monadd left
+  working idle at start.
+- The command line: `monad project add`, `list`, `remove`; `monad gc` tells reviews from copies.
+
+### Where the build departed from the contract
+
+Decision record 0014 ("Writing") lists them; in short: a folder spelled with `.` or `..` is refused, because Bun's
+`realpathSync.native` takes `..` away before it follows a link (measured on both versions); Claude's backend id is
+`claude-acp`, as the phone names it; a chat's folder is under the worktrees root, where a native session's file
+tools may work; a copy's branch ends with six hex digits of the session id; cancel works on every session a phone
+reads, close and withdrawal need `writable`; a start that fails at the backend closes its session and repeats get
+its refusal; the queue goes on when a person sends something or takes a waiting message back. `app-server.test.ts`
+changed because the route table grew: its list names the new routes, the machine's answer has `backends`, and the
+list of what is 404 has more targets in place of `POST /app/v1/sessions`, which exists now (the commit says so).
+
+### How it was verified
+
+- The test files above. A real monadd with the fake agent as its vendor: ten identical starts at once give one
+  session; the vendor process ended after 1.5 s without a turn (`MONAD_IDLE_END_MS`), its session kept, and the
+  next message started a new process that was set to the session's model before its prompt, while a reader of the
+  log got every event once; monadd killed in a turn with two messages queued and started again: the session idle,
+  one error event, the queue held, the start and the messages sent again ten times each with nothing run twice, and
+  the queue going on in order once a new message came.
+- A repository whose config names an fsmonitor, filters, a textconv, a diff and a merge driver and a config hook,
+  with hooks in `.git/hooks`, and a file changed after the index: its listing, a copy of it, a start in the copy and
+  gc of the copy wrote no mark, where `git status` run as a person writes one.
+- A database that 1602c05 left was opened by this version, used with 1602c05's own queries, and opened again
+  (`session-writing.test.ts`).
+- Bun's HTTP client lost a log stream's connection once in the real-monadd test when a request of node:http went out
+  beside it; curl and fetch on a connection of their own kept theirs while the same requests went out (measured on
+  1.3.10 and 1.3.14). The test's reader comes back by number, as the phone does.
+
+### What a user of monad will notice
+
+At the computer: `monad project add`, `list` and `remove`; `monad gc` keeps a session's own copy that holds work. A
+session that was running when monadd died reads idle after the next start, with an error in its log. Claude
+sessions that a phone started with a model run that model after every restart of their vendor. Nothing else.
+
+### Tests
+
+New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packages/backends/test/session-model.test.ts`;
+`apps/daemon/test/app-writing.test.ts`, `app-writing-monadd.test.ts`; `apps/cli/test/project.test.ts`. Changed:
+`app-server.test.ts` (the route table), the fake agent (config options, `--log`, `fake-agent:until-cancel`,
+`fake-agent:sleep=<ms>`).
+
+### Limits that remain
+
+- Not reviewed by an agent that did not write it.
+- Never run on Windows or Linux; CI will tell. A Windows short name is tested on a fake file system only.
+- Never run with the real `claude-agent-acp`: its config options are those the research read in 0.117.1, played by
+  the fake agent.
+- A phone's change of model or effort during a session, questions on the machine stream, and the native model lists
+  of local servers wait for milestones 4 and 5.
+- The machine stream tells a change of `writable` or `project` only with the session's next change: registering or
+  removing a folder is no change of a session.
 
 ## Milestone 3a: reading
 

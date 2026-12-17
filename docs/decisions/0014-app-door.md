@@ -1,10 +1,12 @@
 # 0014: The app door: a listener of its own, device tokens and signed requests
 
-Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading")
+Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading") and what it writes the same
+day (milestone 3b, "Writing")
 Status: accepted
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
 0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
-Milestone 3a fills the door with what a paired phone reads: the section "Reading" below.
+Milestone 3a fills the door with what a paired phone reads: the section "Reading" below. Milestone 3b adds what it
+writes: the section "Writing".
 
 ## Question
 
@@ -112,12 +114,20 @@ The app listener, and nothing else:
 | `PATCH /app/v1/sessions/:id` | device | Title, pinned, archived (milestone 3a) |
 | `GET /app/v1/sessions/:id/events` | device | A page of a session's log (`before=`), or its stream (`after=`) (milestone 3a) |
 | `GET /app/v1/search` | device | Over titles and what was said (milestone 3a) |
+| `GET /app/v1/projects` | device | The registered folders, without their paths (milestone 3b) |
+| `POST /app/v1/sessions` | device+signature | Start a session (milestone 3b) |
+| `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b) |
+| `GET /app/v1/sessions/:id/queue` | device | The messages that wait for the turn to end (milestone 3b) |
+| `DELETE /app/v1/sessions/:id/queue/:promptId` | device | Take a waiting message back (milestone 3b) |
+| `POST /app/v1/sessions/:id/cancel` | device | End the running turn (milestone 3b) |
+| `POST /app/v1/sessions/:id/close` | device | Close the session, where the phone may write (milestone 3b) |
 
 The two pairing routes exist only while a pairing is live and are 404 otherwise. `GET /app/v1/machine`
-answers `{id, name, platform, version, capabilities}`: the machine id, the name from `app.json` or the host
+answers `{id, name, platform, version, capabilities, backends}`: the machine id, the name from `app.json` or the host
 name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`, `stream-v1`,
-`remove-self-v1`, and from milestone 3a `sessions-v1`, `events-v1` and `search-v1`) so that an app can ask an
-older monadd what it has. Nothing about accounts, paths or sessions.
+`remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b `start-v1`,
+`prompt-v1` and `projects-v1`) so that an app can ask an older monadd what it has; and since milestone 3b the
+backends it starts sessions with (section "Writing"). Nothing about accounts, paths or sessions.
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
 
@@ -129,6 +139,9 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
 | `GET /v1/app/devices` | The devices paired now |
 | `DELETE /v1/app/devices/:id` | Revokes one |
+| `GET /v1/projects` | The registered folders, with their paths and whether each is usable now (milestone 3b) |
+| `POST /v1/projects` | `{"path", "name"?}`: registers a folder (milestone 3b); 400 `folder_refused` with the reason |
+| `DELETE /v1/projects/:id` | Takes one off the list (milestone 3b) |
 
 Their errors have the control API's shape plus a code: `{"error":"...","code":"..."}`.
 
@@ -377,6 +390,131 @@ exist.
 - The cap per device and kind refuses with 429, as the contract says, which replaces milestone 2's "a new one
   ends the oldest" (above).
 
+## Writing (milestone 3b)
+
+What a paired phone writes: a new session, a message, the queue of messages that wait, a cancel and a close; and
+the registered folders it may do it in. The shapes are in `packages/protocol/src/app-writing.ts`, named as the
+phone's `Shapes.swift` and `MachineClient.swift` name them (`NewSession`, `NewPrompt`, `PromptReceipt`, `Project`,
+`ModelChoice`). Brief D9 and D12 are the rule: a phone writes only where the computer said it may.
+
+**Registered folders.** `monad project add <folder> [--name <text>]`, `list` and `remove <name or id>` call the master
+listener's `/v1/projects`; no route of the app listener registers one (`packages/engine/src/projects.ts`, table
+`projects`). A folder is taken by its real path (`realpathSync.native`: a link is its target, a Windows short name
+its long name) and must be a folder with `.git` in it, a directory or a file, so the top of a repository. It is
+refused when it is a file system root, the home folder or a folder that holds it, monad's state directory, a folder
+inside it or one that holds it, and when it is spelled with a `.` or `..` segment: the kernel takes `<link>/..` as
+the parent of the link's target, but Bun's `realpathSync.native` takes the `..` away first and names the folder
+beside the link (measured on 1.3.10 and 1.3.14), so monad refuses to guess. `monad project add .` sends the
+command line's own working directory. A folder removed and added again gets its id back. Removing one stops
+nothing: its sessions go on, and a phone can no longer write to them.
+
+`GET /app/v1/projects` answers the usable ones: id, name, the branch read from the `HEAD` file without running git
+(null when detached), whether git sees changes (`git status` with monad's own git: no hook, fsmonitor, filter or
+driver of the repository or the user runs, no untracked cache, no optional lock, at most 2 seconds, the reading of
+the config before it included; null when git did not answer), and the newest activity of a session in it or in a
+copy of it. No path.
+
+**Who may write.** `Projects.writable(record)` is the one answer, asked at the time of every write and for every
+summary, never read from a stored flag: the session's real folder is a registered one whose real path is still
+itself and which is still the top of a repository; or a copy that monadd made of a folder that is still registered
+(table `session_origins`, by real path); or the folder monadd made for a plain chat. A session of a pull request, a
+review session and a closed one never are, nor one whose folder is spelled with `.` or `..`. The summary's
+`writable` and `project` come from the same call, and `model` and `effort` from the record.
+
+**A start.** `POST /app/v1/sessions`, declared `device+signature`: the signature covers the whole body, the first
+message included. The body is a strict `NewSession`: an extra field (a path, a command, an environment, an MCP
+server) is refused. `projectId` absent or null is a plain chat in a new empty folder,
+`$MONAD_HOME/worktrees/chat/<session>` (under the worktrees root, where a native session's file tools may work and a
+session is untrusted). `backend` must be one the machine offers: `claude-acp`, or `native:<provider>/<model>` for
+each model `providers.json` names whose provider it configures, never with a base URL, so a phone never names an
+address. `mode` is `interactive`, or `fix` together with `ownCopy` in a registered folder; anything else is
+`mode_refused`. A model or effort that the backend is known not to offer is refused before anything is made
+(`model_unavailable`, `effort_unavailable`); for Claude what it is known to offer is what it said when it last
+started, and what it never said is checked when its vendor starts (below). The start is safe to repeat: `app_starts`
+keeps, by device and first message id, the session it made and the SHA-256 of the body; the same body again gives
+that session (and sends its first message, which never runs twice), another body under the same id is
+`prompt_id_reused`, and a start that failed gives its refusal again. Ten at once wait for the first.
+
+In order: the checks above; the folder (the registered one, its own copy, or a chat's); the device is still paired,
+or the folder made is taken back and nothing more happens; in one transaction the session's record, the start's
+row and the folder's origin; the audit; the backend's start, whose failure closes the session and is kept as the
+start's refusal (`start_failed`, or the option's code); the device once more; the first message. The answer is the
+session's summary.
+
+**Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch
+`monad/<short name>-<six hex digits of the session id>`, the short name from the first line of the first message,
+at the folder's current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are
+checked out as git stores them) and with no install. `monad gc` removes such a copy of a closed session only when
+git sees neither uncommitted nor untracked work in it, with `git worktree remove` without force, and keeps its
+branch; a review's worktree goes by force, as before; a chat's folder stays.
+
+**A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, declared `device+signature-in-fix`: the dispatcher asks
+the route whether this request must be signed (the session is in fix mode at that moment), right before the
+handler, which runs in the same step, so the mode it was judged by is the mode it is taken in. Without the
+signature's headers it is refused with `signature_required` (401), so the phone signs and sends it again; a
+signature over another session, body or nonce is `signature_invalid`. A text has at most 256 KB; the route takes a
+body of 2 MiB, the listener's other routes 64 KiB. The answer comes at once, `{"id", "state"}`, `started` or
+`queued`; the turn's result is in the log. The id goes into the log with the prompt as `_meta["monad.sh/promptId"]`
+and the device as `_meta["monad.sh/device"]`; the vendor gets neither. Table `app_prompts` notes every id with the
+SHA-256 of its text and what became of it, in the transaction of the prompt's append or of the queue's insert, so a
+repeat never runs twice, also after a restart: it answers `started`, `queued` or `withdrawn`, and another text under
+the same id is `prompt_id_reused`. A repeat of an id the session has is answered also where the phone may no longer
+write; a new one needs `writable`.
+
+**The queue.** A message during a turn waits in table `prompt_queue`, at most 20 per session (`queue_full`). When a
+turn ends with `end_turn` and nobody cancelled it, the oldest message starts in the same step, so a message that
+arrives as the turn ends goes behind the queue. A turn that ends any other way (a cancel, a refusal, an error), and
+a restart of monadd, hold the queue (`sessions.queue_held`): it does not go on by itself. It goes on when a person
+sends something, a phone's message or a prompt from the command line, which then waits behind it, or takes a waiting
+message back. `GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
+`DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
+says every change of a queue at once, as `queue` with `{sessionId, held, prompts: [{id, queuedAt}]}`, also for every
+queue that has messages when a stream opens, so a phone sees a held queue there and asks for the texts; the stream
+of a log shows a message only once it starts, as its prompt. A close takes every waiting message back. The ACP path
+does not queue: a second prompt during a turn is refused as before.
+
+**Cancel and close.** `POST .../cancel {}` ends the running turn, a question open in it included, which is settled
+as a cancel settles it, and holds the queue; it works on every session a phone reads, because it only stops, and
+changes nothing of a closed one. `POST .../close {}` is refused (`not_writable`) where the phone may not write;
+closing a closed session changes nothing. Both answer the summary.
+
+**Model and effort.** Kept on the record (`sessions.model`, `sessions.effort`) and set again at every start and wake
+of the backend, before any prompt. For Claude, through the vendor's own config options: `session/set_config_option`
+for `model`, then `effort`, after `session/new` or `session/load` and the mode; a value its options do not offer, or
+one it does not take, stops the start (`SessionOptionError`), never replaced by another. What the vendor offers is
+kept in `backend_catalog` and is the machine's list of Claude's models (`backends[].models`, the efforts of each
+model the vendor named while it was current). A native session runs the model of its id and has no effort; a start
+that names another is refused.
+
+**The idle end.** A vendor process whose session had no turn for 30 minutes (`MONAD_IDLE_END_MS` for tests) is
+ended: never during a turn, with a question held or asked, or with a queue that goes on by itself, and never a
+native session's, whose background commands live in monadd. The session stays live, its clients and watchers stay,
+and its next message starts the vendor again, only once the old one has exited, with its model and effort set again.
+
+**After a crash.** At start, before it serves anything, monadd makes every session that the last monadd left
+`running` or `waiting_for_permission` idle, with one `error` event that says so (`{"message", "interrupted": <the
+status>}`), which the phone shows as a failed turn, and holds every queue that has messages. Not while the monadd
+that `monadd.json` names is alive: its sessions are live.
+
+**Who did it.** Every start, message, withdrawal, cancel and close goes into the device audit (`app_audit`) with
+the device and the session; a message also carries its device in its prompt's `_meta`. A revoked device's requests
+in flight are refused when its body has arrived, and a start checks the device again before the session's record and
+before its first message.
+
+**Where this departs from the milestone's contract**, each a reading where the contract left room, or where it
+could not work as written:
+
+- A folder spelled with `.` or `..` is refused rather than resolved, since Bun resolves `..` before links.
+- The backend id of Claude is `claude-acp`, as the phone's code names it, not `claude`.
+- A chat's folder is under monad's worktrees root, not beside it, because a native session's file tools refuse
+  monad's state directory except a worktree there.
+- A copy's branch has six hex digits of the session id after its short name, so two copies of one title never
+  share a branch.
+- Cancel works on every session a phone reads; only close needs `writable`. Withdrawing a message needs `writable`.
+- A start that fails at the backend closes the session it made, and repeats get the same refusal.
+- The queue goes on when a person sends something or takes a waiting message back; there is no route to release it
+  otherwise.
+
 ## The command line (`monad device`)
 
 - **`expose`** publishes the app listener with `tailscale serve --bg --https=7443 http://127.0.0.1:<app port>`
@@ -468,6 +606,10 @@ exist.
   git settings; the native shell a short list and `TERM=dumb`), and a variable added for it could be
   removed by the agent it is meant to stop. The person who types the digits stays the lock.
 
+- **A registered folder is the person's own code.** A session a phone starts directly in it is trusted, as `monad run`
+  there would be: the vendor loads the folder's own settings, hooks and `.mcp.json`. A copy and a chat are untrusted.
+  A phone with a token can send messages to such interactive sessions, which then run only what needs no question
+  (D4).
 - **A token reads everything** (milestone 3a). A paired phone, or whoever holds its token, reads every session
   whole: what was said, every command with its output, the files the agent read, also of sessions outside the
   folders a phone may write to. That is D4's line, a stolen token can read, and why the token is kept only in
@@ -530,6 +672,16 @@ exist.
   log; two phones at once; a phone that stops reading; a closed session; a backend that dies; the caps; the
   machine stream's rate) and `app-reading-monadd.test.ts` (a real monadd and the fake agent: a long reply read
   with cuts across a restart of monadd, and the next turn live).
+- Milestone 3b: `packages/engine/test/session-writing.test.ts` (ids that never run twice, ten at once and after a
+  restart; the queue, its hold after a cancel, a failure and a restart; a message as a turn ends; the idle end racing
+  a message and with a watcher; the states after a crash; a database of 1602c05 opened by this version and back),
+  `projects.test.ts` (registration by real path, links, `..`, Windows short names on a fake file system, who may
+  write, a repository whose config, hooks, fsmonitor, textconv and filters would leave a mark, copies and gc),
+  `packages/backends/test/session-model.test.ts` (model and effort at every start and restore, refused values),
+  `apps/daemon/test/app-writing.test.ts` (every new route, each wrong kind of authentication, fix mode without a
+  signature, for another session and with a mode that changes in between, a revoked device's start in flight),
+  `app-writing-monadd.test.ts` (a real monadd and the fake agent: the idle end and the wake, a crash in a turn with a
+  queue), `apps/cli/test/project.test.ts`.
 - `apps/cli/test/qr.test.ts`: the encoder against python-qrcode's matrices, its choices, the drawing read
   back module by module.
 - `apps/cli/test/device-expose.test.ts`: `expose` and `unexpose` against a fake tailscale program
@@ -542,9 +694,9 @@ exist.
 
 ## Revisit when
 
-- the phone writes (milestone 3b): `project` and `writable` get their values, and a route that writes is
-  declared here with what it may reach;
-- Claude's model and effort are kept with a session (milestone 5): `model` and `effort` in the summary;
+- the phone changes a session's model or effort (milestone 5): the route is declared here, and `set_config_option` is
+  measured during a turn;
+- Bun resolves `..` after links in `realpathSync.native`, or the phone needs a folder spelled with one;
 
 - a route of D4 arrives (answers, starts, fix messages): it is declared `"device+signature"` and its signed
   fields are written down here;
