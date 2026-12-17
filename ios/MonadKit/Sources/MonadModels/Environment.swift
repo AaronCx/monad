@@ -71,6 +71,16 @@ public enum Ago {
         return seconds < 6 * 86400 ? date.formatted(style.weekday(.abbreviated)) : date.formatted(style.day().month(.abbreviated))
     }
 
+    /// When something will be: "at 23:40", "Fri at 09:00". The words as they came when they are no time.
+    public static func until(_ time: String, now: Date, calendar: Calendar = .current) -> String {
+        guard let date = parse(time) else { return "at \(time)" }
+        let clock = date.formatted(Date.FormatStyle(timeZone: calendar.timeZone).hour(.twoDigits(amPM: .abbreviated)).minute())
+        if calendar.isDate(date, inSameDayAs: now) { return "at \(clock)" }
+        let isNear = date.timeIntervalSince(now) < 6 * 86400
+        let style = Date.FormatStyle(timeZone: calendar.timeZone)
+        return "\(date.formatted(isNear ? style.weekday(.abbreviated) : style.day().month(.abbreviated))) at \(clock)"
+    }
+
     static func parse(_ time: String) -> Date? {
         (try? Date(time, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(time, strategy: .iso8601))
     }

@@ -115,6 +115,11 @@ public final class AppModel {
         if isActive { model.start() }
     }
 
+    #if DEBUG
+    /// A computer that did not have to be paired, for the demo.
+    public func adopt(_ credentials: Credentials, name: String, key: any DeviceKey) async { try? await add(credentials, name: name, key: key) }
+    #endif
+
     /// Takes the phone off the computer, if it can be reached, and the computer off the phone in any case. Says when the
     /// computer still knows this phone.
     public func remove(_ machine: MachineModel) async -> String? {

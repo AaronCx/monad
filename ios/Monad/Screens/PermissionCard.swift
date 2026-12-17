@@ -1,43 +1,81 @@
 import MonadKit
+import MonadModels
 import SwiftUI
 
 /// A question of an agent. It shows everything that an answer would allow, and one way to say yes. Nothing on it is
 /// coloured but the sign that it waits and what one can do.
 struct PermissionCard: View {
-    var card: QuestionCard
-    var session: String
-    var machine: String
+    var item: QuestionItem
+    /// How long it waits, in a list of them.
     var waited: String?
     /// Above this height what is asked scrolls.
     var tallest: CGFloat = 180
+    /// Says yes or no, and gives what went wrong.
+    var answer: (_ yes: Bool, _ note: String?) async -> String?
     @State private var isRead = false
+    @State private var isBusy = false
+    @State private var problem: String?
+    @State private var isNoting = false
+    @State private var note = ""
     @State private var position = ScrollPosition()
     @Environment(\.dynamicTypeSize) private var type
 
+    private var machine: String { item.machine }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Look.Gap.medium) {
-            HStack(alignment: .top, spacing: Look.Gap.medium) {
-                StateRing(.waiting, size: type.isAccessibilitySize ? 20 : 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(question).font(.headline).foregroundStyle(Look.ink)
-                    if let reason = card.reason { Text(verbatim: Exact.shown(reason)).font(.subheadline).foregroundStyle(Look.quiet) }
+            if let card = item.card {
+                head(question(card), card.reason)
+                subject(card)
+                place(card)
+                if !card.isWhole { notWhole(card) }
+                if let problem { ProblemLine(text: problem) }
+                ButtonPair {
+                    if card.reject != nil { deny }
+                    if card.allowOnce != nil { allow }
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if let waited { Text(waited).font(.fact).foregroundStyle(Look.waitsText) }
+                .disabled(isBusy)
+                if card.reject == nil, card.allowOnce == nil { Text("It can be answered on \(machine).").font(.footnote).foregroundStyle(Look.quiet) }
+            } else {
+                head("A question for you", nil)
+                Text("This version of the app cannot read it. Answer it on \(machine).").font(.footnote).foregroundStyle(Look.ink)
             }
-            subject
-            place
-            if !card.isWhole { notWhole }
-            ButtonPair { deny; allow }
         }
         .padding(Look.Gap.large)
         .card(edge: Look.waitsText.opacity(0.5))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(session) asks")
+        .accessibilityLabel("\(item.session) asks")
+        .alert("Deny, and say why", isPresented: $isNoting) {
+            TextField("What should it do instead?", text: $note)
+            Button("Deny", role: .destructive) { say(false, note.isEmpty ? nil : note) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The session gets your words as the next message.")
+        }
     }
 
-    private var question: LocalizedStringKey {
+    private func say(_ yes: Bool, _ note: String? = nil) {
+        isBusy = true
+        Task {
+            problem = await answer(yes, note)
+            isBusy = false
+        }
+    }
+
+    private func head(_ title: LocalizedStringKey, _ reason: String?) -> some View {
+        HStack(alignment: .top, spacing: Look.Gap.medium) {
+            StateRing(.waiting, size: type.isAccessibilitySize ? 20 : 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).foregroundStyle(Look.ink)
+                if let reason { Text(verbatim: Exact.shown(reason)).font(.subheadline).foregroundStyle(Look.quiet) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if isBusy { ProgressView() } else if let waited { Text(waited).font(.fact).foregroundStyle(Look.waitsText) }
+        }
+    }
+
+    private func question(_ card: QuestionCard) -> LocalizedStringKey {
         switch card.kind {
         case .execute: "Run this command?"
         case .edit: "Change this file?"
@@ -46,7 +84,7 @@ struct PermissionCard: View {
         }
     }
 
-    private var subject: some View {
+    private func subject(_ card: QuestionCard) -> some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: Look.Gap.small) {
                 if let command = card.command {
@@ -81,7 +119,7 @@ struct PermissionCard: View {
     }
 
     /// Which computer, and where on it. Never cut: it is a part of what is allowed.
-    private var place: some View {
+    private func place(_ card: QuestionCard) -> some View {
         let computer = Label(machine, systemImage: "desktopcomputer")
         let folder = Text(verbatim: Exact.shown(card.folder))
         return ViewThatFits(in: .horizontal) {
@@ -91,7 +129,7 @@ struct PermissionCard: View {
         .font(.fact).foregroundStyle(Look.quiet)
     }
 
-    private var notWhole: some View {
+    private func notWhole(_ card: QuestionCard) -> some View {
         Label {
             Text(card.hasMore ? "This version of the app cannot show all of it. It can be allowed on \(machine)." : "Too long to show whole. It can be allowed on \(machine).")
             if let missing = card.missing { Text(verbatim: Exact.shown(missing)) }
@@ -103,24 +141,23 @@ struct PermissionCard: View {
 
     private var deny: some View {
         Menu {
-            Button("Deny", systemImage: "xmark") {}
-            Button("Deny with a note", systemImage: "text.bubble") {}
+            Button("Deny", systemImage: "xmark") { say(false) }
+            Button("Deny with a note", systemImage: "text.bubble") { isNoting = true }
         } label: {
             Text("Deny")
         } primaryAction: {
+            say(false)
         }
         .buttonStyle(QuietButton(tint: Look.failed))
     }
 
     @ViewBuilder private var allow: some View {
-        if card.allowOnce != nil {
-            // Nobody allows what they have not had on screen.
-            if isRead {
-                Button {} label: { Label("Allow once", systemImage: "touchid") }.buttonStyle(MainButton())
-            } else {
-                Button { withAnimation { position.scrollTo(edge: .bottom) } } label: { Label("Read to the end", systemImage: "arrow.down") }
-                    .buttonStyle(QuietButton(tint: Look.act))
-            }
+        // Nobody allows what they have not had on screen.
+        if isRead {
+            Button { say(true) } label: { Label("Allow once", systemImage: "touchid") }.buttonStyle(MainButton())
+        } else {
+            Button { withAnimation { position.scrollTo(edge: .bottom) } } label: { Label("Read to the end", systemImage: "arrow.down") }
+                .buttonStyle(QuietButton(tint: Look.act))
         }
     }
 }

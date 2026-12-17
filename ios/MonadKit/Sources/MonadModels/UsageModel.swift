@@ -53,6 +53,8 @@ public final class UsageModel {
         self.calendar = calendar
     }
 
+    public var now: Date { app.environment.now() }
+
     /// Days as a computer names them, the oldest first.
     public var days: [String] {
         let today = app.environment.now()

@@ -4,7 +4,7 @@ name: Look
 on:
   workflow_dispatch:
   push:
-    branches: ["app/look*"]
+    branches: ["app/look*", "app/screens*"]
 
 permissions:
   contents: read

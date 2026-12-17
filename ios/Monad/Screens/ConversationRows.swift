@@ -1,47 +1,36 @@
 import MonadKit
+import MonadModels
 import SwiftUI
 
 /// One row of a conversation. What the person says has a shape; what the agent says is plain text, because it is most of the
 /// screen; what the agent does hangs on a track, a line with a small ring for each step.
 struct ConversationRow: View {
-    var row: TranscriptRow
+    var item: ConversationItem
     /// Whether the rows around it are steps too, so that the track goes on.
     var continuesUp = false
     var continuesDown = false
-    @State var isOpen = false
+    @Binding var isOpen: Bool
 
     var body: some View {
-        switch row.content {
-        case .prompt(let text, _): prompt(text)
-        case .agent(let text, _): MarkdownView(blocks: MarkdownDocument(text).blocks).foregroundStyle(Look.ink)
-        case .thought(let text, _): thought(text)
-        case .tool(let call): ToolStep(call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen)
+        switch item.row.content {
+        case .prompt(let text, _): PromptBubble(text: text)
+        case .agent: MarkdownView(blocks: item.blocks).foregroundStyle(Look.ink).textSelection(.enabled)
+        case .thought: thought
+        case .tool(let call): ToolStep(item: item, call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen)
         case .plan(let entries): plan(entries)
         case .stopped(let reason): note(reason == "cancelled" ? "You stopped it." : "It stopped: \(reason)", "stop.circle", Look.quiet)
         case .failure(let message): note(message, "exclamationmark.triangle", Look.failed)
-        case .other(let kind): note(kind, "ellipsis.circle", Look.quiet)
+        case .other(let kind): note(kind == "unreadable" ? "Something this app cannot read" : kind.replacing("_", with: " "), "ellipsis.circle", Look.quiet)
         }
     }
 
-    private func prompt(_ text: String) -> some View {
-        HStack {
-            Spacer(minLength: Look.Gap.wide * 2)
-            Text(text).foregroundStyle(Look.ink)
-                .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
-                .background(
-                    Look.actWash,
-                    in: .rect(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous))
-        }
-        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)")
-    }
-
-    private func thought(_ text: String) -> some View {
+    private var thought: some View {
         VStack(alignment: .leading, spacing: Look.Gap.small) {
             Button { isOpen.toggle() } label: {
                 Label("Thought for a moment", systemImage: isOpen ? "chevron.down" : "chevron.right")
             }
             .font(.footnote).foregroundStyle(Look.quiet)
-            if isOpen { Text(text).font(.footnote).italic().foregroundStyle(Look.quiet) }
+            if isOpen { MarkdownView(blocks: item.blocks).font(.footnote).foregroundStyle(Look.quiet) }
         }
     }
 
@@ -66,8 +55,40 @@ struct ConversationRow: View {
     }
 }
 
+/// What the person said.
+struct PromptBubble: View {
+    var text: String
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: Look.Gap.wide * 2)
+            Text(text).foregroundStyle(Look.ink).textSelection(.enabled)
+                .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
+                .background(
+                    Look.actWash,
+                    in: .rect(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous))
+        }
+        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)")
+    }
+}
+
+struct Counts: View {
+    var added: Int
+    var removed: Int
+
+    var body: some View {
+        HStack(spacing: Look.Gap.hair) {
+            Text(verbatim: "+\(added)").foregroundStyle(Look.done)
+            Text(verbatim: "\u{2212}\(removed)").foregroundStyle(Look.failed)
+        }
+        .font(.fact).fixedSize()
+        .accessibilityElement().accessibilityLabel("\(added) lines added, \(removed) removed")
+    }
+}
+
 /// A tool call: a step on the track.
 struct ToolStep: View {
+    var item: ConversationItem
     var call: ToolCall
     var continuesUp = false
     var continuesDown = false
@@ -112,7 +133,7 @@ struct ToolStep: View {
                 Text(verbatim: Exact.shown(call.title)).font(call.command == nil ? .subheadline : .subheadline.monospaced())
                     .lineLimit(isOpen ? nil : 1).foregroundStyle(Look.ink)
                 Spacer(minLength: 0)
-                counts
+                if !item.diffs.isEmpty { Counts(added: item.added, removed: item.removed) }
             }
             if let line = secondLine { Text(line).font(.footnote).foregroundStyle(call.status == .failed ? Look.failed : Look.quiet).lineLimit(2) }
         }
@@ -129,20 +150,16 @@ struct ToolStep: View {
         }
     }
 
-    @ViewBuilder private var counts: some View {
-        let diffs = call.changes.map { LineDiff($0) }
-        if !diffs.isEmpty {
-            HStack(spacing: Look.Gap.hair) {
-                Text(verbatim: "+\(diffs.map(\.added).reduce(0, +))").foregroundStyle(Look.done)
-                Text(verbatim: "\u{2212}\(diffs.map(\.removed).reduce(0, +))").foregroundStyle(Look.failed)
-            }
-            .font(.fact)
-        }
-    }
-
     @ViewBuilder private var details: some View {
-        ForEach(call.changes, id: \.path) { DiffView(diff: LineDiff($0)) }
-        if let output = call.output { MarkdownView(blocks: MarkdownDocument(output).blocks).font(.footnote) }
+        // Nothing of a command is hidden when one looks at it.
+        if let command = call.command, command != call.title {
+            Text(verbatim: Exact.shown(command)).font(.code).foregroundStyle(Look.ink).textSelection(.enabled)
+        }
+        ForEach(Array(zip(call.changes, item.diffs).enumerated()), id: \.offset) { _, change in
+            if call.changes.count > 1 || !call.title.contains(change.0.path.split(separator: "/").last ?? "") { Text(verbatim: Exact.shown(change.0.path)).font(.fact).foregroundStyle(Look.quiet) }
+            DiffView(diff: change.1)
+        }
+        if !item.blocks.isEmpty { MarkdownView(blocks: item.blocks).font(.footnote).textSelection(.enabled) }
         if call.isCut { Text("The middle is left out here. The computer has all of it.").font(.caption).foregroundStyle(Look.quiet) }
     }
 }

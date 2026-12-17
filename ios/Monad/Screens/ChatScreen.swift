@@ -1,43 +1,62 @@
 import MonadKit
+import MonadModels
 import SwiftUI
 
 struct ChatScreen: View {
-    var name = ""
-    var title: String
-    var place: String
-    var model: String
-    var rows: [TranscriptRow]
-    var context: ContextUse?
-    var activity: StateRing.Activity
-    var question: QuestionCard?
-    var machine: String
-    /// Rows that are open when the screen appears.
-    var open: Set<Int64> = []
-    @State private var draft = ""
+    @Bindable var talk: ConversationModel
+    /// Rows that the person opened.
+    @State private var opened: Set<Int64> = []
+    @State private var position = ScrollPosition(idType: Int64.self)
+    @State private var isAtBottom = true
+    @State private var sheet: Sheet?
+    @FocusState private var isWriting: Bool
     @Environment(\.dynamicTypeSize) private var type
+
+    enum Sheet: String, Identifiable {
+        case changes, session, commands
+        var id: String { rawValue }
+    }
+
+    init(talk: ConversationModel, opened: Set<Int64> = []) {
+        self.talk = talk
+        _opened = State(initialValue: opened)
+    }
+
+    private var activity: StateRing.Activity {
+        talk.machine.reach.isOnline || talk.machine.reach == .connecting ? talk.summary?.state.activity ?? .idle : .off
+    }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    let isStep = isStep(index)
-                    ConversationRow(row: row, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1), isOpen: open.contains(row.id))
-                        .padding(.bottom, isStep && self.isStep(index + 1) ? 0 : Look.Gap.large)
+                if !talk.isAtStart, !talk.items.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding().onAppear { Task { await talk.loadOlder() } }
                 }
+                ForEach(Array(talk.items.enumerated()), id: \.element.id) { index, item in
+                    let isStep = isStep(index)
+                    ConversationRow(
+                        item: item, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1),
+                        isOpen: Binding(get: { opened.contains(item.id) }, set: { if $0 { opened.insert(item.id) } else { opened.remove(item.id) } })
+                    )
+                    .padding(.bottom, isStep && self.isStep(index + 1) ? 0 : Look.Gap.large)
+                }
+                if talk.isAtEnd { ForEach(talk.outbox) { waiting($0) } }
             }
+            .scrollTargetLayout()
             .frame(maxWidth: Look.readingWidth)
-            .padding(.horizontal, Look.Gap.large)
+            .padding(.horizontal, Look.Gap.large).padding(.top, Look.Gap.medium)
             .frame(maxWidth: .infinity)
         }
+        .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
+        // While someone reads further up, nothing moves under their eyes.
+        .defaultScrollAnchor(isAtBottom ? .bottom : .top, for: .sizeChanges)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height - $0.contentOffset.y - $0.containerSize.height + $0.contentInsets.bottom < 80 } action: { isAtBottom = $1 }
+        .scrollDismissesKeyboard(.interactively)
         .background { Look.page.ignoresSafeArea() }
-        .bottomBar {
-            VStack(spacing: Look.Gap.small) {
-                if let question { PermissionCard(card: question, session: title, machine: machine) }
-                // With very large letters the question needs the place. A no can have a note.
-                if question == nil || !type.isAccessibilitySize { composer }
-            }
-        }
+        .overlay { if talk.isEmpty, talk.items.isEmpty { empty } }
+        .overlay(alignment: .top) { connection }
+        .bottomBar { foot }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.
         .toolbarBackground(Look.page, for: .navigationBar)
@@ -45,42 +64,302 @@ struct ChatScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1)
-                    Text(verbatim: place).font(.caption2.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
+                    Text(talk.summary?.title ?? "New session").font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1)
+                    Text(verbatim: "\(talk.summary?.project?.name ?? "chat") \u{00B7} \(talk.machine.name)").font(.caption2.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) { Button("Changes", systemImage: "plus.forwardslash.minus") {} }
+            ToolbarItem(placement: .topBarTrailing) { Button("Changes", systemImage: "plus.forwardslash.minus") { sheet = .changes } }
             ToolbarItem(placement: .topBarTrailing) {
-                Button {} label: { StateRing(activity, context: context?.share, name: name, size: 24) }.accessibilityHint("Shows the session")
+                Button { sheet = .session } label: { StateRing(activity, context: (talk.context ?? talk.summary?.context)?.share, name: talk.session, size: 24) }
+                    .accessibilityHint("Shows the session")
             }
         }
-        .tint(Look.act)
+        .sheet(item: $sheet) { sheet in
+            NavigationStack {
+                switch sheet {
+                case .changes: ChangesScreen(changes: ChangesModel(talk))
+                case .session: SessionScreen(talk: talk)
+                case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
+                }
+            }
+            .tint(Look.act).presentationDetents(sheet == .changes ? [.large] : [.medium, .large])
+        }
+        .task {
+            await talk.open()
+            await talk.loadOptions()
+        }
+        .onDisappear { Task { await talk.close() } }
     }
 
-    private func isStep(_ index: Int) -> Bool {
-        guard rows.indices.contains(index), case .tool = rows[index].content else { return false }
-        return true
+    private func isStep(_ index: Int) -> Bool { talk.items.indices.contains(index) && talk.items[index].row.call != nil }
+
+    @ViewBuilder private var empty: some View {
+        switch talk.link {
+        case .lost(let why), .ended(let why):
+            VStack(spacing: Look.Gap.large) {
+                BigRing(size: 96, share: 0)
+                Text(why).font(.subheadline).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
+            }
+            .padding(Look.Gap.wide)
+        default: ProgressView()
+        }
+    }
+
+    /// Only when something is wrong, and what was there stays readable.
+    @ViewBuilder private var connection: some View {
+        switch talk.link {
+        case .lost where !talk.items.isEmpty:
+            HStack(spacing: Look.Gap.small) {
+                ProgressView().controlSize(.mini)
+                Text("Not connected. It goes on by itself.")
+            }
+            .font(.caption).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.medium).padding(.vertical, 6)
+            .background(Look.raised, in: .capsule).overlay { Capsule().strokeBorder(Look.line) }.padding(.top, Look.Gap.small)
+        case .ended(let why) where !talk.items.isEmpty:
+            Text(why).font(.caption).foregroundStyle(Look.ink).padding(Look.Gap.medium).card().padding(Look.Gap.small)
+        default: EmptyView()
+        }
+    }
+
+    // MARK: Below
+
+    private var foot: some View {
+        VStack(spacing: Look.Gap.small) {
+            if !isAtBottom || !talk.isAtEnd {
+                Button("To the newest", systemImage: "arrow.down") {
+                    Task {
+                        await talk.jumpToEnd()
+                        withAnimation { position.scrollTo(edge: .bottom) }
+                    }
+                }
+                .labelStyle(.iconOnly).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
+                .frame(width: 36, height: 36).background(Look.raised, in: .circle).overlay { Circle().strokeBorder(Look.line) }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            if let problem = talk.problem { ProblemLine(text: problem) }
+            ForEach(talk.questions.prefix(1)) { item in
+                PermissionCard(item: item) { yes, note in await talk.machine.answer(item, yes: yes, note: note) }.id(item.id)
+            }
+            if talk.questions.count > 1 { Text("\(talk.questions.count - 1) more after this one").font(.caption).foregroundStyle(Look.quiet) }
+            // With very large letters the question needs the place. A no can have a note.
+            if talk.summary?.writable == false {
+                Text("This session can only be read here.").font(.footnote).foregroundStyle(Look.quiet).padding(.vertical, Look.Gap.small)
+            } else if talk.questions.isEmpty || !type.isAccessibilitySize {
+                composer
+            }
+        }
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: Look.Gap.small) {
-            TextField("Message", text: $draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
-                .lineLimit(1...6).foregroundStyle(Look.ink)
-            if activity != .idle { Text("Sent when this turn ends").font(.caption).foregroundStyle(Look.quiet) }
+        let hasText = !talk.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: Look.Gap.small) {
+            TextField("Message", text: $talk.draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
+                .lineLimit(1...6).foregroundStyle(Look.ink).focused($isWriting)
+            if talk.isWorking { Text("Sent when this turn ends").font(.caption).foregroundStyle(Look.quiet) }
             HStack(spacing: Look.Gap.small) {
-                Button {} label: { Text(verbatim: "/").font(.title3.monospaced().weight(.medium)).frame(minWidth: 32, minHeight: 32) }
-                    .foregroundStyle(Look.quiet).accessibilityLabel("Commands")
-                Button {} label: { Chip(text: model) }.buttonStyle(.plain).accessibilityHint("Chooses another model")
-                Spacer(minLength: 0)
-                Button {} label: {
-                    Image(systemName: activity == .idle ? "arrow.up" : "stop.fill").resizable().scaledToFit().fontWeight(.bold)
-                        .foregroundStyle(activity == .idle ? Look.onAct : Look.page).frame(width: 15, height: 15)
-                        .frame(width: 38, height: 38).background(activity == .idle ? Look.act : Look.ink, in: .circle)
+                if !talk.commands.isEmpty {
+                    Button { sheet = .commands } label: { Text(verbatim: "/").font(.title3.monospaced().weight(.medium)).frame(minWidth: 32, minHeight: 32) }
+                        .foregroundStyle(Look.quiet).accessibilityLabel("Commands")
                 }
-                .accessibilityLabel(activity == .idle ? "Send" : "Stop")
+                model
+                Spacer(minLength: 0)
+                // While it works, the button stops it, until there is something to send.
+                if talk.isWorking, !hasText {
+                    round("stop.fill", "Stop", on: Look.ink, Look.page) { await talk.stop() }
+                } else {
+                    round("arrow.up", "Send", on: Look.act, Look.onAct) { await talk.send() }.disabled(!hasText).opacity(hasText ? 1 : 0.4)
+                }
             }
         }
         .padding(.leading, Look.Gap.large).padding([.trailing, .vertical], Look.Gap.small).padding(.top, 4)
         .card()
+    }
+
+    private func round(_ symbol: String, _ label: LocalizedStringKey, on ground: Color, _ ink: Color, _ act: @escaping () async -> Void) -> some View {
+        Button { Task { await act() } } label: {
+            Image(systemName: symbol).resizable().scaledToFit().fontWeight(.bold).foregroundStyle(ink).frame(width: 15, height: 15)
+                .frame(width: 38, height: 38).background(ground, in: .circle)
+        }
+        .accessibilityLabel(label)
+    }
+
+    private var model: some View {
+        Menu {
+            if let options = talk.options {
+                Picker("Model", selection: Binding(get: { options.model ?? "" }, set: { choice in Task { await talk.choose(model: choice) } })) {
+                    ForEach(options.models) { Text($0.name).tag($0.id) }
+                }
+                if let efforts = options.models.first(where: { $0.id == options.model })?.efforts, !efforts.isEmpty {
+                    Picker("Effort", selection: Binding(get: { options.effort ?? "" }, set: { choice in Task { await talk.choose(effort: choice) } })) {
+                        ForEach(efforts, id: \.self) { Text($0.capitalized).tag($0) }
+                    }
+                }
+            }
+        } label: {
+            Chip(text: [talk.summary?.model ?? talk.summary?.backend, talk.options?.effort ?? talk.summary?.effort].compactMap(\.self).joined(separator: ", "))
+        }
+        .disabled(talk.options == nil).accessibilityHint("Chooses another model")
+    }
+
+    /// A message that is not in the conversation yet.
+    private func waiting(_ one: ConversationModel.Outgoing) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            PromptBubble(text: one.prompt.text).opacity(0.6)
+            HStack(spacing: Look.Gap.medium) {
+                switch one.state {
+                case .sending, .sent: Text("Sending").foregroundStyle(Look.quiet)
+                case .queued:
+                    Text("Sent when this turn ends").foregroundStyle(Look.quiet)
+                    Button("Take back") { Task { await talk.takeBack(one.id) } }
+                case .failed(let why):
+                    Text(why).foregroundStyle(Look.failed).multilineTextAlignment(.trailing)
+                    Button("Again") { Task { await talk.sendAgain(one.id) } }
+                    Button("Take back") { Task { await talk.takeBack(one.id) } }
+                }
+            }
+            .font(.caption).foregroundStyle(Look.act)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, Look.Gap.large)
+    }
+}
+
+struct CommandsScreen: View {
+    var commands: [SlashCommand]
+    var choose: (SlashCommand) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List(commands, id: \.name) { command in
+            Button {
+                choose(command)
+                dismiss()
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "/\(command.name)").font(.body.monospaced()).foregroundStyle(Look.ink)
+                    Text(command.description).font(.footnote).foregroundStyle(Look.quiet)
+                }
+            }
+            .listRowBackground(Look.raised)
+        }
+        .scrollContentBackground(.hidden).background { Look.page.ignoresSafeArea() }
+        .navigationTitle("Commands").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// What a session is, and what can be done with it.
+struct SessionScreen: View {
+    var talk: ConversationModel
+    @State private var title = ""
+    @State private var problem: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let use = talk.context ?? talk.summary?.context
+        ScrollView {
+            VStack(alignment: .leading, spacing: Look.Gap.wide) {
+                HStack(spacing: Look.Gap.large) {
+                    StateRing(talk.summary?.state.activity ?? .idle, context: use?.share, name: talk.session, size: 72)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let share = use?.share {
+                            Text("\(share.formatted(.percent.precision(.fractionLength(0)))) of the context is used").font(.headline).foregroundStyle(Look.ink)
+                        }
+                        if let use, use.size > 0 { Text(verbatim: "\(use.used.formatted()) / \(use.size.formatted())").font(.fact).foregroundStyle(Look.quiet) }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    TextField("Name", text: $title).foregroundStyle(Look.ink).submitLabel(.done).onSubmit { act { await talk.machine.rename(talk.session, to: title) } }.padding(Look.Gap.large)
+                    line
+                    fact("Computer", talk.machine.name)
+                    line
+                    fact("Project", talk.summary?.project?.name ?? "none")
+                    line
+                    fact("Model", talk.summary?.model ?? talk.summary?.backend ?? "")
+                    line
+                    fact("Permissions", talk.summary?.mode == .fix ? "Fixes by itself" : "Asks")
+                }
+                .card()
+                if let problem { ProblemLine(text: problem) }
+                VStack(spacing: Look.Gap.small) {
+                    Button(talk.summary?.pinned == true ? "Unpin" : "Pin") { act { await talk.machine.mark(talk.session, pinned: talk.summary?.pinned != true) } }.buttonStyle(QuietButton())
+                    Button("Archive") { act(thenLeave: true) { await talk.machine.mark(talk.session, archived: true) } }.buttonStyle(QuietButton())
+                }
+            }
+            .padding(Look.Gap.large)
+        }
+        .background { Look.page.ignoresSafeArea() }
+        .navigationTitle("Session").navigationBarTitleDisplayMode(.inline)
+        .onAppear { title = talk.summary?.title ?? "" }
+    }
+
+    private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }
+
+    private func fact(_ name: LocalizedStringKey, _ value: String) -> some View {
+        HStack {
+            Text(name).foregroundStyle(Look.quiet)
+            Spacer()
+            Text(verbatim: value).foregroundStyle(Look.ink)
+        }
+        .font(.subheadline).padding(Look.Gap.large)
+    }
+
+    private func act(thenLeave: Bool = false, _ what: @escaping () async -> String?) {
+        Task {
+            problem = await what()
+            if thenLeave, problem == nil { dismiss() }
+        }
+    }
+}
+
+/// What changed since the session began.
+struct ChangesScreen: View {
+    @State var changes: ChangesModel
+    @State private var opened: Set<Int> = []
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Look.Gap.small) {
+                if let problem = changes.problem { ProblemLine(text: problem) }
+                if let list = changes.list {
+                    if list.files.isEmpty { Text("Nothing has changed.").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 60) }
+                    ForEach(Array(list.files.enumerated()), id: \.offset) { index, file in self.file(index, file) }
+                } else if changes.problem == nil {
+                    ProgressView().frame(maxWidth: .infinity).padding(60)
+                }
+            }
+            .padding(Look.Gap.large)
+        }
+        .background { Look.page.ignoresSafeArea() }
+        .navigationTitle("Changes").navigationBarTitleDisplayMode(.inline)
+        .refreshable { await changes.load() }
+        .task { await changes.load() }
+    }
+
+    private func file(_ index: Int, _ file: ChangeList.File) -> some View {
+        VStack(alignment: .leading, spacing: Look.Gap.small) {
+            Button {
+                if opened.remove(index) == nil {
+                    opened.insert(index)
+                    Task { await changes.open(index) }
+                }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
+                    Image(systemName: file.status == .added ? "plus.square" : file.status == .deleted ? "minus.square" : "square.and.pencil").foregroundStyle(Look.quiet)
+                    Text(verbatim: Exact.shown(file.path)).font(.fact).foregroundStyle(Look.ink).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    if let added = file.added, let removed = file.removed { Counts(added: added, removed: removed) }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if opened.contains(index) {
+                if let diff = changes.diffs[index] {
+                    DiffView(diff: diff)
+                    if changes.cut.contains(index) { Text("Too long to show whole. The computer has all of it.").font(.caption).foregroundStyle(Look.quiet) }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(Look.Gap.medium).card()
     }
 }

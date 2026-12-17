@@ -138,6 +138,23 @@ public actor FakeMachine: Transport {
         append(event, payload, to: session)
     }
 
+    /// A question as it is written here, for cards that no agent makes every day.
+    public func ask(_ card: JSONValue, in session: String) {
+        let key = "card-\(seq)"
+        var call: [String: JSONValue] = ["toolCallId": .string(key), "title": card["command"] ?? card["title"] ?? "", "kind": card["kind"] ?? "other", "status": "pending"]
+        if let command = card["command"] { call["rawInput"] = ["command": command] }
+        update(call.merging(["sessionUpdate": "tool_call"]) { $1 }, session)
+        append(.permissionRequested, ["toolCall": .object(call), "options": card["choices"] ?? []], to: session)
+        let question = Question(
+            key: key, sessionId: session, sessionTitle: talks[session]?.summary.title, seq: seq, askedAt: tick(),
+            card: String(decoding: (try? JSONEncoder().encode(card)) ?? Data(), as: UTF8.self), nonce: nonce())
+        questions.append(question)
+        talks[session]?.summary.state = .waiting
+        talks[session]?.summary.openQuestions = 1
+        announce(session)
+        for out in watchers.values { out.yield(frame("question", value(question))) }
+    }
+
     public func log(of session: String) -> [LogEvent] { talks[session]?.log ?? [] }
     public func summary(of session: String) -> SessionSummary? { talks[session]?.summary }
     public func open() -> [Question] { questions }

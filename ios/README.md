@@ -3,8 +3,9 @@
 The app for the coding sessions that run on your own computers. It speaks the app API of `monadd`
 (decision record 0014) over Tailscale, and nothing else.
 
-State: the engine is here, the screens are not. The October app, which could only look, is in pull
-request #33; its settings, scripts and icon are kept.
+State: the engine and the screens are here. The routes for sessions, usage and changes are being built in
+monadd, so until then the screens were only seen with the computers of the demo. The October app, which
+could only look, is in pull request #33.
 
 ## Parts
 
@@ -16,7 +17,12 @@ request #33; its settings, scripts and icon are kept.
     one open session.
   - `Store`: the phone's copy of a machine, in SQLite. It can always be thrown away.
   - `Render`: Markdown that grows, line diffs, colours for code, and text that shows what it hides.
+  - `Fake` (Debug only): `FakeMachine`, a computer that is not there. It answers the routes of the app API
+    and checks tokens, numbers and signatures as monadd does.
+- `MonadKit/Sources/MonadModels`: what each screen knows and does, without a view.
 - `Monad/`: the app. `project.yml` is the source of its project; never edit a generated `.xcodeproj`.
+  - `Look`: the colours, the ring, the paint. `Screens`: the views. `Phone`: Keychain, camera, network.
+  - `Gallery` (Debug only): the demo, and all screens as pictures.
 
 ## Build and test
 
@@ -27,6 +33,10 @@ make test      # MonadKit, on the Mac, without a simulator
 make build     # the app, for the simulator
 make release   # the same as it is released, and that the key of the tests is not in it
 ```
+
+A Debug build started with `-demo YES` is the whole app on computers that are not there. With
+`-gallery export` it draws every screen into pictures; `scripts/gallery.sh` does that on a simulator, and
+the workflow "Look" keeps them.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs the same bytes as monadd checks, and two conversations as claude-agent-acp 0.117.1 sent
