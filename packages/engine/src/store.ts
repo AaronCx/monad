@@ -35,6 +35,15 @@ export interface SessionStoreOptions {
    * tests can point `~` at a fixture home.
    */
   repoResolver?: RepoResolver;
+  /**
+   * Whether every append also feeds the derived index: full text, repositories
+   * touched, title. By default a file does and a store in memory does not. One
+   * that ends with its process is never searched, and indexing costs many
+   * times what the append does, because every streamed word redacts and writes
+   * its whole row anew (2,000 words: about 250 ms instead of 20). A file opened
+   * without the index is caught up by the next open with it.
+   */
+  index?: boolean;
 }
 
 /**
@@ -202,11 +211,15 @@ function rowToEvent(row: EventRow): EventRecord {
 export class SessionStore {
   private readonly db: Database;
   private readonly repos: RepoResolver;
+  private readonly indexed: boolean;
+  /** False also when this SQLite has no FTS5: titles and repositories work without it. */
+  private searchable = false;
   private readonly indexCache = new Map<SessionId, IndexCache>();
 
   constructor(options: SessionStoreOptions = {}) {
     this.repos = options.repoResolver ?? new RepoResolver();
     const dbPath = options.dbPath ?? defaultDbPath();
+    this.indexed = options.index ?? dbPath !== ":memory:";
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
     }
@@ -269,16 +282,18 @@ export class SessionStore {
         // Column already present.
       }
     }
-    this.createIndexTables();
-    this.backfillIndex();
+    if (this.indexed) {
+      this.createIndexTables();
+      this.backfillIndex();
+    }
   }
 
   /**
    * The derived index tables. search_fts is an FTS5 table: `text` is the only
    * indexed column and is always redacted (decision record 0012); the rest
-   * locate the row in the log. bun:sqlite ships FTS5 on every platform monad
-   * runs on (the static Linux build enables it, macOS's system SQLite has
-   * it), and a build without it fails here, loudly, at daemon start.
+   * locate the row in the log. A SQLite without FTS5 costs the search and
+   * nothing else: the store opens, says so once, and finds nothing. Its
+   * database keeps generation 0, so a build with FTS5 indexes it from the log.
    */
   private createIndexTables(): void {
     const version = this.db.query<{ user_version: number }, []>("PRAGMA user_version").get();
@@ -317,20 +332,27 @@ export class SessionStore {
           tokenize = 'porter unicode61'
         );
       `);
+      // A table another build made is there without the module, too.
+      this.db.query("SELECT rowid FROM search_fts LIMIT 1").get();
+      this.searchable = true;
     } catch (error) {
-      throw new Error(
-        `this SQLite build has no FTS5, which monad's session index needs: ${
+      console.warn(
+        `monad: sessions cannot be searched, because this SQLite build has no working FTS5: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+      this.db.exec("PRAGMA user_version = 0;");
     }
     if (stale) {
       // Older generation (or a pre-Link database): drop every derived row and
       // let backfill rebuild them from the log. Titles are not wiped; a
       // derived title only ever fills an empty one.
       this.db.transaction(() => {
-        this.db.exec("DELETE FROM search_fts; DELETE FROM session_repos; DELETE FROM index_state;");
-        this.db.exec(`PRAGMA user_version = ${INDEX_GENERATION};`);
+        this.db.exec("DELETE FROM session_repos; DELETE FROM index_state;");
+        if (this.searchable) {
+          this.db.exec("DELETE FROM search_fts;");
+          this.db.exec(`PRAGMA user_version = ${INDEX_GENERATION};`);
+        }
       })();
     }
   }
@@ -387,11 +409,14 @@ export class SessionStore {
       }
       this.touch(sessionId);
       const appended: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
-      return { event: appended, cache: this.indexOne(appended, this.loadIndexCache(sessionId)) };
+      const next = this.indexed ? this.indexOne(appended, this.loadIndexCache(sessionId)) : undefined;
+      return { event: appended, cache: next };
     })();
     // Only a committed transaction updates the in-memory cache; a rolled-back
     // append leaves it exactly as the database is.
-    this.setIndexCache(sessionId, cache);
+    if (cache) {
+      this.setIndexCache(sessionId, cache);
+    }
     return event;
   }
 
@@ -403,6 +428,9 @@ export class SessionStore {
    * is never fed twice. Runs at open; returns how many events it indexed.
    */
   backfillIndex(): number {
+    if (!this.indexed) {
+      return 0;
+    }
     const pending = this.db
       .query<{ id: string; done: number; max_seq: number | null }, []>(
         `SELECT s.id AS id,
@@ -610,7 +638,7 @@ export class SessionStore {
    */
   search(query: string, options: SearchOptions = {}): SearchHit[] {
     const match = toFtsQuery(query);
-    if (match === undefined) {
+    if (match === undefined || !this.searchable) {
       return [];
     }
     if (options.sessionIds?.length === 0 || options.kinds?.length === 0) {
@@ -711,6 +739,9 @@ export class SessionStore {
 
   /** The repositories a session touched, in the order it first touched them. */
   reposFor(sessionId: SessionId): SessionRepo[] {
+    if (!this.indexed) {
+      return [];
+    }
     return this.db
       .query<{ repo_root: string; first_seq: number; last_seq: number }, { sessionId: string }>(
         `SELECT repo_root, first_seq, last_seq FROM session_repos
@@ -722,6 +753,9 @@ export class SessionStore {
 
   /** Sessions that touched a repository root, most recently touched first. */
   sessionsForRepo(repoRoot: string): SessionId[] {
+    if (!this.indexed) {
+      return [];
+    }
     return this.db
       .query<{ session_id: string }, { repoRoot: string }>(
         `SELECT session_id FROM session_repos
@@ -779,7 +813,7 @@ export class SessionStore {
     let open = cache.open;
     let settling = cache.settling;
     let titled = cache.titled;
-    for (const op of plan.ops) {
+    for (const op of this.searchable ? plan.ops : []) {
       switch (op.type) {
         case "close":
           open = undefined;

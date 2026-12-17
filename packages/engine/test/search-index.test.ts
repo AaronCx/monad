@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -20,7 +20,7 @@ let dirs: string[] = [];
 let stores: SessionStore[] = [];
 
 function tempDir(prefix: string): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   dirs.push(dir);
   return dir;
 }
@@ -117,6 +117,89 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   }
   dirs = [];
+});
+
+describe("a store that is not searched", () => {
+  const one = (store: SessionStore) => {
+    const { id } = store.create(makeRecord({ cwd: process.cwd() }));
+    store.append(id, "prompt", prompt(id, "find the wombat"));
+    store.append(id, "update", chunk(id, "the wombat is here"));
+    return id;
+  };
+
+  test("in memory there is no index, unless it is asked for", () => {
+    const plain = new SessionStore({ dbPath: ":memory:" });
+    stores.push(plain);
+    const id = one(plain);
+    expect(plain.replay(id)).toHaveLength(2);
+    expect([plain.search("wombat"), plain.reposFor(id), plain.sessionsForRepo("/x")]).toEqual([[], [], []]);
+    expect([plain.backfillIndex(), plain.get(id)?.title]).toEqual([0, undefined]);
+    const asked = new SessionStore({ dbPath: ":memory:", index: true });
+    stores.push(asked);
+    one(asked);
+    expect(asked.search("wombat")).toHaveLength(2);
+  });
+
+  test("a file written without the index is caught up by the next open with it", () => {
+    const path = join(tempDir("monad-fts-"), "monad.db");
+    openStore(path).close();
+    const without = new SessionStore({ dbPath: path, index: false });
+    const id = one(without);
+    without.close();
+    const store = openStore(path);
+    expect(store.search("wombat")).toHaveLength(2);
+    expect(store.get(id)?.title).toBe("find the wombat");
+  });
+
+  test("without FTS5 the store opens, names sessions and tags repositories; a build that has it then indexes all", () => {
+    const path = join(tempDir("monad-fts-"), "monad.db");
+    const before = openStore(path);
+    const first = one(before);
+    before.close();
+    // What a build without the module says, for a new table and for one that is there.
+    const none = (sql: string) => {
+      if (/fts5|search_fts/.test(sql)) {
+        throw new Error("no such module: fts5");
+      }
+    };
+    const { exec, query } = Database.prototype;
+    const spies = [
+      spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, ...args) {
+        none(args[0]);
+        return exec.apply(this, args);
+      }),
+      spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+        none(sql);
+        return query.call(this, sql);
+      } as typeof query),
+      spyOn(console, "warn").mockImplementation(() => {}),
+    ];
+    let second: string;
+    try {
+      for (const _ of [1, 2]) {
+        const store = openStore(path);
+        expect(store.search("wombat")).toEqual([]);
+        expect(store.get(first)?.title).toBe("find the wombat");
+        expect(store.reposFor(first)).toHaveLength(0); // No session_created event in this log.
+        store.close();
+      }
+      const store = openStore(path);
+      second = one(store);
+      store.append(second, "update", tool(second, { title: "Read", locations: [{ path: "package.json" }] }));
+      expect(store.get(second)?.title).toBe("find the wombat");
+      expect(store.reposFor(second)).toHaveLength(1);
+      expect(spies[2]?.mock.calls.map(([text]) => text)).toEqual(
+        Array(3).fill(expect.stringContaining("sessions cannot be searched")),
+      );
+      store.close();
+    } finally {
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
+    }
+    const after = openStore(path);
+    expect(new Set(after.search("wombat").map((hit) => hit.sessionId))).toEqual(new Set([first, second]));
+  });
 });
 
 describe("FTS5 under bun:sqlite", () => {
@@ -610,7 +693,7 @@ describe("repos touched", () => {
     const repo = makeRepo(parent, "alpha");
     const links = tempDir("monad-links-");
     const link = join(links, "parent-link");
-    symlinkSync(parent, link);
+    symlinkSync(parent, link, "junction");
     const store = openStore(join(parent, "monad.db"));
     const direct = store.create(makeRecord());
     const viaLink = store.create(makeRecord());
