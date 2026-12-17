@@ -139,7 +139,9 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         let isSameCommand = command.map { now in asked.command.map { $0.utf8.elementsEqual(now.utf8) } ?? false } ?? true
         let known = (asked.files ?? []) + (asked.paths ?? []).filter { asked.files?.contains($0) != true }
         let isMore = !Set(changes.map(\.path)).isSubset(of: known) || !known.isEmpty && !Set(paths).isSubset(of: known)
-        return isSameCommand && !isMore ? nil : asked.command ?? ([asked.title ?? ""] + known).joined(separator: " ")
+        // An address is only in the title.
+        let isSameTitle = kind != .fetch || asked.title.map { $0.utf8.elementsEqual(title.utf8) } ?? true
+        return isSameCommand && !isMore && isSameTitle ? nil : asked.command ?? ([asked.title ?? ""] + known).joined(separator: " ")
     }
 
     /// Writes an answer to its question, or keeps it until the question is here. With several questions open, and none of

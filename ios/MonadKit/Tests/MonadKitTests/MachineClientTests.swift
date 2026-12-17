@@ -251,8 +251,32 @@ final class Counter: Transport, @unchecked Sendable {
         let counter = Counter((200, #"{"nonce":"\#(Self.nonce)"}"#))
         let credentials = Credentials(machineId: Self.machine, address: "https://mac.example.ts.net:7332", deviceId: Self.device, token: "t")
         let client = try #require(MachineClient(credentials, key: Unwilling(), transport: counter))
-        await #expect(throws: MachineFailure.self) { try await client.removeThisDevice() }
+        await #expect(throws: MachineFailure.self) { try await client.start(NewSession(projectId: nil, backend: "x", prompt: NewPrompt(text: "x"))) }
         #expect(counter.requests.count == 1)
+        // It can leave, though: its key may be void.
+        let leaving = Counter((200, "{}"))
+        try await #require(MachineClient(credentials, key: Unwilling(), transport: leaving)).removeThisDevice()
+        #expect(leaving.requests.map { "\($0.httpMethod!) \($0.url!.path())" } == ["DELETE /app/v1/device"])
+    }
+
+    @Test(arguments: [#""command":"""#, #""command":" \n ""#, #""command":"\u200b""#, #""changes":[]"#, #""changes":[{"path":"","new":"x"}]"#, #""reason":"only this""#])
+    func aCardThatSaysNothingCannotBeAllowed(part: String) throws {
+        let title = part.contains("reason") ? " " : "Looks harmless"
+        let card = try QuestionCard(
+            reading: #"{"title":"\#(title)","folder":"/w",\#(part),"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
+        // A character that shows nothing is written out, so it is something.
+        #expect((card.allowOnce == nil) == !part.contains("200b"))
+        #expect(card.reject != nil)
+    }
+
+    @Test func whatIsConfirmedSaysWhatItIs() throws {
+        func reason(_ part: String, _ isYes: Bool = true) throws -> String {
+            MachineClient.reason(isYes, try QuestionCard(reading: #"{"title":"t","folder":"/w",\#(part),"choices":[]}"#), "Studio")
+        }
+        #expect(try reason(#""command":"ls\nrm -rf /""#) == "Allow once on Studio: ls rm -rf /")
+        #expect(try reason(#""changes":[{"path":"a.txt","new":"x"}]"#, false) == "Deny on Studio: a.txt")
+        #expect(try reason(#""command":"\#(String(repeating: "x", count: 200))""#).count < 130)
+        #expect(MachineClient.reason(true, try QuestionCard(reading: #"{"title":"Fetch https://a.example","folder":"/w","choices":[]}"#), nil) == "Allow once: Fetch https://a.example")
     }
 
     @Test func aTokenGoesToNoOtherKindOfAddress() {

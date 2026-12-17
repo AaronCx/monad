@@ -93,7 +93,7 @@ private struct Vectors: Decodable {
         let device = Vectors.all.tokens.valid[0]
         let counter = Counter((200, #"{"nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}"#), (200, "{}"))
         let credentials = Credentials(machineId: Vectors.all.signatures[0].machineId, address: "https://mac.example.ts.net:7332", deviceId: device.deviceId, token: device.token)
-        try await #require(MachineClient(credentials, key: key, transport: counter)).removeThisDevice()
+        _ = try? await #require(MachineClient(credentials, key: key, transport: counter)).start(NewSession(projectId: nil, backend: "x", prompt: NewPrompt(text: "x")))
         #expect(counter.requests[1].value(forHTTPHeaderField: Vectors.all.headers.nonce) != nil)
         #expect(counter.requests[1].value(forHTTPHeaderField: Vectors.all.headers.signature) != nil)
         for text in Vectors.all.publicKeys.valid { #expect(throws: Never.self) { try P256.Signing.PublicKey(x963Representation: #require(Base64URL.decode(text))) } }
