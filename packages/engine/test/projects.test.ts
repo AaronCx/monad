@@ -166,14 +166,14 @@ describe("registering a folder", () => {
   test("a Windows short name is its long name: the system's own resolution decides", () => {
     // A fake of realpathSync.native on win32, which gives the long name of a short one (GetFinalPathNameByHandleW).
     const disk = new Map([
-      ["C:\\Users\\aaron\\PROGRA~1\\app", "C:\\Users\\aaron\\Programs Here\\app"],
-      ["C:\\Users\\aaron\\Programs Here\\app", "C:\\Users\\aaron\\Programs Here\\app"],
-      ["C:\\Users\\aaron", "C:\\Users\\aaron"],
+      ["C:\\Users\\someone\\PROGRA~1\\app", "C:\\Users\\someone\\Programs Here\\app"],
+      ["C:\\Users\\someone\\Programs Here\\app", "C:\\Users\\someone\\Programs Here\\app"],
+      ["C:\\Users\\someone", "C:\\Users\\someone"],
     ]);
     const host = {
       path: path.win32,
-      home: "C:\\Users\\aaron",
-      env: { MONAD_HOME: "C:\\Users\\aaron\\.monad" },
+      home: "C:\\Users\\someone",
+      env: { MONAD_HOME: "C:\\Users\\someone\\.monad" },
       realpath: (given: string) => {
         const real = disk.get(given);
         if (real === undefined) {
@@ -188,11 +188,11 @@ describe("registering a folder", () => {
     };
     const { store } = setup();
     const projects = new Projects(store, host);
-    const added = projects.add("C:\\Users\\aaron\\PROGRA~1\\app");
-    expect(added.path).toBe("C:\\Users\\aaron\\Programs Here\\app");
-    expect(projects.writable(record(store, "C:\\Users\\aaron\\PROGRA~1\\app"))).toMatchObject({ writable: true });
-    expect(projects.writable(record(store, "C:\\Users\\aaron\\Programs Here\\app")).project?.id).toBe(added.id);
-    expect(() => projects.add("C:\\Users\\aaron")).toThrow(ProjectFolderError);
+    const added = projects.add("C:\\Users\\someone\\PROGRA~1\\app");
+    expect(added.path).toBe("C:\\Users\\someone\\Programs Here\\app");
+    expect(projects.writable(record(store, "C:\\Users\\someone\\PROGRA~1\\app"))).toMatchObject({ writable: true });
+    expect(projects.writable(record(store, "C:\\Users\\someone\\Programs Here\\app")).project?.id).toBe(added.id);
+    expect(() => projects.add("C:\\Users\\someone")).toThrow(ProjectFolderError);
   });
 });
 
