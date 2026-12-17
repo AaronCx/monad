@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import { exposeDoor, parseExposeFlags, unexposeDoor } from "../src/expose.ts";
-import { findTailscale, funnelOn, parseStatus, portUse, TAILSCALE_BIN_ENV } from "../src/tailscale.ts";
+import { findTailscale, funnelOn, parseStatus, portUse, shown, TAILSCALE_BIN_ENV } from "../src/tailscale.ts";
 import { FakeTerminal } from "./fixtures/fake-terminal.ts";
 
 /**
@@ -181,8 +181,9 @@ describe("monad device expose", () => {
     expect(terminal.output).toContain("puts this machine's name in the public certificate logs for good");
     expect(terminal.output).toContain("Only devices in the same Tailscale network can connect");
     expect(terminal.questions).toEqual(["Publish it? [y/N] "]);
-    expect(terminal.output).toContain(`Running: ${process.execPath}`);
-    expect(terminal.output).toContain("serve --bg --https=7443 http://127.0.0.1:7332\n");
+    expect(terminal.output).toContain(`Running: ${shown(tailscale, ["serve", "--bg", "--https=7443", "http://127.0.0.1:7332"])}\n`);
+    expect(shown(["/usr/bin/tailscale"], ["serve", "--https=7443", "off"])).toBe("/usr/bin/tailscale serve --https=7443 off");
+    expect(shown(["C:\\Program Files\\Tailscale\\tailscale.exe"], ["status"])).toBe("'C:\\Program Files\\Tailscale\\tailscale.exe' status");
     expect(readAppConfig(configPath)).toEqual({ machineId: MACHINE, name: "Desk", address: ADDRESS });
     expect(probed).toEqual([ADDRESS]);
     expect(terminal.output).toContain(`${ADDRESS} answers.`);
@@ -295,7 +296,7 @@ describe("monad device unexpose", () => {
     const terminal = new FakeTerminal();
     expect(await unexposeDoor({ tailscale, terminal, configPath })).toBe(0);
     expect(changes()).toEqual([["serve", "--https=7443", "off"]]);
-    expect(terminal.output).toContain("serve --https=7443 off\n");
+    expect(terminal.output).toContain(`Running: ${shown(tailscale, ["serve", "--https=7443", "off"])}\n`);
     expect(readAppConfig(configPath)).toEqual({ machineId: MACHINE, name: "Desk" });
     expect(portUse(JSON.parse(readFileSync(join(dir, "serve.json"), "utf8")), 7443)).toEqual({ kind: "free" });
   });
