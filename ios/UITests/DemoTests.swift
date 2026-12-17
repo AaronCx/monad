@@ -17,8 +17,12 @@ final class DemoTests: XCTestCase {
         let row = app.buttons.containing(.staticText, identifier: session).firstMatch
         // Not where the bar for searching is.
         if row.frame.maxY > app.windows.firstMatch.frame.maxY - 110 { app.swipeUp(velocity: .slow) }
-        row.tap()
-        XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 10), "no conversation")
+        // A tap on a list that still moves only stops it, so once more where nothing opened.
+        for _ in 0..<3 {
+            row.tap()
+            if app.buttons["Changes"].waitForExistence(timeout: 8) { return }
+        }
+        XCTFail("no conversation")
     }
 
     private func sees(_ text: String, timeout: TimeInterval = 15) -> Bool {
@@ -65,7 +69,9 @@ final class DemoTests: XCTestCase {
     /// The button comes at once and works a moment later.
     private func waitUntilItCanBeAllowed(_ message: String = "") {
         XCTAssert(allow.waitForExistence(timeout: 15), message)
-        for _ in 0..<30 where !allow.isEnabled { Thread.sleep(forTimeInterval: 0.2) }
+        // With "-pause 4" that moment is 4 seconds, and a slow simulator needs some before it begins.
+        let end = Date(timeIntervalSinceNow: 20)
+        while !allow.isEnabled, Date() < end { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssert(allow.isEnabled, "it never works. \(message)")
     }
 
