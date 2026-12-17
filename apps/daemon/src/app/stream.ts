@@ -32,13 +32,15 @@ export function openDeviceStream(req: IncomingMessage, res: ServerResponse, deps
     clearInterval(timer);
     forget();
     res.off("close", end);
+    res.off("finish", end);
     req.socket?.off("close", end);
     if (!res.writableEnded && !res.destroyed) {
       res.end();
     }
   };
   const timer = setInterval(() => {
-    if (!deps.stillPaired()) {
+    // Ended from elsewhere (a revocation ends the request too), or the device is gone.
+    if (res.writableEnded || res.destroyed || !deps.stillPaired()) {
       end();
       return;
     }
@@ -50,5 +52,6 @@ export function openDeviceStream(req: IncomingMessage, res: ServerResponse, deps
   res.write(`event: hello\ndata: ${JSON.stringify(deps.hello)}\n\n`);
   // Bun reports a peer that vanished on the socket only, not on the response.
   res.once("close", end);
+  res.once("finish", end);
   req.socket?.once("close", end);
 }

@@ -423,6 +423,29 @@ describe("streams and revocation", () => {
   });
 });
 
+describe("the one repeat of the token", () => {
+  test("replaces the first token and ends what it opened", async () => {
+    const s = setup({ keepaliveMs: 50 });
+    const phone = await pairedPhone(s);
+    const first = phone.token as string;
+    const stream = await phone.openStream();
+    // The answer with the token was lost: the same key asks again within the pairing's life.
+    expect((await phone.pair(phone.link as NonNullable<typeof phone.link>)).status).toBe(200);
+    const again = await phone.collectToken();
+    expect(again.json).toMatchObject({ status: "paired", deviceId: phone.deviceId });
+    expect(phone.token).not.toBe(first);
+    await stream.ended;
+    expect((await phone.machine()).status).toBe(200);
+    expect((await phone.machine({ auth: false, headers: { authorization: `Bearer ${first}` } })).status).toBe(401);
+    // Once only.
+    expect((await phone.pair(phone.link as NonNullable<typeof phone.link>)).status).toBe(200);
+    expect((await phone.collectToken()).json.error.code).toBe("pairing_used");
+    // Signs of life went on for nobody: the stream stopped writing when it ended.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(s.door.streams.count(phone.deviceId)).toBe(0);
+  });
+});
+
 describe("a route that declares a device signature", () => {
   const signed: AppRoute = {
     method: "POST",

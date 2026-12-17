@@ -72,7 +72,10 @@ export class AppDoor {
       onChange: () => {
         void this.refresh();
       },
-      onTokenReplaced: (deviceId) => this.connections.endDevice(deviceId),
+      onTokenReplaced: (deviceId) => {
+        this.streams.endDevice(deviceId);
+        this.connections.endDevice(deviceId);
+      },
     });
   }
 
