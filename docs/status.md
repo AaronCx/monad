@@ -1,8 +1,8 @@
 # monad status
 
-Updated 2026-12-16: R1 after Unit 4, and the phone app's milestone 2 built on `app/door`. The R1
-brief and the app's brief are the plans; this file is where the work stands: what landed, the numbers,
-open blockers, and every reading of a brief that had to be chosen.
+Updated 2026-12-17: R1 after Unit 4, and the phone app's milestone 2 built and reviewed on
+`app/door`. The R1 brief and the app's brief are the plans; this file is where the work stands: what
+landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 
 # The phone app
 
@@ -28,25 +28,25 @@ contract, and what it does not protect against.
 
 ### Gates
 
-Measured on the development Mac (bun 1.3.10), at the code of the branch head, one process at a time
+Measured on the development Mac (bun 1.3.10), after the fixes of the review, one process at a time
 while the machine ran a benchmark beside it.
 
 | Command | Result |
 |---|---|
 | `bun run lint` | ok, 288 files |
 | `turbo run typecheck --concurrency=1 --force` | ok, 6 of 6 packages |
-| `bun test` | 1893 pass, 18 skip, 1 fail (1912 tests, 134 files) |
-| `bun test apps/daemon` | 168 pass, 1 skip, 0 fail |
-| `bun test apps/cli` | 218 pass, 1 skip, 0 fail |
-| `bun run build` | ok, both binaries |
-| the compiled `monad device pair` in a pseudo terminal | 20 of 20 checks |
+| `bun test` | 1930 pass, 18 skip, 1 fail (1949 tests, 134 files) |
+| `bun test apps/daemon/test/app-server.test.ts` alone | 39 pass, 0 fail |
+| `turbo run build --concurrency=1` | ok, both binaries; the compiled `monadd --version` answers |
+| the compiled `monad device pair` in a pseudo terminal | 20 of 20 checks, before the review |
 
-The one failure of the whole suite is in a file neither this milestone nor its server side changed:
-`apps/daemon/test/mcp.test.ts`, whose `beforeAll` (boot a monadd, open a session) ran past the default
-5 second limit after about three minutes of the suite, and whose client then failed to reach the
-monadd its `afterAll` had stopped. The file alone passes (10 of 10 in 1.75 s), and so does its
-package; monadd from this branch boots in 0.26 to 0.35 s (five boots). Read as load on a shared
-machine, not as a fault; CI decides.
+The one failure of the whole suite is an existing test that the review's fixes did not touch, nor the
+code it covers (`stream.ts`, `connections.ts`): "a stream checks its device again at every sign of life"
+in `app-server.test.ts` gives the stream a sign of life every 100 ms and expects none before a revocation
+it makes through a second database handle. Late in the loaded run, opening that handle took longer than
+100 ms, so one sign of life came first. The file alone passes. Before the review, the one failure was
+`apps/daemon/test/mcp.test.ts` running past its 5 second `beforeAll` in the same way; it passed this time.
+Read as load on a shared machine, not as a fault; CI decides.
 
 ### What landed
 
