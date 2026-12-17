@@ -9,8 +9,11 @@ import { cutShownLine, oneLine, promptTexts } from "./indexer.ts";
  * back, and a row of another SUMMARY_VERSION is made again from it.
  */
 
-/** Generation of what session_summary holds. A row of another one is made again from the log. */
-export const SUMMARY_VERSION = 1;
+/**
+ * Generation of what session_summary holds. A row of another one is made again from the log. 2: a turn that
+ * goes on is kept as the outcome "running", and an error counts only inside a turn.
+ */
+export const SUMMARY_VERSION = 2;
 
 /** The longest last line, in characters (code points). */
 export const LAST_LINE_MAX = 200;
@@ -18,8 +21,12 @@ export const LAST_LINE_MAX = 200;
 /** How much of the newest text is kept to find its last line. */
 export const LAST_LINE_WINDOW = 8 * 1024;
 
-/** How a turn ended: "ok" with turn_ended, "failed" with an error. */
-export type TurnOutcome = "ok" | "failed";
+/**
+ * How the newest turn ended: "ok" with turn_ended, "failed" with an error inside it; "running" from its prompt
+ * until it ends. An error outside a turn (a failed start, a failed change of mode, a vendor that reports one
+ * while idle) is no outcome of a turn.
+ */
+export type TurnOutcome = "ok" | "failed" | "running";
 
 export interface LogSummary {
   /** The newest event it has taken in. */
@@ -28,7 +35,7 @@ export interface LogSummary {
   lastLine?: string;
   /** From the newest usage_update. */
   context?: { used: number; size: number };
-  /** How the newest turn ended; undefined before the first, and from a prompt until its turn ends. */
+  /** How the newest turn ended, or "running" while it goes on; undefined before the first prompt. */
   outcome?: TurnOutcome;
   /** The newest available_commands_update: every older one is superseded. */
   commandsSeq?: number;
@@ -184,14 +191,17 @@ export class SummaryTracker {
     switch (event.kind) {
       case "prompt": {
         this.state.lastLine = lastLineOf(promptTexts(event.payload).join("\n")) ?? this.state.lastLine;
-        this.state.outcome = undefined;
+        this.state.outcome = "running";
         break;
       }
       case "turn_ended":
         this.state.outcome = "ok";
         break;
       case "error":
-        this.state.outcome = "failed";
+        // Inside a turn it is the turn's outcome until a turn_ended says otherwise; outside one it is none.
+        if (this.state.outcome === "running") {
+          this.state.outcome = "failed";
+        }
         break;
       case "update": {
         const update = sessionUpdateOf(event);

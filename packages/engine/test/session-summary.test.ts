@@ -148,12 +148,14 @@ describe("a summary tracker", () => {
       "Trying again",
     ]);
     expect(seen.map(({ outcome }) => outcome)).toEqual([
-      ...Array(12).fill(undefined),
+      undefined,
+      undefined,
+      ...Array(10).fill("running"),
       "ok",
       "ok",
-      undefined,
-      undefined,
-      undefined,
+      "running",
+      "running",
+      "running",
       "failed",
     ]);
     // A streamed word changes nothing that is kept; the end of a message, the lists, usage and a turn's end do.
@@ -166,6 +168,26 @@ describe("a summary tracker", () => {
       commandsSeq: 14,
       configSeq: 12,
     });
+  });
+
+  test("an error is the outcome of a turn only inside one", () => {
+    const id = Bun.randomUUIDv7();
+    const outcomes = (steps: Step[]) => {
+      const tracker = new SummaryTracker();
+      steps.forEach(([kind, payload], index) => tracker.feed({ seq: index + 1, kind, payload }));
+      return tracker.summary().outcome;
+    };
+    const failure: Step = ["error", { message: "it went wrong" }];
+    const ended: Step = ["turn_ended", { stopReason: "end_turn" }];
+    const asked: Step = ["prompt", prompt(id, "go")];
+    // A start that failed, before any prompt.
+    expect(outcomes([["session_created", { id }], failure])).toBeUndefined();
+    // A vendor that reports an error while idle, or a change of mode that failed, after a turn that went well.
+    expect(outcomes([asked, ended, failure])).toBe("ok");
+    expect(outcomes([asked, failure, failure])).toBe("failed");
+    // An error the vendor reported in the middle of a turn that then ended well.
+    expect(outcomes([asked, failure, ["update", chunk(id, "recovered")], ended])).toBe("ok");
+    expect(outcomes([asked, ended, asked, failure])).toBe("failed");
   });
 
   test("a new message id starts a new last line", () => {

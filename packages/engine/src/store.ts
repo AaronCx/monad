@@ -252,7 +252,9 @@ function rowToSummary(row: {
     ...(row.context_used === null || row.context_size === null
       ? {}
       : { context: { used: row.context_used, size: row.context_size } }),
-    ...(row.outcome === "ok" || row.outcome === "failed" ? { outcome: row.outcome as TurnOutcome } : {}),
+    ...(row.outcome === "ok" || row.outcome === "failed" || row.outcome === "running"
+      ? { outcome: row.outcome as TurnOutcome }
+      : {}),
     ...(row.commands_seq === null ? {} : { commandsSeq: row.commands_seq }),
     ...(row.config_seq === null ? {} : { configSeq: row.config_seq }),
   };

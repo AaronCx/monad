@@ -256,7 +256,7 @@ archived sessions and only they; without it they are left out. A summary holds n
 |---|---|
 | `title`, `mode`, `createdAt` | the record |
 | `lastActiveAt` | `updated_at`: every event, and a change of status or mode; never a title, a pin or an archive |
-| `state` | `closed`, `running` or `waiting_for_permission` from the status, the last also while a client is asked; otherwise `error` when the newest turn ended with an error event, else `idle` |
+| `state` | `closed`, `running` or `waiting_for_permission` from the status, the last also while a client is asked; otherwise `error` when the newest turn ended with an error event, else `idle`. An error outside a turn (a failed start, a failed change of mode, a vendor that reports one while idle) ends no turn |
 | `openQuestions` | the policy: questions held, and those a client is being asked (`PermissionPolicy.openCount`, which only reads) |
 | `lastLine` | the newest agent text or prompt: its last line that has a letter or a digit, as one line (`oneLine`), redacted like a title, at most 200 characters; of a line longer than the 8 KiB that are kept, its end from a whole word |
 | `context` | the newest `usage_update`: `used` and `size` |
