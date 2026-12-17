@@ -294,7 +294,8 @@ A phone reaches monadd only through a second listener, also on 127.0.0.1 (defaul
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open or a device is paired,
 and has its own six routes under `/app/v1` (pair, collect the token, a nonce, the machine, a stream,
-remove itself); nothing of the master listener exists on it, and everything else is 404. Every request
+remove itself); nothing of the master listener exists on it, and everything else is 404. A request to
+switch protocols (Upgrade) or for a tunnel (CONNECT) is cut on both listeners. Every other request
 meets the same filters first (Host exactly the saved address, no browser headers, no Funnel, a Tailscale
 login), then the device token, then a signature where the route declares one. A phone holds a token of
 its own, of which monad keeps only the SHA-256 (`DeviceStore`, tables `app_devices` and `app_audit` in

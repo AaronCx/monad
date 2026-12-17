@@ -270,6 +270,31 @@ describe("the filters, before anything else", () => {
     expect(answers[0]?.status).toBe(401);
   });
 
+  test("a request that asks to switch protocols, or for a tunnel, is cut at once and reaches nothing", async () => {
+    // node:http hands these to the "upgrade" and "connect" events, which the request handler never sees.
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const port = s.door.port as number;
+    const before = s.door.devices.auditLog().length;
+    for (const request of [
+      `GET /app/v1/stream HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
+      "GET /app/v1/stream HTTP/1.1\r\nHost: evil.example\r\nOrigin: https://evil.example\r\nTailscale-Funnel-Request: ?1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+      `CONNECT ${ADDRESS_HOST} HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\n\r\n`,
+    ]) {
+      const started = Date.now();
+      const answer = await raw(port, request, 3000);
+      expect({ request: request.split("\r\n")[0], closed: answer.closed, text: answer.text }).toEqual({
+        request: request.split("\r\n")[0],
+        closed: true,
+        text: "",
+      });
+      expect(Date.now() - started).toBeLessThan(2000);
+    }
+    expect(s.door.streams.count(phone.deviceId)).toBe(0);
+    expect(s.door.devices.auditLog()).toHaveLength(before);
+    expect((await phone.machine()).status).toBe(200);
+  });
+
   test("after ten failed authentications in a minute the failing ones wait, and a valid token is still served", async () => {
     const s = setup();
     const phone = await pairedPhone(s);

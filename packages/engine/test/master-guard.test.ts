@@ -102,6 +102,37 @@ describe("the master listener's request guard", () => {
     expect(seen).toEqual([]);
   });
 
+  test("cuts a request that asks to switch protocols, or for a tunnel, before anything else", async () => {
+    // node:http hands these to the "upgrade" and "connect" events, which the request handler never sees.
+    const { port, seen } = await start();
+    for (const request of [
+      `GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${TOKEN}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
+      "GET /acp HTTP/1.1\r\nHost: evil.example\r\nOrigin: https://evil.example\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+      `CONNECT 127.0.0.1:${port} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`,
+    ]) {
+      const started = Date.now();
+      const answer = await new Promise<{ text: string; closed: boolean }>((resolve) => {
+        let text = "";
+        const socket = connect(port, "127.0.0.1", () => socket.write(request));
+        const timer = setTimeout(() => {
+          socket.destroy();
+          resolve({ text, closed: false });
+        }, 3000);
+        socket.on("data", (chunk) => {
+          text += chunk;
+        });
+        socket.on("close", () => {
+          clearTimeout(timer);
+          resolve({ text, closed: true });
+        });
+        socket.on("error", () => {});
+      });
+      expect({ request: request.split("\r\n")[0], ...answer }).toEqual({ request: request.split("\r\n")[0], text: "", closed: true });
+      expect(Date.now() - started).toBeLessThan(2000);
+    }
+    expect(seen).toEqual([]);
+  });
+
   test("the helpers read the request as sent", () => {
     const raw = ["Host", "a", "host", "b", "Origin", "x"];
     expect(headerCount(raw, "host")).toBe(2);

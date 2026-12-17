@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { type DeviceRecord, singleHeader } from "@aaroncx/engine";
+import { cutProtocolSwitches, type DeviceRecord, singleHeader } from "@aaroncx/engine";
 import type { AppConfig, AppErrorCode } from "@aaroncx/protocol";
 import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
@@ -180,6 +180,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       sendError(res, "internal");
     });
   });
+  cutProtocolSwitches(server);
 
   return {
     listen(port: number): Promise<number> {

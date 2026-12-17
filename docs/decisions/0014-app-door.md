@@ -46,7 +46,8 @@ Four decisions frame this record. Each is expensive to change later.
 - The master listener changes only by the `/v1/app` routes below and by a check of its own, before the token
   and before every route, the `/mcp` mounts included (`packages/engine/src/http-guard.ts`): Host must be
   exactly `127.0.0.1`, `localhost` or `[::1]` with its port (421 otherwise, also for two Host headers), and a
-  request with `Origin` or `Sec-Fetch-Site` is refused (403). No client of monad sends either header: the CLI
+  request with `Origin` or `Sec-Fetch-Site` is refused (403). A request to switch protocols or for a tunnel
+  is cut there too. No client of monad sends either header: the CLI
   and `acp-stdio` use the ACP SDK's client on Bun's fetch, the Node client (undici) passes
   (`node-client.test.ts`), the native loop calls its mount with its own headers, and the MCP SDK's Streamable
   HTTP client that a vendor uses for the mounts sets neither (read in `@modelcontextprotocol/sdk` 1.32.2).
@@ -60,7 +61,10 @@ system ignores case: `test-mode.ts`), and says on stderr at every start that it 
 
 ## Every request (contract 2, 3)
 
-One pipeline in `server.ts`, in this order; no route can skip a step:
+One pipeline in `server.ts`, in this order; no route can skip a step. A request that asks to switch
+protocols (`Upgrade`, a WebSocket for instance) or for a tunnel (`CONNECT`) never gets that far: `node:http`
+hands it to an event of its own, where both listeners close its connection without an answer
+(`cutProtocolSwitches` in `packages/engine/src/http-guard.ts`). Neither listener speaks anything but plain HTTP.
 
 1. Filters (`guard.ts`). Host exactly the host and port of the saved address (in test mode also
    `127.0.0.1:<actual port>`); a second Host header is refused, because node keeps the first and Bun the last.
@@ -298,6 +302,9 @@ signatures verify).
   `destroyed: false`. So a GET's body is never read (a GET that carries one is refused), and a stream, which
   is a GET, still learns that its phone is gone. The cap of 4 streams per device bounds what a missed close
   could leave behind.
+- A request with `Upgrade` or the method `CONNECT` goes to the server's `upgrade` or `connect` event and never
+  to the request handler; with no listener for the event, an Upgrade request's socket stays open until the
+  client leaves. Bytes written to that socket are not delivered, so it is closed without an answer.
 - `node:crypto` verifies P-256 signatures in IEEE P1363 form (`dsaEncoding: "ieee-p1363"`) from an SPKI key,
   and refuses an off-curve point.
 

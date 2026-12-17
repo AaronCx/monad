@@ -1,3 +1,6 @@
+import type { IncomingMessage, Server } from "node:http";
+import type { Duplex } from "node:stream";
+
 /**
  * Header checks both of monadd's listeners make before anything else (decision record 0014). They keep out a
  * web page in a browser on this machine: a page can make the browser send a request to 127.0.0.1, or to a name
@@ -7,6 +10,21 @@
  * What is read is rawHeaders, the request as sent: node keeps the first of two Host headers and Bun the last,
  * so a request with two is refused rather than judged by one of them.
  */
+
+/**
+ * Cuts every request that asks to switch protocols (Upgrade, a WebSocket for instance) or for a tunnel
+ * (CONNECT). node:http hands those to the "upgrade" and "connect" events instead of the request handler, so
+ * without this none of a listener's checks would run on them, and with no listener Bun holds the socket open
+ * until the client leaves. Neither listener speaks anything but plain HTTP. Bun 1.3.10 does not deliver bytes
+ * written to such a socket (measured), so it is closed without an answer, which says no more than "no".
+ */
+export function cutProtocolSwitches(server: Server): void {
+  const cut = (_req: IncomingMessage, socket: Duplex): void => {
+    socket.destroy();
+  };
+  server.on("upgrade", cut);
+  server.on("connect", cut);
+}
 
 /** How many times a header appears in the request as sent. */
 export function headerCount(rawHeaders: string[], name: string): number {

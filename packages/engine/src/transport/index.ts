@@ -31,7 +31,7 @@ import {
   type AcpServerOptions,
 } from "@agentclientprotocol/sdk/experimental/server";
 import { checkBearer } from "../auth.ts";
-import { loopbackRequestRefusal } from "../http-guard.ts";
+import { cutProtocolSwitches, loopbackRequestRefusal } from "../http-guard.ts";
 
 // Client-side transport, re-exported for the CLI and tests so they never
 // touch the experimental paths directly.
@@ -252,6 +252,7 @@ export function createAcpHttpServer(
     }
     sendJson(res, 404, { error: "not found" });
   });
+  cutProtocolSwitches(nodeServer);
 
   return {
     listen(port: number, host = "127.0.0.1") {
