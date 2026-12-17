@@ -4,11 +4,10 @@ import { join } from "node:path";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { isPathInside, monadStateDir } from "@aaroncx/engine";
+import { isPathInside, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import { type BackendSpec, isLoopbackUrl, NATIVE_PROVIDERS, NativeProviderSchema, safeBaseUrl } from "@aaroncx/protocol";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
-import { refuseProxy } from "./tools/checks.ts";
 import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
 
 type Env = Record<string, string | undefined>;

@@ -264,8 +264,8 @@ value that names an existing file as that one path, so theirs can contain a spac
 `MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can
 hold a path that contains a space. `MONAD_SANDBOX` is a gate, not an override: `monad exec
 --policy sandbox` needs it set to `1`, and monadd refuses to start when it is set at all. With
-`HTTP_PROXY` set, `NO_PROXY` must name the host of a plain http model server on loopback, or a
-native session that uses it does not start.
+`HTTP_PROXY` set, `NO_PROXY` must name 127.0.0.1, or the CLI refuses to talk to monadd, and the host
+of a plain http model server on loopback, or a native session that uses it does not start.
 
 ## The native loop in monadd
 
