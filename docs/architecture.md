@@ -160,6 +160,17 @@ disconnected client missed, so the daemon does. A native session keeps no conver
 own: each turn rebuilds the model's messages from the log, which is how it survives a daemon
 restart.
 
+Three things are derived from the log, in the same transaction as every append (decision record
+0012; not for a store in memory, which is what `monad exec` uses): an SQLite FTS5 full-text index
+(prompts, agent text when its turn ends, tool call titles and paths, errors; every row carries its
+session id and seq range, and all text is passed through the secrets redactor before it is
+written), the repositories each session touched (resolved from tool call paths to their git
+toplevel, never guessed from the launch directory alone), and the session title (the first
+prompt's first line, or one set by hand). All three are rebuildable
+from the log: `index_state` records how far each session is indexed, and a database that is
+behind (or older than the index generation in `PRAGMA user_version`) is caught up at open
+through the same code path.
+
 ## Layout
 
 - `apps/daemon` (`@aaroncx/monadd`, binary `monadd`): owns sessions, the event log, the
@@ -198,6 +209,9 @@ every request:
   close the server and the store, remove `monadd.json` and
   `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
+- `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
+  derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
+  `session/list` over ACP carries the title in `SessionInfo.title`.
 - `/mcp/<sessionId>` (M2): that session's monad-checks tools over Streamable HTTP. This is the
   one route the daemon token does NOT open. It takes only that session's derived mount token,
   `HMAC-SHA256(daemonToken, "mcp-mount:" + sessionId)`, because the credential is handed to the
