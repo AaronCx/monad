@@ -1,119 +1,52 @@
-import { redactSecrets, redactSecretsInWindow } from "@aaroncx/checks";
+import { findSecretSpans, redactSecretsInWindow } from "@aaroncx/checks";
 import type { EventRecord, SearchKind } from "@aaroncx/protocol";
 import { toolCallPaths, toolCallUpdate } from "./repos.ts";
 
 /**
- * The session index planner (monad Link, decision record 0012): turns ONE
- * appended event into the full-text index writes and the title it implies.
- * It touches neither SQLite nor the filesystem, so every coalescing and
- * redaction rule is unit-testable on plain values; SessionStore applies the
- * plan inside the same transaction as the append.
+ * The session index planner (monad Link, decision record 0012): turns the
+ * events of one session, in order, into the full-text rows and the title they
+ * imply. It touches neither SQLite nor the filesystem, so every rule about
+ * coalescing and redaction is unit-testable on plain values; SessionStore
+ * writes what it returns inside the same transaction as the append.
  *
- * This is the only code path that decides what is searchable. Live appends,
- * the backfill of databases that predate the index, and imported vendor logs
- * all feed events through it, so they index identically.
+ * This is the only code path that decides what is searchable. Live appends
+ * and the backfill of databases that predate the index both feed events
+ * through it, so they index identically.
  */
 
+/** A row ends at the first white space past this many characters... */
+export const ROW_SOFT_LIMIT = 8 * 1024;
+
+/** ...or here, white space or not. */
+export const ROW_HARD_LIMIT = 16 * 1024;
+
 /**
- * Agent text accumulates into one index row per turn so a hit points at the
- * span of the log that said it, not at one of hundreds of streamed chunks.
- * A long turn splits into several rows, always at a chunk boundary so every
- * row's seq range is exact: past the soft limit at the first boundary with
- * whitespace on either side (so a word stays whole for search), and at the
- * hard limit at the next boundary whatever it is.
- *
- * A split never weakens redaction. Each row is redacted with the text around
- * it as context (REDACTION_OVERLAP), so a token, a private key block or a
- * `name = value` assignment cut by a split is redacted whole in both rows.
+ * How much of a turn's text waits in memory before its rows are written. Long
+ * enough that a secret is practically never cut, short enough that redacting
+ * and indexing it does not hold up the daemon.
  */
-export const AGENT_ROW_SOFT_LIMIT = 8 * 1024;
-
-/** A row splits at the next chunk boundary once it holds this much. */
-export const AGENT_ROW_HARD_LIMIT = 16 * 1024;
+export const WINDOW = 256 * 1024;
 
 /**
- * How much text on each side of a split redaction sees: a new row is redacted
- * with the previous row's last REDACTION_OVERLAP characters before it, and
- * the previous row is re-redacted ("settles") with the new row's text after
- * it until the new row holds REDACTION_OVERLAP characters. A secret shorter
- * than this (every token pattern, and an RSA 4096 private key block) is never
- * cut in two by a split.
+ * How much text on each side of a window redaction sees. A secret that only
+ * shows as one with what follows it (a quote that closes) is recognized when
+ * this much is enough.
  */
 export const REDACTION_OVERLAP = 4 * 1024;
+
+/** How much of one prompt, error or tool call is searchable. */
+export const MAX_EVENT_TEXT = 1024 * 1024;
 
 /** Derived titles stop here (characters, never splitting a code point). */
 export const MAX_DERIVED_TITLE_LENGTH = 80;
 
-/**
- * An agent row's UNREDACTED text. Redaction runs over the whole accumulated
- * row on every chunk, because a token streamed across two chunks matches no
- * pattern in either chunk alone. It lives in memory only (the store rebuilds
- * it from the event log on a cold start); the index holds the redacted form.
- */
-export interface AgentRowText {
-  /**
-   * Text of the same turn just before the row (the end of the row it split
-   * from), or empty for a turn's first row. Redaction context only: it is
-   * never written to this row.
-   */
-  context: string;
-  /** The row's own text: its chunks, concatenated. */
-  raw: string;
-}
-
-/** An agent row by its chunk span, before it has a place in the index. */
-export interface AgentRowShape extends AgentRowText {
+/** One full-text row: redacted text, and the inclusive range of the log it came from. */
+export interface IndexRow {
+  kind: SearchKind;
+  text: string;
   firstSeq: number;
-}
-
-/** The agent row currently accumulating text for a session's turn. */
-export interface OpenAgentRow extends AgentRowShape {
-  rowid: number;
-}
-
-/**
- * The row a split just closed. It takes no more chunks, but its text is
- * re-redacted with the new row's opening text after it, until that reaches
- * REDACTION_OVERLAP characters, so a secret cut by the split is redacted
- * whole in this row too.
- */
-export interface SettlingAgentRow extends AgentRowText {
-  rowid: number;
-}
-
-export type IndexOp =
-  /** End of a turn: the open and settling agent rows are final. */
-  | { type: "close" }
-  /** The open agent row stops taking chunks and becomes the settling row. */
-  | { type: "split" }
-  /** A self-contained row (prompt, tool, error). */
-  | { type: "insert"; kind: SearchKind; text: string; firstSeq: number; lastSeq: number; ts: string }
-  /** A new agent row that stays open for the following chunks. */
-  | {
-      type: "open";
-      text: string;
-      raw: string;
-      context: string;
-      firstSeq: number;
-      lastSeq: number;
-      ts: string;
-    }
-  /** Replace the open agent row's text and widen it to lastSeq. */
-  | { type: "extend"; text: string; raw: string; lastSeq: number }
-  /** Replace the settling row's text; when done, it is final. */
-  | { type: "settle"; text: string; done: boolean };
-
-export interface IndexPlan {
-  ops: IndexOp[];
-  /** Set when this event names a session that has no title yet. */
-  title?: string;
-}
-
-export interface IndexContext {
-  open?: OpenAgentRow;
-  settling?: SettlingAgentRow;
-  /** True when the session already has a title (derived, manual or imported). */
-  titled: boolean;
+  lastSeq: number;
+  ts: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -167,40 +100,43 @@ function cutTitle(line: string): string {
   return cut;
 }
 
+/** Controls, and the marks that make text run the other way: a title or a snippet could show as something else. */
+const UNSEEN = /[\p{Cc}\u2028\u2029\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]+/gu;
+
+/** Text as one line that shows what it says. */
+export function oneLine(text: string): string {
+  return text.replace(UNSEEN, " ").replace(/\s+/g, " ").trim();
+}
+
 /**
  * A session title from its first prompt: the first text block's first
- * non-empty line (after any provenance header), whitespace collapsed, cut to
- * 80 characters on a code point boundary with nothing appended. Undefined
- * when the prompt has no usable text, so the next prompt gets a turn.
+ * non-empty line (after any provenance header) as one line, cut to 80
+ * characters on a code point boundary with nothing appended. Undefined when
+ * the prompt has no usable text, so the next prompt gets a turn.
  *
- * The whole first text block is redacted BEFORE the line is picked and cut.
- * Cutting first would leave a token's prefix, which no longer matches its
- * pattern (a ghp_ token needs all 36 characters) and so survives redaction;
- * redacting the whole block also catches a secret that spans lines, such as
- * a private key block or a quoted multi-line password. A title is shown to
- * other sessions and on the phone, so it gets the same redaction as the
- * index.
+ * The text is redacted BEFORE the line is picked and cut. Cutting first would
+ * leave a token's prefix, which no longer matches its pattern (a ghp_ token
+ * needs all 36 characters) and so survives redaction; redacting the whole
+ * block, with the blocks after it as context, also catches a secret that spans
+ * lines or blocks, such as a private key or a quoted multi-line password. A
+ * title is shown to other sessions and on the phone, so it gets the same
+ * redaction as the index.
  */
 export function deriveTitle(payload: unknown): string | undefined {
-  const first = promptTexts(payload)[0];
-  if (first === undefined) {
-    return undefined;
-  }
-  for (const line of redactSecrets(first).text.split(/\r?\n/)) {
-    const collapsed = line.replace(/\s+/g, " ").trim();
-    if (collapsed.length === 0 || PROVENANCE_HEADER.test(collapsed)) {
+  const texts = promptTexts(payload);
+  const first = (texts[0] ?? "").slice(0, WINDOW);
+  const whole = texts.join("\n").slice(0, WINDOW + REDACTION_OVERLAP);
+  for (const line of redactSecretsInWindow(whole, 0, first.length).text.split(/\r?\n/)) {
+    const shown = oneLine(line);
+    if (shown.length === 0 || PROVENANCE_HEADER.test(shown)) {
       continue;
     }
-    const title = cutTitle(collapsed);
+    const title = cutTitle(shown);
     if (title.length > 0) {
       return title;
     }
   }
   return undefined;
-}
-
-function redacted(text: string): string {
-  return redactSecrets(text).text;
 }
 
 /** An agent_message_chunk's text, or undefined for any other event. */
@@ -216,186 +152,184 @@ export function agentChunkText(event: EventRecord): string | undefined {
   return content?.type === "text" && typeof content.text === "string" ? content.text : undefined;
 }
 
-/** True when the next chunk starts a new row instead of extending this one. */
-function splitsBefore(raw: string, chunk: string): boolean {
-  if (raw.length >= AGENT_ROW_HARD_LIMIT) {
-    return true;
-  }
-  return raw.length >= AGENT_ROW_SOFT_LIMIT && (/\s$/.test(raw) || /^\s/.test(chunk));
-}
-
-export interface AgentRowsShape {
-  open?: AgentRowShape;
-  settling?: AgentRowText;
-}
-
-interface AgentStep {
-  /** The open row after the chunk. */
-  open: AgentRowShape;
-  /** True when the chunk opened that row (first of the turn, or a split). */
-  opened: boolean;
-  /** True when the chunk split the previous open row off. */
-  split: boolean;
-  /** The settling row this chunk re-redacts, if any. */
-  settling?: AgentRowText;
-  /** True when that settling row has seen enough of what follows it. */
-  settled: boolean;
+interface TextRow {
+  start: number;
+  end: number;
+  text: string;
 }
 
 /**
- * What one non-empty agent chunk does to a turn's rows, with no redaction:
- * the structural half of planIndex, shared with replayAgentRows so a cold
- * start rebuilds exactly the rows live indexing built.
+ * `text[from, to)` as rows, redacted with the rest of `text` as context, and
+ * where the text after them starts. No row ends inside a secret. One that
+ * `to` would cut is left for the next rows, or is in these whole when there
+ * is nothing before it. A line break goes to each of `breaks` outside a secret.
  */
-function stepAgentRows(rows: AgentRowsShape, chunk: string, seq: number): AgentStep {
-  const { open, settling } = rows;
-  if (!open) {
-    return { open: { firstSeq: seq, context: "", raw: chunk }, opened: true, split: false, settled: false };
-  }
-  if (splitsBefore(open.raw, chunk)) {
-    // Code units, not code points: the context only feeds redaction, where
-    // half a surrogate pair at its far end changes nothing.
-    const context = (open.context + open.raw).slice(-REDACTION_OVERLAP);
-    return {
-      open: { firstSeq: seq, context, raw: chunk },
-      opened: true,
-      split: true,
-      settling: { context: open.context, raw: open.raw },
-      settled: chunk.length >= REDACTION_OVERLAP,
+function redactedRows(text: string, from: number, to: number, breaks: number[] = []): { rows: TextRow[]; next: number } {
+  const spans = findSecretSpans(text).filter((span) => span.end > from && span.start < to);
+  const last = spans.at(-1);
+  const cut = last !== undefined && last.end > to;
+  const next = !cut ? to : last.start > from ? last.start : last.end;
+  const rows: TextRow[] = [];
+  let [span, nextBreak] = [0, 0];
+  for (let start = from; start < next; ) {
+    let end = next;
+    if (next - start > ROW_HARD_LIMIT) {
+      const space = text.slice(start + ROW_SOFT_LIMIT, start + ROW_HARD_LIMIT).search(/\s/);
+      end = start + (space === -1 ? ROW_HARD_LIMIT : ROW_SOFT_LIMIT + space + 1);
+      end = spans.find((each) => each.start < end && each.end > end)?.end ?? end;
+    }
+    let out = "";
+    let at = start;
+    const copy = (until: number) => {
+      for (; (breaks[nextBreak] ?? next) < until; nextBreak += 1) {
+        const here = Math.max(at, breaks[nextBreak] as number);
+        out += here > at ? `${text.slice(at, here)}\n` : "";
+        at = here;
+      }
+      out += text.slice(at, until);
+      at = until;
     };
+    for (; (spans[span]?.start ?? end) < end; span += 1) {
+      const secret = spans[span] as (typeof spans)[number];
+      copy(Math.max(at, secret.start));
+      out += `[REDACTED:${secret.id}]`;
+      at = Math.max(at, secret.end);
+    }
+    copy(Math.max(at, end));
+    if (out.trim() !== "") {
+      rows.push({ start, end, text: out });
+    }
+    start = end;
   }
-  const raw = open.raw + chunk;
-  return {
-    open: { ...open, raw },
-    opened: false,
-    split: false,
-    settling,
-    settled: settling !== undefined && raw.length >= REDACTION_OVERLAP,
-  };
+  return { rows, next };
 }
 
 /**
- * The agent rows of a turn after the given chunks (in seq order, everything
- * since the turn's opening event), as planIndex would have left them. Empty
- * chunks are skipped exactly as planIndex skips them.
+ * Indexes one session. Agent text waits in memory until its turn ends or a
+ * window of it is full, and only then is redacted and written, whole. So a
+ * token that arrives in pieces is never searchable in part, and a streamed
+ * word costs next to nothing. What waits is lost with the process and comes
+ * back from the log, which has it all.
  */
-export function replayAgentRows(chunks: Array<{ seq: number; text: string }>): AgentRowsShape {
-  let rows: AgentRowsShape = {};
-  for (const { seq, text } of chunks) {
-    if (text.length === 0) {
-      continue;
-    }
-    const step = stepAgentRows(rows, text, seq);
-    rows = { open: step.open, settling: step.settled ? undefined : step.settling };
+export class SessionIndexer {
+  /** Unredacted, as is `context`. */
+  private raw = "";
+  /** Where each chunk starts in `raw`, and the event it came with. */
+  private chunks: { at: number; seq: number; ts: string }[] = [];
+  /** Where in `raw` a tool call came between two chunks, which then are two messages. */
+  private breaks: number[] = [];
+  /** The end of what went into rows before `raw`. */
+  private context = "";
+
+  constructor(public titled: boolean) {}
+
+  /** True when no text waits: the index then has everything up to the last event. */
+  get idle(): boolean {
+    return this.raw === "";
   }
-  return rows;
-}
 
-/** A row's own text, redacted with its context before it and `after` after it. */
-function redactedRow(row: AgentRowText, after = ""): string {
-  const start = row.context.length;
-  return redactSecretsInWindow(row.context + row.raw + after, start, start + row.raw.length).text;
-}
-
-/**
- * Plans the index writes for one event.
- *
- * - prompt: closes the open agent row (a new turn), then one `prompt` row of
- *   all its text blocks. The first prompt of an untitled session names it.
- * - agent_message_chunk: extends the open agent row, or opens one (on a
- *   long turn, splitting the open row off first; see AGENT_ROW_SOFT_LIMIT).
- *   Thought chunks are not indexed (they are the model's scratch work, and
- *   noisy).
- * - tool_call / tool_call_update: one `tool` row of the title and the paths,
- *   only when either is present. Tool output is never indexed.
- * - error: closes the open agent row, then one `error` row of its message.
- * - turn_ended, closed: close the open agent row.
- *
- * Every text written goes through the redactor first, so the index never
- * holds a token the secrets patterns know, a split agent row included.
- */
-export function planIndex(event: EventRecord, context: IndexContext): IndexPlan {
-  const ops: IndexOp[] = [];
-  const plan: IndexPlan = { ops };
-  const { seq, ts } = event;
-  switch (event.kind) {
-    case "prompt": {
-      if (context.open) {
-        ops.push({ type: "close" });
+  /**
+   * - prompt: ends the turn before it, then rows of all its text blocks. The
+   *   first prompt of an untitled session names it.
+   * - agent_message_chunk: waits. Thought chunks are not indexed (they are the
+   *   model's scratch work, and noisy).
+   * - tool_call / tool_call_update: the title and the paths, only when either
+   *   is present. Tool output is never indexed.
+   * - error: ends the turn, then its message.
+   * - turn_ended, closed: end the turn.
+   */
+  feed(event: EventRecord): { rows: IndexRow[]; title?: string } {
+    const { seq, ts } = event;
+    const rowsOf = (kind: SearchKind, text: string): IndexRow[] =>
+      redactedRows(text.slice(0, MAX_EVENT_TEXT + REDACTION_OVERLAP), 0, Math.min(text.length, MAX_EVENT_TEXT)).rows.map(
+        (row) => ({ kind, text: row.text, firstSeq: seq, lastSeq: seq, ts }),
+      );
+    switch (event.kind) {
+      case "prompt": {
+        const rows = [...this.finish(), ...rowsOf("prompt", promptTexts(event.payload).join("\n").trim())];
+        const title = this.titled ? undefined : deriveTitle(event.payload);
+        this.titled ||= title !== undefined;
+        return { rows, title };
       }
-      const text = promptTexts(event.payload).join("\n").trim();
-      if (text.length > 0) {
-        ops.push({ type: "insert", kind: "prompt", text: redacted(text), firstSeq: seq, lastSeq: seq, ts });
-      }
-      if (!context.titled) {
-        // deriveTitle redacts before it cuts (see there).
-        const title = deriveTitle(event.payload);
-        if (title !== undefined) {
-          plan.title = title;
+      case "update": {
+        const chunk = agentChunkText(event);
+        if (chunk !== undefined) {
+          if (chunk !== "") {
+            this.chunks.push({ at: this.raw.length, seq, ts });
+            this.raw += chunk;
+          }
+          return { rows: this.raw.length >= WINDOW + REDACTION_OVERLAP ? this.take(false) : [] };
         }
-      }
-      return plan;
-    }
-    case "update": {
-      const chunk = agentChunkText(event);
-      if (chunk !== undefined) {
-        if (chunk.length === 0) {
-          return plan;
+        const update = toolCallUpdate(event);
+        if (update === undefined) {
+          return { rows: [] };
         }
-        const step = stepAgentRows({ open: context.open, settling: context.settling }, chunk, seq);
-        if (step.split) {
-          ops.push({ type: "split" });
+        if (update.sessionUpdate === "tool_call" && !this.idle && this.breaks.at(-1) !== this.raw.length) {
+          this.breaks.push(this.raw.length);
         }
-        const { open } = step;
-        const text = redactedRow(open);
-        ops.push(
-          step.opened
-            ? { type: "open", text, raw: open.raw, context: open.context, firstSeq: seq, lastSeq: seq, ts }
-            : { type: "extend", text, raw: open.raw, lastSeq: seq },
-        );
-        if (step.settling) {
-          ops.push({ type: "settle", text: redactedRow(step.settling, open.raw), done: step.settled });
-        }
-        return plan;
-      }
-      const update = toolCallUpdate(event);
-      if (update) {
         const title = typeof update.title === "string" ? update.title.trim() : "";
-        const paths = [...new Set(toolCallPaths(update))];
-        if (title.length > 0 || paths.length > 0) {
-          const text = [title, ...paths].filter((part) => part.length > 0).join("\n");
-          ops.push({ type: "insert", kind: "tool", text: redacted(text), firstSeq: seq, lastSeq: seq, ts });
-        }
+        return { rows: rowsOf("tool", [title, ...toolCallPaths(update)].filter((part) => part !== "").join("\n")) };
       }
-      return plan;
+      case "error": {
+        const message = asRecord(event.payload)?.message;
+        return { rows: [...this.finish(), ...rowsOf("error", typeof message === "string" ? message.trim() : "")] };
+      }
+      case "turn_ended":
+      case "closed":
+        return { rows: this.finish() };
+      default:
+        return { rows: [] };
     }
-    case "error": {
-      if (context.open) {
-        ops.push({ type: "close" });
-      }
-      const message = asRecord(event.payload)?.message;
-      if (typeof message === "string" && message.trim().length > 0) {
-        ops.push({
-          type: "insert",
-          kind: "error",
-          text: redacted(message.trim()),
-          firstSeq: seq,
-          lastSeq: seq,
-          ts,
-        });
-      }
-      return plan;
-    }
-    case "turn_ended":
-    case "closed": {
-      if (context.open) {
-        ops.push({ type: "close" });
-      }
-      return plan;
-    }
-    default:
-      return plan;
   }
+
+  /** The text that waits, as rows: its turn is over. */
+  finish(): IndexRow[] {
+    const rows = this.take(true);
+    this.context = "";
+    return rows;
+  }
+
+  private take(all: boolean): IndexRow[] {
+    const rows: IndexRow[] = [];
+    while (this.raw !== "" && (all || this.raw.length >= WINDOW + REDACTION_OVERLAP)) {
+      const before = this.context.length;
+      const to = before + Math.min(this.raw.length, WINDOW);
+      const text = this.context + this.raw.slice(0, WINDOW + REDACTION_OVERLAP);
+      const breaks = this.breaks.map((at) => at + before);
+      const { rows: taken, next } = redactedRows(text, before, to, breaks);
+      const length = next - before;
+      let chunk = 0;
+      const chunkAt = (position: number) => {
+        while ((this.chunks[chunk + 1]?.at ?? Number.POSITIVE_INFINITY) <= position) {
+          chunk += 1;
+        }
+        return this.chunks[chunk] as (typeof this.chunks)[number];
+      };
+      for (const { start, end, text } of taken) {
+        const { seq: firstSeq, ts } = chunkAt(start - before);
+        rows.push({ kind: "agent", text, firstSeq, lastSeq: chunkAt(end - before - 1).seq, ts });
+      }
+      this.context = text.slice(0, next).slice(-REDACTION_OVERLAP);
+      this.raw = this.raw.slice(length);
+      const last = this.chunks.findLastIndex(({ at }) => at <= length);
+      this.chunks = this.raw === "" ? [] : this.chunks.slice(last).map((each) => ({ ...each, at: Math.max(0, each.at - length) }));
+      this.breaks = this.breaks.filter((at) => at > length).map((at) => at - length);
+    }
+    return rows;
+  }
+}
+
+/** How much of a query is read. */
+const MAX_QUERY_LENGTH = 1000;
+
+/** Most words of one term or phrase; SQLite compares a long one word by word. */
+const MAX_TERM_WORDS = 16;
+
+const WORD = /[\p{L}\p{N}\p{M}]+/gu;
+
+function firstWords(text: string): string {
+  const beyond = [...text.matchAll(WORD)][MAX_TERM_WORDS];
+  return beyond === undefined ? text : text.slice(0, beyond.index).trimEnd();
 }
 
 /** A high surrogate with no low one after it, or a low one with no high one before it. */
@@ -405,7 +339,7 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 const MAX_QUERY_TERMS = 32;
 
 function quoteTerm(term: string): string {
-  return `"${term.replace(/"/g, '""')}"`;
+  return `"${firstWords(term).replace(/"/g, '""')}"`;
 }
 
 /** True when the tokenizer would find at least one token in the text. */
@@ -425,8 +359,9 @@ function hasToken(text: string): boolean {
  * tokenize, operators included. A term with no letter or digit is dropped.
  * The last element gets a trailing `*` (prefix match, so search-as-you-type
  * works) when it is a bare term, not when it is a phrase the user quoted.
- * Elements join with spaces, which FTS5 reads as AND. Returns undefined when
- * nothing searchable is left, and the caller returns no hits.
+ * Elements join with spaces, which FTS5 reads as AND, or with OR. A query is
+ * read up to 1,000 characters and 32 elements of 16 words. Returns undefined
+ * when nothing searchable is left, and the caller returns no hits.
  */
 export function toFtsQuery(input: string, join: "all" | "any" = "all"): string | undefined {
   // NUL never belongs in a query; the rest of the control range is harmless
@@ -434,7 +369,7 @@ export function toFtsQuery(input: string, join: "all" | "any" = "all"): string |
   // to one) is not: bun:sqlite encodes it together with the code unit after
   // it, so a lone high surrogate before the closing `"` swallows the quote
   // and the query escapes its quoting. Both become separators.
-  const text = input.replace(LONE_SURROGATE, " ").replace(/\0/g, " ");
+  const text = input.slice(0, MAX_QUERY_LENGTH).replace(LONE_SURROGATE, " ").replace(/\0/g, " ");
   const parts: Array<{ value: string; phrase: boolean }> = [];
   let i = 0;
   while (i < text.length && parts.length < MAX_QUERY_TERMS) {
@@ -474,4 +409,75 @@ export function toFtsQuery(input: string, join: "all" | "any" = "all"): string |
       return index === parts.length - 1 && !part.phrase ? `${quoted}*` : quoted;
     })
     .join(join === "all" ? " " : " OR ");
+}
+
+/** Snippet highlight markers around each matched word. */
+export const SNIPPET_OPEN = "\u00ab";
+export const SNIPPET_CLOSE = "\u00bb";
+
+/** Characters of a snippet, about. */
+const SNIPPET_LENGTH = 160;
+
+/** A word as the index compares it, roughly: no case, no accents. */
+const fold = (word: string) =>
+  (/[^\x20-\x7e]/.test(word) ? word.normalize("NFD").replace(/\p{M}+/gu, "") : word).toLowerCase();
+
+/** Without the endings the index's stemmer takes off. Rough: it only decides what a snippet marks. */
+const stem = (word: string) => {
+  const root = word.replace(/(?:ings?|ed|ions?|ies|es|s|e|y)$/, "");
+  return root.length >= 3 ? root : word;
+};
+
+/**
+ * The part of a row where most of the query's words are close together, as one
+ * line, with those words marked. Not SQLite's snippet(), whose time grows with
+ * the square of the matches in a row: one message of "the the the" took
+ * minutes.
+ */
+export function snippetOf(text: string, query: string): string {
+  const wanted = [...new Set([...query.slice(0, MAX_QUERY_LENGTH).matchAll(WORD)].map(([word]) => stem(fold(word))))];
+  const found: { start: number; end: number; which: number }[] = [];
+  for (const match of text.matchAll(WORD)) {
+    const word = fold(match[0]);
+    const which = wanted.findIndex((each) => word.startsWith(each));
+    if (which !== -1) {
+      found.push({ start: match.index, end: match.index + match[0].length, which });
+    }
+    if (found.length === 500) {
+      break;
+    }
+  }
+  // The most different words, and of those the place where they are closest.
+  let best = { at: 0, words: 0, length: 0 };
+  for (const [first, { start }] of found.entries()) {
+    const seen = new Set<number>();
+    let length = 0;
+    for (const { end, which } of found.slice(first, first + 50)) {
+      if (end > start + SNIPPET_LENGTH) {
+        break;
+      }
+      if (!seen.has(which)) {
+        seen.add(which);
+        length = end - start;
+      }
+    }
+    if (seen.size > best.words || (seen.size === best.words && length < best.length)) {
+      best = { at: start, words: seen.size, length };
+    }
+  }
+  // From a little before it, with whole words at both ends where white space is near enough.
+  const before = text.slice(Math.max(0, best.at - 40), best.at);
+  const from = best.at <= 40 ? 0 : best.at - before.length + before.search(/\s/) + 1;
+  const after = text.slice(best.at, best.at + SNIPPET_LENGTH);
+  const to = best.at + SNIPPET_LENGTH >= text.length ? text.length : best.at + Math.max(after.search(/\s\S*$/), best.length, 1);
+  let out = "";
+  let at = from;
+  for (const { start, end } of found) {
+    if (start >= at && end <= to) {
+      out += `${text.slice(at, start)}${SNIPPET_OPEN}${text.slice(start, end)}${SNIPPET_CLOSE}`;
+      at = end;
+    }
+  }
+  out += text.slice(at, to);
+  return `${from > 0 ? "..." : ""}${oneLine(out)}${to < text.length ? "..." : ""}`;
 }

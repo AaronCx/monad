@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
+import { oneLine, runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
 import {
   type DaemonStatus,
   type ListSessionsResponse,
@@ -220,9 +220,12 @@ async function handleUpdateSession(
     return;
   }
   try {
-    // Whitespace runs (newlines included) collapse to one space: a title is
-    // one line wherever it is shown.
-    const title = parsed.data.title === null ? null : parsed.data.title.replace(/\s+/g, " ");
+    // A title is one line wherever it is shown, and shows what it says.
+    const title = parsed.data.title === null ? null : oneLine(parsed.data.title);
+    if (title === "") {
+      sendJson(res, 400, { error: "invalid session update: the title shows nothing" });
+      return;
+    }
     const response: UpdateSessionResponse = {
       session: deps.manager.setTitle(sessionId, title),
     };

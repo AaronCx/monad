@@ -16,14 +16,7 @@ import {
   StoredSessionRecordSchema,
   type TitleSource,
 } from "@aaroncx/protocol";
-import {
-  agentChunkText,
-  type OpenAgentRow,
-  planIndex,
-  replayAgentRows,
-  type SettlingAgentRow,
-  toFtsQuery,
-} from "./indexer.ts";
+import { deriveTitle, type IndexRow, SessionIndexer, snippetOf, toFtsQuery } from "./indexer.ts";
 import { monadStateDir } from "./paths.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
 
@@ -36,12 +29,10 @@ export interface SessionStoreOptions {
    */
   repoResolver?: RepoResolver;
   /**
-   * Whether every append also feeds the derived index: full text, repositories
-   * touched, title. By default a file does and a store in memory does not. One
-   * that ends with its process is never searched, and indexing costs many
-   * times what the append does, because every streamed word redacts and writes
-   * its whole row anew (2,000 words: about 250 ms instead of 20). A file opened
-   * without the index is caught up by the next open with it.
+   * Whether the log also feeds the derived index: full text, repositories
+   * touched, title. By default a file does and a store in memory, which ends
+   * with its process and is never searched, does not. A file opened without
+   * the index is caught up by the next open with it.
    */
   index?: boolean;
 }
@@ -50,14 +41,17 @@ export interface SessionStoreOptions {
  * Generation of the derived index (search_fts, session_repos, index_state),
  * kept in PRAGMA user_version. A database below it has its derived tables
  * wiped and rebuilt from the event log at open, so changing what the indexer
- * writes means bumping this, never migrating rows by hand. 1 is the first
- * Link index; 2 redacts split agent rows and derived titles with context
- * (rows a generation 1 index wrote may hold part of a token).
+ * writes means bumping this, never migrating rows by hand. 1 and 2 are the
+ * first Link index, whose rows and titles may hold part of a token. A database
+ * above it is a newer monad's: this one leaves its index alone.
  */
-export const INDEX_GENERATION = 2;
+export const INDEX_GENERATION = 3;
 
-/** Events per transaction while backfilling, so a huge log never holds the write lock for long. */
+/** Events per transaction while catching up, so a huge log never holds the write lock for long. */
 const BACKFILL_BATCH = 500;
+
+/** How long one event may look for repositories on disk, which holds up its append. */
+const LOOKUP_MS = 50;
 
 export interface SearchOptions {
   /** Only sessions tagged with this exact repository root (see reposFor). */
@@ -87,9 +81,11 @@ export interface SearchOptions {
  */
 const CAPPED_SEARCH_SCAN = 5000;
 
-/** Snippet highlight markers around each matched term. */
-export const SNIPPET_OPEN = "\u00ab";
-export const SNIPPET_CLOSE = "\u00bb";
+/** An error without its message, which can quote what was said: JSON's does. */
+function reasonOf(error: unknown): string {
+  const { code, name } = error as { code?: unknown; name?: unknown };
+  return String(code ?? name ?? "unknown");
+}
 
 export function defaultDbPath(): string {
   return join(monadStateDir(), "monad.db");
@@ -115,23 +111,24 @@ interface SessionRow {
   updated_at: string;
 }
 
-/** Per-session indexing state, cached in memory after first use. */
+/** One session's place in the index, in memory after its first use. */
 interface IndexCache {
   cwd: string;
-  titled: boolean;
-  lastIndexedSeq: number;
-  open?: OpenAgentRow;
-  settling?: SettlingAgentRow;
+  indexer: SessionIndexer;
+  /** Everything up to this event is in the index for good. */
+  indexedSeq: number;
+  /** The first row written after that, for a turn that has not ended. */
+  aheadRowid: number | null;
 }
 
 /** One search_fts hit as SQLite returns it. */
 interface SearchRow {
+  rowid: number;
   session_id: string;
   kind: SearchKind;
   first_seq: number;
   last_seq: number;
   ts: string;
-  snippet: string;
   rank: number;
 }
 
@@ -204,14 +201,14 @@ function rowToEvent(row: EventRow): EventRecord {
  * same transaction as every append: the full-text index (search_fts), the
  * repositories each session touched (session_repos), and the session title.
  * All three are rebuildable from the log alone; index_state records how far
- * each session has been indexed, so a database that predates the index (or
- * a crash between the append and anything later) is caught up at open by
- * feeding the missing events through the same planner.
+ * each session has been indexed, so a database that predates the index, or a
+ * process that died with text waiting, is caught up from the log. Nothing
+ * that goes wrong with them fails an append or the open.
  */
 export class SessionStore {
   private readonly db: Database;
   private readonly repos: RepoResolver;
-  private readonly indexed: boolean;
+  private indexed: boolean;
   /** False also when this SQLite has no FTS5: titles and repositories work without it. */
   private searchable = false;
   private readonly indexCache = new Map<SessionId, IndexCache>();
@@ -283,8 +280,12 @@ export class SessionStore {
       }
     }
     if (this.indexed) {
-      this.createIndexTables();
-      this.backfillIndex();
+      try {
+        this.createIndexTables();
+        this.backfillIndex();
+      } catch (error) {
+        this.stopIndexing(error);
+      }
     }
   }
 
@@ -297,10 +298,19 @@ export class SessionStore {
    */
   private createIndexTables(): void {
     const version = this.db.query<{ user_version: number }, []>("PRAGMA user_version").get();
-    const stale = (version?.user_version ?? 0) < INDEX_GENERATION;
+    const generation = version?.user_version ?? 0;
+    if (generation > INDEX_GENERATION) {
+      this.indexed = false;
+      console.warn("monad: a newer monad wrote this database; sessions are neither indexed nor searched by this one");
+      return;
+    }
+    const tables = this.db
+      .query<{ n: number }, []>("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('index_state', 'search_fts', 'session_repos')")
+      .get();
+    const stale = generation < INDEX_GENERATION || tables?.n !== 3;
     if (stale) {
-      // index_state is pure bookkeeping, and its columns change between
-      // generations; recreate it rather than migrate it.
+      // Dropped, not emptied: a damaged table can refuse to be emptied, and
+      // index_state has other columns in every generation.
       this.db.exec("DROP TABLE IF EXISTS index_state;");
     }
     this.db.exec(`
@@ -314,13 +324,15 @@ export class SessionStore {
       CREATE INDEX IF NOT EXISTS idx_session_repos_root ON session_repos(repo_root);
       CREATE TABLE IF NOT EXISTS index_state (
         session_id TEXT PRIMARY KEY REFERENCES sessions(id),
-        last_indexed_seq INTEGER NOT NULL DEFAULT 0,
-        open_rowid INTEGER,
-        open_bytes INTEGER NOT NULL DEFAULT 0,
-        settling_rowid INTEGER
+        last_indexed_seq INTEGER NOT NULL,
+        ahead_rowid INTEGER,
+        seen_seq INTEGER NOT NULL
       );
     `);
     try {
+      if (stale) {
+        this.db.exec("DROP TABLE IF EXISTS search_fts;");
+      }
       this.db.exec(`
         CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
           text,
@@ -337,23 +349,36 @@ export class SessionStore {
       this.searchable = true;
     } catch (error) {
       console.warn(
-        `monad: sessions cannot be searched, because this SQLite build has no working FTS5: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        `monad: sessions cannot be searched, because this SQLite has no working FTS5 (${reasonOf(error)})`,
       );
       this.db.exec("PRAGMA user_version = 0;");
     }
     if (stale) {
-      // Older generation (or a pre-Link database): drop every derived row and
-      // let backfill rebuild them from the log. Titles are not wiped; a
-      // derived title only ever fills an empty one.
+      // The derived titles go as well, because those of an older generation
+      // may hold part of a token. The log gives them back.
       this.db.transaction(() => {
-        this.db.exec("DELETE FROM session_repos; DELETE FROM index_state;");
+        this.db.exec("DELETE FROM session_repos;");
+        this.db.exec("UPDATE sessions SET title = NULL, title_source = NULL WHERE title_source = 'prompt';");
         if (this.searchable) {
-          this.db.exec("DELETE FROM search_fts;");
           this.db.exec(`PRAGMA user_version = ${INDEX_GENERATION};`);
         }
       })();
+    }
+  }
+
+  /**
+   * The index is broken. It rests until the next open, which builds it again
+   * from the log; sessions go on without it.
+   */
+  private stopIndexing(error: unknown): void {
+    this.indexed = false;
+    this.searchable = false;
+    this.indexCache.clear();
+    console.warn(`monad: the session index failed and rests until the next start (${reasonOf(error)})`);
+    try {
+      this.db.exec("PRAGMA user_version = 0;");
+    } catch {
+      // Then the next open finds out for itself.
     }
   }
 
@@ -391,80 +416,82 @@ export class SessionStore {
   /**
    * Appends one event and returns it with its assigned sequence number. The
    * event, the updated_at bump and the index writes it implies commit
-   * together, so the index can never run ahead of the log; the indexer never
-   * fails an append (see indexOne).
+   * together, so the index can never run ahead of the log. When that fails,
+   * the event is appended again without the index; if this works, the index
+   * was to blame, and rests.
    */
   append(sessionId: SessionId, kind: EventKind, payload: unknown): EventRecord {
     const ts = new Date().toISOString();
-    const { event, cache } = this.db.transaction(() => {
-      const row = this.db
-        .query<{ seq: number }, { sessionId: string; ts: string; kind: string; payload: string }>(
-          `INSERT INTO events (session_id, ts, kind, payload)
-           VALUES ($sessionId, $ts, $kind, $payload)
-           RETURNING seq`,
-        )
-        .get({ sessionId, ts, kind, payload: JSON.stringify(payload ?? null) });
-      if (!row) {
-        throw new Error(`append failed for session ${sessionId}`);
-      }
-      this.touch(sessionId);
-      const appended: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
-      const next = this.indexed ? this.indexOne(appended, this.loadIndexCache(sessionId)) : undefined;
-      return { event: appended, cache: next };
-    })();
-    // Only a committed transaction updates the in-memory cache; a rolled-back
-    // append leaves it exactly as the database is.
-    if (cache) {
-      this.setIndexCache(sessionId, cache);
+    const json = JSON.stringify(payload ?? null);
+    const write = (index: boolean): EventRecord =>
+      this.db.transaction(() => {
+        const row = this.db
+          .query<{ seq: number }, { sessionId: string; ts: string; kind: string; payload: string }>(
+            `INSERT INTO events (session_id, ts, kind, payload)
+             VALUES ($sessionId, $ts, $kind, $payload)
+             RETURNING seq`,
+          )
+          .get({ sessionId, ts, kind, payload: json });
+        if (!row) {
+          throw new Error(`append failed for session ${sessionId}`);
+        }
+        this.touch(sessionId);
+        const event: EventRecord = { seq: row.seq, sessionId, ts, kind, payload: payload ?? null };
+        if (index) {
+          const cache = this.indexCache.get(sessionId);
+          if (cache) {
+            this.indexEvents(sessionId, cache, [event]);
+          } else {
+            this.catchUp(sessionId);
+          }
+        }
+        return event;
+      })();
+    if (!this.indexed) {
+      return write(false);
     }
-    return event;
+    try {
+      return write(true);
+    } catch (error) {
+      // What waits in memory may be ahead of what was rolled back.
+      this.indexCache.delete(sessionId);
+      const event = write(false);
+      this.stopIndexing(error);
+      return event;
+    }
   }
 
   /**
-   * Catches the index up with the log: every session whose newest event is
-   * past its index_state.last_indexed_seq has the missing events fed through
-   * the same planner append() uses (full-text rows, repo tags, title).
-   * Idempotent by construction, since an event at or below last_indexed_seq
-   * is never fed twice. Runs at open; returns how many events it indexed.
+   * Catches the index up with the log: every session with an event newer than
+   * index_state.seen_seq has the missing ones fed through the same indexer
+   * append() uses. Runs at open, when no turn can be going on, so text that
+   * waited for the end of one is written. It stays provisional, though: should
+   * that turn go on, its rows are made anew from its beginning. Returns how
+   * many events it indexed.
    */
   backfillIndex(): number {
     if (!this.indexed) {
       return 0;
     }
     const pending = this.db
-      .query<{ id: string; done: number; max_seq: number | null }, []>(
-        `SELECT s.id AS id,
-                COALESCE(i.last_indexed_seq, 0) AS done,
-                (SELECT MAX(seq) FROM events e WHERE e.session_id = s.id) AS max_seq
-         FROM sessions s LEFT JOIN index_state i ON i.session_id = s.id
+      .query<{ id: string }, []>(
+        `SELECT s.id AS id FROM sessions s LEFT JOIN index_state i ON i.session_id = s.id
+         WHERE (SELECT MAX(seq) FROM events e WHERE e.session_id = s.id) > COALESCE(i.seen_seq, 0)
          ORDER BY s.created_at ASC, s.id ASC`,
       )
-      .all()
-      .filter((row) => row.max_seq !== null && row.max_seq > row.done);
+      .all();
     let indexed = 0;
-    for (const { id, done } of pending) {
-      let after = done;
-      for (;;) {
-        const rows = this.db
-          .query<EventRow, { sessionId: string; after: number; limit: number }>(
-            `SELECT seq, session_id, ts, kind, payload FROM events
-             WHERE session_id = $sessionId AND seq > $after
-             ORDER BY seq ASC LIMIT $limit`,
-          )
-          .all({ sessionId: id, after, limit: BACKFILL_BATCH });
-        if (rows.length === 0) {
-          break;
-        }
-        const cache = this.db.transaction(() => {
-          let current = this.loadIndexCache(id);
-          for (const row of rows) {
-            current = this.indexOne(rowToEvent(row), current);
-          }
-          return current;
+    for (const { id } of pending) {
+      this.indexCache.delete(id);
+      indexed += this.catchUp(id);
+      const cache = this.indexCache.get(id);
+      if (cache && !cache.indexer.idle) {
+        this.db.transaction(() => {
+          this.writeRows(id, cache, cache.indexer.finish());
+          this.saveState(id, cache, this.lastSeq(id));
         })();
-        this.setIndexCache(id, cache);
-        indexed += rows.length;
-        after = rows[rows.length - 1]?.seq ?? after;
+        // The next append starts from the last turn that ended.
+        this.indexCache.delete(id);
       }
     }
     return indexed;
@@ -591,7 +618,7 @@ export class SessionStore {
     }
     const cache = this.indexCache.get(id);
     if (cache) {
-      cache.titled = true;
+      cache.indexer.titled = true;
     }
   }
 
@@ -610,7 +637,7 @@ export class SessionStore {
       }
       let title: string | undefined;
       for (const event of this.replayKinds(id, ["prompt"])) {
-        title = planIndex(event, { titled: false }).title;
+        title = deriveTitle(event.payload);
         if (title !== undefined) {
           break;
         }
@@ -620,8 +647,11 @@ export class SessionStore {
           .query("UPDATE sessions SET title = $title, title_source = 'prompt' WHERE id = $id")
           .run({ id, title });
       }
+      const cache = this.indexCache.get(id);
+      if (cache) {
+        cache.indexer.titled = title !== undefined;
+      }
     })();
-    this.indexCache.delete(id);
   }
 
   /**
@@ -653,8 +683,6 @@ export class SessionStore {
     const params: Record<string, string | number> = {
       match,
       limit: perSession === undefined ? limit : CAPPED_SEARCH_SCAN,
-      open: SNIPPET_OPEN,
-      close: SNIPPET_CLOSE,
     };
     const where = ["search_fts MATCH $match"];
     if (options.repo !== undefined) {
@@ -709,13 +737,14 @@ export class SessionStore {
         })
         .slice(0, limit);
     }
+    const text = this.db.query<{ text: string }, { rowid: number }>("SELECT text FROM search_fts WHERE rowid = $rowid");
     return rows.map((row) => ({
       sessionId: row.session_id,
       kind: row.kind,
       firstSeq: row.first_seq,
       lastSeq: row.last_seq,
       ts: row.ts,
-      snippet: row.snippet,
+      snippet: snippetOf(text.get({ rowid: row.rowid })?.text ?? "", query),
       rank: row.rank,
     }));
   }
@@ -726,9 +755,7 @@ export class SessionStore {
         SearchRow,
         Record<string, string | number>
       >(
-        `SELECT session_id, kind, first_seq, last_seq, ts,
-                snippet(search_fts, 0, $open, $close, '...', 16) AS snippet,
-                bm25(search_fts) AS rank
+        `SELECT rowid, session_id, kind, first_seq, last_seq, ts, bm25(search_fts) AS rank
          FROM search_fts
          WHERE ${where.join(" AND ")}
          ORDER BY (kind = 'tool') ASC, rank ASC, ts DESC
@@ -784,248 +811,145 @@ export class SessionStore {
     this.db.close();
   }
 
-  /**
-   * Indexes one event inside the caller's transaction and returns the
-   * session's next index state. The planner's writes run in a nested
-   * transaction (a SAVEPOINT): if indexing throws, its partial writes roll
-   * back, the event itself still commits, and last_indexed_seq moves past it
-   * so backfill does not retry it forever. A missed search hit is a far
-   * smaller failure than a session that can no longer append. The warning
-   * names the session and seq only, never payload text.
-   */
-  private indexOne(event: EventRecord, cache: IndexCache): IndexCache {
-    try {
-      return this.db.transaction(() => this.applyIndexPlan(event, cache))();
-    } catch (error) {
-      console.warn(
-        `monad: indexing session ${event.sessionId} seq ${event.seq} failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-      const next: IndexCache = { ...cache, lastIndexedSeq: event.seq, open: undefined, settling: undefined };
-      this.saveIndexState(event.sessionId, next);
-      return next;
-    }
+  private lastSeq(sessionId: SessionId): number {
+    const row = this.db
+      .query<{ seq: number | null }, { sessionId: string }>("SELECT MAX(seq) AS seq FROM events WHERE session_id = $sessionId")
+      .get({ sessionId });
+    return row?.seq ?? 0;
   }
 
-  private applyIndexPlan(event: EventRecord, cache: IndexCache): IndexCache {
-    const plan = planIndex(event, { open: cache.open, settling: cache.settling, titled: cache.titled });
-    let open = cache.open;
-    let settling = cache.settling;
-    let titled = cache.titled;
-    for (const op of this.searchable ? plan.ops : []) {
-      switch (op.type) {
-        case "close":
-          open = undefined;
-          settling = undefined;
-          break;
-        case "split":
-          if (!open) {
-            throw new Error("index plan split an agent row that is not open");
-          }
-          settling = { rowid: open.rowid, context: open.context, raw: open.raw };
-          open = undefined;
-          break;
-        case "insert":
-          this.insertFtsRow(event.sessionId, op.kind, op.text, op.firstSeq, op.lastSeq, op.ts);
-          break;
-        case "open": {
-          const rowid = this.insertFtsRow(
-            event.sessionId,
-            "agent",
-            op.text,
-            op.firstSeq,
-            op.lastSeq,
-            op.ts,
-          );
-          open = { rowid, firstSeq: op.firstSeq, context: op.context, raw: op.raw };
-          break;
+  /**
+   * Feeds a session's events since its last indexed one, and leaves its state
+   * in memory. Rows written past that event, for a turn that had not ended,
+   * are taken out first, so that nothing is in the index twice. Returns how
+   * many events it fed. An event that cannot be read is left out.
+   */
+  private catchUp(sessionId: SessionId): number {
+    const session = this.db
+      .query<{ cwd: string; title: string | null }, { id: string }>("SELECT cwd, title FROM sessions WHERE id = $id")
+      .get({ id: sessionId });
+    const state = this.db
+      .query<{ last_indexed_seq: number; ahead_rowid: number | null }, { sessionId: string }>(
+        "SELECT last_indexed_seq, ahead_rowid FROM index_state WHERE session_id = $sessionId",
+      )
+      .get({ sessionId });
+    const indexedSeq = state?.last_indexed_seq ?? 0;
+    const cache: IndexCache = {
+      cwd: session?.cwd ?? "",
+      indexer: new SessionIndexer(session?.title != null),
+      indexedSeq,
+      aheadRowid: null,
+    };
+    const ahead = state?.ahead_rowid ?? null;
+    if (ahead !== null && this.searchable) {
+      this.db.query("DELETE FROM search_fts WHERE rowid >= $ahead AND session_id = $sessionId").run({ ahead, sessionId });
+    }
+    let [fed, unreadable] = [0, 0];
+    for (let after = indexedSeq; ; ) {
+      const rows = this.db
+        .query<EventRow, { sessionId: string; after: number; limit: number }>(
+          `SELECT seq, session_id, ts, kind, payload FROM events
+           WHERE session_id = $sessionId AND seq > $after
+           ORDER BY seq ASC LIMIT $limit`,
+        )
+        .all({ sessionId, after, limit: BACKFILL_BATCH });
+      const last = rows.at(-1);
+      if (last === undefined) {
+        break;
+      }
+      const events = rows.flatMap((row) => {
+        try {
+          return [rowToEvent(row)];
+        } catch {
+          return [];
         }
-        case "extend": {
-          if (!open) {
-            throw new Error("index plan extended an agent row that is not open");
-          }
-          this.db
-            .query("UPDATE search_fts SET text = $text, last_seq = $lastSeq WHERE rowid = $rowid")
-            .run({ text: op.text, lastSeq: op.lastSeq, rowid: open.rowid });
-          open = { ...open, raw: op.raw };
-          break;
+      });
+      this.db.transaction(() => this.indexEvents(sessionId, cache, events, last.seq))();
+      fed += rows.length;
+      unreadable += rows.length - events.length;
+      after = last.seq;
+    }
+    if (unreadable > 0) {
+      console.warn(`monad: ${unreadable} events of session ${sessionId} cannot be read and are not searchable`);
+    }
+    this.indexCache.set(sessionId, cache);
+    return fed;
+  }
+
+  /** Feeds events in order, inside the caller's transaction, and records how far that got. */
+  private indexEvents(sessionId: SessionId, cache: IndexCache, events: EventRecord[], upTo = events.at(-1)?.seq ?? 0): void {
+    const rows: IndexRow[] = [];
+    const roots = new Map<string, { first: number; last: number }>();
+    let title: string | undefined;
+    for (const event of events) {
+      const fed = cache.indexer.feed(event);
+      rows.push(...fed.rows);
+      title ??= fed.title;
+      const started = performance.now();
+      for (const path of eventPaths(event, cache.cwd)) {
+        const root = this.repos.resolve(path, cache.cwd);
+        if (root !== undefined) {
+          roots.set(root, { first: roots.get(root)?.first ?? event.seq, last: event.seq });
         }
-        case "settle": {
-          if (!settling) {
-            throw new Error("index plan settled an agent row that is not settling");
-          }
-          this.db
-            .query("UPDATE search_fts SET text = $text WHERE rowid = $rowid")
-            .run({ text: op.text, rowid: settling.rowid });
-          if (op.done) {
-            settling = undefined;
-          }
+        if (performance.now() - started > LOOKUP_MS) {
           break;
         }
       }
     }
-    if (plan.title !== undefined && !titled) {
+    if (title !== undefined) {
       // The IS NULL guard keeps a manual title set by another writer safe.
       this.db
-        .query(
-          "UPDATE sessions SET title = $title, title_source = 'prompt' WHERE id = $id AND title IS NULL",
-        )
-        .run({ id: event.sessionId, title: plan.title });
-      titled = true;
+        .query("UPDATE sessions SET title = $title, title_source = 'prompt' WHERE id = $id AND title IS NULL")
+        .run({ id: sessionId, title });
     }
-    const roots = new Set<string>();
-    for (const path of eventPaths(event, cache.cwd)) {
-      const root = this.repos.resolve(path, cache.cwd);
-      if (root !== undefined) {
-        roots.add(root);
-      }
-    }
-    for (const root of roots) {
+    for (const [root, { first, last }] of roots) {
       this.db
         .query(
           `INSERT INTO session_repos (session_id, repo_root, first_seq, last_seq)
-           VALUES ($sessionId, $root, $seq, $seq)
+           VALUES ($sessionId, $root, $first, $last)
            ON CONFLICT (session_id, repo_root) DO UPDATE SET
              first_seq = MIN(first_seq, excluded.first_seq),
              last_seq = MAX(last_seq, excluded.last_seq)`,
         )
-        .run({ sessionId: event.sessionId, root, seq: event.seq });
+        .run({ sessionId, root, first, last });
     }
-    const next: IndexCache = { cwd: cache.cwd, titled, lastIndexedSeq: event.seq, open, settling };
-    this.saveIndexState(event.sessionId, next);
-    return next;
+    const wasAhead = cache.aheadRowid;
+    this.writeRows(sessionId, cache, rows);
+    if (cache.indexer.idle) {
+      cache.indexedSeq = upTo;
+      cache.aheadRowid = null;
+      this.saveState(sessionId, cache, upTo);
+    } else if (cache.aheadRowid !== wasAhead) {
+      this.saveState(sessionId, cache, cache.indexedSeq);
+    }
   }
 
-  private insertFtsRow(
-    sessionId: SessionId,
-    kind: SearchKind,
-    text: string,
-    firstSeq: number,
-    lastSeq: number,
-    ts: string,
-  ): number {
-    const result = this.db
-      .query(
-        `INSERT INTO search_fts (text, session_id, kind, first_seq, last_seq, ts)
-         VALUES ($text, $sessionId, $kind, $firstSeq, $lastSeq, $ts)`,
-      )
-      .run({ text, sessionId, kind, firstSeq, lastSeq, ts });
-    return Number(result.lastInsertRowid);
+  private writeRows(sessionId: SessionId, cache: IndexCache, rows: IndexRow[]): void {
+    if (this.searchable) {
+      for (const row of rows) {
+        const { lastInsertRowid } = this.db
+          .query(
+            `INSERT INTO search_fts (text, session_id, kind, first_seq, last_seq, ts)
+             VALUES ($text, $sessionId, $kind, $firstSeq, $lastSeq, $ts)`,
+          )
+          .run({ ...row, sessionId });
+        cache.aheadRowid ??= Number(lastInsertRowid);
+      }
+    }
   }
 
-  private saveIndexState(sessionId: SessionId, cache: IndexCache): void {
+  /** Records where the index stands: final up to one event, and with provisional rows up to another. */
+  private saveState(sessionId: SessionId, cache: IndexCache, seenSeq: number): void {
     this.db
       .query(
-        `INSERT INTO index_state (session_id, last_indexed_seq, open_rowid, open_bytes, settling_rowid)
-         VALUES ($sessionId, $seq, $openRowid, $openBytes, $settlingRowid)
+        `INSERT INTO index_state (session_id, last_indexed_seq, ahead_rowid, seen_seq)
+         VALUES ($sessionId, $indexedSeq, $aheadRowid, $seenSeq)
          ON CONFLICT (session_id) DO UPDATE SET
            last_indexed_seq = excluded.last_indexed_seq,
-           open_rowid = excluded.open_rowid,
-           open_bytes = excluded.open_bytes,
-           settling_rowid = excluded.settling_rowid`,
+           ahead_rowid = excluded.ahead_rowid,
+           seen_seq = excluded.seen_seq`,
       )
-      .run({
-        sessionId,
-        seq: cache.lastIndexedSeq,
-        openRowid: cache.open?.rowid ?? null,
-        openBytes: cache.open ? Buffer.byteLength(cache.open.raw) : 0,
-        settlingRowid: cache.settling?.rowid ?? null,
-      });
-  }
-
-  private setIndexCache(sessionId: SessionId, cache: IndexCache): void {
-    this.indexCache.set(sessionId, cache);
-  }
-
-  /**
-   * The session's index state, from memory or rebuilt from the database. An
-   * open agent row's unredacted text is not stored anywhere but the log
-   * (keeping a second raw copy would be one more place a token lives), so a
-   * cold start replays the current turn's agent chunks through the same
-   * row logic live indexing used, which also restores the open row's
-   * redaction context and any row still settling after a split.
-   */
-  private loadIndexCache(sessionId: SessionId): IndexCache {
-    const cached = this.indexCache.get(sessionId);
-    if (cached) {
-      return cached;
-    }
-    const session = this.db
-      .query<{ cwd: string; title: string | null }, { id: string }>(
-        "SELECT cwd, title FROM sessions WHERE id = $id",
-      )
-      .get({ id: sessionId });
-    if (!session) {
-      throw new Error(`index: unknown session ${sessionId}`);
-    }
-    const state = this.db
-      .query<
-        { last_indexed_seq: number; open_rowid: number | null; settling_rowid: number | null },
-        { sessionId: string }
-      >("SELECT last_indexed_seq, open_rowid, settling_rowid FROM index_state WHERE session_id = $sessionId")
-      .get({ sessionId });
-    const lastIndexedSeq = state?.last_indexed_seq ?? 0;
-    let open: OpenAgentRow | undefined;
-    let settling: SettlingAgentRow | undefined;
-    if (state?.open_rowid !== null && state?.open_rowid !== undefined) {
-      const span = this.db
-        .query<{ first_seq: number }, { rowid: number }>("SELECT first_seq FROM search_fts WHERE rowid = $rowid")
-        .get({ rowid: state.open_rowid });
-      if (span) {
-        const rows = this.replayTurn(sessionId, lastIndexedSeq);
-        if (rows.open && rows.open.firstSeq === span.first_seq) {
-          open = { ...rows.open, rowid: state.open_rowid };
-          if (rows.settling && state.settling_rowid !== null) {
-            settling = { ...rows.settling, rowid: state.settling_rowid };
-          }
-        } else {
-          // The replay disagrees with the stored row (an indexing failure
-          // dropped a row mid-turn): extend the stored row from its own
-          // chunks, with no context, rather than guess.
-          const chunks = this.agentChunks(sessionId, span.first_seq - 1, lastIndexedSeq);
-          open = {
-            rowid: state.open_rowid,
-            firstSeq: span.first_seq,
-            context: "",
-            raw: chunks.map((chunk) => chunk.text).join(""),
-          };
-        }
-      }
-    }
-    return { cwd: session.cwd, titled: session.title !== null, lastIndexedSeq, open, settling };
-  }
-
-  /** The agent rows of the turn in progress at `upTo`, rebuilt from the log. */
-  private replayTurn(sessionId: SessionId, upTo: number) {
-    // The last event at or before upTo that closes agent rows starts the turn.
-    const start = this.db
-      .query<{ seq: number | null }, { sessionId: string; upTo: number }>(
-        `SELECT MAX(seq) AS seq FROM events
-         WHERE session_id = $sessionId AND seq <= $upTo
-           AND kind IN ('prompt', 'turn_ended', 'error', 'closed')`,
-      )
-      .get({ sessionId, upTo });
-    return replayAgentRows(this.agentChunks(sessionId, start?.seq ?? 0, upTo));
-  }
-
-  /** Agent message chunk texts with after < seq <= upTo, in seq order. */
-  private agentChunks(sessionId: SessionId, after: number, upTo: number): Array<{ seq: number; text: string }> {
-    const chunks: Array<{ seq: number; text: string }> = [];
-    const rows = this.db
-      .query<EventRow, { sessionId: string; after: number; upTo: number }>(
-        `SELECT seq, session_id, ts, kind, payload FROM events
-         WHERE session_id = $sessionId AND kind = 'update' AND seq > $after AND seq <= $upTo
-         ORDER BY seq ASC`,
-      )
-      .all({ sessionId, after, upTo });
-    for (const row of rows) {
-      const text = agentChunkText(rowToEvent(row));
-      if (text !== undefined) {
-        chunks.push({ seq: row.seq, text });
-      }
-    }
-    return chunks;
+      .run({ sessionId, indexedSeq: cache.indexedSeq, aheadRowid: cache.aheadRowid, seenSeq });
   }
 
   private touch(id: SessionId): void {

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EventKind, SessionRecord } from "@aaroncx/protocol";
-import { AGENT_ROW_HARD_LIMIT, AGENT_ROW_SOFT_LIMIT } from "../src/indexer.ts";
+import { ROW_HARD_LIMIT, ROW_SOFT_LIMIT, WINDOW } from "../src/indexer.ts";
 import { RepoResolver } from "../src/repos.ts";
 import { INDEX_GENERATION, SessionStore } from "../src/store.ts";
 
@@ -83,11 +83,30 @@ function derivedSnapshot(dbPath: string) {
         .query("SELECT session_id, kind, first_seq, last_seq, ts, text FROM search_fts ORDER BY session_id, first_seq, kind, text")
         .all(),
       repos: db.query("SELECT * FROM session_repos ORDER BY session_id, repo_root").all(),
-      state: db.query("SELECT session_id, last_indexed_seq, open_bytes FROM index_state ORDER BY session_id").all(),
+      state: db.query("SELECT * FROM index_state ORDER BY session_id").all(),
       titles: db.query("SELECT id, title, title_source FROM sessions ORDER BY id").all(),
     };
   } finally {
     db.close();
+  }
+}
+
+/** Every search_fts text of the database, read straight from the file. */
+function ftsTexts(dbPath: string): string[] {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    return db.query<{ text: string }, []>("SELECT text FROM search_fts").all().map((row) => row.text);
+  } finally {
+    db.close();
+  }
+}
+
+/** Fails if any text holds 8 or more consecutive characters of `secret`. */
+function expectNoFragment(texts: string[], secret: string): void {
+  for (const text of texts) {
+    for (let start = 0; start + 8 <= secret.length; start += 1) {
+      expect(text).not.toContain(secret.slice(start, start + 8));
+    }
   }
 }
 
@@ -124,6 +143,7 @@ describe("a store that is not searched", () => {
     const { id } = store.create(makeRecord({ cwd: process.cwd() }));
     store.append(id, "prompt", prompt(id, "find the wombat"));
     store.append(id, "update", chunk(id, "the wombat is here"));
+    store.append(id, "turn_ended", { stopReason: "end_turn" });
     return id;
   };
 
@@ -131,7 +151,7 @@ describe("a store that is not searched", () => {
     const plain = new SessionStore({ dbPath: ":memory:" });
     stores.push(plain);
     const id = one(plain);
-    expect(plain.replay(id)).toHaveLength(2);
+    expect(plain.replay(id)).toHaveLength(3);
     expect([plain.search("wombat"), plain.reposFor(id), plain.sessionsForRepo("/x")]).toEqual([[], [], []]);
     expect([plain.backfillIndex(), plain.get(id)?.title]).toEqual([0, undefined]);
     const asked = new SessionStore({ dbPath: ":memory:", index: true });
@@ -158,7 +178,7 @@ describe("a store that is not searched", () => {
     before.close();
     // What a build without the module says, for a new table and for one that is there.
     const none = (sql: string) => {
-      if (/fts5|search_fts/.test(sql)) {
+      if (/fts5|search_fts/.test(sql) && !sql.includes("sqlite_master")) {
         throw new Error("no such module: fts5");
       }
     };
@@ -254,6 +274,9 @@ describe("full-text index fed on append", () => {
     scriptTurn(store, record.id, "/tmp/x");
     store.append(record.id, "prompt", prompt(record.id, "and the other one?"));
     const second = store.append(record.id, "update", chunk(record.id, "The status row is fine now.")).seq;
+    // Searchable once its turn has ended, not while it is being said.
+    expect(store.search('"status row"', { kinds: ["agent"] })).toHaveLength(1);
+    store.append(record.id, "turn_ended", { stopReason: "end_turn" });
     const hits = store.search('"status row"', { kinds: ["agent"] });
     expect(hits).toHaveLength(2);
     expect(hits.map((h) => h.firstSeq)).toContain(second);
@@ -289,20 +312,24 @@ describe("full-text index fed on append", () => {
     expect(store.search("session/load").map((h) => [h.kind, h.firstSeq])).toEqual([["error", errorSeq]]);
   });
 
-  test("a long agent turn splits into rows of about 8 KiB with contiguous seq ranges", () => {
+  test("a long agent turn is several rows, whose seq ranges cover it", () => {
     const dir = tempDir("monad-fts-");
     const store = openStore(join(dir, "monad.db"));
     const record = store.create(makeRecord());
     store.append(record.id, "prompt", prompt(record.id, "go"));
-    const word = "lorem ipsum dolor sit amet ";
-    for (let written = 0; written < AGENT_ROW_SOFT_LIMIT * 2.5; written += word.length) {
-      store.append(record.id, "update", chunk(record.id, word));
+    const words = "lorem ipsum dolor sit amet ".repeat(10);
+    const seqs: number[] = [];
+    for (let written = 0; written < ROW_SOFT_LIMIT * 3.5; written += words.length) {
+      seqs.push(store.append(record.id, "update", chunk(record.id, words)).seq);
     }
     store.append(record.id, "turn_ended", { stopReason: "end_turn" });
     const rows = store.search("lorem", { kinds: ["agent"], limit: 50 }).sort((a, b) => a.firstSeq - b.firstSeq);
     expect(rows).toHaveLength(3);
-    expect(rows[1]!.firstSeq).toBe(rows[0]!.lastSeq + 1);
-    expect(rows[2]!.firstSeq).toBe(rows[1]!.lastSeq + 1);
+    expect([rows[0]!.firstSeq, rows[2]!.lastSeq]).toEqual([seqs[0]!, seqs.at(-1)!]);
+    for (const [index, row] of rows.slice(1).entries()) {
+      // A chunk that a row ends in belongs to both.
+      expect(row.firstSeq - rows[index]!.lastSeq).toBeOneOf([0, 1]);
+    }
   });
 
   test("redaction keeps a planted ghp_ token out of the index, even split across chunks", () => {
@@ -332,119 +359,54 @@ describe("full-text index fed on append", () => {
     expect(store.search(TOKEN.slice(0, 12))).toEqual([]);
   });
 
-  /** Every search_fts text of the database, read straight from the file. */
-  function ftsTexts(dbPath: string): string[] {
-    const db = new Database(dbPath, { readonly: true });
-    try {
-      return db.query<{ text: string }, []>("SELECT text FROM search_fts").all().map((row) => row.text);
-    } finally {
-      db.close();
+  test("a token is in no row wherever a long turn cuts its rows", () => {
+    for (const limit of [ROW_SOFT_LIMIT, ROW_HARD_LIMIT, WINDOW]) {
+      const dbPath = join(tempDir("monad-fts-"), "monad.db");
+      const store = openStore(dbPath);
+      const { id } = store.create(makeRecord());
+      store.append(id, "prompt", prompt(id, "go"));
+      store.append(id, "update", chunk(id, "status, row,".repeat(limit / 12).slice(0, limit - 24)));
+      store.append(id, "update", chunk(id, ` the token ${TOKEN.slice(0, 18)}`));
+      store.append(id, "update", chunk(id, `${TOKEN.slice(18)} was used. ${"and more ".repeat(1000)}`));
+      store.append(id, "turn_ended", { stopReason: "end_turn" });
+      const texts = ftsTexts(dbPath);
+      expectNoFragment(texts, TOKEN.slice(4));
+      expect(texts.filter((text) => text.includes("[REDACTED:github-personal-access-token]"))).toHaveLength(1);
+      expect([store.search(TOKEN.slice(0, 22)), store.search(TOKEN.slice(18))]).toEqual([[], []]);
+      expect(store.search("used", { kinds: ["agent"] })).toHaveLength(1);
+      store.close();
     }
-  }
-
-  /** Fails if any text holds 8 or more consecutive characters of `secret`. */
-  function expectNoFragment(texts: string[], secret: string): void {
-    for (const text of texts) {
-      for (let start = 0; start + 8 <= secret.length; start += 1) {
-        expect(text).not.toContain(secret.slice(start, start + 8));
-      }
-    }
-  }
-
-  /**
-   * Realistic deltas: words with the space INSIDE the chunk, so no chunk
-   * starts or ends in whitespace and the soft limit never splits the row.
-   */
-  function streamWithoutEdgeWhitespace(store: SessionStore, id: string, total: number): void {
-    for (let written = 0; written < total; written += 12) {
-      store.append(id, "update", chunk(id, "status, row,"));
-    }
-  }
-
-  test("a token cut where a long turn splits at the hard cap is in no row", () => {
-    const dir = tempDir("monad-fts-");
-    const dbPath = join(dir, "monad.db");
-    const store = openStore(dbPath);
-    const record = store.create(makeRecord());
-    store.append(record.id, "prompt", prompt(record.id, "go"));
-    // Just under the hard cap, so the token's head carries the row past it.
-    streamWithoutEdgeWhitespace(store, record.id, AGENT_ROW_HARD_LIMIT - 24);
-    store.append(record.id, "update", chunk(record.id, `then the token ${TOKEN.slice(0, 18)}`));
-    store.append(record.id, "update", chunk(record.id, `${TOKEN.slice(18)} was used.`));
-    store.append(record.id, "turn_ended", { stopReason: "end_turn" });
-
-    const texts = ftsTexts(dbPath);
-    expect(texts).toHaveLength(3);
-    expectNoFragment(texts, TOKEN.slice(4));
-    expect(store.search(TOKEN.slice(0, 22))).toEqual([]);
-    expect(store.search(TOKEN.slice(18))).toEqual([]);
-    expect(texts.filter((text) => text.includes("[REDACTED:github-personal-access-token]"))).toHaveLength(2);
-    // Rows still split only between chunks: contiguous seq ranges.
-    const before = store.search("status", { kinds: ["agent"] });
-    const after = store.search("used", { kinds: ["agent"] });
-    expect(before).toHaveLength(1);
-    expect(after).toHaveLength(1);
-    expect(after[0]!.firstSeq).toBe(before[0]!.lastSeq + 1);
   });
 
-  test("an assignment cut where a long turn splits at the soft limit is in no row", () => {
-    const dir = tempDir("monad-fts-");
-    const dbPath = join(dir, "monad.db");
-    const store = openStore(dbPath);
-    const record = store.create(makeRecord());
-    const value = ["wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY"].join("");
-    store.append(record.id, "prompt", prompt(record.id, "go"));
-    streamWithoutEdgeWhitespace(store, record.id, AGENT_ROW_SOFT_LIMIT);
-    // Ends in whitespace past 8 KiB: the next chunk starts a new row.
-    store.append(record.id, "update", chunk(record.id, "export aws_secret_access_key = "));
-    store.append(record.id, "update", chunk(record.id, `${value} and done.`));
-    store.append(record.id, "turn_ended", { stopReason: "end_turn" });
-
-    const texts = ftsTexts(dbPath);
-    expect(texts).toHaveLength(3);
-    expectNoFragment(texts, value);
-    expect(store.search("bPxRfiCYEXAMPLEKEY")).toEqual([]);
-  });
-
-  test("a row still settling after a split survives a restart", () => {
-    const dir = tempDir("monad-fts-");
-    const dbPath = join(dir, "monad.db");
+  test("text that waited when the process stopped comes back from the log, once, and stays redacted", () => {
+    const dbPath = join(tempDir("monad-fts-"), "monad.db");
     const first = openStore(dbPath);
-    const record = first.create(makeRecord());
-    first.append(record.id, "prompt", prompt(record.id, "go"));
-    streamWithoutEdgeWhitespace(first, record.id, AGENT_ROW_HARD_LIMIT - 24);
-    first.append(record.id, "update", chunk(record.id, `then the token ${TOKEN.slice(0, 18)}`));
-    // This chunk splits the row off; the token is still incomplete (and too
-    // short for even the entropy pass to catch).
-    first.append(record.id, "update", chunk(record.id, TOKEN.slice(18, 22)));
-    first.close();
-
-    // The rest of the token arrives after a restart. The split-off row must
-    // still be rewritten with it, or it keeps the token's head.
-    const second = openStore(dbPath);
-    second.append(record.id, "update", chunk(record.id, `${TOKEN.slice(22)} was used.`));
-    second.append(record.id, "turn_ended", { stopReason: "end_turn" });
-    const texts = ftsTexts(dbPath);
-    expect(texts).toHaveLength(3);
-    expectNoFragment(texts, TOKEN.slice(4));
-    expect(second.search(TOKEN.slice(0, 22))).toEqual([]);
-  });
-
-  test("an open agent row survives a restart: the next chunk extends it, redaction intact", () => {
-    const dir = tempDir("monad-fts-");
-    const dbPath = join(dir, "monad.db");
-    const first = openStore(dbPath);
-    const record = first.create(makeRecord());
-    first.append(record.id, "prompt", prompt(record.id, "go"));
-    const opened = first.append(record.id, "update", chunk(record.id, `streaming ${TOKEN.slice(0, 18)}`)).seq;
+    const { id } = first.create(makeRecord());
+    first.append(id, "prompt", prompt(id, "go"));
+    // More than a window, so that some rows are in the index before the turn ends.
+    const opened = first.append(id, "update", chunk(id, `wombat ${"so many words ".repeat(WINDOW / 10)}`)).seq;
+    const tool1 = first.append(id, "update", tool(id, { title: "Read zebra.ts" })).seq;
+    first.append(id, "update", chunk(id, `streaming ${TOKEN.slice(0, 18)}`));
+    expect(first.search("streaming")).toEqual([]);
     first.close();
 
     const second = openStore(dbPath);
-    const last = second.append(record.id, "update", chunk(record.id, `${TOKEN.slice(18)} done`)).seq;
-    const hits = second.search("streaming");
-    expect(hits.map((h) => [h.firstSeq, h.lastSeq])).toEqual([[opened, last]]);
-    expect(hits[0]!.snippet).toContain("[REDACTED:github-personal-access-token]");
-    expect(hits[0]!.snippet).not.toContain(TOKEN.slice(18));
+    expect(second.search("wombat").map((hit) => hit.firstSeq)).toEqual([opened]);
+    expect(second.search("zebra").map((hit) => hit.firstSeq)).toEqual([tool1]);
+    expect(second.search("streaming")).toHaveLength(1);
+    // If the same turn goes on all the same, the rest of the token is seen with its beginning, also after more stops.
+    second.append(id, "update", chunk(id, TOKEN.slice(18, 30)));
+    second.close();
+    openStore(dbPath).close();
+    const third = openStore(dbPath);
+    third.append(id, "update", chunk(id, `${TOKEN.slice(30)} done`));
+    third.append(id, "turn_ended", { stopReason: "end_turn" });
+    expectNoFragment(ftsTexts(dbPath), TOKEN.slice(4));
+    expect([third.search("done").length, third.search("wombat").length, third.search("zebra").length]).toEqual([1, 1, 1]);
+    const once = derivedSnapshot(dbPath);
+    third.close();
+    openStore(dbPath).close();
+    expect(derivedSnapshot(dbPath)).toEqual(once);
   });
 
   test("hostile query text is searched literally and never errors", () => {
@@ -490,6 +452,24 @@ describe("full-text index fed on append", () => {
       }
       expect(() => store.search(query)).not.toThrow();
     }
+  });
+
+  test("a search takes no time worth noticing, whatever the rows and the query", () => {
+    // SQLite's snippet() needed 26 s for one such row of 300 KB, and minutes for more.
+    const store = openStore(join(tempDir("monad-fts-"), "monad.db"));
+    for (let session = 0; session < 5; session += 1) {
+      const { id } = store.create(makeRecord());
+      store.append(id, "prompt", prompt(id, "the ".repeat(100_000)));
+      store.append(id, "update", chunk(id, "a b ".repeat(100_000)));
+      store.append(id, "turn_ended", { stopReason: "end_turn" });
+    }
+    const started = performance.now();
+    expect(store.search("the", { limit: 200 }).length).toBeGreaterThan(100);
+    expect(store.search("the", { limit: 200, maxPerSession: 3 })).toHaveLength(15);
+    for (const query of ["a", "the a b", "a.".repeat(10_000), `"${"a b ".repeat(5000)}"`, "zzz the a"]) {
+      store.search(query, { maxPerSession: 3 });
+    }
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   test("filters: repo, since, kinds, session ids, limit", () => {
@@ -578,6 +558,7 @@ describe("full-text index fed on append", () => {
           "kestrel scroll bridge now clamps wheel rows off the bottom row. Two divergences stay deferred.",
       ),
     );
+    store.append(worker.id, "turn_ended", { stopReason: "end_turn" });
     const hits = store.search("kestrel scroll", { limit: 10 });
     expect(hits.slice(0, 2).map((h) => h.sessionId)).toEqual([worker.id, worker.id]);
     expect(hits.slice(0, 2).map((h) => h.kind).sort()).toEqual(["agent", "prompt"]);
@@ -840,11 +821,92 @@ describe("backfill", () => {
     expect(reopened.backfillIndex()).toBe(0);
     expect(derivedSnapshot(dbPath)).toEqual(once);
 
-    // The open agent row left by the unfinished second turn keeps extending.
+    // What the unfinished second turn said is there. Should it go on, it is still one row.
+    expect(reopened.search("deferred", { sessionIds: [a] })).toHaveLength(1);
     const next = reopened.append(a, "update", chunk(a, " Both are tracked."));
+    reopened.append(a, "turn_ended", { stopReason: "end_turn" });
     const hit = reopened.search("tracked", { sessionIds: [a] })[0];
     expect(hit?.lastSeq).toBe(next.seq);
-    expect(reopened.search("deferred", { sessionIds: [a] })[0]?.firstSeq).toBe(hit?.firstSeq);
+    expect(reopened.search("deferred", { sessionIds: [a] }).map(({ firstSeq }) => firstSeq)).toEqual([hit!.firstSeq]);
+  });
+
+  test("any log gives the same index live, in one go, and with stops at any event", () => {
+    const random = (() => {
+      let state = 99;
+      return (n: number) => {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        return Math.floor((state / 2147483648) * n);
+      };
+    })();
+    const id = Bun.randomUUIDv7();
+    const said = ["The wheel ", "lands. ", "\n", "x".repeat(9000), "and more ".repeat(900), "many words ".repeat(9000)];
+    const made: ((seq: number) => [EventKind, unknown][])[] = [
+      () => [["update", chunk(id, said[random(said.length)]!)]],
+      () => [["update", chunk(id, said[random(said.length)]!)]],
+      () => [TOKEN.slice(0, 18), TOKEN.slice(18, 25), TOKEN.slice(25)].map((text) => ["update", chunk(id, text)]),
+      (seq) => [["update", tool(id, { toolCallId: `t${seq}`, title: `Read ${seq}`, locations: [{ path: "/nowhere/a.ts" }] })]],
+      (seq) => [["prompt", prompt(id, `ask ${seq} ${TOKEN}`)]],
+      () => [["turn_ended", { stopReason: "end_turn" }]],
+      () => [["error", { message: "boom" }]],
+      () => [["update", { sessionId: id, update: { sessionUpdate: "usage_update", used: 1 } }]],
+    ];
+    const events = Array.from({ length: 150 }, (_, seq) => made[random(made.length)]!(seq)).flat();
+    events.push(["turn_ended", { stopReason: "end_turn" }]);
+    const write = (stops: (index: number) => boolean) => {
+      const dbPath = join(tempDir("monad-same-"), "monad.db");
+      let store = openStore(dbPath);
+      store.create(makeRecord({ id }));
+      for (const [index, [kind, payload]] of events.entries()) {
+        store.append(id, kind, payload);
+        if (stops(index)) {
+          // As a process that dies: what waits in memory is gone.
+          store = new SessionStore({ dbPath, index: false });
+          store.close();
+          store = openStore(dbPath);
+        }
+      }
+      store.close();
+      return { rows: rowsIn(dbPath), dbPath };
+    };
+    const rowsIn = (dbPath: string) =>
+      (derivedSnapshot(dbPath).fts as Record<string, unknown>[]).map(({ kind, text, first_seq, last_seq }) => [kind, text, first_seq, last_seq]);
+    const live = write(() => false);
+    const db = new Database(live.dbPath);
+    db.exec("DELETE FROM search_fts; DELETE FROM session_repos; DELETE FROM index_state;");
+    db.close();
+    openStore(live.dbPath).close();
+    expect(rowsIn(live.dbPath)).toEqual(live.rows);
+    expect(live.rows.length).toBeGreaterThan(80);
+    expectNoFragment(live.rows.map(([, text]) => text as string), TOKEN.slice(4));
+    for (const every of [1, 7]) {
+      expect(write((index) => index % every === 0).rows).toEqual(live.rows);
+    }
+  });
+
+  test("an event that cannot be read is left out, and stops neither the open nor the rest", () => {
+    const home = tempDir("monad-backfill-");
+    const dbPath = join(home, "monad.db");
+    const { a, b } = preLinkFixture(home);
+    const db = new Database(dbPath);
+    const add = db.query("INSERT INTO events (session_id, ts, kind, payload) VALUES (?, ?, ?, ?)");
+    const now = new Date().toISOString();
+    add.run(a, now, "from_a_newer_monad", "{}");
+    add.run(a, now, "prompt", '{"hunter2secret');
+    add.run(a, "yesterday", "prompt", JSON.stringify(prompt(a, "bad time")));
+    add.run(a, now, "prompt", JSON.stringify(prompt(a, "after the bad ones")));
+    db.close();
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = openStore(dbPath, home);
+      expect(store.search('"after the bad ones"')).toHaveLength(1);
+      expect(store.search("clamp").map((hit) => hit.sessionId).sort()).toEqual([a, b].sort());
+      expect(warn.mock.calls).toEqual([[`monad: 3 events of session ${a} cannot be read and are not searchable`]]);
+      store.close();
+      openStore(dbPath, home);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test("backfill produces exactly what live indexing produced", () => {
@@ -858,6 +920,7 @@ describe("backfill", () => {
     store.append(record.id, "prompt", prompt(record.id, "again"));
     store.append(record.id, "update", chunk(record.id, `open row with ${TOKEN.slice(0, 18)}`));
     store.append(record.id, "update", chunk(record.id, `${TOKEN.slice(18)} split`));
+    store.append(record.id, "turn_ended", { stopReason: "end_turn" });
     const live = derivedSnapshot(dbPath);
     store.close();
 
@@ -892,16 +955,15 @@ describe("backfill", () => {
     check.close();
   });
 
-  test("a generation 1 database gets the new index_state columns and loses its old rows", () => {
+  test("a database of the first Link index loses its old rows and titles, which may hold part of a token", () => {
     const home = tempDir("monad-backfill-");
     const dbPath = join(home, "monad.db");
     const store = openStore(dbPath, home);
     const record = store.create(makeRecord());
+    const named = store.create(makeRecord());
     store.append(record.id, "prompt", prompt(record.id, "rebuild me"));
+    store.setTitle(named.id, "my own name", "manual");
     store.close();
-
-    // Generation 1's index_state had no settling_rowid, and its rows may hold
-    // part of a token.
     const db = new Database(dbPath);
     db.exec(`
       DROP TABLE index_state;
@@ -913,15 +975,109 @@ describe("backfill", () => {
       );
       PRAGMA user_version = 1;
     `);
+    db.query("UPDATE sessions SET title = 'use ghp_leaked' WHERE id = $id").run({ $id: record.id });
     db.query(
-      "INSERT INTO search_fts (text, session_id, kind, first_seq, last_seq, ts) VALUES ('leaked fragment', $id, 'agent', 1, 1, 'x')",
-    ).run({ id: record.id });
+      "INSERT INTO search_fts (text, session_id, kind, first_seq, last_seq, ts) VALUES ('leaked fragment', ?, 'agent', 1, 1, 'x')",
+    ).run(record.id);
     db.close();
 
     const reopened = openStore(dbPath, home);
     expect(reopened.search("leaked")).toEqual([]);
-    reopened.append(record.id, "update", chunk(record.id, "still indexing"));
+    expect([reopened.get(record.id)?.title, reopened.get(named.id)?.title]).toEqual(["rebuild me", "my own name"]);
+    reopened.append(record.id, "prompt", prompt(record.id, "still indexing"));
     expect(reopened.search("indexing")).toHaveLength(1);
+  });
+});
+
+describe("an index that is broken", () => {
+  function filled() {
+    const dbPath = join(tempDir("monad-broken-"), "monad.db");
+    const store = openStore(dbPath);
+    const { id } = store.create(makeRecord());
+    for (let turn = 0; turn < 30; turn += 1) {
+      store.append(id, "prompt", prompt(id, `turn ${turn} of the wombat ${"and some words ".repeat(40)}`));
+    }
+    store.close();
+    return { dbPath, id };
+  }
+
+  /** macOS's own SQLite guards the inner tables of FTS5; its command line can lift that. */
+  function damaged(dbPath: string, sql: string): void {
+    if (process.platform === "darwin") {
+      execFileSync("/usr/bin/sqlite3", ["-cmd", ".dbconfig defensive off", dbPath, sql], { stdio: "pipe" });
+      return;
+    }
+    const db = new Database(dbPath);
+    db.exec(sql);
+    db.close();
+  }
+
+  const onState = (body: string) =>
+    ["INSERT", "UPDATE"].map((what) => `CREATE TRIGGER on_${what} AFTER ${what} ON index_state BEGIN ${body}; END;`).join(" ");
+  test.each([
+    ["its blocks are zeroed", "UPDATE search_fts_data SET block = zeroblob(length(block)) WHERE id > 10"],
+    ["its structure is gone", "DELETE FROM search_fts_data WHERE id = 10"],
+    ["a table of it is gone", "DROP TABLE search_fts_docsize"],
+    ["its state has other columns", "ALTER TABLE index_state RENAME COLUMN seen_seq TO before"],
+    ["its state is gone", "DROP TABLE index_state"],
+    ["writing it fails", onState("SELECT RAISE(ABORT, 'broken')")],
+    [
+      "only the commit fails",
+      `CREATE TABLE trap (id TEXT REFERENCES sessions(id) DEFERRABLE INITIALLY DEFERRED); ${onState("INSERT INTO trap VALUES ('nobody')")}`,
+    ],
+  ])("%s: no append fails, the log has every event, and the next open builds it again", (_, damage) => {
+    const { dbPath, id } = filled();
+    damaged(dbPath, damage);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = openStore(dbPath);
+      for (let turn = 0; turn < 20; turn += 1) {
+        store.append(id, "prompt", prompt(id, `zebra ${turn} hunter2secret`));
+        store.append(id, "update", chunk(id, "said the zebra"));
+        store.append(id, "turn_ended", { stopReason: "end_turn" });
+      }
+      expect(store.replay(id)).toHaveLength(30 + 60);
+      expect(() => store.search("zebra")).not.toThrow();
+      store.close();
+      // Once broken it is built anew; at the latest by the open after that.
+      openStore(dbPath).close();
+      const repaired = openStore(dbPath);
+      expect(repaired.search("zebra", { limit: 200 })).toHaveLength(40);
+      expect(repaired.search("wombat", { limit: 200 })).toHaveLength(30);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("hunter2");
+      expect(warn.mock.calls.length).toBeLessThan(5);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("an append that fails for its own reasons still fails, and does not end the index", () => {
+    const store = openStore(join(tempDir("monad-broken-"), "monad.db"));
+    const { id } = store.create(makeRecord());
+    expect(() => store.append(Bun.randomUUIDv7(), "prompt", prompt(id, "no such session"))).toThrow();
+    store.append(id, "prompt", prompt(id, "the zebra"));
+    expect(store.search("zebra")).toHaveLength(1);
+  });
+
+  test("a newer monad's database: its index is left alone, and everything else works", () => {
+    const { dbPath, id } = filled();
+    const db = new Database(dbPath);
+    db.exec(`PRAGMA user_version = ${INDEX_GENERATION + 1}; DROP TABLE index_state; CREATE TABLE index_state (other TEXT);`);
+    db.close();
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = openStore(dbPath);
+      store.append(id, "prompt", prompt(id, "the zebra"));
+      expect([store.replay(id).length, store.search("zebra"), store.reposFor(id)]).toEqual([31, [], []]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      store.close();
+      const check = new Database(dbPath);
+      expect(check.query("PRAGMA user_version").get()).toEqual({ user_version: INDEX_GENERATION + 1 });
+      expect(check.query("SELECT count(*) AS n FROM search_fts").get()).toEqual({ n: 30 });
+      check.close();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

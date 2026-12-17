@@ -1,16 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import type { EventKind, EventRecord } from "@aaroncx/protocol";
 import {
-  AGENT_ROW_HARD_LIMIT,
-  AGENT_ROW_SOFT_LIMIT,
   deriveTitle,
-  type IndexOp,
-  type OpenAgentRow,
-  planIndex,
+  type IndexRow,
+  MAX_EVENT_TEXT,
+  oneLine,
   REDACTION_OVERLAP,
-  replayAgentRows,
-  type SettlingAgentRow,
+  ROW_HARD_LIMIT,
+  ROW_SOFT_LIMIT,
+  SessionIndexer,
+  snippetOf,
   toFtsQuery,
+  WINDOW,
 } from "../src/indexer.ts";
 
 /**
@@ -38,54 +39,18 @@ function toolCall(fields: Record<string, unknown>, sessionUpdate = "tool_call"):
   return { sessionId: SESSION, update: { sessionUpdate, toolCallId: "t1", ...fields } };
 }
 
-function opTypes(ops: IndexOp[]): string[] {
-  return ops.map((op) => op.type);
-}
-
 // Built at runtime from short pieces so the secrets check never flags this file.
 const TOKEN = ["ghp_", "aB3dE5fG7hJ9", "kL1mN3pQ5rS7", "tU9vW1xY3zA5"].join("");
 
-function openRow(raw: string, rowid = 1, context = ""): OpenAgentRow {
-  return { rowid, firstSeq: 1, context, raw };
+const ENDED = () => event("turn_ended", { stopReason: "end_turn" });
+
+/** The rows of these events, fed in order to an indexer of their own. */
+function rowsOf(events: EventRecord[], indexer = new SessionIndexer(true)): IndexRow[] {
+  return events.flatMap((each) => indexer.feed(each).rows);
 }
 
-/**
- * Applies agent chunk plans the way SessionStore does, in memory: each row's
- * final text by row index, plus the rows still open or settling.
- */
-function streamChunks(chunks: string[]) {
-  const rows: Array<{ text: string; firstSeq: number; lastSeq: number }> = [];
-  let open: OpenAgentRow | undefined;
-  let settling: SettlingAgentRow | undefined;
-  chunks.forEach((text, index) => {
-    const seq = index + 1;
-    for (const op of planIndex(event("update", chunk(text), seq), { open, settling, titled: true }).ops) {
-      switch (op.type) {
-        case "split":
-          settling = { rowid: open!.rowid, context: open!.context, raw: open!.raw };
-          open = undefined;
-          break;
-        case "open":
-          rows.push({ text: op.text, firstSeq: op.firstSeq, lastSeq: op.lastSeq });
-          open = { rowid: rows.length - 1, firstSeq: op.firstSeq, context: op.context, raw: op.raw };
-          break;
-        case "extend":
-          rows[open!.rowid] = { ...rows[open!.rowid]!, text: op.text, lastSeq: op.lastSeq };
-          open = { ...open!, raw: op.raw };
-          break;
-        case "settle":
-          rows[settling!.rowid] = { ...rows[settling!.rowid]!, text: op.text };
-          if (op.done) {
-            settling = undefined;
-          }
-          break;
-        default:
-          throw new Error(`unexpected op ${op.type}`);
-      }
-    }
-  });
-  return { rows, open, settling };
-}
+/** The rows of one turn that says these chunks, whose events are 1, 2, 3 and so on. */
+const stream = (...chunks: string[]) => rowsOf([...chunks.map((text, index) => event("update", chunk(text), index + 1)), ENDED()]);
 
 /** Fails if any row holds 8 or more consecutive characters of `secret`. */
 function expectNoFragment(rows: Array<{ text: string }>, secret: string): void {
@@ -96,175 +61,160 @@ function expectNoFragment(rows: Array<{ text: string }>, secret: string): void {
   }
 }
 
-describe("planIndex: agent text", () => {
-  test("the first chunk opens a row, later chunks extend it with the whole text", () => {
-    const first = planIndex(event("update", chunk("The scroll ")), { titled: true });
-    expect(first.ops).toEqual([
-      expect.objectContaining({ type: "open", text: "The scroll ", raw: "The scroll ", context: "" }),
+/** Pseudo-random numbers below `n`, the same in every run. */
+function numbers(seed: number): (n: number) => number {
+  let state = seed;
+  return (n) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return Math.floor((state / 2147483648) * n);
+  };
+}
+
+describe("SessionIndexer: agent text", () => {
+  test("waits until its turn ends, and is one row then", () => {
+    const indexer = new SessionIndexer(true);
+    expect(indexer.idle).toBe(true);
+    expect(rowsOf([event("update", chunk("The scroll "), 3), event("update", chunk("clamp is fixed."), 4)], indexer)).toEqual([]);
+    expect(indexer.idle).toBe(false);
+    expect(rowsOf([ENDED()], indexer)).toEqual([
+      { kind: "agent", text: "The scroll clamp is fixed.", firstSeq: 3, lastSeq: 4, ts: expect.any(String) },
     ]);
-    const second = planIndex(event("update", chunk("clamp is fixed.")), { open: openRow("The scroll "), titled: true });
-    expect(second.ops).toEqual([
-      expect.objectContaining({ type: "extend", text: "The scroll clamp is fixed." }),
-    ]);
+    expect(indexer.idle).toBe(true);
   });
 
   test("thought chunks and empty chunks are not indexed", () => {
-    expect(planIndex(event("update", chunk("thinking", "agent_thought_chunk")), { titled: true }).ops).toEqual([]);
-    expect(planIndex(event("update", chunk("")), { titled: true }).ops).toEqual([]);
+    expect(rowsOf([event("update", chunk("thinking", "agent_thought_chunk")), event("update", chunk("")), ENDED()])).toEqual([]);
   });
 
-  test("prompt, turn_ended, error and closed close the open row; a tool call does not", () => {
-    const open = openRow("text", 7);
-    expect(opTypes(planIndex(event("turn_ended", { stopReason: "end_turn" }), { open, titled: true }).ops)).toEqual(["close"]);
-    expect(opTypes(planIndex(event("closed", null), { open, titled: true }).ops)).toEqual(["close"]);
-    expect(opTypes(planIndex(event("error", { message: "boom" }), { open, titled: true }).ops)).toEqual(["close", "insert"]);
-    expect(opTypes(planIndex(event("prompt", prompt("next")), { open, titled: true }).ops)).toEqual(["close", "insert"]);
-    expect(opTypes(planIndex(event("update", toolCall({ title: "Read file" })), { open, titled: true }).ops)).toEqual(["insert"]);
+  test("prompt, turn_ended, error and closed end a turn; a tool call does not, and parts two messages", () => {
+    const kinds = (...after: EventRecord[]) => rowsOf([event("update", chunk("text")), ...after]).map(({ kind }) => kind);
+    expect(kinds(ENDED())).toEqual(["agent"]);
+    expect(kinds(event("closed", null))).toEqual(["agent"]);
+    expect(kinds(event("error", { message: "boom" }))).toEqual(["agent", "error"]);
+    expect(kinds(event("prompt", prompt("next")))).toEqual(["agent", "prompt"]);
+    const call = () => event("update", toolCall({ title: "Read file" }));
+    expect(kinds(call())).toEqual(["tool"]);
+    const around = rowsOf([event("update", chunk("Reading.")), call(), call(), event("update", chunk("It says one.")), ENDED()]);
+    expect(around.map(({ text }) => text)).toEqual(["Read file", "Read file", "Reading.\nIt says one."]);
   });
 
-  test("past 8 KiB a row splits at a chunk boundary with whitespace on either side, not mid-word", () => {
-    const long = "a".repeat(AGENT_ROW_SOFT_LIMIT);
-    expect(opTypes(planIndex(event("update", chunk("word")), { open: openRow(long), titled: true }).ops)).toEqual(["extend"]);
-    // Vendor deltas usually carry a LEADING space, so that counts too.
-    expect(opTypes(planIndex(event("update", chunk(" word")), { open: openRow(long), titled: true }).ops)).toEqual([
-      "split",
-      "open",
-      "settle",
-    ]);
-    expect(opTypes(planIndex(event("update", chunk("word")), { open: openRow(`${long} `), titled: true }).ops)).toEqual([
-      "split",
-      "open",
-      "settle",
-    ]);
-  });
-
-  test("at the hard cap a row splits at the next chunk boundary even mid-word", () => {
-    const open = openRow("a".repeat(AGENT_ROW_HARD_LIMIT));
-    const plan = planIndex(event("update", chunk("bc")), { open, titled: true });
-    expect(opTypes(plan.ops)).toEqual(["split", "open", "settle"]);
-    // The new row is redacted with the end of the old one as context, and
-    // holds only its own text.
-    expect(plan.ops[1]).toEqual(
-      expect.objectContaining({ type: "open", text: "bc", raw: "bc", context: "a".repeat(REDACTION_OVERLAP) }),
-    );
-  });
-
-  test("a token streamed across two chunks is redacted in the accumulated row", () => {
-    const head = TOKEN.slice(0, 20);
-    const tail = TOKEN.slice(20);
-    const { rows } = streamChunks([`token is ${head}`, `${tail} done`]);
-    expect(rows.map((row) => row.text)).toEqual(["token is [REDACTED:github-personal-access-token] done"]);
-  });
-
-  test("a token cut by a hard-cap split is redacted whole in both rows", () => {
-    // No chunk ends or starts with whitespace, so the soft limit never fires
-    // and the row splits at the hard cap, right inside the token. The token's
-    // tail arrives over two chunks after the split.
-    const filler = Array.from({ length: Math.ceil(AGENT_ROW_HARD_LIMIT / 100) }, () => "x".repeat(100));
-    const { rows, settling } = streamChunks([
-      ...filler.slice(0, -1),
-      `${filler.at(-1)} token ${TOKEN.slice(0, 18)}`,
-      TOKEN.slice(18, 28),
-      `${TOKEN.slice(28)}.end`,
-    ]);
-    expect(rows).toHaveLength(2);
-    expect(rows[0]!.text.endsWith("[REDACTED:github-personal-access-token]")).toBe(true);
-    expect(rows[1]!.text).toBe("[REDACTED:github-personal-access-token].end");
-    expectNoFragment(rows, TOKEN.slice(4));
-    // Seq ranges stay exact and contiguous: rows split only between chunks.
-    expect(rows[1]!.firstSeq).toBe(rows[0]!.lastSeq + 1);
-    // Still settling: the new row holds less than REDACTION_OVERLAP so far.
-    expect(settling).toBeDefined();
-  });
-
-  test("a private key block cut by a soft split leaves no key material in either row", () => {
-    const body = [
-      ["MIIEvQIBADANBgkq", "hkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIB", "AQC7VJTUt9Us8cKj"].join(""),
-      ["MzEfYyjiWA4R4/M2", "bS1GB4t7NXp98C3S", "C6dVMvDuictGeurT", "8jNbvJZHtCSuYEvu"].join(""),
-    ];
-    const begin = ["-----BEGIN RSA", " PRIVATE KEY-----"].join("");
-    const end = ["-----END RSA", " PRIVATE KEY-----"].join("");
-    // The row passes 8 KiB with the header line, which ends in a newline: the
-    // next chunk splits it off right after the header.
-    const { rows } = streamChunks([
-      "z".repeat(AGENT_ROW_SOFT_LIMIT),
-      `Here is the key:\n${begin}\n`,
-      `${body[0]}\n`,
-      `${body[1]}\n`,
-      `${end}\n`,
-      "done.",
-    ]);
-    expect(rows).toHaveLength(2);
-    expect(rows[1]!.text).toBe("[REDACTED:private-key]\ndone.");
-    for (const line of body) {
-      expectNoFragment(rows, line);
+  test("a long turn is cut into rows at white space, and at the hard limit without any", () => {
+    const words = stream(..."lorem ipsum dolor sit amet ".repeat(1000).match(/.{1,50}/gs) as string[]);
+    expect(words.length).toBe(3); // What is left for the last one is under the hard limit.
+    expect(words.map(({ text }) => text).join("")).toBe("lorem ipsum dolor sit amet ".repeat(1000));
+    for (const { text } of words.slice(0, -1)) {
+      expect(text.length).toBeGreaterThan(ROW_SOFT_LIMIT);
+      expect(text.length).toBeLessThan(ROW_SOFT_LIMIT + 20);
+      expect(text).toEndWith(" ");
     }
-    expect(rows.map((row) => row.text).join("")).not.toContain("PRIVATE KEY");
+    // Together they cover every event, and each says where its text came from.
+    expect([words[0]?.firstSeq, words.at(-1)?.lastSeq]).toEqual([1, 540]);
+    for (const [index, { firstSeq }] of words.slice(1).entries()) {
+      expect(firstSeq - (words[index]?.lastSeq as number)).toBeOneOf([0, 1]);
+    }
+    const solid = stream("x".repeat(ROW_HARD_LIMIT * 2 + 5));
+    expect(solid.map(({ text }) => text.length)).toEqual([ROW_HARD_LIMIT, ROW_HARD_LIMIT, 5]);
   });
 
-  test("an assignment cut by a soft split is redacted whole", () => {
-    const value = ["wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY"].join("");
-    const { rows } = streamChunks([
-      "q".repeat(AGENT_ROW_SOFT_LIMIT),
-      "q set aws_secret_access_key = ",
-      `${value} end`,
-    ]);
-    expect(rows).toHaveLength(2);
-    expect(rows[1]!.text).toBe("[REDACTED:aws-secret-access-key] end");
-    expectNoFragment(rows, value);
+  test("a full window is written before the turn ends, and nothing is lost or twice", () => {
+    const indexer = new SessionIndexer(true);
+    const chunks = Array.from({ length: 400 }, (_, index) => `${index} ${"word ".repeat(300)}`);
+    const early = rowsOf(chunks.map((text, index) => event("update", chunk(text), index + 1)), indexer);
+    expect(early.length).toBeGreaterThan(10);
+    const rows = [...early, ...rowsOf([ENDED()], indexer)];
+    expect(rows.map(({ text }) => text).join("")).toBe(chunks.join(""));
+    expect(rows.every(({ firstSeq, lastSeq }) => firstSeq <= lastSeq)).toBe(true);
+    for (const { text, firstSeq, lastSeq } of rows) {
+      expect(chunks.slice(firstSeq - 1, lastSeq).join("")).toContain(text);
+    }
   });
 
-  test("a settling row stops being rewritten once the new row holds REDACTION_OVERLAP characters", () => {
-    const open = openRow("a".repeat(AGENT_ROW_HARD_LIMIT));
-    const split = planIndex(event("update", chunk("b".repeat(10))), { open, titled: true });
-    expect(split.ops.at(-1)).toEqual(expect.objectContaining({ type: "settle", done: false }));
-    const settling: SettlingAgentRow = { rowid: 1, context: "", raw: open.raw };
-    const next = openRow("b".repeat(10), 2, "a".repeat(REDACTION_OVERLAP));
-    const almost = planIndex(event("update", chunk("c".repeat(REDACTION_OVERLAP - 11))), {
-      open: next,
-      settling,
-      titled: true,
-    });
-    expect(almost.ops.at(-1)).toEqual(expect.objectContaining({ type: "settle", done: false }));
-    const enough = planIndex(event("update", chunk("c".repeat(REDACTION_OVERLAP - 10))), {
-      open: next,
-      settling,
-      titled: true,
-    });
-    expect(enough.ops.at(-1)).toEqual(expect.objectContaining({ type: "settle", done: true }));
+  test("a token in pieces is redacted wherever it is cut, next to whatever it stands", () => {
+    for (let at = 1; at < TOKEN.length; at += 1) {
+      const rows = stream("token is ", TOKEN.slice(0, at), `${TOKEN.slice(at)} done`);
+      expect(rows.map(({ text }) => text)).toEqual(["token is [REDACTED:github-personal-access-token] done"]);
+    }
+    for (const before of ["printf key:\\n", "?q=token%3D", "/tmp/key_", "x", "7"]) {
+      for (const after of ["", "_", ".txt", "\\n"]) {
+        expectNoFragment(stream(`${before}${TOKEN}${after} done`), TOKEN.slice(4));
+      }
+    }
   });
 
-  test("replayAgentRows rebuilds exactly the rows live planning left", () => {
-    const words = Array.from({ length: 3000 }, (_, i) => (i % 7 === 0 ? ` w${i}` : `w${i}`));
-    const chunks = [...words, "", `tail ${TOKEN.slice(0, 10)}`];
-    const live = streamChunks(chunks);
-    const replayed = replayAgentRows(chunks.map((text, index) => ({ seq: index + 1, text })));
-    expect(replayed.open).toEqual({
-      firstSeq: live.open!.firstSeq,
-      context: live.open!.context,
-      raw: live.open!.raw,
-    });
-    expect(replayed.settling).toEqual(
-      live.settling ? { context: live.settling.context, raw: live.settling.raw } : undefined,
-    );
-    expect(live.rows.length).toBeGreaterThan(1);
+  test("a secret is whole on one side of every cut: between rows and between windows", () => {
+    const key = [
+      ["-----BEGIN RSA", " PRIVATE KEY-----"].join(""),
+      ...Array.from({ length: 40 }, (_, line) => `MIIEvQ${line}${"aB3dE5fG7hJ9kL1m".repeat(3)}`),
+      ["-----END RSA", " PRIVATE KEY-----"].join(""),
+    ].join("\n");
+    const secrets: [secret: string, body: string][] = [
+      [TOKEN, TOKEN.slice(4)],
+      [`password = "correct horse battery"`, "correct horse battery"],
+      [key, key.slice(40, -40)],
+    ];
+    const random = numbers(7);
+    for (const limit of [ROW_SOFT_LIMIT, ROW_HARD_LIMIT, WINDOW, WINDOW + REDACTION_OVERLAP]) {
+      for (const [secret, body] of secrets) {
+        for (const filler of ["ab cd ", "x"]) {
+          for (let round = 0; round < 6; round += 1) {
+            const lead = limit - 1 - random(secret.length);
+            const text = `${filler.repeat(Math.ceil(lead / filler.length)).slice(0, lead)} ${secret} and ${filler.repeat(3000)}`;
+            const indexer = new SessionIndexer(true);
+            const rows = [event("update", chunk(text.slice(0, lead + 9))), event("update", chunk(text.slice(lead + 9))), ENDED()];
+            const written = rowsOf(rows, indexer);
+            expectNoFragment(written, body);
+            expect(written.filter(({ text: row }) => row.includes("[REDACTED:")).length).toBe(1);
+          }
+        }
+      }
+    }
+  });
+
+  test("what the end of a turn cuts off is not left readable", () => {
+    for (const [said, left] of [
+      [`use ${TOKEN.slice(0, 22)}`, "use [REDACTED:cut-off]"],
+      [`set password = "correct horse batt`, "set [REDACTED:cut-off]"],
+      ["use the task-list and sk-learn", "use the task-list and sk-learn"],
+    ] as const) {
+      expect(stream(said).map(({ text }) => text)).toEqual([left]);
+    }
+  });
+
+  test("one huge chunk, and many small ones after it, take no time worth noticing", () => {
+    const indexer = new SessionIndexer(true);
+    const started = performance.now();
+    rowsOf([event("update", chunk("the parser reads a line ".repeat(200_000)))], indexer);
+    for (let index = 0; index < 5000; index += 1) {
+      indexer.feed(event("update", chunk("a ")));
+    }
+    indexer.feed(ENDED());
+    // It was 90 ms for each small one.
+    expect(performance.now() - started).toBeLessThan(3000);
   });
 });
 
-describe("planIndex: prompts, tools, errors", () => {
+describe("SessionIndexer: prompts, tools, errors", () => {
   test("a prompt indexes all its text blocks, redacted", () => {
-    const plan = planIndex(event("prompt", prompt("fix scrolling", `use ${TOKEN}`)), { titled: true });
-    expect(plan.ops).toEqual([
-      expect.objectContaining({
-        type: "insert",
+    expect(rowsOf([event("prompt", prompt("fix scrolling", `use ${TOKEN}`), 9)])).toEqual([
+      {
         kind: "prompt",
         text: "fix scrolling\nuse [REDACTED:github-personal-access-token]",
-      }),
+        firstSeq: 9,
+        lastSeq: 9,
+        ts: expect.any(String),
+      },
     ]);
+    expect(rowsOf([event("prompt", prompt("  "))])).toEqual([]);
+  });
+
+  test("a long prompt is several rows, up to a limit", () => {
+    const rows = rowsOf([event("prompt", prompt("word ".repeat(MAX_EVENT_TEXT / 4)), 5)]);
+    expect(rows.every(({ text, firstSeq, lastSeq }) => text.length <= ROW_HARD_LIMIT && firstSeq === 5 && lastSeq === 5)).toBe(true);
+    expect(rows.reduce((sum, { text }) => sum + text.length, 0)).toBe(MAX_EVENT_TEXT);
   });
 
   test("a tool call indexes its title and every path, never its output", () => {
-    const plan = planIndex(
+    const rows = rowsOf([
       event(
         "update",
         toolCall({
@@ -274,47 +224,51 @@ describe("planIndex: prompts, tools, errors", () => {
             { type: "diff", path: "/repo/a/store.ts", oldText: "SECRET OUTPUT", newText: "x" },
             { type: "content", content: { type: "text", text: "tool output text" } },
           ],
-          rawInput: { file_path: "/repo/a/store.ts", command: "cd ~/Developer/x && ls /etc" },
+          rawInput: { file_path: "/repo/a/store.ts", command: "cd ~/Developer/x && git -C ../y status" },
         }),
       ),
-      { titled: true },
-    );
-    expect(plan.ops).toHaveLength(1);
-    const op = plan.ops[0] as Extract<IndexOp, { type: "insert" }>;
-    expect(op.kind).toBe("tool");
-    expect(op.text).toBe("Edit store.ts\n/repo/a/store.ts\n~/Developer/x\n/etc");
-    expect(op.text).not.toContain("SECRET OUTPUT");
-    expect(op.text).not.toContain("tool output text");
+    ]);
+    expect(rows.map(({ kind, text }) => [kind, text])).toEqual([["tool", "Edit store.ts\n/repo/a/store.ts\n~/Developer/x\n../y"]]);
+  });
+
+  test("a secret in a command does not come back as a path", () => {
+    const value = ["/Ab", "wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLE"].join("");
+    expect(value).toHaveLength(40);
+    for (const command of [
+      `export AWS_SECRET_ACCESS_KEY=${value} && ls`,
+      `${"true; ".repeat(1364)}AWS_SECRET_ACCESS_KEY=${value}`,
+      `cp x /tmp/key_${TOKEN}.txt`,
+    ]) {
+      const rows = rowsOf([event("update", toolCall({ title: "Run", rawInput: { command } }))]);
+      expectNoFragment(rows, value);
+      expectNoFragment(rows, TOKEN.slice(4));
+    }
   });
 
   test("a status-only tool_call_update is not indexed", () => {
-    expect(
-      planIndex(event("update", toolCall({ status: "completed" }, "tool_call_update")), { titled: true }).ops,
-    ).toEqual([]);
+    expect(rowsOf([event("update", toolCall({ status: "completed" }, "tool_call_update"))])).toEqual([]);
   });
 
   test("an error indexes its message", () => {
-    const plan = planIndex(event("error", { message: "vendor session/load failed" }), { titled: true });
-    expect(plan.ops).toEqual([
-      expect.objectContaining({ type: "insert", kind: "error", text: "vendor session/load failed" }),
+    expect(rowsOf([event("error", { message: ` auth failed for ${TOKEN} ` })]).map(({ kind, text }) => [kind, text])).toEqual([
+      ["error", "auth failed for [REDACTED:github-personal-access-token]"],
     ]);
   });
 
   test("session_created, permission events and other updates index nothing", () => {
-    expect(planIndex(event("session_created", { cwd: "/x" }), { titled: true }).ops).toEqual([]);
-    expect(planIndex(event("permission_requested", { toolCall: { title: "x" } }), { titled: true }).ops).toEqual([]);
-    expect(
-      planIndex(event("update", { update: { sessionUpdate: "usage_update", used: 1 } }), { titled: true }).ops,
-    ).toEqual([]);
+    expect(rowsOf([event("session_created", { cwd: "/x" })])).toEqual([]);
+    expect(rowsOf([event("permission_requested", { toolCall: { title: "x" } })])).toEqual([]);
+    expect(rowsOf([event("update", { update: { sessionUpdate: "usage_update", used: 1 } })])).toEqual([]);
   });
 });
 
 describe("titles", () => {
   test("an untitled session takes its title from the first prompt, a titled one does not", () => {
-    expect(planIndex(event("prompt", prompt("Fix the scroll clamp\nmore detail")), { titled: false }).title).toBe(
-      "Fix the scroll clamp",
-    );
-    expect(planIndex(event("prompt", prompt("Fix it")), { titled: true }).title).toBeUndefined();
+    const indexer = new SessionIndexer(false);
+    expect(indexer.feed(event("prompt", prompt("  "))).title).toBeUndefined();
+    expect(indexer.feed(event("prompt", prompt("Fix the scroll clamp\nmore detail"))).title).toBe("Fix the scroll clamp");
+    expect(indexer.feed(event("prompt", prompt("Fix it"))).title).toBeUndefined();
+    expect(new SessionIndexer(true).feed(event("prompt", prompt("Fix it"))).title).toBeUndefined();
   });
 
   test("first non-empty line, whitespace collapsed, at most 80 characters, nothing appended", () => {
@@ -343,7 +297,7 @@ describe("titles", () => {
   });
 
   test("a title carrying a token is redacted", () => {
-    expect(planIndex(event("prompt", prompt(`use ${TOKEN} please`)), { titled: false }).title).toBe(
+    expect(deriveTitle(prompt(`use ${TOKEN} please`))).toBe(
       "use [REDACTED:github-personal-access-token] please",
     );
   });
@@ -353,7 +307,7 @@ describe("titles", () => {
     // kept, no character of the token's body may reach the title.
     for (let lead = 40; lead <= 80; lead += 1) {
       const line = `${"x".repeat(lead - 1)} ${TOKEN} thanks`;
-      const title = planIndex(event("prompt", prompt(line)), { titled: false }).title ?? "";
+      const title = deriveTitle(prompt(line)) ?? "";
       expect(Array.from(title).length).toBeLessThanOrEqual(80);
       for (let start = 4; start + 6 <= TOKEN.length; start += 1) {
         expect(title).not.toContain(TOKEN.slice(start, start + 6));
@@ -371,6 +325,17 @@ describe("titles", () => {
     const key = ["-----BEGIN PRIVATE", " KEY-----"].join("");
     const title = deriveTitle(prompt(`${key}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\nmore`));
     expect(title).toBe("[REDACTED:private-key]");
+    // Also when it ends in the next block.
+    expect(deriveTitle(prompt('login with password = "correct horse', 'battery" please'))).toBe(
+      "login with [REDACTED:generic-password-assignment]",
+    );
+  });
+
+  test("a title shows what it says: no controls, and nothing that turns the text around", () => {
+    expect(deriveTitle(prompt("fix \u001b[31mred\u0007 \u202egnp.exe\u2066 now"))).toBe("fix [31mred gnp.exe now");
+    expect(deriveTitle(prompt("\u202e\u0000\nreal title"))).toBe("real title");
+    // Emoji that are joined stay one.
+    expect(oneLine("a \u{1F469}\u200d\u{1F4BB} b")).toBe("a \u{1F469}\u200d\u{1F4BB} b");
   });
 });
 
@@ -420,5 +385,50 @@ describe("toFtsQuery", () => {
     expect(toFtsQuery("abc\udc00 OR y\ud800 secret")).toBe('"abc" "OR" "y" "secret"*');
     expect(toFtsQuery("hi \u{1F600}x")).toBe('"hi" "\u{1F600}x"*');
     expect(toFtsQuery(JSON.parse('"\\ud800"'))).toBeUndefined();
+  });
+
+  test("a long term or phrase is cut to 16 words, and a long query to 1,000 characters", () => {
+    const words = Array.from({ length: 40 }, (_, index) => `w${index}`);
+    expect(toFtsQuery(words.join("."))).toBe(`"${words.slice(0, 16).join(".")}."*`);
+    expect(toFtsQuery(`"${words.join(" ")}" x`)).toBe(`"${words.slice(0, 16).join(" ")}" "x"*`);
+    expect((toFtsQuery("word ".repeat(100_000)) as string).length).toBeLessThan(1000);
+  });
+});
+
+describe("snippetOf", () => {
+  test("the place where most of the words are, as one line, with the words marked", () => {
+    const text = `${"status of it all. ".repeat(20)}The wheel\nscrolled past the status row of tmux.${" More text.".repeat(40)}`;
+    const snippet = snippetOf(text, "scrolling status");
+    expect(snippet).toContain("wheel «scrolled» past the «status» row of tmux.");
+    expect(snippet).toStartWith("...");
+    expect(snippet).toEndWith("...");
+    expect(snippet.length).toBeLessThan(260);
+  });
+
+  test("accents and case do not matter, the last word may be a beginning, and short texts are whole", () => {
+    expect(snippetOf("Das Café ist zu.", "cafe")).toBe("Das «Café» ist zu.");
+    expect(snippetOf("The scrollbar is gone", '"the scr')).toBe("«The» «scrollbar» is gone");
+    expect(snippetOf("日本 と", "日本")).toBe("«日本» と");
+    expect(snippetOf("nothing here", "zebra")).toBe("nothing here");
+    expect(snippetOf("", "x")).toBe("");
+  });
+
+  test("any text and any query: no error, no endless row, no control characters", () => {
+    const random = numbers(3);
+    const pieces = ["the ", "a", "\n", "\u202e", "é", "\u001b", "日本", "x".repeat(300), " ", "«", "\ud800", "status "];
+    for (let round = 0; round < 2000; round += 1) {
+      const some = (n: number) => Array.from({ length: random(n) }, () => pieces[random(pieces.length)]).join("");
+      const snippet = snippetOf(some(60), some(6));
+      expect(snippet.length).toBeLessThan(700);
+      expect(snippet).not.toMatch(/[\p{Cc}\u202e]/u);
+    }
+  });
+
+  test("a row that is one word over and over takes no time worth noticing", () => {
+    const started = performance.now();
+    for (let round = 0; round < 50; round += 1) {
+      snippetOf("the ".repeat(ROW_HARD_LIMIT / 4), "the");
+    }
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });

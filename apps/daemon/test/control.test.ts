@@ -84,6 +84,10 @@ describe("PATCH /v1/sessions/<id>", () => {
       prompt: [{ type: "text", text: "another ask" }],
     });
     expect(store.get(record.id)?.title).toBe("kestrel scrolling");
+    // One that shows nothing, or something else than it says, is not taken as it is.
+    expect((await patch(record.id, { title: "\u202e\u0007" })).status).toBe(400);
+    const turned = await patch(record.id, { title: "\u202egnp.exe" });
+    expect(((await turned.json()) as { session: SessionRecord }).session.title).toBe("gnp.exe");
   });
 
   test("null drops the manual title and re-derives from the first prompt", async () => {
