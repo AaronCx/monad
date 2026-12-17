@@ -1,0 +1,228 @@
+import Foundation
+
+/// One entry of a session's log, as monadd stores it (packages/protocol/src/events.ts).
+public struct LogEvent: Codable, Hashable, Sendable {
+    public struct Kind: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+
+        public static let sessionCreated = Kind(rawValue: "session_created")
+        public static let prompt = Kind(rawValue: "prompt")
+        public static let update = Kind(rawValue: "update")
+        public static let permissionRequested = Kind(rawValue: "permission_requested")
+        public static let permissionResolved = Kind(rawValue: "permission_resolved")
+        public static let worktreeReady = Kind(rawValue: "worktree_ready")
+        public static let checks = Kind(rawValue: "checks")
+        public static let reviewReport = Kind(rawValue: "review_report")
+        public static let turnEnded = Kind(rawValue: "turn_ended")
+        public static let error = Kind(rawValue: "error")
+        public static let closed = Kind(rawValue: "closed")
+        /// The phone's own: an event that it could not read. Its place in the log is known.
+        public static let unreadable = Kind(rawValue: "unreadable")
+    }
+
+    /// Strictly increasing within the whole log of a machine, so also within a session.
+    public var seq: Int64
+    /// Set when monadd has joined the chunks of one message into this event: the first of them.
+    public var firstSeq: Int64?
+    public var ts: String
+    public var kind: Kind
+    public var payload: JSONValue
+
+    public init(seq: Int64, firstSeq: Int64? = nil, ts: String = "", kind: Kind, payload: JSONValue = .null) {
+        self.seq = seq
+        self.firstSeq = firstSeq
+        self.ts = ts
+        self.kind = kind
+        self.payload = payload
+    }
+
+    /// An event of the stream. Nil only for one without a number, which has no place in the log.
+    init?(_ event: ServerSentEvent) {
+        if let read = try? JSONText.read(LogEvent.self, from: Data(event.data.utf8)) {
+            self = read
+        } else if let seq = event.id.flatMap({ Int64($0) }) {
+            self.init(seq: seq, kind: .unreadable)
+        } else {
+            return nil
+        }
+    }
+
+    /// One of a page: whole, or at least with its place, or nil.
+    struct Entry: Decodable {
+        var event: LogEvent?
+
+        private struct Place: Decodable { var seq: Int64 }
+
+        init(from decoder: any Decoder) throws {
+            event = (try? LogEvent(from: decoder)) ?? (try? Place(from: decoder)).map { LogEvent(seq: $0.seq, kind: .unreadable) }
+        }
+    }
+}
+
+/// What an `update` event says (ACP session/update), read leniently: a field of another type counts as missing.
+public enum SessionUpdate: Hashable, Sendable {
+    case agentText(String, messageId: String?)
+    case agentThought(String, messageId: String?)
+    case userText(String)
+    /// `isNew` for `tool_call`, which can also repeat a call that is known.
+    case tool(ToolPatch, isNew: Bool)
+    case plan([PlanEntry])
+    case usage(ContextUse)
+    case commands([SlashCommand])
+    case other(kind: String)
+
+    public init(payload: JSONValue) {
+        let update = payload["update"] ?? .null
+        let text = Self.text(of: update["content"])
+        let messageId = update["messageId"]?.string
+        switch update["sessionUpdate"]?.string {
+        case "agent_message_chunk": self = .agentText(text, messageId: messageId)
+        case "agent_thought_chunk": self = .agentThought(text, messageId: messageId)
+        case "user_message_chunk": self = .userText(text)
+        case "tool_call" where update["toolCallId"]?.string != nil:
+            var patch = ToolPatch(update)
+            // ACP: a call that says nothing about it is pending.
+            patch.status = patch.status ?? .pending
+            self = .tool(patch, isNew: true)
+        case "tool_call_update" where update["toolCallId"]?.string != nil: self = .tool(ToolPatch(update), isNew: false)
+        case "plan": self = .plan((update["entries"]?.array ?? []).map(PlanEntry.init))
+        case "usage_update":
+            self = .usage(ContextUse(used: update["used"]?.integer ?? 0, size: update["size"]?.integer ?? 0))
+        case "available_commands_update":
+            self = .commands((update["availableCommands"]?.array ?? []).compactMap(SlashCommand.init))
+        case let kind: self = .other(kind: kind ?? "unknown")
+        }
+    }
+
+    /// The text of a content block. What is no text is named, so that nothing disappears without a word.
+    static func text(of block: JSONValue?) -> String {
+        guard let block else { return "" }
+        switch block["type"]?.string {
+        case "text": return block["text"]?.string ?? ""
+        case "resource_link": return block["uri"]?.string ?? "[link]"
+        case "resource": return block["resource"]?["uri"]?.string ?? "[resource]"
+        case let type: return "[\(type ?? "content")]"
+        }
+    }
+}
+
+public struct ContextUse: Codable, Hashable, Sendable {
+    public var used: Int64
+    public var size: Int64
+
+    public init(used: Int64, size: Int64) {
+        self.used = used
+        self.size = size
+    }
+
+    /// 0 to 1, or nil when the size is not known.
+    public var share: Double? {
+        size > 0 ? min(1, max(0, Double(used) / Double(size))) : nil
+    }
+}
+
+public struct SlashCommand: Codable, Hashable, Sendable {
+    public var name: String
+    public var description: String
+    public var hint: String?
+
+    init?(_ json: JSONValue) {
+        guard let name = json["name"]?.string else { return nil }
+        self.name = name
+        description = json["description"]?.string ?? ""
+        hint = json["input"]?["hint"]?.string
+    }
+}
+
+public struct PlanEntry: Codable, Hashable, Sendable {
+    public struct Status: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let pending = Status(rawValue: "pending")
+        public static let inProgress = Status(rawValue: "in_progress")
+        public static let completed = Status(rawValue: "completed")
+    }
+
+    public var content: String
+    public var status: Status
+
+    init(_ json: JSONValue) {
+        content = json["content"]?.string ?? ""
+        status = Status(rawValue: json["status"]?.string ?? "pending")
+    }
+}
+
+/// What a tool_call or tool_call_update says about a call. Nil is "not mentioned", which changes nothing.
+public struct ToolPatch: Hashable, Sendable {
+    public struct Kind: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let read = Kind(rawValue: "read")
+        public static let edit = Kind(rawValue: "edit")
+        public static let execute = Kind(rawValue: "execute")
+        public static let search = Kind(rawValue: "search")
+        public static let fetch = Kind(rawValue: "fetch")
+        public static let other = Kind(rawValue: "other")
+    }
+
+    public struct Status: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let pending = Status(rawValue: "pending")
+        public static let inProgress = Status(rawValue: "in_progress")
+        public static let completed = Status(rawValue: "completed")
+        public static let failed = Status(rawValue: "failed")
+    }
+
+    public var id: String
+    public var title: String?
+    public var name: String?
+    public var kind: Kind?
+    public var status: Status?
+    public var command: String?
+    /// What the agent says the call is for.
+    public var purpose: String?
+    public var output: String?
+    public var diffs: [FileChange]?
+    public var paths: [String]?
+
+    init(_ json: JSONValue) {
+        id = json["toolCallId"]?.string ?? ""
+        title = json["title"]?.string
+        name = json["name"]?.string ?? json["_meta"]?["claudeCode"]?["toolName"]?.string
+        kind = json["kind"]?.string.map(Kind.init(rawValue:))
+        status = json["status"]?.string.map(Status.init(rawValue:))
+        command = json["rawInput"]?["command"]?.string
+        purpose = json["rawInput"]?["description"]?.string
+        paths = json["locations"]?.array?.compactMap { $0["path"]?.string }
+        if let content = json["content"]?.array {
+            // Claude sends the purpose of a command where its output comes later.
+            let texts = content.filter { $0["type"]?.string == "content" }.map { SessionUpdate.text(of: $0["content"]) }.filter { $0 != purpose }
+            output = texts.isEmpty ? nil : texts.joined(separator: "\n")
+            let changes = content.filter { $0["type"]?.string == "diff" }.compactMap(FileChange.init)
+            diffs = changes.isEmpty ? nil : changes
+        }
+    }
+}
+
+/// A file before and after. `old` is nil for a new one.
+public struct FileChange: Codable, Hashable, Sendable {
+    public var path: String
+    public var old: String?
+    public var new: String
+    /// How many lines of the file come before both texts, when its beginning is left out.
+    public var skipped: Int?
+
+    public init(path: String, old: String?, new: String, skipped: Int? = nil) {
+        self.path = path
+        self.old = old
+        self.new = new
+        self.skipped = skipped
+    }
+
+    init?(_ json: JSONValue) {
+        guard let path = json["path"]?.string, let new = json["newText"]?.string else { return nil }
+        self.init(path: path, old: json["oldText"]?.string, new: new)
+    }
+}
