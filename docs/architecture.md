@@ -451,7 +451,8 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
 
 - **Stopping the daemon.** On macOS and Linux, SIGTERM and SIGINT run the graceful shutdown.
   On Windows, `process.kill(pid, "SIGTERM")` is TerminateProcess: the process ends at once with
-  exit code 1, no handler runs, held permissions vanish, sessions stay marked running, and the
+  exit code 1, no handler runs, held permissions vanish, sessions stay marked running until the next
+  start makes them idle (decision record 0014, "Writing"), and the
   discovery files stay behind. So `monad daemon stop` asks over HTTP first, on every OS:
   `POST /v1/shutdown` with the daemon token. A 2xx means it waits for the pid to exit and
   removes any discovery file left. A 401 or 403 means a daemon this token does not open (another

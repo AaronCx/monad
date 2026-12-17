@@ -38,7 +38,7 @@ other work.
 | `bun run lint` | ok, 319 files |
 | `turbo run typecheck --concurrency=1` | ok, 6 of 6 packages |
 | each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-writing` 17, `projects` 8, `session-model` 4, `app-writing` 10, `app-writing-monadd` 3, `project` 3, `app-server` 40 |
-| further files the change goes through, on 1.3.10 and 1.3.14 | all pass: every test file that runs the fake agent (12: `acp-client`, `contract`, `vendor-git-env` with its 2 skips, `vendor-mode`, `vendor-session-options`, `vendor-shutdown`, `app-reading-monadd`, `integration`, `mcp`, `node-client`, `session-trust`, `shutdown`), and of the engine `session`, `session-watch`, `session-summary`, `search-index`, `store`, `held-questions`, `session-shutdown`, `worktree`, `pages`, `devices`, `trust-pull-request-rows`, `fix-allowlist`; of the daemon `app-units`, `app-reading`; of the CLI `commands` |
+| further files the change goes through, on 1.3.10 and 1.3.14 | all pass: `native-integration` 20, `review` 25, `app-door` 22, `control` 4, `device-pair` 16, `app` 85, `app-sessions` 6; every test file that runs the fake agent (12: `acp-client`, `contract`, `vendor-git-env` with its 2 skips, `vendor-mode`, `vendor-session-options`, `vendor-shutdown`, `app-reading-monadd`, `integration`, `mcp`, `node-client`, `session-trust`, `shutdown`), and of the engine `session`, `session-watch`, `session-summary`, `search-index`, `store`, `held-questions`, `session-shutdown`, `worktree`, `pages`, `devices`, `trust-pull-request-rows`, `fix-allowlist`; of the daemon `app-units`, `app-reading`; of the CLI `commands` |
 | a failure seen once | `pages.test.ts`, "a turn of more than 2,000 events is cut between whole tool calls", on 1.3.14, after 5,534 ms: past bun's 5 s for a test, while the machine's load was about 8. It passed in 5 other runs; the test writes 3,000 tool calls to a database and this change adds nothing to an append of an update |
 | the whole suite | not run here, by the rule for this Mac: CI runs it |
 
@@ -69,6 +69,9 @@ reads, close and withdrawal need `writable`; a start that fails at the backend c
 its refusal; the queue goes on when a person sends something or takes a waiting message back. `app-server.test.ts`
 changed because the route table grew: its list names the new routes, the machine's answer has `backends`, and the
 list of what is 404 has more targets in place of `POST /app/v1/sessions`, which exists now (the commit says so).
+`native-integration.test.ts` changed because the contract changes what it read: after a crash with a question held,
+the next monadd makes the session idle, where the test expected it to read `waiting_for_permission` until its next
+turn.
 
 ### How it was verified
 
@@ -232,7 +235,7 @@ is open for milestone 10, whose bar is a conversation of 20,000 rows.
   against its field names only.
 - `project` and `writable` wait for milestone 3b, `model` and `effort` of Claude sessions for milestone 5, and
   questions on the machine stream for milestone 4.
-- A session that was running when monadd died still reads `running` (milestone 3b).
+- A session that was running when monadd died still reads `running` (done in milestone 3b: idle at the next start).
 - The pages and the stream give a phone with a token every session whole, tool output included: that is D4's line.
 
 
