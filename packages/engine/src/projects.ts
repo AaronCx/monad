@@ -179,9 +179,10 @@ export class Projects {
 
   /**
    * Whether a phone may write to a session now, and which registered folder it belongs to (decision record 0014):
-   * the one function every write and every summary asks.
+   * the one function every write and every summary asks. `usable` is the list of usable folders, which a list of
+   * summaries reads once for all of them, in the same step; a write reads it anew.
    */
-  writable(record: SessionRecord): { writable: boolean; project?: ProjectRow } {
+  writable(record: SessionRecord, usable: ProjectRow[] = this.usable()): { writable: boolean; project?: ProjectRow } {
     if (record.pr !== undefined || record.mode === "review" || record.status === "closed") {
       return { writable: false };
     }
@@ -197,10 +198,10 @@ export class Projects {
       if (origin.kind === "chat") {
         return { writable: true };
       }
-      const project = origin.projectId === undefined ? undefined : this.usableById(origin.projectId);
+      const project = origin.projectId === undefined ? undefined : usable.find((candidate) => candidate.id === origin.projectId);
       return project ? { writable: true, project } : { writable: false };
     }
-    const project = this.usable().find((candidate) => candidate.path === real);
+    const project = usable.find((candidate) => candidate.path === real);
     return project ? { writable: true, project } : { writable: false };
   }
 }

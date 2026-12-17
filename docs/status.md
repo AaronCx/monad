@@ -78,6 +78,10 @@ list of what is 404 has more targets in place of `POST /app/v1/sessions`, which 
   log got every event once; monadd killed in a turn with two messages queued and started again: the session idle,
   one error event, the queue held, the start and the messages sent again ten times each with nothing run twice, and
   the queue going on in order once a new message came.
+- The list asks `Projects.writable` for every summary, which reads the file system: with ten registered folders, a
+  page of 100 sessions took 38 to 40 ms when each summary read the folders anew, and 4 to 7 ms once a list reads
+  them once for all its summaries (200 for the machine stream's start: 5 to 7 ms). 3a's list without it took under
+  1 ms. A write reads them anew.
 - A repository whose config names an fsmonitor, filters, a textconv, a diff and a merge driver and a config hook,
   with hooks in `.git/hooks`, and a file changed after the index: its listing, a copy of it, a start in the copy and
   gc of the copy wrote no mark, where `git status` run as a person writes one.
