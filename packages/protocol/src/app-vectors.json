@@ -1,5 +1,10 @@
 {
-  "note": "Test vectors of the app API, decision record 0014. Verify-only: the key that made the signatures was thrown away, and ECDSA signatures are randomized, so a client checks that it builds the same text and hash, that every valid signature verifies with publicKey, and that no invalid one does. Strings are UTF-8; base64url has no padding.",
+  "note": "Test vectors of the app API, decision record 0014. Verify-only: the key that made the signatures was thrown away, and ECDSA signatures are randomized, so a client checks that it builds the same text and hash, that every valid signature verifies with publicKey, and that no invalid one does. Strings are UTF-8; base64url has no padding. A case with a publicKey of its own was signed by that key, also thrown away. The target is signed exactly as it goes on the wire, percent-encoding included; a target with a byte outside printable ASCII cannot be signed.",
+  "headers": {
+    "nonce": "Monad-Nonce",
+    "signature": "Monad-Signature"
+  },
+  "signatureEncoding": "ECDSA P-256 with SHA-256 over the UTF-8 text; raw r||s, 64 bytes (CryptoKit's rawRepresentation), base64url without padding",
   "publicKey": "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI",
   "signatures": [
     {
@@ -156,6 +161,34 @@
       "bodySha256": "c48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
       "text": "monad-app-v1\nPOST\n/app/v1/pair/token\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\nc48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
       "signature": "TzL2u8Rmc9qL_R3AFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": false
+    },
+    {
+      "name": "a query with percent-encoded characters outside ASCII, signed as sent",
+      "method": "GET",
+      "target": "/app/v1/search?q=Gr%C3%BC%C3%9Fe%20a%2Bb&after=7",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+      "nonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "body": "",
+      "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "text": "monad-app-v1\nGET\n/app/v1/search?q=Gr%C3%BC%C3%9Fe%20a%2Bb&after=7\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\nICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "publicKey": "BJAoxShgW0qxctwUUCZu6oJ8VU0Jx9gfaqCfWj8cRtJUX3wFl-KEqzX0jMN-SpAhi_TpI-GwtCx7a02xZbNUAeI",
+      "signature": "ksurY4LgeAiSllbqDtKZqkYXXuBhFwdSKviExZH8ujBtlBJQQl7e8Y6EUAGFLkAmvhKS81OLf3Uu9fLzWbMskQ",
+      "valid": true
+    },
+    {
+      "name": "the same signature over the same query encoded otherwise",
+      "method": "GET",
+      "target": "/app/v1/search?q=Gr%c3%bc%c3%9fe+a%2Bb&after=7",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+      "nonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "body": "",
+      "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "text": "monad-app-v1\nGET\n/app/v1/search?q=Gr%c3%bc%c3%9fe+a%2Bb&after=7\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\nICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "publicKey": "BJAoxShgW0qxctwUUCZu6oJ8VU0Jx9gfaqCfWj8cRtJUX3wFl-KEqzX0jMN-SpAhi_TpI-GwtCx7a02xZbNUAeI",
+      "signature": "ksurY4LgeAiSllbqDtKZqkYXXuBhFwdSKviExZH8ujBtlBJQQl7e8Y6EUAGFLkAmvhKS81OLf3Uu9fLzWbMskQ",
       "valid": false
     }
   ],

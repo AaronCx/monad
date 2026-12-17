@@ -11,12 +11,14 @@ import {
   formatDeviceToken,
   fromBase64Url,
   isP256PublicKey,
+  NONCE_HEADER,
   P256PublicKeySchema,
   PairRequestSchema,
   pairingDigits,
   pairingLink,
   parseDeviceToken,
   parsePairingLink,
+  SIGNATURE_HEADER,
   sha256Hex,
   signableFields,
   toBase64Url,
@@ -32,11 +34,15 @@ interface SignatureCase {
   body: string;
   bodySha256: string;
   text: string;
+  /** The key of this case, when it is not the file's own. */
+  publicKey?: string;
   signature: string;
   valid: boolean;
 }
 
 const vectors = JSON.parse(readFileSync(new URL("../src/app-vectors.json", import.meta.url), "utf8")) as {
+  headers: { nonce: string; signature: string };
+  signatureEncoding: string;
   publicKey: string;
   signatures: SignatureCase[];
   digits: Array<{ secret: string; publicKey: string; digits: string }>;
@@ -71,7 +77,23 @@ describe("the signed text (app-vectors.json)", () => {
     expect(text).toBe(c.text);
     expect(text.split("\n")).toHaveLength(7);
     expect(text.endsWith("\n")).toBe(false);
-    expect(verifies(vectors.publicKey, text, c.signature)).toBe(c.valid);
+    expect(verifies(c.publicKey ?? vectors.publicKey, text, c.signature)).toBe(c.valid);
+  });
+
+  test("name the headers and the encoding the phone must use", () => {
+    expect({ nonce: vectors.headers.nonce.toLowerCase(), signature: vectors.headers.signature.toLowerCase() }).toEqual({
+      nonce: NONCE_HEADER,
+      signature: SIGNATURE_HEADER,
+    });
+    expect(vectors.signatureEncoding).toContain("base64url without padding");
+    for (const c of vectors.signatures) {
+      expect(fromBase64Url(c.signature)).toHaveLength(64);
+    }
+  });
+
+  test("sign a query exactly as encoded on the wire", () => {
+    const encoded = vectors.signatures.filter((c) => c.target.includes("%"));
+    expect(encoded.map((c) => c.valid).sort()).toEqual([false, true]);
   });
 
   test("the vectors hold valid and invalid cases", () => {
@@ -94,6 +116,7 @@ describe("the signed text (app-vectors.json)", () => {
       { target: "/app/v1/pair/token\nGET" },
       { target: "app/v1/pair/token" },
       { target: "/app/v1/pair token" },
+      { target: "/app/v1/search?q=Grüße" },
       { method: "post" },
       { nonce: `${base.nonce}=` },
       { bodySha256: base.bodySha256.toUpperCase() },

@@ -191,11 +191,13 @@ cannot use (not 443, 8443 or 10000). Without an address, a pairing is refused wi
 The format lives in `packages/protocol/src/app.ts`, with verify-only test vectors in
 `packages/protocol/src/app-vectors.json` for the phone's own tests (the key that made them was thrown away;
 ECDSA signatures are randomized, so a client checks that it builds the same text and hash and that the
-signatures verify).
+signatures verify). The file also names the two headers and the signature's encoding, and holds a query
+percent-encoded as it goes on the wire, with the same signature refused over another encoding of it.
 
 - Headers `Monad-Nonce` and `Monad-Signature`, each exactly once.
 - The signed text, UTF-8, lines joined with `\n`, no final newline: `monad-app-v1`, the method, the path with
-  its query exactly as sent, the machine id, the device id (the pairing id for `pair/token`), the nonce, the
+  its query exactly as sent (percent-encoded as on the wire; a target with a byte outside printable ASCII
+  cannot be signed), the machine id, the device id (the pairing id for `pair/token`), the nonce, the
   SHA-256 of the body bytes in lowercase hex (of no bytes for an empty body). A field that could hold a line
   break cannot be signed.
 - ECDSA P-256 with SHA-256; the signature is raw r||s, 64 bytes (CryptoKit's `rawRepresentation`), base64url.
