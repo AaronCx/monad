@@ -37,6 +37,9 @@ final class DemoTests: XCTestCase {
     /// The one in front: the conversation behind a sheet can have the same button.
     private var allow: XCUIElement {
         let all = app.buttons.matching(identifier: "Allow once")
+        // Only where there are several does it have to be asked: while a card is drawn anew, its button has no place for
+        // a moment, and the question itself fails the test.
+        guard all.count > 1 else { return all.firstMatch }
         return all.allElementsBoundByIndex.first { $0.exists && $0.isHittable } ?? all.firstMatch
     }
 
