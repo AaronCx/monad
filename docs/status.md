@@ -207,6 +207,21 @@ acted on, and every fix came with a test that failed before it.
 | 5, the scoreboard | `r1/bench` | not started |
 | 6, the improvement loop | `r1/exp-*` | not started |
 
+## The phone app: its engine (branch `app/kit`)
+
+`ios/MonadKit` is everything of the iPhone app that has no screen: the event stream that opens itself again,
+the client of the app API with its signed requests, pairing, the rows of a conversation, the copy on the
+phone, Markdown, diffs and colours. `ios/README.md` says what is where, and which rules it keeps. The
+screens come next; until then the app only starts.
+
+- Tested with `swift test` on a Mac, without a simulator: 83 tests. The stream is cut at every byte. A
+  conversation over connections that break at random places ends with exactly the log of the machine.
+  The signatures are checked with the vectors that monadd is tested with, and the rows with two
+  conversations as claude-agent-acp 0.117.1 sent them.
+- It speaks the routes of decision record 0014 and those that follow it in milestones 3 to 5, which do
+  not exist in monadd yet. So nothing here has talked to a real monadd.
+- Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.
+
 ## Titles and search (after Unit 4, branch `app/titles-search`)
 
 Phase 1 of monad Link, written in October and never merged, brought onto today's main: sessions have
