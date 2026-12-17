@@ -17,6 +17,9 @@ public actor MachineStore {
     /// There is no copy of the conversation, or not any more: start one with `begin`.
     public struct Missing: Error, Equatable {}
 
+    /// The page is for another place than the one where it would go: the copy was made anew while it was on its way.
+    public struct Moved: Error, Equatable {}
+
     /// What `prepend` found.
     public struct Older: Equatable, Sendable {
         public var rows: [TranscriptRow] = []
@@ -32,6 +35,8 @@ public actor MachineStore {
         var gone: Set<Int64> = []
         /// Nothing that the disk has of the conversation belongs to this copy.
         var isAnew = false
+        /// When each row changed, for a second screen that did not take the change in itself.
+        var changes: [Int64: Int] = [:]
     }
 
     private var db: SQLite
@@ -39,6 +44,10 @@ public actor MachineStore {
     private var open: [String: Open] = [:]
     /// How often the file was made anew.
     private var restarts = 0
+    /// How many screens have a conversation open.
+    private var holders: [String: Int] = [:]
+    /// Counts changes, over all conversations and never back.
+    public private(set) var changeCount = 0
 
     private static let version: Int64 = 1
 
@@ -123,9 +132,26 @@ public actor MachineStore {
         var builder = Self.builder(for: page)
         page.events.forEach { builder.apply($0) }
         let rows = builder.takeChanges()
-        open[session] = Open(builder: builder, hasStart: page.isFirst, unsaved: Self.byPosition(rows), isAnew: true)
-        try? save(session: session)
+        changeCount += 1
+        let now = Open(
+            builder: builder, hasStart: page.isFirst, unsaved: Self.byPosition(rows), isAnew: true,
+            changes: Dictionary(uniqueKeysWithValues: rows.map { ($0.position, changeCount) }))
+        open[session] = now
+        // A file that turns out to be damaged just now takes nothing away: all of it is here.
+        do { try save(session: session) } catch { open[session] = now }
         return rows
+    }
+
+    /// What came since `count` from someone else who has the conversation open, and from these events.
+    /// `count`: where to go on from the next time.
+    public func apply(_ events: [LogEvent], to session: String, since count: Int) throws -> (rows: [TranscriptRow], count: Int) {
+        let own = try apply(events, to: session)
+        guard let now = open[session] else { throw Missing() }
+        let known = Set(own.map(\.position))
+        let others = now.changes.filter { $0.value > count && !known.contains($0.key) }.map(\.key)
+        guard !others.isEmpty else { return (own, changeCount) }
+        let theirs = try others.compactMap { position in try now.unsaved[position] ?? rows(of: session, after: position - 1, limit: 1).first { $0.position == position } }
+        return ((own + theirs).sorted { $0.position < $1.position }, changeCount)
     }
 
     /// Takes in the next events, and gives the rows that changed. On disk they are after `save(session:)`: while words
@@ -145,7 +171,8 @@ public actor MachineStore {
         guard restarts == before else { throw Missing() }
         defer { open[session] = now }
         let changed = now.builder.takeChanges()
-        for row in changed { now.unsaved[row.position] = row }
+        if !changed.isEmpty { changeCount += 1 }
+        for row in changed { (now.unsaved[row.position], now.changes[row.position]) = (row, changeCount) }
         return changed
     }
 
@@ -177,13 +204,16 @@ public actor MachineStore {
 
     /// Puts a page before what is here. Where a page ends, a call or a plan can be in two halves, or have its end several
     /// turns later: they become the one row that they are for someone who saw it happen.
-    public func prepend(_ page: EventPage, to session: String) throws -> Older {
+    ///
+    /// `position`: the row that the page was asked for.
+    public func prepend(_ page: EventPage, to session: String, before position: Int64? = nil) throws -> Older {
         open[session] = try opened(session)
         try? save(session: session)
         guard var now = open[session] else { throw Missing() }
         // All that the turn at the border has here.
         let border = try rows(of: session, before: firstPrompt(of: session), limit: .max)
         let first = try border.first ?? rows(of: session, after: -1, limit: 1).first
+        if let position, let first, first.position != position { throw Moved() }
         var builder = Self.builder(for: page)
         for event in page.events where event.seq < first?.position ?? .max { builder.apply(event) }
         let isSameTurn = !border.isEmpty || first == nil
@@ -213,8 +243,13 @@ public actor MachineStore {
             found.gone.insert(rest.position)
             whole.insert(found.rows[last].position)
         }
+        if now.builder.newest == nil, let newest = builder.newest { whole.insert(newest) }
         let turn = found.rows.last(where: \.isPrompt)?.position ?? 0
-        now.builder.adopt(found.rows.filter { whole.contains($0.position) || goesOn && $0.position >= turn }, insteadOf: found.gone, from: builder)
+        now.builder.adopt(
+            found.rows.filter { row in
+                // Of this turn, or of an earlier one and not over.
+                whole.contains(row.position) || goesOn && (row.position >= turn || row.call.map { !$0.isOver || $0.isAsking } ?? false)
+            }, insteadOf: found.gone, from: builder)
         now.unsaved = now.unsaved.filter { !found.gone.contains($0.key) }.merging(Self.byPosition(found.rows)) { $1 }
         now.gone.formUnion(found.gone)
         now.hasStart = now.hasStart || page.isFirst
@@ -233,12 +268,16 @@ public actor MachineStore {
         try Array(rows(of: session, "position > ?2 ORDER BY position ASC", position, limit) { $0 > position }.prefix(limit))
     }
 
+    /// Someone has the conversation on screen. Each `hold` goes with a `release`.
+    public func hold(_ session: String) { holders[session, default: 0] += 1 }
+
     public func context(of session: String) throws -> ContextUse? { try opened(session).builder.context }
     public func commands(of session: String) throws -> [SlashCommand]? { try opened(session).builder.commands }
 
     /// The session is not on screen any more. What the disk did not take comes again from the machine.
     public func release(_ session: String) throws {
-        defer { open[session] = nil }
+        holders[session] = holders[session].map { $0 - 1 }
+        defer { if holders[session] ?? 0 <= 0 { (open[session], holders[session]) = (nil, nil) } }
         try save(session: session)
     }
 
@@ -270,6 +309,12 @@ public actor MachineStore {
             }
             try Self.wipe(db)
         }
+    }
+
+    /// Lets go of the file, so that it can be deleted. Nothing works after this.
+    public func close() {
+        open = [:]
+        db.close()
     }
 
     /// Deletes the file of a machine, with what SQLite keeps beside it.
@@ -363,6 +408,8 @@ public actor MachineStore {
     }
 
     #if DEBUG
+    func spoil(_ session: String) throws { try db.run("UPDATE rows SET body = x'7B' WHERE session = ?", .text(session)) }
+
     /// For tests: a disk without room, as far as SQLite can tell.
     func fill(isFull: Bool = true) throws {
         let pages = try db.query("PRAGMA page_count") { $0.integer(0) }.first ?? 0
@@ -395,14 +442,15 @@ public actor MachineStore {
         guard let place = try stored(session) else { throw Missing() }
         let state = try onDisk { try $0.query("SELECT state FROM sessions WHERE id = ?", .text(session)) { $0.blob(0) } }.first
         // A state that cannot be read is like a row that cannot.
-        let memo = try onDisk { _ in try Self.decode(TranscriptBuilder.Memo.self, from: state ?? Data()) }
+        let memo = try decode(TranscriptBuilder.Memo.self, from: state ?? Data(), of: session)
         var rows = try read(
+            session,
             """
             SELECT body FROM rows WHERE session = ?1 AND position >=
                 coalesce((SELECT max(position) FROM rows WHERE session = ?1 AND is_prompt = 1), 0) ORDER BY position ASC
-            """, .text(session))
+            """)
         for position in memo.loose.reversed() {
-            rows = try read("SELECT body FROM rows WHERE session = ? AND position = ?", .text(session), .integer(position)) + rows
+            rows = try read(session, "SELECT body FROM rows WHERE session = ? AND position = ?", .integer(position)) + rows
         }
         return Open(builder: TranscriptBuilder(after: place.cursor, rows: rows, memo: memo), hasStart: place.hasStart)
     }
@@ -426,7 +474,7 @@ public actor MachineStore {
         if now?.isAnew != true {
             let gone = now?.gone ?? []
             let some = Int64(limit.addingReportingOverflow(gone.count).overflow ? .max : limit + gone.count)
-            let stored = try read("SELECT body FROM rows WHERE session = ?1 AND \(part) LIMIT ?3", .text(session), .integer(border), .integer(some))
+            let stored = try read(session, "SELECT body FROM rows WHERE session = ?1 AND \(part) LIMIT ?3", .integer(border), .integer(some))
             for row in stored where found[row.position] == nil && !gone.contains(row.position) { found[row.position] = row }
         }
         return found.values.sorted { $0.position < $1.position }
@@ -453,19 +501,30 @@ public actor MachineStore {
     }
 
     private func storedRow(_ id: String, of session: String, except gone: Set<Int64>, isFirst: Bool) throws -> TranscriptRow? {
-        let rows = try read("SELECT body FROM rows WHERE session = ? AND key = ? ORDER BY position", .text(session), .text(id))
+        let rows = try read(session, "SELECT body FROM rows WHERE session = ? AND key = ? ORDER BY position", .text(id))
         return isFirst ? rows.first { !gone.contains($0.position) } : rows.last { !gone.contains($0.position) }
     }
 
-    private func read(_ sql: String, _ values: SQLite.Value...) throws -> [TranscriptRow] {
-        try onDisk { db in try db.query(sql, values: values) { try Self.decode(TranscriptRow.self, from: $0.blob(0)) } }
+    private func read(_ session: String, _ sql: String, _ values: SQLite.Value...) throws -> [TranscriptRow] {
+        let found = try onDisk { db in try db.query(sql, values: [.text(session)] + values) { $0.blob(0) } }
+        return try found.map { try decode(TranscriptRow.self, from: $0, of: session) }
     }
 
-    private static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+    /// When a part of a conversation cannot be read, the conversation goes, and nothing else does: not the others, and not
+    /// what was written and not sent.
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data, of session: String) throws -> T {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
-            throw SQLite.Failure(code: 11, message: "a \(type) that cannot be read")
+            open[session] = nil
+            restarts += 1
+            try onAnyDisk { db in
+                try db.transaction {
+                    try db.run("DELETE FROM rows WHERE session = ?", .text(session))
+                    try db.run("UPDATE sessions SET cursor = NULL, has_start = 0, state = NULL WHERE id = ?", .text(session))
+                }
+            }
+            throw Missing()
         }
     }
 }

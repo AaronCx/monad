@@ -51,15 +51,36 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
 
         /// Its number in the log. Nil when only the answer is there.
         public var seq: Int64?
-        /// What was asked. The call itself can say something else by now.
-        public var title: String
+        /// What was asked. The call itself can say something else by now. Nil for what nothing that is here says.
+        public var title: String?
         public var command: String?
+        /// The files that it would change, and where else it reaches.
+        public var files: [String]?
+        public var paths: [String]?
         /// Nil while it is open.
         public var outcome: Outcome?
         /// As monadd writes it: "human", "policy:review", or a device.
         public var by: String?
-        /// The ids of the choices that say yes.
-        var allowing: [String] = []
+        /// The ids of the choices that say yes. Nil when two choices have the same id, so that an answer says nothing.
+        var allowing: [String]? = []
+        /// Nobody cancelled it: its turn ended, and an answer can still come.
+        var isAssumed = false
+
+        /// What the call says now, for what the question does not say itself.
+        mutating func complete(from call: ToolCall) {
+            title = title ?? (call.title.isEmpty ? nil : call.title)
+            command = command ?? call.command
+            files = files ?? (call.changes.isEmpty ? nil : call.changes.map(\.path))
+            paths = paths ?? (call.paths.isEmpty ? nil : call.paths)
+        }
+    }
+
+    struct Answer: Codable, Hashable, Sendable {
+        /// The number of its question, where the log names it.
+        var question: Int64?
+        /// Nil when it was cancelled.
+        var choice: String?
+        var by: String?
     }
 
     public var id: String
@@ -75,6 +96,8 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
     public var paths: [String]
     /// The questions that were asked about it, oldest first.
     public var permissions: [Permission]
+    /// Answers of which the question is not here.
+    var answers: [Answer]
     /// When something of it was left out to save space.
     public var isCut: Bool
     /// What is here is the end of a call that began in a part of the conversation that is not here.
@@ -89,6 +112,7 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         changes = []
         paths = []
         permissions = []
+        answers = []
         isCut = false
     }
 
@@ -101,17 +125,44 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         [.completed, .failed, Self.stopped, Self.unknown].contains(status)
     }
 
-    /// The question that was asked last.
-    public var permission: Permission? { permissions.last }
+    /// The question that was asked last. When there is only an answer, nobody knows what it meant.
+    public var permission: Permission? {
+        permissions.last ?? answers.last.map { Permission(title: title, command: command, outcome: .unclear, by: $0.by) }
+    }
 
     public var isAsking: Bool { permissions.contains { $0.outcome == nil } }
 
-    /// The command that was allowed, when the call says another one now.
+    /// What was allowed, when the call is about another command or about more files now. The text of a change is not
+    /// compared: a tool reports what it did in other pieces than it asked with.
     public var allowedInstead: String? {
-        guard let asked = permissions.last(where: { $0.outcome == .allowed })?.command, let command,
-            !asked.utf8.elementsEqual(command.utf8)
-        else { return nil }
-        return asked
+        guard let asked = permissions.last(where: { $0.outcome == .allowed }) else { return nil }
+        let isSameCommand = command.map { now in asked.command.map { $0.utf8.elementsEqual(now.utf8) } ?? false } ?? true
+        let known = (asked.files ?? []) + (asked.paths ?? []).filter { asked.files?.contains($0) != true }
+        let isMore = !Set(changes.map(\.path)).isSubset(of: known) || !known.isEmpty && !Set(paths).isSubset(of: known)
+        return isSameCommand && !isMore ? nil : asked.command ?? ([asked.title ?? ""] + known).joined(separator: " ")
+    }
+
+    /// Writes an answer to its question, or keeps it until the question is here. With several questions open, and none of
+    /// them named, nobody can say which one it was about.
+    mutating func settle(_ answer: Answer, isOneOfSeveral: Bool = false) {
+        let hasOpen = isAsking
+        let meant = permissions.indices.filter { index in
+            let permission = permissions[index]
+            return (permission.outcome == nil || permission.isAssumed && (!hasOpen || answer.question != nil))
+                && (answer.question == nil || permission.seq == answer.question)
+        }
+        if meant.isEmpty { answers.append(answer) }
+        for index in meant {
+            permissions[index].by = answer.by
+            permissions[index].isAssumed = false
+            permissions[index].outcome =
+                if let choice = answer.choice {
+                    // Only a choice that the question offered as a yes was one.
+                    meant.count > 1 || isOneOfSeveral ? .unclear : permissions[index].allowing.map { $0.contains(choice) ? .allowed : .denied } ?? .unclear
+                } else {
+                    .cancelled
+                }
+        }
     }
 
     /// Characters of output and of one side of a change that are kept. The log on the machine has all of it.
@@ -145,6 +196,12 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
 
     /// Takes in what a later part of the conversation says about the same call.
     mutating func take(_ later: ToolCall) {
+        let asked = later.permissions.map { permission in
+            var permission = permission
+            permission.complete(from: self)
+            return permission
+        }
+        later.answers.forEach { settle($0) }
         if !later.title.isEmpty { title = later.title }
         if later.kind != .other { kind = later.kind }
         if later.status != Self.unknown { status = later.status }
@@ -154,14 +211,14 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         command = later.command ?? command
         purpose = later.purpose ?? purpose
         output = later.output ?? output
-        permissions += later.permissions
+        permissions += asked
         isCut = isCut || later.isCut
     }
 
     /// Its turn is over, and with it everything that was still to come.
     mutating func end() {
         if !isOver { status = Self.stopped }
-        for index in permissions.indices where permissions[index].outcome == nil { permissions[index].outcome = .cancelled }
+        for index in permissions.indices where permissions[index].outcome == nil { (permissions[index].outcome, permissions[index].isAssumed) = (.cancelled, true) }
     }
 
     /// The beginning and the end, because a command's result is at its end.
