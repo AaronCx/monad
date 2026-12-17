@@ -388,7 +388,10 @@ describe("monadd and the app port", () => {
     }
   }, 30_000);
 
-  test("refuses test mode in the default state directory", async () => {
+  // POSIX only: the test moves the default state directory by moving HOME, and whether a runtime's homedir
+  // follows USERPROFILE on Windows is not something this test should depend on. The detection itself runs on
+  // every OS in app-units.test.ts.
+  test.skipIf(process.platform === "win32")("refuses test mode in the default state directory", async () => {
     const fakeHome = mkdtempSync(join(tmpdir(), "monad-app-home-"));
     try {
       mkdirSync(join(fakeHome, ".monad"));
