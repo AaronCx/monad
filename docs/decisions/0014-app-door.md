@@ -108,6 +108,7 @@ The app listener, and nothing else:
 | `GET /app/v1/stream` | device | The machine stream: `hello`, then the sessions and their changes (Reading, below) |
 | `DELETE /app/v1/device` | device | The phone removes itself |
 | `GET /app/v1/sessions` | device | The list of sessions, in pages (milestone 3a) |
+| `GET /app/v1/sessions/:id` | device | The summary of one session, archived or not: a search can find one that no loaded page has (milestone 3a) |
 | `PATCH /app/v1/sessions/:id` | device | Title, pinned, archived (milestone 3a) |
 | `GET /app/v1/sessions/:id/events` | device | A page of a session's log (`before=`), or its stream (`after=`) (milestone 3a) |
 | `GET /app/v1/search` | device | Over titles and what was said (milestone 3a) |
@@ -356,8 +357,9 @@ words, without case or accents (`kind` "title", `firstSeq` and `lastSeq` the ses
 activity, the title as the snippet), because a title a person set is not in the index; then `store.search` with
 at most three hits from one session (decision record 0012), each with its session's title. The query is read
 once, and each title is folded once and kept in memory while it stays the same, whoever changes it: a search of
-10,000 titles took about 3 ms on the development Mac, whatever the query, and the first one, which folds them
-all, about 25 ms.
+10,000 titles took about 3 ms on the development Mac for ordinary queries. The cost grows with the number of
+sessions and with how many words match: titles and queries made to be slow took 20 to 30 ms, and the first
+search, which folds every title, up to 110 ms.
 
 **What goes out.** Every string is well formed: a lone surrogate, which a log holds when JavaScript cut an emoji
 in two, goes out as U+FFFD, in every answer and every event. An event whose row cannot be read goes out without

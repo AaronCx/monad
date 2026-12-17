@@ -322,7 +322,8 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
 - `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`, with the
   device token;
 - with the device token too, what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=`
-  (summaries, newest activity first, at most 100 a page), `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
+  (summaries, newest activity first, at most 100 a page), `GET /app/v1/sessions/<id>` (one summary),
+  `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
   `archived`), `GET /app/v1/sessions/<id>/events?before=<seq|end>&limit=` (a page, the words of a message
   joined, starting where a turn does), `GET /app/v1/sessions/<id>/events?after=<seq>` (every event after it,
   then live, one `event: live` between the two, as `text/event-stream`), `GET /app/v1/search?q=&limit=`. The

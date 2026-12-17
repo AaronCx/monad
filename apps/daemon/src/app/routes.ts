@@ -307,6 +307,20 @@ export const APP_ROUTES: readonly AppRoute[] = [
     },
   },
   {
+    method: "GET",
+    path: "/app/v1/sessions/:id",
+    params: { id: "session-id" },
+    auth: "device",
+    handle(ctx) {
+      const summary = ctx.services.sessions.summary(param(ctx, "id"));
+      if (summary === undefined) {
+        sendError(ctx.res, "not_found");
+      } else {
+        sendJson(ctx.res, 200, summary);
+      }
+    },
+  },
+  {
     method: "PATCH",
     path: "/app/v1/sessions/:id",
     params: { id: "session-id" },

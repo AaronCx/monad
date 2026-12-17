@@ -788,7 +788,9 @@ export class SessionManager {
   /**
    * Subscribes a client: returns the record, the full replay, and every held
    * permission request (all of which are re-delivered to this client, oldest
-   * first, for it to answer in sequence).
+   * first, for it to answer in sequence). Not to be called from a listener of
+   * `watch` or `observe`: an event that still waits to be handed out is in the
+   * replay already, so the client would get it twice.
    */
   attach(id: SessionId, client: SessionClient): AttachResult {
     const record = this.mustGet(id);

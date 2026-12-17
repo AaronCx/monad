@@ -378,6 +378,10 @@ describe("the list, the marks, the pages and the search", () => {
     expect(SessionPageSchema.parse((await phone.send("GET", "/app/v1/sessions")).json).sessions).toEqual([]);
     const archived = SessionPageSchema.parse((await phone.send("GET", "/app/v1/sessions?archived=true")).json);
     expect(archived.sessions.map(({ id }) => id)).toEqual([record.id]);
+    const alone = await phone.send("GET", `/app/v1/sessions/${record.id}`);
+    expect(alone.status).toBe(200);
+    expect(SessionSummarySchema.parse(alone.json)).toEqual(archived.sessions[0] as (typeof archived.sessions)[0]);
+    expect((await phone.send("GET", `/app/v1/sessions/${Bun.randomUUIDv7()}`)).status).toBe(404);
     expect((await patch({ title: null, archived: false })).json).toMatchObject({ title: "the first prompt", archived: false });
     for (const body of [{ title: "‮\u0007" }, { title: 3 }, { cwd: "/" }, "not json"]) {
       expect({ body, status: (await patch(body)).status }).toEqual({ body, status: 400 });
