@@ -4,6 +4,7 @@ import {
   type DeviceRecord,
   DeviceStore,
   ensureAppConfig,
+  Projects,
   readAppConfig,
   type SessionManager,
   type SessionStore,
@@ -20,6 +21,7 @@ import { APP_ROUTES, type AppRoute, type AppServices, type StreamKind } from "./
 import { type AppServer, createAppServer } from "./server.ts";
 import { AppSessions } from "./sessions.ts";
 import { type EventStreamDeps, KEEPALIVE_MS, openMachineStream } from "./stream.ts";
+import { AppWriting } from "./writing.ts";
 
 export interface AppDoorOptions {
   /** monad's database; the door opens its own handle on it. */
@@ -37,6 +39,12 @@ export interface AppDoorOptions {
   /** The sessions a phone reads: monadd's own manager and store. */
   manager: SessionManager;
   store: SessionStore;
+  /** The registered folders (milestone 3b); over the same store with the real file system by default. */
+  projects?: Projects;
+  /** The native backends providers.json configures (main.ts reads it); none by default. */
+  nativeBackends?: () => Array<{ id: string; model: string }>;
+  /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
+  env?: Record<string, string | undefined>;
   /** For tests: how long the machine stream waits between two news of one session (500 ms). */
   machineFeedIntervalMs?: number;
   /** For tests: what may wait for a stream in monadd before it is cut off, and what goes to a connection at a time. */
@@ -74,6 +82,8 @@ export class AppDoor {
   readonly logStreams = new DeviceConnections();
   readonly pairings: PairingBook;
   readonly sessions: AppSessions;
+  readonly writing: AppWriting;
+  readonly projects: Projects;
   readonly feed: MachineFeed;
   private server: AppServer | undefined;
   private listeningPort: number | undefined;
@@ -87,7 +97,17 @@ export class AppDoor {
   constructor(private readonly options: AppDoorOptions) {
     this.log = options.log ?? ((line) => console.log(line));
     this.devices = new DeviceStore({ dbPath: options.dbPath });
-    this.sessions = new AppSessions(options.manager, options.store);
+    this.projects = options.projects ?? new Projects(options.store, { env: options.env });
+    this.sessions = new AppSessions(options.manager, options.store, this.projects);
+    this.writing = new AppWriting({
+      manager: options.manager,
+      store: options.store,
+      projects: this.projects,
+      devices: this.devices,
+      sessions: this.sessions,
+      nativeBackends: options.nativeBackends,
+      env: options.env,
+    });
     this.feed = new MachineFeed(options.manager, this.sessions, { intervalMs: options.machineFeedIntervalMs });
     this.pairings = new PairingBook({
       devices: this.devices,
@@ -250,6 +270,7 @@ export class AppDoor {
       pairings: this.pairings,
       nonces: this.nonces,
       sessions: this.sessions,
+      writing: this.writing,
       streamCount: (deviceId, kind) => (kind === "machine" ? this.streams : this.logStreams).count(deviceId),
       openMachineStream: (req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string) => {
         openMachineStream(req, res, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine"));

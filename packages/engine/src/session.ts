@@ -992,6 +992,11 @@ export class SessionManager {
     return { held: this.store.writing.held(id), prompts: this.store.writing.queue(id) };
   }
 
+  /** The sessions that have messages waiting. */
+  queuedSessions(): SessionId[] {
+    return this.store.writing.queuedSessions();
+  }
+
   /**
    * Takes a waiting message back: it never runs, and a repeat of its id does not queue it again. Taking one back
    * is a person deciding about the queue, so a queue that waited for one goes on with the rest. Throws

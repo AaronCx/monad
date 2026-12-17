@@ -5,34 +5,45 @@ import {
   type AppErrorCode,
   AppUpdateSessionRequestSchema,
   type ChallengeResponse,
+  EmptyBodySchema,
   type EventsQuery,
   EventsQuerySchema,
   LOG_STREAMS_PER_DEVICE,
   MACHINE_STREAMS_PER_DEVICE,
   type MachineResponse,
+  NewPromptSchema,
+  NewSessionSchema,
   type PairResponse,
   PairRequestSchema,
   PairTokenRequestSchema,
+  PromptIdSchema,
   type SearchQuery,
   SearchQuerySchema,
   SessionIdSchema,
   type SessionsQuery,
   SessionsQuerySchema,
+  sha256Hex,
+  WRITE_BODY_LIMIT_BYTES,
 } from "@aaroncx/protocol";
 import { sendError, sendJson } from "./http.ts";
 import type { NonceBook } from "./nonces.ts";
 import type { PairingBook } from "./pairing.ts";
 import type { AppSessions } from "./sessions.ts";
+import type { AppWriting, Outcome } from "./writing.ts";
 
 /**
  * Who may call a route, and whether the dispatcher checks a signature before the handler runs:
  * - "pairing": no device token; exists only while a pairing is live (POST /app/v1/pair).
  * - "pairing+signature": the same, signed by the key that took the pairing (POST /app/v1/pair/token).
  * - "device": a device token, and the login seen at pairing.
- * - "device+signature": that, and a signature by the device's key. No route of milestones 2 and 3a needs it;
- *   answers, starts and messages to a fix session will (decision record 0014, D4).
+ * - "device+signature": that, and a signature by the device's key: a start (milestone 3b), and later answers
+ *   (decision record 0014, D4).
+ * - "device+signature-in-fix": a device token, and a signature by the device's key when the route's
+ *   `signatureWhen` says so for the request: a message to a session that is in fix mode at that moment (D4).
+ *   Without the signature's headers it is refused with its own code, "signature_required", so the phone can
+ *   sign and send it again.
  */
-export type RouteAuth = "pairing" | "pairing+signature" | "device" | "device+signature";
+export type RouteAuth = "pairing" | "pairing+signature" | "device" | "device+signature" | "device+signature-in-fix";
 
 /** The kinds of streams a device holds, each with a cap of its own. */
 export type StreamKind = "machine" | "log";
@@ -50,6 +61,7 @@ export interface AppServices {
   pairings: PairingBook;
   nonces: NonceBook;
   sessions: AppSessions;
+  writing: AppWriting;
   /** How many streams of a kind a device holds now. */
   streamCount(deviceId: string, kind: StreamKind): number;
   openMachineStream(req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string): void;
@@ -76,7 +88,7 @@ export interface RouteContext {
 }
 
 /** The kinds of path parameters: one segment each, of one character class, never decoded. */
-export type ParamKind = "session-id";
+export type ParamKind = "session-id" | "prompt-id";
 
 /** The part of a zod schema the dispatcher uses; the daemon does not depend on zod itself. */
 export interface Schema<T> {
@@ -98,6 +110,13 @@ export interface AppRoute {
    */
   query?: Schema<unknown>;
   auth: RouteAuth;
+  /**
+   * For "device+signature-in-fix": whether this request must be signed, asked by the dispatcher once the body has
+   * arrived, right before the handler, which then runs in the same step.
+   */
+  signatureWhen?: (params: Record<string, string>, services: AppServices) => boolean;
+  /** A body larger than the listener's 64 KiB that this route takes (a message's text). */
+  bodyLimitBytes?: number;
   /** May be async: the dispatcher awaits it, so a failure later is still answered 500 and logged without its text. */
   handle(ctx: RouteContext): void | Promise<void>;
 }
@@ -105,6 +124,8 @@ export interface AppRoute {
 const PARAM_SHAPES: Record<ParamKind, (segment: string) => boolean> = {
   // The characters of a UUID only, and then the form of one: no "%", ".", "/" or empty segment gets near a handler.
   "session-id": (segment) => /^[0-9A-Fa-f-]{36}$/.test(segment) && SessionIdSchema.safeParse(segment).success,
+  // A message's id: the characters of PromptIdSchema only, which a path carries as they are.
+  "prompt-id": (segment) => PromptIdSchema.safeParse(segment).success,
 };
 
 /**
@@ -196,6 +217,15 @@ function device(ctx: RouteContext): DeviceRecord {
   return ctx.device;
 }
 
+/** An action's answer: 200 with its value, or the refusal of its code. */
+function answer<T>(ctx: RouteContext, outcome: Outcome<T>): void {
+  if (outcome.ok) {
+    sendJson(ctx.res, 200, outcome.value);
+  } else {
+    sendError(ctx.res, outcome.code);
+  }
+}
+
 function param(ctx: RouteContext, name: string): string {
   const value = ctx.params[name];
   if (value === undefined) {
@@ -268,6 +298,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
         platform: process.platform,
         version: ctx.services.version,
         capabilities: [...APP_CAPABILITIES],
+        backends: ctx.services.writing.backends(),
       };
       sendJson(ctx.res, 200, body);
     },
@@ -377,6 +408,83 @@ export const APP_ROUTES: readonly AppRoute[] = [
     handle(ctx) {
       const query = ctx.query as SearchQuery;
       sendJson(ctx.res, 200, { hits: ctx.services.sessions.search(query.q, query.limit) });
+    },
+  },
+  // Milestone 3b: writing.
+  {
+    method: "GET",
+    path: "/app/v1/projects",
+    auth: "device",
+    async handle(ctx) {
+      sendJson(ctx.res, 200, await ctx.services.writing.projectList());
+    },
+  },
+  {
+    method: "POST",
+    path: "/app/v1/sessions",
+    auth: "device+signature",
+    bodyLimitBytes: WRITE_BODY_LIMIT_BYTES,
+    async handle(ctx) {
+      const body = parseBody(ctx, NewSessionSchema);
+      if (!body) {
+        return;
+      }
+      answer(ctx, await ctx.services.writing.start(device(ctx), body, sha256Hex(ctx.body)));
+    },
+  },
+  {
+    method: "POST",
+    path: "/app/v1/sessions/:id/prompt",
+    params: { id: "session-id" },
+    auth: "device+signature-in-fix",
+    signatureWhen: (params, services) => params.id !== undefined && services.sessions.modeOf(params.id) === "fix",
+    bodyLimitBytes: WRITE_BODY_LIMIT_BYTES,
+    handle(ctx) {
+      const body = parseBody(ctx, NewPromptSchema);
+      if (!body) {
+        return;
+      }
+      answer(ctx, ctx.services.writing.prompt(device(ctx), param(ctx, "id"), body));
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/sessions/:id/queue",
+    params: { id: "session-id" },
+    auth: "device",
+    handle(ctx) {
+      answer(ctx, ctx.services.writing.queue(param(ctx, "id")));
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/app/v1/sessions/:id/queue/:promptId",
+    params: { id: "session-id", promptId: "prompt-id" },
+    auth: "device",
+    handle(ctx) {
+      answer(ctx, ctx.services.writing.withdraw(device(ctx), param(ctx, "id"), param(ctx, "promptId")));
+    },
+  },
+  {
+    method: "POST",
+    path: "/app/v1/sessions/:id/cancel",
+    params: { id: "session-id" },
+    auth: "device",
+    async handle(ctx) {
+      if (parseBody(ctx, EmptyBodySchema)) {
+        answer(ctx, await ctx.services.writing.cancel(device(ctx), param(ctx, "id")));
+      }
+    },
+  },
+  {
+    method: "POST",
+    path: "/app/v1/sessions/:id/close",
+    params: { id: "session-id" },
+    auth: "device",
+    async handle(ctx) {
+      if (parseBody(ctx, EmptyBodySchema)) {
+        answer(ctx, await ctx.services.writing.close(device(ctx), param(ctx, "id")));
+      }
     },
   },
 ];

@@ -25,6 +25,7 @@ import {
 } from "./daemon.ts";
 import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
+import { cmdProject } from "./project.ts";
 import { Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
 
@@ -45,7 +46,8 @@ function usage(): string {
     "             [--trust | --no-trust] [--install]",
     "  checks [--staged | --base <ref>] run the checks here, no session",
     "         [--only a,b] [--full] [--json] [--untrusted]",
-    "  gc [--older-than 7d]             remove closed sessions' worktrees",
+    "  gc [--older-than 7d]             remove closed sessions' worktrees (a copy",
+    "                                   of a folder only when it holds no work)",
     "  ls                               list sessions",
     "  daemon start|stop|status         manage monadd",
     "  device pair [--name <text>]      pair a phone: it scans a code, you type here",
@@ -56,6 +58,11 @@ function usage(): string {
     "         [--app-port N]            Tailscale network (tailscale serve, port",
     "                                   7443); asks first",
     "  device unexpose                  undo expose",
+    "  project add <folder> [--name <text>]",
+    "                                   let paired phones start and write to",
+    "                                   sessions in this git repository",
+    "  project list                     the registered folders",
+    "  project remove <name or id>      phones can no longer write there",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
     "  exec --backend native:<p>/<m>    one native session in this process, no",
     "       [--policy sandbox]          daemon; the instruction is the text, - for",
@@ -371,6 +378,9 @@ try {
       break;
     case "device":
       process.exit(await cmdDevice(rest));
+      break;
+    case "project":
+      process.exit(await cmdProject(rest));
       break;
     case "acp-stdio":
       await cmdAcpStdio();
