@@ -421,8 +421,11 @@ proxy, with Bun 1.3.10 and 1.3.14.
   The check sits where the CLI makes the address of monadd (`daemonUrl` in `apps/cli/src/daemon.ts`).
 - It is the check native sessions and checks calls had, `refuseProxy`, now in
   `packages/engine/src/proxy.ts`. It had a gap, closed for all three: with `http_proxy` set but empty,
-  Bun 1.3.14 goes on to `HTTP_PROXY`, and the check did not. All 144 combinations of the four variables
-  unset, empty or set were compared with what both Bun releases do: none reaches the proxy unrefused.
+  Bun 1.3.14 goes on to `HTTP_PROXY`, and the check did not. The security check of this change found a
+  second one: a no-break space before the host in `NO_PROXY`, as pasted text has, which Bun does not trim
+  and the check did. Compared with what both Bun releases do in 144 combinations of the four variables
+  (the proxies unset, empty or set; the lists also naming another host or this one), and in about 90
+  other spellings: no request reaches the proxy unrefused.
 - A `.env` file in the folder monad runs in cannot set a proxy for the released programs, which are built
   not to read one. Run from source, Bun reads it, and the check sees it.
 

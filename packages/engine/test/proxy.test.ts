@@ -8,6 +8,9 @@ describe("refuseProxy", () => {
     [LOCAL, { HTTP_PROXY: proxy }, "127.0.0.1"],
     [LOCAL, { http_proxy: proxy, NO_PROXY: "localhost,example.com" }, "127.0.0.1"],
     [LOCAL, { HTTP_PROXY: proxy, no_proxy: "", NO_PROXY: "127.0.0.1" }, "127.0.0.1"], // Bun reads the first only.
+    [LOCAL, { HTTP_PROXY: proxy, NO_PROXY: "x.org,\u00a0127.0.0.1" }, "127.0.0.1"], // Pasted; Bun keeps it in the name.
+    [LOCAL, { HTTP_PROXY: proxy, NO_PROXY: "\u2003*" }, "127.0.0.1"],
+    [LOCAL, { HTTP_PROXY: proxy, NO_PROXY: "x.org,\t127.0.0.1 " }, undefined],
     [LOCAL, { http_proxy: "", HTTP_PROXY: proxy }, "127.0.0.1"], // Bun 1.3.14 goes on to the second.
     ["http://127.0.0.1:9", { HTTP_PROXY: proxy }, "127.0.0.1"], // As the CLI writes the address of monadd.
     ["http://localhost:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1" }, "localhost"],
