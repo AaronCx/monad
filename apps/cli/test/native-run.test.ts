@@ -136,6 +136,23 @@ test.skipIf(process.platform === "win32")("attach to a held question leaves the 
   }
 }, 60_000);
 
+test.skipIf(process.platform === "win32")("a question whose window was closed comes to a window that is already attached", async () => {
+  const first = inTerminal(["run", "--backend", fake.backend]);
+  await waitFor(() => first.screen().includes("> "), "the prompt");
+  first.press("perm please\r");
+  await waitFor(() => first.screen().includes("press 1-2, or q to cancel: "), "the question");
+  const id = /session: (\S+)/.exec(first.screen())?.[1] as string;
+  const next = inTerminal(["attach", id]);
+  await waitFor(() => next.screen().includes("--- live ---"), "the second window");
+  expect(next.screen()).not.toContain("permission requested:"); // The first one is being asked.
+  first.proc.kill("SIGKILL");
+  await waitFor(() => next.screen().includes("press 1-2, or q to cancel: "), "the question in the second window");
+  next.press("1");
+  await waitFor(() => next.screen().includes("permission outcome: allowed"), "the turn to go on");
+  next.proc.kill("SIGKILL");
+  await next.proc.exited;
+}, 30_000);
+
 test.skipIf(process.platform === "win32")("a replay that lost an update does not keep the question from being asked", async () => {
   const home = join(root, "newer-home");
   mkdirSync(home, { mode: 0o700 });

@@ -154,6 +154,28 @@ describe("InteractivePermissionPolicy", () => {
     expect(await held).toEqual(ALLOW);
   });
 
+  test("an answer that cannot be recorded is an error for the vendor, not an answer", async () => {
+    const { hooks } = makeHooks();
+    const broken = { ...hooks, persistResolved: () => { throw new Error("store closed"); } };
+    const forwarded = new InteractivePermissionPolicy(broken);
+    expect(await forwarded.request(SESSION_ID, makePermissionRequest(), answeringClient(ALLOW)).catch(String)).toBe("Error: store closed");
+    const policy = new InteractivePermissionPolicy(broken);
+    const held = policy.request(SESSION_ID, makePermissionRequest(), undefined).catch(String);
+    policy.deliverPending(SESSION_ID, answeringClient(ALLOW));
+    expect(await held).toBe("Error: store closed");
+  });
+
+  test("a request without a tool call id gets one in the log only when it is held", async () => {
+    const { hooks, log } = makeHooks();
+    const policy = new InteractivePermissionPolicy(hooks);
+    const params = { ...makePermissionRequest(), toolCall: { toolCallId: "" } };
+    await policy.request(SESSION_ID, params, answeringClient(ALLOW));
+    const held = policy.request(SESSION_ID, params, undefined);
+    policy.deliverPending(SESSION_ID, answeringClient(ALLOW));
+    await held;
+    expect(log.metas.map(({ toolCallId }) => toolCallId)).toEqual([undefined, expect.stringMatching(/^monad-pending-/)]);
+  });
+
   test("cancel resolves a held request with a cancelled outcome", async () => {
     const { hooks, log } = makeHooks();
     const policy = new InteractivePermissionPolicy(hooks);

@@ -1,0 +1,234 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import type { BackendHooks, SessionClient } from "../src/index.ts";
+import { SessionManager, SessionStore } from "../src/index.ts";
+
+/**
+ * Who is asked a permission question, and for how long: a client's connection can die while it is asked, and a
+ * turn can be cancelled while it is. Through the real SessionManager, whose attach, detach and cancel are what
+ * the policy has to agree with. Every client here is one connection.
+ */
+
+const YES: RequestPermissionResponse = { outcome: { outcome: "selected", optionId: "yes" } };
+const CANCELLED: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
+
+const question = (toolCallId: string): RequestPermissionRequest => ({
+  sessionId: "vendor-session",
+  toolCall: { toolCallId, title: toolCallId, kind: "execute", rawInput: { command: toolCallId } },
+  options: [
+    { optionId: "yes", name: "Yes", kind: "allow_once" },
+    { optionId: "no", name: "No", kind: "reject_once" },
+  ],
+});
+
+interface Client extends SessionClient {
+  asked: string[];
+  answer(toolCallId: string, response?: RequestPermissionResponse): void;
+  /** What a closed connection does to the questions on it. */
+  fail(): void;
+}
+
+function client(): Client {
+  const open = new Map<string, { resolve(r: RequestPermissionResponse): void; reject(e: Error): void }>();
+  const asked: string[] = [];
+  return {
+    asked,
+    onEvent() {},
+    requestPermission(params) {
+      const id = params.toolCall.toolCallId;
+      asked.push(id);
+      return new Promise((resolve, reject) => open.set(id, { resolve, reject }));
+    },
+    answer: (id, response = YES) => open.get(id)?.resolve(response),
+    fail: () => open.forEach(({ reject }) => reject(new Error("connection closed"))),
+  };
+}
+
+const stores: SessionStore[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) {
+    store.close();
+  }
+});
+
+/** Every turn asks the questions its prompt names, all at once, and ends with their answers or when cancelled. */
+async function setup() {
+  const store = new SessionStore({ dbPath: ":memory:" });
+  stores.push(store);
+  const answers: [string, RequestPermissionResponse][] = [];
+  let stop = () => {};
+  const createBackend = (_record: unknown, hooks: BackendHooks) => ({
+    prompt: async ({ prompt }: { prompt: { type: string; text?: string }[] }) => {
+      const stopped = new Promise<void>((resolve) => {
+        stop = resolve;
+      });
+      const ids = (prompt[0]?.text ?? "").split(" ");
+      const asking = ids.map(async (id) => {
+        answers.push([id, await hooks.requestPermission(question(id))]);
+      });
+      await Promise.race([Promise.all(asking), stopped]);
+      return { stopReason: "end_turn" as const };
+    },
+    cancel: async () => stop(),
+    close: async () => {
+      stop();
+      await Bun.sleep(1); // As a real one waits for its process: the turn has ended by then.
+    },
+  });
+  const manager = new SessionManager({ store, createBackend });
+  const { id } = await manager.create({ cwd: process.cwd() });
+  const logged = (kind: string) => store.replay(id).filter((event) => event.kind === kind);
+  return {
+    manager,
+    id,
+    answers,
+    status: () => manager.get(id)?.status,
+    ask: (text: string, from?: SessionClient) =>
+      manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text }] }, from),
+    requested: () => logged("permission_requested").length,
+    resolved: () => logged("permission_resolved").map(({ payload }) => payload as Record<string, unknown>),
+    attached: (one = client()) => {
+      manager.attach(id, one);
+      return one;
+    },
+  };
+}
+const settle = () => Bun.sleep(5);
+
+describe("a client whose connection dies while it is asked", () => {
+  // monadd sees the failed request and the closed connection in either order.
+  test.each(["the request fails first", "it is detached first"])("hands the question to one already attached: %s", async (order) => {
+    const { manager, id, ask, attached, status, answers, requested, resolved } = await setup();
+    const [first, second] = [attached(), attached()];
+    const turn = ask("one", first);
+    await settle();
+    expect([first.asked, second.asked, status()]).toEqual([["one"], [], "running"]);
+    if (order === "it is detached first") {
+      manager.detach(id, first);
+    }
+    first.fail();
+    await settle();
+    manager.detach(id, first);
+    expect([second.asked, status()]).toEqual([["one"], "waiting_for_permission"]);
+    second.answer("one");
+    await turn;
+    expect([answers, status()]).toEqual([[["one", YES]], "idle"]);
+    // One question and one answer, whoever saw it.
+    expect([requested(), resolved()]).toEqual([1, [expect.objectContaining({ by: "human", toolCallId: "one", ...YES })]]);
+  });
+
+  test("the most recently active one is asked next", async () => {
+    const { manager, id, ask, attached } = await setup();
+    const [first, second, active, last] = [attached(), attached(), attached(), attached()];
+    const turn = ask("one", first);
+    await settle();
+    manager.markActive(id, active);
+    first.fail();
+    await settle();
+    expect([second.asked, active.asked, last.asked]).toEqual([[], ["one"], []]);
+    active.answer("one");
+    await turn;
+  });
+
+  test("goes round every client once, and is then held for the next to attach", async () => {
+    const { ask, attached, status, answers } = await setup();
+    // They stay attached and fail: an editor that cannot answer permission requests does that every time.
+    const [first, second, third] = [attached(), attached(), attached()];
+    const turn = ask("one", first);
+    for (const each of [first, second, third, first, second, third]) {
+      await settle();
+      each.fail();
+    }
+    await settle();
+    expect([first.asked, second.asked, third.asked, status()]).toEqual([["one"], ["one"], ["one"], "waiting_for_permission"]);
+    const later = attached();
+    expect(later.asked).toEqual(["one"]);
+    later.answer("one");
+    await turn;
+    expect(answers).toEqual([["one", YES]]);
+  });
+
+  test("hands on a held question it was offered when it attached", async () => {
+    const { ask, attached, answers } = await setup();
+    const turn = ask("one");
+    await settle();
+    const [second, third] = [attached(), attached()];
+    expect([second.asked, third.asked]).toEqual([["one"], ["one"]]);
+    const fourth = client();
+    second.fail();
+    third.fail();
+    await settle();
+    attached(fourth);
+    expect(fourth.asked).toEqual(["one"]);
+    fourth.answer("one");
+    await turn;
+    expect(answers).toEqual([["one", YES]]);
+  });
+
+  test("hands on each of two questions, and the session waits until the last answer", async () => {
+    const { ask, attached, status, answers } = await setup();
+    const [first, second] = [attached(), attached()];
+    const turn = ask("one two", first);
+    await settle();
+    first.fail();
+    await settle();
+    expect(second.asked).toEqual(["one", "two"]);
+    second.answer("two");
+    await settle();
+    expect(status()).toBe("waiting_for_permission");
+    second.answer("one");
+    await turn;
+    expect(answers.map(([id]) => id)).toEqual(["two", "one"]);
+  });
+});
+
+describe("a turn cancelled while a client is asked", () => {
+  test("ends the question: the log says cancelled, and a late answer does nothing", async () => {
+    const { manager, id, ask, attached, status, answers, resolved } = await setup();
+    const first = attached();
+    const turn = ask("one", first);
+    await settle();
+    await manager.cancel(id);
+    await turn;
+    first.answer("one");
+    await settle();
+    expect([answers, status()]).toEqual([[["one", CANCELLED]], "idle"]);
+    expect(resolved()).toEqual([{ ...CANCELLED, by: "human", toolCallId: "one", message: "cancelled" }]);
+  });
+
+  test("does not bring the question back when its client dies later", async () => {
+    const { manager, id, ask, attached, status } = await setup();
+    const [first, second] = [attached(), attached()];
+    const turn = ask("dead", first);
+    await settle();
+    await manager.cancel(id);
+    await turn;
+    first.fail();
+    manager.detach(id, first);
+    await settle();
+    const later = attached();
+    expect([second.asked, later.asked, status()]).toEqual([[], [], "idle"]);
+    // The next question is held and shown as any other: the dead one left nothing behind.
+    manager.detach(id, second);
+    manager.detach(id, later);
+    const next = ask("live");
+    await settle();
+    expect(status()).toBe("waiting_for_permission");
+    const last = attached();
+    expect(last.asked).toEqual(["live"]);
+    last.answer("live");
+    await next;
+  });
+
+  test("closing the session does the same", async () => {
+    const { manager, id, ask, attached, answers, status } = await setup();
+    const first = attached();
+    const turn = ask("one", first).catch(() => {});
+    await settle();
+    await manager.close(id);
+    first.fail();
+    await turn;
+    await settle();
+    expect([answers, status()]).toEqual([[["one", CANCELLED]], "closed"]);
+  });
+});

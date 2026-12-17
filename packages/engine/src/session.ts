@@ -338,6 +338,11 @@ export class SessionManager {
       setStatus: (id, status) => {
         this.store.setStatus(id, status);
       },
+      nextClient: (id, asked) => {
+        const live = this.live.get(id);
+        const others = [...(live?.subscribers ?? [])].filter((client) => !asked.has(client));
+        return others.find((client) => client === live?.lastActive) ?? others.at(-1);
+      },
     };
     const createPolicy =
       options.createPolicy ??

@@ -39,6 +39,15 @@ export interface PermissionPolicyHooks {
     meta: PermissionResolutionMeta,
   ): void;
   setStatus(sessionId: SessionId, status: "running" | "waiting_for_permission"): void;
+  /**
+   * An attached client that is not in `asked`, the most recently active one
+   * first, if any. Without this hook a question whose client is gone waits
+   * for the next one to attach.
+   */
+  nextClient?(
+    sessionId: SessionId,
+    asked: ReadonlySet<PermissionClient>,
+  ): PermissionClient | undefined;
 }
 
 export interface PermissionPolicy {
@@ -70,21 +79,34 @@ export interface PermissionPolicy {
   /** Every held request for a session, oldest first. */
   pendingRequests(sessionId: SessionId): RequestPermissionRequest[];
 
-  /** Resolves every held request with a cancelled outcome (session/cancel). */
+  /**
+   * Resolves every open request with a cancelled outcome (session/cancel):
+   * the held ones, and those a client is being asked right now.
+   */
   cancel(sessionId: SessionId): void;
 }
 
 interface PendingPermission {
   /**
-   * The key this request is held under inside its session's map: the ACP
+   * The key this request is kept under inside its session's map: the ACP
    * toolCallId when the request has one, otherwise a synthetic id minted
-   * here. Also what lands in the resolution's meta.toolCallId, so a request
-   * with no id of its own still has SOMETHING to join a transcript on.
+   * here. Also what lands in a held request's resolution meta.toolCallId, so
+   * a request with no id of its own still has SOMETHING to join a transcript
+   * on.
    */
   key: string;
   params: RequestPermissionRequest;
+  /**
+   * False while the client it was forwarded to is being asked. True from the
+   * moment there is none, or that one failed: the session then waits for it,
+   * and every client that attaches is offered it, until it is settled.
+   */
+  held: boolean;
+  /** Every client that was asked. None is handed the same request again. */
+  asked: Set<PermissionClient>;
   settled: boolean;
   resolve: (response: RequestPermissionResponse) => void;
+  reject: (error: unknown) => void;
 }
 
 const CANCELLED: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
@@ -126,6 +148,13 @@ function metaFor(
  * cancelled. This is the seed of answering from a phone later: the waiting
  * path is real, not a timeout.
  *
+ * A request is open from the moment it arrives until it is settled, once: by
+ * the first answer, or by a cancel. A client that fails while it is asked
+ * (its connection died, or it cannot answer such requests) hands the request
+ * to the next attached client that has not been asked, and it is held from
+ * then on. A cancel settles what is on a client's screen too; whatever that
+ * client says later changes nothing.
+ *
  * A session holds MANY requests at once, keyed by toolCallId. Claude issues
  * tool calls in parallel, so two forwards can be in flight inside one turn
  * (two non-allowlisted executes in fix mode, two edits with no locations);
@@ -160,24 +189,24 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     if (!this.skipPersistRequested) {
       this.hooks.persistRequested(sessionId, params);
     }
-    if (client) {
-      try {
-        const response = await client.requestPermission(params);
-        this.hooks.persistResolved(sessionId, response, metaFor("human", params, response));
-        return response;
-      } catch {
-        // The client vanished mid-question. Fall through to the waiting path.
+    const open = this.openFor(sessionId);
+    const key = this.keyFor(params, open);
+    return new Promise<RequestPermissionResponse>((resolve, reject) => {
+      const entry: PendingPermission = {
+        key,
+        params,
+        held: false,
+        asked: new Set(),
+        settled: false,
+        resolve,
+        reject,
+      };
+      open.set(key, entry);
+      if (client) {
+        this.ask(sessionId, entry, client);
+      } else {
+        this.hold(sessionId, entry);
       }
-    }
-    const held = this.holdFor(sessionId);
-    // Only the FIRST hold moves the session; a second concurrent request
-    // finds it already waiting_for_permission and leaves it there.
-    if (held.size === 0) {
-      this.hooks.setStatus(sessionId, "waiting_for_permission");
-    }
-    const key = this.keyFor(params, held);
-    return new Promise<RequestPermissionResponse>((resolve) => {
-      held.set(key, { key, params, settled: false, resolve });
     });
   }
 
@@ -185,22 +214,11 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     sessionId: SessionId,
     client: PermissionClient,
   ): RequestPermissionRequest[] {
-    const held = this.pending.get(sessionId);
-    if (!held) {
-      return [];
-    }
-    // Snapshot first: settling mutates the map while this iterates, and an
+    // A snapshot: settling mutates the map while this iterates, and an
     // answer can land synchronously.
-    const entries = [...held.values()].filter((entry) => !entry.settled);
+    const entries = this.heldEntries(sessionId);
     for (const entry of entries) {
-      client
-        .requestPermission(entry.params)
-        .then((response) => {
-          this.settle(sessionId, entry, response, "running");
-        })
-        .catch(() => {
-          // This client vanished too; the request stays held for the next one.
-        });
+      this.ask(sessionId, entry, client);
     }
     return entries.map((entry) => entry.params);
   }
@@ -210,22 +228,18 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
   }
 
   pendingRequests(sessionId: SessionId): RequestPermissionRequest[] {
-    const held = this.pending.get(sessionId);
-    if (!held) {
-      return [];
-    }
-    return [...held.values()].filter((entry) => !entry.settled).map((entry) => entry.params);
+    return this.heldEntries(sessionId).map((entry) => entry.params);
   }
 
   cancel(sessionId: SessionId): void {
-    const held = this.pending.get(sessionId);
-    if (!held) {
+    const open = this.pending.get(sessionId);
+    if (!open) {
       return;
     }
     // Status is left to the caller: session/cancel ends the turn and the
     // manager sets the session idle.
     this.pending.delete(sessionId);
-    for (const entry of held.values()) {
+    for (const entry of open.values()) {
       if (entry.settled) {
         continue;
       }
@@ -233,14 +247,60 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
       this.hooks.persistResolved(
         sessionId,
         CANCELLED,
-        metaFor("human", entry.params, CANCELLED, "cancelled", entry.key),
+        metaFor("human", entry.params, CANCELLED, "cancelled", entry.held ? entry.key : undefined),
       );
       entry.resolve(CANCELLED);
     }
   }
 
-  /** The session's pending map, created on first use. */
-  private holdFor(sessionId: SessionId): Map<string, PendingPermission> {
+  /** Asks one client. Its first answer settles the request, and its failure passes the request on. */
+  private ask(sessionId: SessionId, entry: PendingPermission, client: PermissionClient): void {
+    entry.asked.add(client);
+    const answered = async (): Promise<void> => {
+      let response: RequestPermissionResponse;
+      try {
+        response = await client.requestPermission(entry.params);
+      } catch {
+        this.passOn(sessionId, entry);
+        return;
+      }
+      this.settle(sessionId, entry, response);
+    };
+    // What can still throw is the hooks (a store that is gone). The vendor
+    // then gets an error, never an answer nobody recorded.
+    answered().catch((error) => entry.reject(error));
+  }
+
+  private passOn(sessionId: SessionId, entry: PendingPermission): void {
+    if (entry.settled) {
+      return;
+    }
+    this.hold(sessionId, entry);
+    const next = this.hooks.nextClient?.(sessionId, entry.asked);
+    if (next) {
+      this.ask(sessionId, entry, next);
+    }
+  }
+
+  private hold(sessionId: SessionId, entry: PendingPermission): void {
+    if (entry.held) {
+      return;
+    }
+    // Only the FIRST hold moves the session; a second concurrent request
+    // finds it already waiting_for_permission and leaves it there.
+    const first = this.heldEntries(sessionId).length === 0;
+    entry.held = true;
+    if (first) {
+      this.hooks.setStatus(sessionId, "waiting_for_permission");
+    }
+  }
+
+  private heldEntries(sessionId: SessionId): PendingPermission[] {
+    return [...(this.pending.get(sessionId)?.values() ?? [])].filter((entry) => entry.held && !entry.settled);
+  }
+
+  /** The session's map of open requests, created on first use. */
+  private openFor(sessionId: SessionId): Map<string, PendingPermission> {
     const existing = this.pending.get(sessionId);
     if (existing) {
       return existing;
@@ -251,19 +311,19 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
   }
 
   /**
-   * The key one request is held under. The ACP toolCallId when there is one
+   * The key one request is kept under. The ACP toolCallId when there is one
    * and it is free; otherwise a synthetic id, which keeps a request with no
-   * id (or a duplicate one) held rather than evicting the request it would
+   * id (or a duplicate one) open rather than evicting the request it would
    * have collided with. The synthetic id is unique within this daemon run and
    * is written into the resolution meta, so the transcript can still tell two
    * anonymous requests apart.
    */
   private keyFor(
     params: RequestPermissionRequest,
-    held: Map<string, PendingPermission>,
+    open: Map<string, PendingPermission>,
   ): string {
     const toolCallId = params.toolCall?.toolCallId;
-    if (typeof toolCallId === "string" && toolCallId.length > 0 && !held.has(toolCallId)) {
+    if (typeof toolCallId === "string" && toolCallId.length > 0 && !open.has(toolCallId)) {
       return toolCallId;
     }
     this.syntheticKeys += 1;
@@ -274,26 +334,25 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     sessionId: SessionId,
     entry: PendingPermission,
     response: RequestPermissionResponse,
-    status: "running",
   ): void {
-    const held = this.pending.get(sessionId);
-    if (entry.settled || held?.get(entry.key) !== entry) {
+    if (entry.settled) {
       return; // Another client answered first, or the session was cancelled.
     }
     entry.settled = true;
-    held.delete(entry.key);
-    if (held.size === 0) {
+    const open = this.pending.get(sessionId);
+    open?.delete(entry.key);
+    if (open?.size === 0) {
       this.pending.delete(sessionId);
     }
     this.hooks.persistResolved(
       sessionId,
       response,
-      metaFor("human", entry.params, response, undefined, entry.key),
+      metaFor("human", entry.params, response, undefined, entry.held ? entry.key : undefined),
     );
     // Back to running only once the LAST held request has been answered;
     // with others still held the session stays waiting_for_permission.
-    if (held.size === 0) {
-      this.hooks.setStatus(sessionId, status);
+    if (entry.held && this.heldEntries(sessionId).length === 0) {
+      this.hooks.setStatus(sessionId, "running");
     }
     entry.resolve(response);
   }
