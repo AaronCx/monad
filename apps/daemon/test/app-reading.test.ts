@@ -503,6 +503,36 @@ describe("the stream of a log", () => {
     expect([...had, ...rest]).toEqual(storedLog(s, record.id));
   }, 60_000);
 
+  test("a phone that reads a backlog of large events is not cut off while live events wait behind it", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const record = await s.manager.create({ cwd: s.home });
+    for (let index = 0; index < 300; index += 1) {
+      s.manager.appendEvent(record.id, "update", {
+        sessionId: record.id,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${index} ${"y".repeat(16 * 1024)}` } },
+      });
+    }
+    const stream = await phone.openEvents(`/app/v1/sessions/${record.id}/events?after=0`);
+    // Live events while the 5 MB of the backlog are on their way.
+    for (let index = 0; index < 50; index += 1) {
+      s.manager.appendEvent(record.id, "update", {
+        sessionId: record.id,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `live ${index}` } },
+      });
+      await Bun.sleep(1);
+    }
+    const got: AppEvent[] = [];
+    await waitFor(() => {
+      got.length = 0;
+      take(stream, 0, got, 0);
+      return got.length === storedLog(s, record.id).length;
+    }, "the backlog and the live events");
+    expect(got).toEqual(storedLog(s, record.id));
+    expect(s.door.logStreams.count(phone.deviceId)).toBe(1);
+    stream.close();
+  });
+
   test("a closed session's stream ends with its closed event, and stays until the phone leaves", async () => {
     const s = setup({ keepaliveMs: 50 });
     const phone = await pairedPhone(s);

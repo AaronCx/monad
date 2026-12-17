@@ -43,10 +43,17 @@ export interface EventStreamDeps {
  * (its connection ends at `tailscale serve` on this computer), so a stream that takes nothing has to end
  * this way.
  */
+/** A frame that waits in monadd, and whether it counts against the limit: what came live does, a backlog not. */
+interface Waiting {
+  text: string;
+  counted: boolean;
+}
+
 export class EventStream {
-  private readonly waiting: string[] = [];
+  private readonly waiting: Waiting[] = [];
   /** Frames that wait behind everything sent ahead of them (hold, sendAhead), until release. */
-  private held: string[] | undefined;
+  private held: Waiting[] | undefined;
+  /** What waits that counts against the limit. */
   private waitingBytes = 0;
   private ended = false;
   private readonly endings: Array<() => void> = [];
@@ -115,7 +122,7 @@ export class EventStream {
     if (this.ended) {
       return;
     }
-    (this.held ?? this.waiting).push(text);
+    (this.held ?? this.waiting).push({ text, counted: true });
     this.waitingBytes += text.length;
     this.flush();
     if (this.waitingBytes > this.limit) {
@@ -128,13 +135,15 @@ export class EventStream {
     this.held ??= [];
   }
 
-  /** Sends one frame ahead of what is held: a backlog, written piece by piece after room(). */
+  /**
+   * Sends one frame ahead of what is held: a backlog, written a frame at a time when room() says so, which
+   * therefore never piles up here and does not count against the limit.
+   */
   sendAhead(text: string): void {
     if (this.ended) {
       return;
     }
-    this.waiting.push(text);
-    this.waitingBytes += text.length;
+    this.waiting.push({ text, counted: false });
     this.flush();
   }
 
@@ -214,8 +223,10 @@ export class EventStream {
     }
     this.noteTaken();
     while (this.waiting.length > 0 && this.res.writableLength <= this.highWater) {
-      const text = this.waiting.shift() as string;
-      this.waitingBytes -= text.length;
+      const { text, counted } = this.waiting.shift() as Waiting;
+      if (counted) {
+        this.waitingBytes -= text.length;
+      }
       this.res.write(text);
     }
     this.lastLength = this.res.writableLength;
@@ -241,8 +252,7 @@ export class EventStream {
 
   /** A keepalive goes behind whatever waits, like any frame, without counting against the limit. */
   private push(text: string): void {
-    this.waiting.push(text);
-    this.waitingBytes += text.length;
+    this.waiting.push({ text, counted: false });
     this.flush();
   }
 

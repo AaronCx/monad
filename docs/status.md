@@ -34,7 +34,7 @@ other work (load average up to 19).
 |---|---|
 | `bun run lint` | ok, 311 files |
 | `turbo run typecheck --concurrency=1` | ok, 6 of 6 packages |
-| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-summary` 14, `pages` 6, `session-watch` 6, `app-sessions` 6, `app-units` 20, `app-server` 40, `app-reading` 16, `app-reading-monadd` 1 |
+| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-summary` 14, `pages` 6, `session-watch` 6, `app-sessions` 6, `app-units` 25, `app-server` 40, `app-reading` 17, `app-reading-monadd` 1 |
 | existing files the change goes through, on 1.3.10 | all pass: `store`, `indexer`, `search-index`, `session`, `held-questions`, `session-shutdown`, `policy`, `mode-policy`, `native-policy`, `app-pairing`, `app-door`, `integration`, `control`, `shutdown`, `session-trust`, `node-client`, `acp-client`, `vendor-mode` (`app-door`, `app-pairing`, `integration` on 1.3.14 too) |
 | the whole suite | not run here, by the rule for this Mac: CI runs it |
 
@@ -88,7 +88,8 @@ The first start of a monadd with this version reads every log once to summarize 
 
 New: `packages/engine/test/session-summary.test.ts`, `pages.test.ts`, `session-watch.test.ts`,
 `fixtures/log-events.ts`; `packages/protocol/test/app-sessions.test.ts`; `apps/daemon/test/app-reading.test.ts`,
-`app-reading-monadd.test.ts`. Extended: `app-units.test.ts` (the matcher and the query), the test phone (an
+`app-reading-monadd.test.ts`. Extended: `app-units.test.ts` (the matcher and the query, and back-pressure on a
+response whose buffer the test controls), the test phone (an
 event stream read as the phone reads it, cut at any byte, and a raw socket for a phone that stops reading), the
 fake agent (`fake-agent:chunks=<n>`, a long reply).
 

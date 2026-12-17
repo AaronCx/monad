@@ -322,10 +322,11 @@ nothing it did not ask for. It is kept apart from the session's live entry, so i
 and the session's close, whose `closed` event it gets. `attach` is as it was for ACP clients.
 
 **Back-pressure.** A stream hands at most 64 KiB at a time to its connection, and one event more however large;
-what comes meanwhile waits in monadd, in order, events that came live behind a backlog that is still being
-sent. A phone for which more than 1 MiB waits in monadd is cut off: its connection is closed, and it comes back
-by number. So is one that took nothing of what waited for two signs of life: a backlog waits for room and never
-reaches 1 MiB, and a phone that stopped reading while it caught up would hold its stream otherwise.
+what comes meanwhile waits in monadd, in order. A backlog is handed over a frame at a time, when the connection
+has room, so it never piles up in monadd; events that come live while it is sent wait behind it. A phone for
+which more than 1 MiB of what came live waits in monadd is cut off: its connection is closed, and it comes back
+by number. So is one that took nothing of what waited for two signs of life, because a phone that stopped
+reading while it caught up would hold its stream otherwise: its backlog waits for room and never counts.
 
 **The machine stream.** `GET /app/v1/stream`: `hello` with `{machineId, deviceId}`, then one `session` (a summary)
 for each of the 200 newest sessions that are not archived, then a `session` whenever a session's summary changes

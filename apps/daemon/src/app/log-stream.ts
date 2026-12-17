@@ -20,8 +20,8 @@ export function appEvent(event: Pick<LoggedEvent, "seq" | "sessionId" | "ts" | "
  * options that a later one replaced is left out of the part that was there; whatever comes live is sent. A
  * closed session's stream ends with its "closed" event, and stays open until the phone leaves.
  *
- * The backlog is read from the log a batch at a time, when the connection has room; what is appended
- * meanwhile waits behind it and counts against the stream's limit like anything else that waits.
+ * The backlog is read from the log a batch at a time and handed to the connection a frame at a time, when it
+ * has room; what is appended meanwhile waits behind it and counts against the stream's limit.
  */
 export function openLogStream(
   req: IncomingMessage,
@@ -38,13 +38,15 @@ export function openLogStream(
   stream.onEnd(() => watch.close());
   const pump = async (): Promise<void> => {
     for (const batch of watch.backlog(BACKLOG_BATCH)) {
-      if (!(await stream.room())) {
-        return;
-      }
       for (const event of batch) {
-        if (!isSuperseded(event, summary)) {
-          stream.sendAhead(frame(LOG_STREAM_EVENT, appEvent(event), event.seq));
+        if (isSuperseded(event, summary)) {
+          continue;
         }
+        // A frame at a time, when the connection has room: a batch of large events never piles up here.
+        if (!(await stream.room())) {
+          return;
+        }
+        stream.sendAhead(frame(LOG_STREAM_EVENT, appEvent(event), event.seq));
       }
     }
     if (!(await stream.room())) {
