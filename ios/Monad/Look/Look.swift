@@ -95,6 +95,8 @@ struct Marble: View {
     /// Everyone with the same name gets the same piece of it.
     var name = ""
     var flows = false
+    /// How much larger the whole is than the piece that shows. Small things need a small piece, or it is only noise.
+    var enlarged: CGFloat = 1.9
     @Environment(\.accessibilityReduceMotion) private var isStill
     @State private var isOn = false
 
@@ -102,13 +104,15 @@ struct Marble: View {
         // Not Hasher, which gives another number each time the app starts.
         let seed = name.unicodeScalars.reduce(UInt32(7)) { $0 &* 31 &+ $1.value }
         GeometryReader { space in
-            let side = max(space.size.width, space.size.height) * 1.9
+            let side = max(space.size.width, space.size.height) * enlarged
+            // As far from the middle as it can be without its edge coming in sight, also when it turns.
+            let reach = max(0, side / 2 - max(space.size.width, space.size.height) * 0.75)
             Image("Marble").resizable()
                 .frame(width: side, height: side)
                 .rotationEffect(.degrees(Double(seed % 360) + (isOn ? 360 : 0)))
                 .animation(flows && !isStill ? .linear(duration: 40).repeatForever(autoreverses: false) : nil, value: isOn)
                 .position(
-                    x: space.size.width / 2 + side * 0.16 * (CGFloat(seed / 360 % 7) / 3 - 1), y: space.size.height / 2 + side * 0.16 * (CGFloat(seed / 2520 % 7) / 3 - 1))
+                    x: space.size.width / 2 + reach * 0.7 * (CGFloat(seed / 360 % 7) / 3 - 1), y: space.size.height / 2 + reach * 0.7 * (CGFloat(seed / 2520 % 7) / 3 - 1))
                 .onAppear { isOn = flows }
         }
         .accessibilityHidden(true)
@@ -142,7 +146,7 @@ struct StateRing: View {
         ZStack {
             Circle().inset(by: width / 2).stroke(Look.track, lineWidth: width)
             if let context, activity != .off {
-                Group { if contrast == .increased { Look.ink } else { Marble(name: name, flows: activity == .working) } }
+                Group { if contrast == .increased { Look.ink } else { Marble(name: name, flows: activity == .working, enlarged: 6) } }
                     .mask {
                         Circle().inset(by: width / 2).trim(from: 0, to: min(1, max(0.04, context)))
                             .stroke(style: StrokeStyle(lineWidth: width, lineCap: .round)).rotationEffect(.degrees(-90))
@@ -222,6 +226,43 @@ struct Chip: View {
         .background(isOn ? Look.actWash : Look.raised, in: .capsule)
         .overlay { Capsule().strokeBorder(isOn ? Look.act : Look.line, lineWidth: isOn ? 1.5 : 1) }
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// A no and a yes: beside each other in the same width when both can be read whole, or else the yes above the no.
+struct ButtonPair: Layout {
+    var spacing = Look.Gap.small
+
+    private func isWide(_ views: Subviews, in width: CGFloat?) -> Bool {
+        guard views.count > 1, let width else { return false }
+        let widest = views.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        return widest * CGFloat(views.count) + spacing * CGFloat(views.count - 1) <= width
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 0)).width
+        if isWide(subviews, in: width) {
+            let part = (width - spacing * CGFloat(subviews.count - 1)) / CGFloat(subviews.count)
+            return CGSize(width: width, height: subviews.map { $0.sizeThatFits(ProposedViewSize(width: part, height: nil)).height }.max() ?? 0)
+        }
+        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+        return CGSize(width: width, height: heights.reduce(0, +) + spacing * CGFloat(max(0, subviews.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        if isWide(subviews, in: bounds.width) {
+            let part = (bounds.width - spacing * CGFloat(subviews.count - 1)) / CGFloat(subviews.count)
+            for (index, view) in subviews.enumerated() {
+                view.place(at: CGPoint(x: bounds.minX + (part + spacing) * CGFloat(index), y: bounds.minY), proposal: ProposedViewSize(width: part, height: bounds.height))
+            }
+        } else {
+            var y = bounds.minY
+            for view in subviews.reversed() {
+                let size = ProposedViewSize(width: bounds.width, height: nil)
+                view.place(at: CGPoint(x: bounds.minX, y: y), proposal: size)
+                y += view.sizeThatFits(size).height + spacing
+            }
+        }
     }
 }
 

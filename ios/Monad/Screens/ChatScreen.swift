@@ -39,6 +39,9 @@ struct ChatScreen: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        // What scrolls under the title does not show through it.
+        .toolbarBackground(Look.page, for: .navigationBar)
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {

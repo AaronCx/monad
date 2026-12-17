@@ -52,7 +52,7 @@ struct UsageScreen: View {
                     }
                     .font(.subheadline)
                     Bar(share: window.usedPercent / 100, tint: isNearlyGone ? Look.failed : Look.act, height: 8)
-                    if let resets = window.resetsAt { Text("New at \(resets)").font(.caption).foregroundStyle(Look.quiet) }
+                    if let resets = window.resetsAt { Text("Resets at \(resets)").font(.caption).foregroundStyle(Look.quiet) }
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -80,8 +80,11 @@ struct UsageScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(chosen.map { "Tokens on \(short($0))" } ?? "Tokens in 7 days").font(.subheadline).foregroundStyle(Look.quiet)
                 Text(verbatim: amount(input + output)).font(.system(.largeTitle, weight: .semibold)).foregroundStyle(Look.ink)
-                Text("\(amount(input)) read, of them \(amount(cached)) from the cache. \(amount(output)) written. About $\(cost.formatted(.number.precision(.fractionLength(2)))).")
+                Text("\(amount(input)) read, of them \(amount(cached)) from the cache. \(amount(output)) written.")
                     .font(.footnote).foregroundStyle(Look.quiet)
+                if cost > 0 {
+                    Text("About $\(cost.formatted(.number.precision(.fractionLength(2)))), an estimate").font(.footnote.weight(.medium)).foregroundStyle(Look.ink)
+                }
             }
             Chart(days) { day in
                 BarMark(x: .value("Day", short(day.id)), y: .value("Tokens", day.tokens), width: .ratio(0.62))

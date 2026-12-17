@@ -33,7 +33,7 @@ enum Gallery {
             Shot("06-long-command") { pushed("Sessions") { asking(GalleryData.long) } },
             Shot("07-cut-card") { pushed("Sessions") { asking(GalleryData.hidden) } },
             Shot("08-new-session") { NavigationStack { new() } },
-            Shot("09-new-session-tall", size: CGSize(width: folded.width, height: 1180)) { NavigationStack { new(isFix: true) } },
+            Shot("09-new-session-tall", size: CGSize(width: folded.width, height: 1180)) { NavigationStack { new() } },
             Shot("10-usage", size: CGSize(width: folded.width, height: 1320)) {
                 pushed("Sessions") { UsageScreen(limits: GalleryData.limits, age: "4 min ago", usage: GalleryData.usage) }
             },

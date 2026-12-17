@@ -29,10 +29,7 @@ struct PermissionCard: View {
             subject
             place
             if !card.isWhole { notWhole }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Look.Gap.small) { deny; allow }
-                VStack(spacing: Look.Gap.small) { allow; deny }
-            }
+            ButtonPair { deny; allow }
         }
         .padding(Look.Gap.large)
         .card(edge: Look.waitsText.opacity(0.5))
@@ -119,9 +116,9 @@ struct PermissionCard: View {
         if card.allowOnce != nil {
             // Nobody allows what they have not had on screen.
             if isRead {
-                Button {} label: { Label("Allow once", systemImage: "touchid").lineLimit(1) }.buttonStyle(MainButton())
+                Button {} label: { Label("Allow once", systemImage: "touchid") }.buttonStyle(MainButton())
             } else {
-                Button { withAnimation { position.scrollTo(edge: .bottom) } } label: { Label("Read to the end", systemImage: "arrow.down").lineLimit(1) }
+                Button { withAnimation { position.scrollTo(edge: .bottom) } } label: { Label("Read to the end", systemImage: "arrow.down") }
                     .buttonStyle(QuietButton(tint: Look.act))
             }
         }

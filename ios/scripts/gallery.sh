@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 OUT="${1:?usage: gallery.sh <folder>}"
 APP=build/DerivedData/Build/Products/Debug-iphonesimulator/Monad.app
 ID=com.aaroncx.monad
-UDID=$(scripts/sim.sh "${SIM:-iPhone 17}")
+# The first simulator on a fresh machine sometimes fails with "Incompatible device", and the second does not.
+UDID=$(scripts/sim.sh "${SIM:-iPhone 17}") || { sleep 10; UDID=$(scripts/sim.sh "${SIM:-iPhone 17}"); }
 xcrun simctl boot "$UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$UDID" -b | tail -1
 xcrun simctl install "$UDID" "$APP"

@@ -35,10 +35,17 @@ struct HomeScreen: View {
     /// With a band of paint above.
     var isBold = false
     @State private var search = ""
+    @State private var isAtTop = true
 
     var body: some View {
         Group { if machines.isEmpty { nothing } else { list } }
-            .background { Look.page.ignoresSafeArea() }
+            .background {
+                ZStack(alignment: .top) {
+                    Look.page
+                    if isBold { band.opacity(isAtTop ? 1 : 0).animation(.easeOut(duration: 0.2), value: isAtTop) }
+                }
+                .ignoresSafeArea()
+            }
             .navigationTitle(machines.isEmpty ? "" : "Sessions")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("Usage", systemImage: "chart.bar") {} }
@@ -50,7 +57,6 @@ struct HomeScreen: View {
     private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if isBold { band }
                 if machines.count > 1 {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: Look.Gap.small) {
@@ -71,6 +77,7 @@ struct HomeScreen: View {
             }
             .padding(.top, Look.Gap.hair)
         }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 8 } action: { isAtTop = $1 }
         .bottomBar {
             HStack(spacing: Look.Gap.small) {
                 HStack(spacing: Look.Gap.small) {
@@ -87,9 +94,9 @@ struct HomeScreen: View {
     }
 
     private var band: some View {
-        Marble(name: "home", flows: true).frame(height: 84).clipped()
-            .mask { LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom) }
-            .padding(.bottom, Look.Gap.small)
+        // From the upper edge of the screen, and gone before the title begins.
+        Marble(name: "home", flows: true, enlarged: 1.3).frame(height: 124).clipped()
+            .mask { LinearGradient(stops: [.init(color: .black, location: 0.25), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
     }
 
     private var needsYou: some View {
