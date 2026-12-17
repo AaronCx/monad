@@ -46,9 +46,15 @@ export function sendError(res: ServerResponse, code: AppErrorCode, headers: Reco
   sendJson(res, status, { error: { code, message } }, headers);
 }
 
+/** How long, and for how many bytes, a refused request may go on sending before its connection is cut. */
+const LINGER_MS = 500;
+const LINGER_BYTES = 256 * 1024;
+
 /**
- * Refuses and drops the connection: for a body that is too large or too slow, whose rest must not be read,
- * for any refusal before a body was read, and for a request in flight from a device that was just revoked.
+ * Refuses and drops the connection: for a body that is too large or too slow, for any refusal before a body
+ * was read, and for a request in flight from a device that was just revoked. What still comes is thrown away
+ * for a moment first: a connection that is cut with unread bytes in it is reset, and then the other side can
+ * lose the answer.
  */
 export function refuseAndClose(
   req: IncomingMessage,
@@ -57,12 +63,24 @@ export function refuseAndClose(
   headers: Record<string, string> = {},
 ): void {
   sendError(res, code, { ...headers, connection: "close" });
+  const { socket } = req;
   // Bun 1.3.10 keeps the connection of a request whose body nobody read when only the request is destroyed
   // (measured); destroying the socket ends it either way.
-  setImmediate(() => {
+  const cut = (): void => {
+    clearTimeout(timer);
     req.destroy();
-    req.socket?.destroy();
+    socket?.destroy();
+  };
+  const timer = setTimeout(cut, LINGER_MS);
+  let left = LINGER_BYTES;
+  req.on("data", (chunk: Buffer) => {
+    left -= chunk.length;
+    if (left < 0) {
+      cut();
+    }
   });
+  req.on("error", () => {});
+  req.resume();
 }
 
 /** True when the request announces a body: a length above zero, or chunks. */

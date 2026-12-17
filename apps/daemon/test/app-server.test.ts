@@ -193,6 +193,17 @@ describe("what exists on the app listener", () => {
     expect((await phone.send("POST", "/app/v1/pair/token", { body: {} })).status).toBe(404);
   });
 
+  test("a refusal arrives, also when the body it did not wait for is still on its way", async () => {
+    const s = setup();
+    await openPairing(s.door);
+    const url = `http://127.0.0.1:${s.door.port as number}/app/v1/nothing`;
+    const headers = { Host: ADDRESS_HOST, "Tailscale-User-Login": LOGIN };
+    const body = "x".repeat(40_000);
+    for (let i = 0; i < 40; i += 1) {
+      expect((await fetch(url, { method: "POST", headers, body })).status).toBe(404);
+    }
+  });
+
   test("the machine's answer: id, name, platform, version and what it can do; nothing else", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
