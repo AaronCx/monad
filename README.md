@@ -16,9 +16,9 @@ attach, ls, acp-stdio), Claude via `claude-agent-acp`, sessions persisted in SQL
 deterministic check engine in `packages/checks`, served to every session as the `monad-checks` MCP
 server; git worktrees; `monad review <pr>` and `monad checks`. R1 so far: monad's own agent loop
 (the native loop, below), and Windows next to macOS and Linux in CI, not yet tried on a Windows PC
-outside it. Begun beyond R1: an iPhone app (below), of which the phone's door in monadd, pairing and the
-app's engine have landed. Interfaces and storage are still unstable, there are no packaged releases yet
-(build from source with `bun run build`), and the rest of the roadmap past R1 does not exist.
+outside it. Begun beyond R1: an iPhone app (below), of which the phone's door in monadd, pairing, the
+app's engine and reading sessions have landed. Interfaces and storage are still unstable, there are no
+packaged releases yet (build from source with `bun run build`), and the rest of the roadmap past R1 does not exist.
 `docs/status.md` says where the work stands, `docs/architecture.md` how it is built.
 
 ## How it works
@@ -155,7 +155,7 @@ is no server of ours in between.
 |---|---|
 | Pairing, and a listener in monadd for paired phones only | landed |
 | `ios/MonadKit`, the app's engine: live conversations, signed answers, the phone's copy | landed |
-| Reading sessions over the phone's API | being built |
+| Reading over the phone's API: the list, live conversations, older pages, search, title, pin, archive | landed |
 | The screens, for iPhone and iPhone Duo (iOS 27.1 or later) | being built |
 | Starting sessions, questions, models and usage over the phone's API | next |
 
@@ -237,8 +237,8 @@ In progress:
   published inside your tailnet by `tailscale serve` on a port Funnel cannot use; a token per phone from
   pairing with a QR code and six digits you type on the computer, never the daemon's own token; a key on
   the phone that signs what changes the computer; `monad device pair`, `list`, `revoke`, `expose` and
-  `unexpose`; and the app's engine, `ios/MonadKit`. Still to come: sessions, questions and models over
-  that API, a registry of repositories so a phone can open a session in any of them on any paired machine,
+  `unexpose`; reading sessions over that API, live and in pages; and the app's engine, `ios/MonadKit`. Still
+  to come: starting sessions, questions and models over that API, a registry of repositories so a phone can open a session in any of them on any paired machine,
   wake-on-LAN for a sleeping PC sent by a machine on the same network that is always on, notifications
   through a channel you already run, and the app's screens.
 

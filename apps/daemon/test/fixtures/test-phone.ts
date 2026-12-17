@@ -1,5 +1,6 @@
 import { generateKeyPairSync, type KeyObject, sign } from "node:crypto";
 import { type IncomingHttpHeaders, request } from "node:http";
+import { connect } from "node:net";
 import {
   appSignedText,
   fromBase64Url,
@@ -69,6 +70,98 @@ export interface PhoneStream {
   /** Resolves when the stream ends, from either side. */
   ended: Promise<void>;
   close(): void;
+}
+
+/** One event of a text/event-stream. */
+export interface ServerSentEvent {
+  id?: string;
+  name: string;
+  data: string;
+}
+
+/**
+ * A reader of text/event-stream as the HTML standard has it, like the phone's own (SSEParser.swift): bytes cut
+ * anywhere, also inside a character or a line end; comments skipped; an event only once its blank line came.
+ */
+export class SseParser {
+  private readonly decoder = new TextDecoder("utf-8");
+  private line = "";
+  private skipLineFeed = false;
+  private atStart = true;
+  private id: string | undefined;
+  private name = "";
+  private data: string[] | undefined;
+
+  feed(bytes: Uint8Array): ServerSentEvent[] {
+    const events: ServerSentEvent[] = [];
+    for (const char of this.decoder.decode(bytes, { stream: true })) {
+      if (this.skipLineFeed) {
+        this.skipLineFeed = false;
+        if (char === "\n") {
+          continue;
+        }
+      }
+      if (char === "\r" || char === "\n") {
+        this.skipLineFeed = char === "\r";
+        this.endLine(events);
+      } else {
+        this.line += char;
+      }
+    }
+    return events;
+  }
+
+  private endLine(events: ServerSentEvent[]): void {
+    let line = this.line;
+    this.line = "";
+    if (this.atStart) {
+      this.atStart = false;
+      line = line.replace(/^﻿/, "");
+    }
+    if (line === "") {
+      if (this.data !== undefined) {
+        events.push({ ...(this.id === undefined ? {} : { id: this.id }), name: this.name || "message", data: this.data.join("\n") });
+      }
+      this.name = "";
+      this.data = undefined;
+      return;
+    }
+    const colon = line.indexOf(":");
+    if (colon === 0) {
+      return;
+    }
+    const field = colon === -1 ? line : line.slice(0, colon);
+    const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
+    if (field === "data") {
+      this.data = [...(this.data ?? []), value];
+    } else if (field === "event") {
+      this.name = value;
+    } else if (field === "id" && !value.includes("\0")) {
+      this.id = value;
+    }
+  }
+}
+
+/** An event stream a test reads: what came so far, whole events, and the means to stop reading or cut it. */
+export interface PhoneEventStream {
+  status: number;
+  headers: IncomingHttpHeaders;
+  /** The body so far, as text. */
+  text(): string;
+  /** The whole events so far. */
+  events: ServerSentEvent[];
+  bytes(): number;
+  /** Resolves when the stream ends, from either side. */
+  ended: Promise<void>;
+  /** Ends it from the phone's side, as a lost connection does. */
+  close(): void;
+  /** Stops reading, as a phone in the background does; the bytes stay in the connection. */
+  pause(): void;
+}
+
+export interface OpenEventsOptions extends SendOptions {
+  /** Cuts the connection once this many bytes of the body came, wherever that is: inside a frame too. */
+  cutAt?: number;
 }
 
 export class TestPhone {
@@ -240,6 +333,92 @@ export class TestPhone {
 
   removeSelf(options: SendOptions = {}): Promise<PhoneResponse> {
     return this.send("DELETE", "/app/v1/device", options);
+  }
+
+  /**
+   * A GET of an event stream (GET /app/v1/stream, GET /app/v1/sessions/:id/events?after=), read as the phone
+   * reads it; resolves once the answer's head arrived. With `cutAt` the connection is cut once that many bytes
+   * of the body came, and the bytes after it in the same piece are not taken: a frame can end up cut in two.
+   */
+  openEvents(target: string, options: OpenEventsOptions = {}): Promise<PhoneEventStream> {
+    const headers = this.headersFor("GET", target, undefined, options);
+    headers.accept = "text/event-stream";
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let cut = false;
+      const parser = new SseParser();
+      const events: ServerSentEvent[] = [];
+      let markEnded = (): void => {};
+      const ended = new Promise<void>((done) => {
+        markEnded = done;
+      });
+      const outgoing = request(
+        { host: this.baseUrl.hostname, port: this.baseUrl.port, method: "GET", path: target, headers },
+        (res) => {
+          res.on("data", (chunk: Buffer) => {
+            if (cut) {
+              return;
+            }
+            let piece = chunk;
+            if (options.cutAt !== undefined && size + chunk.length >= options.cutAt) {
+              piece = chunk.subarray(0, options.cutAt - size);
+              cut = true;
+            }
+            chunks.push(piece);
+            size += piece.length;
+            events.push(...parser.feed(piece));
+            if (cut) {
+              outgoing.destroy();
+              markEnded();
+            }
+          });
+          res.on("end", markEnded);
+          res.on("close", markEnded);
+          res.on("error", markEnded);
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            text: () => Buffer.concat(chunks).toString("utf8"),
+            events,
+            bytes: () => size,
+            ended,
+            close: () => outgoing.destroy(),
+            pause: () => {
+              res.pause();
+              res.socket?.pause();
+            },
+          });
+        },
+      );
+      outgoing.on("error", (error) => {
+        markEnded();
+        reject(error);
+      });
+      outgoing.end();
+    });
+  }
+
+  /**
+   * A GET over a socket of its own, with this phone's headers: for a phone that stops reading, which an HTTP
+   * client cannot be (Bun's keeps reading its socket when its answer is paused, measured on 1.3.10). The
+   * answer is kept as it comes, head and all.
+   */
+  openRaw(target: string): Promise<{ text(): string; pause(): void; resume(): void; ended: Promise<void>; close(): void }> {
+    const headers = this.headersFor("GET", target, undefined, {});
+    const lines = [`GET ${target} HTTP/1.1`, ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`)];
+    return new Promise((resolve, reject) => {
+      let text = "";
+      const socket = connect(Number(this.baseUrl.port), this.baseUrl.hostname, () => {
+        socket.write(`${lines.join("\r\n")}\r\n\r\n`);
+        resolve({ text: () => text, pause: () => socket.pause(), resume: () => socket.resume(), ended, close: () => socket.destroy() });
+      });
+      const ended = new Promise<void>((done) => socket.once("close", () => done()));
+      socket.on("data", (chunk: Buffer) => {
+        text += chunk.toString("latin1");
+      });
+      socket.once("error", reject);
+    });
   }
 
   /** GET /app/v1/stream, kept open; resolves once the answer's head arrived. */

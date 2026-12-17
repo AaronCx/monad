@@ -90,6 +90,10 @@
  * A prompt containing "fake-agent:stop-reading" is never answered and blocks
  * the whole process, so nothing sent after it is read: a vendor that hangs
  * with its stdin open.
+ *
+ * A prompt containing "fake-agent:chunks=<n>" is answered with n more
+ * agent_message_chunk updates after the echo, "w0 ", "w1 " and so on: a long
+ * reply, for readers of the log that are cut while it is written.
  */
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -573,6 +577,13 @@ async function runTurn(cx: AgentContext, params: PromptRequest): Promise<void> {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: `echo: ${text}` },
   });
+  const chunks = Number(/fake-agent:chunks=(\d+)/.exec(text)?.[1] ?? 0);
+  for (let index = 0; index < chunks; index += 1) {
+    await notifyUpdate(cx, sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: `w${index} ` },
+    });
+  }
   await notifyUpdate(cx, sessionId, {
     sessionUpdate: "tool_call",
     toolCallId: "call_1",

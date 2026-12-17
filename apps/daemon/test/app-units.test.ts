@@ -1,13 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { NONCE_HEADER, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import { DeviceConnections } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
 import { FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
+import { type AppRoute, matchRoute, readQuery } from "../src/app/routes.ts";
 import { verifySignedRequest } from "../src/app/signature.ts";
+import { openLogStream } from "../src/app/log-stream.ts";
+import { EventStream } from "../src/app/stream.ts";
 import { appTestMode, isDefaultStateDir } from "../src/app/test-mode.ts";
 import { TestPhone } from "./fixtures/test-phone.ts";
 
@@ -247,3 +253,295 @@ describe("test mode", () => {
     }
   });
 });
+
+describe("the route table's matcher and the query", () => {
+  const handle = () => {};
+  const routes: AppRoute[] = [
+    { method: "GET", path: "/app/v1/sessions", auth: "device", handle },
+    { method: "PATCH", path: "/app/v1/sessions/:id", params: { id: "session-id" }, auth: "device", handle },
+    { method: "GET", path: "/app/v1/sessions/:id/events", params: { id: "session-id" }, auth: "device", handle },
+  ];
+  const id = "01a2828f-ee81-7000-82f0-a9a7b63225da";
+
+  test("takes a parameter of its kind, as it is in the path", () => {
+    const route = (index: number) => routes[index] as AppRoute;
+    expect(matchRoute(routes, "GET", `/app/v1/sessions/${id}/events`)).toEqual({ route: route(2), params: { id } });
+    expect(matchRoute(routes, "PATCH", `/app/v1/sessions/${id}`)).toEqual({ route: route(1), params: { id } });
+    expect(matchRoute(routes, "GET", "/app/v1/sessions")).toEqual({ route: route(0), params: {} });
+  });
+
+  test("finds nothing for a segment of another kind, encoded, empty, or a dot, and for another method", () => {
+    for (const path of [
+      "/app/v1/sessions/x/events",
+      `/app/v1/sessions/${id}%2Fevents`,
+      "/app/v1/sessions/01a2828f%2Dee81-7000-82f0-a9a7b63225da/events",
+      `/app/v1/sessions/${id}/events/`,
+      "/app/v1/sessions//events",
+      "/app/v1/sessions/../events",
+      "/app/v1/sessions/./events",
+      `/app/v1/sessions/${id}/../${id}/events`,
+      `//app/v1/sessions/${id}/events`,
+      `/app/v1/sessions/${id.slice(0, 35)}/events`,
+      `/app/v1/sessions/${id}0/events`,
+      "/app/v1/sessions/00000000-0000-0000-0000-00000000000g/events",
+    ]) {
+      expect({ path, found: matchRoute(routes, "GET", path) }).toEqual({ path, found: undefined });
+    }
+    expect(matchRoute(routes, "GET", `/app/v1/sessions/${id}`)).toBeUndefined();
+    expect(matchRoute(routes, "DELETE", "/app/v1/sessions")).toBeUndefined();
+  });
+
+  test("reads each name once, decoded as a form, and refuses the rest", () => {
+    expect(readQuery("")).toEqual({});
+    expect(readQuery("q=a+b%2Bc&limit=3&empty=&flag")).toEqual({ q: "a b+c", limit: "3", empty: "", flag: "" });
+    // A name that is special to JavaScript objects is a name like any other, which a strict schema refuses.
+    const special = readQuery("__proto__=x") as Record<string, string>;
+    expect(Object.getPrototypeOf(special)).toBeNull();
+    expect(Object.getOwnPropertyDescriptor(special, "__proto__")?.value).toBe("x");
+    for (const raw of ["a=1&a=2", "a=1&&b=2", "=1", "a=%ZZ", "%E0%A4%A=1", "a=1&A=2&a=3"]) {
+      expect({ raw, read: readQuery(raw) }).toEqual({ raw, read: undefined });
+    }
+  });
+});
+
+/** A response whose buffer the test fills and empties: what the phone took, and when. */
+class FakeResponse extends EventEmitter {
+  writableLength = 0;
+  writableEnded = false;
+  destroyed = false;
+  readonly written: string[] = [];
+  writeHead(): this {
+    return this;
+  }
+  write(text: string): boolean {
+    this.written.push(text);
+    this.writableLength += text.length;
+    return true;
+  }
+  end(): this {
+    this.writableEnded = true;
+    return this;
+  }
+  destroy(): this {
+    this.destroyed = true;
+    return this;
+  }
+  /** The phone reads this many bytes. */
+  take(bytes: number): void {
+    this.writableLength = Math.max(0, this.writableLength - bytes);
+    this.emit("drain");
+  }
+}
+
+function eventStream(options: { keepaliveMs?: number; limit?: number; highWater?: number } = {}) {
+  const res = new FakeResponse();
+  const socket = Object.assign(new EventEmitter(), { destroy: () => {} });
+  const req = { socket } as unknown as IncomingMessage;
+  let tracked = 0;
+  const stream = new EventStream(req, res as unknown as ServerResponse, {
+    keepaliveMs: options.keepaliveMs ?? 60_000,
+    stillPaired: () => true,
+    seen: () => {},
+    track: () => {
+      tracked += 1;
+      return () => {
+        tracked -= 1;
+      };
+    },
+    waitingLimit: options.limit ?? 1000,
+    highWater: options.highWater ?? 100,
+  });
+  return { res, stream, tracked: () => tracked };
+}
+
+describe("an event stream's back-pressure", () => {
+  test("hands a frame to the connection while it has room, and the rest when the phone takes it", () => {
+    const { res, stream } = eventStream();
+    for (let index = 0; index < 5; index += 1) {
+      stream.send(`${index}${"x".repeat(59)}`);
+    }
+    // 60 bytes fit under 100; the second goes too, because the check comes before it; then it waits.
+    expect(res.written.map((text) => text[0])).toEqual(["0", "1"]);
+    res.take(120);
+    expect(res.written.map((text) => text[0])).toEqual(["0", "1", "2", "3"]);
+    res.take(120);
+    expect(res.written.map((text) => text[0])).toEqual(["0", "1", "2", "3", "4"]);
+    stream.end();
+  });
+
+  test("cuts off a phone for which more than the limit waits, and only what came live counts", async () => {
+    const { res, stream, tracked } = eventStream({ limit: 1000 });
+    const ended: string[] = [];
+    stream.onEnd(() => ended.push("ended"));
+    stream.hold();
+    // A backlog sent ahead, frame by frame, the way the log stream sends it: never counted.
+    let sent = 0;
+    const backlog = (async () => {
+      for (let index = 0; index < 40; index += 1) {
+        if (!(await stream.room())) {
+          return;
+        }
+        stream.sendAhead(`b${"y".repeat(199)}`);
+        sent += 1;
+      }
+    })();
+    // What comes live meanwhile waits behind it: 900 bytes are under the limit.
+    for (let index = 0; index < 9; index += 1) {
+      stream.send(`l${"z".repeat(99)}`);
+    }
+    for (let step = 0; step < 100 && sent < 40; step += 1) {
+      res.take(200);
+      await Bun.sleep(1);
+    }
+    await backlog;
+    expect(sent).toBe(40);
+    expect(ended).toEqual([]);
+    stream.release();
+    for (let step = 0; step < 20; step += 1) {
+      res.take(1000);
+    }
+    // Backlog first, then what came live, in order.
+    expect(res.written.map((text) => text[0]).join("")).toBe(`${"b".repeat(40)}${"l".repeat(9)}`);
+    // A phone that takes nothing now: what comes live piles up past the limit.
+    for (let index = 0; index < 20; index += 1) {
+      stream.send(`m${"w".repeat(99)}`);
+    }
+    expect(ended).toEqual(["ended"]);
+    expect(res.destroyed).toBe(true);
+    expect(tracked()).toBe(0);
+  });
+
+  test("frames sent ahead never count against the limit, however many wait", () => {
+    const { res, stream } = eventStream({ limit: 1000 });
+    stream.hold();
+    for (let index = 0; index < 40; index += 1) {
+      stream.sendAhead(`b${"y".repeat(199)}`);
+    }
+    for (let index = 0; index < 9; index += 1) {
+      stream.send(`l${"z".repeat(99)}`);
+    }
+    expect(stream.isEnded).toBe(false);
+    expect(res.destroyed).toBe(false);
+    stream.end();
+  });
+
+  test("the stream of a log keeps at most one frame of its backlog waiting while the phone reads nothing", async () => {
+    const home = mkdtempSync(join(tmpdir(), "monad-log-stream-"));
+    const store = new SessionStore({ dbPath: join(home, "monad.db"), index: false });
+    const manager = new SessionManager({
+      store,
+      createBackend: () => {
+        throw new Error("no backend here");
+      },
+    });
+    try {
+      const { id } = manager.createRecord({ cwd: home });
+      for (let index = 0; index < 300; index += 1) {
+        manager.appendEvent(id, "update", {
+          sessionId: id,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${index} ${"y".repeat(1000)}` } },
+        });
+      }
+      const res = new FakeResponse();
+      const req = { socket: Object.assign(new EventEmitter(), { destroy: () => {} }) } as unknown as IncomingMessage;
+      const stream = openLogStream(req, res as unknown as ServerResponse, { manager, store, id, after: 0 }, {
+        keepaliveMs: 60_000,
+        stillPaired: () => true,
+        seen: () => {},
+        track: () => () => {},
+        waitingLimit: 4000,
+        highWater: 100,
+      });
+      await Bun.sleep(50);
+      const waiting = () => (stream as unknown as { waiting: unknown[] }).waiting.length;
+      expect(waiting()).toBeLessThanOrEqual(1);
+      expect(res.written.length).toBeLessThanOrEqual(2);
+      // Live events wait behind it, and count: 3 of about 120 bytes are under the limit of 4,000.
+      for (let index = 0; index < 3; index += 1) {
+        manager.appendEvent(id, "update", { sessionId: id, update: { sessionUpdate: "plan", entries: [] } });
+      }
+      for (let step = 0; step < 2000 && !res.written.some((text) => text.startsWith("event: live")); step += 1) {
+        res.take(100_000);
+        await Bun.sleep(0);
+      }
+      for (let step = 0; step < 10; step += 1) {
+        res.take(100_000);
+      }
+      expect(stream.isEnded).toBe(false);
+      const ids = res.written.flatMap((text) => (text.startsWith("id: ") ? [Number(text.slice(4, text.indexOf("\n")))] : []));
+      expect(ids).toEqual(store.eventsAfter(id, 0, Number.MAX_SAFE_INTEGER, 1000).map((event) => event.seq));
+      stream.end();
+    } finally {
+      store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("the stream of a log lets others run between two batches of its backlog, however fast the phone reads", async () => {
+    const home = mkdtempSync(join(tmpdir(), "monad-log-stream-"));
+    const store = new SessionStore({ dbPath: join(home, "monad.db"), index: false });
+    const manager = new SessionManager({
+      store,
+      createBackend: () => {
+        throw new Error("no backend here");
+      },
+    });
+    try {
+      const { id } = manager.createRecord({ cwd: home });
+      for (let index = 0; index < 1000; index += 1) {
+        manager.appendEvent(id, "update", { sessionId: id, update: { sessionUpdate: "plan", entries: [] } });
+      }
+      // A phone that takes every byte at once: the connection always has room.
+      const res = new FakeResponse();
+      res.write = (text: string) => {
+        res.written.push(text);
+        return true;
+      };
+      const req = { socket: Object.assign(new EventEmitter(), { destroy: () => {} }) } as unknown as IncomingMessage;
+      const stream = openLogStream(req, res as unknown as ServerResponse, { manager, store, id, after: 0 }, {
+        keepaliveMs: 60_000,
+        stillPaired: () => true,
+        seen: () => {},
+        track: () => () => {},
+      });
+      const atFirstTurn = await new Promise<number>((resolve) => setImmediate(() => resolve(res.written.length)));
+      expect(atFirstTurn).toBeLessThanOrEqual(200);
+      await waitUntil(() => res.written.some((text) => text.startsWith("event: live")), 5000);
+      const ids = res.written.flatMap((text) => (text.startsWith("id: ") ? [Number(text.slice(4, text.indexOf("\n")))] : []));
+      expect(ids).toEqual(store.eventsAfter(id, 0, Number.MAX_SAFE_INTEGER, 2000).map((event) => event.seq));
+      stream.end();
+    } finally {
+      store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("cuts off a phone that took nothing of what waited for two signs of life, and keeps one that reads", async () => {
+    const slow = eventStream({ keepaliveMs: 30, highWater: 10 });
+    slow.stream.send("x".repeat(50));
+    slow.stream.send("y".repeat(50));
+    await waitUntil(() => slow.res.destroyed, 2000);
+    expect(slow.stream.isEnded).toBe(true);
+
+    const reading = eventStream({ keepaliveMs: 30, highWater: 10 });
+    reading.stream.send("x".repeat(50));
+    reading.stream.send("y".repeat(50));
+    for (let tick = 0; tick < 8; tick += 1) {
+      await Bun.sleep(20);
+      reading.res.take(10);
+    }
+    expect(reading.res.destroyed).toBe(false);
+    expect(reading.res.written.some((text) => text.startsWith("y"))).toBe(true);
+    reading.stream.end();
+  });
+});
+
+async function waitUntil(condition: () => boolean, ms: number): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      throw new Error("timed out");
+    }
+    await Bun.sleep(5);
+  }
+}

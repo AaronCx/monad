@@ -3,25 +3,44 @@ import type { DeviceRecord, DeviceStore } from "@aaroncx/engine";
 import {
   APP_CAPABILITIES,
   type AppErrorCode,
+  AppUpdateSessionRequestSchema,
   type ChallengeResponse,
+  type EventsQuery,
+  EventsQuerySchema,
+  LOG_STREAMS_PER_DEVICE,
+  MACHINE_STREAMS_PER_DEVICE,
   type MachineResponse,
   type PairResponse,
   PairRequestSchema,
   PairTokenRequestSchema,
+  type SearchQuery,
+  SearchQuerySchema,
+  SessionIdSchema,
+  type SessionsQuery,
+  SessionsQuerySchema,
 } from "@aaroncx/protocol";
 import { sendError, sendJson } from "./http.ts";
 import type { NonceBook } from "./nonces.ts";
 import type { PairingBook } from "./pairing.ts";
+import type { AppSessions } from "./sessions.ts";
 
 /**
  * Who may call a route, and whether the dispatcher checks a signature before the handler runs:
  * - "pairing": no device token; exists only while a pairing is live (POST /app/v1/pair).
  * - "pairing+signature": the same, signed by the key that took the pairing (POST /app/v1/pair/token).
  * - "device": a device token, and the login seen at pairing.
- * - "device+signature": that, and a signature by the device's key. No route of milestone 2 needs it; answers,
- *   starts and messages to a fix session will (decision record 0014, D4).
+ * - "device+signature": that, and a signature by the device's key. No route of milestones 2 and 3a needs it;
+ *   answers, starts and messages to a fix session will (decision record 0014, D4).
  */
 export type RouteAuth = "pairing" | "pairing+signature" | "device" | "device+signature";
+
+/** The kinds of streams a device holds, each with a cap of its own. */
+export type StreamKind = "machine" | "log";
+
+export const STREAM_CAPS: Record<StreamKind, number> = {
+  machine: MACHINE_STREAMS_PER_DEVICE,
+  log: LOG_STREAMS_PER_DEVICE,
+};
 
 /** What the routes need from the door (apps/daemon/src/app/door.ts). */
 export interface AppServices {
@@ -30,7 +49,11 @@ export interface AppServices {
   devices: DeviceStore;
   pairings: PairingBook;
   nonces: NonceBook;
-  openStream(req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string): void;
+  sessions: AppSessions;
+  /** How many streams of a kind a device holds now. */
+  streamCount(deviceId: string, kind: StreamKind): number;
+  openMachineStream(req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string): void;
+  openLogStream(req: IncomingMessage, res: ServerResponse, device: DeviceRecord, sessionId: string, after: number): void;
   removeSelf(device: DeviceRecord, res: ServerResponse): void;
 }
 
@@ -44,26 +67,113 @@ export interface RouteContext {
   device: DeviceRecord | undefined;
   machineId: string;
   services: AppServices;
+  /** The path's parameters, each of the kind its route declares, as they were in the path. */
+  params: Record<string, string>;
+  /** The query as the route's schema read it; an empty object for a route without one. */
+  query: unknown;
   /** Refuses as a failed authentication: counted, and 429 once there were too many. */
   refuseAuth(code: AppErrorCode): void;
 }
 
+/** The kinds of path parameters: one segment each, of one character class, never decoded. */
+export type ParamKind = "session-id";
+
+/** The part of a zod schema the dispatcher uses; the daemon does not depend on zod itself. */
+export interface Schema<T> {
+  safeParse(value: unknown): { success: boolean; data?: T };
+}
+
 export interface AppRoute {
-  method: "GET" | "POST" | "DELETE";
-  /** Matched exactly against the request's path, which is never decoded or normalized. */
+  method: "GET" | "POST" | "DELETE" | "PATCH";
+  /**
+   * Matched segment by segment against the request's path, which is never decoded or normalized: a literal
+   * segment exactly, a segment ":name" by the kind `params` declares for it.
+   */
   path: string;
+  /** The kind of each parameter of the path. A segment that is not of its kind finds no route: 404. */
+  params?: Record<string, ParamKind>;
+  /**
+   * The query's parameters, each once, as strings. Without a schema a route takes no parameter at all; a
+   * parameter its schema does not know, or one that comes twice, is refused (400).
+   */
+  query?: Schema<unknown>;
   auth: RouteAuth;
   /** May be async: the dispatcher awaits it, so a failure later is still answered 500 and logged without its text. */
   handle(ctx: RouteContext): void | Promise<void>;
 }
 
-/** The part of a zod schema parseBody uses; the daemon does not depend on zod itself. */
-interface BodySchema<T> {
-  safeParse(value: unknown): { success: boolean; data?: T };
+const PARAM_SHAPES: Record<ParamKind, (segment: string) => boolean> = {
+  // The characters of a UUID only, and then the form of one: no "%", ".", "/" or empty segment gets near a handler.
+  "session-id": (segment) => /^[0-9A-Fa-f-]{36}$/.test(segment) && SessionIdSchema.safeParse(segment).success,
+};
+
+/**
+ * The route for a method and a path as received, with its parameters; undefined when there is none. The path is
+ * split on "/" and nothing else: "//", "%2F", ".." and an empty segment are themselves and match nothing.
+ */
+export function matchRoute(
+  routes: readonly AppRoute[],
+  method: string | undefined,
+  path: string,
+): { route: AppRoute; params: Record<string, string> } | undefined {
+  const segments = path.split("/");
+  for (const route of routes) {
+    if (route.method !== method) {
+      continue;
+    }
+    const pattern = route.path.split("/");
+    if (pattern.length !== segments.length) {
+      continue;
+    }
+    const params: Record<string, string> = {};
+    const matches = pattern.every((part, index) => {
+      const segment = segments[index] as string;
+      if (!part.startsWith(":")) {
+        return part === segment;
+      }
+      const kind = route.params?.[part.slice(1)];
+      if (kind === undefined || !PARAM_SHAPES[kind](segment)) {
+        return false;
+      }
+      params[part.slice(1)] = segment;
+      return true;
+    });
+    if (matches) {
+      return { route, params };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The parameters of a query string, each name once, its value decoded as a form does ("+" is a space).
+ * Undefined for a name that comes twice, an empty name, or an escape that is not one.
+ */
+export function readQuery(raw: string): Record<string, string> | undefined {
+  const query: Record<string, string> = Object.create(null);
+  if (raw === "") {
+    return query;
+  }
+  for (const part of raw.split("&")) {
+    const equals = part.indexOf("=");
+    let name: string;
+    let value: string;
+    try {
+      name = decodeURIComponent((equals === -1 ? part : part.slice(0, equals)).replaceAll("+", " "));
+      value = equals === -1 ? "" : decodeURIComponent(part.slice(equals + 1).replaceAll("+", " "));
+    } catch {
+      return undefined;
+    }
+    if (name === "" || Object.hasOwn(query, name)) {
+      return undefined;
+    }
+    query[name] = value;
+  }
+  return query;
 }
 
 /** A JSON body of the right type and shape, or an answer already sent. */
-function parseBody<T>(ctx: RouteContext, schema: BodySchema<T>): T | undefined {
+function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
   const type = ctx.req.headers["content-type"] ?? "";
   let json: unknown;
   try {
@@ -84,6 +194,14 @@ function device(ctx: RouteContext): DeviceRecord {
     throw new Error("a device route ran without a device");
   }
   return ctx.device;
+}
+
+function param(ctx: RouteContext, name: string): string {
+  const value = ctx.params[name];
+  if (value === undefined) {
+    throw new Error("a route ran without its parameter");
+  }
+  return value;
 }
 
 /**
@@ -159,7 +277,11 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/stream",
     auth: "device",
     handle(ctx) {
-      ctx.services.openStream(ctx.req, ctx.res, device(ctx), ctx.machineId);
+      if (ctx.services.streamCount(device(ctx).id, "machine") >= STREAM_CAPS.machine) {
+        sendError(ctx.res, "too_many_streams");
+        return;
+      }
+      ctx.services.openMachineStream(ctx.req, ctx.res, device(ctx), ctx.machineId);
     },
   },
   {
@@ -168,6 +290,93 @@ export const APP_ROUTES: readonly AppRoute[] = [
     auth: "device",
     handle(ctx) {
       ctx.services.removeSelf(device(ctx), ctx.res);
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/sessions",
+    query: SessionsQuerySchema,
+    auth: "device",
+    handle(ctx) {
+      const page = ctx.services.sessions.list(ctx.query as SessionsQuery);
+      if (!page) {
+        sendError(ctx.res, "invalid_request");
+        return;
+      }
+      sendJson(ctx.res, 200, page);
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/sessions/:id",
+    params: { id: "session-id" },
+    auth: "device",
+    handle(ctx) {
+      const summary = ctx.services.sessions.summary(param(ctx, "id"));
+      if (summary === undefined) {
+        sendError(ctx.res, "not_found");
+      } else {
+        sendJson(ctx.res, 200, summary);
+      }
+    },
+  },
+  {
+    method: "PATCH",
+    path: "/app/v1/sessions/:id",
+    params: { id: "session-id" },
+    auth: "device",
+    handle(ctx) {
+      const body = parseBody(ctx, AppUpdateSessionRequestSchema);
+      if (!body) {
+        return;
+      }
+      const summary = ctx.services.sessions.update(param(ctx, "id"), body);
+      if (summary === "invalid") {
+        sendError(ctx.res, "invalid_request");
+      } else if (summary === undefined) {
+        sendError(ctx.res, "not_found");
+      } else {
+        sendJson(ctx.res, 200, summary);
+      }
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/sessions/:id/events",
+    params: { id: "session-id" },
+    query: EventsQuerySchema,
+    auth: "device",
+    handle(ctx) {
+      const id = param(ctx, "id");
+      const query = ctx.query as EventsQuery;
+      if (query.before !== undefined) {
+        const page = ctx.services.sessions.page(id, query.before, query.limit);
+        if (page) {
+          sendJson(ctx.res, 200, page);
+        } else {
+          sendError(ctx.res, "not_found");
+        }
+        return;
+      }
+      if (ctx.services.sessions.summary(id) === undefined) {
+        sendError(ctx.res, "not_found");
+        return;
+      }
+      if (ctx.services.streamCount(device(ctx).id, "log") >= STREAM_CAPS.log) {
+        sendError(ctx.res, "too_many_streams");
+        return;
+      }
+      ctx.services.openLogStream(ctx.req, ctx.res, device(ctx), id, query.after ?? 0);
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/search",
+    query: SearchQuerySchema,
+    auth: "device",
+    handle(ctx) {
+      const query = ctx.query as SearchQuery;
+      sendJson(ctx.res, 200, { hits: ctx.services.sessions.search(query.q, query.limit) });
     },
   },
 ];

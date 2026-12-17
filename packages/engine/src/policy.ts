@@ -84,6 +84,13 @@ export interface PermissionPolicy {
    * the held ones, and those a client is being asked right now.
    */
   cancel(sessionId: SessionId): void;
+
+  /**
+   * How many requests of a session are open: held, or being asked on a
+   * client right now. Reads only; for the phone's list of sessions. Optional:
+   * a policy without it counts none.
+   */
+  openCount?(sessionId: SessionId): number;
 }
 
 interface PendingPermission {
@@ -233,6 +240,16 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
 
   pendingRequests(sessionId: SessionId): RequestPermissionRequest[] {
     return this.heldEntries(sessionId).map((entry) => entry.params);
+  }
+
+  openCount(sessionId: SessionId): number {
+    let open = 0;
+    for (const entry of this.pending.get(sessionId)?.values() ?? []) {
+      if (!entry.settled) {
+        open += 1;
+      }
+    }
+    return open;
   }
 
   cancel(sessionId: SessionId): void {
@@ -1798,6 +1815,10 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
 
   pendingRequests(sessionId: SessionId): RequestPermissionRequest[] {
     return this.interactive.pendingRequests(sessionId);
+  }
+
+  openCount(sessionId: SessionId): number {
+    return this.interactive.openCount(sessionId);
   }
 
   cancel(sessionId: SessionId): void {
