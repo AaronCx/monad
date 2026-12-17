@@ -45,6 +45,8 @@ export const DaemonInfoSchema = z.object({
   port: z.number().int().positive(),
   pid: z.number().int().positive(),
   startedAt: z.iso.datetime(),
+  /** The app listener's port, present only while it listens (decision record 0014). */
+  appPort: z.number().int().positive().optional(),
 });
 export type DaemonInfo = z.infer<typeof DaemonInfoSchema>;
 
