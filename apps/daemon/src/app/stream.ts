@@ -5,8 +5,6 @@ import { APP_HEADERS } from "./http.ts";
 
 /** A sign of life every 15 seconds, for the phone to notice a dead stream; injectable for tests. */
 export const KEEPALIVE_MS = 15_000;
-/** The streams one device may hold; a new one ends the oldest. */
-export const STREAMS_PER_DEVICE = 4;
 
 export interface StreamDeps {
   hello: StreamHello;
@@ -47,7 +45,8 @@ export function openDeviceStream(req: IncomingMessage, res: ServerResponse, deps
     deps.seen();
     res.write(": keepalive\n\n");
   }, deps.keepaliveMs);
-  const forget = deps.streams.track(deps.hello.deviceId, end, STREAMS_PER_DEVICE);
+  // One more than the cap is refused before it gets here (routes.ts).
+  const forget = deps.streams.track(deps.hello.deviceId, end);
   res.writeHead(200, { ...APP_HEADERS, "content-type": "text/event-stream; charset=utf-8" });
   res.write(`event: hello\ndata: ${JSON.stringify(deps.hello)}\n\n`);
   // Bun reports a peer that vanished on the socket only, not on the response.

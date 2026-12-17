@@ -7,6 +7,7 @@ import { DeviceConnections } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
 import { FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
+import { type AppRoute, matchRoute, readQuery } from "../src/app/routes.ts";
 import { verifySignedRequest } from "../src/app/signature.ts";
 import { appTestMode, isDefaultStateDir } from "../src/app/test-mode.ts";
 import { TestPhone } from "./fixtures/test-phone.ts";
@@ -244,6 +245,56 @@ describe("test mode", () => {
       expect(isDefaultStateDir(join(home, "other"), home)).toBe(false);
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the route table's matcher and the query", () => {
+  const handle = () => {};
+  const routes: AppRoute[] = [
+    { method: "GET", path: "/app/v1/sessions", auth: "device", handle },
+    { method: "PATCH", path: "/app/v1/sessions/:id", params: { id: "session-id" }, auth: "device", handle },
+    { method: "GET", path: "/app/v1/sessions/:id/events", params: { id: "session-id" }, auth: "device", handle },
+  ];
+  const id = "01a2828f-ee81-7000-82f0-a9a7b63225da";
+
+  test("takes a parameter of its kind, as it is in the path", () => {
+    const route = (index: number) => routes[index] as AppRoute;
+    expect(matchRoute(routes, "GET", `/app/v1/sessions/${id}/events`)).toEqual({ route: route(2), params: { id } });
+    expect(matchRoute(routes, "PATCH", `/app/v1/sessions/${id}`)).toEqual({ route: route(1), params: { id } });
+    expect(matchRoute(routes, "GET", "/app/v1/sessions")).toEqual({ route: route(0), params: {} });
+  });
+
+  test("finds nothing for a segment of another kind, encoded, empty, or a dot, and for another method", () => {
+    for (const path of [
+      "/app/v1/sessions/x/events",
+      `/app/v1/sessions/${id}%2Fevents`,
+      `/app/v1/sessions/${id.replace("-", "%2D")}/events`,
+      `/app/v1/sessions/${id}/events/`,
+      "/app/v1/sessions//events",
+      "/app/v1/sessions/../events",
+      "/app/v1/sessions/./events",
+      `/app/v1/sessions/${id}/../${id}/events`,
+      `//app/v1/sessions/${id}/events`,
+      `/app/v1/sessions/${id.slice(0, 35)}/events`,
+      `/app/v1/sessions/${id}0/events`,
+      "/app/v1/sessions/00000000-0000-0000-0000-00000000000g/events",
+    ]) {
+      expect({ path, found: matchRoute(routes, "GET", path) }).toEqual({ path, found: undefined });
+    }
+    expect(matchRoute(routes, "GET", `/app/v1/sessions/${id}`)).toBeUndefined();
+    expect(matchRoute(routes, "DELETE", "/app/v1/sessions")).toBeUndefined();
+  });
+
+  test("reads each name once, decoded as a form, and refuses the rest", () => {
+    expect(readQuery("")).toEqual({});
+    expect(readQuery("q=a+b%2Bc&limit=3&empty=&flag")).toEqual({ q: "a b+c", limit: "3", empty: "", flag: "" });
+    // A name that is special to JavaScript objects is a name like any other, which a strict schema refuses.
+    const special = readQuery("__proto__=x") as Record<string, string>;
+    expect(Object.getPrototypeOf(special)).toBeNull();
+    expect(Object.getOwnPropertyDescriptor(special, "__proto__")?.value).toBe("x");
+    for (const raw of ["a=1&a=2", "a=1&&b=2", "=1", "a=%ZZ", "%E0%A4%A=1", "a=1&A=2&a=3"]) {
+      expect({ raw, read: readQuery(raw) }).toEqual({ raw, read: undefined });
     }
   });
 });

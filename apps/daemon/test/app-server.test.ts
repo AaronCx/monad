@@ -505,16 +505,18 @@ describe("streams and revocation", () => {
     expect(text.split("\r\n")[0]).toBe("HTTP/1.1 401 Unauthorized");
   });
 
-  test("a device holds at most four streams; a new one ends the oldest", async () => {
+  test("a device holds at most two machine streams; a third is refused and the two stay", async () => {
     const s = setup({ keepaliveMs: 60_000 });
     const phone = await pairedPhone(s);
-    const streams = [];
-    for (let i = 0; i < 5; i += 1) {
-      streams.push(await phone.openStream());
-    }
-    await (streams[0] as { ended: Promise<void> }).ended;
-    expect(s.door.streams.count(phone.deviceId)).toBe(4);
-    for (const stream of streams) {
+    const streams = [await phone.openStream(), await phone.openStream()];
+    const third = await phone.send("GET", "/app/v1/stream");
+    expect({ status: third.status, code: third.json?.error?.code }).toEqual({ status: 429, code: "too_many_streams" });
+    expect(s.door.streams.count(phone.deviceId)).toBe(2);
+    streams[0]?.close();
+    await waitFor(() => s.door.streams.count(phone.deviceId) === 1, "the closed stream to be forgotten");
+    const again = await phone.openStream();
+    expect(again.status).toBe(200);
+    for (const stream of [...streams, again]) {
       stream.close();
     }
   });
@@ -560,6 +562,8 @@ describe("a route that declares a device signature", () => {
     method: "POST",
     path: "/app/v1/signed-test",
     auth: "device+signature",
+    // It knows one parameter, so that a signature over its query can be tried.
+    query: { safeParse: (value) => ({ success: Object.keys(value as object).every((name) => name === "x"), data: value }) },
     handle: (ctx) => sendJson(ctx.res, 200, { ok: true, device: ctx.device?.id }),
   };
 

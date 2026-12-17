@@ -40,6 +40,7 @@ export const APP_ERROR_CODES = [
   "pairing_used",
   "software_key_refused",
   "signature_invalid",
+  "too_many_streams",
   "internal",
 ] as const;
 export const AppErrorCodeSchema = z.enum(APP_ERROR_CODES);

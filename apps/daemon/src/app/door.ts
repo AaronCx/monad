@@ -206,7 +206,8 @@ export class AppDoor {
       devices: this.devices,
       pairings: this.pairings,
       nonces: this.nonces,
-      openStream: (req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string) => {
+      streamCount: (deviceId) => this.streams.count(deviceId),
+      openMachineStream: (req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string) => {
         openDeviceStream(req, res, {
           hello: { machineId, deviceId: device.id },
           keepaliveMs: this.options.keepaliveMs ?? KEEPALIVE_MS,

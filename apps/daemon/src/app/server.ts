@@ -5,7 +5,7 @@ import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
 import { announcesBody, BodyError, readBody, refuseAndClose, sendError } from "./http.ts";
 import { FAILURE_LIMIT, FAILURE_WINDOW_MS, type FailureLimiter } from "./limiter.ts";
-import type { AppRoute, AppServices } from "./routes.ts";
+import { type AppRoute, type AppServices, matchRoute, readQuery } from "./routes.ts";
 import { type Signer, verifySignedRequest } from "./signature.ts";
 
 export const APP_BODY_LIMIT_BYTES = 64 * 1024;
@@ -36,16 +36,16 @@ export interface AppServer {
 
 /**
  * The app listener (decision record 0014). Every request goes the same way, and a route cannot skip a step:
- * the filters (Host, browser, Funnel, Tailscale login), then the route by exact method and path, then the
- * device token for a device route, then the body (64 KiB, 10 seconds), then the signature for a route that
- * declares one, then the handler.
+ * the filters (Host, browser, Funnel, Tailscale login), then the route by exact method and path, its
+ * parameters each of the kind it declares, then the device token for a device route, then the query against
+ * the route's schema, then the body (64 KiB, 10 seconds), then the signature for a route that declares one,
+ * then the handler.
  */
 export function createAppServer(options: AppServerOptions): AppServer {
   const log = options.log ?? ((line: string) => console.log(line));
   const bodyLimit = options.bodyLimitBytes ?? APP_BODY_LIMIT_BYTES;
   const timeoutMs = options.requestTimeoutMs ?? APP_REQUEST_TIMEOUT_MS;
-  const table = new Map(options.routes.map((route) => [`${route.method} ${route.path}`, route]));
-  const { services, limiter } = options;
+  const { routes, services, limiter } = options;
   let boundPort = -1;
 
   function refuseAuth(refuse: Refuse, code: AppErrorCode): void {
@@ -87,7 +87,8 @@ export function createAppServer(options: AppServerOptions): AppServer {
     // The target as received; an absolute-form target ("http://...") has no route.
     const target = req.url ?? "";
     const path = target.startsWith("/") ? target.split("?", 1)[0] : undefined;
-    const route = path === undefined ? undefined : table.get(`${req.method} ${path}`);
+    const matched = path === undefined ? undefined : matchRoute(routes, req.method, path);
+    const route = matched?.route;
     const forPairing = route?.auth === "pairing" || route?.auth === "pairing+signature";
     // The pairing routes exist only while a pairing is live, and are unknown otherwise.
     if (!route || (forPairing && !services.pairings.live())) {
@@ -130,6 +131,20 @@ export function createAppServer(options: AppServerOptions): AppServer {
       res.once("finish", forget);
       res.once("close", forget);
       socket?.once("close", forget);
+    }
+
+    // The query, against what the route declares: a parameter it does not know, or one twice, is refused.
+    const queryText = path === undefined || target.length === path.length ? "" : target.slice(path.length + 1);
+    const fields = readQuery(queryText);
+    const parsedQuery =
+      fields === undefined
+        ? undefined
+        : route.query
+          ? route.query.safeParse(fields)
+          : { success: Object.keys(fields).length === 0, data: {} };
+    if (!parsedQuery?.success) {
+      refuse("invalid_request");
+      return;
     }
 
     let body: Buffer;
@@ -183,6 +198,8 @@ export function createAppServer(options: AppServerOptions): AppServer {
       device,
       machineId,
       services,
+      params: matched?.params ?? {},
+      query: parsedQuery.data ?? {},
       refuseAuth: (code) => refuseAuth(refuse, code),
     });
   }
