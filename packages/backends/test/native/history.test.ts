@@ -1,0 +1,222 @@
+import { describe, expect, test } from "bun:test";
+import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
+import type { EventRecord } from "@aaroncx/protocol";
+import type { ModelMessage } from "ai";
+import { cutSaid, messagesFromLog } from "../../src/native/history.ts";
+
+const event = (kind: EventRecord["kind"], payload: unknown): EventRecord => ({
+  seq: 1,
+  sessionId: "s",
+  ts: new Date(0).toISOString(),
+  kind,
+  payload,
+});
+const prompt = (...blocks: (string | ContentBlock)[]) =>
+  event("prompt", {
+    sessionId: "s",
+    prompt: blocks.map((block) => (typeof block === "string" ? { type: "text", text: block } : block)),
+  });
+const update = (sent: SessionUpdate | Record<string, unknown>) => event("update", { sessionId: "s", update: sent });
+const text = (said: string, messageId = "m1") =>
+  update({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text: said } });
+const started = (toolCallId: string, name = "shell") =>
+  update({ sessionUpdate: "tool_call", toolCallId, title: name, name, status: "pending", rawInput: {}, content: [] });
+const refined = (toolCallId: string, rawInput: unknown) =>
+  update({ sessionUpdate: "tool_call_update", toolCallId, title: "t", rawInput });
+const ended = (toolCallId: string, said: string, status = "completed", rest = {}) =>
+  update({
+    sessionUpdate: "tool_call_update",
+    toolCallId,
+    status,
+    content: [{ type: "content", content: { type: "text", text: said } }],
+    ...rest,
+  });
+
+const rebuild = (...events: EventRecord[]) => messagesFromLog(events, new Set()).messages;
+const user = (content: string) => ({ role: "user" as const, content });
+const asked = (...calls: [id: string, name: string, input: object][]) =>
+  calls.map(([toolCallId, toolName, input]) => ({ type: "tool-call", toolCallId, toolName, input }));
+const answered = (...outputs: [id: string, name: string, value: string, type?: string][]) => ({
+  role: "tool",
+  content: outputs.map(([toolCallId, toolName, value, type = "text"]) => ({
+    type: "tool-result",
+    toolCallId,
+    toolName,
+    output: { type, value },
+  })),
+});
+
+describe("cutSaid", () => {
+  const message = (said: string, input: object) =>
+    rebuild(text(said), started("c1", "edit_file"), refined("c1", input))[0] as ModelMessage;
+
+  test("shortens the text and every long argument, and says by how much", () => {
+    const input = { path: "a", old: "o".repeat(30), edits: [1, 2, { x: "y".repeat(30) }], all: true };
+    expect(cutSaid(message("t".repeat(25), input), 20)).toEqual({
+      role: "assistant",
+      content: [
+        { type: "text", text: `${"t".repeat(20)}\n[... 5 characters cut]` },
+        ...asked(["c1", "edit_file", { ...input, old: `${"o".repeat(20)}\n[... 10 characters cut]`, edits: '[1,2,{"x":"yyyyyyyyy\n[... 24 characters cut]' }]),
+      ],
+    } as never);
+  });
+
+  test("twice is the same as once to the lower limit", () => {
+    const whole = message("0123456789".repeat(20), { content: "abcdefghij".repeat(20) });
+    for (const [first, second] of [[100, 50], [50, 50], [199, 7], [200, 100]] as const) {
+      expect(cutSaid(cutSaid(whole, first), second)).toEqual(cutSaid(whole, second));
+    }
+    expect(cutSaid(whole, 200)).toEqual(whole);
+  });
+
+  test("leaves what others wrote alone", () => {
+    const [prompted, , result] = rebuild(prompt("p".repeat(50)), started("c1"), ended("c1", "r".repeat(50)));
+    for (const other of [prompted, result] as ModelMessage[]) {
+      expect(cutSaid(other, 10)).toEqual(other);
+    }
+  });
+});
+
+describe("messagesFromLog", () => {
+  test("text only, thoughts left out", () => {
+    const thought = { sessionUpdate: "agent_thought_chunk", messageId: "m1", content: { type: "text", text: "hm" } };
+    expect(rebuild(prompt("hello"), update(thought), text("Hi "), text("there"), prompt("bye"))).toEqual([
+      user("hello"),
+      { role: "assistant", content: [{ type: "text", text: "Hi there" }] },
+      user("bye"),
+    ] as never);
+  });
+
+  test("a tool round: the input is the one that ran, text after the call is still this step's", () => {
+    expect(
+      rebuild(
+        prompt("go"),
+        text("Let me"),
+        started("c1"),
+        text(" see."),
+        refined("c1", { command: "ls" }),
+        ended("c1", "a\n[exit code 0]"),
+        text("Done.", "m2"),
+      ),
+    ).toEqual([
+      user("go"),
+      { role: "assistant", content: [{ type: "text", text: "Let me see." }, ...asked(["c1", "shell", { command: "ls" }])] },
+      answered(["c1", "shell", "a\n[exit code 0]"]),
+      { role: "assistant", content: [{ type: "text", text: "Done." }] },
+    ] as never);
+  });
+
+  test("two calls in one step are one message; a call after a finished one starts the next step", () => {
+    expect(
+      rebuild(
+        started("c1", "read_file"),
+        started("c2", "mcp__monad-checks__run_checks"),
+        refined("c1", { path: "a" }),
+        ended("c1", "no such file: a", "failed"),
+        refined("c2", {}),
+        ended("c2", "pass"),
+        started("c3"),
+        ended("c3", "x"),
+      ),
+    ).toEqual([
+      { role: "assistant", content: asked(["c1", "read_file", { path: "a" }], ["c2", "run_checks", {}]) },
+      answered(["c1", "read_file", "no such file: a", "error-text"], ["c2", "run_checks", "pass"]),
+      { role: "assistant", content: asked(["c3", "shell", {}]) },
+      answered(["c3", "shell", "x"]),
+    ] as never);
+  });
+
+  test("steps of text alone are told apart by their message id", () => {
+    expect(rebuild(text("one", "m1"), text("two", "m2"))).toEqual([
+      { role: "assistant", content: [{ type: "text", text: "one" }] },
+      { role: "assistant", content: [{ type: "text", text: "two" }] },
+    ] as never);
+  });
+
+  test("an invalid call keeps what can be sent back, under a name a provider takes", () => {
+    const messages = rebuild(
+      started("c1", 'ba"sh'),
+      started("c2"),
+      started("c3"),
+      ended("c1", "There is no tool", "failed", { rawInput: { command: "ls" } }),
+      ended("c2", "Invalid arguments", "failed", { rawInput: '{"comm' }),
+      ended("c3", "Invalid arguments", "failed", { rawInput: ["ls"] }),
+    );
+    expect(messages[0]).toEqual({
+      role: "assistant",
+      content: asked(["c1", "unknown_tool", { command: "ls" }], ["c2", "shell", {}], ["c3", "shell", {}]),
+    } as never);
+  });
+
+  test("a call with no end, then a new prompt", () => {
+    expect(rebuild(prompt("go"), started("c1"), refined("c1", { command: "ls" }), prompt("again"))).toEqual([
+      user("go"),
+      { role: "assistant", content: asked(["c1", "shell", { command: "ls" }]) },
+      answered(["c1", "shell", "The call did not complete.", "error-text"]),
+      user("again"),
+    ] as never);
+  });
+
+  test("whitespace before a call is dropped, and an empty step leaves nothing", () => {
+    expect(rebuild(text("\n\n"), started("c1"), ended("c1", "x"), text("  ", "m2"), prompt("go"))).toEqual([
+      { role: "assistant", content: asked(["c1", "shell", {}]) },
+      answered(["c1", "shell", "x"]),
+      user("go"),
+    ] as never);
+  });
+
+  test("every kind of prompt block becomes text", () => {
+    const blocks: ContentBlock[] = [
+      { type: "resource", resource: { uri: "file:///a.ts", text: "let a;" } },
+      { type: "resource", resource: { uri: "file:///b.bin", blob: "AAAA" } },
+      { type: "resource_link", uri: "file:///c.ts", name: "c.ts" },
+      { type: "image", data: "AAAA", mimeType: "image/png" },
+    ];
+    expect(rebuild(prompt("look:", ...blocks), prompt(" "))).toEqual([
+      user("look:\nfile:///a.ts\nlet a;\n[resource omitted]\n[resource link: file:///c.ts]\n[image omitted]"),
+      user("(empty message)"),
+    ]);
+  });
+
+  test("what another backend left in the background is said to be gone", () => {
+    const events = [started("c1"), refined("c1", { command: "serve", background: true }), ended("c1", "pid 7")];
+    const value = (own: string[]) => JSON.stringify(messagesFromLog(events, new Set(own)).messages[1]);
+    expect(value([])).toContain("pid 7\\n[the session's backend restarted after this call");
+    expect(value(["c1"])).not.toContain("restarted");
+    const failed = [started("c1"), refined("c1", { command: "serve", background: true }), ended("c1", "no", "failed")];
+    expect(JSON.stringify(messagesFromLog(failed, new Set()).messages)).not.toContain("restarted");
+  });
+
+  test("the last token count, with the messages it covers", () => {
+    const usage = (used: number) => update({ sessionUpdate: "usage_update", used, size: 100 });
+    const events = [
+      ...[prompt("go"), text("a"), started("c1"), usage(40), ended("c1", "x")],
+      ...[text("b", "m2"), started("c2"), usage(70), ended("c2", "y"), prompt("more")],
+    ];
+    const { measured, messages } = messagesFromLog(events, new Set());
+    expect(measured).toEqual({ tokens: 70, messages: 4 });
+    expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "tool", "assistant", "tool", "user"]);
+    expect(messagesFromLog([prompt("go"), text("a")], new Set()).measured).toBeUndefined();
+  });
+
+  test("a call logged with no input at all still rebuilds", () => {
+    const bare = update({ sessionUpdate: "tool_call", toolCallId: "c1", name: "shell" });
+    expect(rebuild(bare, ended("c1", "x"))[0]).toEqual({ role: "assistant", content: asked(["c1", "shell", {}]) } as never);
+  });
+
+  test("events that cannot be read are counted, and the rest is kept", () => {
+    const { messages, unreadable } = messagesFromLog(
+      [
+        prompt("go"),
+        event("update", null),
+        update({ sessionUpdate: "agent_message_chunk", content: null }),
+        ended("never-started", "x"),
+        event("prompt", { prompt: "not blocks" }),
+        text("ok"),
+      ],
+      new Set(),
+    );
+    expect(unreadable).toBe(4);
+    expect(messages.map(({ role }) => role)).toEqual(["user", "user", "assistant"]);
+  });
+});

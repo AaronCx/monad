@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BackendIdSchema, StoredBackendIdSchema } from "./backend.ts";
 
 /**
  * Session identifier: a UUID v7 string. Time-ordered, so lexicographic order
@@ -6,13 +7,6 @@ import { z } from "zod";
  */
 export const SessionIdSchema = z.uuidv7();
 export type SessionId = z.infer<typeof SessionIdSchema>;
-
-/**
- * The agent backend driving a session. M1 ships exactly one; M4 widens this
- * to an enum (codex-acp, gemini, native loop).
- */
-export const BackendIdSchema = z.literal("claude-acp");
-export type BackendId = z.infer<typeof BackendIdSchema>;
 
 /**
  * How a session is being driven. interactive is M1's terminal loop; review
@@ -105,3 +99,8 @@ export const SessionRecordSchema = z.object({
   updatedAt: TimestampSchema,
 });
 export type SessionRecord = z.infer<typeof SessionRecordSchema>;
+
+/** A record read back: its backend may be one this monad cannot run. */
+export const StoredSessionRecordSchema = SessionRecordSchema.extend({
+  backend: StoredBackendIdSchema,
+});

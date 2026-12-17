@@ -19,6 +19,10 @@ The daemon speaks the Agent Client Protocol (ACP) on both sides.
   extension) can therefore drive monad with a stdio bridge, for free.
 - What ACP does not cover (cross-repo session listing, webhook-triggered sessions, check
   results) goes in a small control API beside it, not in a new protocol.
+- A session can also run on monad's own agent loop, the native loop (decision record 0011),
+  instead of a vendor agent. It runs inside monadd, calls a model server over HTTP, and writes
+  the same ACP updates and permission requests a vendor sends, so a client tells the two apart
+  only by the backend label.
 
 ## Trust boundaries
 
@@ -139,24 +143,40 @@ bring hooks or MCP servers into its own review. monadd runs one adapter version,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
 
+A native session has no second process to contain: its tools run inside monadd. So its file tools
+refuse monad's state directory (the token, `providers.json`, the database) and device files in
+every mode, before any question; its shell gets a short list of variables and no credential, and
+in an untrusted session the same git settings as an untrusted vendor; and it loads nothing from
+the worktree, at any trust level. Every call it makes goes through the session's policy, and in a
+session monadd serves a native shell command never runs without a human, in fix mode too.
+Decision records 0009 and 0011.
+
 ## Persistence
 
 Sessions persist as an append-only event log in SQLite (one file under `~/.monad`, WAL mode).
 Attaching to a session is a replay of its log plus a live subscription to new events. The
 event log is monad's own source of truth: the ACP HTTP transport does not replay messages a
-disconnected client missed, so the daemon does.
+disconnected client missed, so the daemon does. A native session keeps no conversation of its
+own: each turn rebuilds the model's messages from the log, which is how it survives a daemon
+restart.
 
 ## Layout
 
 - `apps/daemon` (`@aaroncx/monadd`, binary `monadd`): owns sessions, the event log, the
   permission policy, the ACP HTTP server, and the control API.
 - `apps/cli` (`@aaroncx/monad`, binary `monad`): thin ACP client over HTTP; also provides
-  `monad acp-stdio`, the bridge editors spawn.
+  `monad acp-stdio`, the bridge editors spawn, and `monad exec`, which runs one native session in
+  its own process with no daemon.
 - `packages/protocol` (`@aaroncx/protocol`): shared zod schemas, session and event types,
   control API types.
 - `packages/engine` (`@aaroncx/engine`): sessions, event log, policy, transport adapter. The
   transport module is the only place allowed to import the SDK's experimental exports.
-- `packages/backends` (`@aaroncx/backends`): ACP client adapter (M1); native AI SDK loop (M2+).
+- `packages/backends`: what can serve a session. `@aaroncx/backends` is the ACP client
+  adapter around spawned vendor agents, plus `factory.ts`, the one place a session's backend is
+  chosen, by the id on its record. `@aaroncx/backends/native` is the native loop
+  (`src/native/`: the loop, providers, the history rebuild, the ACP shapes, and one file per tool
+  under `tools/`, the system prompt in `prompt.md`). It loads the model SDK, so only monadd and
+  `monad exec` import it.
 - `packages/checks` (`@aaroncx/checks`): placeholder in M1. The LastGate check engine port
   lands here in M2.
 - `packages/github` (`@aaroncx/github`): placeholder in M1. The LastGate GitHub App port lands
@@ -202,6 +222,30 @@ plus the `_monad.sh/error` notification carrying appended error events (for exam
 vendor context restore) to live clients. Unknown notifications are dropped by SDK-based
 clients, so non-monad editors are unaffected.
 
+Two more `_meta` keys on `session/new` (decision record 0011):
+
+- `monad.sh/backend` names the session's backend: `claude-acp`, or
+  `native:<provider>/<model>[@<base url>]`. Absent means `claude-acp`. monadd refuses an id that
+  does not parse, and a native base URL that is neither loopback nor
+  `providers["openai-compatible"].baseURL`, with invalid params before any record is stored. Its
+  answer carries the same key with the backend it opened. A monadd from before the key ignores it,
+  opens `claude-acp` and names nothing, so `monad run --backend` compares the answer with what it
+  asked for and stops before any prompt when they differ. The id is stored on the record and is
+  the label `GET /v1/sessions`, `GET /v1/status` (`activeBackends`) and `monad daemon status`
+  show.
+- `monad.sh/policy` is refused, whatever its value: every session monadd serves gets the
+  mode-aware policy. No control API route takes a policy either.
+
+A native session's model, keys and limits come from `$MONAD_HOME/providers.json`, which the user
+writes and monad only reads, at every backend start: `providers.<provider>` (`apiKey`,
+`baseURL`), `models["<provider>/<model>"]` (`contextWindow`, `maxOutputTokens`,
+`providerOptions`) and `loop` (`maxSteps`, `wallClockMs`). On POSIX it is refused when another
+user owns it or can write it, or can read it while it holds a key. A key also comes from
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`, which win over the
+file; monadd has the environment of the CLI that first started it. A key goes only to the base
+URL it is configured for, never over plain http off loopback, never through a proxy in the clear,
+and never after a redirect. Decision record 0011 has the rules.
+
 Environment overrides: `MONAD_HOME` moves the state directory (a relative one is resolved
 against the working directory of the process that reads it), `MONAD_BACKEND_CMD` swaps the
 vendor agent command (integration tests run a fake ACP agent) and with it skips the check that
@@ -212,7 +256,58 @@ scripts). The four command overrides are split on whitespace, so each takes a si
 whole command line such as `bun fake-gh.ts`. `MONAD_GH_BIN` and `MONAD_BUN_BIN` first take a
 value that names an existing file as that one path, so theirs can contain a space;
 `MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can
-hold a path that contains a space.
+hold a path that contains a space. `MONAD_SANDBOX` is a gate, not an override: `monad exec
+--policy sandbox` needs it set to `1`, and monadd refuses to start when it is set at all. With
+`HTTP_PROXY` set, `NO_PROXY` must name the host of a plain http model server on loopback, or a
+native session that uses it does not start.
+
+## The native loop in monadd
+
+monadd serves a native session with the shell environment reduced to a short list of variables
+(no token, no key), kills a session's background processes when the session closes, and offers
+its model the three `monad-checks` tools, which call the session's own mount with its derived
+mount token. Every tool call goes through the session's permission policy, one at a time.
+
+Each native session has a private scratch directory, `$MONAD_HOME/scratch/<sessionId>` (0700),
+for command output. Background logs stay there for the session's life; nothing deletes the
+directory yet.
+
+Crash reaping. On POSIX every shell call is detached in its own process group, so a monadd that
+dies without its graceful shutdown would leave a running command alive for good, its timeout gone
+with it. Each session's scratch directory therefore holds `procs.json`, the live groups, foreground
+and background, each with its leader's start time, rewritten as calls start and end. At start, after
+it listens, monadd reads every `procs.json` and sends SIGKILL to each recorded group whose leader
+`ps -o lstart=` reports as started within 2 s of the record, so a reused pid is never killed; then
+it removes the files. POSIX only, and only with `/bin/ps`. It skips the reaping while the pid that
+`monadd.json` names is alive: that monadd's sessions are live. The files then stay for a later
+start. A pid that another process took after a crash also counts as alive, so then the reaping
+waits too.
+
+One monadd per `MONAD_HOME`. Nothing refuses a second one on another port, but the two share the
+database and the discovery files, and the second overwrites `monadd.json`. The reaping rule above
+keeps a second monadd from killing the first one's commands, but only while `monadd.json` names a
+live one. Once the second stops, its shutdown removes the file (a crash leaves its dead pid), and
+the next monadd that gets a port kills the first one's running commands. Two are not safe.
+
+## monad exec and the sandbox policy
+
+`monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox] ...
+<instruction>` runs one native session in its own process, for benchmarks: an in-memory store,
+the real session manager and policy, a scratch directory in the OS temp directory, no daemon, no
+token, nothing written under `MONAD_HOME`. It prints the transcript and then one JSON line,
+always last (`status`, `steps`, `input_tokens`, `output_tokens`, `cache_tokens`, `cost_usd`,
+`wall_ms`, `scaffold_tokens`), keeps a `--summary-file` current while it runs, and exits 0 at the
+end of the turn, 3 at a limit, 1 on an error, 130 on a signal, 2 when nothing ran. Decision
+record 0011 has the whole contract.
+
+The `sandbox` policy (`apps/cli/src/sandbox.ts`) allows every tool call once without asking. It
+exists for a disposable container and is refused everywhere else: `monad exec` takes it only with
+`MONAD_SANDBOX=1`, the policy checks that again, monadd refuses to start with `MONAD_SANDBOX` set,
+monadd refuses `monad.sh/policy` on `session/new`, and monadd imports nothing from `apps/cli`,
+where the policy lives (a test walks its import graph). Under it the shell gets the container's
+environment less the provider keys, background processes outlive the run, and the session is
+trusted. The refusals of the file tools (monad's state directory, device files) and of calls that
+hold a key still apply.
 
 ## Windows
 
@@ -263,5 +358,13 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
   the adapter monadd runs. On macOS and Linux that is the adapter's entry as one shell word
   (its shebang finds node). A `.js` file does not run by itself on Windows, so there it is
   `node '<entry>'`, quoted for PowerShell, the Windows terminal's default shell.
+- **The native shell.** A native session's `shell` tool runs Git for Windows' bash, found from
+  the `git` on PATH and never one under `%SystemRoot%` (that is the WSL launcher, whose Linux VM
+  sees other paths than the policy judged). Without it every shell call fails with "no POSIX
+  shell found"; it is never `cmd.exe` or PowerShell, because the human and the policy read the
+  command as POSIX shell. Windows has no process groups: at a timeout, a cancel or a close the
+  shell's process tree gets `taskkill /T /F` while the shell lives, what a finished call left
+  running is not killed, and nothing is reaped after a crash. `providers.json` has no mode bits
+  there; one outside the user profile gets a warning.
 
 This document grows as code lands. Decision records live in `docs/decisions/`.

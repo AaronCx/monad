@@ -1,0 +1,272 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { agent, methods, PROTOCOL_VERSION, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import { createAcpHttpServer } from "@aaroncx/engine/transport";
+import { REPLAY_COUNT_META_KEY } from "@aaroncx/protocol";
+import { bootDaemon, control, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
+import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+
+/** The CLI as a user runs it, on a native session: the real monadd, and a fake OpenAI-compatible server. */
+
+const CLI_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const fake = startFakeOpenAI();
+let root: string;
+let cwd: string;
+let daemon: TestDaemon;
+let sessionId = "";
+
+beforeAll(async () => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-native-cli-")));
+  cwd = join(root, "repo");
+  mkdirSync(cwd);
+  daemon = await bootDaemon(join(root, "home"));
+}, 30_000);
+
+afterAll(async () => {
+  daemon.proc.kill("SIGKILL");
+  await daemon.proc.exited;
+  fake.stop();
+  await removeDir(root);
+}, 30_000);
+
+/** `typed` answers the first output that contains its key. Without any, stdin is empty. */
+async function monad(args: string[], typed: Record<string, string> = {}, home = daemon.home) {
+  const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
+    cwd,
+    // A slow machine must not make the CLI start a monadd of its own, which would be on the user's port.
+    env: { ...process.env, MONAD_HOME: home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const waiting = Object.entries(typed);
+  let stdout = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of proc.stdout) {
+    stdout += decoder.decode(chunk, { stream: true });
+    while (waiting[0] && stdout.includes(waiting[0][0])) {
+      proc.stdin.write(`${waiting.shift()?.[1]}\n`);
+      proc.stdin.flush();
+    }
+    if (waiting.length === 0 && Object.keys(typed).length > 0) {
+      proc.stdin.end();
+    }
+  }
+  return { code: await proc.exited, stdout, stderr: await new Response(proc.stderr).text() };
+}
+
+test("run --backend opens a native session, and attach replays it under its own label", async () => {
+  const run = await monad(["run", "--backend", fake.backend, "-p", "hello"]);
+  expect(run).toEqual({ code: 0, stdout: expect.stringMatching(/^session: \S+\necho: hello\n$/), stderr: "" });
+  sessionId = /session: (\S+)/.exec(run.stdout)?.[1] as string;
+  const attach = await monad(["attach", sessionId, "-p", "and now"]);
+  expect(attach).toEqual({
+    code: 0,
+    stdout: "[replay] you: hello\n[replay] agent: echo: hello\n--- live ---\necho: and now\n",
+    stderr: "",
+  });
+  const { stdout } = await monad(["daemon", "status"]);
+  expect(stdout).toContain(`active backend: ${fake.backend} for session ${sessionId}\n`);
+}, 30_000);
+
+test("a permission question in the line loop is answered with a key, and the call runs", async () => {
+  const { code, stdout } = await monad(["attach", sessionId], {
+    "--- live ---": "perm please",
+    "permission requested: Write held.txt\n  [1] Yes (allow_once)\n  [2] No (reject_once)\n": "1",
+  });
+  expect(stdout).toContain("chose: Yes\n");
+  expect(stdout).toContain("permission outcome: allowed\n");
+  expect(code).toBe(0);
+  expect(existsSync(join(cwd, "held.txt"))).toBe(true);
+}, 30_000);
+
+/** The CLI in a terminal of its own. bun has none for Windows. */
+function inTerminal(args: string[], home = daemon.home) {
+  let screen = "";
+  const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
+    cwd,
+    env: { ...process.env, TERM: "xterm", MONAD_HOME: home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
+    terminal: {
+      cols: 100,
+      rows: 40,
+      data: (_terminal, data) => {
+        screen += Buffer.from(data).toString();
+      },
+    },
+  });
+  return { proc, screen: () => screen, press: (key: string) => proc.terminal?.write(key) };
+}
+
+test.skipIf(process.platform === "win32")("attach to a held question leaves the keys to press on the screen", async () => {
+  const HINT = "press 1-2, or q to cancel: ";
+  // More than once: the question can come before or after the line loop starts.
+  for (let round = 0; round < 5; round += 1) {
+    const first = inTerminal(["run", "--backend", fake.backend]);
+    await waitFor(() => first.screen().includes("> "), "the prompt");
+    first.press("perm please\r");
+    await waitFor(() => first.screen().includes(HINT), "the question");
+    const id = /session: (\S+)/.exec(first.screen())?.[1] as string;
+    first.proc.kill("SIGKILL"); // As a closed window: the question stays held.
+    await waitFor(async () => {
+      const { sessions } = await control<{ sessions: { id: string; status: string }[] }>(daemon, "/v1/sessions");
+      return sessions.find((session) => session.id === id)?.status === "waiting_for_permission";
+    }, "monadd to hold the question");
+
+    const next = inTerminal(["attach", id]);
+    await waitFor(() => next.screen().includes(HINT), "the question again");
+    await Bun.sleep(100);
+    // The history first, then the question, and nothing after its hint: readline's own prompt begins by
+    // clearing the line it is on.
+    const [history = "", question = "", ...more] = next.screen().split("--- live ---\r\n");
+    expect(more).toEqual([]);
+    expect(history).toContain("you: perm please");
+    expect(question).toBe(`permission requested: Write held.txt\r\n  [1] Yes (allow_once)\r\n  [2] No (reject_once)\r\n${HINT}`);
+    next.press("1");
+    await waitFor(() => next.screen().includes("chose: Yes"), "the answer to be taken");
+    await waitFor(() => next.screen().includes("permission outcome: allowed"), "the turn to go on");
+    // The line loop still takes a prompt afterwards.
+    next.press("hello again\r");
+    await waitFor(() => next.screen().includes("echo: hello again"), "the next turn");
+    next.proc.kill("SIGKILL");
+    await next.proc.exited;
+  }
+}, 60_000);
+
+test.skipIf(process.platform === "win32")("a replay that lost an update does not keep the question from being asked", async () => {
+  const home = join(root, "newer-home");
+  mkdirSync(home, { mode: 0o700 });
+  const [token, id, now] = ["newer-daemon-token", "019b2a7e-0000-7000-8000-000000000001", new Date().toISOString()];
+  let outcome: unknown;
+  // A newer monadd: it counts three updates, and this CLI's ACP SDK drops the one of a kind it does not know.
+  const newer = createAcpHttpServer(
+    () =>
+      agent({ name: "monadd" })
+        .onRequest(methods.agent.initialize, () => ({
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: true },
+        }))
+        .onRequest(methods.agent.session.load, (ctx) => {
+          const options = [{ optionId: "y", name: "Yes", kind: "allow_once" as const }];
+          const toolCall = { toolCallId: "c1", title: "Write held.txt" };
+          void ctx.client
+            .request(methods.client.session.requestPermission, { sessionId: id, toolCall, options })
+            .then((response) => {
+              outcome = (response as RequestPermissionResponse).outcome;
+            });
+          for (const update of [
+            { sessionUpdate: "user_message_chunk", content: { type: "text", text: "perm please" } },
+            { sessionUpdate: "a_kind_from_the_future" },
+            { sessionUpdate: "tool_call", toolCallId: "c1", title: "Write held.txt", status: "pending" },
+          ]) {
+            void ctx.client.notify(methods.client.session.update, { sessionId: id, update } as never);
+          }
+          return { _meta: { [REPLAY_COUNT_META_KEY]: 3 } };
+        }),
+    {
+      authToken: token,
+      fallback: (request, response) => {
+        const times = { createdAt: now, updatedAt: now };
+        const session = { id, cwd, backend: "claude-acp", mode: "interactive", status: "waiting_for_permission", ...times };
+        const status = { version: "9.9.9", startedAt: now, uptimeMs: 0, activeBackends: [] };
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(request.url?.startsWith("/v1/sessions") ? { sessions: [session] } : status));
+      },
+    },
+  );
+  const { port } = await newer.listen(0, "127.0.0.1");
+  writeFileSync(join(home, "monadd.json"), JSON.stringify({ port, pid: process.pid, startedAt: now }));
+  writeFileSync(join(home, "token"), token);
+  const attached = inTerminal(["attach", id], home);
+  try {
+    await waitFor(() => attached.screen().includes("press 1-1, or q to cancel: "), "the question");
+    attached.press("1");
+    await waitFor(() => outcome !== undefined, "the answer");
+    expect(outcome).toEqual({ outcome: "selected", optionId: "y" });
+  } finally {
+    attached.proc.kill("SIGKILL");
+    await attached.proc.exited;
+    await newer.close();
+  }
+}, 30_000);
+
+test("a command cannot redraw the question about it, and a question nobody can answer is a no", async () => {
+  const command = "echo one\n\u001b[1A\u001b[2Kecho two";
+  const { code, stdout } = await monad(["run", "--backend", fake.backend, "-p", `shell ${command}`]);
+  expect(stdout).toContain("permission requested: echo one\n    \\u{1b}[1A\\u{1b}[2Kecho two\n  [1] Yes (allow_once)\n");
+  expect(stdout).not.toContain("\u001b");
+  // The turn goes on: the model is told, and answers.
+  expect(stdout).toContain("result: The permission request was cancelled; the call did not run.\n");
+  expect(code).toBe(0);
+}, 30_000);
+
+test("a backend monad does not know is refused before anything starts, and one monadd refuses says why", async () => {
+  const requests = fake.requests.length;
+  const unknown = await monad(["run", "--backend", "native:gemini/x"]);
+  expect(unknown).toEqual({
+    code: 1,
+    stdout: "",
+    stderr:
+      'monad: --backend: expected "claude-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)\n',
+  });
+  expect((await monad(["run", "--backend"])).stderr).toStartWith("monad: --backend: expected");
+  const attach = await monad(["attach", sessionId, "--backend", fake.backend]);
+  expect([attach.code, attach.stderr]).toEqual([1, "monad: --backend applies to run only\n"]);
+  const elsewhere = await monad(["run", "--backend", "native:openai-compatible/m@http://192.0.2.1/v1", "-p", "hello"]);
+  expect(elsewhere.code).toBe(1);
+  expect(elsewhere.stderr).toStartWith(
+    "could not start the session: Invalid params: monadd sends native requests only to a loopback base URL or to ",
+  );
+  expect(fake.requests).toHaveLength(requests);
+}, 30_000);
+
+test("a monadd from before --backend, which opens a claude-acp session whatever is asked, gets no prompt", async () => {
+  const home = join(root, "old-home");
+  mkdirSync(home, { mode: 0o700 });
+  const token = "old-daemon-token";
+  const prompts: unknown[] = [];
+  // How such a monadd answers session/new: with the session id alone, and a claude-acp session behind it.
+  const old = createAcpHttpServer(
+    () =>
+      agent({ name: "monadd" })
+        .onRequest(methods.agent.initialize, () => ({
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: true },
+        }))
+        .onRequest(methods.agent.session.new, () => ({ sessionId: "old-session" }))
+        .onRequest(methods.agent.session.prompt, (ctx) => {
+          prompts.push(ctx.params.prompt);
+          return { stopReason: "end_turn" as const };
+        }),
+    {
+      authToken: token,
+      fallback: (_request, response) => {
+        const status = { version: "0.1.0", startedAt: new Date().toISOString(), uptimeMs: 0, activeBackends: [] };
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(status));
+      },
+    },
+  );
+  const { port } = await old.listen(0, "127.0.0.1");
+  writeFileSync(join(home, "monadd.json"), JSON.stringify({ port, pid: process.pid, startedAt: new Date().toISOString() }));
+  writeFileSync(join(home, "token"), token);
+  try {
+    const requests = fake.requests.length;
+    const native = await monad(["run", "--backend", fake.backend, "-p", "local model only"], {}, home);
+    expect(native).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: `monad: the running monadd opened a session with another backend than ${fake.backend}, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.\n`,
+    });
+    expect(prompts).toEqual([]);
+    expect(fake.requests).toHaveLength(requests);
+    // claude-acp it does serve, named or not.
+    const vendor = await monad(["run", "--backend", "claude-acp", "-p", "hello"], {}, home);
+    expect([vendor.code, vendor.stdout, prompts.length]).toEqual([0, "session: old-session\n", 1]);
+  } finally {
+    await old.close();
+  }
+}, 30_000);

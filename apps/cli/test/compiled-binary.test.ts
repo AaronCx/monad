@@ -99,3 +99,16 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
     expect([token(planted), token(own)]).toEqual([false, true]);
   }, 120_000);
 });
+
+// The two tests above compile with "build" alone; a program built for another
+// system has the same hole.
+test.each(["cli", "daemon"])("every script of %s that compiles a program turns both off", (app) => {
+  const { scripts } = JSON.parse(readFileSync(join(APPS, app, "package.json"), "utf8")) as {
+    scripts: Record<string, string>;
+  };
+  const compiling = Object.values(scripts).filter((line) => line.includes("--compile"));
+  expect(compiling.length).toBeGreaterThan(0);
+  for (const line of compiling) {
+    expect(line).toContain(" --no-compile-autoload-bunfig --no-compile-autoload-dotenv ");
+  }
+});

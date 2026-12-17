@@ -1,0 +1,138 @@
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Subprocess } from "bun";
+import {
+  type ClientConnection,
+  client,
+  methods,
+  PROTOCOL_VERSION,
+  type RequestPermissionRequest,
+  type RequestPermissionResponse,
+  type SessionNotification,
+} from "@agentclientprotocol/sdk";
+import { createHttpStream } from "@aaroncx/engine/transport";
+
+/** The real monadd, run from source under the bun that runs the tests. */
+export const DAEMON_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+
+export async function waitFor(
+  condition: () => boolean | Promise<boolean>,
+  label: string,
+  timeoutMs = 15_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await condition()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+export interface DaemonAddress {
+  port: number;
+  token: string;
+}
+
+export interface TestDaemon extends DaemonAddress {
+  home: string;
+  proc: Subprocess<"ignore", "pipe", "pipe">;
+}
+
+/**
+ * Starts monadd on a free port over the state directory `home`. Its vendor command is one that ends at once,
+ * unless `env` names another: no test may reach the real vendor and the login of whoever runs it.
+ */
+export async function bootDaemon(home: string, env: Record<string, string> = {}): Promise<TestDaemon> {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const info = join(home, "monadd.json");
+  rmSync(info, { force: true });
+  const proc = Bun.spawn([process.execPath, DAEMON_MAIN, "--port", "0", "--foreground"], {
+    // Short SSE liveness grace window, so a client that dies is noticed fast.
+    env: {
+      ...process.env,
+      MONAD_HOME: home,
+      MONAD_SSE_GRACE_MS: "250",
+      MONAD_BACKEND_CMD: `${process.execPath} --version`,
+      ...env,
+    },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let port = 0;
+  await waitFor(() => {
+    try {
+      port = (JSON.parse(readFileSync(info, "utf8")) as { port: number }).port; // It can exist and still be empty.
+    } catch {}
+    return port > 0 || proc.exitCode !== null;
+  }, "monadd to write monadd.json");
+  if (proc.exitCode !== null) {
+    throw new Error(`monadd exited with ${proc.exitCode}: ${await new Response(proc.stderr).text()}`);
+  }
+  return { home, proc, port, token: readFileSync(join(home, "token"), "utf8").trim() };
+}
+
+/** One request to the control API, and its JSON answer. */
+export async function control<T>(daemon: DaemonAddress, path: string, method = "GET"): Promise<T> {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, { method, headers });
+  return (await response.json()) as T;
+}
+
+export interface TestClient {
+  connection: ClientConnection;
+  updates: SessionNotification[];
+  errors: Array<Record<string, unknown>>;
+  permissionAnswer?: RequestPermissionResponse | Promise<RequestPermissionResponse>;
+  /** Never answer: the request stays open until the connection dies. */
+  holdPermissions?: boolean;
+  permissionRequests: RequestPermissionRequest[];
+}
+
+/** One connection per client over the HTTP transport, exactly like the CLI. */
+export function connectClient(
+  { port, token }: DaemonAddress,
+  name: string,
+  permissionAnswer?: TestClient["permissionAnswer"],
+): TestClient {
+  const updates: SessionNotification[] = [];
+  const errors: Array<Record<string, unknown>> = [];
+  const permissionRequests: RequestPermissionRequest[] = [];
+  const holder: TestClient = { updates, errors, permissionRequests, permissionAnswer } as TestClient;
+  const stream = createHttpStream(`http://127.0.0.1:${port}/acp`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  holder.connection = client({ name })
+    .onNotification(methods.client.session.update, (ctx) => {
+      updates.push(ctx.params);
+    })
+    .onNotification("_monad.sh/error", (params: unknown) => params as Record<string, unknown>, (ctx) => {
+      errors.push(ctx.params);
+    })
+    .onRequest(methods.client.session.requestPermission, (ctx) => {
+      permissionRequests.push(ctx.params);
+      if (holder.holdPermissions) {
+        return new Promise<RequestPermissionResponse>(() => {});
+      }
+      if (!holder.permissionAnswer) {
+        throw new Error(`client ${name} has no permission answer`);
+      }
+      return holder.permissionAnswer;
+    })
+    .connect(stream);
+  return holder;
+}
+
+export async function initialize(c: TestClient) {
+  return await c.connection.agent.request(methods.agent.initialize, {
+    protocolVersion: PROTOCOL_VERSION,
+    clientCapabilities: {},
+  });
+}
+
+export function updateKinds(c: TestClient): string[] {
+  return c.updates.map((u) => u.update.sessionUpdate);
+}

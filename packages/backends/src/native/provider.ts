@@ -1,0 +1,194 @@
+import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenAI } from "@ai-sdk/openai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { isPathInside, monadStateDir } from "@aaroncx/engine";
+import { type BackendSpec, isLoopbackUrl, NATIVE_PROVIDERS, NativeProviderSchema, safeBaseUrl } from "@aaroncx/protocol";
+import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
+import { z } from "zod";
+import { refuseProxy } from "./tools/checks.ts";
+import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
+
+type Env = Record<string, string | undefined>;
+export type NativeSpec = Extract<BackendSpec, { kind: "native" }>;
+
+const DEFAULT_BASE_URL = { anthropic: "https://api.anthropic.com/v1", openai: "https://api.openai.com/v1" };
+const DEFAULT_CONTEXT_WINDOW = { "openai-compatible": 32_768, anthropic: 200_000, openai: 128_000 };
+
+const ProviderEntry = z.strictObject({
+  apiKey: z.string().min(1).optional(),
+  baseURL: z.string().refine((url) => safeBaseUrl(url) !== undefined).optional(),
+});
+const ModelEntry = z.strictObject({
+  contextWindow: z.int().positive().optional(),
+  maxOutputTokens: z.int().positive().optional(),
+  /** Passed to the provider as they are; openai-compatible puts them in the request body. */
+  providerOptions: z.record(z.string(), z.json()).optional(),
+});
+const LoopEntry = z.strictObject({
+  maxSteps: z.int().min(1).max(1000).optional(),
+  wallClockMs: z.int().min(1000).max(2 ** 31 - 1).optional(), // The most a timer takes.
+});
+/** Strict, so a misspelled setting is an error and not a silent default. */
+const ProvidersFileSchema = z.strictObject({
+  providers: z.partialRecord(NativeProviderSchema, ProviderEntry).optional(),
+  /** By "<provider>/<model>". */
+  models: z.record(z.string(), ModelEntry).optional(),
+  loop: LoopEntry.optional(),
+});
+export type ProvidersConfig = z.infer<typeof ProvidersFileSchema>;
+/** The names an error may quote. Any other was typed by the user, who may have put a key there. */
+const SETTINGS = [ProvidersFileSchema, ProviderEntry, ModelEntry, LoopEntry].flatMap(({ shape }) => Object.keys(shape));
+const QUOTABLE = new Set<PropertyKey>([...NATIVE_PROVIDERS, ...SETTINGS]);
+
+const providersPath = (env: Env) => join(monadStateDir(env), "providers.json");
+
+/**
+ * providers.json, or nothing when there is none. It decides where requests and keys go, so one that another
+ * user could have written is refused, and so is one with a key that another user can read. What is judged is
+ * the open file. No error quotes the content.
+ */
+export function loadProvidersConfig(env: Env, fstat: typeof fstatSync = fstatSync): ProvidersConfig {
+  const path = providersPath(env);
+  if (!existsSync(path)) {
+    return {};
+  }
+  const fd = openSync(path, "r");
+  try {
+    const { uid, mode } = fstat(fd);
+    const posix = process.platform !== "win32"; // win32 has no mode bits: the user profile is the boundary.
+    if (posix && uid !== process.getuid?.()) {
+      throw new Error(`${path} is owned by another user`);
+    }
+    if (posix && (mode & 0o022) !== 0) {
+      throw new Error(`${path} is writable by other users; run chmod 600 ${path}`);
+    }
+    if (!posix && !isPathInside(homedir(), path)) {
+      console.error(`monad native: ${path} is outside your user profile; make sure only you can read and change it`);
+    }
+    const { data, error } = ProvidersFileSchema.safeParse(parseJson(readFileSync(fd, "utf8"), path));
+    if (error) {
+      const where = (at: PropertyKey[]) => at.map((name) => (QUOTABLE.has(name) ? name : "<name>")).join(".");
+      const issues = error.issues.map(({ path: at, code }) => `${where(at) || "the top level"} (${code})`);
+      throw new Error(`${path} has settings monad does not understand: ${issues.join(", ")}`);
+    }
+    if (posix && (mode & 0o077) !== 0 && Object.values(data.providers ?? {}).some((entry) => entry?.apiKey)) {
+      throw new Error(`${path} holds API keys and is readable by other users; run chmod 600 ${path}`);
+    }
+    return data;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function parseJson(text: string, path: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${path} is not valid JSON`); // The parser's own message can quote a key.
+  }
+}
+
+/** A provider's configured keys, the one to use first: the environment wins over the file. */
+function keysOf(provider: NativeSpec["provider"], config: ProvidersConfig, env: Env): string[] {
+  const keys = [env[PROVIDER_KEY_VARIABLES[provider]], config.providers?.[provider]?.apiKey];
+  return keys.map((key) => key?.trim() ?? "").filter((key) => key !== "");
+}
+
+/**
+ * Why monadd may not use the base URL an id names, or undefined when it may. Any client can send an id, and
+ * none may pick the host that gets the user's code.
+ */
+export function idBaseUrlRefusal(spec: NativeSpec, env: Env, config = loadProvidersConfig(env)): string | undefined {
+  const configured = config.providers?.["openai-compatible"]?.baseURL;
+  return spec.baseURL === undefined || isLoopbackUrl(spec.baseURL) || spec.baseURL === configured
+    ? undefined
+    : `monadd sends native requests only to a loopback base URL or to providers["openai-compatible"].baseURL in ${providersPath(env)}`;
+}
+
+export interface NativeModel {
+  model: Exclude<LanguageModel, string>;
+  settings: {
+    contextWindow: number;
+    maxOutputTokens: number;
+    providerOptions: NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
+  };
+  /** Every key configured for any provider: what must never be logged or reach a tool. */
+  secrets: string[];
+}
+
+/** Bun gives up on a silent server after 300 s; the loop has its own limits. No key follows a redirect. */
+const request = ((url: string, init?: RequestInit) =>
+  fetch(url, { ...init, redirect: "error", timeout: false } as RequestInit)) as typeof fetch;
+
+/** The model an id names. A key goes only to the base URL it is configured for, and never in the clear. */
+export function buildNativeModel(
+  spec: NativeSpec,
+  config: ProvidersConfig,
+  env: Env,
+  options: { idBaseUrl: "any" | "loopback-or-configured"; fetch?: typeof fetch },
+): NativeModel {
+  const { provider } = spec;
+  const path = providersPath(env);
+  const compatible = provider === "openai-compatible";
+  const configured = config.providers?.[provider]?.baseURL ?? (compatible ? undefined : DEFAULT_BASE_URL[provider]);
+  const baseURL = spec.baseURL ?? configured;
+  const apiKey = baseURL === configured ? keysOf(provider, config, env)[0] : undefined;
+  const refusal = options.idBaseUrl === "any" ? undefined : idBaseUrlRefusal(spec, env, config);
+  if (refusal !== undefined) {
+    throw new Error(refusal);
+  }
+  if (baseURL === undefined) {
+    throw new Error(
+      `native:${provider} needs a base URL: append @http://host:port/v1 to the backend id or set providers["${provider}"].baseURL in ${path}`,
+    );
+  }
+  refuseProxy(baseURL);
+  if (apiKey === undefined && !compatible) {
+    throw new Error(
+      `native:${provider} needs an API key: set ${PROVIDER_KEY_VARIABLES[provider]} in the environment monadd was started from, or add providers.${provider}.apiKey to ${path} (chmod 600). The native loop never uses a Claude or ChatGPT subscription.`,
+    );
+  }
+  if (apiKey !== undefined && /^sk-ant-oat|^eyJ[\w-]*\.[\w-]*\.[\w-]*$/.test(apiKey)) {
+    throw new Error(
+      "this looks like a Claude or ChatGPT subscription token; the native loop takes API keys only. Subscriptions are reached through the vendor's own agent (monad run without --backend).",
+    );
+  }
+  if (apiKey !== undefined && baseURL.startsWith("http:") && !isLoopbackUrl(baseURL)) {
+    throw new Error(
+      `refusing to send the native:${provider} API key over plain http to ${baseURL}; use https or a loopback address`,
+    );
+  }
+  // Both are always passed, so the SDK reads neither from the environment.
+  const common = { apiKey, baseURL, fetch: options.fetch ?? request };
+  const models = {
+    // includeUsage: without it Ollama reports no usage at all.
+    "openai-compatible": () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel,
+    anthropic: () => createAnthropic(common).languageModel,
+    openai: () => createOpenAI(common).chat,
+  };
+  const { contextWindow = DEFAULT_CONTEXT_WINDOW[provider], ...set } = config.models?.[`${provider}/${spec.model}`] ?? {};
+  return {
+    model: models[provider]()(spec.model),
+    settings: {
+      contextWindow,
+      maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
+      providerOptions: { [compatible ? "local" : provider]: set.providerOptions ?? {} },
+    },
+    secrets: NATIVE_PROVIDERS.flatMap((name) => keysOf(name, config, env)),
+  };
+}
+
+/** What a failed turn says. Never a request body or a header; the caller scrubs it. */
+export function providerErrorText(error: unknown, backend: string): string {
+  const cause = RetryError.isInstance(error) ? error.lastError : error;
+  if (APICallError.isInstance(cause) && (cause.statusCode === 401 || cause.statusCode === 403)) {
+    return `the provider rejected the credentials for ${backend.split("/", 1)[0]} (HTTP ${cause.statusCode})`;
+  }
+  if (APICallError.isInstance(cause) && cause.statusCode === undefined) {
+    return `${cause.message} (${cause.url})`; // No answer at all: say who was asked.
+  }
+  return cause instanceof Error ? cause.message : `the provider reported: ${JSON.stringify(cause)}`;
+}

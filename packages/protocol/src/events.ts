@@ -56,14 +56,16 @@ export type EventRecord = z.infer<typeof EventRecordSchema>;
  * Who resolved a permission request. Policies stamp policy:interactive,
  * policy:review or
  * policy:fix; anything a human answered (including forwarded fix-mode
- * executes) is stamped human. A policy never picks allow_always or
- * reject_always; only a human can.
+ * executes) is stamped human. policy:sandbox is the allow-everything policy
+ * of `monad exec` in a disposable container, never of a daemon session. A
+ * policy never picks allow_always or reject_always; only a human can.
  */
 export const PermissionResolvedBySchema = z.enum([
   "human",
   "policy:interactive",
   "policy:review",
   "policy:fix",
+  "policy:sandbox",
 ]);
 export type PermissionResolvedBy = z.infer<typeof PermissionResolvedBySchema>;
 

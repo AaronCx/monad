@@ -18,7 +18,7 @@ import { connectAcp, InteractiveSession } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon, setSessionMode } from "./daemon.ts";
 import { fetchPrMetadata, ghBin, resolveTrust } from "./gh.ts";
 import { postReview } from "./post.ts";
-import { Renderer } from "./render.ts";
+import { displayLine, displayText, Renderer } from "./render.ts";
 
 /**
  * monad review <pr>: the CLI half of the review playbook. The playbook lives
@@ -289,7 +289,7 @@ function renderEvent(event: EventRecord, renderer: Renderer): void {
       return;
     case "error": {
       const payload = event.payload as { message?: string };
-      renderer.line(`error: ${payload.message ?? "unknown"}`);
+      renderer.line(`error: ${displayLine(payload.message ?? "unknown")}`);
       return;
     }
     default:
@@ -308,7 +308,7 @@ export async function enterFixLoop(
   record: SessionRecord,
   options: { prompt?: string } = {},
 ): Promise<void> {
-  const renderer = new Renderer({ divider: true });
+  const renderer = new Renderer({ divider: true, backend: record.backend });
   const interactive = new InteractiveSession(renderer);
   const session = await connectAcp(handle, renderer, interactive);
   const loaded = await session.connection.agent.request(methods.agent.session.load, {
@@ -382,7 +382,7 @@ export async function cmdReview(argv: string[]): Promise<void> {
 
   renderer.ensureLine();
   console.log("");
-  console.log(formatReviewReport(result.report, result.checksTable));
+  console.log(displayText(formatReviewReport(result.report, result.checksTable)));
   console.log("");
   console.log(`session: ${result.sessionId}`);
 

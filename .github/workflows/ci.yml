@@ -53,6 +53,33 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           "./apps/daemon/dist/monadd$ext" --version
           "./apps/cli/dist/monad$ext" --version
+      # The model SDK runs inside the compiled binary, not only from source.
+      - name: Run the compiled monad exec against a fake model server
+        shell: bash
+        run: |
+          ext=""
+          if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          monad="$PWD/apps/cli/dist/monad$ext"
+          work=$(mktemp -d)
+          bun packages/backends/test/fixtures/fake-openai.ts > "$work/url.txt" &
+          trap "kill $!" EXIT
+          for _ in $(seq 100); do [ -s "$work/url.txt" ] && break; sleep 0.1; done
+          backend="native:openai-compatible/fake@$(head -n 1 "$work/url.txt")"
+          cd "$work"
+          code=0
+          MONAD_SANDBOX=1 MONAD_HOME=home "$monad" exec --backend "$backend" --policy sandbox \
+            --summary-file summary.json perm > out.txt || code=$?
+          cat out.txt
+          test "$code" = 0
+          tail -n 1 out.txt > last.txt
+          grep -q '^{"status":"end_turn","steps":2,"input_tokens":200,' last.txt
+          grep -q '"status":"end_turn"' summary.json
+          test "$(cat held.txt)" = held
+          code=0
+          MONAD_HOME=home "$monad" exec --backend "$backend" --policy sandbox perm > refused.txt || code=$?
+          test "$code" = 2
+          test ! -s refused.txt
+          test ! -e home
 
   # Branch protection requires a status named "ci". The matrix legs report as
   # "test (<os>)", so this job carries the one required name. It runs even when

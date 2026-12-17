@@ -8,6 +8,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import type {
   ActiveBackend,
+  BackendId,
   ErrorPayload,
   EventKind,
   EventRecord,
@@ -17,6 +18,7 @@ import type {
   SessionRecord,
   TrustLevel,
 } from "@aaroncx/protocol";
+import { parseBackendId } from "@aaroncx/protocol";
 import {
   type ContainmentHost,
   containmentOf,
@@ -131,6 +133,13 @@ export interface BackendHooks {
    * fails or the vendor keeps leaving the mode.
    */
   onVendorModeChange(reportedModeId: string): void;
+  /**
+   * The session's prompt and update events in seq order. A backend that keeps
+   * no state of its own (the native loop) rebuilds its conversation from this
+   * at the start of every turn, which is what makes it survive a daemon restart
+   * or a dropped backend.
+   */
+  replayLog(): EventRecord[];
 }
 
 /**
@@ -237,6 +246,8 @@ export interface CreateSessionParams {
   id?: SessionId;
   cwd: string;
   mode?: SessionMode;
+  /** Which backend serves the session, for good. Absent means claude-acp. */
+  backend?: BackendId;
   /**
    * Decision record 0009. Interactive sessions from `monad run` are trusted
    * (you own the repo you are sitting in); review sessions carry whatever
@@ -338,13 +349,16 @@ export class SessionManager {
             if (!record) {
               return undefined;
             }
+            const native = parseBackendId(record.backend)?.kind === "native";
+            const backendKind = native ? "native" : "vendor";
             if (record.mode !== "fix") {
-              return { mode: record.mode, cwd: record.cwd };
+              return { mode: record.mode, cwd: record.cwd, backendKind };
             }
             return {
               mode: record.mode,
               cwd: record.cwd,
               trust: record.trust,
+              backendKind,
               // Frozen at fix-mode entry (decision record 0009). Reading it
               // off the record rather than off the worktree is the whole
               // point: the worktree is what the agent edits. Only fix mode
@@ -386,10 +400,14 @@ export class SessionManager {
   createRecord(params: CreateSessionParams): SessionRecord {
     const now = new Date().toISOString();
     const mode = params.mode ?? "interactive";
+    const backend = params.backend ?? "claude-acp";
+    if (parseBackendId(backend) === undefined) {
+      throw new Error(`unknown backend ${backend}`);
+    }
     const record: SessionRecord = {
       id: params.id ?? Bun.randomUUIDv7(),
       cwd: params.cwd,
-      backend: "claude-acp",
+      backend,
       mode,
       status: "idle",
       trust: params.trust ?? this.defaultTrust(mode, params.cwd),
@@ -1091,6 +1109,7 @@ export class SessionManager {
             );
           });
         },
+        replayLog: () => this.store.replayKinds(id, ["prompt", "update"]),
       };
       const abort = new AbortController();
       const start = Promise.resolve(this.createBackend(record, hooks, abort.signal));

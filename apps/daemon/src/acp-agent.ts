@@ -5,16 +5,23 @@ import {
   methods,
   PROTOCOL_VERSION,
   type PromptRequest,
+  RequestError,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
+import { idBaseUrlRefusal } from "@aaroncx/backends/native";
 import type { SessionClient, SessionManager } from "@aaroncx/engine";
 import type { AcpAgentFactory } from "@aaroncx/engine/transport";
 import {
+  BACKEND_META_KEY,
+  type BackendId,
+  BackendIdSchema,
   ERROR_NOTIFICATION_METHOD,
   type ErrorPayload,
   type EventRecord,
+  parseBackendId,
+  POLICY_META_KEY,
   REPLAY_COUNT_META_KEY,
   SESSION_STATUS_META_KEY,
 } from "@aaroncx/protocol";
@@ -189,6 +196,32 @@ class DaemonConnection {
 }
 
 /**
+ * The backend a session/new names in its _meta; undefined when it names none. Throws, before anything is
+ * stored, on an id monadd does not serve, and on any attempt to choose the session's permission policy.
+ */
+function requestedBackend(meta: Record<string, unknown> | null | undefined): BackendId | undefined {
+  const refuse = (why: string | undefined) => RequestError.invalidParams(undefined, why);
+  if (meta?.[POLICY_META_KEY] !== undefined) {
+    throw refuse(
+      "monadd does not take a permission policy from a client: every session it serves uses the mode-aware policy, and the sandbox policy runs only inside monad exec",
+    );
+  }
+  if (meta?.[BACKEND_META_KEY] === undefined) {
+    return undefined;
+  }
+  const { data: id, error } = BackendIdSchema.safeParse(meta[BACKEND_META_KEY]);
+  if (id === undefined) {
+    throw refuse(`_meta["${BACKEND_META_KEY}"]: ${error?.issues[0]?.message}`);
+  }
+  const spec = parseBackendId(id);
+  const refusal = spec?.kind === "native" ? idBaseUrlRefusal(spec, process.env) : undefined;
+  if (refusal !== undefined) {
+    throw refuse(refusal);
+  }
+  return id;
+}
+
+/**
  * Builds the per-connection agent factory handed to createAcpHttpServer.
  * Initialize shape, verified against SDK 2.15.0: loadSession plus
  * sessionCapabilities.list: {} advertises session/list, both stable ACP v1
@@ -211,7 +244,8 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
         },
       }))
       .onRequest(methods.agent.session.new, async (ctx) => {
-        const record = await deps.manager.create({ cwd: ctx.params.cwd });
+        const backend = requestedBackend(ctx.params._meta);
+        const record = await deps.manager.create({ cwd: ctx.params.cwd, backend });
         const { client, events } = conn.subscribe(record.id, ctx.client);
         // Updates the backend emitted while starting (the vendor fires an
         // available_commands_update during session/new) are already in the
@@ -221,7 +255,7 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
             client.sendUpdate(event.payload as SessionNotification);
           }
         }
-        return { sessionId: record.id };
+        return { sessionId: record.id, _meta: { [BACKEND_META_KEY]: record.backend } };
       })
       .onRequest(methods.agent.session.load, (ctx) => {
         const sessionId = ctx.params.sessionId;

@@ -12,7 +12,8 @@ acp-stdio), Claude via `claude-agent-acp`, sessions persisted in SQLite. M2: the
 check engine in `packages/checks`, served to every session as the `monad-checks` MCP server;
 git worktrees; `monad review <pr>` and `monad checks`. Interfaces and storage are still
 unstable, there are no packaged releases yet (build from source with `bun run build`), and
-everything past M2 on the roadmap does not exist. See `docs/architecture.md`.
+everything past M2 on the roadmap does not exist, except monad's own agent loop (the native loop,
+below). See `docs/architecture.md`.
 
 ## How it works
 
@@ -22,7 +23,11 @@ everything past M2 on the roadmap does not exist. See `docs/architecture.md`.
   an ACP agent over HTTP.
 - Sessions are an append-only event log in SQLite. Attaching is a replay plus a live subscription.
 - Vendor auth stays inside the vendor binaries. monad never stores or forwards an API token for
-  subscription-backed agents. API keys and self-hosted models go through a native loop (M4).
+  subscription-backed agents. API keys and self-hosted models go through monad's own native loop
+  (below).
+  The native loop never uses a Claude or ChatGPT subscription. Subscriptions are reached only
+  through the vendor's own agent over ACP (`claude-agent-acp`, `codex-acp`), which is the approved
+  path and keeps auth inside the vendor binary.
 - Local-first: one SQLite file under `~/.monad`, loopback only, zero telemetry, MIT.
 
 ## Reviewing a pull request
@@ -102,7 +107,34 @@ and removed keys warn by name rather than being silently dropped. See `docs/chec
 hook recipe, what non-JS repos get, and the extension points for new linters and type checkers.
 
 The same functions reach the agent as the `monad-checks` MCP server, injected into every
-session (interactive ones too), so "run the checks" is a tool call rather than a shell command.
+session monadd serves (interactive ones too), so "run the checks" is a tool call rather than a
+shell command. A native session gets them as three tools of its own that call the same server;
+`monad exec` offers none.
+
+## The native loop
+
+monad's own agent loop can serve a session instead of a vendor agent: for a self-hosted model
+server (llama.cpp `llama-server`, Ollama, LM Studio, vLLM) or an Anthropic or OpenAI API key.
+
+```
+monad run --backend native:openai-compatible/<model>@http://127.0.0.1:8080/v1
+```
+
+Attach, replay, a daemon restart and permission holds work as for a Claude session, and every
+tool call goes through the same policy. The loop has four tools (`shell`, `read_file`,
+`edit_file`, `write_file`) plus the checks, a short system prompt, and no project configuration:
+it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
+per-model settings (`contextWindow`, which must match the server's context size,
+`maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. A key is sent only to
+the base URL it is configured for. monadd takes a base URL in the id only on loopback or when it is
+the one configured in `providers.json`. If a monadd from before the native loop is still running,
+`monad run --backend` stops without sending anything; run `monad daemon stop` first.
+
+For benchmarks, `monad exec --backend <id> "<instruction>"` runs one native session in its own
+process, with no daemon, prints the transcript, then one JSON summary line. `--policy sandbox`
+allows every tool call without asking and runs only with `MONAD_SANDBOX=1`, inside a disposable
+container; monadd refuses to start with that variable set. Decision record 0011 has the details.
 
 ## Honest limitations
 
@@ -113,7 +145,7 @@ session (interactive ones too), so "run the checks" is a tool call rather than a
   making monad DO anything is the policy layer plus the trust boundary above: an untrusted PR
   cannot supply a command, a prompt, or an install. One limit on the policy layer: shell
   commands the vendor agent classifies as read-only run without monad being asked at all
-  (decision record 0009).
+  (decision record 0009). A native session asks about every command.
 - Review quality is the agent's. monad scopes the diff, runs the deterministic checks, shapes
   the prompt, and enforces policy; the judgment in the report is the model's, and the report is
   only structured when the agent ends its message with the contracted json block. Parse failures

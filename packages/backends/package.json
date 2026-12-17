@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./native": "./src/native/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
@@ -14,6 +15,13 @@
     "@aaroncx/protocol": "workspace:*",
     "@agentclientprotocol/claude-agent-acp": "^0.117.1",
     "@agentclientprotocol/sdk": "^2.15.0",
+    "@ai-sdk/anthropic": "^4.0.120",
+    "@ai-sdk/openai": "^4.0.134",
+    "@ai-sdk/openai-compatible": "^3.0.105",
+    "ai": "^7.1.5",
     "zod": "^4"
+  },
+  "devDependencies": {
+    "@aaroncx/checks": "workspace:*"
   }
 }

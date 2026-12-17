@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
-import { Renderer } from "../src/render.ts";
+import { displayText, Renderer } from "../src/render.ts";
 
 /**
  * Renderer contract for attach (decision record 0004): updates buffer until
@@ -53,6 +53,20 @@ describe("Renderer replay divider", () => {
     expect(lines[2]).toBe("--- live ---");
     expect(lines[3]).toBe(" and more live tail");
     expect(captured.match(/--- live ---/g)).toHaveLength(1);
+  });
+
+  test("a replay names the agent after the backend that served it", () => {
+    for (const [backend, label] of [
+      ["claude-acp", "claude"],
+      ["native:openai-compatible/m@http://127.0.0.1:8080/v1", "agent"],
+    ]) {
+      captured = "";
+      const renderer = new Renderer({ backend });
+      renderer.onUpdate(chunk("hi"));
+      renderer.beginLive(1);
+      renderer.ensureLine();
+      expect(captured).toBe(`[replay] ${label}: hi\n`);
+    }
   });
 
   test("prints the divider immediately for an empty replay", () => {
@@ -123,5 +137,37 @@ describe("Renderer update kinds", () => {
     expect(lines[1]).toBe("[replay] error: context was not restored");
     expect(lines[2]).toBe("[replay] claude: echo: hi");
     expect(lines[3]).toBe("--- live ---");
+  });
+});
+
+describe("text monad did not write", () => {
+  test("control and reversing characters are shown, not sent to the terminal", () => {
+    expect(displayText("a\x1b[2K\r\x07\x00\x7f\x9b1A\u202eb\u2066c\u2069")).toBe(
+      "a\\u{1b}[2K\\u{d}\\u{7}\\u{0}\\u{7f}\\u{9b}1A\\u{202e}b\\u{2066}c\\u{2069}",
+    );
+    const plain = "tabs\tand\nlines\r\n, caf\u00e9 \u{1f600} \u05e9\u05dc\u05d5\u05dd";
+    expect(displayText(plain)).toBe(plain);
+  });
+
+  test("it is so in every kind of line the renderer prints", () => {
+    const renderer = new Renderer({ thoughts: true });
+    renderer.beginLive(0);
+    renderer.onUpdate(chunk("\x1b1"));
+    renderer.onUpdate(thought("\x1b2"));
+    renderer.onUpdate(userChunk("\x1b3"));
+    renderer.onUpdate(update({ sessionUpdate: "tool_call", toolCallId: "c", title: "\x1b4" }));
+    renderer.onUpdate(update({ sessionUpdate: "tool_call_update", toolCallId: "c", title: "\x1b5" }));
+    renderer.onError({ sessionId: "s", message: "\x1b6" });
+    expect(captured).not.toContain("\x1b");
+    expect(captured.match(/\\u\{1b\}\d/g)).toHaveLength(6);
+  });
+
+  test("a title's further lines are indented, and an answer's are left as they are", () => {
+    const renderer = new Renderer();
+    renderer.beginLive(0);
+    renderer.onUpdate(update({ sessionUpdate: "tool_call", toolCallId: "c", title: "git status\nrm -r x" }));
+    renderer.onUpdate(chunk("def f():\n  return 1"));
+    renderer.ensureLine();
+    expect(captured).toBe("tool: git status\n    rm -r x (pending)\ndef f():\n  return 1\n");
   });
 });

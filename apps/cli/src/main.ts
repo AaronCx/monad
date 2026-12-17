@@ -1,6 +1,9 @@
 import { methods, ndJsonStream } from "@agentclientprotocol/sdk";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import {
+  BACKEND_META_KEY,
+  type BackendId,
+  BackendIdSchema,
   REPLAY_COUNT_META_KEY,
   type SessionMode,
   type SessionRecord,
@@ -33,6 +36,8 @@ function usage(): string {
     "Usage: monad <command> [options]",
     "",
     "  run [-p \"prompt\"] [--thoughts]   open a session in the current directory",
+    "      [--backend <id>]             served by claude-acp (the default) or by",
+    "                                   native:<provider>/<model>[@<base url>]",
     "  attach <id> [--mode review|fix]  replay a session, then follow it live",
     "  review <pr> [--full] [--post]    review a PR in its own worktree",
     "             [--fix] [--no-install] [--backend claude]",
@@ -43,6 +48,11 @@ function usage(): string {
     "  ls                               list sessions",
     "  daemon start|stop|status         manage monadd",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
+    "  exec --backend native:<p>/<m>    one native session in this process, no",
+    "       [--policy sandbox]          daemon; the instruction is the text, - for",
+    "       [--max-steps N]             stdin, or --instruction-file <path>; prints",
+    "       [--timeout 90s|15m|2h]      the transcript, then one JSON summary line",
+    "       [--summary-file <path>] [--thoughts] <instruction>",
     "  --version                        print the version and exit",
     "",
     "run streams the agent's answer to stdout; each stdin line is a prompt",
@@ -53,6 +63,9 @@ function usage(): string {
     "someone without write access, is reviewed as untrusted: no dependency",
     "install, no build, no test, and its .monad.yml cannot decide what runs",
     "(--trust overrides, --no-trust forces it, decision record 0009).",
+    "exec exits 0 when the turn ends, 3 at a limit, 2 when nothing ran, 130",
+    "on a signal, 1 on an error. Its sandbox policy allows every tool call",
+    "without asking, for disposable containers only.",
   ].join("\n");
 }
 
@@ -64,6 +77,7 @@ function fail(message: string): never {
 interface RunFlags {
   prompt?: string;
   thoughts: boolean;
+  backend?: BackendId;
 }
 
 function parseRunFlags(argv: string[]): RunFlags {
@@ -78,6 +92,13 @@ function parseRunFlags(argv: string[]): RunFlags {
       flags.prompt = value;
     } else if (arg === "--thoughts") {
       flags.thoughts = true;
+    } else if (arg === "--backend") {
+      // monadd checks it too; here a misspelled one does not start a daemon first.
+      const { data, error } = BackendIdSchema.safeParse(argv[++i] ?? "");
+      if (error) {
+        fail(`--backend: ${error.issues[0]?.message}`);
+      }
+      flags.backend = data;
     } else {
       fail(`unknown flag ${arg}`);
     }
@@ -91,16 +112,24 @@ async function cmdRun(argv: string[]): Promise<void> {
   const renderer = new Renderer({ thoughts: flags.thoughts, divider: false });
   const interactive = new InteractiveSession(renderer);
   const session = await connectAcp(handle, renderer, interactive);
-  let created: { sessionId: string };
+  let created: { sessionId: string; _meta?: Record<string, unknown> | null };
   try {
     created = await session.connection.agent.request(methods.agent.session.new, {
       cwd: process.cwd(),
       mcpServers: [],
+      ...(flags.backend && { _meta: { [BACKEND_META_KEY]: flags.backend } }),
     });
   } catch (error) {
     console.error(describeSessionStartError(error));
     session.connection.close();
     process.exit(1);
+  }
+  // A monadd from before --backend ignores it, opens a claude-acp session and names no backend in its answer.
+  if (flags.backend !== undefined && (created._meta?.[BACKEND_META_KEY] ?? "claude-acp") !== flags.backend) {
+    session.connection.close();
+    fail(
+      `the running monadd opened a session with another backend than ${flags.backend}, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.`,
+    );
   }
   console.log(`session: ${created.sessionId}`);
   renderer.beginLive(0);
@@ -146,6 +175,9 @@ async function cmdAttach(argv: string[]): Promise<void> {
     rest.splice(modeIndex, 2);
   }
   const flags = parseRunFlags(rest);
+  if (flags.backend !== undefined) {
+    fail("--backend applies to run only");
+  }
   const handle = await ensureDaemon();
   const record = await resolveSession(handle, id);
 
@@ -161,7 +193,7 @@ async function cmdAttach(argv: string[]): Promise<void> {
     }
   }
 
-  const renderer = new Renderer({ thoughts: flags.thoughts, divider: true });
+  const renderer = new Renderer({ thoughts: flags.thoughts, divider: true, backend: record.backend });
   const interactive = new InteractiveSession(renderer);
   const session = await connectAcp(handle, renderer, interactive);
   if (session.init.agentCapabilities?.loadSession !== true) {
@@ -326,6 +358,10 @@ try {
       break;
     case "acp-stdio":
       await cmdAcpStdio();
+      break;
+    case "exec":
+      // Loaded here only: no other command carries the sandbox policy, or the model SDK at start.
+      await (await import("./exec.ts")).cmdExec(rest);
       break;
     case "--help":
     case "-h":

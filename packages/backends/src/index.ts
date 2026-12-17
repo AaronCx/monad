@@ -1,4 +1,6 @@
-// @aaroncx/backends: ACP client adapter around spawned vendor agents (M1).
-// The native AI SDK loop lands here in M2+.
+// @aaroncx/backends: what can serve a session. The ACP client adapter around spawned vendor agents is here.
+// monad's own loop for API-key and self-hosted models is @aaroncx/backends/native, apart, because it loads the
+// model SDK, which most commands never need.
 export * from "./acp-client.ts";
 export * from "./claude.ts";
+export * from "./factory.ts";

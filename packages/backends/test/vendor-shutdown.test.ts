@@ -116,6 +116,7 @@ describe("a vendor start shutdown has already aborted", () => {
         setAgentSessionId() {},
         onError() {},
         onVendorModeChange() {},
+        replayLog: () => [],
       },
       env: process.env,
       sessionMeta: {},

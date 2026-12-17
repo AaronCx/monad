@@ -25,6 +25,18 @@ export const REPLAY_COUNT_META_KEY = "monad.sh/replayCount";
 export const SESSION_STATUS_META_KEY = "monad.sh/status";
 
 /**
+ * _meta key on session/new naming the session's backend id (BackendIdSchema). Absent = claude-acp. monadd's
+ * answer names the backend it opened: one that predates this key ignores it and names none.
+ */
+export const BACKEND_META_KEY = "monad.sh/backend";
+
+/**
+ * _meta key monadd refuses on session/new. Sessions monadd serves always get
+ * the mode-aware policy; the sandbox policy exists only inside `monad exec`.
+ */
+export const POLICY_META_KEY = "monad.sh/policy";
+
+/**
  * Extension notification the daemon sends to attached clients when an error
  * event is appended to a session's log (for example a failed vendor context
  * restore after a daemon restart). ACP has no error update kind, and these

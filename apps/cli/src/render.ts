@@ -1,5 +1,5 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import type { MonadErrorNotification } from "@aaroncx/protocol";
+import { type MonadErrorNotification, parseBackendId } from "@aaroncx/protocol";
 
 /**
  * Plain stdout rendering for run and attach. No TUI framework in M1.
@@ -17,34 +17,68 @@ export interface RendererOptions {
   thoughts?: boolean;
   /** Print the "--- live ---" divider when replay completes (attach). */
   divider?: boolean;
+  /** The session's backend id, which decides what a replay calls the agent. */
+  backend?: string;
 }
 
 type BufferedItem =
   | { type: "update"; params: SessionNotification }
   | { type: "error"; params: MonadErrorNotification };
 
+/**
+ * Text monad did not write itself, safe to print: control characters (all but line ends and tab) and the
+ * characters that reverse text come out as \u{..}. Otherwise a command or a path could redraw the very
+ * question a human is answering about it.
+ */
+export function displayText(text: string): string {
+  return text.replace(
+    /(?![\n\t]|\r\n)[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu,
+    (char) => `\\u{${char.charCodeAt(0).toString(16)}}`,
+  );
+}
+
+/** displayText for what is one item on the screen: its further lines are indented, so none passes for its own. */
+export function displayLine(text: string): string {
+  return displayText(text).replaceAll("\n", "\n    ");
+}
+
 function contentText(block: ContentBlock): string {
   if (block.type === "text") {
-    return block.text;
+    return displayText(block.text);
   }
   return `[${block.type}]`;
 }
 
+/**
+ * A replay without its next update for this long has lost one, and what is there is all of it: the ACP SDK
+ * drops an update of a kind it does not know, as a newer monadd can send.
+ */
+const REPLAY_SILENCE_MS = 2000;
+
 export class Renderer {
+  /** Settles once the replay is on the screen, or at beginLive without one. */
+  readonly live: Promise<void>;
+  private wentLive: () => void = () => {};
   private readonly thoughts: boolean;
   private readonly divider: boolean;
+  private readonly agentLabel: string;
   private readonly useColor: boolean;
   private buffer: BufferedItem[] | undefined = [];
   private expectedReplay = 0;
   private replayed = 0;
   private dividerPrinted = false;
+  private replaySilence?: ReturnType<typeof setTimeout>;
   /** Which chunk stream currently has an unterminated stdout line. */
   private openStream: "agent" | "thought" | null = null;
 
   constructor(options: RendererOptions = {}) {
     this.thoughts = options.thoughts ?? false;
     this.divider = options.divider ?? false;
+    this.agentLabel = parseBackendId(options.backend ?? "")?.kind === "native" ? "agent" : "claude";
     this.useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
+    this.live = new Promise((resolve) => {
+      this.wentLive = resolve;
+    });
   }
 
   /** Handles one incoming session/update notification. */
@@ -80,6 +114,18 @@ export class Renderer {
       } else {
         this.renderError(item.params);
       }
+    }
+    this.watchReplay();
+  }
+
+  /** A permission question waits for the end of the replay, so a replay that stays short has to end too. */
+  private watchReplay(): void {
+    clearTimeout(this.replaySilence);
+    if (this.inReplay()) {
+      this.replaySilence = setTimeout(() => {
+        this.expectedReplay = this.replayed;
+        this.maybePrintDivider();
+      }, REPLAY_SILENCE_MS);
     }
   }
 
@@ -120,6 +166,7 @@ export class Renderer {
       this.ensureLine();
       process.stdout.write("--- live ---\n");
     }
+    this.wentLive();
   }
 
   private renderUpdate(params: SessionNotification): void {
@@ -130,6 +177,7 @@ export class Renderer {
     this.renderUpdateBody(params.update, replay);
     if (replay) {
       this.maybePrintDivider();
+      this.watchReplay();
     }
   }
 
@@ -141,7 +189,7 @@ export class Renderer {
         if (replay) {
           if (this.openStream !== "agent") {
             this.ensureLine();
-            process.stdout.write(`${prefix}claude: `);
+            process.stdout.write(`${prefix}${this.agentLabel}: `);
             this.openStream = "agent";
           }
           process.stdout.write(text);
@@ -182,14 +230,14 @@ export class Renderer {
         this.ensureLine();
         const title = update.title ?? update.toolCallId;
         const status = update.status ?? "pending";
-        process.stdout.write(`${prefix}${this.dim(`tool: ${title} (${status})`)}\n`);
+        process.stdout.write(`${prefix}${this.dim(`tool: ${displayLine(title)} (${status})`)}\n`);
         return;
       }
       case "tool_call_update": {
         this.ensureLine();
         const label = update.title ?? update.toolCallId;
         const status = update.status ?? "in_progress";
-        process.stdout.write(`${prefix}${this.dim(`tool: ${label} (${status})`)}\n`);
+        process.stdout.write(`${prefix}${this.dim(`tool: ${displayLine(label)} (${status})`)}\n`);
         return;
       }
       default:
@@ -202,6 +250,6 @@ export class Renderer {
   private renderError(params: MonadErrorNotification): void {
     this.ensureLine();
     const prefix = this.inReplay() ? this.dim("[replay] ") : "";
-    process.stdout.write(`${prefix}error: ${params.message}\n`);
+    process.stdout.write(`${prefix}error: ${displayLine(params.message)}\n`);
   }
 }

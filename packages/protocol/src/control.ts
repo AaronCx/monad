@@ -1,10 +1,10 @@
 import { z } from "zod";
+import { StoredBackendIdSchema } from "./backend.ts";
 import { EventRecordSchema } from "./events.ts";
 import {
-  BackendIdSchema,
   SessionIdSchema,
   SessionModeSchema,
-  SessionRecordSchema,
+  StoredSessionRecordSchema,
   TrustLevelSchema,
 } from "./session.ts";
 
@@ -17,14 +17,14 @@ import {
 
 /** Response of GET /v1/sessions. */
 export const ListSessionsResponseSchema = z.object({
-  sessions: z.array(SessionRecordSchema),
+  sessions: z.array(StoredSessionRecordSchema),
 });
 export type ListSessionsResponse = z.infer<typeof ListSessionsResponseSchema>;
 
-/** One live vendor backend process owned by the daemon. */
+/** One live backend owned by the daemon. */
 export const ActiveBackendSchema = z.object({
   sessionId: SessionIdSchema,
-  backend: BackendIdSchema,
+  backend: StoredBackendIdSchema,
 });
 export type ActiveBackend = z.infer<typeof ActiveBackendSchema>;
 
@@ -162,6 +162,6 @@ export type SetModeRequest = z.infer<typeof SetModeRequestSchema>;
 
 /** Response of POST /v1/sessions/<id>/mode. */
 export const SetModeResponseSchema = z.object({
-  session: SessionRecordSchema,
+  session: StoredSessionRecordSchema,
 });
 export type SetModeResponse = z.infer<typeof SetModeResponseSchema>;

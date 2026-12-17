@@ -1,4 +1,5 @@
 // @aaroncx/protocol: shared zod schemas and inferred types. No classes here.
+export * from "./backend.ts";
 export * from "./control.ts";
 export * from "./events.ts";
 export * from "./meta.ts";

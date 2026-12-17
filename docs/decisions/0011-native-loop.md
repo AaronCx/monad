@@ -1,0 +1,459 @@
+# 0011: monad's own agent loop, the native loop v0
+
+Date: 2026-12-16
+Status: accepted
+Context: R1 Unit 4. Record 0010 is reserved for the benchmark harness (Unit 5).
+
+## Question
+
+Every session so far ran a vendor's agent (`claude-agent-acp`) behind monad's policy. The R1 brief
+asks for an agent loop that is monad's own: the one engine a benchmark can score, built for local
+models, and reachable from every client the way a vendor session is. How does it plug into the
+daemon, which models and keys may it use, what may its tools do, and how does a benchmark container
+run it without a daemon and without a human?
+
+## Decision
+
+- The native loop is a backend beside the ACP client adapter: `packages/backends/src/native/`,
+  exported as `@aaroncx/backends/native`. It implements the engine's `SessionBackend`, so the
+  session manager, the event log, the permission policy, attach and every client treat a native
+  session as they treat a vendor one.
+- `createBackendFactory` (`packages/backends/src/factory.ts`) is the one place a session's backend
+  is chosen, by the id on its record. Nothing changes that id after the record is written.
+- One model call per step, through the Vercel AI SDK (`ai` 7.1.5) `streamText` with tools that have
+  no `execute`, so the SDK never runs a tool. monad runs it, after the session's permission policy
+  has answered.
+- Everything the loop emits is an ACP v1 `session/update` (`agent_message_chunk`,
+  `agent_thought_chunk`, `tool_call`, `tool_call_update`, `usage_update`) appended to the event log.
+  The log is the only store of the conversation.
+- `monad exec` runs one native session in its own process, for benchmarks: an in-memory store, no
+  daemon, one JSON summary line at the end, and an optional `sandbox` policy that allows every call.
+  monadd never serves that policy.
+
+## What it is and is not
+
+It is:
+
+- a loop for API-key providers and self-hosted servers: `openai-compatible` (llama.cpp
+  `llama-server`, Ollama, LM Studio, vLLM), `anthropic` and `openai` (Chat Completions);
+- four tools of its own (`shell`, `read_file`, `edit_file`, `write_file`) plus the three
+  `monad-checks` tools in sessions monadd serves;
+- a short system prompt, `packages/backends/src/native/prompt.md`, compiled into the binary;
+- a loop that keeps no conversation between turns: each turn rebuilds it from the log.
+
+It is not:
+
+- a way to use a subscription. The native loop never uses a Claude or ChatGPT subscription.
+  Subscriptions are reached only through the vendor's own agent over ACP, which keeps auth inside
+  the vendor binary. A key shaped like a subscription token (`sk-ant-oat...`, or a JWT) is refused.
+- a loader of project configuration. It reads no `AGENTS.md`, `CLAUDE.md`, `.monad.yml` prompt,
+  `.mcp.json`, hooks or settings from the session directory, at any trust level, and it ignores the
+  `mcpServers` a client sends. Its inputs are the user's prompts, `prompt.md` and `providers.json`.
+  The model may still read any of those files with `read_file`; then they are data.
+- a backend for `monad review` in v0. Review stays on `claude-acp`.
+- a parser of tool calls written as text. A model whose server does not return native tool calls
+  ends its turn with that text.
+- a cost meter. `cost_usd` is always `null`; Unit 5 prices tokens in `bench/`.
+- tuned. Its prompt, tools and control flow change only on a scoreboard result (brief rule 1).
+
+## Backend ids
+
+`claude-acp`, or `native:<provider>/<model>[@<base url>]` (RULE packages/protocol/src/backend.ts,
+parseBackendId):
+
+- `<provider>` is `openai-compatible`, `anthropic` or `openai`.
+- `<model>` is everything after the first `/` up to the first `@` followed by `http://` or
+  `https://`. It may hold `/`, `:` and `@`; it is 1 to 200 characters with no white space and no
+  control character. A model name that contains `@http://` cannot be written.
+- `<base url>` is allowed for `openai-compatible` only. It must be http or https, with no user,
+  password, query or fragment, and written exactly as the URL parser prints it
+  (`http://127.0.0.1:8080/` and not `http://127.0.0.1:8080`); the refusal names the right spelling.
+  The id is stored and served as the session's label, so it can carry no credential, and the URL a
+  client sees is the URL requests go to.
+- Who may name which base URL: `monad exec` takes any (its command line is the person's own).
+  monadd takes one only when its host is loopback (`localhost`, `127.0.0.0/8`, `[::1]`) or when it
+  equals `providers["openai-compatible"].baseURL`, because any ACP client can send `session/new`. It
+  checks this on `session/new` and again at every backend start, so a stored row cannot reach a host
+  the current configuration no longer allows.
+
+The store needed no migration: `sessions.backend` was already a text column. Creating a session is
+strict (`BackendIdSchema`); reading one back is lenient (`StoredBackendIdSchema`), so a row naming a
+backend this monad cannot run still lists, attaches and replays, and only starting it fails with
+`session <id> names backend "<id>", which this monad cannot run`. A monad from before this unit
+cannot read a store that holds a native row: its schema had the literal `claude-acp`.
+
+## Where a key may go
+
+- From the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MONAD_OPENAI_COMPATIBLE_API_KEY`) or
+  from `$MONAD_HOME/providers.json`. A non-empty variable wins over the file. Keys are trimmed. The
+  daemon has the environment of the CLI that first started it, so for daemon sessions the file is
+  the place.
+- Only to the base URL it is configured for: `providers.<provider>.baseURL`, or the provider's
+  default for `anthropic` and `openai`. An `openai-compatible` session whose id names another URL
+  sends no key, and a compatible key with no configured base URL is never sent.
+- Never over plain http to a host that is not loopback: the backend does not start.
+- Never in the clear through a proxy. With `HTTP_PROXY` set and `NO_PROXY` not naming the host, a
+  session whose base URL is plain http on loopback does not start (Bun reads these variables once, and
+  a request cannot opt out), and a checks call fails the same way.
+- Never after a redirect: requests are sent with `redirect: "error"`.
+- Never on the record, in an event, in a tool's environment, in argv, on stdout or in the summary
+  file. Both `apiKey` and `baseURL` are always passed to the SDK, so it reads neither from the
+  environment, and model ids are never resolved through a gateway.
+
+`providers.json` decides where keys go, so it is judged on the open file (POSIX): owned by another
+user, refused; writable by group or others, refused; readable by them while it holds a key, refused.
+On Windows there are no mode bits; a file outside the user profile gets a warning. monad never writes
+the file, reads it at every backend start, refuses a setting it does not know (a misspelling is an
+error, not a default), and quotes no value in an error. Its shape:
+
+```json
+{
+  "providers": {
+    "openai-compatible": { "baseURL": "http://127.0.0.1:8080/v1" },
+    "anthropic": { "apiKey": "<key>" }
+  },
+  "models": {
+    "openai-compatible/<model>": {
+      "contextWindow": 32768,
+      "maxOutputTokens": 8192,
+      "providerOptions": { "temperature": 0.6, "top_k": 20 }
+    }
+  },
+  "loop": { "maxSteps": 100, "wallClockMs": 3600000 }
+}
+```
+
+Defaults: a context window of 32,768 tokens for `openai-compatible`, 200,000 for `anthropic`,
+128,000 for `openai`; `maxOutputTokens` the smaller of 8,192 and half the window. `contextWindow`
+must match the server's context size (`llama-server -c`, Ollama `num_ctx`). An `openai-compatible`
+server gets `providerOptions` in its request body as they are.
+
+## What it shares with a vendor session
+
+- The session record, the event log, `session/load` replay, multi-client attach, the hold of a
+  permission request when nobody is attached and its delivery to the next client, cancel from any
+  client, the mode switch (read by the policy at the next request), the control API, and
+  `GET /v1/status`, where the id is the label.
+- Every tool call goes through `session/request_permission` into the session's
+  `ModeAwarePermissionPolicy`, one call at a time, each asked and run before the next is asked.
+- The ACP shapes: an initial `tool_call` with `status: "pending"`, `rawInput: {}`, `content: []` (and
+  `locations: []` for file tools); a `tool_call_update` with no status carrying the title, the input
+  and the locations; the permission request; then a final `tool_call_update` with `completed` or
+  `failed` and the result text. Each step's chunks carry one `messageId`. A prompt result carries
+  ACP's unstable `PromptResponse.usage`, as the vendor's does.
+- The options offered: `allow-once` ("Yes", `allow_once`) and `reject` ("No", `reject_once`), the
+  vendor's two for a Bash call.
+- A start failure reads `could not start the session: <cause>` in the CLI, as for the vendor.
+- What the CLI prints, through the same renderer. Since this unit, every model-written string the
+  CLI prints (titles, agent text, errors), for either backend, has its control and text-reversing
+  characters shown as `\u{..}`, so a command cannot redraw the question about it.
+
+## Differences kept on purpose
+
+- No `allow_always` option. monad keeps no "remember this" state for native calls.
+- No diff or text content on permission requests, no `rawOutput`, and no `in_progress` update.
+- No `available_commands_update`, `current_mode_update`, `config_option_update`,
+  `session_info_update` or `plan`, because there are no vendor commands or modes; no `_meta` on any
+  update or option (the vendor's `_meta.claudeCode`, and `_meta.quota` on prompt results).
+- Tool call ids are monad's: `call_` and 32 hex digits, not the vendor's `toolu_`. Providers repeat
+  their own ids, and the policy joins on the id for the whole session.
+- An interactive native session asks about every read, and the policy answers a read whose every
+  location is surely inside the session directory itself (`by: "policy:interactive"`). A vendor
+  asks about no read in its working directory, so asking a human would tell the two apart. A read
+  outside, through a link that leaves, or with no location reaches the human, as the vendor's do.
+  `permission_*` events never reach ACP clients, so a client cannot see the difference.
+- An interactive native session asks about every shell command. The vendor runs some it considers
+  read-only without asking (decision 0009). This is the constrained direction.
+- In fix mode a native shell command is never allowed without a human, allowlisted or not: the
+  allowlist applies to the vendor's tool named `Bash` only (decision 0009). A later change may
+  extend it to the native `shell`, which runs exactly the `rawInput.command` the policy judged; it
+  must make the trusted name depend on the session's backend and pass the verify pass.
+- The native `run_checks`, `list_checks` and `check_config` are recognized by the policy only when
+  the record says the session is native, the request has no `_meta` and no legacy rule target, the
+  kind is `other`, and the name is one of the three. A model-supplied tool name never produces a
+  request: an unknown name is an invalid call, answered without asking.
+- A replay labels the agent's lines `agent:` for a native session and `claude:` for a vendor one.
+- `monad run --backend` checks the backend monadd names in its `session/new` answer, and stops before
+  any prompt when it differs (an older monadd ignores the request and opens `claude-acp`).
+- A cancelled permission question is a denial, and the turn goes on. Measured once in this unit with
+  `claude-agent-acp` 0.117.1 against a fake local model API: a vendor question answered `cancelled`
+  gave the model an error tool result, the tool did not run, and the turn went on to `end_turn`. A
+  native session does the same: the model gets `The permission request was cancelled; the call did
+  not run.` (packages/backends/test/native/acp.test.ts, loop.test.ts). The CLI answers `cancelled`
+  when the user presses q and when nobody can answer (piped input with no line loop, `monad exec`
+  off a terminal). This is parity, not a difference; it is recorded here because the design asked
+  for the measurement.
+- The model is not told why a policy refused: it gets `Permission denied; the call did not run. Do
+  not retry it unchanged.`, as a vendor model gets its own fixed text.
+
+## History across a restart
+
+The native backend stores no conversation. At the start of every turn it rebuilds the model's
+messages from the session's `prompt` and `update` events (`messagesFromLog` in `history.ts`, reached
+through the engine hook `BackendHooks.replayLog`), and within the turn it builds them with the same
+functions, so the live messages equal a rebuild (packages/backends/test/native/loop.test.ts, "a
+rebuild from the log equals what the loop built, in this backend and in the next"; at the commit it
+reviewed, a reviewer's fuzz run also rebuilt every prefix of 450 generated logs, every place monadd
+could die, into well-formed requests).
+
+- Prompt blocks become text: text as it is, an embedded resource as its URI and text, a resource link
+  as `[resource link: <uri>]`, anything else as `[<type> omitted]`.
+- Reasoning text is never sent back to any provider, live or rebuilt.
+- A tool name that is not in the table becomes `unknown_tool` in the messages, because providers
+  refuse a history with a malformed name and the log would replay it into every later request.
+- A call with no final update gets `The call did not complete.`: a turn cancelled mid-call, a daemon
+  that died mid-turn, a held request lost at shutdown. Nothing in the log is ever run again.
+- A background shell started by an earlier backend gets a note that it was stopped and that its pid
+  may now belong to another process.
+- What a restart loses: which old outputs were elided, the measured tokens per character, and a
+  lowered limit on what the model wrote (see Limits). All are worked out again from the log, which
+  can cost the server one prompt-cache miss.
+
+Attach is unchanged: `session/load` replays the log and starts no backend. The next prompt after a
+daemon restart starts one from the stored record, and the model sees every earlier turn.
+
+## Tools and their limits
+
+Each tool's schema and description live in one file under `native/tools/`, so a scoreboard result
+can be attributed to one tool. The order is fixed (shell, read_file, edit_file, write_file, then the
+checks tools) and the texts are constants, so a server's prompt cache stays valid.
+
+`shell`: `bash -c <command>` in the session directory, `/bin/sh` where there is no bash, Git for
+Windows' bash on Windows (found from `git` on PATH, never one under `%SystemRoot%`, which is the WSL
+launcher). Each call starts fresh, with stdin closed and stdout and stderr in one log file in the
+session's private scratch directory.
+
+- `timeout_ms` 1,000 to 900,000, default 120,000. At the timeout, a cancel or the end of the turn the
+  process group gets SIGTERM, then SIGKILL after 2 s (Windows: `taskkill /T /F`).
+- When the shell exits, whatever it left in its group is killed. `background: true` is the only way
+  to keep a process: the call returns at once with the pid and the log path, and says to stop it
+  with `kill -- -<pid>`. At most 8 background processes run per session. A cancelled turn leaves
+  them running; closing the session kills them in monadd.
+- Output: at most 16,000 bytes; longer output keeps the first and the last 8,000 with a line saying
+  how many bytes were cut. The result ends with the exit code, the timeout, or the signal.
+- Environment in monadd and in `monad exec` without the sandbox: `HOME`, `PATH`, `USER`, `LOGNAME`,
+  `SHELL`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`, `LC_CTYPE` (on Windows also the system variables the
+  vendor gets), with every relative `PATH` entry and every entry inside the session directory
+  removed, plus `PAGER=cat`, `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0` and `TERM=dumb`. In the sandbox:
+  the whole environment less the three key variables and any variable that holds a configured key.
+- The title is the whole command, newlines included, as the vendor titles Bash.
+
+`read_file`: numbered lines, 2,000 by default from `start_line`; a line is cut at 2,000 characters;
+the output stops at the last whole line within 16,000 characters and says where to continue. A NUL in
+the first 8,000 bytes is a binary file and is not shown; a directory is refused with a hint to use
+`ls`.
+
+`edit_file`: exactly one occurrence of `old_string`, replaced byte for byte. None, or more than one,
+fails and says so (with up to five line numbers).
+
+`write_file`: creates or overwrites, and makes missing parent directories.
+
+The file tools share one set of path rules, applied before any question is asked, in every mode, the
+sandbox included:
+
+- Refused: anything under `/proc`, `/dev` or `/sys`; a path containment cannot place (a dangling
+  link, an unreadable directory, Windows device names and `\\.\`, `\\?\` and UNC forms); and
+  anything inside monad's state directory (`providers.json`, the daemon token, the database), with two
+  exceptions: `read_file` of the session's own scratch directory, where background logs are, and the
+  session's own directory when it is a review worktree under the state directory.
+- What is opened is the resolved path, with `O_NOFOLLOW` and `O_NONBLOCK`, and only a regular file;
+  a file over 20 MiB is not read at all (the call fails and says to use `head`, `tail` or `grep`).
+- The title names what will really be touched: relative inside the session directory, absolute
+  outside it, and `<as asked> -> <real path>` when a link leads elsewhere. After the answer the title
+  is computed again, and a call whose target changed while it waited does not run.
+- `~` is not expanded: `write_file("~/x")` writes `<cwd>/~/x`.
+
+The `monad-checks` tools reach the session's own mount (`/mcp/<sessionId>`) with that session's mount
+token, as a vendor session does, with a 300 s limit per call. They are offered only where the mount
+listens, that is in sessions monadd serves; `monad exec` offers none.
+
+A call whose arguments do not fit the schema, or that names no tool, runs nothing and asks nothing:
+the model gets the reason and may try again (tool-call repair). A call whose arguments hold a
+configured key is neither asked about nor run.
+
+## Untrusted sessions
+
+A native session keeps every promise decision 0009 makes for an untrusted session; that record's
+section "R1 Unit 4: native sessions" lists them. The native-only parts: its shell gets the same git
+settings as an untrusted vendor (no hooks, fsmonitor, filter, diff or merge drivers of the worktree,
+no planted bare repository), and on a git older than 2.38 the session does not start; and it loads no
+project configuration at all, which is less than the vendor loads in its most constrained setting.
+
+## The sandbox policy, and every place that refuses it
+
+`createSandboxPolicy` (`apps/cli/src/sandbox.ts`) answers every request with its `allow_once` option,
+never an `allow_always`, and `cancelled` when none is offered; it logs `permission_requested` and
+`permission_resolved` with `by: "policy:sandbox"` and never holds a request. The refusals of the file
+tools and of calls holding a key still apply, because they come before any request. It exists only
+for `monad exec` in a disposable container. Refused:
+
+1. By `monad exec`: `--policy sandbox` needs `MONAD_SANDBOX` exactly `1`. Otherwise it exits 2 with
+   `--policy sandbox allows every tool call without asking and runs only with MONAD_SANDBOX=1, inside
+   a disposable container`, prints nothing on stdout and runs nothing.
+2. By `createSandboxPolicy` itself, with the same check, for a caller that skips exec's.
+3. By monadd at start: with `MONAD_SANDBOX` set to any value it exits 2 before it creates anything.
+   This closes `monad run` or `monad acp-stdio` inside a sandbox container starting a daemon with
+   the container's environment.
+4. By monadd's `session/new`: `_meta["monad.sh/policy"]`, any value, is invalid params, before a
+   record is stored. No control API route takes a policy, and monadd builds its session manager
+   without one.
+5. By structure: the policy lives in `apps/cli`, which monadd does not import; only `exec.ts` imports
+   `sandbox.ts`, and `main.ts` loads `exec.ts` with a dynamic import inside the `exec` case only. A test
+   walks monadd's whole import graph and the modules the CLI loads at start
+   (apps/daemon/test/sandbox-structure.test.ts).
+6. By the compiled binaries: they load no `.env` from the directory they start in, so a repository
+   cannot set `MONAD_SANDBOX` for them. `monad` run from source with `bun` does load `.env`; it still
+   needs the explicit `--policy sandbox`.
+
+Under the sandbox the shell gets the inherited environment, background processes outlive `monad
+exec` (a task may ask for a service that its checker reads after the agent ends), and the session is
+trusted, since the container's tree is the person's own.
+
+## The `monad exec` contract
+
+```
+monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
+           [--max-steps 1..1000] [--timeout <n>[ms|s|m|h]] [--summary-file <path>]
+           [--thoughts] [--instruction-file <path>] [--] <instruction | ->
+```
+
+- Exactly one instruction: the text, `-` for stdin, or `--instruction-file`. `claude-acp` is refused:
+  a vendor's score is the vendor's. `--timeout` is at most 2^31-1 ms (596 h).
+- In-process: an in-memory store, the real session manager and policy, a scratch directory
+  `monad-exec-XXXXXX` in the OS temp directory (not deleted). Nothing is written under `MONAD_HOME`;
+  `providers.json` is read. No daemon, no token, no checks tools.
+- Without the sandbox the policy is the mode-aware one in interactive mode: reads inside the
+  directory are answered by the policy, every other question asks for a key on a TTY and is answered
+  `cancelled` otherwise.
+- stdout: the transcript, rendered as `monad run` renders it, then one JSON line, always last, with
+  these keys in this order:
+
+  ```json
+  {"status":"end_turn","steps":2,"input_tokens":200,"output_tokens":20,"cache_tokens":0,"cost_usd":null,"wall_ms":284,"scaffold_tokens":92}
+  ```
+
+  `status` is `end_turn`, `max_steps`, `timeout`, `max_tokens`, `context_exhausted`, `refusal`,
+  `cancelled` or `error`. Token fields are `null` until a step reports usage; `cost_usd` is always
+  `null`; `wall_ms` runs from process start to the line and includes closing the session.
+  Diagnostics, the sandbox banner and the reason a backend could not start go to stderr.
+- `scaffold_tokens`: the input tokens the provider reported for the first request, less
+  `ceil(instruction characters / 4)`, at least 0. The first request is the system prompt, the tool
+  definitions and the instruction, so this is the scaffold as the model's own tokenizer counts it,
+  with no extra request. When the first step reported no usage it is `ceil((prompt + JSON tool
+  definitions) / 4)`, marked `scaffoldEstimated` in the summary file, with a line on stderr. `null`
+  when the backend never started.
+- `--summary-file`: written at start (`running`, 0 steps, `null` tokens), when each model answer is
+  in (before its calls run), after each step, and at the end; always to `<path>.tmp`, then renamed.
+  It holds the eight keys plus `diagnostics.scaffoldEstimated`. A harness that kills exec still finds
+  the last one.
+- Exit codes: 0 `end_turn`; 3 `max_steps`, `timeout`, `max_tokens`, `context_exhausted` or `refusal`;
+  130 `cancelled` by a signal; 1 `error` (a backend that could not start, a provider error, an internal
+  error); 2 when nothing ran (a usage error, the sandbox refusal, an empty or unreadable instruction,
+  a summary file that cannot be written at start, or a signal while the instruction is read). Exit 2
+  prints no JSON line.
+- Signals: the first SIGINT or SIGTERM cancels the turn, which closes the request to the model server
+  at once and ends on the normal path. A second signal, or 5 s without the turn ending, sends SIGKILL
+  to the foreground process group (and, outside the sandbox, to the background ones), then prints the
+  summary with `cancelled` and exits 130.
+- Time: `--timeout` is one deadline from process start that ends everything, a permission wait
+  included, and it also sets the turn's wall clock. Without it there is no deadline, only the turn's
+  wall clock (`loop.wallClockMs`, else 60 minutes).
+- Linux builds: `build:linux-x64`, `build:linux-arm64` and their `-musl` variants in
+  `apps/cli/package.json`, each with the two no-autoload flags. The x64 binary ran `monad exec` in a
+  bare `debian:bookworm-slim` amd64 container (no node, bun, git or ps) under Rosetta. The musl
+  binaries need `libstdc++` and `libgcc` in the image; without them the loader exits 127 before monad
+  runs, which a harness must not score as an agent failure.
+
+## Limits
+
+- Silence: 600 s to a step's first output (a long prompt is read in it) and 600 s between chunks.
+  The design had 120 s between chunks; Ollama sends nothing while a model writes a tool call, which
+  at a local model's speed ends any long `write_file`. A stalled server is noticed after 10 minutes;
+  a cancel still works at once. Bun's own 300 s fetch limit is off.
+- Steps: 100 per turn by default (`loop.maxSteps`, `--max-steps`). The calls of the last step still
+  run.
+- Wall clock in monadd: 60 minutes of model and tool time per turn (`loop.wallClockMs`). It stops
+  while a human is being asked, so a request held for hours still runs when it is approved, as in a
+  vendor session.
+- Step size: at most 4 MiB per step, counting text, thoughts and arguments, 1 KiB per call and 16
+  characters per streamed part. Every delta is a row in the log and a server need not honor
+  `maxOutputTokens`. A step over it fails the turn, and none of its calls run.
+- Retries: the SDK retries a failed request twice (408, 409, 429 and 5xx; a 410 or 400 is final). A
+  stream that fails after it started is not retried. After a failure the turn goes on only if a whole
+  call (arguments that parse as JSON) had arrived; the failure is then logged. A call with no
+  argument text at all counts as cut off and does not run. An answer the provider marks `interrupted`
+  is an error.
+- Context: the next request's size is estimated from the provider's last count (tokens per character,
+  never below 0.25). The input budget is the window less `maxOutputTokens`. Above 90% of it, the
+  oldest tool outputs become one line each, down to 60%, never the last two. Still over: the most of
+  the model's own text per step and of each call argument that requests hold is halved, from 64,000
+  characters down to 500. Still over: the turn ends (`max_tokens` in ACP, `context_exhausted` in
+  exec). Messages are never dropped, prompts are never cut, and the log keeps everything.
+- Errors: a provider's message is scrubbed and cut to 500 characters; a 401 or 403 says only that the
+  provider rejected the credentials; a server that never answered is named by its URL.
+- Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
+  titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
+  7 of its characters can show when something interrupts it or the answer ends there. Keys under 8
+  characters and encoded copies are not caught, and background logs on disk hold raw output. What
+  keeps keys out of a tool's reach is upstream: no key in the shell's environment, and the file tools
+  refuse the state directory.
+
+## Size
+
+The brief asks for roughly 1,500 lines of source, tests excluded, and the design estimated 1,566.
+By the design's own measure (added lines in non-test files under `apps/` and `packages/`, manifests
+excluded) the unit adds 2,601 lines against `main` and removes 60: 1,915 in
+`packages/backends/src/native/`, 290 in `apps/cli/src/exec.ts` and `sandbox.ts`, 396 elsewhere. The
+largest files are `loop.ts` (391), `shell.ts` (289), `exec.ts` (253), `native/index.ts` (197) and
+`provider.ts` (194). Accepted, with the reason: the design's own security list could not be cut (key
+binding and file checks, scrubbing, path refusals, process groups and crash reaping), and the build
+added what the design did not foresee: the stall and cut-off handling, token accounting and context
+recovery for small windows, the exec contract a harness needs (summary file, signals, exit codes), and
+27 review findings, each fixed with a test. Cut to save lines: cost and a price table,
+top-level `temperature` and `topP` (they go through `providerOptions`), the text-tool-call and
+error-after-output counters, the truncation warning, a directory listing in `read_file`, a scaffold
+calibration request, and the checks tools in `monad exec`.
+
+## Left open
+
+- A permission question can stay held after its turn is cancelled, when the asked client disconnects
+  later: the session reads `waiting_for_permission` with no turn, and the next client is asked about
+  a dead call (nothing dead runs). Engine code older than this unit, both backends; its own pull
+  request.
+- A server or proxy that sends the whole answer and `data: [DONE]` but keeps the connection open makes
+  the step wait until the deadline or the silence limit, so a complete answer ends as `timeout` with
+  `null` tokens. Unit 5's proxy must close its response after `[DONE]`.
+- A permission question can miss a client that attaches too early. When a client is killed while it is
+  asked, monadd notices after up to 3 seconds and holds the question, and only an attach after that
+  gets it: a client that attached in between is never asked until it attaches again. Found by a test
+  of this unit; engine code older than it, both backends; the same pull request as the first point.
+- The CLI's own requests to monadd go to an `HTTP_PROXY` when `NO_PROXY` does not name the host,
+  carrying the daemon token (older; measured again in this unit).
+- Review and fix reads reach any path but monad's state directory and device files, for both
+  backends, and `monad review --post` publishes the report. Confining reads in review is its own
+  security change.
+- Returning the policy's reason to the model, a native backend for `monad review`, and fix-mode
+  auto-allow of native allowlisted commands are later changes, each with a verify pass.
+- After a restart, a tokenizer denser than 0.25 tokens per character can make the first request
+  larger than estimated, and a server that refuses it can leave the session stuck.
+- A non-sandbox `monad exec` killed with SIGKILL on a host leaves its process groups running; nothing
+  reaps them. Scratch directories accumulate, in `$MONAD_HOME/scratch` and in the temp directory.
+- On Windows nothing is reaped after a crash, and what a finished call left running is not killed
+  (there are no process groups; `taskkill` needs a live parent).
+- Nothing refuses a second monadd on one `MONAD_HOME`. The crash reaping spares the first one's
+  commands only while `monadd.json` names a live pid (docs/architecture.md, "The native loop in
+  monadd").
+- Inside a sandbox container the agent can read the key from its parent process or from a mounted
+  `providers.json`. Paid runs need a dedicated key with a provider-side limit, rotated after the run;
+  local runs need no key.
+- A key that begins with another configured key is only partly redacted. A `providers.json` saved
+  with a byte order mark is refused as invalid JSON. SDK warnings go to stderr at every step.
+- No request has gone to a real Anthropic or OpenAI endpoint, or to Ollama; the 600 s silence limit
+  rests on reading Ollama's source.
+
+## Revisit when
+
+Unit 5's scoreboard runs (scaffold size, malformed tool calls, the silence limit against real
+servers), a Unit 6 experiment changes the prompt, the tools, reasoning (an experiment that turns
+thinking on must carry reasoning with its provider signatures through `history.ts`) or project
+instructions (gated on `vendorMayLoadProjectConfig`, with a verify pass), or a new provider is added.

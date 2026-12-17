@@ -477,10 +477,10 @@ export function defaultChildEnv(
 }
 
 /**
- * What a session's vendor child gets on top of `env`, its environment, on
- * every OS, so that git started below it with that environment runs nothing
- * the worktree (`cwd`) supplies (decision record 0009): engine's safeGitEnv,
- * which monad's own git commands use too.
+ * What a session's vendor child, or the shell of monad's own loop, gets on
+ * top of `env`, its environment, on every OS, so that git started below it
+ * with that environment runs nothing the worktree (`cwd`) supplies (decision
+ * record 0009): engine's safeGitEnv, which monad's own git commands use too.
  *
  * The hooks and drivers to turn off are the ones the child's git will read, so
  * the child's environment (its HOME above all) says where the config files are.

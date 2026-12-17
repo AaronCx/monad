@@ -112,6 +112,27 @@ function makeManager(env?: Record<string, string | undefined>) {
   return { store, manager, backends };
 }
 
+describe("SessionManager backend ids", () => {
+  test("a session is claude-acp unless the caller names a backend", async () => {
+    const { manager } = makeManager();
+    const plain = await manager.create({ cwd: "/tmp/repo" });
+    expect(plain.backend).toBe("claude-acp");
+    const backend = "native:openai-compatible/qwen-coder@http://127.0.0.1:8080/v1";
+    const native = await manager.create({ cwd: "/tmp/repo", backend });
+    expect(native.backend).toBe(backend);
+    expect(manager.activeBackends().map((active) => active.backend)).toEqual(["claude-acp", backend]);
+  });
+
+  test("an id that does not parse is refused before anything is stored", () => {
+    const { manager, backends } = makeManager();
+    for (const backend of ["native:future/x", "native:openai/m@https://h/v1", "codex-acp", ""]) {
+      expect(() => manager.createRecord({ cwd: "/tmp/repo", backend })).toThrow(/unknown backend/);
+    }
+    expect(manager.list()).toEqual([]);
+    expect(backends).toEqual([]);
+  });
+});
+
 describe("SessionManager prompt", () => {
   test("a second prompt while one is in flight returns a JSON-RPC error", async () => {
     const { manager, backends } = makeManager();

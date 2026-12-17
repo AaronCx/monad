@@ -649,6 +649,25 @@ export function isMonadChecksTool(params: RequestPermissionRequest): boolean {
   );
 }
 
+const NATIVE_CHECKS_TOOL_NAMES = new Set(
+  [...MONAD_CHECKS_TOOL_NAMES].map((name) => `${MONAD_CHECKS_TOOL_PREFIX}${name}`),
+);
+
+/**
+ * A checks call in a session the native backend serves. Its toolCall.name and
+ * kind come from monad's own tool table, never from model text, so the name is
+ * identity here. Only consulted when the record says the session is native,
+ * and never for a request carrying vendor metadata, which no native one does.
+ */
+function isNativeChecksTool(params: RequestPermissionRequest): boolean {
+  return (
+    params.toolCall?.kind === "other" &&
+    params.toolCall._meta == null &&
+    permissionRuleTargetClaims(params).length === 0 &&
+    NATIVE_CHECKS_TOOL_NAMES.has(permissionToolNameTrusted(params) ?? "")
+  );
+}
+
 /**
  * The optionIds of ExitPlanMode's "No, keep planning" option, most recent
  * adapter first: "reject" on claude-agent-acp 0.117.1, "plan" on 0.70.0
@@ -1573,6 +1592,11 @@ export interface PolicySessionContext {
    * allowing them.
    */
   execAllowlistInputsEdited?: boolean;
+  /**
+   * Which kind of backend serves the session, from the record the daemon wrote
+   * (never from a request). Absent reads as "vendor": no native rule applies.
+   */
+  backendKind?: "vendor" | "native";
 }
 
 export interface ModeAwarePolicyOptions {
@@ -1620,7 +1644,8 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     this.hooks.persistRequested(sessionId, params);
     const context = this.resolveContext(sessionId);
     const mode = context?.mode ?? "interactive";
-    if (isMonadChecksTool(params)) {
+    const native = context?.backendKind === "native";
+    if (isMonadChecksTool(params) || (native && isNativeChecksTool(params))) {
       // The checks plane is monad's own tool surface, so every policy allows
       // it unconditionally. Interactive sessions included: without this, a
       // plain "run the checks" needs a human keypress, and a scripted or
@@ -1665,6 +1690,11 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
         );
       }
       // forward: fall through to the interactive path below.
+    }
+    if (native && mode === "interactive" && isReadInside(params, context.cwd)) {
+      // The native loop asks about every read, a vendor about none in its
+      // working directory; asking the human here would tell the two apart.
+      return this.respond(sessionId, params, "policy:interactive", "allow_once");
     }
     return this.interactive.request(sessionId, params, client);
   }
@@ -1717,4 +1747,18 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
 function isEditKind(params: RequestPermissionRequest): boolean {
   const kind = params.toolCall?.kind;
   return kind === "edit" || kind === "delete" || kind === "move";
+}
+
+/**
+ * A read whose every location is surely inside `cwd`, by the containment the
+ * fix policy's edit rule uses. No base: a relative location is not resolved.
+ */
+function isReadInside(params: RequestPermissionRequest, cwd: string): boolean {
+  const locations = params.toolCall?.locations ?? [];
+  return (
+    params.toolCall?.kind === "read" &&
+    decisionKind(params) === "read" &&
+    locations.length > 0 &&
+    locations.every((location) => componentsInside(cwd, location.path) !== undefined)
+  );
 }

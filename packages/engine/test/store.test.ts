@@ -77,6 +77,47 @@ describe("SessionStore trust column", () => {
   });
 });
 
+describe("SessionStore backend column", () => {
+  /** Inserts a row the way an M1 monad wrote it: no trust, diff or PR columns set. */
+  function insertRaw(dbPath: string, backend: string): string {
+    const id = Bun.randomUUIDv7();
+    const now = new Date().toISOString();
+    const db = new Database(dbPath, { strict: true });
+    db.query(
+      `INSERT INTO sessions (id, cwd, backend, mode, status, created_at, updated_at)
+       VALUES ($id, '/tmp/repo', $backend, 'interactive', 'idle', $now, $now)`,
+    ).run({ id, backend, now });
+    db.close();
+    return id;
+  }
+
+  test("a row an M1 monad wrote reads back unchanged", () => {
+    const dbPath = tempDbPath();
+    const store = openStore(dbPath);
+    const id = insertRaw(dbPath, "claude-acp");
+    expect(store.get(id)?.backend).toBe("claude-acp");
+    expect(store.list().map((r) => r.id)).toEqual([id]);
+  });
+
+  test("a native id survives a round trip", () => {
+    const store = openStore();
+    const backend = "native:openai-compatible/Qwen/Qwen3.5-9B@http://127.0.0.1:8080/v1";
+    const record = store.create(makeRecord({ backend }));
+    expect(store.get(record.id)?.backend).toBe(backend);
+  });
+
+  test("a backend this monad cannot run still reads and lists, but is never created", () => {
+    const dbPath = tempDbPath();
+    const store = openStore(dbPath);
+    const known = store.create(makeRecord());
+    const id = insertRaw(dbPath, "native:future/x");
+    expect(store.get(id)?.backend).toBe("native:future/x");
+    expect(store.list().map((r) => r.id)).toEqual([known.id, id]);
+    expect(() => store.create(makeRecord({ backend: "native:future/x" }))).toThrow(/backend/);
+    expect(store.list()).toHaveLength(2);
+  });
+});
+
 describe("SessionStore events", () => {
   // Every append is its own transaction, synced to disk before it returns: 6 ms
   // each on GitHub's Windows runner, so 6.3 s for this test there (0.1 s on a
