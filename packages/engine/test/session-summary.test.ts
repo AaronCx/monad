@@ -505,6 +505,21 @@ describe("sessions by title", () => {
     expect(found("zeb")).toEqual([record.id]);
   });
 
+  test("close leaves no statement open, however many the store used", () => {
+    const store = openStore();
+    const { id } = store.create(makeRecord());
+    for (const kind of ["session_created", "prompt", "update", "turn_ended", "error", "closed"] as const) {
+      store.append(id, kind, { kind });
+    }
+    const { db } = store as unknown as { db: Database };
+    for (let each = 0; each < 60; each += 1) {
+      db.query(`SELECT ${each} AS more`).get();
+    }
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    // With true, close throws when something still holds the database.
+    expect(() => db.close(true)).not.toThrow();
+  });
+
   test("a search of 10,000 titles reads the query once and folds each title once", () => {
     const dbPath = tempDbPath();
     new SessionStore({ dbPath, index: false }).close();
