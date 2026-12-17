@@ -100,7 +100,14 @@ struct PermissionCard: View {
     @Environment(\.visibleArea) private var area
     @Environment(\.dynamicTypeSize) private var type
 
-    private static let pause: Duration = .seconds(1)
+    private static let pause: Duration = {
+        #if DEBUG
+        // A test looks every second or so, and can only see a pause that is longer. It is never shorter.
+        return .seconds(max(1, UserDefaults.standard.integer(forKey: "pause")))
+        #else
+        return .seconds(1)
+        #endif
+    }()
     private static let fade: CGFloat = 28
 
     private var machine: String { item.machine }

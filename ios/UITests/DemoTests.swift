@@ -14,7 +14,10 @@ final class DemoTests: XCTestCase {
     }
 
     private func open(_ session: String) {
-        app.buttons.containing(.staticText, identifier: session).firstMatch.tap()
+        let row = app.buttons.containing(.staticText, identifier: session).firstMatch
+        // Not where the bar for searching is.
+        if row.frame.maxY > app.windows.firstMatch.frame.maxY - 110 { app.swipeUp(velocity: .slow) }
+        row.tap()
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 10), "no conversation")
     }
 
@@ -251,7 +254,7 @@ final class DemoTests: XCTestCase {
 
     /// While the card is open, the same question comes with a second change to the same file.
     func testAChangeThatComesLaterIsShownAndReadAnew() {
-        start(["-asks", "changes"])
+        start(["-asks", "changes", "-pause", "4"])
         open("Warm the tile cache")
         XCTAssert(sees("echo hello"))
         waitUntilItCanBeAllowed()
