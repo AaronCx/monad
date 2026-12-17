@@ -305,6 +305,22 @@
       {
         "raw": "Flag \ud83c\udde9\ud83c\uddea",
         "name": "Flag \ud83c\udde9\ud83c\uddea"
+      },
+      {
+        "raw": "\u06af\u0648\u0634\u06cc \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+        "name": "\u06af\u0648\u0634\u06cc \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+      },
+      {
+        "raw": "\u0dc1\u0dca\u200d\u0dbb\u0dd3 iPhone",
+        "name": "\u0dc1\u0dca\u200d\u0dbb\u0dd3 iPhone"
+      },
+      {
+        "raw": "\u0915\u094d\u200d\u0937 Phone",
+        "name": "\u0915\u094d\u200d\u0937 Phone"
+      },
+      {
+        "raw": "Ann \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+        "name": "Ann \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f"
       }
     ],
     "invalid": [
@@ -321,7 +337,11 @@
       "Kim\udb40\udc41s iPhone",
       "Kim\u200ds iPhone",
       "K\ufe0fim's iPhone",
-      "\u3164"
+      "\u3164",
+      "Kim \u2764\ufe0f\ufe0f\ufe0f",
+      "Kim\u200c",
+      "Ann \ud83c\udff4\udb40\udc68\udb40\udc69\udb40\udc7f",
+      "\u200d\u06a9\u06cc\u0645"
     ]
   }
 }

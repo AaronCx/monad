@@ -131,8 +131,10 @@ One pairing at a time, in memory only, for five minutes (`pairing.ts`).
    `POST /app/v1/pair`. The name is cleaned (NFC, white space runs made one space, trimmed) and must then be 1
    to 40 characters (code points) without a control or text-direction character, and without an invisible one
    (Unicode's default ignorables, such as zero width spaces and joiners, soft hyphens and tags) outside an
-   emoji, which is made of some of them; nothing is dropped silently. A name with an invisible character
-   looks the same as one without, so a phone could pass for another one at the computer.
+   emoji, which is made of some of them, or between letters of a script that is spelled with them, such as
+   Persian or Hindi; nothing is dropped silently. A name with an invisible character looks the same as one
+   without, and the computer would then not find the name it shows. Names are not unique and prove nothing:
+   the digits decide which phone gets in.
    The key is X9.63 uncompressed, base64url, and must be a point on the curve (checked with the curve
    equation, not left to a library). `keyKind` is "secure-enclave" or "software"; "software" is refused
    outside test mode, without using up the pairing.
