@@ -236,7 +236,13 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   refused with 429 `too_many_streams`, and the open ones stay. In milestone 2 a fifth stream ended the oldest;
   the refusal keeps a flood of new streams from pushing out the ones a phone reads, and a phone that left
   half-open ones behind gets them back when they end: by its socket's close, by the back-pressure rules below,
-  or at the latest after two signs of life that the connection took nothing of.
+  or after two signs of life that the connection took nothing of. Through `tailscale serve` the connection is
+  tailscaled's, and tailscaled takes the signs of life of a phone that is gone as it takes those of one that is
+  there, into its own buffers: such a stream ends only when tailscaled gives up on the phone, and counts
+  against the cap until then. A phone that changed networks twice while its old machine streams stayed open
+  there is refused a third (429, which it retries) for that long. Ending the oldest stream of a full cap that
+  has sent nothing but signs of life for a while would shorten it; that is a change of the contract, not made
+  in milestone 3a (docs/status.md).
 
 ## Reading (milestone 3a)
 

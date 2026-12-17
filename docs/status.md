@@ -13,13 +13,14 @@ R3. Decision record 0014 has the design of the door and the keys.
 |---|---|---|
 | 1, titles and search | `app/titles-search` | merged |
 | 2, the door and the keys | `app/door` | merged (PR #51): see below |
-| 3a, reading | `app/sessions` | built and tested here, not merged, not reviewed: see below |
+| 3a, reading | `app/sessions` | built, tested and reviewed once here, the review's findings fixed, not merged: see below |
 | 6a, the app's engine | `app/kit` | on its own branch |
 | 3b to 10 | | not started |
 
 ## Milestone 3a: reading
 
-Built 2026-12-17 on `app/sessions`, from main `a20673c`; not reviewed, not merged. A paired phone reads: the list
+Built 2026-12-17 on `app/sessions`, from main `a20673c`, and reviewed the same day by an agent that did not write
+it (2 findings of bar A, 7 of bar B; "Review" below); not merged. A paired phone reads: the list
 of sessions with a last line, the context, open questions and a state each; a session's log in pages from the end,
 with the words of a message joined; a session's log as a stream from any number, without a gap or a double
 whatever cuts the connection; the machine's stream of sessions that change; the search. It pins, archives and
@@ -34,8 +35,9 @@ other work (load average up to 19).
 |---|---|
 | `bun run lint` | ok, 311 files |
 | `turbo run typecheck --concurrency=1` | ok, 6 of 6 packages |
-| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-summary` 14, `pages` 7, `session-watch` 6, `app-sessions` 6, `app-units` 25, `app-server` 40, `app-reading` 17, `app-reading-monadd` 1 |
-| existing files the change goes through, on 1.3.10 | all pass: `store`, `indexer`, `search-index`, `session`, `held-questions`, `session-shutdown`, `policy`, `mode-policy`, `native-policy`, `app-pairing`, `app-door`, `integration`, `control`, `shutdown`, `session-trust`, `node-client`, `acp-client`, `vendor-mode` (`app-door`, `app-pairing`, `integration` on 1.3.14 too) |
+| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-summary` 20, `pages` 7, `session-watch` 9, `app-sessions` 6, `app-units` 26, `app-server` 40, `app-reading` 22, `app-reading-monadd` 1 |
+| after the review's fixes, on 1.3.10 and 1.3.14 | all pass: every test file of `apps/daemon` (17; `e2e` skips without `MONAD_E2E`), of `packages/protocol` (4), and the 26 files of `packages/engine` that go through the store, the manager, the index or the summary (`windows-containment` skips 8 off Windows) |
+| further files the change goes through | all pass on 1.3.10 and 1.3.14: `mode-policy`, `acp-client`, `vendor-mode` |
 | the whole suite | not run here, by the rule for this Mac: CI runs it |
 
 ### What landed
@@ -71,7 +73,8 @@ as the contract asks; the commit says why, as for the three other tests of `app-
   in about 0.8 s; the first page of a log of 40,000 chunks in 40 to 70 ms, 752 KB in 1,202 events when the chunks
   are 400 messages between tool calls, 390 KB in 3 events as one message; a phone cut 50 times at random bytes
   (seed 20261217), more than half of them inside a frame, during a reply of 6,000 chunks, and two phones at once,
-  each end with exactly the store's log.
+  each end with exactly the store's log; after the review, a search by title over 10,000 sessions in about 3 ms
+  whatever the query (the first, which folds every title, about 25 ms), where it took 347 ms for a long query.
 - A streamed word costs what it did: 0.034 to 0.037 ms on disk with this store, 0.034 to 0.036 ms with the store of
   `a20673c`, 10,000 words three times each, run one after the other on the same machine.
 - Across versions, with the code of main `a20673c` itself (from `git archive`, in a scratch folder): a database
@@ -95,9 +98,35 @@ response whose buffer the test controls), the test phone (an
 event stream read as the phone reads it, cut at any byte, and a raw socket for a phone that stops reading), the
 fake agent (`fake-agent:chunks=<n>`, a long reply).
 
+### Review
+
+One review by an agent that did not write the code, against the contract and a bar fixed before it (A: an event
+lost, doubled, out of order or joined wrongly; a route without its auth; a watcher that is asked; a revoked phone
+that still receives; one session in another's answer; a request or a slow phone that stalls monadd or grows its
+memory without a limit; a database that an old or a new monad cannot open; a broken behaviour or test; a shape
+the phone cannot read; a Windows or Bun 1.3.14 failure; a documented promise the code does not keep. B: the rest).
+It fuzzed the pages, probed the streams on raw sockets and in threads, and applied 44 mutations one at a time.
+Every fix came with a test that failed before it; each finding was checked here before it was fixed.
+
+| Finding | Bar | What became of it |
+|---|---|---|
+| A machine stream that opens while a change of a session waits to be told keeps the state in between for good, when the change goes back to what was last sent (one "sent" for all streams) | A | Fixed: a stream that subscribes makes the next news of every waiting change go to all streams |
+| The search by title parsed the query again for every titled session and split and folded every title in the request: 347 ms for a long query at 10,000 sessions, about 20 ms for one word | A | Fixed: the query is read once, each title folded once and kept while it stays the same; about 3 ms at 10,000 whatever the query |
+| No test noticed live events overtaking a backlog on the wire | B | Test added (a raw socket that reads nothing during 5 MB of backlog) |
+| Mutations no test caught | B | Tests added for each that changes behaviour: a stream that never closes its watch, ties of `updated_at` across a page's end, the state of a session whose question is asked on a client, a cursor whose id is not a session id, a commit that fails after the summary took a word, the summary's row at the newest event, the live mark ignoring the number asked for, equal summaries sent again. Two change nothing that can be seen: `openCount` counting settled questions (a settled question leaves the map in the same step) and a revocation that leaves log streams (the device's connection tracking ends them too) |
+| A catch-up held monadd's loop for the whole backlog when the reader took everything at once (91 ms for 60,000 events) | B | Fixed: the loop turns between two batches of 200; 6 ms at most |
+| A watch from a number past the newest event replayed events numbered below it | B | Fixed, with a test of the engine and one of the stream |
+| An event appended by a listener while another was handed out overtook it | B | Fixed: the outermost append hands out every event in the order of the log, and a watch drops every event its backlog holds, so one begun inside a listener gets none twice |
+| Half-open streams behind `tailscale serve` never end by the stall rule, so a phone that changed networks twice may be refused a machine stream until tailscaled gives up | B | Decision record 0014 says so now. Ending the oldest stream of a full cap that sent nothing but signs of life is a change of the contract: open, for milestone 6b, when a real phone goes through `tailscale serve` |
+| Every error event marked the newest turn as failed, also one outside a turn | B | Fixed: an error counts only between a prompt and the end of its turn (`SUMMARY_VERSION` 2) |
+
+The review also measured, and nothing came of it: a page joins its chunks in one step of monadd's loop, bounded
+by the limit (1,000 at most) and the turn's size; the first page of a log of 40,000 chunks took 40 to 70 ms. That
+is open for milestone 10, whose bar is a conversation of 20,000 rows.
+
 ### Limits that remain
 
-- Not reviewed. Rule 3 of the brief asks a review by another agent for what touches the new listener; this does.
+- Reviewed once; the fixes of that review were not reviewed again.
 - Never run on Windows or Linux; CI will tell.
 - Never run through the real `tailscale serve`, and never read by the phone's own code: the shapes were checked
   against its field names only.
