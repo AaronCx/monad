@@ -1,0 +1,549 @@
+#if DEBUG
+import CryptoKit
+import Foundation
+
+/// A computer that is not there: it answers the routes of the app API as monadd does, with made-up sessions, and checks
+/// tokens, numbers and signatures like it. For tests, for pictures, and for looking at the app without a computer.
+public actor FakeMachine: Transport {
+    /// What an agent does when it gets a message.
+    public enum Step: Sendable {
+        case think(String)
+        /// In pieces, word by word.
+        case say(String)
+        /// A call that is over at once.
+        case call(title: String, kind: String, command: String? = nil, output: String? = nil, change: FileChange? = nil, purpose: String? = nil)
+        /// A call that waits for an answer, and then runs or not.
+        case ask(title: String, kind: String, command: String? = nil, change: FileChange? = nil, purpose: String? = nil, output: String? = nil)
+        case plan([(String, String)])
+    }
+
+    public struct Talk: Sendable {
+        public var summary: SessionSummary
+        public var log: [LogEvent] = []
+    }
+
+    public nonisolated let id: String
+    public nonisolated let name: String
+    public nonisolated let address: String
+
+    private var talks: [String: Talk] = [:]
+    private var order: [String] = []
+    private var questions: [Question] = []
+    private var answers: [String: CheckedContinuation<Bool, Never>] = [:]
+    private var turns: [String: Task<Void, Never>] = [:]
+    private var queued: [String: [NewPrompt]] = [:]
+    private var seq: Int64 = 0
+    private var clock: Int64 = 0
+
+    private var devices: [String: (token: String, key: Data, name: String)] = [:]
+    private var nonces: Set<String> = []
+    private var pairing: (id: String, secret: Data, key: Data?, isConfirmed: Bool)?
+
+    private var watchers: [UUID: AsyncThrowingStream<Data, any Error>.Continuation] = [:]
+    private var readers: [UUID: (session: String, out: AsyncThrowingStream<Data, any Error>.Continuation)] = [:]
+
+    /// How long it takes for a word. Tests have no time.
+    public var pace: Duration
+    public var script: @Sendable (String) -> [Step]
+    public private(set) var isReachable = true
+    /// Method and path of everything that was asked.
+    public private(set) var requests: [String] = []
+    public var usage: JSONValue = ["timeZone": "Europe/Lisbon", "entries": [], "projects": [:], "sessions": [:]]
+    public var limits: JSONValue = ["windows": []]
+    public var projects: [Project] = []
+
+    public init(name: String, id: String = UUID().uuidString.lowercased(), pace: Duration = .zero, script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
+        self.name = name
+        self.id = id
+        self.pace = pace
+        self.script = script
+        address = "https://\(name.lowercased()).example.ts.net:7332"
+    }
+
+    // MARK: What a test or a picture does with it
+
+    public func set(isReachable: Bool) {
+        self.isReachable = isReachable
+        if !isReachable { hangUp() }
+    }
+
+    /// Ends every stream, as when the network goes away for a moment.
+    public func hangUp() {
+        for out in watchers.values { out.finish(throwing: URLError(.networkConnectionLost)) }
+        for reader in readers.values { reader.out.finish(throwing: URLError(.networkConnectionLost)) }
+        (watchers, readers) = ([:], [:])
+    }
+
+    public func set(projects: [Project], usage: JSONValue? = nil, limits: JSONValue? = nil) {
+        self.projects = projects
+        self.usage = usage ?? self.usage
+        self.limits = limits ?? self.limits
+    }
+
+    /// `monad device pair`.
+    public func openPairing() -> String {
+        let secret = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        let id = UUID().uuidString.lowercased()
+        pairing = (id, secret, nil, false)
+        let place = address.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(["-", ".", "_"])) ?? ""
+        return "monad-pair://v1?u=\(place)&p=\(id)&s=\(Base64URL.encode(secret))&m=\(self.id)"
+    }
+
+    /// What the person types on the computer. False when they are not the digits of the phone that asked.
+    public func type(digits: String) -> Bool {
+        guard let now = pairing, let key = now.key, digits == PairingLink.digits(secret: now.secret, publicKey: key) else { return false }
+        pairing?.isConfirmed = true
+        return true
+    }
+
+    /// A phone that is paired already.
+    public func device(named name: String, key: any DeviceKey) -> Credentials {
+        let device = UUID().uuidString.lowercased()
+        let token = "mnd_\(device)_" + Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
+        devices[device] = (token, key.publicKey, name)
+        return Credentials(machineId: id, address: address, deviceId: device, token: token)
+    }
+
+    public func revokeAll() {
+        devices = [:]
+        hangUp()
+    }
+
+    /// A session with a past.
+    @discardableResult
+    public func tell(
+        _ title: String?, project: String? = nil, model: String = "Opus 5.5", mode: SessionSummary.Mode = .interactive, context: Double? = nil,
+        pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = []
+    ) async -> String {
+        let id = make(title: title, project: project, backend: model, model: model, effort: nil, mode: mode)
+        for (prompt, steps) in turns {
+            append(.prompt, ["prompt": [["type": "text", "text": .string(prompt)]]], to: id)
+            for step in steps { await play(step, in: id, isPast: true) }
+            append(.turnEnded, ["stopReason": "end_turn"], to: id)
+        }
+        talks[id]!.summary.state = .idle
+        talks[id]!.summary.pinned = pinned
+        if let context { talks[id]!.summary.context = ContextUse(used: Int64(context * 200_000), size: 200_000) }
+        if let lastLine { talks[id]!.summary.lastLine = lastLine }
+        if let time { (talks[id]!.summary.lastActiveAt, talks[id]!.summary.createdAt) = (time, time) }
+        return id
+    }
+
+    public func set(state: SessionSummary.State, of session: String) {
+        talks[session]?.summary.state = state
+        announce(session)
+    }
+
+    public func add(_ event: LogEvent.Kind, _ payload: JSONValue, to session: String) {
+        append(event, payload, to: session)
+    }
+
+    public func log(of session: String) -> [LogEvent] { talks[session]?.log ?? [] }
+    public func summary(of session: String) -> SessionSummary? { talks[session]?.summary }
+    public func open() -> [Question] { questions }
+
+    /// Someone at the computer answers.
+    public func answerAtTheComputer(_ key: String, yes: Bool) { settle(key, yes: yes, by: "human") }
+
+    /// Has the agent work on a message now, as if it came from the computer.
+    public func work(on text: String, in session: String) { start(NewPrompt(text: text), in: session) }
+
+    // MARK: Transport
+
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if !isReachable { throw URLError(.cannotConnectToHost) }
+        let (status, body) = answer(request)
+        return (try JSONEncoder().encode(body), head(request, status, "application/json"))
+    }
+
+    public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        if !isReachable { throw URLError(.cannotConnectToHost) }
+        let path = request.url!.path().dropFirst("/app/v1/".count).split(separator: "/").map(String.init)
+        requests.append("\(request.httpMethod ?? "") /\(path.joined(separator: "/"))")
+        guard device(of: request) != nil else {
+            let body = try JSONEncoder().encode(Self.refusal("unauthorized", "This device is not paired with this computer."))
+            return (head(request, 401, "application/json"), AsyncThrowingStream { $0.yield(body); $0.finish() })
+        }
+        let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
+        let key = UUID()
+        out.onTermination = { _ in Task { await self.left(key) } }
+        if path == ["stream"] {
+            watchers[key] = out
+            out.yield(frame("hello", ["machineId": .string(id)]))
+        } else {
+            let session = path.count > 1 ? path[1] : ""
+            let after = Int64(query(request)["after"] ?? "") ?? 0
+            readers[key] = (session, out)
+            for event in talks[session]?.log ?? [] where event.seq > after { out.yield(frame(event)) }
+        }
+        return (head(request, 200, "text/event-stream"), stream)
+    }
+
+    private func left(_ key: UUID) { (watchers[key], readers[key]) = (nil, nil) }
+
+    private func head(_ request: URLRequest, _ status: Int, _ type: String) -> HTTPURLResponse {
+        HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type])!
+    }
+
+    private func query(_ request: URLRequest) -> [String: String] {
+        let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        return Dictionary(items.map { ($0.name, $0.value ?? "") }) { $1 }
+    }
+
+    private func frame(_ name: String, _ data: JSONValue, id: Int64? = nil) -> Data {
+        let text = String(decoding: (try? JSONEncoder().encode(data)) ?? Data(), as: UTF8.self)
+        return Data("\(id.map { "id: \($0)\n" } ?? "")event: \(name)\ndata: \(text)\n\n".utf8)
+    }
+
+    private func frame(_ event: LogEvent) -> Data { frame("event", value(event), id: event.seq) }
+
+    private func value(_ body: some Encodable) -> JSONValue {
+        (try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(body))) ?? .null
+    }
+
+    // MARK: Who asks
+
+    private static func refusal(_ code: String, _ message: String) -> JSONValue { ["error": ["code": .string(code), "message": .string(message)]] }
+
+    private func device(of request: URLRequest) -> String? {
+        let token = request.value(forHTTPHeaderField: "Authorization")?.dropFirst("Bearer ".count)
+        return devices.first { $0.value.token == token.map(String.init) }?.key
+    }
+
+    /// As monadd does it: the number first, which is used up by looking, and then the signature over what arrived.
+    private func isSigned(_ request: URLRequest, by subject: String, with key: Data) -> Bool {
+        guard let nonce = request.value(forHTTPHeaderField: "Monad-Nonce"), nonces.remove(nonce) != nil,
+            let signature = request.value(forHTTPHeaderField: "Monad-Signature").flatMap(Base64URL.decode),
+            let parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
+        else { return false }
+        let target = parts.percentEncodedPath + (parts.percentEncodedQuery.map { "?\($0)" } ?? "")
+        let fields = SignedRequestFields(
+            method: request.httpMethod ?? "", target: target, machineId: id, subjectId: subject, nonce: nonce, body: request.httpBody ?? Data())
+        guard let text = fields.text, let known = try? P256.Signing.PublicKey(x963Representation: key),
+            let proof = try? P256.Signing.ECDSASignature(rawRepresentation: signature)
+        else { return false }
+        return known.isValidSignature(proof, for: Data(text.utf8))
+    }
+
+    private func nonce() -> String {
+        let nonce = Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
+        nonces.insert(nonce)
+        return nonce
+    }
+
+    // MARK: Routes
+
+    private func answer(_ request: URLRequest) -> (Int, JSONValue) {
+        let method = request.httpMethod ?? "GET"
+        let path = request.url!.path(percentEncoded: true).dropFirst("/app/v1/".count).split(separator: "/").map { $0.removingPercentEncoding ?? "" }
+        requests.append("\(method) /\(path.joined(separator: "/"))")
+        let body = request.httpBody.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) } ?? .null
+        if path.first == "pair" { return pair(path, body, request) }
+        guard let device = device(of: request), let key = devices[device]?.key else {
+            return (401, Self.refusal("unauthorized", "This device is not paired with this computer."))
+        }
+        func signed(_ then: () -> (Int, JSONValue)) -> (Int, JSONValue) {
+            isSigned(request, by: device, with: key) ? then() : (401, Self.refusal("signature_invalid", "The request's signature is not valid."))
+        }
+        let nothing: (Int, JSONValue) = (404, Self.refusal("not_found", "There is nothing here."))
+        switch (method, path.first ?? "", path.count) {
+        case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
+        case ("GET", "machine", 1):
+            return (
+                200,
+                [
+                    "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": ["sessions", "usage", "changes"],
+                    "backends": [
+                        ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
+                        ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
+                    ],
+                ]
+            )
+        case ("GET", "projects", 1): return (200, ["projects": value(projects)])
+        case ("GET", "permissions", 1): return (200, ["questions": value(questions)])
+        case ("GET", "usage", 1): return (200, usage)
+        case ("GET", "limits", 1): return (200, limits)
+        case ("GET", "search", 1): return (200, ["hits": .array(search(query(request)["q"] ?? ""))])
+        case ("DELETE", "device", 1):
+            return signed {
+                devices[device] = nil
+                return (200, [:])
+            }
+        case ("GET", "sessions", 1):
+            let sorted = order.compactMap { talks[$0]?.summary }.sorted { ($0.lastActiveAt, $0.id) > ($1.lastActiveAt, $1.id) }
+            let from = Int(query(request)["cursor"] ?? "") ?? 0
+            let limit = Int(query(request)["limit"] ?? "") ?? 50
+            let next: JSONValue = from + limit < sorted.count ? .string(String(from + limit)) : .null
+            return (200, ["sessions": value(Array(sorted.dropFirst(from).prefix(limit))), "next": next])
+        case ("POST", "sessions", 1):
+            return signed {
+                let project = projects.first { $0.id == body["projectId"]?.string }
+                let model = body["model"]?.string
+                let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "qwen": "Qwen3.8 27B"]
+                let id = make(
+                    title: nil, project: project?.name, backend: body["backend"]?.string ?? "", model: model.map { names[$0] ?? $0 }, effort: body["effort"]?.string,
+                    mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
+                start(NewPrompt(id: body["prompt"]?["id"]?.string ?? "", text: body["prompt"]?["text"]?.string ?? ""), in: id)
+                return (200, value(talks[id]!.summary))
+            }
+        case (_, "sessions", 2...):
+            guard var talk = talks[path[1]] else { return nothing }
+            let id = path[1]
+            switch (method, path.dropFirst(2).first ?? "", path.count) {
+            case ("PATCH", "", 2):
+                if let title = body["title"] { talk.summary.title = title.string }
+                if case .bool(let pinned)? = body["pinned"] { talk.summary.pinned = pinned }
+                if case .bool(let archived)? = body["archived"] { talk.summary.archived = archived }
+                talks[id] = talk
+                announce(id)
+                return (200, value(talk.summary))
+            case ("GET", "events", 3):
+                let before = Int64(query(request)["before"] ?? "") ?? .max
+                let limit = Int(query(request)["limit"] ?? "") ?? 300
+                let known = talk.log.filter { $0.seq < before }
+                var from = max(0, known.count - limit)
+                while from > 0, known[from].kind != .prompt { from -= 1 }
+                return (200, ["events": value(Array(known[from...])), "isFirst": .bool(from == 0), "startsInTurn": false])
+            case ("POST", "prompt", 3):
+                let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
+                func take() -> (Int, JSONValue) {
+                    // The same message again, after an answer that was lost.
+                    if talk.log.contains(where: { $0.payload["_meta"]?["monad.sh/promptId"]?.string == prompt.id }) { return (200, ["id": .string(prompt.id), "state": "started"]) }
+                    if turns[id] != nil {
+                        if queued[id]?.contains(where: { $0.id == prompt.id }) != true { queued[id, default: []].append(prompt) }
+                        return (200, ["id": .string(prompt.id), "state": "queued"])
+                    }
+                    start(prompt, in: id)
+                    return (200, ["id": .string(prompt.id), "state": "started"])
+                }
+                return talk.summary.mode == .fix ? signed(take) : take()
+            case ("DELETE", "queue", 4):
+                queued[id]?.removeAll { $0.id == path[3] }
+                return (200, [:])
+            case ("POST", "cancel", 3):
+                cancel(id)
+                return (200, [:])
+            case ("POST", "close", 3):
+                cancel(id)
+                append(.closed, .null, to: id)
+                talks[id]?.summary.state = .closed
+                announce(id)
+                return (200, [:])
+            case ("GET", "options", 3), ("PUT", "options", 3):
+                if method == "PUT" {
+                    let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5"]
+                    if let model = body["model"]?.string { talks[id]?.summary.model = names[model] ?? model }
+                    if let effort = body["effort"]?.string { talks[id]?.summary.effort = effort }
+                    announce(id)
+                }
+                let now = talks[id]!.summary
+                return (
+                    200,
+                    [
+                        "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
+                        "model": now.model == "Sonnet 5.5" ? "sonnet" : "opus", "effort": .string(now.effort ?? "high"),
+                    ]
+                )
+            case ("POST", "permissions", 4):
+                return signed {
+                    guard let question = questions.first(where: { $0.key == path[3] && $0.sessionId == id }) else { return (200, ["accepted": false, "by": "computer"]) }
+                    guard body["cardSha256"]?.string == SHA256.hex(Data(question.card.utf8)), let card = try? question.readCard(),
+                        let choice = card.choices.first(where: { $0.id == body["choiceId"]?.string })
+                    else { return (409, Self.refusal("card_changed", "The question is another one by now.")) }
+                    settle(question.key, yes: choice.kind == .allowOnce, by: devices[device]?.name ?? "")
+                    return (200, ["accepted": true, "by": "this"])
+                }
+            case ("GET", "changes", 3): return (200, ["version": "1", "files": .array(changes(of: id).map { ["path": .string($0.path), "status": $0.old == nil ? "added" : "modified", "added": .integer(Int64(LineDiff($0).added)), "removed": .integer(Int64(LineDiff($0).removed))] })])
+            case ("GET", "changes", 4):
+                let all = changes(of: id)
+                guard let index = Int(path[3]), all.indices.contains(index) else { return nothing }
+                return (200, ["old": all[index].old.map(JSONValue.string) ?? .null, "new": .string(all[index].new), "cut": false])
+            default: return nothing
+            }
+        default: return nothing
+        }
+    }
+
+    private func pair(_ path: [String], _ body: JSONValue, _ request: URLRequest) -> (Int, JSONValue) {
+        guard let now = pairing, body["pairingId"]?.string == now.id else { return (403, Self.refusal("pairing_invalid", "This pairing code is not valid. Make a new one on the computer.")) }
+        if path.count == 1 {
+            guard body["secret"]?.string == Base64URL.encode(now.secret), let key = body["publicKey"]?.string.flatMap(Base64URL.decode) else {
+                return (403, Self.refusal("pairing_invalid", "This pairing code is not valid. Make a new one on the computer."))
+            }
+            if let taken = now.key, taken != key { return (409, Self.refusal("pairing_used", "This pairing code was already used by another device.")) }
+            pairing?.key = key
+            return (200, ["status": "requested", "nonce": .string(nonce())])
+        }
+        guard let key = now.key, isSigned(request, by: now.id, with: key) else { return (401, Self.refusal("signature_invalid", "The request's signature is not valid.")) }
+        guard now.isConfirmed else { return (200, ["status": "waiting", "nonce": .string(nonce())]) }
+        let device = UUID().uuidString.lowercased()
+        let token = "mnd_\(device)_" + Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
+        devices[device] = (token, key, "phone")
+        pairing = nil
+        return (200, ["status": "paired", "deviceId": .string(device), "token": .string(token)])
+    }
+
+    private func search(_ words: String) -> [JSONValue] {
+        order.reversed().compactMap { id in
+            guard let talk = talks[id] else { return nil }
+            for event in talk.log {
+                let text = event.kind == .prompt ? event.payload["prompt"]?.array?.first?["text"]?.string : event.payload["update"]?["content"]?["text"]?.string
+                guard let text, let range = text.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) else { continue }
+                return [
+                    "sessionId": .string(id), "title": talk.summary.title.map(JSONValue.string) ?? .null, "kind": event.kind == .prompt ? "prompt" : "agent",
+                    "firstSeq": .integer(event.seq), "lastSeq": .integer(event.seq), "ts": .string(event.ts),
+                    "snippet": .string(text.replacingCharacters(in: range, with: "\u{AB}\(text[range])\u{BB}")),
+                ]
+            }
+            return nil
+        }
+    }
+
+    private func changes(of session: String) -> [FileChange] {
+        var builder = TranscriptBuilder()
+        log(of: session).forEach { builder.apply($0) }
+        return builder.takeChanges().compactMap(\.call).filter { $0.status == .completed }.flatMap(\.changes)
+    }
+
+    // MARK: Sessions
+
+    private func make(title: String?, project: String?, backend: String, model: String?, effort: String?, mode: SessionSummary.Mode) -> String {
+        let id = UUID().uuidString.lowercased()
+        let time = tick()
+        talks[id] = Talk(
+            summary: SessionSummary(
+                id: id, title: title, project: project.map { .init(id: $0, name: $0) }, backend: backend, model: model, effort: effort, mode: mode, state: .idle,
+                openQuestions: 0, createdAt: time, lastActiveAt: time, pinned: false, archived: false, writable: true, lastSeq: 0))
+        order.append(id)
+        append(.sessionCreated, .null, to: id)
+        return id
+    }
+
+    private func tick() -> String {
+        clock += 1
+        return Date(timeIntervalSince1970: 1_797_500_000 + Double(clock)).formatted(.iso8601)
+    }
+
+    private func append(_ kind: LogEvent.Kind, _ payload: JSONValue, to session: String) {
+        guard talks[session] != nil else { return }
+        seq += 1
+        let event = LogEvent(seq: seq, ts: tick(), kind: kind, payload: payload)
+        talks[session]!.log.append(event)
+        talks[session]!.summary.lastSeq = seq
+        talks[session]!.summary.lastActiveAt = event.ts
+        if case .agentText(let text, _) = SessionUpdate(payload: payload), kind == .update { talks[session]!.summary.lastLine = text }
+        for reader in readers.values where reader.session == session { reader.out.yield(frame(event)) }
+    }
+
+    private func announce(_ session: String) {
+        guard let summary = talks[session]?.summary else { return }
+        for out in watchers.values { out.yield(frame("session", value(summary))) }
+    }
+
+    private func start(_ prompt: NewPrompt, in session: String) {
+        if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
+        append(.prompt, ["prompt": [["type": "text", "text": .string(prompt.text)]], "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
+        talks[session]?.summary.state = .running
+        announce(session)
+        turns[session] = Task {
+            for step in script(prompt.text) {
+                if Task.isCancelled { break }
+                await play(step, in: session, isPast: false)
+            }
+            end(session, wasCancelled: Task.isCancelled)
+        }
+    }
+
+    private func end(_ session: String, wasCancelled: Bool) {
+        turns[session] = nil
+        append(.turnEnded, ["stopReason": wasCancelled ? "cancelled" : "end_turn"], to: session)
+        talks[session]?.summary.state = .idle
+        if var waiting = queued[session], !waiting.isEmpty {
+            let next = waiting.removeFirst()
+            queued[session] = waiting
+            start(next, in: session)
+        } else {
+            announce(session)
+        }
+    }
+
+    private func cancel(_ session: String) {
+        turns[session]?.cancel()
+        for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: "human") }
+    }
+
+    private func update(_ update: [String: JSONValue], _ session: String) { append(.update, ["update": .object(update)], to: session) }
+
+    private func play(_ step: Step, in session: String, isPast: Bool) async {
+        let call = "call-\(seq)"
+        func pause(_ factor: Int = 1) async { if !isPast, pace > .zero { try? await Task.sleep(for: pace * factor) } else { await Task.yield() } }
+        func describe(_ title: String, _ kind: String, _ command: String?, _ change: FileChange?, _ purpose: String?, _ status: String) -> [String: JSONValue] {
+            var fields: [String: JSONValue] = ["toolCallId": .string(call), "title": .string(title), "kind": .string(kind), "status": .string(status)]
+            var input: [String: JSONValue] = [:]
+            input["command"] = command.map(JSONValue.string)
+            input["description"] = purpose.map(JSONValue.string)
+            if !input.isEmpty { fields["rawInput"] = .object(input) }
+            if let change { fields["content"] = [["type": "diff", "path": .string(change.path), "oldText": change.old.map(JSONValue.string) ?? .null, "newText": .string(change.new)]] }
+            return fields
+        }
+        func finish(_ status: String, _ output: String?) {
+            var fields: [String: JSONValue] = ["sessionUpdate": "tool_call_update", "toolCallId": .string(call), "status": .string(status)]
+            if let output { fields["content"] = [["type": "content", "content": ["type": "text", "text": .string("```console\n\(output)\n```")]]] }
+            update(fields, session)
+        }
+        switch step {
+        case .think(let text):
+            update(["sessionUpdate": "agent_thought_chunk", "messageId": .string(call), "content": ["type": "text", "text": .string(text)]], session)
+            await pause(4)
+        case .say(let text):
+            var rest = text[...]
+            while !rest.isEmpty, !Task.isCancelled {
+                let end = isPast ? rest.endIndex : rest.dropFirst().firstIndex { $0 == " " || $0 == "\n" } ?? rest.endIndex
+                update(["sessionUpdate": "agent_message_chunk", "messageId": .string(call), "content": ["type": "text", "text": .string(String(rest[..<end]))]], session)
+                rest = rest[end...]
+                await pause()
+            }
+            talks[session]?.summary.lastLine = text.split(separator: "\n").first.map(String.init)
+            if !isPast { announce(session) }
+        case .call(let title, let kind, let command, let output, let change, let purpose):
+            update(describe(title, kind, command, change, purpose, "in_progress").merging(["sessionUpdate": "tool_call"]) { $1 }, session)
+            await pause(6)
+            finish("completed", output)
+        case .ask(let title, let kind, let command, let change, let purpose, let output):
+            let fields = describe(title, kind, command, change, purpose, "pending")
+            update(fields.merging(["sessionUpdate": "tool_call"]) { $1 }, session)
+            append(.permissionRequested, ["toolCall": .object(fields), "options": [["optionId": "y", "name": "Yes", "kind": "allow_once"], ["optionId": "n", "name": "No", "kind": "reject_once"]]], to: session)
+            var card: [String: JSONValue] = ["title": .string(title), "kind": .string(kind), "folder": .string("~/code/\(talks[session]?.summary.project?.name ?? "chat")"), "choices": [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]]
+            card["command"] = command.map(JSONValue.string)
+            card["reason"] = purpose.map(JSONValue.string)
+            if let change { card["changes"] = [["path": .string(change.path), "old": change.old.map(JSONValue.string) ?? .null, "new": .string(change.new)]] }
+            let question = Question(
+                key: call, sessionId: session, sessionTitle: talks[session]?.summary.title, seq: seq, askedAt: tick(),
+                card: String(decoding: (try? JSONEncoder().encode(JSONValue.object(card))) ?? Data(), as: UTF8.self), nonce: nonce())
+            questions.append(question)
+            talks[session]?.summary.state = .waiting
+            talks[session]?.summary.openQuestions = 1
+            announce(session)
+            for out in watchers.values { out.yield(frame("question", value(question))) }
+            if isPast { return }
+            let isAllowed = await withCheckedContinuation { answers[call] = $0 }
+            if isAllowed { await pause(6) }
+            finish(isAllowed ? "completed" : "failed", isAllowed ? output : nil)
+        case .plan(let entries):
+            update(["sessionUpdate": "plan", "entries": .array(entries.map { ["content": .string($0.0), "status": .string($0.1)] })], session)
+        }
+    }
+
+    private func settle(_ key: String, yes: Bool?, by: String) {
+        guard let index = questions.firstIndex(where: { $0.key == key }) else { return }
+        let question = questions.remove(at: index)
+        let outcome: JSONValue = yes.map { ["outcome": "selected", "optionId": $0 ? "y" : "n"] } ?? ["outcome": "cancelled"]
+        append(.permissionResolved, ["outcome": outcome, "toolCallId": .string(key), "by": .string(by), "requestSeq": .integer(question.seq)], to: question.sessionId)
+        talks[question.sessionId]?.summary.state = .running
+        talks[question.sessionId]?.summary.openQuestions = 0
+        for out in watchers.values { out.yield(frame("question-settled", ["key": .string(key), "by": .string(by)])) }
+        announce(question.sessionId)
+        answers.removeValue(forKey: key)?.resume(returning: yes == true)
+    }
+}
+#endif

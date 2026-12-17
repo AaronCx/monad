@@ -1,0 +1,235 @@
+import Foundation
+import MonadKit
+import Observation
+
+/// One conversation on screen.
+@Observable @MainActor
+public final class ConversationModel: Identifiable {
+    /// A message that is not in the log yet.
+    public struct Outgoing: Identifiable, Equatable, Sendable {
+        public enum State: Equatable, Sendable {
+            case sending
+            /// On the computer, and any moment in the conversation.
+            case sent
+            /// On the computer, until the turn ends.
+            case queued
+            case failed(String)
+        }
+
+        public var prompt: NewPrompt
+        public var state: State
+        public var id: String { prompt.id }
+    }
+
+    public enum Link: Equatable, Sendable {
+        case connecting, live
+        case lost(String)
+        /// The session is gone, or the phone is not paired any more.
+        case ended(String)
+    }
+
+    public let session: String
+    public let machine: MachineModel
+    public nonisolated var id: String { session }
+
+    public private(set) var items: [ConversationItem] = []
+    public private(set) var link = Link.connecting
+    /// Nothing is known yet, not even an old copy.
+    public private(set) var isEmpty = true
+    public private(set) var isAtStart = false
+    public private(set) var isAtEnd = true
+    public private(set) var context: ContextUse?
+    public private(set) var commands: [SlashCommand] = []
+    public private(set) var outbox: [Outgoing] = []
+    public private(set) var options: SessionOptions?
+    public private(set) var problem: String?
+    /// What is written and not sent. It survives the end of the app.
+    public var draft = "" {
+        didSet { if draft != oldValue, isDraftLoaded { keepDraft() } }
+    }
+
+    private let backoff: Backoff
+    private let renderer = Renderer()
+    private var window = TranscriptWindow()
+    private var rendered: [Int64: ConversationItem] = [:]
+    private var feed: SessionFeed<ContinuousClock>?
+    private var loop: Task<Void, Never>?
+    private var keeping: Task<Void, Never>?
+    private var isDraftLoaded = false
+    private var isLoadingOlder = false
+
+    init(session: String, machine: MachineModel, backoff: Backoff) {
+        self.session = session
+        self.machine = machine
+        self.backoff = backoff
+    }
+
+    public var summary: SessionSummary? { machine.summary(of: session) }
+    public var questions: [QuestionItem] { machine.questionItems.filter { $0.question.sessionId == session } }
+
+    /// A message can be sent: it goes out now, or when the turn ends.
+    public var isWorking: Bool { [.running, .waiting].contains(summary?.state) }
+    /// A message alone can change files there, so it is signed.
+    public var isSigned: Bool { summary?.mode == .fix }
+
+    // MARK: On screen
+
+    public func open() async {
+        guard loop == nil else { return }
+        if !isDraftLoaded {
+            let kept = (try? await machine.store.draft(for: session)) ?? ""
+            if draft.isEmpty { draft = kept }
+            isDraftLoaded = true
+        }
+        guard loop == nil else { return }
+        let feed = SessionFeed(session: session, source: machine.client, store: machine.store, clock: ContinuousClock(), backoff: backoff)
+        self.feed = feed
+        loop = Task {
+            await feed.start()
+            for await news in feed.news { await take(news) }
+        }
+    }
+
+    public func close() async {
+        let feed = feed
+        (self.feed, loop) = (nil, nil)
+        await feed?.stop()
+        link = .connecting
+    }
+
+    func networkChanged() async { await feed?.retryNow() }
+
+    private func take(_ news: SessionFeed<ContinuousClock>.News) async {
+        switch news {
+        case .reset(let rows):
+            let items = await renderer.render(Array(rows.suffix(window.limit)))
+            window = TranscriptWindow(newest: rows)
+            rendered = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+            show()
+            arrived(rows)
+            isEmpty = false
+            isAtStart = (try? await machine.store.place(of: session)?.hasStart) ?? false
+        case .rows(let rows):
+            let items = await renderer.render(rows)
+            window.update(rows)
+            for item in items { rendered[item.id] = item }
+            show()
+            arrived(rows)
+        case .context(let now): context = now
+        case .commands(let now): commands = now
+        case .connected:
+            link = .live
+            problem = nil
+        case .disconnected(let failure, _): link = .lost(Words.of(failure, machine.name))
+        case .ended(let failure): link = .ended(Words.of(failure, machine.name))
+        }
+    }
+
+    private func show() {
+        let now = window.rows.compactMap { rendered[$0.position] }
+        rendered = Dictionary(uniqueKeysWithValues: now.map { ($0.id, $0) })
+        items = now
+        isAtEnd = window.isAtEnd
+    }
+
+    /// Rows before the first one. The screen asks when one gets near it.
+    public func loadOlder() async {
+        guard let feed, let first = window.rows.first?.position, !isAtStart, !isLoadingOlder else { return }
+        isLoadingOlder = true
+        defer { isLoadingOlder = false }
+        do {
+            let older = try await feed.older(than: first)
+            let items = await renderer.render(older.rows)
+            // The window can be another one by now.
+            guard window.rows.first?.position == first else { return }
+            if older.rows.isEmpty { isAtStart = true }
+            window.extend(withOlder: older.rows, insteadOf: older.gone)
+            for item in items { rendered[item.id] = item }
+            show()
+        } catch let failure as MachineFailure {
+            problem = Words.of(failure, machine.name)
+        } catch {}
+    }
+
+    /// Back to the newest rows, after a look at old ones.
+    public func jumpToEnd() async {
+        guard !window.isAtEnd, let rows = try? await machine.store.rows(of: session, limit: window.limit) else { return }
+        let items = await renderer.render(rows)
+        window = TranscriptWindow(newest: rows)
+        rendered = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        isAtStart = false
+        show()
+    }
+
+    // MARK: Writing
+
+    public func send() async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let prompt = NewPrompt(text: text)
+        outbox.append(Outgoing(prompt: prompt, state: .sending))
+        draft = ""
+        await deliver(prompt)
+    }
+
+    /// The same message, with the same id: if it did arrive, it is not said twice.
+    public func sendAgain(_ id: String) async {
+        guard let one = outbox.first(where: { $0.id == id }) else { return }
+        set(.sending, of: id)
+        await deliver(one.prompt)
+    }
+
+    /// Takes a message back. Its text is in the field again, unless something else is there.
+    public func takeBack(_ id: String) async {
+        guard let one = outbox.first(where: { $0.id == id }) else { return }
+        if one.state == .queued {
+            do { try await machine.client.withdraw(prompt: id, from: session) } catch {
+                problem = Words.of(error, machine.name)
+                return
+            }
+        }
+        outbox.removeAll { $0.id == id }
+        if draft.isEmpty { draft = one.prompt.text }
+    }
+
+    private func deliver(_ prompt: NewPrompt) async {
+        do {
+            let receipt = try await machine.client.send(prompt, to: session, isSigned: isSigned)
+            // It can be in the log already.
+            set(receipt.state == .queued ? .queued : .sent, of: prompt.id)
+        } catch {
+            set(.failed(Words.of(error, machine.name)), of: prompt.id)
+        }
+    }
+
+    private func set(_ state: Outgoing.State, of id: String) {
+        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+        outbox[index].state = state
+    }
+
+    private func arrived(_ rows: [TranscriptRow]) {
+        let said = Set(rows.compactMap { row in if case .prompt(_, let id) = row.content { id } else { nil } })
+        outbox.removeAll { said.contains($0.id) }
+    }
+
+    /// Not with every letter.
+    private func keepDraft() {
+        keeping?.cancel()
+        keeping = Task { [draft, session, store = machine.store] in
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { try? await store.save(draft: draft, for: session) }
+        }
+    }
+
+    public func stop() async {
+        do { try await machine.client.cancel(session) } catch { problem = Words.of(error, machine.name) }
+    }
+
+    public func loadOptions() async {
+        if let found = try? await machine.client.options(of: session) { options = found }
+    }
+
+    public func choose(model: String? = nil, effort: String? = nil) async {
+        do { options = try await machine.client.choose(model: model, effort: effort, in: session) } catch { problem = Words.of(error, machine.name) }
+    }
+}

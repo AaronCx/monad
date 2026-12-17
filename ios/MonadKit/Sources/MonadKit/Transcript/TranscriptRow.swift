@@ -27,7 +27,7 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     /// What finds it again when a later event is about it.
     var key: String? { call?.id }
 
-    var call: ToolCall? {
+    public var call: ToolCall? {
         if case .tool(let call) = content { call } else { nil }
     }
 

@@ -43,6 +43,14 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var branch: String?
     public var hasChanges: Bool?
     public var lastSessionAt: String?
+
+    public init(id: String, name: String, branch: String? = nil, hasChanges: Bool? = nil, lastSessionAt: String? = nil) {
+        self.id = id
+        self.name = name
+        self.branch = branch
+        self.hasChanges = hasChanges
+        self.lastSessionAt = lastSessionAt
+    }
 }
 
 public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
@@ -335,7 +343,7 @@ public enum MachineEvent: Equatable, Sendable {
     case questionSettled(key: String, by: String?)
     case other(name: String)
 
-    init(_ event: ServerSentEvent) throws {
+    public init(_ event: ServerSentEvent) throws {
         struct Hello: Decodable { var machineId: String }
         struct Gone: Decodable { var id: String }
         struct Settled: Decodable { var key: String; var by: String? }
