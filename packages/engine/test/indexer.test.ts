@@ -377,6 +377,7 @@ describe("titles", () => {
 describe("toFtsQuery", () => {
   test("terms are quoted, joined with AND, and the last bare term is a prefix", () => {
     expect(toFtsQuery("kestrel scroll")).toBe('"kestrel" "scroll"*');
+    expect(toFtsQuery("kestrel scroll", "any")).toBe('"kestrel" OR "scroll"*');
   });
 
   test("quoted phrases stay phrases and are not prefixed", () => {
