@@ -325,6 +325,52 @@ describe("the queue", () => {
   });
 });
 
+describe("a close under way", () => {
+  test("refuses a message that arrives while the vendor exits, and the session stays closed", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const backend = backends[0] as Backend;
+    let exited = () => {};
+    backend.closing = new Promise((resolve) => {
+      exited = resolve;
+    });
+    const closing = manager.close(record.id);
+    let refused: unknown;
+    try {
+      manager.submit(record.id, message("late"));
+    } catch (error) {
+      refused = error;
+    }
+    expect((refused as SessionWriteError).code).toBe("session_closed");
+    exited();
+    await closing;
+    await Bun.sleep(10);
+    expect(backend.turns).toHaveLength(0);
+    expect(store.get(record.id)?.status).toBe("closed");
+    expect(promptsOf(store, record.id)).toEqual([]);
+  });
+
+  test("a turn that ends after its session closed leaves it closed", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const backend = backends[0] as Backend;
+    let exited = () => {};
+    backend.closing = new Promise((resolve) => {
+      exited = resolve;
+    });
+    const closing = manager.close(record.id);
+    // The ACP path does not queue and takes no message id: its prompt reaches the closing backend.
+    const late = manager.prompt(record.id, { sessionId: record.id, prompt: [{ type: "text", text: "late" }] });
+    await until(() => backend.turns.length === 1, "the late turn");
+    exited();
+    await closing;
+    expect(store.get(record.id)?.status).toBe("closed");
+    backend.turns[0]?.end();
+    await late;
+    expect(store.get(record.id)?.status).toBe("closed");
+  });
+});
+
 describe("after a crash", () => {
   test("a session left running is idle with one event that says so, and its queue waits for a person", async () => {
     const dbPath = join(newDir(), "monad.db");

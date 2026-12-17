@@ -420,6 +420,8 @@ export class SessionManager {
   private readonly dropping = new Set<Promise<void>>();
   /** Set when shutdown begins; from then on no backend starts. */
   private shuttingDown = false;
+  /** Sessions whose close has begun: a message is refused from that moment, not only once the vendor has exited. */
+  private readonly closing = new Set<SessionId>();
   private readonly shutdownStartWaitMs: number;
   private readonly idleEndMs: number;
   /**
@@ -961,7 +963,7 @@ export class SessionManager {
       }
       return { state: known.state === "sent" ? "started" : known.state };
     }
-    if (record.status === "closed") {
+    if (record.status === "closed" || this.closing.has(id)) {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
     }
     const session = this.ensureLive(id);
@@ -1046,7 +1048,7 @@ export class SessionManager {
         this.appendAndPublish(id, "error", {
           message: error instanceof Error ? error.message : String(error),
         });
-        this.setStatus(id, "idle");
+        this.turnOver(id);
       } finally {
         this.finishTurn(id, session, "failed");
       }
@@ -1067,14 +1069,14 @@ export class SessionManager {
       const response = await backend.prompt(forVendor(params));
       options?.beforeTurnEnded?.(response.stopReason);
       this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
-      this.setStatus(id, "idle");
+      this.turnOver(id);
       ended = response.stopReason === "end_turn" ? "ok" : "stopped";
       return response;
     } catch (error) {
       this.appendAndPublish(id, "error", {
         message: error instanceof Error ? error.message : String(error),
       });
-      this.setStatus(id, "idle");
+      this.turnOver(id);
       throw error;
     } finally {
       this.finishTurn(id, session, ended);
@@ -1173,25 +1175,40 @@ export class SessionManager {
     }
   }
 
-  /** Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs. */
+  /**
+   * Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs, and
+   * a phone's message is refused from the moment the close begins, while the vendor still exits.
+   */
   async close(id: SessionId): Promise<void> {
     const session = this.live.get(id);
     if (session) {
       clearTimeout(session.idleTimer);
     }
+    this.closing.add(id);
     try {
-      this.policy.cancel(id);
-    } finally {
-      if (session?.backend) {
-        await this.closeLiveBackend(session.backend);
+      try {
+        this.policy.cancel(id);
+      } finally {
+        if (session?.backend) {
+          await this.closeLiveBackend(session.backend);
+        }
       }
+      this.live.delete(id);
+      if (this.store.writing.withdrawAll(id) > 0) {
+        this.changed({ sessionId: id, kind: "queue" });
+      }
+      this.appendAndPublish(id, "closed", null);
+      this.setStatus(id, "closed");
+    } finally {
+      this.closing.delete(id);
     }
-    this.live.delete(id);
-    if (this.store.writing.withdrawAll(id) > 0) {
-      this.changed({ sessionId: id, kind: "queue" });
+  }
+
+  /** A turn is over: the session is idle, unless it was closed meanwhile, which a turn's end never undoes. */
+  private turnOver(id: SessionId): void {
+    if (this.store.get(id)?.status !== "closed") {
+      this.setStatus(id, "idle");
     }
-    this.appendAndPublish(id, "closed", null);
-    this.setStatus(id, "closed");
   }
 
   /**
