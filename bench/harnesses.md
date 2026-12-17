@@ -73,6 +73,12 @@ effort of the model file, or dropped when the file sets none; its `summary` is a
 sends only on a path that the hello-world task does not take would show up in the report's list of dropped
 fields.
 
+That the effort means the same on both APIs was checked on 2026-12-16 with llama-server b13171 and the model of
+`models/qwen3.8-27b-ud-iq3-s.json`. Its chat template writes the effort into the prompt, so prompts differ in
+length: for no effort, low, medium and xhigh, the same question took 65, 53, 23 and 65 prompt tokens on
+`/v1/chat/completions` and on `/v1/responses`, and the answers had the same length too. Check it again for another
+server or model.
+
 ## Notes per harness
 
 **monad-native.** `harbor_monad/agent.py` copies the binary for the container's machine and libc, writes
