@@ -402,8 +402,8 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
 
 The brief asks for roughly 1,500 lines of source, tests excluded, and the design estimated 1,566.
 By the design's own measure (added lines in non-test files under `apps/` and `packages/`, manifests
-excluded) the unit adds 2,568 lines against `main` and removes 59: 1,915 in
-`packages/backends/src/native/`, 290 in `apps/cli/src/exec.ts` and `sandbox.ts`, 363 elsewhere. The
+excluded) the unit adds 2,601 lines against `main` and removes 60: 1,915 in
+`packages/backends/src/native/`, 290 in `apps/cli/src/exec.ts` and `sandbox.ts`, 396 elsewhere. The
 largest files are `loop.ts` (391), `shell.ts` (289), `exec.ts` (253), `native/index.ts` (197) and
 `provider.ts` (194). Accepted, with the reason: the design's own security list could not be cut (key
 binding and file checks, scrubbing, path refusals, process groups and crash reaping), and the build
