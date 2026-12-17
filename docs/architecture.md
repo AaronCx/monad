@@ -179,8 +179,9 @@ The phone's writing (decision record 0014, "Writing") keeps tables of its own in
 own handle (`packages/engine/src/writing-tables.ts`): the registered folders (`projects`), the folders monadd made
 for a session (`session_origins`), every message id a phone sent with the hash of its text (`app_prompts`, written
 in the transaction of the prompt's append or of the queue's insert), the queue (`prompt_queue`), the starts
-(`app_starts`) and what a backend offers (`backend_catalog`); and the columns `model`, `effort` and `queue_held` of
-`sessions`. A monad that predates them reads past them.
+(`app_starts`) and what a backend offers (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
+`runner_pid` (the process that set the session running or waiting) of `sessions`. A monad that predates them reads
+past them.
 
 A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
 table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
@@ -362,11 +363,14 @@ in `packages/protocol/src/app.ts` and `app-writing.ts`, with the test vectors fo
 
 The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
 message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
-step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back. The
-model and effort a session keeps are set on its vendor after every start and wake, through ACP's
-`session/set_config_option`, and a value it does not offer stops the start. A vendor process without a turn for 30
+step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (in fix
+mode, a signed act). A waiting message is judged again as it starts: never unsigned in fix mode, never where the
+phone may no longer write (the daemon's gate holds the queue), never from a revoked device (taken back). The
+model and effort a session keeps are set on its vendor after every start and wake, and again before every prompt
+where the vendor changed them, through ACP's `session/set_config_option`, and a value it does not offer stops the
+start. A vendor process without a turn for 30
 minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message. At start, monadd makes the
-sessions a stopped monadd left running idle, with one error event each. A session's own copy of a folder is a git
+sessions a stopped monadd left running idle, with one error event each, never one another live monadd runs. A session's own copy of a folder is a git
 worktree on a branch `monad/<name>-<id>`, made with monad's own git; `monad gc` removes one only when it holds no
 work, and keeps its branch.
 

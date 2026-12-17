@@ -412,7 +412,7 @@ nothing: its sessions go on, and a phone can no longer write to them.
 (null when detached), whether git sees changes (`git status` with monad's own git: no hook, fsmonitor, filter or
 driver of the repository or the user runs, no untracked cache, no optional lock, at most 2 seconds, the reading of
 the config before it included; null when git did not answer), and the newest activity of a session in it or in a
-copy of it. No path.
+copy of it. No path. Requests that come while a listing runs share it, so git runs once per folder at a time.
 
 **Who may write.** `Projects.writable(record)` is the one answer, asked at the time of every write and for every
 summary, never read from a stored flag: the session's real folder is a registered one whose real path is still
@@ -438,8 +438,10 @@ that session (and sends its first message, which never runs twice), another body
 In order: the checks above; the folder (the registered one, its own copy, or a chat's); the device is still paired,
 or the folder made is taken back and nothing more happens; in one transaction the session's record, the start's
 row and the folder's origin; the audit; the backend's start, whose failure closes the session and is kept as the
-start's refusal (`start_failed`, or the option's code); the device once more; the first message. The answer is the
-session's summary.
+start's refusal (`start_failed`, or the option's code); the device once more; the folder, which must still be
+writable, and the session, which must still be open (`not_writable`, `session_closed`, kept as the start's refusal);
+the first message. The answer is the session's summary. A repeat whose first message never went in (monadd stopped
+in between) sends it only where the phone may write now, and answers `not_writable` otherwise.
 
 **Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch
 `monad/<short name>-<six hex digits of the session id>`, the short name from the first line of the first message,
@@ -453,7 +455,8 @@ goes by force, as before; a chat's folder stays.
 the route whether this request must be signed (the session is in fix mode at that moment), right before the
 handler, which runs in the same step, so the mode it was judged by is the mode it is taken in. Without the
 signature's headers it is refused with `signature_required` (401), so the phone signs and sends it again; a
-signature over another session, body or nonce is `signature_invalid`. A text has at most 256 KB; the route takes a
+signature over another session, body or nonce is `signature_invalid`. The handler is told whether the dispatcher
+verified a signature, and a message that waits keeps it (`prompt_queue.signed`). A text has at most 256 KB; the route takes a
 body of 2 MiB, the listener's other routes 64 KiB. The answer comes at once, `{"id", "state"}`, `started` or
 `queued`; the turn's result is in the log. The id goes into the log with the prompt as `_meta["monad.sh/promptId"]`
 and the device as `_meta["monad.sh/device"]`; the vendor gets neither. Table `app_prompts` notes every id with the
@@ -466,9 +469,22 @@ write; a new one needs `writable`.
 turn ends with `end_turn` and nobody cancelled it, the oldest message starts in the same step, so a message that
 arrives as the turn ends goes behind the queue. A turn that ends any other way (a cancel, a refusal, an error), and
 a restart of monadd, hold the queue (`sessions.queue_held`): it does not go on by itself. It goes on when a person
-sends something, a phone's message or a prompt from the command line, which then waits behind it, or takes a waiting
-message back; one sent or taken back after a cancel, while the cancelled turn still ends, is that decision too, and
-the queue goes on once the turn has ended. `GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
+sends something or takes a waiting message back, also after a restart: a phone's message goes behind the queue,
+which starts with its oldest message; a prompt from the command line runs first, and the queue goes on once that
+turn has ended well. One sent or taken back after a cancel, while the cancelled turn still ends, is that decision
+too, and the queue goes on once the turn has ended. In fix mode only a signed act is the person's decision: the
+phone takes a message back without a signature, so there only a signed message lets a held queue go on.
+
+Every waiting message is judged again as it is about to start, not only when it arrived: one that was not signed
+never starts while the session is in fix mode (it may have waited while the session was interactive), and one in a
+folder where the phone may no longer write does not start either (`Projects.writable`, asked then). Either holds
+the queue, which the machine stream says (`held: true`), so the phone shows the messages waiting for the person,
+who takes them back (in fix mode, and then sends a signed message), or has the folder registered again and sends
+something. A revoked device's waiting messages are taken back in the step of the revocation, before it answers,
+and one that still comes up at its turn is taken back then: the machine stream says each as a change of the queue,
+and a repeat of its id answers `withdrawn`.
+
+`GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
 says every change of a queue at once, as `queue` with `{sessionId, held, prompts: [{id, queuedAt}]}`, also for every
 queue that has messages when a stream opens, so a phone sees a held queue there and asks for the texts; the stream
@@ -477,13 +493,19 @@ does not queue: a second prompt during a turn is refused as before.
 
 **Cancel and close.** `POST .../cancel {}` ends the running turn, a question open in it included, which is settled
 as a cancel settles it, and holds the queue; it works on every session a phone reads, because it only stops, and
-changes nothing of a closed one. `POST .../close {}` is refused (`not_writable`) where the phone may not write;
-closing a closed session changes nothing. Both answer the summary.
+changes nothing of a closed one, nor of one whose turn another live monadd runs (below). `POST .../close {}` is
+refused (`not_writable`) where the phone may not write; closing a closed session changes nothing. A close refuses
+messages (`session_closed`) from the moment it begins, while the vendor still exits, and a turn that ends after it
+leaves the session closed. Both answer the summary.
 
 **Model and effort.** Kept on the record (`sessions.model`, `sessions.effort`) and set again at every start and wake
 of the backend, before any prompt. For Claude, through the vendor's own config options: `session/set_config_option`
 for `model`, then `effort`, after `session/new` or `session/load` and the mode; a value its options do not offer, or
-one it does not take, stops the start (`SessionOptionError`), never replaced by another. What the vendor offers is
+one it does not take, stops the start (`SessionOptionError`), never replaced by another. They are set again before
+every prompt where the vendor changed them on its own (`config_option_update`, after a refusal or a change of its
+list of models), which sends nothing when it did not: the model shown is the one that runs, and a value the vendor
+no longer offers fails that turn with its reason. Within a turn the vendor can still switch; the next prompt sets it
+back. What the vendor offers is
 kept in `backend_catalog` and is the machine's list of Claude's models (`backends[].models`, the efforts of each
 model the vendor named while it was current). A native session runs the model of its id and has no effort; a start
 that names another is refused.
@@ -496,12 +518,21 @@ and its next message starts the vendor again, only once the old one has exited, 
 **After a crash.** At start, before it serves anything, monadd makes every session that the last monadd left
 `running` or `waiting_for_permission` idle, with one `error` event that says so (`{"message", "interrupted": <the
 status>}`), which the phone shows as a failed turn, and holds every queue that has messages. Not while the monadd
-that `monadd.json` names is alive: its sessions are live.
+that `monadd.json` names is alive: its sessions are live. And never for a session whose runner is another process
+that still runs: `sessions.runner_pid` is the process that set the session running or waiting for a question, so a
+monadd beside another on the same state directory leaves that one's sessions alone, whatever `monadd.json` says by
+now (a later monadd overwrites it, and removes it when it stops). A runner's process id that another program took
+since keeps its session as it is until that program ends, which is the safe side.
 
 **Who did it.** Every start, message, withdrawal, cancel and close goes into the device audit (`app_audit`) with
 the device and the session; a message also carries its device in its prompt's `_meta`. A revoked device's requests
-in flight are refused when its body has arrived, and a start checks the device again before the session's record and
-before its first message.
+in flight are refused when its body has arrived, a start checks the device again before the session's record and
+before its first message, and its waiting messages never run (above).
+
+**An older monad on the same state directory.** The database opens both ways. But the `monad gc` of `1602c05` knows
+nothing of copies and chats: it takes `worktrees/chat` for a repository and a copy for a review's worktree, so on a
+state directory this version wrote it would remove by force the copies and chat folders of closed sessions older
+than its cutoff, work in them included (branches stay). Do not run an older `monad gc` there.
 
 **Where this departs from the milestone's contract**, each a reading where the contract left room, or where it
 could not work as written:
@@ -515,7 +546,8 @@ could not work as written:
 - Cancel works on every session a phone reads; only close needs `writable`. Withdrawing a message needs `writable`.
 - A start that fails at the backend closes the session it made, and repeats get the same refusal.
 - The queue goes on when a person sends something or takes a waiting message back; there is no route to release it
-  otherwise.
+  otherwise. In fix mode a withdrawal, which the phone does not sign, does not release it: a signed message does.
+- A prompt from the command line on a held queue runs first; the queue goes on once its turn has ended well.
 
 ## The command line (`monad device`)
 
