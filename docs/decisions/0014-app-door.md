@@ -208,6 +208,36 @@ signatures verify).
   seconds. A device holds at most 4 streams; a new one ends the oldest, because a phone that reconnects leaves
   half-open ones behind.
 
+## The command line (`monad device`)
+
+- **`expose`** publishes the app listener with `tailscale serve --bg --https=7443 http://127.0.0.1:<app port>`
+  and saves `https://<machine>.<tailnet>.ts.net:7443` in `app.json`. Port 7443 because Funnel can carry only
+  443, 8443 and 10000 to the internet. Before it asks (y/N, or `--yes`) it checks what it can see: Tailscale
+  running, a MagicDNS name, the name among the tailnet's certificate domains (otherwise it names the admin
+  console's DNS page, where HTTPS certificates are switched on), Funnel off for 7443, and 7443 free or
+  already forwarding to the app port. Then it prints the command, runs it on the terminal so that whatever
+  tailscale says or asks is seen, saves the address, and fetches it once: the first connection waits while
+  Tailscale gets the certificate, which took 36 seconds when measured. It never runs `tailscale cert` or
+  `funnel`. `unexpose` runs `tailscale serve --https=7443 off` only when that port forwards to 127.0.0.1,
+  leaves any other serve alone, and removes the address; paired phones stay paired.
+- **`pair`** needs a terminal on stdin and stdout, opens a pairing through the master listener, draws the
+  link as a QR code with the link under it and the minutes left, and reads the pairing's state every
+  second. Once a phone has asked, it shows the phone's name (control characters as text) and asks for the
+  six digits; it never prints digits. A wrong entry says how many are left. Ctrl-C at any point cancels the
+  pairing (exit 130). When another pairing is open it says until when, and cancels it only after a yes.
+  `--name` puts the name the phone shows for this computer into `app.json`.
+- **The code** (`apps/cli/src/qr.ts`) is an encoder of monad's own, byte mode, level L, or M when the link
+  fits the same version, versions 1 to 40. A typical link (about 200 bytes) is version 9: 53 modules, 61
+  columns with the standard quiet zone of four, 31 lines in half blocks. In a narrower window the quiet
+  zone shrinks to two, and below that only the link is printed. It is drawn black on white from the fixed
+  part of the 256-colour palette, so a dark theme does not invert it. While it was written it matched
+  python-qrcode module by module in 640 cases (48 random pairing links at every mask, and every version at L
+  and M) and segno wherever segno pads by the standard (segno adds a zero codeword after the terminator on
+  a byte boundary, which decoders ignore); zxing-cpp decoded its drawings of 24 links, rendered as terminal
+  cells of five shapes on a dark surround. The repository keeps eight python-qrcode matrices as fixtures.
+- **`list`** and **`revoke <name or id>`**: a name two phones share is asked about, and refused without a
+  terminal, with the ids listed.
+
 ## What was rejected
 
 - **Publishing the master listener** through `tailscale serve`: shutdown, reviews with trust and any working
@@ -247,8 +277,14 @@ signatures verify).
 - **The failure limit is shared.** A flood of wrong tokens makes the phone's own failing requests wait; its
   valid ones are always served.
 - **The machine's name.** An HTTPS certificate from `tailscale serve` puts the machine's name in the public
-  Certificate Transparency logs for good. Nothing in monadd switches that on; `monad device expose` will, only
-  when the owner runs it.
+  Certificate Transparency logs for good. Nothing in monadd switches that on; `monad device expose` does,
+  only when the owner runs it, and says so before it asks.
+- **An agent at the computer's terminal.** `monad device pair` needs a terminal on stdin and stdout, which
+  neither kind of session gives the commands it runs (a native session's shell has no stdin at all), but a
+  program can make a pseudo terminal. A refusal inside a session was asked for and is not built: monad puts
+  nothing in a session's environment that says so (the vendor gets `HOME`, `PATH`, `CLAUDE_AGENT_LOGS` and
+  git settings; the native shell a short list and `TERM=dumb`), and a variable added for it could be
+  removed by the agent it is meant to stop. The person who types the digits stays the lock.
 
 ## Facts this rests on (Bun 1.3.10, measured)
 
@@ -281,6 +317,15 @@ signatures verify).
   key, replayed and foreign nonces, signatures over another path, body, query or machine, wrong digits three
   times, five wrong secrets, a revoked device with a stream open, the last device leaving and the listener
   closing, the port taken, the refusal of test mode in the default state directory.
+- `apps/cli/test/qr.test.ts`: the encoder against python-qrcode's matrices, its choices, the drawing read
+  back module by module.
+- `apps/cli/test/device-expose.test.ts`: `expose` and `unexpose` against a fake tailscale program
+  (`fixtures/fake-tailscale.ts`), never the real one: the y/N, the exact serve command, the saved address,
+  certificates off, Funnel on, the port taken, a failed serve, and where tailscale is looked for.
+- `apps/cli/test/device-pair.test.ts`: `pair`, `list` and `revoke` against a real monadd in test mode with
+  test phones (the code, the minutes, a wrong entry, the digits never printed, Ctrl-C while waiting and at
+  the digits, an open pairing kept or replaced, a narrow window, two phones of one name), and the endings a
+  real monadd cannot be hurried into on a scripted one.
 
 ## Revisit when
 
@@ -288,4 +333,8 @@ signatures verify).
   fields are written down here;
 - App Attest is added, or a key kind other than the two;
 - Bun applies `headersTimeout`, or the listener gets a client other than `tailscale serve`;
-- Tailscale changes what `serve` adds or strips (`Tailscale-User-Login`, `Tailscale-Funnel-Request`, Host).
+- Tailscale changes what `serve` adds or strips (`Tailscale-User-Login`, `Tailscale-Funnel-Request`, Host),
+  its command line (`serve --bg --https=<port> <target>`, `serve --https=<port> off`), or the JSON of
+  `status --json` (`Self.DNSName`, `CertDomains`) and `serve status --json` (`TCP`, `Web`, `AllowFunnel`,
+  `Foreground`) that `monad device expose` reads. The fake in the tests copies their shape as of
+  Tailscale 1.106; the serve commands themselves were never run here.
