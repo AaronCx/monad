@@ -94,6 +94,23 @@
  * A prompt containing "fake-agent:chunks=<n>" is answered with n more
  * agent_message_chunk updates after the echo, "w0 ", "w1 " and so on: a long
  * reply, for readers of the log that are cut while it is written.
+ *
+ * A prompt containing "fake-agent:until-cancel" waits for a session/cancel
+ * and then ends the turn "cancelled"; "fake-agent:sleep=<ms>" waits that long
+ * before it answers.
+ *
+ * Config options, like claude-agent-acp 0.117.1 (session-config-options.js):
+ * session/new and session/load answer with `configOptions`, a select "model"
+ * (default, opus, sonnet, haiku; current "default") and a select "effort"
+ * whose values are the current model's (haiku has none but "default").
+ * session/set_config_option refuses a value the option does not offer, and
+ * answers with every option. --no-config-options leaves them out.
+ *
+ *   --log=<file>   append one JSON line per process start, session/new,
+ *                  session/load, session/set_config_option, session/prompt
+ *                  and session/cancel to <file>, with the pid: the daemon
+ *                  tests read which vendor process saw what, also in a
+ *                  session folder that is a git repository.
  */
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -114,6 +131,7 @@ const failLoad = process.argv.includes("--fail-load");
 const noMcpHttp = process.argv.includes("--no-mcp-http");
 const reviewBehavior = process.argv.includes("--review");
 const noModes = process.argv.includes("--no-modes");
+const noConfigOptions = process.argv.includes("--no-config-options");
 
 /** The value of a `--name=value` flag, or undefined when it is absent. */
 function flagValue(name: string): string | undefined {
@@ -136,6 +154,56 @@ const turnContinuesMs = Number(flagValue("turn-continues-ms") ?? "0");
 let setModeCalls = 0;
 
 const [heldMethod, heldForMs] = flagValue("hold")?.split(":") ?? [];
+const logFile = flagValue("log");
+
+/** For --log: one JSON line of what this process was asked. */
+function log(entry: Record<string, unknown>): void {
+  if (logFile === undefined) {
+    return;
+  }
+  try {
+    appendFileSync(logFile, `${JSON.stringify({ pid: process.pid, ...entry })}\n`);
+  } catch {
+    // Logging must never break the protocol flow.
+  }
+}
+log({ method: "start" });
+
+const MODELS = ["default", "opus", "sonnet", "haiku"];
+const efforts = (model: string) => (model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
+/** Each session's model and effort. */
+const configBySession = new Map<string, { model: string; effort: string }>();
+
+/** The `configOptions` of a session, as the real vendor shapes them. */
+function configOptions(sessionId: string) {
+  if (noConfigOptions) {
+    return {};
+  }
+  const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
+  return {
+    configOptions: [
+      {
+        id: "model",
+        name: "Model",
+        type: "select" as const,
+        category: "model" as const,
+        currentValue: config.model,
+        options: MODELS.map((value) => ({ value, name: value === "default" ? "Default" : value[0]?.toUpperCase() + value.slice(1) })),
+      },
+      {
+        id: "effort",
+        name: "Effort",
+        type: "select" as const,
+        category: "thought_level" as const,
+        currentValue: config.effort,
+        options: efforts(config.model).map((value) => ({ value, name: value })),
+      },
+    ],
+  };
+}
+
+/** Sessions whose turn waits for a session/cancel (fake-agent:until-cancel). */
+const cancelWaiters = new Map<string, () => void>();
 
 /** For --hold: waits before answering `method`, forever when no time was given. */
 async function holdIfAsked(method: string): Promise<void> {
@@ -651,7 +719,8 @@ const app = agent({ name: "fake-agent" })
       sessionUpdate: "available_commands_update",
       availableCommands: [{ name: "compact", description: "Compact the conversation" }],
     });
-    return { sessionId, ...sessionModes(modeIdsBySession.get(sessionId) ?? []) };
+    log({ method: "session/new", sessionId });
+    return { sessionId, ...sessionModes(modeIdsBySession.get(sessionId) ?? []), ...configOptions(sessionId) };
   })
   .onRequest(methods.agent.session.load, async (ctx) => {
     if (failLoad || noLoad) {
@@ -675,7 +744,25 @@ const app = agent({ name: "fake-agent" })
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "replayed agent reply from before" },
     });
-    return sessionModes(modeIdsBySession.get(sessionId) ?? []);
+    // A new process restores the transcript, not the model: the vendor's own default comes back.
+    configBySession.delete(sessionId);
+    log({ method: "session/load", sessionId });
+    return { ...sessionModes(modeIdsBySession.get(sessionId) ?? []), ...configOptions(sessionId) };
+  })
+  .onRequest(methods.agent.session.setConfigOption, async (ctx) => {
+    const { sessionId, configId } = ctx.params;
+    const value = "value" in ctx.params ? ctx.params.value : undefined;
+    log({ method: "session/set_config_option", sessionId, configId, value });
+    const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
+    const offered = configId === "model" ? MODELS : configId === "effort" ? efforts(config.model) : [];
+    if (noConfigOptions || typeof value !== "string" || !offered.includes(value)) {
+      throw RequestError.invalidParams(undefined, `Invalid value for ${configId}: ${String(value)}`);
+    }
+    configBySession.set(
+      sessionId,
+      configId === "model" ? { model: value, effort: efforts(value).includes(config.effort) ? config.effort : "default" } : { ...config, effort: value },
+    );
+    return configOptions(sessionId) as { configOptions: [] };
   })
   .onRequest(methods.agent.session.setMode, async (ctx) => {
     const { sessionId, modeId } = ctx.params;
@@ -729,6 +816,20 @@ const app = agent({ name: "fake-agent" })
       throw RequestError.invalidParams(undefined, `unknown session ${ctx.params.sessionId}`);
     }
     recordCall(ctx.params.sessionId, "session/prompt");
+    const config = configBySession.get(ctx.params.sessionId);
+    log({ method: "session/prompt", sessionId: ctx.params.sessionId, text: promptText(ctx.params), ...config });
+    const sleep = /fake-agent:sleep=(\d+)/.exec(promptText(ctx.params))?.[1];
+    if (sleep !== undefined) {
+      await Bun.sleep(Number(sleep));
+    }
+    if (promptText(ctx.params).includes("fake-agent:until-cancel")) {
+      await notifyUpdate(ctx.client, ctx.params.sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "working until cancelled" },
+      });
+      await new Promise<void>((resolve) => cancelWaiters.set(ctx.params.sessionId, resolve));
+      return { stopReason: "cancelled" as const };
+    }
     if (promptText(ctx.params).includes("fake-agent:stop-reading")) {
       Bun.sleepSync(60_000);
     }
@@ -742,8 +843,11 @@ const app = agent({ name: "fake-agent" })
     await runTurn(ctx.client, ctx.params);
     return { stopReason: "end_turn" as const };
   })
-  .onNotification(methods.agent.session.cancel, () => {
-    // Turns here are short and synchronous; nothing to abort.
+  .onNotification(methods.agent.session.cancel, (ctx) => {
+    log({ method: "session/cancel", sessionId: ctx.params.sessionId });
+    // Most turns here are short; one that waits for a cancel ends now.
+    cancelWaiters.get(ctx.params.sessionId)?.();
+    cancelWaiters.delete(ctx.params.sessionId);
   });
 
 // Bun-native stdio wiring: stdin as a web ReadableStream, stdout through a

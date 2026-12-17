@@ -1687,7 +1687,14 @@ export class SessionManager {
         replayLog: () => this.store.replayKinds(id, ["prompt", "update"]),
         noteOffer: (offer) => {
           try {
-            this.store.writing.setCatalog(record.backend, offer);
+            // A vendor names the efforts of its current model only: those of the others are kept from before.
+            const before = this.store.writing.catalog(record.backend) as BackendOffer | undefined;
+            const known = new Map((Array.isArray(before?.models) ? before.models : []).map((model) => [model.id, model.efforts]));
+            const models = offer.models.map((model) => {
+              const efforts = model.efforts ?? known.get(model.id);
+              return efforts === undefined ? model : { ...model, efforts };
+            });
+            this.store.writing.setCatalog(record.backend, { models });
           } catch {
             // Only the phone's list of models misses it.
           }
