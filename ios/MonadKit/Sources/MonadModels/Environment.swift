@@ -41,6 +41,15 @@ struct SavedMachine: Codable {
     var key: Data
 }
 
+/// Stands where a key was that is void: after a change of Face ID or Touch ID the Secure Enclave does not give it back. The
+/// computer can still be read, and be left.
+struct VoidKey: DeviceKey {
+    struct Gone: Error {}
+    var kind: String { "none" }
+    var publicKey: Data { Data() }
+    func signature(for _: Data, reason _: String) async throws -> Data { throw Gone() }
+}
+
 /// What went wrong, for a person.
 public enum Words {
     public static func of(_ failure: MachineFailure, _ machine: String) -> String {
@@ -55,7 +64,7 @@ public enum Words {
         case .refused(_, "software_key_refused", _): "\(machine) takes only a phone with a Secure Enclave."
         case .refused(_, _, let message): message.isEmpty ? "\(machine) said no." : message
         case .unreadable: "\(machine) answered in a way that this app does not understand. One of the two may need an update."
-        case .unsigned: "Not confirmed, so nothing was sent."
+        case .unsigned: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
         }
     }
 }

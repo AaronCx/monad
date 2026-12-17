@@ -1,0 +1,53 @@
+import Testing
+
+@testable import MonadModels
+
+@Suite struct ReadingTests {
+    @Test func whatFitsIsReadAtOnce() {
+        var reading = Reading()
+        reading.saw(from: -10, to: 130, of: 120)
+        #expect(reading.isComplete)
+    }
+
+    @Test func theWholeHasToPassByAndNotOnlyItsEnd() {
+        var reading = Reading()
+        reading.saw(from: 0, to: 150, of: 1000)
+        // A jump.
+        reading.saw(from: 850, to: 1000, of: 1000)
+        #expect(!reading.isComplete)
+        for top in stride(from: 100.0, through: 800, by: 100) { reading.saw(from: top, to: top + 150, of: 1000) }
+        #expect(reading.isComplete)
+    }
+
+    @Test func onePartThatWasHiddenKeepsItOpen() {
+        var reading = Reading()
+        // The keyboard covers everything below 60.
+        for top in stride(from: 0.0, through: 940, by: 20) where top != 500 { reading.saw(from: top, to: top + 18, of: 960) }
+        #expect(!reading.isComplete)
+        for top in stride(from: 0.0, through: 940, by: 10) { reading.saw(from: top, to: top + 20, of: 960) }
+        #expect(reading.isComplete)
+    }
+
+    /// Turned, the lines break elsewhere, so what was seen before says nothing.
+    @Test func anotherLayoutBeginsAnew() {
+        var reading = Reading()
+        reading.saw(from: 0, to: 300, of: 600)
+        reading.saw(from: 300, to: 500, of: 500)
+        #expect(!reading.isComplete)
+        reading.saw(from: 0, to: 300, of: 500)
+        #expect(reading.isComplete)
+        // What was read stays read.
+        reading.saw(from: 0, to: 10, of: 900)
+        #expect(reading.isComplete)
+    }
+
+    @Test func nothingIsNothing() {
+        var reading = Reading()
+        reading.saw(from: 0, to: 0, of: 0)
+        reading.saw(from: 50, to: 20, of: 100)
+        reading.saw(from: 200, to: 300, of: 100)
+        reading.saw(from: -50, to: -10, of: 100)
+        #expect(!reading.isComplete)
+        #expect(reading == reading)
+    }
+}

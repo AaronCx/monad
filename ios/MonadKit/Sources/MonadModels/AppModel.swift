@@ -26,8 +26,6 @@ public struct SearchItem: Identifiable, Equatable, Sendable {
 @Observable @MainActor
 public final class AppModel {
     public private(set) var machines: [MachineModel] = []
-    /// Computers that are in the Keychain and of which the key is gone.
-    public private(set) var lost: [String] = []
     public private(set) var problem: String?
     /// Only this computer, or all of them.
     public var filter: String?
@@ -53,18 +51,8 @@ public final class AppModel {
             problem = "The computers of this phone cannot be read now. Unlock it and open the app again."
             return
         }
-        var found: [MachineModel] = []
-        lost = []
-        for one in saved {
-            if let known = machines.first(where: { $0.id == one.credentials.machineId }) {
-                found.append(known)
-            } else if let model = model(of: one) {
-                found.append(model)
-            } else {
-                lost.append(one.name)
-            }
-        }
-        machines = found
+        machines = saved.compactMap { one in machines.first { $0.id == one.credentials.machineId } ?? model(of: one) }
+        nameApart()
         isLoaded = true
         if isActive { machines.forEach { $0.start() } }
     }
@@ -74,6 +62,11 @@ public final class AppModel {
         let file = environment.folder?.appending(path: "\(saved.credentials.machineId).sqlite")
         guard let store = (try? MachineStore(file: file)) ?? (try? MachineStore()) else { return nil }
         return MachineModel(saved, store: store, environment: environment)
+    }
+
+    /// Two computers with the same name have to be told apart wherever something is allowed on one of them.
+    private func nameApart() {
+        for machine in machines { machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1 }
     }
 
     // MARK: The app on screen
@@ -87,7 +80,8 @@ public final class AppModel {
         }
     }
 
-    /// Nothing runs while nobody looks. The phone would end the connections anyway, and later.
+    /// The lists stop while nobody looks. An open conversation goes on until the phone suspends the app, and from where it was
+    /// when the app is back, so that it does not begin anew.
     public func becomeInactive() async {
         isActive = false
         for machine in machines {
@@ -104,22 +98,33 @@ public final class AppModel {
 
     /// As when the app ends: the files can be opened by another one.
     func end() async {
-        for machine in machines {
-            await machine.close()
-            await machine.store.close()
-        }
+        for machine in machines { await machine.end() }
     }
 
     // MARK: Computers
 
+    /// The Keychain does not answer, or does not take something.
+    struct NoKeychain: Error {}
+
+    /// What the Keychain has, read now: what was read before can be nothing only because the phone was locked.
+    private func savedNow() throws -> [SavedMachine] {
+        do {
+            return try environment.secrets.read(Self.place).map { try JSONDecoder().decode([SavedMachine].self, from: $0) } ?? []
+        } catch { throw NoKeychain() }
+    }
+
+    func checkKeychain() throws { _ = try savedNow() }
+
     func add(_ credentials: Credentials, name: String, key: any DeviceKey) async throws {
         let one = SavedMachine(credentials: credentials, name: name, key: environment.handle(key))
-        let all = saved.filter { $0.credentials.machineId != credentials.machineId } + [one]
-        try environment.secrets.write(JSONEncoder().encode(all), as: Self.place)
+        let all = try savedNow().filter { $0.credentials.machineId != credentials.machineId } + [one]
+        do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { throw NoKeychain() }
         saved = all
-        if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) { await machines.remove(at: old).close() }
+        // The old one lets go of the file first, with what was written and not sent.
+        if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) { await machines.remove(at: old).end() }
         guard let model = model(of: one) else { throw SigningFailure.unsignable }
         machines.append(model)
+        nameApart()
         if isActive { model.start() }
     }
 
@@ -135,18 +140,17 @@ public final class AppModel {
         do {
             try await machine.client.removeThisDevice()
         } catch MachineFailure.unpaired {
-        } catch MachineFailure.unsigned {
-            return "Not confirmed, so nothing was removed."
         } catch {
             problem = "\(machine.name) could not be told. Run \"monad device revoke\" there as well."
         }
-        let all = saved.filter { $0.credentials.machineId != machine.id }
+        guard let all = try? savedNow().filter({ $0.credentials.machineId != machine.id }) else { return "The Keychain cannot be read now. Try it again." }
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { return "The Keychain did not take the change." }
         saved = all
         machines.removeAll { $0.id == machine.id }
         if filter == machine.id { filter = nil }
-        await machine.close()
-        await machine.store.close()
+        hits = hits?.filter { $0.machineId != machine.id }
+        nameApart()
+        await machine.end()
         if let folder = environment.folder { try? MachineStore.remove(folder.appending(path: "\(machine.id).sqlite")) }
         return problem
     }
@@ -164,6 +168,10 @@ public final class AppModel {
     public var questions: [QuestionItem] {
         machines.filter(\.reach.isHopeful).flatMap(\.questionItems).sorted { ($0.question.askedAt, $0.id) < ($1.question.askedAt, $1.id) }
     }
+
+    /// Why an answer did not count, of any computer.
+    public var notice: String? { machines.compactMap(\.notice).first }
+    public func forgetNotice() { machines.forEach { $0.forgetNotice() } }
 
     public func machine(_ id: String) -> MachineModel? { machines.first { $0.id == id } }
 

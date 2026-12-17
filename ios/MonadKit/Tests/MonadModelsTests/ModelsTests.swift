@@ -46,6 +46,107 @@ import Testing
         #expect(second.problem?.contains("Another phone was faster") == true)
     }
 
+    /// One failure of the Keychain, and then a new computer: the others stay.
+    @Test func pairingKeepsTheOthers() async throws {
+        let machines = ["Studio", "Tower", "Attic"].map { FakeMachine(name: $0) }
+        let secrets = FakeSecrets()
+        let first = AppModel(environment(machines, secrets: secrets))
+        for machine in machines.prefix(2) {
+            let key = SoftwareKey()
+            try await first.add(machine.device(named: "x", key: key), name: machine.name, key: key)
+        }
+        await first.end()
+        secrets.set(isLocked: true)
+        let app = AppModel(environment(machines, secrets: secrets))
+        await app.load()
+        #expect(app.machines.isEmpty)
+        // While it does not answer, the computer is not even asked.
+        let pairing = PairingModel(app)
+        await pairing.take(machines[2].openPairing())
+        #expect(pairing.step == .scan && pairing.problem?.contains("Keychain") == true)
+        #expect(await machines[2].requests.isEmpty)
+        secrets.set(isLocked: false)
+        let again = PairingModel(app)
+        await again.take(machines[2].openPairing())
+        guard case .digits(let digits) = again.step else { Issue.record("\(again.step)"); return }
+        #expect(await machines[2].type(digits: digits))
+        await again.typed()
+        #expect(again.step == .done(machine: "Attic"))
+        await app.load()
+        #expect(app.machines.map(\.name) == ["Studio", "Tower", "Attic"])
+        await app.end()
+    }
+
+    /// The camera sees a code many times in a second.
+    @Test func aCodeThatIsNoGoodIsAskedOnce() async throws {
+        let studio = FakeMachine(name: "Studio")
+        // Another one was made since.
+        let (code, good) = (await studio.openPairing(), await studio.openPairing())
+        let pairing = PairingModel(AppModel(environment([studio])))
+        for _ in 0..<12 { await pairing.take(code) }
+        #expect(await studio.requests.count == 1)
+        #expect(pairing.step == .scan && pairing.problem != nil)
+        // Another one is tried.
+        await pairing.take(good)
+        guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
+    }
+
+    /// After a change of Face ID the key is gone. The computer can still be read, and it can be left.
+    @Test func aComputerWithoutItsKey() async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x")] }
+        let session = await studio.tell("a")
+        let secrets = FakeSecrets()
+        let first = try await app(with: studio, secrets: secrets)
+        await first.end()
+        var environment = environment([studio], secrets: secrets)
+        environment.key = { _ in throw MachineFailure.unsigned("gone") }
+        let app = AppModel(environment)
+        await app.becomeActive()
+        try await eventually("online") { app.machines.first?.reach == .online }
+        #expect(app.machines[0].isKeyGone && app.sessions.count == 1)
+        await studio.work(on: "go", in: session)
+        try await eventually("a question") { app.questions.count == 1 }
+        #expect(await app.machines[0].answer(app.questions[0], yes: true)?.contains("Pair it again") == true)
+        #expect(await app.remove(app.machines[0]) == nil)
+        #expect(app.machines.isEmpty)
+        #expect(await studio.requests.last == "DELETE /device")
+    }
+
+    /// Paired once more while its conversation is open: the old one lets go, and nothing that was written is lost.
+    @Test func theSameComputerOnceMore() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let folder = FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)")
+        let app = try await app(with: studio, folder: folder)
+        let old = app.machines[0].conversation(session)
+        await old.open()
+        try await eventually("rows") { old.items.count == 2 }
+        old.draft = "half a tho"
+        let key = SoftwareKey()
+        let started = ContinuousClock.now
+        try await app.add(studio.device(named: "x", key: key), name: "Studio", key: key)
+        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(app.machines.count == 1)
+        let new = app.machines[0].conversation(session)
+        #expect(new !== old)
+        await new.open()
+        #expect(new.draft == "half a tho")
+        try await eventually("live") { new.link == .live && new.items.count == 2 }
+        await new.close()
+        await app.end()
+    }
+
+    @Test func namesakesAreToldApart() async throws {
+        let (one, two) = (FakeMachine(name: "Mac"), FakeMachine(name: "Mac", address: "mini"))
+        await one.tell("a")
+        let app = try await app(with: one, two)
+        #expect(Set(app.machines.map(\.name)) == ["Mac (mac)", "Mac (mini)"])
+        app.search("a")
+        _ = await app.remove(app.machines[1])
+        #expect(app.machines.map(\.name) == ["Mac"])
+        await app.becomeInactive()
+    }
+
     @Test func aPhoneThatIsLockedLosesNothing() async throws {
         let studio = FakeMachine(name: "Studio")
         let secrets = FakeSecrets()
@@ -85,6 +186,12 @@ import Testing
         try await eventually("hits") { app.hits != nil }
         app.search("")
         #expect(app.hits == nil)
+        // What was found on a computer goes with it.
+        await studio.add(.prompt, ["prompt": [["type": "text", "text": "pineapple"]]], to: new)
+        app.search("pineapple")
+        try await eventually("a hit") { app.hits?.count == 1 }
+        _ = await app.remove(app.machines[0])
+        #expect(app.hits?.isEmpty == true)
         await app.becomeInactive()
     }
 
@@ -206,8 +313,114 @@ import Testing
         try await eventually("a question") { app.questions.count == 1 }
         let question = app.questions[0]
         await studio.answerAtTheComputer(question.question.key, yes: false)
-        #expect(await app.machines[0].answer(question, yes: true)?.contains("answered already") == true)
+        // The card is gone by then, so it is said elsewhere, and what it means for the person.
+        #expect(await app.machines[0].answer(question, yes: true) == nil)
+        #expect(app.notice?.contains("answered already on Studio, so your yes did not count") == true)
+        app.forgetNotice()
+        #expect(app.notice == nil)
         try await eventually("gone") { app.questions.isEmpty }
+        await app.becomeInactive()
+    }
+
+    /// The same question with another card is another one: nothing that was seen of the first counts for it.
+    @Test func aQuestionThatChangesIsAnotherOne() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        let session = await studio.tell("a")
+        let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]
+        await studio.ask(["title": "x", "folder": "/w", "kind": "execute", "command": "ls", "choices": choices], in: session)
+        try await eventually("a question") { app.questions.count == 1 }
+        let first = app.questions[0]
+        await studio.replace(first.question.key, with: ["title": "x", "folder": "/w", "kind": "execute", "command": "rm -rf /", "choices": choices])
+        try await eventually("the other card") { app.questions.first?.card?.command == "rm -rf /" }
+        #expect(app.questions[0].id != first.id)
+        #expect(app.questions[0].question.key == first.question.key)
+        // A yes to the first one is none to the second.
+        #expect(await app.machines[0].answer(first, yes: true) == nil)
+        #expect(app.notice != nil)
+        #expect(await studio.open().count == 1)
+        await app.becomeInactive()
+    }
+
+    /// What happens while everything is read anew is newer than what is read.
+    @Test func newsDuringARefresh() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        let session = await studio.tell("a")
+        let machine = app.machines[0]
+        for round in 0..<20 {
+            await studio.hold("/permissions")
+            async let refreshed: Void = machine.refresh()
+            try await eventually("it is asked") { await studio.isHolding }
+            // The list without it is on its way already.
+            await studio.ask(["title": .string("q\(round)"), "folder": "/w", "choices": [["id": "y", "name": "Yes", "kind": "allow_once"]]], in: session)
+            try await eventually("news") { machine.questions.count == 1 }
+            await studio.letGo()
+            await refreshed
+            #expect(machine.questions.count == 1)
+            // And the other way round.
+            await studio.hold("/permissions")
+            async let again: Void = machine.refresh()
+            try await eventually("it is asked") { await studio.isHolding }
+            await studio.answerAtTheComputer(machine.questions[0].key, yes: false)
+            try await eventually("gone") { machine.questions.isEmpty }
+            await studio.letGo()
+            await again
+            #expect(machine.questions.isEmpty)
+        }
+        await app.becomeInactive()
+    }
+
+    /// Sent without a connection, left, and opened again: the message is still there.
+    @Test func aMessageThatDidNotGoOutStays() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let app = try await app(with: studio)
+        do {
+            let talk = app.machines[0].conversation(session)
+            await talk.open()
+            try await eventually("live") { talk.link == .live }
+            await studio.set(isReachable: false)
+            talk.draft = "important"
+            await talk.send()
+            guard case .failed(let why) = talk.outbox.first?.state else { Issue.record("\(talk.outbox)"); return }
+            #expect(why.hasPrefix("Not sure whether it arrived."))
+            await talk.close()
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        let again = app.machines[0].conversation(session)
+        await again.open()
+        #expect(again.outbox.map(\.prompt.text) == ["important"])
+        // Taken back and sent again as it was, it is the same message, so it cannot be there twice.
+        let id = again.outbox[0].id
+        await again.takeBack(id)
+        #expect(again.draft == "important" && again.outbox.isEmpty)
+        await studio.set(isReachable: true)
+        try await eventually("live") { again.link == .live && app.machines[0].reach == .online }
+        await again.send()
+        try await eventually("the answer") { again.items.last?.blocks.map { String($0.text.characters) } == ["You said: important"] }
+        #expect(await studio.log(of: session).last { $0.kind == .prompt }?.payload["_meta"]?["monad.sh/promptId"]?.string == id)
+        await again.close()
+        await app.becomeInactive()
+    }
+
+    /// A session that is on no page of the list, as from a search: what it is has to be known first.
+    @Test func aSessionFromFarBack() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let old = await studio.tell("old", mode: .fix, at: "2020-01-01T00:00:00Z")
+        for index in 0..<60 { await studio.tell("n\(index)") }
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        #expect(machine.summary(of: old) == nil)
+        let talk = machine.conversation(old)
+        #expect(!talk.canSend)
+        await talk.open()
+        #expect(talk.canSend && talk.isSigned)
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("the answer") { talk.items.count >= 2 }
+        #expect(await studio.requests.contains("POST /challenge"))
+        await talk.close()
         await app.becomeInactive()
     }
 

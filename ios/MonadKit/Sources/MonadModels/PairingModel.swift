@@ -24,6 +24,8 @@ public final class PairingModel {
     private var attempt: PairingAttempt?
     private var key: (any DeviceKey)?
     private var address: String?
+    /// The camera sees the same code many times in a second, and monadd counts wrong tries.
+    private var last: (text: String, at: ContinuousClock.Instant, isFinal: Bool)?
 
     public init(_ app: AppModel) {
         self.app = app
@@ -33,6 +35,8 @@ public final class PairingModel {
     /// A code that the camera saw, or a link that was pasted. What is no code of monad is left alone.
     public func take(_ text: String) async {
         guard step == .scan, !isBusy else { return }
+        if let last, last.text == text, last.isFinal || .now - last.at < .seconds(3) { return }
+        last = (text, .now, true)
         guard let link = PairingLink(text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             problem = "This is not a code of monad. Run \"monad device pair\" on the computer."
             return
@@ -41,6 +45,8 @@ public final class PairingModel {
         step = .asking
         defer { isBusy = false }
         do {
+            // Before the computer is told: a phone that cannot keep what it gets would be paired there and not here.
+            try app.checkKeychain()
             let key = try app.environment.newKey()
             let attempt = PairingAttempt(link, name: phoneName, key: key, transport: app.environment.transport())
             try await attempt.ask()
@@ -48,6 +54,7 @@ public final class PairingModel {
             step = .digits(attempt.digits)
         } catch {
             fail(error)
+            last?.isFinal = (error as? MachineFailure)?.isFinal ?? false
             step = .scan
         }
     }
@@ -80,6 +87,11 @@ public final class PairingModel {
     }
 
     private func fail(_ error: any Error) {
-        problem = (error as? MachineFailure).map { Words.of($0, address ?? "The computer") } ?? "This phone could not make a key. A passcode and Face ID or Touch ID have to be set up."
+        problem =
+            switch error {
+            case let failure as MachineFailure: Words.of(failure, address ?? "The computer")
+            case is AppModel.NoKeychain: "The Keychain of this phone did not answer. Unlock the phone and try again."
+            default: "This phone could not make a key. A passcode and Face ID or Touch ID have to be set up."
+            }
     }
 }

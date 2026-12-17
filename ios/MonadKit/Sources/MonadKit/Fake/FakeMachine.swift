@@ -52,12 +52,13 @@ public actor FakeMachine: Transport {
     public var limits: JSONValue = ["windows": []]
     public var projects: [Project] = []
 
-    public init(name: String, id: String = UUID().uuidString.lowercased(), pace: Duration = .zero, script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
+    /// `address`: the name that Tailscale has for it, when that is another one.
+    public init(name: String, address host: String? = nil, id: String = UUID().uuidString.lowercased(), pace: Duration = .zero, script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
         self.name = name
         self.id = id
         self.pace = pace
         self.script = script
-        address = "https://\(name.lowercased()).example.ts.net:7332"
+        address = "https://\(host ?? name.lowercased()).example.ts.net:7332"
     }
 
     // MARK: What a test or a picture does with it
@@ -78,6 +79,25 @@ public actor FakeMachine: Transport {
         self.projects = projects
         self.usage = usage ?? self.usage
         self.limits = limits ?? self.limits
+    }
+
+    private var held: (path: String, go: [CheckedContinuation<Void, Never>])?
+
+    /// Answers to this path are made and then kept back, as on a slow line.
+    public func hold(_ path: String) { held = (path, []) }
+    public var isHolding: Bool { held?.go.isEmpty == false }
+    public func letGo() {
+        let go = held?.go ?? []
+        held = nil
+        go.forEach { $0.resume() }
+    }
+
+    /// The same question, with another card.
+    public func replace(_ key: String, with card: JSONValue) {
+        guard let index = questions.firstIndex(where: { $0.key == key }) else { return }
+        questions[index].card = String(decoding: (try? JSONEncoder().encode(card)) ?? Data(), as: UTF8.self)
+        questions[index].nonce = nonce()
+        for out in watchers.values { out.yield(frame("question", value(questions[index]))) }
     }
 
     /// `monad device pair`.
@@ -170,6 +190,7 @@ public actor FakeMachine: Transport {
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if !isReachable { throw URLError(.cannotConnectToHost) }
         let (status, body) = answer(request)
+        if let held, request.url?.path().hasSuffix(held.path) == true { await withCheckedContinuation { self.held?.go.append($0) } }
         return (try JSONEncoder().encode(body), head(request, status, "application/json"))
     }
 
@@ -282,10 +303,8 @@ public actor FakeMachine: Transport {
         case ("GET", "limits", 1): return (200, limits)
         case ("GET", "search", 1): return (200, ["hits": .array(search(query(request)["q"] ?? ""))])
         case ("DELETE", "device", 1):
-            return signed {
-                devices[device] = nil
-                return (200, [:])
-            }
+            devices[device] = nil
+            return (200, [:])
         case ("GET", "sessions", 1):
             let sorted = order.compactMap { talks[$0]?.summary }.sorted { ($0.lastActiveAt, $0.id) > ($1.lastActiveAt, $1.id) }
             let from = Int(query(request)["cursor"] ?? "") ?? 0
@@ -307,6 +326,7 @@ public actor FakeMachine: Transport {
             guard var talk = talks[path[1]] else { return nothing }
             let id = path[1]
             switch (method, path.dropFirst(2).first ?? "", path.count) {
+            case ("GET", "", 2): return (200, value(talk.summary))
             case ("PATCH", "", 2):
                 if let title = body["title"] { talk.summary.title = title.string }
                 if case .bool(let pinned)? = body["pinned"] { talk.summary.pinned = pinned }

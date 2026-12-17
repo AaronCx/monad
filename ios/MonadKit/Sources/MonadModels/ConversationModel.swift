@@ -6,8 +6,8 @@ import Observation
 @Observable @MainActor
 public final class ConversationModel: Identifiable {
     /// A message that is not in the log yet.
-    public struct Outgoing: Identifiable, Equatable, Sendable {
-        public enum State: Equatable, Sendable {
+    public struct Outgoing: Identifiable, Equatable, Codable, Sendable {
+        public enum State: Equatable, Codable, Sendable {
             case sending
             /// On the computer, and any moment in the conversation.
             case sent
@@ -40,7 +40,9 @@ public final class ConversationModel: Identifiable {
     public private(set) var isAtEnd = true
     public private(set) var context: ContextUse?
     public private(set) var commands: [SlashCommand] = []
-    public private(set) var outbox: [Outgoing] = []
+    public private(set) var outbox: [Outgoing] = [] {
+        didSet { if outbox != oldValue { keepOutbox() } }
+    }
     public private(set) var options: SessionOptions?
     public private(set) var problem: String?
     /// What is written and not sent. It survives the end of the app.
@@ -56,6 +58,9 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var keeping: Task<Void, Never>?
     @ObservationIgnored private var isDraftLoaded = false
+    /// A message that was taken back and may have arrived all the same. Sent again unchanged, it is the same message.
+    @ObservationIgnored private var taken: NewPrompt?
+    @ObservationIgnored private var isEnded = false
     @ObservationIgnored private var isLoadingOlder = false
     /// How many screens show it. When the phone is folded or unfolded, the new one is there before the old one goes.
     @ObservationIgnored private var screens = 0
@@ -83,10 +88,16 @@ public final class ConversationModel: Identifiable {
         guard loop == nil else { return }
         if !isDraftLoaded {
             let kept = (try? await machine.store.draft(for: session)) ?? ""
-            if draft.isEmpty { draft = kept }
-            isDraftLoaded = true
+            let sent = (try? await machine.store.outbox(for: session)).flatMap { try? JSONDecoder().decode([Outgoing].self, from: $0) } ?? []
+            if !isDraftLoaded {
+                if draft.isEmpty { draft = kept }
+                // What was on its way when the app ended may have arrived or not.
+                outbox = sent.map { $0.state == .queued ? $0 : Outgoing(prompt: $0.prompt, state: .failed(Self.unsure)) } + outbox
+                isDraftLoaded = true
+            }
         }
-        guard loop == nil, screens > 0 else { return }
+        await machine.find(session)
+        guard loop == nil, screens > 0, !isEnded else { return }
         let feed = SessionFeed(session: session, source: machine.client, store: machine.store, clock: ContinuousClock(), backoff: backoff)
         self.feed = feed
         loop = Task {
@@ -104,7 +115,23 @@ public final class ConversationModel: Identifiable {
         link = .connecting
     }
 
-    func networkChanged() async { await feed?.retryNow() }
+    /// Its computer is gone from this phone, or is another one now.
+    func end() async {
+        isEnded = true
+        screens = 0
+        keeping?.cancel()
+        if isDraftLoaded { try? await machine.store.save(draft: draft, for: session) }
+        await close()
+    }
+
+    func networkChanged() async {
+        await feed?.retryNow()
+        await machine.find(session)
+    }
+
+    private static let unsure = "Not sure whether it arrived."
+    /// A message cannot go out before it is known whether it has to be signed.
+    public var canSend: Bool { summary != nil && !(isSigned && machine.isKeyGone) }
 
     private func take(_ news: SessionFeed<ContinuousClock>.News) async {
         switch news {
@@ -172,8 +199,9 @@ public final class ConversationModel: Identifiable {
 
     public func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        let prompt = NewPrompt(text: text)
+        guard !text.isEmpty, canSend else { return }
+        let prompt = taken?.text == text ? taken! : NewPrompt(text: text)
+        taken = nil
         outbox.append(Outgoing(prompt: prompt, state: .sending))
         draft = ""
         await deliver(prompt)
@@ -196,6 +224,7 @@ public final class ConversationModel: Identifiable {
             }
         }
         outbox.removeAll { $0.id == id }
+        if one.state != .queued { taken = one.prompt }
         if draft.isEmpty { draft = one.prompt.text }
     }
 
@@ -205,7 +234,7 @@ public final class ConversationModel: Identifiable {
             // It can be in the log already.
             set(receipt.state == .queued ? .queued : .sent, of: prompt.id)
         } catch {
-            set(.failed(Words.of(error, machine.name)), of: prompt.id)
+            if case .unreachable = error { set(.failed("\(Self.unsure) \(Words.of(error, machine.name))"), of: prompt.id) } else { set(.failed(Words.of(error, machine.name)), of: prompt.id) }
         }
     }
 
@@ -226,6 +255,13 @@ public final class ConversationModel: Identifiable {
             try? await Task.sleep(for: .milliseconds(300))
             if !Task.isCancelled { try? await store.save(draft: draft, for: session) }
         }
+    }
+
+    /// At once, because leaving a conversation must not lose a message.
+    private func keepOutbox() {
+        guard isDraftLoaded else { return }
+        let data = outbox.isEmpty ? nil : try? JSONEncoder().encode(outbox)
+        Task { [session, store = machine.store] in try? await store.save(outbox: data, for: session) }
     }
 
     public func stop() async {
