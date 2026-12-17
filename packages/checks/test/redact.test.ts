@@ -88,11 +88,39 @@ describe("redactSecrets", () => {
     expect(result.redactions).toBe(0);
   });
 
+  test("a known token is found whatever it stands next to", () => {
+    const tokens = [GITHUB_TOKEN, AWS_KEY_ID, ANTHROPIC_KEY, OPENAI_KEY, j("sk_live_", "4eC39HqLyjWD", "arjtT1zdp7dc")];
+    const dashes = j("sk-ant-", "api03-a_B-c_D-", "e_F-g_H-i_J-", "k_L-m_N-o_P");
+    for (const token of [...tokens, dashes]) {
+      for (const before of ["", "printf key:\\n", "?q=token%3D", "/tmp/key_", "x", "7", token]) {
+        for (const after of ["", "_", "-", ".txt", "Now", "\\n", " done"]) {
+          const { text } = redactSecrets(`${before}${token}${after}`);
+          const body = token.slice(8);
+          for (let start = 0; start + 8 <= body.length; start += 1) {
+            expect([before, after, text]).not.toEqual([before, after, expect.stringContaining(body.slice(start, start + 8))]);
+          }
+        }
+      }
+    }
+  });
+
+  test("the end of a text that cuts a secret off is redacted, and words are not", () => {
+    expect(redactSecrets(`use ${GITHUB_TOKEN.slice(0, 15)}`).text).toBe("use [REDACTED:cut-off]");
+    expect(redactSecrets(`id ${AWS_KEY_ID.slice(0, 12)}`).text).toBe("id [REDACTED:cut-off]");
+    expect(redactSecrets(`api_key: "Qw2Er9Ty4`).text).toBe("[REDACTED:cut-off]");
+    for (const words of ["a task-list", "use sk-learn", "the token = ", "AKIA", "see ghp_", 'he said "hello']) {
+      expect(redactSecrets(words).text).toBe(words);
+    }
+  });
+
   test("runs in linear time on a pathological input", () => {
     // Long runs that almost match: no pattern may backtrack polynomially.
     const nearMiss = `${"a".repeat(200_000)} ${"-----BEGIN PRIVATE KEY-----".repeat(1)} ${"token = '".repeat(20_000)}`;
     const started = performance.now();
     redactSecrets(nearMiss);
+    redactSecrets("ghp_".repeat(50_000));
+    redactSecrets(`${GITHUB_TOKEN}`.repeat(5_000));
+    redactSecrets("sk-ant-".repeat(30_000));
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
@@ -105,8 +133,8 @@ describe("redactSecretsInWindow", () => {
     const tail = redactSecretsInWindow(text, cut).text;
     expect(head).toBe("push with [REDACTED:github-personal-access-token]");
     expect(tail).toBe("[REDACTED:github-personal-access-token] now");
-    // Redacted alone, each half would have survived.
-    expect(redactSecrets(text.slice(0, cut)).text).toContain(GITHUB_TOKEN.slice(4, 18));
+    // Redacted alone, the second half survives: nothing in it says what it is.
+    expect(redactSecrets(text.slice(cut)).text).toContain(GITHUB_TOKEN.slice(18, 30));
   });
 
   test("a key body whose BEGIN header is outside the window is still redacted", () => {

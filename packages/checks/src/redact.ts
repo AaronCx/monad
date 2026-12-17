@@ -43,8 +43,14 @@ function slug(name: string): string {
     .replace(/^-|-$/g, "");
 }
 
+/**
+ * Without the word boundaries around it. The check wants a token that stands
+ * alone; here one next to a letter, a digit or `_` counts as well: after a
+ * literal `\n` or `%3D`, in a file name, or where two messages meet.
+ */
 function globalCopy(pattern: RegExp): RegExp {
-  return new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
+  const source = pattern.source.replace(/^\\b/, "").replace(/\\b$/, "");
+  return new RegExp(source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
 }
 
 /**
@@ -62,6 +68,21 @@ const REDACTION_PATTERNS: RedactionPattern[] = [
   PRIVATE_KEY_BLOCK,
   ...SECRET_PATTERNS.map((p) => ({ id: slug(p.name), pattern: globalCopy(p.pattern) })),
 ];
+
+/**
+ * What the end of a text may have cut off: a token with a prefix that only
+ * tokens have, or an assignment whose quote never closes. Looked for in the
+ * last CUT_OFF_LENGTH characters only, so that their `$` costs nothing.
+ */
+const CUT_OFF: RegExp[] = [
+  /(?:gh[posr]_|github_pat_|sk_live_|sk_test_|sk-ant-|sk-proj-)[A-Za-z0-9_-]+$/,
+  /AKIA[0-9A-Z]+$/,
+  /(?:password|passwd|pwd|secret|token|api[_-]?key|aws_secret)\s*[=:]\s*["'][^"']+$/i,
+];
+const CUT_OFF_LENGTH = 512;
+
+/** At least as long as what any token pattern starts with. */
+const LONGEST_PREFIX = 12;
 
 /**
  * Candidate runs for the entropy pass. `/`, `.`, `_` and `-` are deliberately
@@ -115,7 +136,10 @@ export function findSecretSpans(text: string): SecretSpan[] {
         pattern.lastIndex += 1;
         continue;
       }
-      found.push({ start: match.index, end: match.index + match[0].length, id, order });
+      const end = match.index + match[0].length;
+      found.push({ start: match.index, end, id, order });
+      // A token right behind this one may have lost its first letters to it.
+      pattern.lastIndex = Math.max(match.index + 1, end - LONGEST_PREFIX);
     }
   });
   const entropyOrder = REDACTION_PATTERNS.length;
@@ -123,6 +147,13 @@ export function findSecretSpans(text: string): SecretSpan[] {
   for (let match = ENTROPY_CANDIDATE.exec(text); match !== null; match = ENTROPY_CANDIDATE.exec(text)) {
     if (looksRandom(match[0])) {
       found.push({ start: match.index, end: match.index + match[0].length, id: "high-entropy", order: entropyOrder });
+    }
+  }
+  const tail = Math.max(0, text.length - CUT_OFF_LENGTH);
+  for (const pattern of CUT_OFF) {
+    const match = pattern.exec(text.slice(tail));
+    if (match) {
+      found.push({ start: tail + match.index, end: text.length, id: "cut-off", order: entropyOrder + 1 });
     }
   }
   found.sort((a, b) => a.start - b.start || a.order - b.order);
