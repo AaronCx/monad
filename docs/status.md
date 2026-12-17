@@ -408,15 +408,30 @@ rare, for a later change to how monad follows the life of a vendor process:
 - A question the vendor asks while no turn runs (a background task), once answered, leaves the idle
   session reading `running` until the next turn.
 
+### The CLI and `HTTP_PROXY` (after the unit, branch `r1/cli-proxy`)
+
+With `HTTP_PROXY` or `http_proxy` set and `NO_PROXY` not naming 127.0.0.1, Bun hands a request to this
+machine to the proxy too, in the clear. Every command of the CLI that talks to monadd did that, with the
+daemon token, which opens every session. `monad daemon stop` also took a proxy that closed the connection
+for a monadd that does not answer, and stopped a healthy one by force. Measured with a listener as the
+proxy, with Bun 1.3.10 and 1.3.14.
+
+- A request cannot opt out: not with the `proxy` option of `fetch`, nor through `node:http`. So these
+  commands now refuse before anything is sent, or a monadd is started, and say what to add to `NO_PROXY`.
+  The check sits where the CLI makes the address of monadd (`daemonUrl` in `apps/cli/src/daemon.ts`).
+- It is the check native sessions and checks calls had, `refuseProxy`, now in
+  `packages/engine/src/proxy.ts`. It had a gap, closed for all three: with `http_proxy` set but empty,
+  Bun 1.3.14 goes on to `HTTP_PROXY`, and the check did not. All 144 combinations of the four variables
+  unset, empty or set were compared with what both Bun releases do: none reaches the proxy unrefused.
+- A `.env` file in the folder monad runs in cannot set a proxy for the released programs, which are built
+  not to read one. Run from source, Bun reads it, and the check sees it.
+
 ### Limits that remain
 
 Most are written up in decision record 0011, "Left open".
 
 - **A stream held open after `data: [DONE]`** ends a complete step as `timeout` with `null` tokens
   (review finding C7). Unit 5's proxy must close its response after `[DONE]`.
-- **The CLI's own requests to monadd go to an `HTTP_PROXY`** when `NO_PROXY` does not name the host,
-  with the daemon token. Older; observed again in this unit, and the recheck confirmed it. Native
-  sessions and checks calls refuse that case for themselves.
 - **Review and fix reads reach any path** except monad's state directory and device files, for both
   backends, and `monad review --post` publishes the report.
 - **Windows:** nothing is reaped after a crash, a finished call's leftovers are not killed, and no
@@ -1372,8 +1387,8 @@ Each is written up in decision record 0009, "Re-verified for R1 Unit 2".
 - **After a vendor process dies on its own, its session stays bound to the dead backend**: every
   later prompt fails with "ACP connection closed" (older than R1).
 - Older, found during R1 and not fixed in this unit: the CLI's requests to the daemon may go to an
-  `HTTP_PROXY` when `NO_PROXY` is unset, carrying the daemon token (reported, not re-measured; its
-  own security pull request, since Unit 3 did not take it up); a permission question can stay held
+  `HTTP_PROXY` when `NO_PROXY` is unset, carrying the daemon token (closed after Unit 4, "The CLI and
+  `HTTP_PROXY`"); a permission question can stay held
   after its turn is cancelled (closed after Unit 4, "Held permission questions"); `checkLint` hid why a linter could
   not start (closed in Unit 3: a command that cannot start fails with the system's reason);
   `cmdAcpStdio` drops the promises of its stdout writes; after a forced stop or a crash, a
