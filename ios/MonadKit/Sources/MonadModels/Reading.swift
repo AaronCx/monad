@@ -9,6 +9,13 @@ public struct Reading: Equatable, Sendable {
 
     public init() {}
 
+    /// Where the first part begins that was not seen. Nil when there is none, or nothing is known yet.
+    public var firstUnseen: Double? {
+        if isComplete || total == 0 { return nil }
+        guard let first = seen.first, first.from <= 1 else { return 0 }
+        return first.to
+    }
+
     /// The part that is visible now, in points from the beginning of a text of this height.
     public mutating func saw(from: Double, to: Double, of height: Double) {
         guard height > 0 else { return }

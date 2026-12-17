@@ -75,6 +75,12 @@ import Testing
         await app.load()
         #expect(app.machines.map(\.name) == ["Studio", "Tower", "Attic"])
         await app.end()
+        // What nobody can read does not keep anyone from pairing.
+        try secrets.write(Data("nonsense".utf8), as: "computers")
+        let anew = AppModel(environment(machines, secrets: secrets))
+        await anew.load()
+        #expect(anew.isLoaded && anew.machines.isEmpty && anew.problem == nil)
+        #expect(try secrets.read("computers.unreadable") == Data("nonsense".utf8))
     }
 
     /// The camera sees a code many times in a second.
@@ -400,6 +406,9 @@ import Testing
         await again.send()
         try await eventually("the answer") { again.items.last?.blocks.map { String($0.text.characters) } == ["You said: important"] }
         #expect(await studio.log(of: session).last { $0.kind == .prompt }?.payload["_meta"]?["monad.sh/promptId"]?.string == id)
+        #expect(again.outbox.isEmpty)
+        // Once more, when it is there already: nothing stays behind as if it were on its way.
+        await again.takeBack(id)
         await again.close()
         await app.becomeInactive()
     }
@@ -533,9 +542,11 @@ import Testing
             try await app.add(machine.device(named: "x", key: key), name: machine.name, key: key)
         }
         for _ in 0..<20 {
-            async let leaving: Void = app.becomeInactive()
-            async let coming: Void = app.becomeActive()
-            _ = await (leaving, coming)
+            // In this order, as the phone does it, and the second while the first goes on.
+            let leaving = Task { await app.becomeInactive() }
+            await Task.yield()
+            let coming = Task { await app.becomeActive() }
+            _ = await (leaving.value, coming.value)
         }
         try await eventually("all of them") { app.machines.allSatisfy { $0.reach == .online } }
         for machine in machines { await machine.tell("new") }

@@ -15,6 +15,7 @@ struct RootView: View {
     @State var sheet: Sheet?
     @State private var column = NavigationSplitViewColumn.sidebar
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.isUnderSomething) private var isUnder
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: $column) {
@@ -30,6 +31,7 @@ struct RootView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .environment(\.isUnderSomething, isUnder || sheet != nil)
         .tint(Look.act)
         .onChange(of: selection, initial: true) { column = selection == nil ? .sidebar : .detail }
         // Back in the list of a folded phone nothing is open, so the same session can be opened again.

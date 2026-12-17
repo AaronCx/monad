@@ -82,7 +82,7 @@ public final class PairingModel {
 
     /// Back to the camera, with another code.
     public func again() {
-        (attempt, key) = (nil, nil)
+        (attempt, key, last) = (nil, nil, nil)
         step = .scan
     }
 

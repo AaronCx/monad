@@ -16,6 +16,8 @@ struct ChatScreen: View {
     /// Between the bar above and the keyboard.
     @State private var room: CGFloat = 0
     @State private var composerHeight: CGFloat = 0
+    @State private var linesHeight: CGFloat = 0
+    @State private var noting: QuestionItem?
     /// Where "Send" was is "Stop" a moment later, and a second tap would stop what the first one began.
     @State private var isJustSent = false
     @Environment(\.dynamicTypeSize) private var type
@@ -78,7 +80,8 @@ struct ChatScreen: View {
         .overlay(alignment: .top) { connection }
         .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot }
-        .measuresVisibleArea { room = $0.height }
+        .measuresVisibleArea(isCovered: sheet != nil) { room = $0.height }
+        .asksForNote($noting) { item, note in Task { await talk.machine.answer(item, yes: false, note: note) } }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.
         .toolbarBackground(Look.page, for: .navigationBar)
@@ -102,7 +105,7 @@ struct ChatScreen: View {
                 case .changes: ChangesScreen(changes: ChangesModel(talk))
                 case .session: SessionScreen(talk: talk)
                 case .questions:
-                    QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice) { item, yes, note in await talk.machine.answer(item, yes: yes, note: note) }
+                    QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice) { item, yes, note in _ = await talk.machine.answer(item, yes: yes, note: note) }
                         .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
                         .onChange(of: talk.questions.isEmpty) { if talk.questions.isEmpty, talk.machine.notice == nil { self.sheet = nil } }
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
@@ -182,8 +185,11 @@ struct ChatScreen: View {
 
     private var foot: some View {
         VStack(spacing: Look.Gap.small) {
-            if let problem = talk.problem { ProblemLine(text: problem) }
-            if let notice = talk.machine.notice { ProblemLine(text: notice) }
+            VStack(spacing: Look.Gap.hair) {
+                if let problem = talk.problem { ProblemLine(text: problem) }
+                if let notice = talk.machine.notice { ProblemLine(text: notice) }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { linesHeight = $0 }
             if let item = talk.questions.first, room > 0 { question(item) }
             if talk.summary?.writable == false {
                 Text("This session can only be read here.").font(.footnote).foregroundStyle(Look.quiet).padding(.vertical, Look.Gap.small)
@@ -199,10 +205,10 @@ struct ChatScreen: View {
     /// The card, when all of it has room: between the bar above and what is below it. Otherwise it is opened on its own screen,
     /// because a part of it that nobody sees could be the one that matters.
     private func question(_ item: QuestionItem) -> some View {
-        Capped(height: max(60, room - (hasComposer ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
+        Capped(height: max(60, room - linesHeight - (hasComposer ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: Look.Gap.small) {
-                    PermissionCard(item: item) { yes, note in await talk.machine.answer(item, yes: yes, note: note) }.id(item.id)
+                    PermissionCard(item: item, among: talk.questions.map(\.id), note: { noting = item }) { yes in _ = await talk.machine.answer(item, yes: yes) }.id(item.id)
                     if talk.questions.count > 1 { Text("\(talk.questions.count - 1) more after this one").font(.caption).foregroundStyle(Look.quiet) }
                 }
                 QuestionStrip(count: talk.questions.count) {
@@ -218,7 +224,10 @@ struct ChatScreen: View {
         return VStack(alignment: .leading, spacing: Look.Gap.small) {
             TextField("Message", text: $talk.draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
                 .lineLimit(1...6).foregroundStyle(Look.ink).focused($isWriting)
-            if talk.isWorking { Text("Sent when this turn ends").font(.caption).foregroundStyle(Look.quiet) }
+            if !talk.canSend {
+                Text(talk.machine.isKeyGone ? "This phone has no key any more. Pair it again to write here." : "\(talk.machine.name) has not said yet what this session is, so nothing can be sent.")
+                    .font(.caption).foregroundStyle(Look.quiet)
+            } else if talk.isWorking { Text("Sent when this turn ends").font(.caption).foregroundStyle(Look.quiet) }
             HStack(spacing: Look.Gap.small) {
                 if !talk.commands.isEmpty {
                     Button { sheet = .commands } label: { Text(verbatim: "/").font(.title3.monospaced().weight(.medium)).frame(minWidth: 32, minHeight: 32) }
@@ -232,10 +241,11 @@ struct ChatScreen: View {
                 } else {
                     round("arrow.up", "Send", on: Look.act, Look.onAct) {
                         isJustSent = true
-                        async let pause: Void? = try? Task.sleep(for: .seconds(1))
+                        Task {
+                            try? await Task.sleep(for: .seconds(1))
+                            isJustSent = false
+                        }
                         await talk.send()
-                        _ = await pause
-                        isJustSent = false
                     }
                     .disabled(!hasText || !talk.canSend).opacity(hasText && talk.canSend ? 1 : 0.4)
                 }

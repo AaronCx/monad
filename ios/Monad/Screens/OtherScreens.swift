@@ -8,7 +8,7 @@ struct NeedsYouScreen: View {
 
     var body: some View {
         QuestionList(items: app.questions, now: app.environment.now(), open: { open("\($0.machineId) \($0.question.sessionId)") }, notice: app.notice) { item, yes, note in
-            await app.machine(item.machineId)?.answer(item, yes: yes, note: note)
+            _ = await app.machine(item.machineId)?.answer(item, yes: yes, note: note)
         }
         .navigationTitle("Needs you")
         .navigationBarTitleDisplayMode(.inline)

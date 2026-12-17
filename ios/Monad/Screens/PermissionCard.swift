@@ -6,15 +6,19 @@ extension EnvironmentValues {
     /// The part of the screen between the bars and above the keyboard, in global coordinates. Null until it is measured, and
     /// then nothing counts as seen.
     @Entry var visibleArea = CGRect.null
+    /// A sheet or the cover of the lock is above this.
+    @Entry var isUnderSomething = false
 }
 
 private struct MeasuredArea: ViewModifier {
     @State private var area = CGRect.null
+    @Environment(\.isUnderSomething) private var isUnder
+    var isCovered: Bool
     var changed: (CGRect) -> Void
 
     func body(content: Content) -> some View {
         content
-            .environment(\.visibleArea, area)
+            .environment(\.visibleArea, isCovered || isUnder ? .null : area)
             .background {
                 Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                     area = $0
@@ -26,13 +30,39 @@ private struct MeasuredArea: ViewModifier {
 
 extension View {
     /// For a screen that shows questions: goes around everything on it, also its bar below.
-    func measuresVisibleArea(_ changed: @escaping (CGRect) -> Void = { _ in }) -> some View { modifier(MeasuredArea(changed: changed)) }
+    /// `isCovered` while this screen has a sheet above it.
+    func measuresVisibleArea(isCovered: Bool = false, _ changed: @escaping (CGRect) -> Void = { _ in }) -> some View {
+        modifier(MeasuredArea(isCovered: isCovered, changed: changed))
+    }
+
+    /// Asks for the words that go with a no. Not on the card: the keyboard for them can take its place.
+    func asksForNote(_ item: Binding<QuestionItem?>, deny: @escaping (QuestionItem, String?) -> Void) -> some View { modifier(NoteAlert(item: item, deny: deny)) }
+}
+
+private struct NoteAlert: ViewModifier {
+    @Binding var item: QuestionItem?
+    var deny: (QuestionItem, String?) -> Void
+    @State private var note = ""
+
+    func body(content: Content) -> some View {
+        content.alert("Deny, and say why", isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }), presenting: item) { item in
+            TextField("What should it do instead?", text: $note)
+            Button("Deny", role: .destructive) {
+                deny(item, note.isEmpty ? nil : note)
+                note = ""
+            }
+            Button("Cancel", role: .cancel) { note = "" }
+        } message: { _ in
+            Text("The session gets your words as the next message.")
+        }
+    }
 }
 
 /// What an agent wrote, in a place where the app speaks: in quotes, so that nobody takes one for the other.
 struct Said: View {
     var text: String
-    var body: some View { Text(verbatim: "\u{201C}\(Exact.shown(text))\u{201D}") }
+    /// Quotes within it would end these.
+    var body: some View { Text(verbatim: "\u{201C}\(Exact.shown(text).replacing(/[\u{201C}\u{201D}\u{201E}\u{201F}]/, with: "'"))\u{201D}") }
 }
 
 /// A question of an agent. It shows everything that an answer would allow, and one way to say yes, which works when all of it
@@ -45,18 +75,19 @@ struct PermissionCard: View {
     var waited: String?
     /// Above this height what is asked scrolls.
     var tallest: CGFloat = 180
+    /// All questions that are shown, this one included. When one of them goes, the others move to where it was.
+    var among: [String]
     /// Brings the card to the top, where it is in something that scrolls.
     var show: () -> Void = {}
-    /// Says yes or no, and gives what went wrong.
-    var answer: (_ yes: Bool, _ note: String?) async -> String?
+    /// Asks for the words that go with a no.
+    var note: () -> Void
+    /// Says yes or no. What goes wrong is said outside, because the card can be gone by then.
+    var answer: (_ yes: Bool) async -> Void
     @State private var reading = Reading()
-    /// Nothing that appears can be tapped at once: the finger may have been on its way to something else.
-    @State private var isSettled = false
+    /// Nothing that appears or moves can be tapped at once: the finger may have been on its way to something else.
+    @State private var settledAmong: [String]?
     @State private var isReady = false
     @State private var isBusy = false
-    @State private var problem: String?
-    @State private var isNoting = false
-    @State private var note = ""
     @State private var position = ScrollPosition()
     @State private var text = CGRect.null
     @State private var box = CGRect.null
@@ -67,6 +98,7 @@ struct PermissionCard: View {
     private static let fade: CGFloat = 28
 
     private var machine: String { item.machine }
+    private var isSettled: Bool { settledAmong == among }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.Gap.medium) {
@@ -75,7 +107,6 @@ struct PermissionCard: View {
                 subject(card)
                 place(card)
                 if !card.isWhole { notWhole(card) }
-                if let problem { ProblemLine(text: problem) }
                 ButtonPair {
                     if card.reject != nil { deny }
                     if card.allowOnce != nil { allow }
@@ -91,9 +122,9 @@ struct PermissionCard: View {
         .card(edge: Look.waitsText.opacity(0.5))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("A question of \(item.session)")
-        .task {
+        .task(id: among) {
             try? await Task.sleep(for: Self.pause)
-            isSettled = true
+            if !Task.isCancelled { settledAmong = among }
         }
         .task(id: reading.isComplete) {
             isReady = false
@@ -101,19 +132,12 @@ struct PermissionCard: View {
             try? await Task.sleep(for: Self.pause)
             if !Task.isCancelled { isReady = true }
         }
-        .alert("Deny, and say why", isPresented: $isNoting) {
-            TextField("What should it do instead?", text: $note)
-            Button("Deny", role: .destructive) { say(false, note.isEmpty ? nil : note) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The session gets your words as the next message.")
-        }
     }
 
-    private func say(_ yes: Bool, _ note: String? = nil) {
+    private func say(_ yes: Bool) {
         isBusy = true
         Task {
-            problem = await answer(yes, note)
+            await answer(yes)
             isBusy = false
         }
     }
@@ -146,8 +170,10 @@ struct PermissionCard: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: Look.Gap.small) {
                 if let command = card.command { Text(verbatim: Exact.shown(command)).font(.callout.monospaced()) }
-                if card.command == nil || card.command != card.title && !(card.changes ?? []).isEmpty {
-                    Text(verbatim: Exact.shown(card.title)).font(card.changes == nil ? .callout.monospaced() : .fact)
+                if card.command == nil, card.changes == nil {
+                    Text(verbatim: Exact.shown(card.title)).font(.callout.monospaced())
+                } else if card.command != card.title {
+                    Said(text: card.title).font(.fact).foregroundStyle(Look.quiet)
                 }
                 // By place and not by path: one file can be changed in several places.
                 ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
@@ -188,11 +214,15 @@ struct PermissionCard: View {
         reading.saw(from: window.minY - text.minY, to: window.maxY - text.minY - (goesOn ? Self.fade : 0), of: text.height)
     }
 
-    /// One page further, with a line of the last one, so that nothing is jumped over.
+    /// To the first part that was not seen, with a line of what was: mostly a page further, and after folding the phone also
+    /// back up.
     private func readOn() {
-        guard goesOn else { return show() }
-        let page = max(40, box.intersection(area).height - Self.fade - 20)
-        withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(y: min(box.minY - text.minY + page, text.height - box.height)) }
+        guard !text.isNull, !box.isNull else { return show() }
+        let now = box.minY - text.minY
+        let target = min(max(0, (reading.firstUnseen ?? 0) - 20), max(0, text.height - box.height))
+        // It is in its box, so the box is what is out of sight.
+        if abs(target - now) < 2 { return show() }
+        withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(y: target) }
     }
 
     /// Which computer, and where on it. Never cut: it is a part of what is allowed.
@@ -225,7 +255,7 @@ struct PermissionCard: View {
     private var deny: some View {
         Menu {
             Button("Deny", systemImage: "xmark") { say(false) }
-            Button("Deny with a note", systemImage: "text.bubble") { isNoting = true }
+            Button("Deny with a note", systemImage: "text.bubble", action: note)
         } label: {
             Text("Deny")
         } primaryAction: {
@@ -235,16 +265,21 @@ struct PermissionCard: View {
     }
 
     @ViewBuilder private var allow: some View {
-        // Nobody allows what they have not had on screen.
-        if reading.isComplete {
-            Button { say(true) } label: { Label("Allow once", systemImage: "touchid") }.buttonStyle(MainButton()).disabled(!isReady)
-        } else {
-            Button(action: readOn) { Label("Read on", systemImage: "arrow.down") }.buttonStyle(QuietButton(tint: Look.act))
+        // Nobody allows what they have not had on screen. Both are of one size, so that the card is the same before and after.
+        let isRead = reading.isComplete
+        Button { if isRead { say(true) } else { readOn() } } label: {
+            ZStack {
+                Label("Allow once", systemImage: "touchid").opacity(isRead ? 1 : 0)
+                Label("Read on", systemImage: "arrow.down").opacity(isRead ? 0 : 1)
+            }
         }
+        .buttonStyle(MainButton(isQuiet: !isRead)).disabled(isRead && !isReady)
+        .accessibilityLabel(isRead ? "Allow once" : "Read on")
+        .id(isRead)
     }
 }
 
-/// A question that has no room where it is asked. It opens by itself on a screen of its own.
+/// A question that has no room where it is asked: a tap opens it on a screen of its own.
 struct QuestionStrip: View {
     var count: Int
     var open: () -> Void
@@ -271,13 +306,13 @@ struct QuestionList: View {
     /// Opens the session of a question, where that is not the one that is open.
     var open: ((QuestionItem) -> Void)?
     var notice: String?
-    var answer: (_ item: QuestionItem, _ yes: Bool, _ note: String?) async -> String?
+    var answer: (_ item: QuestionItem, _ yes: Bool, _ note: String?) async -> Void
+    @State private var noting: QuestionItem?
     @State private var position = ScrollPosition(idType: String.self)
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Look.Gap.wide) {
-                if let notice { ProblemLine(text: notice) }
                 if items.isEmpty { Text("Nothing waits for you.").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 80) }
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: Look.Gap.small) {
@@ -288,9 +323,9 @@ struct QuestionList: View {
                         }
                         .padding(.horizontal, Look.Gap.hair)
                         PermissionCard(
-                            item: item, waited: Ago.text(item.question.askedAt, now: now), tallest: 240,
-                            show: { withAnimation { position.scrollTo(id: item.id, anchor: .top) } }
-                        ) { yes, note in await answer(item, yes, note) }
+                            item: item, waited: Ago.text(item.question.askedAt, now: now), tallest: 240, among: items.map(\.id),
+                            show: { withAnimation { position.scrollTo(id: item.id, anchor: .top) } }, note: { noting = item }
+                        ) { yes in await answer(item, yes, nil) }
                     }
                 }
             }
@@ -299,6 +334,8 @@ struct QuestionList: View {
         }
         .scrollPosition($position)
         .background { Look.page.ignoresSafeArea() }
+        .bottomBar { if let notice { ProblemLine(text: notice) } }
         .measuresVisibleArea()
+        .asksForNote($noting) { item, note in Task { await answer(item, false, note) } }
     }
 }

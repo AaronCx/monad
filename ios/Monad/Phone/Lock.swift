@@ -16,6 +16,8 @@ final class Lock {
     private(set) var isCovered = false
     private var leftAt: ContinuousClock.Instant?
     private var isAsking = false
+    /// Once each time the app comes: who says no to the question is not asked again at once, but has a button.
+    private var shallAsk = true
     /// Questions of the phone itself that are open, for a finger or for the camera. They put the app aside too.
     private static var asking = 0
 
@@ -30,12 +32,16 @@ final class Lock {
     func left() {
         isCovered = true
         leftAt = leftAt ?? .now
+        shallAsk = true
     }
 
     func came() async {
         if let leftAt, .now - leftAt > Self.grace, UserDefaults.standard.bool(forKey: Self.setting) { isLocked = true }
         (isCovered, leftAt) = (false, nil)
-        if isLocked { await unlock() }
+        if isLocked, shallAsk {
+            shallAsk = false
+            await unlock()
+        }
     }
 
     func unlock() async {

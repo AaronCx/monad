@@ -293,15 +293,17 @@ struct Capped: Layout {
 }
 
 struct MainButton: ButtonStyle {
+    /// In the same size, for something that comes before it.
+    var isQuiet = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold)).multilineTextAlignment(.center)
-            .foregroundStyle(Look.onAct)
+            .foregroundStyle(isQuiet ? Look.act : Look.onAct)
             .padding(.horizontal, Look.Gap.medium).padding(.vertical, Look.Gap.small)
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background(Look.act.opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.8 : 1), in: .rect(cornerRadius: Look.corner, style: .continuous))
+            .background((isQuiet ? Look.sunken : Look.act).opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.8 : 1), in: .rect(cornerRadius: Look.corner, style: .continuous))
     }
 }
 

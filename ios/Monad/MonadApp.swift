@@ -26,6 +26,7 @@ struct MonadApp: App {
 
     private var real: some View {
         RootView(app: app)
+            .environment(\.isUnderSomething, lock.isLocked || lock.isCovered)
             .background { CoverWindow(lock: lock, isUp: lock.isLocked || lock.isCovered) }
             .task { for await _ in NetworkWatch().changes() { await app.networkChanged() } }
             .onChange(of: phase, initial: true) { _, now in

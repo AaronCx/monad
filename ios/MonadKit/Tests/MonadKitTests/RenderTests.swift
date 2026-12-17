@@ -390,6 +390,13 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(Exact.shown("a\u{FFFC}\u{1D159}\u{115F}\u{2800}\u{16FE4}\u{E0101}") == "a\\u{FFFC}\\u{1D159}\\u{115F}\\u{2800}\\u{16FE4}\\u{E0101}")
     }
 
+    /// A heap of marks on one letter is drawn over the lines around it.
+    @Test func marksThatCoverOthersAreWrittenOut() {
+        #expect(Exact.shown("e\u{301} o\u{323}\u{302}") == "e\u{301} o\u{323}\u{302}")
+        let heap = "# a" + String(repeating: "\u{30B}", count: 8)
+        #expect(Exact.shown(heap) == "# a\u{30B}\u{30B}" + String(repeating: "\\u{30B}", count: 6))
+    }
+
     /// The letters of a command are drawn in the order in which they are run.
     @Test(arguments: ["cp \u{5D0}\u{5D1} \u{5D2}\u{5D3}", "rm \u{627}\u{628}/x \u{661}\u{662}", "a \u{10800}\u{10801} \u{1E900}\u{1E901}"]) func nothingChangesPlaces(text: String) {
         func places(_ text: String) -> [CFIndex] {

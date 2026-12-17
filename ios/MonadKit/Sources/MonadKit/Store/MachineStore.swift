@@ -49,7 +49,7 @@ public actor MachineStore {
     /// Counts changes, over all conversations and never back.
     public private(set) var changeCount = 0
 
-    private static let version: Int64 = 1
+    private static let version: Int64 = 2
 
     /// Without a file it lives in memory.
     public init(file: URL? = nil) throws {

@@ -35,6 +35,7 @@ public final class MachineModel: Identifiable {
     private var ownName: String
     /// Set when another computer of this phone has the same name.
     var isNamesake = false
+    @ObservationIgnored var renamed: () -> Void = {}
     private let host: String
     public var name: String { isNamesake ? "\(ownName) (\(host))" : ownName }
     var plainName: String { ownName }
@@ -95,6 +96,7 @@ public final class MachineModel: Identifiable {
         let loop = loop
         self.loop = nil
         loop?.cancel()
+        refreshing?.cancel()
         losing?.cancel()
         losing = nil
         await stream?.stop()
@@ -176,7 +178,10 @@ public final class MachineModel: Identifiable {
         do {
             let info = try await client.machine()
             self.info = info
-            if !info.name.isEmpty { ownName = info.name }
+            if !info.name.isEmpty, info.name != ownName {
+                ownName = info.name
+                renamed()
+            }
             let page = try await client.sessions()
             let list = try await client.questions()
             (next, hasMore) = (page.next, page.next != nil)
@@ -187,8 +192,11 @@ public final class MachineModel: Identifiable {
             (questions, unreadable) = (list.questions.sorted { $0.seq < $1.seq }, page.unreadable + list.unreadable)
             found()
             refreshing = nil
-            for event in meanwhile { await apply(event) }
+            // Without a pause between them, or something newer would come in between and lose.
+            let later = meanwhile
+            later.forEach(apply)
             try? await store.save(page.sessions)
+            for event in later { await keep(event) }
         } catch {
             if !Task.isCancelled { lose(error) }
         }
@@ -204,20 +212,27 @@ public final class MachineModel: Identifiable {
     private func take(_ event: MachineEvent) async {
         found()
         if refreshing != nil { meanwhile.append(event) }
-        await apply(event)
+        apply(event)
+        await keep(event)
     }
 
-    private func apply(_ event: MachineEvent) async {
+    private func keep(_ event: MachineEvent) async {
+        switch event {
+        case .session(let summary): try? await store.save([summary])
+        case .sessionGone(let id): if conversations[id]?.model == nil { try? await store.forget(session: id) }
+        default: break
+        }
+    }
+
+    private func apply(_ event: MachineEvent) {
         switch event {
         case .hello(let machineId):
             if machineId != id { lose(.unpaired) }
         case .session(let summary):
             put(summary)
-            try? await store.save([summary])
         case .sessionGone(let id):
             sessions.removeAll { $0.id == id }
             questions.removeAll { $0.sessionId == id }
-            if conversations[id]?.model == nil { try? await store.forget(session: id) }
         case .question(let question):
             questions.removeAll { $0.key == question.key }
             questions.append(question)
@@ -230,7 +245,8 @@ public final class MachineModel: Identifiable {
     }
 
     private func put(_ summary: SessionSummary) {
-        if others[summary.id] != nil { others[summary.id] = summary }
+        // One that is archived while it is open is still known.
+        if others[summary.id] != nil || summary.archived { others[summary.id] = summary }
         var all = sessions.filter { $0.id != summary.id }
         if !summary.archived { all.append(summary) }
         sessions = sorted(all)
@@ -276,8 +292,8 @@ public final class MachineModel: Identifiable {
             // Someone may have answered meanwhile, and then the question is another one or gone.
             if case .refused = error { await refresh() }
             let words = Words.of(error, name)
-            if questions.contains(where: { $0.key == item.question.key && $0.card == item.question.card }) { return words }
             notice = "\(item.session): \(words)"
+            if questions.contains(where: { $0.key == item.question.key && $0.card == item.question.card }) { return words }
             return nil
         }
     }

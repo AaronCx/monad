@@ -56,6 +56,20 @@ import Testing
         #expect(reading.isComplete)
     }
 
+    @Test func theNextPartIsTheFirstThatWasNotSeen() {
+        var reading = Reading()
+        #expect(reading.firstUnseen == nil)
+        reading.saw(from: 0, to: 150, of: 1000)
+        #expect(reading.firstUnseen == 150)
+        // After folding it stands in the middle, and what is missing is above.
+        reading.saw(from: 600, to: 750, of: 1400)
+        #expect(reading.firstUnseen == 0)
+        reading.saw(from: 0, to: 600, of: 1400)
+        #expect(reading.firstUnseen == 750)
+        reading.saw(from: 700, to: 1400, of: 1400)
+        #expect(reading.firstUnseen == nil && reading.isComplete)
+    }
+
     @Test func nothingIsNothing() {
         var reading = Reading()
         reading.saw(from: 0, to: 0, of: 0)

@@ -45,7 +45,7 @@ public final class AppModel {
     /// Reads the Keychain. It cannot be read while the phone is locked, and then nothing is thrown away.
     public func load() async {
         do {
-            saved = try environment.secrets.read(Self.place).map { try JSONDecoder().decode([SavedMachine].self, from: $0) } ?? []
+            saved = try savedNow()
             problem = nil
         } catch {
             problem = "The computers of this phone cannot be read now. Unlock it and open the app again."
@@ -66,7 +66,10 @@ public final class AppModel {
 
     /// Two computers with the same name have to be told apart wherever something is allowed on one of them.
     private func nameApart() {
-        for machine in machines { machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1 }
+        for machine in machines {
+            machine.renamed = { [weak self] in self?.nameApart() }
+            machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1
+        }
     }
 
     // MARK: The app on screen
@@ -108,9 +111,16 @@ public final class AppModel {
 
     /// What the Keychain has, read now: what was read before can be nothing only because the phone was locked.
     private func savedNow() throws -> [SavedMachine] {
+        let data: Data?
+        do { data = try environment.secrets.read(Self.place) } catch { throw NoKeychain() }
+        guard let data else { return [] }
+        if let known = try? JSONDecoder().decode([SavedMachine].self, from: data) { return known }
+        // Nobody can read it, and nobody should be kept from pairing for good. It is put aside.
         do {
-            return try environment.secrets.read(Self.place).map { try JSONDecoder().decode([SavedMachine].self, from: $0) } ?? []
+            try environment.secrets.write(data, as: Self.place + ".unreadable")
+            try environment.secrets.delete(Self.place)
         } catch { throw NoKeychain() }
+        return []
     }
 
     func checkKeychain() throws { _ = try savedNow() }

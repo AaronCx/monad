@@ -52,7 +52,8 @@ them, with neutral names and paths.
   does not show whole: a card that was cut, or that says something this version has no place for, can
   only be denied. An answer names a choice by its id, so without an id of its own for each, there is none.
 - "Allow once" works when every line was between the bars and above the keyboard, measured and not guessed,
-  and a moment after that. Where a card has no room for all of itself, it opens on a screen of its own.
+  and a moment after that. Where a card has no room for all of itself, there is a line instead, which opens
+  it on a screen of its own. What is under a sheet or the cover of the lock does not count as seen.
   Another card, also of the same question, begins unread.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.

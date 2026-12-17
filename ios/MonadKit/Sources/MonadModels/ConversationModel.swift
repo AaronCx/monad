@@ -218,7 +218,11 @@ public final class ConversationModel: Identifiable {
     public func takeBack(_ id: String) async {
         guard let one = outbox.first(where: { $0.id == id }) else { return }
         if one.state == .queued {
-            do { try await machine.client.withdraw(prompt: id, from: session) } catch {
+            do { try await machine.client.withdraw(prompt: id, from: session) } catch MachineFailure.refused(404, _, _) {
+                // It waits there no more: it went out, or the computer lost it.
+                set(.failed(Self.unsure), of: id)
+                return
+            } catch {
                 problem = Words.of(error, machine.name)
                 return
             }
@@ -233,6 +237,8 @@ public final class ConversationModel: Identifiable {
             let receipt = try await machine.client.send(prompt, to: session, isSigned: isSigned)
             // It can be in the log already.
             set(receipt.state == .queued ? .queued : .sent, of: prompt.id)
+            // It can be in the conversation already, when it is the same message once more.
+            arrived(window.rows)
         } catch {
             if case .unreachable = error { set(.failed("\(Self.unsure) \(Words.of(error, machine.name))"), of: prompt.id) } else { set(.failed(Words.of(error, machine.name)), of: prompt.id) }
         }
