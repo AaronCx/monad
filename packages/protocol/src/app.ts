@@ -416,6 +416,17 @@ export type DeviceSummary = z.infer<typeof DeviceSummarySchema>;
 export const ListDevicesResponseSchema = z.object({ devices: z.array(DeviceSummarySchema) });
 export type ListDevicesResponse = z.infer<typeof ListDevicesResponseSchema>;
 
-/** Every refusal on the master listener's /v1/app routes. */
-export const AppControlErrorSchema = z.object({ error: z.string(), code: z.string() });
+/** Answer of DELETE /v1/app/devices/:id: the device that was revoked. */
+export const RevokeDeviceResponseSchema = z.object({ removed: z.literal(true), device: DeviceSummarySchema });
+export type RevokeDeviceResponse = z.infer<typeof RevokeDeviceResponseSchema>;
+
+/**
+ * Every refusal on the master listener's /v1/app routes. `pairing` is the pairing it is about, where there is
+ * one: the open one for `pairing_open`, the one confirmed for a refused confirmation.
+ */
+export const AppControlErrorSchema = z.object({
+  error: z.string(),
+  code: z.string(),
+  pairing: PairingStatusSchema.optional(),
+});
 export type AppControlError = z.infer<typeof AppControlErrorSchema>;
