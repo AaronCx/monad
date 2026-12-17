@@ -24,8 +24,8 @@ public enum StreamItem: Equatable, Sendable {
     case ended(MachineFailure)
 }
 
-/// An event stream that is opened again whenever it breaks, from where it was. monadd numbers its events, so nothing is
-/// missed and nothing comes twice.
+/// An event stream that is opened again whenever it breaks, from the last number it got. monadd numbers its events, so each
+/// arrives once, also the ones that nobody here can read.
 public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
     /// Opens the stream after an id, or from the start of what there is.
     public typealias Open = @Sendable (_ lastId: String?) async throws -> AsyncThrowingStream<Data, any Error>
@@ -44,7 +44,12 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
     private var loop: Task<Void, Never>?
     private var reading: Task<MachineFailure, Never>?
     private var pause: Task<Void, any Error>?
+    private var watch: Task<Void, Never>?
     private var lastByte: C.Instant
+    /// `silence`, or less when there is a reason to doubt the connection.
+    private var patience: Duration
+    private var wentSilent = false
+    private var isStopped = false
 
     public init(after lastId: String?, clock: C, backoff: Backoff = Backoff(), silence: Duration = .seconds(40), open: @escaping Open) {
         self.lastId = lastId
@@ -52,27 +57,33 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
         self.backoff = backoff
         self.silence = silence
         self.open = open
+        patience = silence
         lastByte = clock.now
         (items, out) = AsyncStream.makeStream()
     }
 
     public func start() {
-        guard loop == nil else { return }
+        guard loop == nil, !isStopped else { return }
         loop = Task { await run() }
     }
 
-    /// Ends it for good, and its items.
+    /// Ends it for good, and its items, also when it has not started yet.
     public func stop() {
+        isStopped = true
         loop?.cancel()
         reading?.cancel()
         pause?.cancel()
         out.finish()
     }
 
-    /// The network changed or the app is back on screen: no reason to wait for the next try.
+    /// The network changed or the app is back on screen: no reason to wait for the next try. A connection that looks open
+    /// can be dead then, and has to show a sign of life sooner.
     public func retryNow() {
         failures = 0
         pause?.cancel()
+        guard let reading else { return }
+        patience = min(silence, .seconds(20))
+        watchOver(reading)
     }
 
     private func run() async {
@@ -96,24 +107,29 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
 
     /// One connection, from its start to its end. Gives why it ended.
     private func readOnce() async -> MachineFailure {
-        lastByte = clock.now
+        (lastByte, patience, wentSilent) = (clock.now, silence, false)
         let read = Task { await self.read() }
         reading = read
-        let watch = Task { [clock, silence] in
+        watchOver(read)
+        let failure = await read.value
+        watch?.cancel()
+        reading = nil
+        return wentSilent && !failure.isFinal ? .unreachable("The connection went silent.") : failure
+    }
+
+    private func watchOver(_ read: Task<MachineFailure, Never>) {
+        watch?.cancel()
+        watch = Task { [clock] in
             while !Task.isCancelled {
-                let due = self.lastByte.advanced(by: silence)
+                let due = self.lastByte.advanced(by: self.patience)
                 if due <= clock.now {
+                    self.wentSilent = true
                     read.cancel()
-                    return true
+                    return
                 }
                 try? await clock.sleep(until: due, tolerance: nil)
             }
-            return false
         }
-        let failure = await read.value
-        watch.cancel()
-        reading = nil
-        return await watch.value ? .unreachable("The connection went silent.") : failure
     }
 
     private func read() async -> MachineFailure {
@@ -123,7 +139,7 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
             out.yield(.opened)
             var parser = SSEParser()
             for try await chunk in chunks {
-                lastByte = clock.now
+                (lastByte, patience) = (clock.now, silence)
                 for event in try parser.feed(chunk) {
                     // Only what arrives whole counts as a connection that works.
                     failures = 0

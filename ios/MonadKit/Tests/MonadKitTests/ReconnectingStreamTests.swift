@@ -106,6 +106,40 @@ actor Line {
         await stream.stop()
     }
 
+    /// Back from the background, or on another network: a connection that looks open has less time to show that it is.
+    @Test func doubtsAConnectionWhenTheNetworkChanged() async throws {
+        let (stream, seen) = await stream()
+        try await eventually("a connection") { await seen.items == [.opened] }
+        try await eventually("the watch") { clock.sleeping > 0 }
+        clock.advance(by: .seconds(21))
+        try await Task.sleep(for: .milliseconds(10))
+        #expect(await seen.items == [.opened])
+        await stream.retryNow()
+        try await eventually("a loss") { await seen.items.last == .lost(.unreachable("The connection went silent."), retryIn: .milliseconds(500)) }
+        try await eventually("another connection") {
+            clock.advance(by: .milliseconds(100))
+            return await seen.items.last == .opened
+        }
+        // One that lives is kept, and has all its time again.
+        await stream.retryNow()
+        clock.advance(by: .seconds(15))
+        await line.send(": ping\n\n")
+        try await Task.sleep(for: .milliseconds(10))
+        clock.advance(by: .seconds(30))
+        try await Task.sleep(for: .milliseconds(10))
+        #expect(await line.opened.count == 2)
+        await stream.stop()
+    }
+
+    @Test func stoppedBeforeItStartsItNeverDoes() async throws {
+        let stream = ReconnectingStream(after: nil, clock: clock) { [line] in try await line.open($0) }
+        await stream.stop()
+        await stream.start()
+        for await _ in stream.items {}
+        try await Task.sleep(for: .milliseconds(10))
+        #expect(await line.opened.isEmpty)
+    }
+
     @Test(arguments: [MachineFailure.unpaired, .refused(status: 404, code: "not_found", message: "")])
     func stopsWhenThereIsNoPoint(failure: MachineFailure) async throws {
         await line.refuse(with: failure)

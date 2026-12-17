@@ -44,6 +44,12 @@ public struct PairingLink: Hashable, Sendable {
     }
 }
 
+extension PairingLink: CustomStringConvertible, CustomReflectable {
+    /// Without the secret.
+    public var description: String { "PairingLink(\(pairingId))" }
+    public var customMirror: Mirror { Mirror(self, children: ["address": address, "pairingId": pairingId, "machineId": machineId]) }
+}
+
 /// Where a machine is reached: an https origin with an explicit port, written as the URL parser prints it. A Debug build
 /// also takes plain http to this device itself, where a test's monadd listens.
 public struct MachineAddress: Hashable, Sendable {
@@ -52,7 +58,8 @@ public struct MachineAddress: Hashable, Sendable {
     static let funnelPorts: Set<Int> = [443, 8443, 10000]
 
     public init?(_ text: String) {
-        guard let parts = URLComponents(string: text), let host = parts.host, !host.isEmpty, host == host.lowercased(),
+        // A name with other letters would be stored in another form than it came in. Tailscale has none.
+        guard text.utf8.allSatisfy({ $0 < 0x80 }), let parts = URLComponents(string: text), let host = parts.host, !host.isEmpty, host == host.lowercased(),
             let port = parts.port, (1...65535).contains(port), parts.user == nil, parts.password == nil, parts.path.isEmpty,
             parts.query == nil, parts.fragment == nil, let scheme = parts.scheme,
             text == "\(scheme)://\(host):\(port)", let url = parts.url

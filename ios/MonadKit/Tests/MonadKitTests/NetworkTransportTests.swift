@@ -103,6 +103,70 @@ private func send(_ text: String, _ connection: NWConnection) {
         transport.close()
     }
 
+    @Test(.timeLimit(.minutes(1))) func afterItWasClosedEverythingFails() async throws {
+        let server = try Server { _, connection in send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", connection) }
+        let request = URLRequest(url: try await server.start())
+        let transport = NetworkTransport()
+        #expect(try await transport.send(request).0 == Data("hi".utf8))
+        // Also while others are asking.
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<200 {
+                group.addTask {
+                    if index == 100 { transport.close() }
+                    _ = try? await transport.send(request)
+                    _ = try? await transport.open(request)
+                }
+            }
+        }
+        await #expect(throws: URLError.self) { try await transport.send(request) }
+        await #expect(throws: URLError.self) { try await transport.open(request) }
+        transport.close()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anAnswerWithoutEndIsCut() async throws {
+        let server = try Server { path, connection in
+            send("HTTP/1.1 \(path == "/no" ? "500 No" : "200 OK")\r\nContent-Type: text/plain\r\n\r\n", connection)
+            @Sendable func more() {
+                connection.send(content: Data(count: 100_000), completion: .contentProcessed { if $0 == nil { more() } })
+            }
+            more()
+        }
+        let base = try await server.start()
+        let transport = NetworkTransport(largestAnswer: 1 << 20)
+        await #expect(throws: URLError(.dataLengthExceedsMaximum)) { try await transport.send(URLRequest(url: base)) }
+        for await _ in server.closings { break }
+        let client = try #require(
+            MachineClient(Credentials(machineId: "m", address: String(base.absoluteString), deviceId: "d", token: "t"), key: SoftwareKey(), transport: transport))
+        await #expect(throws: MachineFailure.self) { try await client.openMachineStream() }
+        for await _ in server.closings { break }
+    }
+
+    /// It goes when nobody has it, and not while someone reads.
+    @Test(.timeLimit(.minutes(1))) func itIsNotKeptForEver() async throws {
+        let server = try Server { _, connection in
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nfirst", connection)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { send("second", connection) }
+        }
+        let url = try await server.start()
+        weak var seen: NetworkTransport?
+        func read() async throws -> String {
+            let body = try await { () -> AsyncThrowingStream<Data, any Error> in
+                let transport = NetworkTransport()
+                seen = transport
+                return try await transport.open(URLRequest(url: url)).1
+            }()
+            var text = ""
+            for try await chunk in body {
+                text += String(decoding: chunk, as: UTF8.self)
+                if text.count >= 11 { break }
+            }
+            return text
+        }
+        #expect(try await read() == "firstsecond")
+        for await _ in server.closings { break }
+        try await eventually("gone") { seen == nil }
+    }
+
     @Test(.timeLimit(.minutes(1))) func noServerIsAnErrorForBoth() async throws {
         let transport = NetworkTransport()
         let nowhere = URLRequest(url: URL(string: "http://127.0.0.1:1")!)
