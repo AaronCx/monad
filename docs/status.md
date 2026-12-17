@@ -1,7 +1,161 @@
 # monad status
 
-Updated 2026-12-16, after R1 Unit 4. The R1 brief is the plan; this file is where the work stands:
-what landed, the numbers, open blockers, and every reading of the brief that had to be chosen.
+Updated 2026-12-16: R1 after Unit 4, and the phone app's milestone 2 built on `app/door`. The R1
+brief and the app's brief are the plans; this file is where the work stands: what landed, the numbers,
+open blockers, and every reading of a brief that had to be chosen.
+
+# The phone app
+
+R2 (reach any machine from the phone) and R4 (the iOS client) are built together as one app, ahead of
+R3. Decision record 0014 has the design of the door and the keys.
+
+| Milestone | Branch | State |
+|---|---|---|
+| 1, titles and search | `app/titles-search` | on its own branch |
+| 2, the door and the keys | `app/door` | built and tested here, not merged: see below |
+| 6a, the app's engine | `app/kit` | on its own branch |
+| 3 to 10 | | not started |
+
+## Milestone 2: the door and the keys
+
+Built 2026-12-16, not yet reviewed or merged. monadd has a second listener for phones, on loopback,
+with six routes of its own and nothing of the master listener; a phone pairs with a QR code and six
+digits the person types on the computer, gets a token of its own, and signs with a key of its own
+what changes the computer. `monad device` pairs, lists, revokes and publishes the door with
+`tailscale serve`. Decision record 0014 has the design as built, its departures from the brief's
+contract, and what it does not protect against.
+
+### Gates
+
+Measured on the development Mac (bun 1.3.10), at the code of the branch head, one process at a time
+while the machine ran a benchmark beside it.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 288 files |
+| `turbo run typecheck --concurrency=1 --force` | ok, 6 of 6 packages |
+| `bun test` | 1893 pass, 18 skip, 1 fail (1912 tests, 134 files) |
+| `bun test apps/daemon` | 168 pass, 1 skip, 0 fail |
+| `bun test apps/cli` | 218 pass, 1 skip, 0 fail |
+| `bun run build` | ok, both binaries |
+| the compiled `monad device pair` in a pseudo terminal | 20 of 20 checks |
+
+The one failure of the whole suite is in a file neither this milestone nor its server side changed:
+`apps/daemon/test/mcp.test.ts`, whose `beforeAll` (boot a monadd, open a session) ran past the default
+5 second limit after about three minutes of the suite, and whose client then failed to reach the
+monadd its `afterAll` had stopped. The file alone passes (10 of 10 in 1.75 s), and so does its
+package; monadd from this branch boots in 0.26 to 0.35 s (five boots). Read as load on a shared
+machine, not as a fault; CI decides.
+
+### What landed
+
+- The door in monadd (`apps/daemon/src/app/`): the listener, on only while a pairing is open or a
+  device is paired; the route table, where a route declares whether it needs a pairing, a device or a
+  device and a signature, so a later route cannot forget the signature; the filters on every request
+  (Host, browser headers, Funnel, Tailscale's login); pairing, nonces, the failure limiter, streams, and
+  revocation that ends a device's streams and requests in flight at once. `--app-port`, `appPort` in
+  `monadd.json`, and the test mode `MONAD_APP_TEST=1`, refused in the default state directory.
+- A check of the master listener's own: Host must be `127.0.0.1`, `localhost` or `[::1]` with its
+  port, and a request with `Origin` or `Sec-Fetch-Site` is refused, before the token and every route.
+- The devices (`packages/engine/src/devices.ts`): tables `app_devices` and `app_audit` on a handle of
+  their own, the token's SHA-256 only, compared in constant time. `app.json` with the machine id and
+  the address (`packages/engine/src/app-config.ts`), read with the ownership check that
+  `providers.json` had, now shared (`own-file.ts`).
+- The protocol (`packages/protocol/src/app.ts`): both listeners' schemas, the signed text, the six
+  digits, the token format, the pairing link, and verify-only test vectors for the phone
+  (`app-vectors.json`).
+- The command line: `monad device pair [--name <text>]`, `list`, `revoke <name or id>`, `expose [--yes]
+  [--app-port N]`, `unexpose`, and a QR encoder of monad's own drawn with half blocks
+  (`apps/cli/src/qr.ts`, `qr-terminal.ts`).
+
+### Where the build departed from the brief
+
+The contract's departures are in decision record 0014, each with its reason. In short:
+
+- Four route kinds, not three: `pairing+signature` for the token request, which is signed before any
+  device exists.
+- The one repeat of a lost token answer gives a new token that replaces the first, so no token is ever
+  kept, not even in memory; the first one's streams end.
+- A repeated `POST /app/v1/pair` from the same key and login gets a fresh nonce and changes nothing.
+- A second `monad device pair` while one is open gets `pairing_open` and leaves the open one alone;
+  the command asks before it cancels it.
+- A GET has no body: one that carries a body is refused, because Bun 1.3.10 stops reporting a vanished
+  peer once a body was read.
+- `app.json` is made at the first pairing, not at every start. The address must have an explicit port
+  other than 443, 8443 and 10000.
+- `DELETE /app/v1/device` is not signed: a phone whose key was made invalid must still be able to leave.
+- `monad device pair` does not refuse to run inside a monad session: monad puts nothing in a session's
+  environment that says so, and a variable added for it could be removed by the agent it is meant to stop.
+  It needs a terminal on stdin and stdout, which neither kind of session gives its commands.
+- `--name` on `pair` is the name the phone shows for this computer (the brief left it open); `expose`
+  also takes `--app-port`, for a monadd started with another one.
+
+### How it was verified
+
+- The test suites, run as in Gates.
+- The QR encoder against two independent encoders in a scratch Python environment: python-qrcode
+  module by module in all 640 cases (48 random pairing links, hosts of 4 to 240 characters, each at
+  every mask and at L; every version 1 to 40 at L and M), segno in all 109 cases where segno pads by
+  the standard, and segno's byte capacity for all 80 versions and levels. zxing-cpp decoded the
+  drawings of 24 links (versions 8 to 11, both quiet zones) read back module by module and rendered as
+  terminal cells of five shapes on a dark surround.
+- `monad device pair` driven in a pseudo terminal (Python's `pty`) against a monadd in test mode with
+  a temporary `MONAD_HOME`, and a test phone: the code, the link, the minutes, the phone's name, a
+  wrong entry, the right one, the phone collecting its token and reading the machine; Ctrl-C while
+  waiting and at the digits (exit 130, the pairing cancelled in monadd); `monad device list`. From
+  source first, and with the compiled binaries at the end (Gates).
+- Not run, by rule: `tailscale serve`, `cert` and `funnel`. `expose` and `unexpose` ran only against a
+  fake tailscale whose JSON copies the shape of `tailscale status --json` and `tailscale serve status
+  --json` as Tailscale 1.106 prints them. The serve commands' syntax is from Tailscale's documentation.
+
+### What a user of monad will notice
+
+- `monad device ...`, and in `monad --help` its five commands.
+- With no phone paired and no pairing open, nothing changes: no second port is open.
+- The master listener refuses a request whose Host is not loopback with its port, and any request with
+  `Origin` or `Sec-Fetch-Site`: a web page in a local browser cannot reach monadd any more, even with the
+  token. No client of monad sends either header.
+- A monadd from before this milestone answers `monad device` with 404; `monad device pair` then says to
+  run `monad daemon stop`.
+
+### Tests
+
+New: `packages/protocol/test/app.test.ts`, `packages/engine/test/devices.test.ts`, `app-config.test.ts`,
+`master-guard.test.ts`, `apps/daemon/test/app-units.test.ts`, `app-pairing.test.ts`, `app-server.test.ts`,
+`app-door.test.ts`, `apps/cli/test/qr.test.ts`, `device-expose.test.ts`, `device-pair.test.ts`. Decision
+record 0014 says what each covers. The test phone (`apps/daemon/test/fixtures/test-phone.ts`) and the fake
+tailscale (`apps/cli/test/fixtures/fake-tailscale.ts`) are for later milestones too.
+
+### Limits that remain
+
+- Not reviewed yet. The brief asks for a review by an agent that did not write the code and that looks
+  for a way through, before the last round; the bar is in the brief's milestone table.
+- Never run on Windows: the taken-port tests rely on `EADDRINUSE` from a second bind under Bun there, and
+  the test-mode refusal by `HOME` is skipped on win32. CI will tell.
+- Never run through the real `tailscale serve`: the Host it passes on, its `Tailscale-User-Login` and
+  `Tailscale-Funnel-Request` headers, and whether the stream passes without delay (the milestone's last
+  "done when") are unchecked. So are `tailscale serve --https=7443 off` and the certificate wait.
+- The key kind is the phone's word: without App Attest, a software key that says "secure-enclave" is
+  accepted outside test mode.
+- A terminal that draws block elements from its font rather than filling the cell can leave light lines
+  between rows; drawn that way with Menlo, zxing-cpp read only some of the codes. The link under the code
+  is the way then.
+- Digits typed before the prompt is back (after a wrong entry) are echoed twice, once by the terminal and
+  once by the prompt. Only the person's own input is shown.
+
+### Human steps
+
+- Before the pull request: the adversarial review above, then the pull request based on main, green on
+  Ubuntu, macOS and Windows.
+- To use it: stop the running monadd with the CLI installed now (`monad daemon stop`), install the new
+  binaries, then `monad device expose` on the computer. It names the machine and asks; only the owner
+  answers. Only the owner, never an agent, types the digits of a pairing on a real monadd.
+- The live check of the milestone, once the owner has run `monad device expose` on a computer: a monadd
+  in test mode with a temporary `MONAD_HOME` and a free `--app-port`, `monad device expose --app-port
+  <that port>` with the same `MONAD_HOME`, a test phone that pairs over `https://<name>:7443` and opens
+  the stream, the time from each keepalive written to it read, then `monad device unexpose`.
+
+# R1
 
 ## R1 units
 
