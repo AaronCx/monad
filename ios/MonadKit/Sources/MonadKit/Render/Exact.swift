@@ -1,24 +1,48 @@
 /// Text of a command or a path as it really is. A character that shows nothing, or that turns the text around it, is written
 /// out, so that what a person allows is what they read. The command line does the same.
+///
+/// Letters of scripts that are written from the right would be drawn in another order than they are in: `cp a b` with two
+/// Hebrew names reads as `cp b a`. A line with such letters is laid out from the left, one letter after the other.
 public enum Exact {
     public static func shown(_ text: String) -> String {
         var out = ""
+        var line = ""
+        var isMixed = false
+        func endLine() {
+            out += isMixed ? "\u{202D}\(line)\u{202C}" : line
+            (line, isMixed) = ("", false)
+        }
         for scalar in text.unicodeScalars {
             switch scalar {
-            case "\n", "\t": out.unicodeScalars.append(scalar)
-            case _ where isHidden(scalar): out += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
-            default: out.unicodeScalars.append(scalar)
+            case "\n":
+                endLine()
+                out += "\n"
+            case "\t": line.unicodeScalars.append(scalar)
+            case _ where isHidden(scalar): line += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            default:
+                isMixed = isMixed || isFromTheRight(scalar)
+                line.unicodeScalars.append(scalar)
             }
         }
+        endLine()
         return out
     }
 
     private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
+        if scalar.properties.isDefaultIgnorableCodePoint { return true }
+        return switch scalar.properties.generalCategory {
         case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned: true
         case .spaceSeparator: scalar != " "
-        // Letters that are drawn as nothing.
-        default: [0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x034F, 0x17B4, 0x17B5].contains(scalar.value) || scalar.properties.isVariationSelector
+        // Drawn as nothing: an empty pattern of Braille, a place for an object, a note without a head, a filler.
+        default: [0x2800, 0xFFFC, 0x1D159, 0x16FE4].contains(scalar.value)
+        }
+    }
+
+    /// The blocks that Unicode keeps for such scripts, with their digits.
+    private static func isFromTheRight(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: true
+        default: false
         }
     }
 }
