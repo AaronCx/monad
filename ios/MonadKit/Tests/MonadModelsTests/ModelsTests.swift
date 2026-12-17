@@ -137,7 +137,13 @@ import Testing
         #expect(text("2026-12-13T09:05:00Z") == "Sun")
         #expect(text("2026-11-03T09:05:00Z").contains("Nov"))
         #expect(text("nonsense") == "")
+        #expect(Ago.since("2026-12-16T19:56:00Z", now: now, calendar: calendar) == "4 min ago")
+        #expect(Ago.since("2026-12-13T09:05:00Z", now: now, calendar: calendar) == "on Sun")
+        #expect(Ago.until("2026-12-18T17:10:00Z", now: now, calendar: calendar).hasPrefix("Fri at "))
     }
+
+    @Test(arguments: [("**256 tiles.** Above that", "256 tiles. Above that"), ("**256 tiles. Above", "256 tiles. Above"), ("- a `b`\n- c", "a b c"), ("# T\n\n| a | b |\n|---|---|\n| 1 | 2 |", "T a b 1 2"), ("plain", "plain")])
+    func aLineHasNoMarks(text: String, plain: String) { #expect(MarkdownDocument(text).plain == plain) }
 }
 
 @MainActor @Suite struct ConversationTests {
@@ -275,6 +281,55 @@ import Testing
         await talk.jumpToEnd()
         #expect(talk.items.last?.id == newest && talk.isAtEnd)
         await talk.close()
+        await app.becomeInactive()
+    }
+
+    /// When the phone is folded, the new screen comes before the old one goes.
+    @Test func foldingDoesNotCloseTheConversation() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await talk.open()
+        await talk.close()
+        #expect(talk.link == .live)
+        await studio.work(on: "more", in: session)
+        try await eventually("the answer") { talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: more"] }
+        await talk.close()
+        #expect(talk.link == .connecting)
+        // The old one goes first, and the new one comes at once.
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        async let closing: Void = talk.close()
+        await talk.open()
+        await closing
+        try await eventually("live") { talk.link == .live }
+        await talk.close()
+        await app.becomeInactive()
+    }
+
+    /// Away for a moment and back before everything has ended.
+    @Test func comingBackAtOnce() async throws {
+        let machines = (1...4).map { FakeMachine(name: "M\($0)") }
+        let app = AppModel(environment(machines))
+        await app.load()
+        for machine in machines {
+            let key = SoftwareKey()
+            try await app.add(machine.device(named: "x", key: key), name: machine.name, key: key)
+        }
+        for _ in 0..<20 {
+            async let leaving: Void = app.becomeInactive()
+            async let coming: Void = app.becomeActive()
+            _ = await (leaving, coming)
+        }
+        try await eventually("all of them") { app.machines.allSatisfy { $0.reach == .online } }
+        for machine in machines { await machine.tell("new") }
+        for (machine, model) in zip(machines, app.machines) {
+            await machine.set(state: .running, of: machine.tell("later"))
+            try await eventually("news of \(model.name)") { model.sessions.contains { $0.title == "later" } }
+        }
         await app.becomeInactive()
     }
 

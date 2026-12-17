@@ -11,6 +11,7 @@ func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets()
     var backoff = Backoff()
     (backoff.first, backoff.longest) = (.milliseconds(2), .milliseconds(10))
     environment.backoff = backoff
+    environment.patience = .milliseconds(20)
     return environment
 }
 

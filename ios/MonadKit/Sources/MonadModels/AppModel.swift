@@ -10,6 +10,8 @@ public struct SessionItem: Identifiable, Equatable, Sendable {
     public var isReachable: Bool
 
     public var id: String { "\(machineId) \(summary.id)" }
+    /// What was said last, without the marks of Markdown.
+    public var line: String? { summary.lastLine.map { MarkdownDocument($0).plain } }
 }
 
 public struct SearchItem: Identifiable, Equatable, Sendable {
@@ -17,6 +19,7 @@ public struct SearchItem: Identifiable, Equatable, Sendable {
     public var machineId: String
     public var machine: String
     public var id: String { "\(machineId) \(hit.sessionId) \(hit.firstSeq)" }
+    public var snippet: String { MarkdownDocument(hit.snippet).plain }
 }
 
 /// All computers of this phone.
@@ -87,7 +90,12 @@ public final class AppModel {
     /// Nothing runs while nobody looks. The phone would end the connections anyway, and later.
     public func becomeInactive() async {
         isActive = false
-        for machine in machines { await machine.stop() }
+        for machine in machines {
+            // Someone can be back before all of them have ended.
+            if isActive { return }
+            await machine.stop()
+            if isActive { machine.start() }
+        }
     }
 
     public func networkChanged() async {
@@ -147,13 +155,14 @@ public final class AppModel {
 
     public var sessions: [SessionItem] {
         machines.filter { filter == nil || $0.id == filter }.flatMap { machine in
-            machine.sessions.map { SessionItem(summary: $0, machineId: machine.id, machine: machine.name, isReachable: machine.reach.isOnline || machine.reach == .connecting) }
+            machine.sessions.map { SessionItem(summary: $0, machineId: machine.id, machine: machine.name, isReachable: machine.reach.isHopeful) }
         }.sorted { ($0.summary.pinned ? 1 : 0, $0.summary.lastActiveAt, $0.id) > ($1.summary.pinned ? 1 : 0, $1.summary.lastActiveAt, $1.id) }
     }
 
-    /// Of all computers, whatever the filter says: a question waits for a person. The one that waits longest first.
+    /// Of all computers, whatever the filter says: a question waits for a person. The one that waits longest first. None of
+    /// a computer that is out of reach, because it could not be answered.
     public var questions: [QuestionItem] {
-        machines.flatMap(\.questionItems).sorted { ($0.question.askedAt, $0.id) < ($1.question.askedAt, $1.id) }
+        machines.filter(\.reach.isHopeful).flatMap(\.questionItems).sorted { ($0.question.askedAt, $0.id) < ($1.question.askedAt, $1.id) }
     }
 
     public func machine(_ id: String) -> MachineModel? { machines.first { $0.id == id } }

@@ -5,7 +5,6 @@ import SwiftUI
 struct NeedsYouScreen: View {
     var app: AppModel
     var open: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
@@ -19,7 +18,7 @@ struct NeedsYouScreen: View {
                             Button("Open") { open("\(item.machineId) \(item.question.sessionId)") }.font(.subheadline)
                         }
                         .padding(.horizontal, Look.Gap.hair)
-                        PermissionCard(item: item, waited: Ago.text(item.question.askedAt, now: app.environment.now()), tallest: 140) { yes, note in
+                        PermissionCard(item: item, waited: Ago.text(item.question.askedAt, now: app.environment.now()), tallest: 220) { yes, note in
                             await app.machine(item.machineId)?.answer(item, yes: yes, note: note)
                         }
                     }
@@ -30,14 +29,13 @@ struct NeedsYouScreen: View {
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Needs you")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
+        .closeButton()
     }
 }
 
 struct NewSessionScreen: View {
     @State var new: NewSessionModel
     var open: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
@@ -119,7 +117,7 @@ struct NewSessionScreen: View {
         }
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
+        .closeButton()
         .task { await new.load() }
     }
 
@@ -222,7 +220,7 @@ struct PairScreen: View {
         }
         .navigationTitle("Add a computer")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
+        .closeButton()
         .alert("The link from the computer", isPresented: $isPasting) {
             TextField("monad-pair://", text: $link)
             Button("Continue") { Task { await pairing.take(link) } }

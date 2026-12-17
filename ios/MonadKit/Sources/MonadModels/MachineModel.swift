@@ -26,6 +26,8 @@ public final class MachineModel: Identifiable {
         case unpaired
 
         public var isOnline: Bool { self == .online }
+        /// Nothing speaks against it.
+        public var isHopeful: Bool { self == .online || self == .connecting }
     }
 
     public let id: String
@@ -44,11 +46,14 @@ public final class MachineModel: Identifiable {
     let store: MachineStore
     private let environment: AppEnvironment
     private let transport: any Transport
-    private var loop: Task<Void, Never>?
-    private var stream: ReconnectingStream<ContinuousClock>?
-    private var next: String?
-    private var lastSeen: Date?
-    private var conversations: [String: Weak] = [:]
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var losing: Task<Void, Never>?
+    @ObservationIgnored private var lastFailure: MachineFailure?
+    @ObservationIgnored private var stream: ReconnectingStream<ContinuousClock>?
+    @ObservationIgnored private var next: String?
+    @ObservationIgnored private var lastSeen: Date?
+    /// A view asks for one while it is drawn, so it must not be told when they change.
+    @ObservationIgnored private var conversations: [String: Weak] = [:]
     private struct Weak { weak var model: ConversationModel? }
 
     init?(_ saved: SavedMachine, store: MachineStore, environment: AppEnvironment) {
@@ -75,6 +80,8 @@ public final class MachineModel: Identifiable {
         let loop = loop
         self.loop = nil
         loop?.cancel()
+        losing?.cancel()
+        losing = nil
         await stream?.stop()
         await loop?.value
     }
@@ -111,7 +118,30 @@ public final class MachineModel: Identifiable {
     }
 
     private func lose(_ failure: MachineFailure) {
-        reach = failure == .unpaired ? .unpaired : .off(since: lastSeen, failure)
+        lastFailure = failure
+        if failure == .unpaired {
+            losing?.cancel()
+            losing = nil
+            reach = .unpaired
+        } else if reach.isHopeful {
+            // Most breaks are over before anyone has to know. It counts from the first try that failed.
+            reach = .connecting
+            if losing != nil { return }
+            losing = Task { [patience = environment.patience] in
+                try? await Task.sleep(for: patience)
+                if Task.isCancelled { return }
+                losing = nil
+                if let lastFailure { reach = .off(since: lastSeen, lastFailure) }
+            }
+        } else {
+            reach = .off(since: lastSeen, failure)
+        }
+    }
+
+    private func found() {
+        losing?.cancel()
+        losing = nil
+        (reach, lastSeen) = (.online, environment.now())
     }
 
     /// Everything anew.
@@ -126,7 +156,7 @@ public final class MachineModel: Identifiable {
             let ids = Set(page.sessions.map(\.id))
             sessions = sorted(page.sessions + sessions.filter { known in oldest.map { known.lastActiveAt < $0 } ?? false && !ids.contains(known.id) })
             (questions, unreadable) = (list.questions.sorted { $0.seq < $1.seq }, page.unreadable + list.unreadable)
-            (reach, lastSeen) = (.online, environment.now())
+            found()
             try? await store.save(page.sessions)
         } catch {
             if !Task.isCancelled { lose(error) }
@@ -141,7 +171,7 @@ public final class MachineModel: Identifiable {
     }
 
     private func take(_ event: MachineEvent) async {
-        (reach, lastSeen) = (.online, environment.now())
+        found()
         switch event {
         case .hello(let machineId):
             if machineId != id { lose(.unpaired) }

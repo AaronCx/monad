@@ -131,8 +131,10 @@ struct PermissionCard: View {
 
     private func notWhole(_ card: QuestionCard) -> some View {
         Label {
-            Text(card.hasMore ? "This version of the app cannot show all of it. It can be allowed on \(machine)." : "Too long to show whole. It can be allowed on \(machine).")
-            if let missing = card.missing { Text(verbatim: Exact.shown(missing)) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(card.hasMore ? "This version of the app cannot show all of it. It can be allowed on \(machine)." : "Too long to show whole. It can be allowed on \(machine).")
+                if let missing = card.missing { Text("Not shown: \(Exact.shown(missing))").foregroundStyle(Look.quiet) }
+            }
         } icon: {
             Image(systemName: "scissors")
         }

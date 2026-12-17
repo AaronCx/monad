@@ -7,7 +7,10 @@ struct ChatScreen: View {
     /// Rows that the person opened.
     @State private var opened: Set<Int64> = []
     @State private var position = ScrollPosition(idType: Int64.self)
-    @State private var isAtBottom = true
+    /// It follows the end until the person scrolls away from it.
+    @State private var isFollowing = true
+    @State private var isTouched = false
+    @State private var isNearTop = false
     @State private var sheet: Sheet?
     @FocusState private var isWriting: Bool
     @Environment(\.dynamicTypeSize) private var type
@@ -23,14 +26,14 @@ struct ChatScreen: View {
     }
 
     private var activity: StateRing.Activity {
-        talk.machine.reach.isOnline || talk.machine.reach == .connecting ? talk.summary?.state.activity ?? .idle : .off
+        talk.machine.reach.isHopeful ? talk.summary?.state.activity ?? .idle : .off
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !talk.isAtStart, !talk.items.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity).padding().onAppear { Task { await talk.loadOlder() } }
+                    ProgressView().frame(maxWidth: .infinity).padding()
                 }
                 ForEach(Array(talk.items.enumerated()), id: \.element.id) { index, item in
                     let isStep = isStep(index)
@@ -50,12 +53,24 @@ struct ChatScreen: View {
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
         // While someone reads further up, nothing moves under their eyes.
-        .defaultScrollAnchor(isAtBottom ? .bottom : .top, for: .sizeChanges)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height - $0.contentOffset.y - $0.containerSize.height + $0.contentInsets.bottom < 80 } action: { isAtBottom = $1 }
+        .defaultScrollAnchor(isFollowing ? .bottom : .top, for: .sizeChanges)
+        .onScrollPhaseChange { _, phase in isTouched = phase == .interacting || phase == .decelerating || phase == .tracking }
+        // Not only new words move the end: a question takes room below, the keyboard comes, the phone is folded.
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.contentOffset.y - $0.containerSize.height + $0.contentInsets.bottom } action: { _, left in
+            if isTouched {
+                isFollowing = left < 80
+            } else if isFollowing, left > 1 {
+                position.scrollTo(edge: .bottom)
+            }
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
+        // Once for each first row that comes near, so a page that is shorter than the screen brings the next.
+        .task(id: Top(isNear: isNearTop, first: talk.items.first?.id)) { if isNearTop, talk.items.first != nil { await loadOlder() } }
         .scrollDismissesKeyboard(.interactively)
         .background { Look.page.ignoresSafeArea() }
         .overlay { if talk.isEmpty, talk.items.isEmpty { empty } }
         .overlay(alignment: .top) { connection }
+        .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.
@@ -91,6 +106,18 @@ struct ChatScreen: View {
         .onDisappear { Task { await talk.close() } }
     }
 
+    private struct Top: Equatable {
+        var isNear: Bool
+        var first: Int64?
+    }
+
+    /// What is on screen stays where it is, and the older rows are above it.
+    private func loadOlder() async {
+        let top = position.viewID(type: Int64.self) ?? talk.items.first?.id
+        await talk.loadOlder()
+        if let top, !isFollowing { position.scrollTo(id: top, anchor: .top) }
+    }
+
     private func isStep(_ index: Int) -> Bool { talk.items.indices.contains(index) && talk.items[index].row.call != nil }
 
     @ViewBuilder private var empty: some View {
@@ -123,19 +150,24 @@ struct ChatScreen: View {
 
     // MARK: Below
 
+    @ViewBuilder private var down: some View {
+        // With a question and very large letters there is no room for it.
+        if !isFollowing || !talk.isAtEnd, talk.questions.isEmpty || !type.isAccessibilitySize {
+            Button("To the newest", systemImage: "arrow.down") {
+                Task {
+                    await talk.jumpToEnd()
+                    isFollowing = true
+                    withAnimation { position.scrollTo(edge: .bottom) }
+                }
+            }
+            .labelStyle(.iconOnly).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
+            .frame(width: 40, height: 40).background(Look.raised, in: .circle).overlay { Circle().strokeBorder(Look.line) }
+            .padding(Look.Gap.large)
+        }
+    }
+
     private var foot: some View {
         VStack(spacing: Look.Gap.small) {
-            if !isAtBottom || !talk.isAtEnd {
-                Button("To the newest", systemImage: "arrow.down") {
-                    Task {
-                        await talk.jumpToEnd()
-                        withAnimation { position.scrollTo(edge: .bottom) }
-                    }
-                }
-                .labelStyle(.iconOnly).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
-                .frame(width: 36, height: 36).background(Look.raised, in: .circle).overlay { Circle().strokeBorder(Look.line) }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
             if let problem = talk.problem { ProblemLine(text: problem) }
             ForEach(talk.questions.prefix(1)) { item in
                 PermissionCard(item: item) { yes, note in await talk.machine.answer(item, yes: yes, note: note) }.id(item.id)
@@ -242,7 +274,7 @@ struct CommandsScreen: View {
             .listRowBackground(Look.raised)
         }
         .scrollContentBackground(.hidden).background { Look.page.ignoresSafeArea() }
-        .navigationTitle("Commands").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Commands").navigationBarTitleDisplayMode(.inline).closeButton()
     }
 }
 
@@ -287,7 +319,7 @@ struct SessionScreen: View {
             .padding(Look.Gap.large)
         }
         .background { Look.page.ignoresSafeArea() }
-        .navigationTitle("Session").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Session").navigationBarTitleDisplayMode(.inline).closeButton()
         .onAppear { title = talk.summary?.title ?? "" }
     }
 
@@ -329,7 +361,7 @@ struct ChangesScreen: View {
             .padding(Look.Gap.large)
         }
         .background { Look.page.ignoresSafeArea() }
-        .navigationTitle("Changes").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Changes").navigationBarTitleDisplayMode(.inline).closeButton()
         .refreshable { await changes.load() }
         .task { await changes.load() }
     }

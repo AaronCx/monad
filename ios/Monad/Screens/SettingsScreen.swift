@@ -9,7 +9,6 @@ struct SettingsScreen: View {
     @State private var removing: MachineModel?
     @State private var problem: String?
     @AppStorage(Lock.setting) private var locks = false
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
@@ -60,7 +59,7 @@ struct SettingsScreen: View {
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
+        .closeButton()
         .confirmationDialog(
             "Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing
         ) { machine in

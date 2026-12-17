@@ -193,10 +193,26 @@ final class Demo {
 
 /// `-demo YES`: the app, to be used, without a computer.
 struct DemoScreen: View {
-    @State private var demo = Demo()
+    @State private var demo = Demo(pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45))
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        RootView(app: demo.app).task { await demo.start() }
+        RootView(app: demo.app)
+            .task {
+                await demo.start()
+                // A conversation with a past, for those who scroll.
+                if UserDefaults.standard.bool(forKey: "long") {
+                    await demo.studio.tell("A long talk", project: "atlas", turns: (1...400).map { ("Question \($0)", [.say("Answer \($0).")]) })
+                    await demo.app.machines.first?.refresh()
+                }
+            }
+            .onChange(of: phase) { _, now in
+                switch now {
+                case .active: Task { await demo.app.becomeActive() }
+                case .background: Task { await demo.app.becomeInactive() }
+                default: break
+                }
+            }
     }
 }
 #endif

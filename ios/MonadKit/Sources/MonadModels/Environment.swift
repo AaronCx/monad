@@ -14,6 +14,8 @@ public struct AppEnvironment: Sendable {
     public var handle: @Sendable (_ key: any DeviceKey) -> Data
     public var phoneName: String
     public var backoff = Backoff()
+    /// How long a computer can be silent before it counts as out of reach. A short break is none.
+    public var patience: Duration = .seconds(4)
     /// Between two looks at what cannot be pushed.
     public var now: @Sendable () -> Date = { .now }
 
@@ -66,15 +68,24 @@ public enum Ago {
         if seconds < 60 { return "now" }
         if seconds < 3600 { return "\(Int(seconds / 60)) min" }
         var style = Date.FormatStyle(timeZone: calendar.timeZone)
-        if calendar.isDate(date, inSameDayAs: now) { return date.formatted(style.hour(.twoDigits(amPM: .abbreviated)).minute()) }
+        if calendar.isDate(date, inSameDayAs: now) { return date.formatted(style.hour(.defaultDigits(amPM: .abbreviated)).minute()) }
         style = Date.FormatStyle(timeZone: calendar.timeZone)
         return seconds < 6 * 86400 ? date.formatted(style.weekday(.abbreviated)) : date.formatted(style.day().month(.abbreviated))
+    }
+
+    /// In a sentence: "just now", "4 min ago", "at 14:20", "on Mon".
+    public static func since(_ time: String, now: Date, calendar: Calendar = .current) -> String {
+        let text = text(time, now: now, calendar: calendar)
+        guard let date = parse(time) else { return text }
+        if text == "now" { return "just now" }
+        if text.hasSuffix(" min") { return "\(text) ago" }
+        return calendar.isDate(date, inSameDayAs: now) ? "at \(text)" : "on \(text)"
     }
 
     /// When something will be: "at 23:40", "Fri at 09:00". The words as they came when they are no time.
     public static func until(_ time: String, now: Date, calendar: Calendar = .current) -> String {
         guard let date = parse(time) else { return "at \(time)" }
-        let clock = date.formatted(Date.FormatStyle(timeZone: calendar.timeZone).hour(.twoDigits(amPM: .abbreviated)).minute())
+        let clock = date.formatted(Date.FormatStyle(timeZone: calendar.timeZone).hour(.defaultDigits(amPM: .abbreviated)).minute())
         if calendar.isDate(date, inSameDayAs: now) { return "at \(clock)" }
         let isNear = date.timeIntervalSince(now) < 6 * 86400
         let style = Date.FormatStyle(timeZone: calendar.timeZone)

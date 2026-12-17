@@ -61,6 +61,19 @@ public struct MarkdownDocument: Sendable {
 
     public var blocks: [MarkdownBlock] { finished + open }
 
+    /// The words without the marks, in one line: for a list, and for a text that was cut somewhere.
+    public var plain: String {
+        let words = blocks.map { block in
+            if case .table(let header, let rows) = block.kind {
+                ([header] + rows).joined().map { String($0.characters) }.joined(separator: " ")
+            } else {
+                String(block.text.characters)
+            }
+        }
+        // What was cut has marks that nothing closes.
+        return words.joined(separator: " ").replacing("**", with: "").replacing("`", with: "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     /// Takes the whole text as it is now. When it continues the last one, only the new part is worked on.
     public mutating func update(to text: String) {
         // A carriage return and a line feed are one character in Swift, and no line end to what is below.

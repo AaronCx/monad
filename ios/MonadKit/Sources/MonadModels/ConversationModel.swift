@@ -50,13 +50,15 @@ public final class ConversationModel: Identifiable {
 
     private let backoff: Backoff
     private let renderer = Renderer()
-    private var window = TranscriptWindow()
-    private var rendered: [Int64: ConversationItem] = [:]
-    private var feed: SessionFeed<ContinuousClock>?
-    private var loop: Task<Void, Never>?
-    private var keeping: Task<Void, Never>?
-    private var isDraftLoaded = false
-    private var isLoadingOlder = false
+    @ObservationIgnored private var window = TranscriptWindow()
+    @ObservationIgnored private var rendered: [Int64: ConversationItem] = [:]
+    @ObservationIgnored private var feed: SessionFeed<ContinuousClock>?
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var keeping: Task<Void, Never>?
+    @ObservationIgnored private var isDraftLoaded = false
+    @ObservationIgnored private var isLoadingOlder = false
+    /// How many screens show it. When the phone is folded or unfolded, the new one is there before the old one goes.
+    @ObservationIgnored private var screens = 0
 
     init(session: String, machine: MachineModel, backoff: Backoff) {
         self.session = session
@@ -65,7 +67,8 @@ public final class ConversationModel: Identifiable {
     }
 
     public var summary: SessionSummary? { machine.summary(of: session) }
-    public var questions: [QuestionItem] { machine.questionItems.filter { $0.question.sessionId == session } }
+    /// None while the computer is out of reach: they could not be answered.
+    public var questions: [QuestionItem] { machine.reach.isHopeful ? machine.questionItems.filter { $0.question.sessionId == session } : [] }
 
     /// A message can be sent: it goes out now, or when the turn ends.
     public var isWorking: Bool { [.running, .waiting].contains(summary?.state) }
@@ -74,14 +77,16 @@ public final class ConversationModel: Identifiable {
 
     // MARK: On screen
 
+    /// Each `open` goes with a `close`.
     public func open() async {
+        screens += 1
         guard loop == nil else { return }
         if !isDraftLoaded {
             let kept = (try? await machine.store.draft(for: session)) ?? ""
             if draft.isEmpty { draft = kept }
             isDraftLoaded = true
         }
-        guard loop == nil else { return }
+        guard loop == nil, screens > 0 else { return }
         let feed = SessionFeed(session: session, source: machine.client, store: machine.store, clock: ContinuousClock(), backoff: backoff)
         self.feed = feed
         loop = Task {
@@ -91,6 +96,8 @@ public final class ConversationModel: Identifiable {
     }
 
     public func close() async {
+        screens = max(0, screens - 1)
+        guard screens == 0 else { return }
         let feed = feed
         (self.feed, loop) = (nil, nil)
         await feed?.stop()

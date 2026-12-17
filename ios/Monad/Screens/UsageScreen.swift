@@ -6,7 +6,6 @@ import SwiftUI
 /// What was used: of the plan, and in tokens.
 struct UsageScreen: View {
     @State var usage: UsageModel
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
@@ -26,7 +25,7 @@ struct UsageScreen: View {
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
+        .closeButton()
         .refreshable { await usage.load() }
         .task(id: usage.span) { await usage.load() }
     }
@@ -36,7 +35,7 @@ struct UsageScreen: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Claude plan").font(.headline).foregroundStyle(Look.ink)
                 Spacer()
-                if let read = limits.readAt { Text("as of \(Ago.text(read, now: usage.now))").font(.caption).foregroundStyle(Look.quiet) }
+                if let read = limits.readAt { Text(Ago.since(read, now: usage.now)).font(.caption).foregroundStyle(Look.quiet) }
             }
             ForEach(limits.windows) { window in
                 let isNearlyGone = window.usedPercent >= 90

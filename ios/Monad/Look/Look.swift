@@ -90,6 +90,19 @@ extension View {
     }
 }
 
+private struct CloseButton: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content.toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
+    }
+}
+
+extension View {
+    /// Every sheet is closed in the same way.
+    func closeButton() -> some View { modifier(CloseButton()) }
+}
+
 /// The paint. It is behind no text, no code and no question. Scripts/marble.swift makes it.
 struct Marble: View {
     /// Everyone with the same name gets the same piece of it.

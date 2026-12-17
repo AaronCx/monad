@@ -11,6 +11,7 @@ struct HomeScreen: View {
     @State private var problem: String?
     @State private var renaming: SessionItem?
     @State private var title = ""
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         Group {
@@ -39,7 +40,8 @@ struct HomeScreen: View {
 
     /// From the upper edge of the screen, and gone before the title begins.
     private var band: some View {
-        Marble(name: "home", flows: true, enlarged: 1.3).frame(height: 124).clipped()
+        // Beside a conversation the title is in the bar, so it is gone before that.
+        Marble(name: "home", flows: true, enlarged: 1.3).frame(height: width == .regular ? 66 : 124).clipped()
             .mask { LinearGradient(stops: [.init(color: .black, location: 0.25), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
     }
 
@@ -85,7 +87,7 @@ struct HomeScreen: View {
                 Button { app.filter = nil } label: { Chip(text: "All", isOn: app.filter == nil) }
                 ForEach(app.machines) { machine in
                     Button { app.filter = machine.id } label: {
-                        Chip(text: machine.name, symbol: machine.reach.isOnline || machine.reach == .connecting ? "desktopcomputer" : "moon.zzz", isOn: app.filter == machine.id)
+                        Chip(text: machine.name, symbol: machine.reach.isHopeful ? "desktopcomputer" : "moon.zzz", isOn: app.filter == machine.id)
                     }
                 }
             }
@@ -139,7 +141,7 @@ struct HomeScreen: View {
             Button { selection = "\(item.machineId) \(item.hit.sessionId)" } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.hit.title ?? "New session").font(.body.weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1)
-                    Text(marked(item.hit.snippet)).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(3)
+                    Text(marked(item.snippet)).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(3)
                     Text(verbatim: item.machine).font(.caption.monospaced()).foregroundStyle(Look.quiet)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -185,7 +187,7 @@ struct MachineNotice: View {
             }
         case .off(_, let failure):
             notice("\(machine.name) cannot be reached", "moon.zzz") {
-                Text(Words.of(failure, machine.name))
+                if case .unreachable = failure { Text("Is it awake, and is Tailscale on here and there?") } else { Text(Words.of(failure, machine.name)) }
                 Button("Try again") { Task { await machine.networkChanged() } }.fontWeight(.semibold).foregroundStyle(Look.act)
             }
         }
@@ -244,7 +246,7 @@ struct SessionRow: View {
                     if item.summary.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Look.quiet) }
                     Text(Ago.text(item.summary.lastActiveAt, now: now)).font(.fact).foregroundStyle(activity == .waiting ? Look.waitsText : Look.quiet)
                 }
-                if let line = item.summary.lastLine { Text(line).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(2) }
+                if let line = item.line { Text(line).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(2) }
                 Text(verbatim: facts).font(.caption.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
             }
         }
