@@ -132,15 +132,38 @@ export type KeyKind = z.infer<typeof KeyKindSchema>;
 const TEXT_DIRECTION = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
 
 /**
+ * Characters that show as nothing: Unicode's default ignorables (zero width spaces and joiners, the soft
+ * hyphen, word joiners, fillers, variation selectors, tags). A name with one looks the same as the name without
+ * it, so a phone could pass for another one in `monad device pair` and `monad device list`.
+ */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
+
+/**
+ * Emoji, which are made of two of them: pictographs, each with its variation selectors and skin tones, joined
+ * by zero width joiners, and keycaps. They are taken out whole before INVISIBLE looks, so the joiners and
+ * selectors inside an emoji pass and the same characters anywhere else do not. Matched forwards only: Bun
+ * 1.3.10 finds no pictograph outside the Basic Multilingual Plane in a lookbehind (measured).
+ */
+const EMOJI =
+  /\p{Extended_Pictographic}(?:[\u{fe0e}\u{fe0f}]|\p{Emoji_Modifier})*(?:\u{200d}\p{Extended_Pictographic}(?:[\u{fe0e}\u{fe0f}]|\p{Emoji_Modifier})*)*|[#*0-9]\u{fe0f}\u{20e3}/gu;
+
+/**
  * A name as a person reads it: NFC, white space runs (line breaks included) made one space, trimmed. Undefined
- * when what is left is empty, longer than `max` characters (code points), or holds a control or text-direction
- * character. Nothing is dropped silently: a name either reads as it came or is refused.
+ * when what is left is empty, longer than `max` characters (code points), or holds a control, text-direction or
+ * invisible character (other than inside an emoji). Nothing is dropped silently: a name either reads as it came
+ * or is refused.
  */
 export function cleanDisplayName(raw: string, max: number): string | undefined {
   // \s holds every Unicode space and both line and paragraph separators.
   const name = raw.normalize("NFC").replace(/\s+/gu, " ").trim();
   const length = Array.from(name).length;
-  if (length < 1 || length > max || /\p{Cc}/u.test(name) || TEXT_DIRECTION.test(name)) {
+  if (
+    length < 1 ||
+    length > max ||
+    /\p{Cc}/u.test(name) ||
+    TEXT_DIRECTION.test(name) ||
+    INVISIBLE.test(name.replace(EMOJI, ""))
+  ) {
     return undefined;
   }
   return name;
@@ -155,7 +178,7 @@ function displayNameSchema(max: number) {
       if (name === undefined) {
         ctx.addIssue({
           code: "custom",
-          message: `expected 1 to ${max} characters, no control or text-direction characters`,
+          message: `expected 1 to ${max} characters, no control, text-direction or invisible characters`,
         });
         return z.NEVER;
       }

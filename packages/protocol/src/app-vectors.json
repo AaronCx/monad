@@ -252,6 +252,26 @@
       {
         "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      {
+        "raw": "\u2764\ufe0f Duo",
+        "name": "\u2764\ufe0f Duo"
+      },
+      {
+        "raw": "Kim \ud83d\udc69\ud83c\udffd\u200d\ud83d\udcbb",
+        "name": "Kim \ud83d\udc69\ud83c\udffd\u200d\ud83d\udcbb"
+      },
+      {
+        "raw": "Pride \ud83c\udff3\ufe0f\u200d\ud83c\udf08",
+        "name": "Pride \ud83c\udff3\ufe0f\u200d\ud83c\udf08"
+      },
+      {
+        "raw": "Key 1\ufe0f\u20e3",
+        "name": "Key 1\ufe0f\u20e3"
+      },
+      {
+        "raw": "Flag \ud83c\udde9\ud83c\uddea",
+        "name": "Flag \ud83c\udde9\ud83c\uddea"
       }
     ],
     "invalid": [
@@ -261,7 +281,14 @@
       "phone\u202ekcab",
       "bell\u0007",
       "rtl\u200fmark",
-      "nul\u0000"
+      "nul\u0000",
+      "Kim\u200bs iPhone",
+      "Kim\u2060s iPhone",
+      "Kim\u00ads iPhone",
+      "Kim\udb40\udc41s iPhone",
+      "Kim\u200ds iPhone",
+      "K\ufe0fim's iPhone",
+      "\u3164"
     ]
   }
 }

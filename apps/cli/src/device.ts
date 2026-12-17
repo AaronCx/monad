@@ -130,7 +130,7 @@ export async function revokeDevice(control: PairingControl, terminal: Terminal, 
 function setMachineName(raw: string): string {
   const parsed = MachineNameSchema.safeParse(raw);
   if (!parsed.success) {
-    throw new Error("--name needs 1 to 64 characters, no control or text-direction characters");
+    throw new Error("--name needs 1 to 64 characters, no control, text-direction or invisible characters");
   }
   const path = appConfigPath();
   const config = ensureAppConfig(path);

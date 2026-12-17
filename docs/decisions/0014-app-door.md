@@ -129,7 +129,10 @@ One pairing at a time, in memory only, for five minutes (`pairing.ts`).
    bytes. No lasting key is in it.
 2. The phone sends the pairing id, the secret, its name, its P-256 public key and the key's kind to
    `POST /app/v1/pair`. The name is cleaned (NFC, white space runs made one space, trimmed) and must then be 1
-   to 40 characters (code points) without a control or text-direction character; nothing is dropped silently.
+   to 40 characters (code points) without a control or text-direction character, and without an invisible one
+   (Unicode's default ignorables, such as zero width spaces and joiners, soft hyphens and tags) outside an
+   emoji, which is made of some of them; nothing is dropped silently. A name with an invisible character
+   looks the same as one without, so a phone could pass for another one at the computer.
    The key is X9.63 uncompressed, base64url, and must be a point on the curve (checked with the curve
    equation, not left to a library). `keyKind` is "secure-enclave" or "software"; "software" is refused
    outside test mode, without using up the pairing.
