@@ -1,6 +1,6 @@
 name: Look
 
-# Pictures of the app's screens with invented data, as files of the run. Not a check.
+# The app on computers that are not there: used as a person uses it, and drawn into pictures, which are files of the run.
 on:
   workflow_dispatch:
   push:
@@ -43,9 +43,19 @@ jobs:
       - name: Build
         run: |
           set -o pipefail; make build | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
+      - name: Use
+        run: set -o pipefail; make uitest | grep -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
       - name: Draw
+        if: success() || failure()
         run: scripts/gallery.sh "$RUNNER_TEMP/gallery"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: uitests
+          path: ios/build/UITests.xcresult
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure()
         with:
           name: gallery
           path: ${{ runner.temp }}/gallery

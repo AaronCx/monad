@@ -40,8 +40,24 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconFull
         GENERATE_INFOPLIST_FILE: NO
+  MonadUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Monad
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aaroncx.monad.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
 schemes:
   Monad:
     build:
       targets:
         Monad: all
+        MonadUITests: [test]
+    test:
+      targets:
+        - MonadUITests
