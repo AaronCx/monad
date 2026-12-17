@@ -16,7 +16,7 @@ function newsKey(summary: SessionSummary): string {
 }
 
 interface Pending {
-  /** What was last sent for it: a key of newsKey, or "gone". */
+  /** What was last sent for it to every stream: a key of newsKey, or "gone"; undefined when not all have it. */
   sent?: string;
   lastSentAt: number;
   timer?: ReturnType<typeof setTimeout>;
@@ -49,6 +49,14 @@ export class MachineFeed implements MachineSource {
   subscribe(listener: (news: MachineNews) => void): () => void {
     const own = (news: MachineNews) => listener(news);
     this.listeners.add(own);
+    // The new stream's snapshot is newer than what was sent of a change that waits, and the change can go back
+    // to what was sent before it is told: so its news goes to every stream whatever was sent (a double at worst).
+    // A session without a change that waits is in the snapshot as it was last sent.
+    for (const entry of this.pending.values()) {
+      if (entry.timer !== undefined) {
+        entry.sent = undefined;
+      }
+    }
     this.stopObserving ??= this.manager.observe((change) => this.changed(change.sessionId));
     return () => {
       this.listeners.delete(own);

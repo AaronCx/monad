@@ -335,7 +335,9 @@ for each of the 200 newest sessions that are not archived, then a `session` when
 (state, title, last line, context, questions, mode, marks; not the newest number or time alone), at most twice a
 second for one session and always with its last state, and `session-gone` with `{"id"}` when one is archived. One
 observer of the manager (`SessionManager.observe`) feeds all machine streams, and each summary is computed once
-for all of them (`MachineFeed`). Questions come in milestone 4.
+for all of them (`MachineFeed`). A stream that opens while a change waits to be told gets that session's next
+news whatever the others were told last, so the others may hear the same summary twice. Questions come in
+milestone 4.
 
 **The search.** `GET /app/v1/search?q=&limit=` (30 by default, 100 at most, `q` up to 4,096 characters, of which
 the search reads 1,000): first the sessions whose title has every word of the query at the start of one of its

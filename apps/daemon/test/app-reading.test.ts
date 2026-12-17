@@ -641,4 +641,52 @@ describe("the machine stream", () => {
     expect(news.at(-1)).toMatchObject({ state: "idle", lastLine: "line 299", lastSeq: s.store.newestSeq(busy.id) });
     machine.close();
   }, 30_000);
+
+  test("a stream that opens while a change waits hears the last state, also when it goes back to what was sent", async () => {
+    // A second stream at once: two phones, or one that comes back while its old stream is still open.
+    const s = setup({ feedMs: 1000 });
+    const phone = await pairedPhone(s);
+    const record = await s.manager.create({ cwd: s.home });
+    const patch = (body: unknown) => phone.send("PATCH", `/app/v1/sessions/${record.id}`, { body });
+    const pinnedOn = (stream: PhoneEventStream) => (lastOf(stream, record.id) as { pinned?: boolean } | undefined)?.pinned;
+    const a = await phone.openEvents("/app/v1/stream");
+    await waitFor(() => lastOf(a, record.id) !== undefined, "the first stream's sessions");
+    await patch({ pinned: true });
+    await waitFor(() => pinnedOn(a) === true, "the pin on the first stream");
+    // Within the second that follows: unpinned, the second stream opens and sees that, pinned again.
+    await patch({ pinned: false });
+    const b = await phone.openEvents("/app/v1/stream");
+    await waitFor(() => lastOf(b, record.id) !== undefined, "the second stream's sessions");
+    expect(pinnedOn(b)).toBe(false);
+    await patch({ pinned: true });
+    await waitFor(() => pinnedOn(b) === true, "the pin on the second stream", 5000);
+    expect(pinnedOn(a)).toBe(true);
+
+    // The same with an archive: archived, back, the third stream opens, archived again.
+    await patch({ archived: true });
+    await waitFor(() => lastOf(a, record.id) === "gone", "the first stream to hear it is gone");
+    await patch({ archived: false });
+    b.close();
+    await waitFor(() => s.door.streams.count(phone.deviceId) === 1, "the second stream to be forgotten");
+    const c = await phone.openEvents("/app/v1/stream");
+    await waitFor(() => lastOf(c, record.id) !== undefined, "the third stream's sessions");
+    await patch({ archived: true });
+    await waitFor(() => lastOf(c, record.id) === "gone", "the third stream to hear it is gone", 5000);
+    expect(lastOf(a, record.id)).toBe("gone");
+    a.close();
+    c.close();
+  }, 30_000);
 });
+
+/** The last news of session `id` on a machine stream, from its first sessions on: a summary, or "gone". */
+function lastOf(stream: PhoneEventStream, id: string): Record<string, unknown> | "gone" | undefined {
+  let last: Record<string, unknown> | "gone" | undefined;
+  for (const event of stream.events) {
+    if (event.name === "session" && JSON.parse(event.data).id === id) {
+      last = JSON.parse(event.data);
+    } else if (event.name === "session-gone" && JSON.parse(event.data).id === id) {
+      last = "gone";
+    }
+  }
+  return last;
+}
