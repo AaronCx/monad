@@ -3,7 +3,7 @@
 //
 //   swiftc -O scripts/marble.swift -o build/marble
 //   build/marble texture light|dark SIZE OUT.png    what the ring, pairing and the empty screens show
-//   build/marble icon ring|full|drop OUT.png        1024 x 1024
+//   build/marble icon ring|full any|dark|tinted OUT.png        1024 x 1024
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -116,31 +116,34 @@ func smooth(_ from: Float, _ to: Float, _ value: Float) -> Float {
     return t * t * (3 - 2 * t)
 }
 
-/// The ring around a point.
-func icon(_ kind: String) -> @Sendable (Float, Float) -> Color {
+/// The ring around a point. `look` is what iOS asks for: the usual one, the one for dark home screens, and one in greys,
+/// which it fills with the colour that the person chose.
+func icon(_ kind: String, _ look: String) -> @Sendable (Float, Float) -> Color {
     { x, y in
         let (dx, dy) = (x - 0.5, y - 0.5)
         let radius = (dx * dx + dy * dy).squareRoot()
         let edge: Float = 0.0015
         func inside(_ distance: Float) -> Float { 1 - smooth(-edge, edge, distance) }
+        func grey(_ color: Color) -> Color { Color(repeating: color.x * 0.30 + color.y * 0.59 + color.z * 0.11) }
         let ring = inside(abs(radius - 0.30) - 0.047)
         let point = inside(radius - 0.083)
-        let night = rgb(0x1B1428) * (1 - y) + rgb(0x0C0912) * y
-        let paint = marble(x, y, .dark, zoom: 1.25)
-        switch kind {
-        case "ring":
-            return night + (paint - night) * ring + (rgb(0xF4EEFF) - night) * point
-        case "full":
-            // All of it is paint, and the sign is cut out of the night.
-            let ground = paint * (0.90 + 0.10 * (1 - radius))
-            let sign = max(ring, point)
-            return ground + (rgb(0x140E20) - ground) * sign
-        default:
-            // A drop of paint within a quiet ring.
-            let white = rgb(0xF4EEFF)
-            let drop = inside(radius - 0.205)
-            return night + (white - night) * inside(abs(radius - 0.315) - 0.028) + (paint - night) * drop
+        var night = rgb(0x1B1428) * (1 - y) + rgb(0x0C0912) * y
+        var paint = marble(x, y, .dark, zoom: 1.25)
+        let white = rgb(0xF4EEFF)
+        if look == "dark" { night = rgb(0x0D0A13) * (1 - y) + rgb(0x050408) * y }
+        if look == "tinted" {
+            night = Color(repeating: 0)
+            // Light enough everywhere to be a ring, with the veins still in it.
+            paint = Color(repeating: 0.42) + grey(paint) * 0.58
         }
+        if kind == "full" {
+            // All of it is paint, and the sign is cut out of the night.
+            let ground = look == "dark" ? paint * 0.72 : look == "tinted" ? paint * 0.7 : paint * (0.90 + 0.10 * (1 - radius))
+            let sign = max(ring, point)
+            return ground + ((look == "tinted" ? Color(repeating: 0) : rgb(0x140E20)) - ground) * sign
+        }
+        let heart = look == "tinted" ? Color(repeating: 1) : white
+        return night + (paint - night) * ring + (heart - night) * point
     }
 }
 
@@ -149,9 +152,9 @@ switch arguments.count > 1 ? arguments[1] : "" {
 case "texture" where arguments.count == 5:
     let paint: Paint = arguments[2] == "dark" ? .dark : .light
     write(Int(arguments[3])!, to: arguments[4]) { marble($0, $1, paint, zoom: 1.5) }
-case "icon" where arguments.count == 4:
-    write(1024, to: arguments[3], icon(arguments[2]))
+case "icon" where arguments.count == 5:
+    write(1024, to: arguments[4], icon(arguments[2], arguments[3]))
 default:
-    FileHandle.standardError.write(Data("usage: marble texture light|dark SIZE OUT.png | marble icon ring|full|drop OUT.png\n".utf8))
+    FileHandle.standardError.write(Data("usage: marble texture light|dark SIZE OUT.png | marble icon ring|full any|dark|tinted OUT.png\n".utf8))
     exit(2)
 }

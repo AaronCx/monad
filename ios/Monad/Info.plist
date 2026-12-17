@@ -32,6 +32,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Reads the code that your computer shows when you add it. Nothing is recorded.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Confirms that it is you who allows something on your computer.</string>
 	<key>UILaunchScreen</key>
