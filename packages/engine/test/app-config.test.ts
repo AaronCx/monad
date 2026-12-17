@@ -3,6 +3,7 @@ import { chmodSync, fstatSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appConfigPath, ensureAppConfig, readAppConfig, writeAppConfig } from "../src/app-config.ts";
+import { checkOwnFile } from "../src/own-file.ts";
 
 let dirs: string[] = [];
 
@@ -81,5 +82,30 @@ describe("app.json", () => {
     const foreign = ((fd: number) => ({ ...fstatSync(fd), uid: (process.getuid?.() ?? 0) + 1 })) as typeof fstatSync;
     expect(thrown(() => readAppConfig(path, foreign))).toBe(`${path} is owned by another user`);
     expect(readFileSync(path, "utf8")).toContain("machineId");
+  });
+});
+
+describe("checkOwnFile on win32", () => {
+  test("warns once per file outside the user profile, not at every read", () => {
+    // The door reads app.json for every request: a warning each time would put a line per request in the log.
+    const outside = process.platform === "win32" ? `Z:\\elsewhere-${crypto.randomUUID()}` : `/elsewhere-${crypto.randomUUID()}`;
+    const fstat = (() => ({ uid: 0, mode: 0o100600 })) as unknown as typeof fstatSync;
+    const warnings: string[] = [];
+    const original = console.error;
+    console.error = (...line: unknown[]) => {
+      warnings.push(line.join(" "));
+    };
+    try {
+      for (let i = 0; i < 5; i += 1) {
+        checkOwnFile(-1, join(outside, "app.json"), "monadd", fstat, "win32");
+      }
+      checkOwnFile(-1, join(outside, "providers.json"), "monad native", fstat, "win32");
+    } finally {
+      console.error = original;
+    }
+    expect(warnings).toEqual([
+      `monadd: ${join(outside, "app.json")} is outside your user profile; make sure only you can read and change it`,
+      `monad native: ${join(outside, "providers.json")} is outside your user profile; make sure only you can read and change it`,
+    ]);
   });
 });
