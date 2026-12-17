@@ -57,6 +57,16 @@ export interface SessionStoreOptions {
  */
 export const INDEX_GENERATION = 3;
 
+/** Sessions per transaction while their summaries are brought up at open. */
+const SUMMARY_BATCH = 200;
+
+/**
+ * Bun keeps the statements of query() up to this many, and finalizes them at close. One beyond it is prepared
+ * again at every use, and the database stays open behind close() until it is collected, which on Windows locks
+ * the file. The default of 20 is fewer than the store has.
+ */
+Database.MAX_QUERY_CACHE_SIZE = Math.max(Database.MAX_QUERY_CACHE_SIZE, 256);
+
 /** Events per transaction while catching up, so a huge log never holds the write lock for long. */
 const BACKFILL_BATCH = 500;
 
@@ -462,31 +472,42 @@ export class SessionStore {
             OR m.seq < COALESCE((SELECT MAX(seq) FROM events e WHERE e.session_id = s.id), 0)`,
       )
       .all({ version: SUMMARY_VERSION });
-    for (const { id } of behind) {
-      this.trackers.delete(id);
-      const tracker = this.savedTracker(id);
-      for (let after = tracker.seq; ; ) {
-        const rows = this.db
-          .query<EventRow, { id: string; after: number; limit: number }>(
-            `SELECT seq, session_id, ts, kind, payload FROM events
-             WHERE session_id = $id AND seq > $after ORDER BY seq ASC LIMIT $limit`,
-          )
-          .all({ id, after, limit: LOG_READ_BATCH });
-        const last = rows.at(-1);
-        if (last === undefined) {
-          break;
-        }
-        for (const row of rows) {
-          // One that cannot be read says nothing, but it is in the log and ends the text before it.
-          const { seq, kind, payload } = rowToLogged(row);
-          tracker.feed({ seq, kind: payload === undefined ? "update" : kind, payload: payload ?? null });
-        }
-        after = last.seq;
+    // Many at once: each write of its own waits for the disk, and 10,000 of them took 80 s on Windows.
+    const bringUp = this.db.transaction((ids: { id: string }[]) => {
+      for (const { id } of ids) {
+        this.catchUpSummary(id);
       }
-      tracker.settle();
-      this.writeSummary(id, tracker.saved());
+    });
+    for (let from = 0; from < behind.length; from += SUMMARY_BATCH) {
+      bringUp(behind.slice(from, from + SUMMARY_BATCH));
     }
     return behind.length;
+  }
+
+  /** Feeds one session's tracker what its log has after its row, and writes the row. */
+  private catchUpSummary(id: string): void {
+    this.trackers.delete(id);
+    const tracker = this.savedTracker(id);
+    for (let after = tracker.seq; ; ) {
+      const rows = this.db
+        .query<EventRow, { id: string; after: number; limit: number }>(
+          `SELECT seq, session_id, ts, kind, payload FROM events
+           WHERE session_id = $id AND seq > $after ORDER BY seq ASC LIMIT $limit`,
+        )
+        .all({ id, after, limit: LOG_READ_BATCH });
+      const last = rows.at(-1);
+      if (last === undefined) {
+        break;
+      }
+      for (const row of rows) {
+        // One that cannot be read says nothing, but it is in the log and ends the text before it.
+        const { seq, kind, payload } = rowToLogged(row);
+        tracker.feed({ seq, kind: payload === undefined ? "update" : kind, payload: payload ?? null });
+      }
+      after = last.seq;
+    }
+    tracker.settle();
+    this.writeSummary(id, tracker.saved());
   }
 
   /** The summary that session_summary holds for a session, or a fresh one. */
