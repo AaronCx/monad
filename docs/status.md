@@ -72,6 +72,8 @@ as the contract asks; the commit says why, as for the three other tests of `app-
   are 400 messages between tool calls, 390 KB in 3 events as one message; a phone cut 50 times at random bytes
   (seed 20261217), more than half of them inside a frame, during a reply of 6,000 chunks, and two phones at once,
   each end with exactly the store's log.
+- A streamed word costs what it did: 0.034 to 0.037 ms on disk with this store, 0.034 to 0.036 ms with the store of
+  `a20673c`, 10,000 words three times each, run one after the other on the same machine.
 - Across versions, with the code of main `a20673c` itself (from `git archive`, in a scratch folder): a database
   it made was opened by this version (every session summarized), then used by `a20673c` again (it listed,
   replayed, searched, appended and made a session), then opened by this version again (all of that summarized),
