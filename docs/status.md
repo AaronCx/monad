@@ -1,8 +1,8 @@
 # monad status
 
-Updated 2026-12-17: R1 after Unit 4, and the phone app's milestone 2 built and reviewed on
-`app/door`. The R1 brief and the app's brief are the plans; this file is where the work stands: what
-landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
+Updated 2026-12-17: R1 after Unit 4, the phone app's milestone 2 merged (PR #51), and its milestone 3a,
+reading, built on `app/sessions`. The R1 brief and the app's brief are the plans; this file is where the work
+stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 
 # The phone app
 
@@ -11,14 +11,103 @@ R3. Decision record 0014 has the design of the door and the keys.
 
 | Milestone | Branch | State |
 |---|---|---|
-| 1, titles and search | `app/titles-search` | on its own branch |
-| 2, the door and the keys | `app/door` | built and tested here, not merged: see below |
+| 1, titles and search | `app/titles-search` | merged |
+| 2, the door and the keys | `app/door` | merged (PR #51): see below |
+| 3a, reading | `app/sessions` | built and tested here, not merged, not reviewed: see below |
 | 6a, the app's engine | `app/kit` | on its own branch |
-| 3 to 10 | | not started |
+| 3b to 10 | | not started |
+
+## Milestone 3a: reading
+
+Built 2026-12-17 on `app/sessions`, from main `a20673c`; not reviewed, not merged. A paired phone reads: the list
+of sessions with a last line, the context, open questions and a state each; a session's log in pages from the end,
+with the words of a message joined; a session's log as a stream from any number, without a gap or a double
+whatever cuts the connection; the machine's stream of sessions that change; the search. It pins, archives and
+names sessions. Decision record 0014, section "Reading", has the design as built and its departures.
+
+### Gates
+
+Measured on the development Mac (bun 1.3.10, and 1.3.14 as on CI), one process at a time, beside a benchmark and
+other work (load average up to 19).
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 311 files |
+| `turbo run typecheck --concurrency=1` | ok, 6 of 6 packages |
+| each new or changed test file, on 1.3.10 and 1.3.14 | all pass: `session-summary` 14, `pages` 6, `session-watch` 6, `app-sessions` 6, `app-units` 20, `app-server` 40, `app-reading` 16, `app-reading-monadd` 1 |
+| existing files the change goes through, on 1.3.10 | all pass: `store`, `indexer`, `search-index`, `session`, `held-questions`, `session-shutdown`, `policy`, `mode-policy`, `native-policy`, `app-pairing`, `app-door`, `integration`, `control`, `shutdown`, `session-trust`, `node-client`, `acp-client`, `vendor-mode` (`app-door`, `app-pairing`, `integration` on 1.3.14 too) |
+| the whole suite | not run here, by the rule for this Mac: CI runs it |
+
+### What landed
+
+- The engine (`packages/engine`): a summary of every session's log for the list (`summary.ts`, table
+  `session_summary`, fed with every append, a streamed word in memory only, brought up from the log at open);
+  `pinned` and `archived` columns; pages of a log with joined text (`pages.ts`); `SessionManager.watch`, a reader
+  of a log that is never a client and outlives the backend and the close; `SessionManager.observe` for the
+  machine stream; open questions counted by the policy (`openCount`, read only); sessions found by title.
+- The protocol (`packages/protocol/src/app-sessions.ts`): the shapes, named as in the phone's `Shapes.swift`,
+  and the queries as strict schemas.
+- The door (`apps/daemon/src/app/`): the route table with typed path parameters, PATCH and query schemas;
+  the routes `GET /app/v1/sessions`, `PATCH /app/v1/sessions/:id`, `GET /app/v1/sessions/:id/events` (a page
+  with `before`, the stream with `after`), `GET /app/v1/search`, and the machine stream filled; streams with
+  back-pressure (`stream.ts`), the log stream (`log-stream.ts`), one feed for all machine streams
+  (`machine-feed.ts`); a cap of 2 machine streams and 4 log streams per device, 429 beyond; well formed strings
+  in everything that goes out; `sessions-v1`, `events-v1`, `search-v1` among the capabilities.
+
+### Where the build departed from the contract
+
+The contract of the milestone was followed; where it left room, decision record 0014 ("Reading") names the
+reading taken. In short: `archived=true` lists only the archived sessions; `state` says
+`waiting_for_permission` also while a client is being asked; the page limits of 2 MB and 2,000 events count
+within the turn that would be cut, so a page of small turns starts at a prompt; a stream that took nothing for
+two signs of life is cut off as well as one for which 1 MiB waits; title hits of the search have the kind
+"title". The existing test that a fifth stream ends the oldest now says that a third machine stream is refused,
+as the contract asks; the commit says why, as for the three other tests of `app-server.test.ts` that changed.
+
+### How it was verified
+
+- The test files above. The numbers they print: a list of 200 sessions of 1,002 events each in 0.5 to 0.9 ms
+  (the bar was well under 50 ms), and the first open of that database, which summarizes all 200,400 events,
+  in about 0.8 s; the first page of a log of 40,000 chunks in 40 to 70 ms, 752 KB in 1,202 events when the chunks
+  are 400 messages between tool calls, 390 KB in 3 events as one message; a phone cut 50 times at random bytes
+  (seed 20261217), more than half of them inside a frame, during a reply of 6,000 chunks, and two phones at once,
+  each end with exactly the store's log.
+- Across versions, with the code of main `a20673c` itself (from `git archive`, in a scratch folder): a database
+  it made was opened by this version (every session summarized), then used by `a20673c` again (it listed,
+  replayed, searched, appended and made a session), then opened by this version again (all of that summarized),
+  with `PRAGMA user_version` 3 throughout. The repository's test does the same with the schema of `a20673c`.
+- The phone's own code was read, not run (another session works on it): its event parser ignores event names it
+  does not know (`live`), keeps the last id, and reads a `null` payload; the shapes test checks the field names.
+
+### What a user of monad will notice
+
+Nothing at the computer: the list of sessions, ACP and the command line are as they were. A paired phone can read.
+The first start of a monadd with this version reads every log once to summarize it.
+
+### Tests
+
+New: `packages/engine/test/session-summary.test.ts`, `pages.test.ts`, `session-watch.test.ts`,
+`fixtures/log-events.ts`; `packages/protocol/test/app-sessions.test.ts`; `apps/daemon/test/app-reading.test.ts`,
+`app-reading-monadd.test.ts`. Extended: `app-units.test.ts` (the matcher and the query), the test phone (an
+event stream read as the phone reads it, cut at any byte, and a raw socket for a phone that stops reading), the
+fake agent (`fake-agent:chunks=<n>`, a long reply).
+
+### Limits that remain
+
+- Not reviewed. Rule 3 of the brief asks a review by another agent for what touches the new listener; this does.
+- Never run on Windows or Linux; CI will tell.
+- Never run through the real `tailscale serve`, and never read by the phone's own code: the shapes were checked
+  against its field names only.
+- `project` and `writable` wait for milestone 3b, `model` and `effort` of Claude sessions for milestone 5, and
+  questions on the machine stream for milestone 4.
+- A session that was running when monadd died still reads `running` (milestone 3b).
+- The pages and the stream give a phone with a token every session whole, tool output included: that is D4's line.
+
+
 
 ## Milestone 2: the door and the keys
 
-Built 2026-12-16 and reviewed the same day by two agents that did not write it; not merged. monadd has
+Built 2026-12-16 and reviewed the same day by two agents that did not write it; merged as PR #51. monadd has
 a second listener for phones, on loopback,
 with six routes of its own and nothing of the master listener; a phone pairs with a QR code and six
 digits the person types on the computer, gets a token of its own, and signs with a key of its own
@@ -159,8 +248,8 @@ acted on, and every fix came with a test that failed before it.
 
 | Milestone | Finding |
 |---|---|
-| 3a, before 6a builds the phone's client | The phone does not authenticate monadd: whatever holds the app port while monadd's door is down (stopped, starting, or the port taken) gets a phone's token. A machine key given at pairing that signs monadd's answers would close it; the API changes, so it comes before the client is written. Decision record 0014 says so meanwhile. |
-| 3a | The route table matches exact paths only: no path parameters (`/app/v1/sessions/:id/events`), no `PATCH` or `PUT`, no parameters in `RouteContext`, and one stream cap of 4 per device that the session streams would share with `/app/v1/stream`. A matcher of typed segments, one raw segment of a fixed character class, never decoded, with tests for `%2F`, `..` and empty segments. |
+| Still open, was 3a; before 6b ships a build | The phone does not authenticate monadd: whatever holds the app port while monadd's door is down (stopped, starting, or the port taken) gets a phone's token. A machine key given at pairing that signs monadd's answers would close it; the API changes, so it comes before a phone relies on it. Not in the contract of 3a, and the phone's client on `app/kit` has no place for it yet: a decision for the owner. Decision record 0014 says so meanwhile. |
+| 3a, done | The route table matched exact paths only. It now has typed path parameters, PATCH, query schemas and a cap per kind of stream, with tests for `%2F`, `..` and empty segments (`app-units.test.ts`, `app-reading.test.ts`). |
 | 6b, with `monad daemon install` | `monad device expose` for a monadd started with another `--app-port` forwards to 7332, because `monadd.json` names `appPort` only while the door listens, which it never does before the first pairing. `expose --app-port N` is the way meanwhile. |
 | 6b, with the simulator's harness | The refusal of test mode in the default state directory follows `HOME`: Bun's `os.userInfo().homedir` follows it too (measured), so the reviewer's fix does not work under Bun. Needs the user database (`getent`, `dscl`) or another rule. Decision record 0014 says so. |
 | R1 hardening | The master listener, like the app listener before this round, leaves a refused request's unread body open while its sender trickles it. Only a local program can do that there. |

@@ -1,9 +1,10 @@
 # 0014: The app door: a listener of its own, device tokens and signed requests
 
-Date: 2026-12-16
+Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading")
 Status: accepted
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
 0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
+Milestone 3a fills the door with what a paired phone reads: the section "Reading" below.
 
 ## Question
 
@@ -72,10 +73,16 @@ hands it to an event of its own, where both listeners close its connection witho
    there exactly once (test mode: may be absent). These are filters, never the proof: any program on the
    computer can write them.
 2. The route, by exact method and path from a table (`routes.ts`). The path is never decoded or normalized,
-   so `//app/v1/machine`, `/app/v1/%6Dachine` and an absolute-form target find nothing. Anything else is 404
-   with the same body, `{"error":{"code":"not_found","message":"There is nothing here."}}`.
+   so `//app/v1/machine`, `/app/v1/%6Dachine` and an absolute-form target find nothing. A route's path may
+   have parameters (`/app/v1/sessions/:id`), each of a kind the route declares: the path is split on `/` and
+   nothing else, and a segment must be of its kind's characters and form (a session id is a UUID), so `%2F`,
+   `%2D`, `..`, `.` and an empty segment find no route either. Anything else is 404 with the same body,
+   `{"error":{"code":"not_found","message":"There is nothing here."}}`.
 3. The device token, for a device route: `Authorization: Bearer mnd_...`, and the login must equal the one
    seen at pairing. Unknown, malformed, wrong, revoked and another login all get the same 401.
+   Then the query, against the schema the route declares (milestone 3a): each name once, decoded as a form
+   (`+` is a space); a name the schema does not know, a name twice, an empty name or a broken escape is
+   refused with 400 `invalid_request`. A route without a schema takes no parameter at all.
 4. The body: at most 64 KiB (a declared larger length is refused before a byte is read), within 10 seconds.
    A GET has none: one that carries a body is refused. A request refused before its body was read (by a
    filter, the route, the token, or a GET's body) loses its connection with the refusal, so the rest of the
@@ -98,14 +105,18 @@ The app listener, and nothing else:
 | `POST /app/v1/pair/token` | pairing+signature | "waiting" and the next nonce, until the digits are typed; then the token, once |
 | `POST /app/v1/challenge` | device | A nonce for the next signed request |
 | `GET /app/v1/machine` | device | Id, name, platform, monad version, capabilities |
-| `GET /app/v1/stream` | device | One `hello` event, then a comment every 15 seconds. Milestone 3 fills it |
+| `GET /app/v1/stream` | device | The machine stream: `hello`, then the sessions and their changes (Reading, below) |
 | `DELETE /app/v1/device` | device | The phone removes itself |
+| `GET /app/v1/sessions` | device | The list of sessions, in pages (milestone 3a) |
+| `PATCH /app/v1/sessions/:id` | device | Title, pinned, archived (milestone 3a) |
+| `GET /app/v1/sessions/:id/events` | device | A page of a session's log (`before=`), or its stream (`after=`) (milestone 3a) |
+| `GET /app/v1/search` | device | Over titles and what was said (milestone 3a) |
 
 The two pairing routes exist only while a pairing is live and are 404 otherwise. `GET /app/v1/machine`
 answers `{id, name, platform, version, capabilities}`: the machine id, the name from `app.json` or the host
 name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`, `stream-v1`,
-`remove-self-v1`) so that an app can ask an older monadd what it has. Nothing about accounts, paths or
-sessions.
+`remove-self-v1`, and from milestone 3a `sessions-v1`, `events-v1` and `search-v1`) so that an app can ask an
+older monadd what it has. Nothing about accounts, paths or sessions.
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
 
@@ -221,8 +232,129 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   monadd cannot see a phone go away (its connection ends at `tailscale serve` on the same computer), so
   nothing waits for that.
 - A stream checks its device again at every sign of life, so a revocation by any other way ends it within 15
-  seconds. A device holds at most 4 streams; a new one ends the oldest, because a phone that reconnects leaves
-  half-open ones behind.
+  seconds. A device holds at most 2 machine streams and 4 streams of sessions' logs (milestone 3a); one more is
+  refused with 429 `too_many_streams`, and the open ones stay. In milestone 2 a fifth stream ended the oldest;
+  the refusal keeps a flood of new streams from pushing out the ones a phone reads, and a phone that left
+  half-open ones behind gets them back when they end: by its socket's close, by the back-pressure rules below,
+  or at the latest after two signs of life that the connection took nothing of.
+
+## Reading (milestone 3a)
+
+What a paired phone reads: the list of sessions, a session's log in pages and as a stream, the machine's
+stream, the search, and the marks it sets. The shapes are in `packages/protocol/src/app-sessions.ts`, named as
+the phone's own code names them (`SessionSummary`, `SessionPage`, `EventPage`; `AppSearchHit` is the phone's
+`SearchHit`, because protocol has one of its own), and a test reads examples of each against the phone's field
+names. Every session is read whole, also one outside a registered folder: reading is what a paired phone may
+do (brief D4 and D9). Writing comes in milestone 3b.
+
+**The list.** `GET /app/v1/sessions?cursor=&limit=&archived=`: summaries, newest activity first (`updated_at`,
+then the id), 50 a page by default and 100 at most, `next` for the page after, null after the last. A cursor is
+the last summary's time and id, base64url; one that is not monad's is refused. `archived=true` gives the
+archived sessions and only they; without it they are left out. A summary holds no path:
+
+| Field | From |
+|---|---|
+| `title`, `mode`, `createdAt` | the record |
+| `lastActiveAt` | `updated_at`: every event, and a change of status or mode; never a title, a pin or an archive |
+| `state` | `closed`, `running` or `waiting_for_permission` from the status, the last also while a client is asked; otherwise `error` when the newest turn ended with an error event, else `idle` |
+| `openQuestions` | the policy: questions held, and those a client is being asked (`PermissionPolicy.openCount`, which only reads) |
+| `lastLine` | the newest agent text or prompt: its last line that has a letter or a digit, as one line (`oneLine`), redacted like a title, at most 200 characters; of a line longer than the 8 KiB that are kept, its end from a whole word |
+| `context` | the newest `usage_update`: `used` and `size` |
+| `lastSeq` | the number of the newest event |
+| `backend`, `model` | the record's backend id; `model` from a native id, null for Claude until milestone 5 |
+| `effort` | null until milestone 5 |
+| `project`, `writable` | null and false until milestone 3b registers folders |
+| `pinned`, `archived` | two new columns of `sessions`, set by `PATCH`, never activity |
+
+It reads no log. `packages/engine/src/summary.ts` keeps what a list needs of each log, as the log grows: the
+store feeds it in the transaction of every append and keeps it in a table of its own, `session_summary`, which
+the log can always give back (decision record 0012's rule for what is derived). A streamed word, and an update
+that changes nothing kept, stay in memory; every other event writes the row. So the row is always at an event
+after which no text waits, and the events after it, fed to a summary made from the row, give what a summary
+that saw everything has. At open,
+a row that is missing, of another version or behind its log is brought up from the log: once for a database
+of milestone 2, after a process stopped while text streamed, or after a monad of milestone 2 wrote to it again.
+Writing it never fails an append: as with the index, the append is made once more without what is derived,
+and both rest until the next open, while memory still has every summary of the run. A list of 200 sessions of
+1,002 events each took under 1 ms on the development Mac; opening that database the first time, which
+summarized its 200,400 events, about 0.8 s.
+
+**The marks.** `PATCH /app/v1/sessions/:id {"title"?, "pinned"?, "archived"?}` answers the summary. A title is
+taken as one line (`oneLine`) and refused when that shows nothing; `null` goes back to the title derived from
+the first prompt. An archived session wakes nothing: it leaves the list, its stream on the machine stream says
+`session-gone`, and what it does later is not told there.
+
+**A page.** `GET /app/v1/sessions/:id/events?before=<seq|end>&limit=` (300 by default, 1,000 at most) answers
+`{"events", "isFirst", "startsInTurn"}`, oldest first (`readEventPage` in `packages/engine/src/pages.ts`):
+
+- The `agent_message_chunk` events of one message that follow one another in the log are one event, and so are
+  `agent_thought_chunk` events: the number (`seq`) and time of the last, `firstSeq` of the first, the payload
+  of the first with the text of all. Never across another event, another message id, or content that is not
+  text. The phone asks for the page before a joined event by its `firstSeq`.
+- At least `limit` events when there are as many, back to the prompt that starts the turn of the oldest. The
+  start of the log, before the first prompt, is a page of its own when it is not needed to make up the limit.
+- A turn of which the page would hold more than 2 MB or 2,000 (joined) events may be cut inside: between two
+  events, and only where none of its tool calls has events on both sides (its `tool_call`, its updates, and its
+  question and answer). `startsInTurn` is then true. A page of smaller turns starts at a prompt.
+- The first page of a log of 40,000 chunks took 40 to 70 ms on the development Mac while it ran other work: 1,202
+  events and 752 KB when the chunks were 400 messages between tool calls, 3 events and 390 KB as one message.
+
+**Lists that are replaced.** In pages, and in the part of a stream that was there when it opened, an
+`available_commands_update` or `config_option_update` that a later one of its kind in the session replaces is
+left out. Each holds the whole list (ACP's `availableCommands`, `configOptions`), about 23 KB with Claude, and
+only the newest says anything. Their numbers are simply missing: a phone that counts numbers sees a gap there,
+and that gap is expected. What arrives live is always sent, because nobody can know yet that it will be
+replaced.
+
+**The stream of a log.** `GET /app/v1/sessions/:id/events?after=N` (exactly one of `after` and `before`; `limit`
+only with `before`) is `text/event-stream`. Every event of the log after N, then live, each as `id: <seq>`,
+`event: event` and `data: <the event as JSON on one line>`; after the events that were there when it opened, one
+`event: live` with `{"seq": <the newest number then, or N>}` and no `id`, so the phone knows that it has caught
+up. A reader of the stream keeps the id before it, as the standard says, which is the newest event's. The text
+of a message is never joined here. `: keepalive` every 15 seconds. A closed session streams its log, ends with
+its `closed` event, and the stream stays until the phone leaves; anything appended later is sent too.
+
+It rests on `SessionManager.watch(id, afterSeq, listener)`: in one synchronous step it notes the newest event
+and adds the listener, so the backlog, which the stream reads from the log 200 events at a time when its
+connection has room, and the events the listener gets meet without a gap or a double. A watcher is not a client:
+it is never asked a question, never the most recently active client, handed no held question, and replays
+nothing it did not ask for. It is kept apart from the session's live entry, so it outlives a backend that ends
+and the session's close, whose `closed` event it gets. `attach` is as it was for ACP clients.
+
+**Back-pressure.** A stream hands at most 64 KiB at a time to its connection, and one event more however large;
+what comes meanwhile waits in monadd, in order, events that came live behind a backlog that is still being
+sent. A phone for which more than 1 MiB waits in monadd is cut off: its connection is closed, and it comes back
+by number. So is one that took nothing of what waited for two signs of life: a backlog waits for room and never
+reaches 1 MiB, and a phone that stopped reading while it caught up would hold its stream otherwise.
+
+**The machine stream.** `GET /app/v1/stream`: `hello` with `{machineId, deviceId}`, then one `session` (a summary)
+for each of the 200 newest sessions that are not archived, then a `session` whenever a session's summary changes
+(state, title, last line, context, questions, mode, marks; not the newest number or time alone), at most twice a
+second for one session and always with its last state, and `session-gone` with `{"id"}` when one is archived. One
+observer of the manager (`SessionManager.observe`) feeds all machine streams, and each summary is computed once
+for all of them (`MachineFeed`). Questions come in milestone 4.
+
+**The search.** `GET /app/v1/search?q=&limit=` (30 by default, 100 at most, `q` up to 4,096 characters, of which
+the search reads 1,000): first the sessions whose title has every word of the query at the start of one of its
+words, without case or accents (`kind` "title", `firstSeq` and `lastSeq` the session's newest event, `ts` its last
+activity, the title as the snippet), because a title a person set is not in the index; then `store.search` with
+at most three hits from one session (decision record 0012), each with its session's title.
+
+**What goes out.** Every string is well formed: a lone surrogate, which a log holds when JavaScript cut an emoji
+in two, goes out as U+FFFD, in every answer and every event. An event whose row cannot be read goes out without
+its payload, so the phone keeps its number. An unknown session is 404 `not_found`, like a route that does not
+exist.
+
+**Where this departs from the milestone's contract**, each a reading where the contract left room:
+
+- `archived=true` lists the archived sessions only, a list of their own, rather than all sessions with them.
+- `state` is `waiting_for_permission` also while a question is asked on a client that is attached, not only
+  while one is held: either way a person is waited for.
+- The page limits of 2 MB and 2,000 events are counted within the turn that would be cut, so that a page of
+  small turns starts at a prompt whatever its size.
+- A stream that took nothing for two signs of life is cut off as well as one for which 1 MiB waits (above).
+- The cap per device and kind refuses with 429, as the contract says, which replaces milestone 2's "a new one
+  ends the oldest" (above).
 
 ## The command line (`monad device`)
 
@@ -315,7 +447,17 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   git settings; the native shell a short list and `TERM=dumb`), and a variable added for it could be
   removed by the agent it is meant to stop. The person who types the digits stays the lock.
 
-## Facts this rests on (Bun 1.3.10, measured)
+- **A token reads everything** (milestone 3a). A paired phone, or whoever holds its token, reads every session
+  whole: what was said, every command with its output, the files the agent read, also of sessions outside the
+  folders a phone may write to. That is D4's line, a stolen token can read, and why the token is kept only in
+  the phone's Keychain.
+- **The last line is redacted as a title is**, with the index's limits (decision record 0012): a secret that no
+  pattern knows and that does not look random, a token cut in two by a line break, and here also one whose
+  start the 8 KiB window cuts off.
+- **The 1 MiB of back-pressure counts what waits in monadd**, not what the system's buffers and `tailscale serve`
+  hold beyond it.
+
+## Facts this rests on (Bun 1.3.10, measured; those of milestone 3a also on 1.3.14)
 
 - With two Host headers, `req.headers.host` is the last one (node keeps the first), so Host is read from
   `rawHeaders` and two are refused.
@@ -333,6 +475,11 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   client leaves. Bytes written to that socket are not delivered, so it is closed without an answer.
 - `node:crypto` verifies P-256 signatures in IEEE P1363 form (`dsaEncoding: "ieee-p1363"`) from an SPKI key,
   and refuses an off-curve point.
+- A response's `writableLength` grows once the peer stops reading and the system's buffers are full (about
+  800 KB on macOS), and `drain` comes as the peer reads, also after writes that returned true.
+- Bun's `node:http` client keeps reading its socket when its response is paused, so a test of a phone that
+  stops reading uses a socket of its own; a paused socket hears of the other side's close only once it reads.
+- `JSON.stringify` writes a lone surrogate as an escape, `\ud800`, which decodes to the half again.
 
 ## Tests
 
@@ -351,6 +498,17 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   key, replayed and foreign nonces, signatures over another path, body, query or machine, wrong digits three
   times, five wrong secrets, a revoked device with a stream open, the last device leaving and the listener
   closing, the port taken, the refusal of test mode in the default state directory.
+- Milestone 3a: `packages/engine/test/session-summary.test.ts` (the last line, the summary the same whenever
+  monad stopped, a summary that cannot be written, the list's order and pages, the marks, a database of
+  milestone 2 opened and used by milestone 2 again, the cost of a list of 200 sessions), `pages.test.ts` (the
+  joining, pages from the end back put together equal to the log joined the same way, turns of 3,000 tool calls
+  and of 8 MB, the first page of 40,000 chunks), `session-watch.test.ts` (watch and observe),
+  `packages/protocol/test/app-sessions.test.ts` (the shapes against the phone's field names, the queries),
+  `apps/daemon/test/app-units.test.ts` (the matcher and the query), `app-reading.test.ts` (every route; a phone
+  cut at random places, inside frames too, 50 times during a reply of 6,000 chunks, that ends with exactly the
+  log; two phones at once; a phone that stops reading; a closed session; a backend that dies; the caps; the
+  machine stream's rate) and `app-reading-monadd.test.ts` (a real monadd and the fake agent: a long reply read
+  with cuts across a restart of monadd, and the next turn live).
 - `apps/cli/test/qr.test.ts`: the encoder against python-qrcode's matrices, its choices, the drawing read
   back module by module.
 - `apps/cli/test/device-expose.test.ts`: `expose` and `unexpose` against a fake tailscale program
@@ -362,6 +520,10 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   real monadd cannot be hurried into on a scripted one.
 
 ## Revisit when
+
+- the phone writes (milestone 3b): `project` and `writable` get their values, and a route that writes is
+  declared here with what it may reach;
+- Claude's model and effort are kept with a session (milestone 5): `model` and `effort` in the summary;
 
 - a route of D4 arrives (answers, starts, fix messages): it is declared `"device+signature"` and its signed
   fields are written down here;
