@@ -150,10 +150,11 @@ export class AppWriting {
   private async firstStart(device: DeviceRecord, body: NewSession, bodySha256: string): Promise<Outcome<SessionSummary>> {
     const { manager, store, projects, devices } = this.options;
     const ownCopy = body.ownCopy === true;
-    if ((body.mode !== "interactive" && body.mode !== "fix") || (body.mode === "fix" && !ownCopy)) {
+    const chat = body.projectId === undefined || body.projectId === null;
+    // Fix mode only in a copy of a registered folder: there its edits need no question (D12).
+    if ((body.mode !== "interactive" && body.mode !== "fix") || (body.mode === "fix" && (!ownCopy || chat))) {
       return no("mode_refused");
     }
-    const chat = body.projectId === undefined || body.projectId === null;
     if (chat && ownCopy) {
       return no("invalid_request");
     }
