@@ -176,8 +176,8 @@ a program's, never silently ends a pairing in progress; `DELETE` ends it. A pair
   ("already used", a software key) is audited the 1st, 10th, 100th... time of its kind, with the count, so
   that a photo of the code cannot fill the database.
 
-`$MONAD_HOME/app.json` (`packages/engine/src/app-config.ts`): the machine id, random, made once, at the first
-pairing; the public address, which `monad device expose` sets; optionally a display name. Written 0600 in one
+`$MONAD_HOME/app.json` (`packages/engine/src/app-config.ts`): the machine id, a random UUID in lower case (the
+only form the signed text takes), made once, at the first pairing; the public address, which `monad device expose` sets; optionally a display name. Written 0600 in one
 step; read with the ownership check of `providers.json`, which moved to `packages/engine/src/own-file.ts` for
 both. The address must be `https://<host>:<port>` exactly as the URL parser prints it, with a port Funnel
 cannot use (not 443, 8443 or 10000). Without an address, a pairing is refused with the hint to run

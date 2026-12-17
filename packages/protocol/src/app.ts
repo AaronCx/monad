@@ -98,8 +98,11 @@ export function isP256PublicKey(raw: Uint8Array): boolean {
 
 // ---------------------------------------------------------------- ids, names, keys
 
-/** The machine's id: random, made once, kept in $MONAD_HOME/app.json. */
-export const MachineIdSchema = z.uuid();
+/**
+ * The machine's id: random, made once, kept in $MONAD_HOME/app.json. In lower case, as randomUUID makes it,
+ * because that is the only form a signed request can name (SIGNED_FIELD_SHAPES).
+ */
+export const MachineIdSchema = z.uuid().regex(/^[0-9a-f-]+$/, { error: "expected a UUID in lower case" });
 export const DeviceIdSchema = z.uuidv7();
 export const PairingIdSchema = z.uuid();
 

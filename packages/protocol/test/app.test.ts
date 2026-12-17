@@ -220,6 +220,15 @@ describe("the public address", () => {
     expect(AppConfigSchema.safeParse({ machineId: "not-an-id" }).success).toBe(false);
   });
 
+  test("the machine id is a UUID in lower case, the only form a signature can name", () => {
+    const machineId = crypto.randomUUID().toUpperCase();
+    // An id that app.json takes but no signed request can carry would fail every signature, pairing included.
+    expect(AppConfigSchema.safeParse({ machineId }).success).toBe(false);
+    expect(AppConfigSchema.safeParse({ machineId: machineId.toLowerCase() }).success).toBe(true);
+    const link = { address: "https://m.example:7443", pairingId: crypto.randomUUID(), secret: toBase64Url(new Uint8Array(32)) };
+    expect(parsePairingLink(pairingLink({ ...link, machineId }))).toBeUndefined();
+  });
+
   test("monadd.json may name the app port", () => {
     const info = { port: 7331, pid: 1, startedAt: new Date().toISOString() };
     expect(DaemonInfoSchema.parse({ ...info, appPort: 7332 }).appPort).toBe(7332);
