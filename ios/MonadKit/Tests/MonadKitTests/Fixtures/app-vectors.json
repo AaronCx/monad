@@ -1,0 +1,267 @@
+{
+  "note": "Test vectors of the app API, decision record 0014. Verify-only: the key that made the signatures was thrown away, and ECDSA signatures are randomized, so a client checks that it builds the same text and hash, that every valid signature verifies with publicKey, and that no invalid one does. Strings are UTF-8; base64url has no padding.",
+  "publicKey": "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI",
+  "signatures": [
+    {
+      "name": "collect the token after pairing",
+      "method": "POST",
+      "target": "/app/v1/pair/token",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\"}",
+      "bodySha256": "c48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "text": "monad-app-v1\nPOST\n/app/v1/pair/token\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\nc48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "signature": "TzL2u8Rmc9qL_RzAFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": true
+    },
+    {
+      "name": "a request without a body, with a query",
+      "method": "GET",
+      "target": "/app/v1/stream?after=42&limit=10",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+      "nonce": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+      "body": "",
+      "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "text": "monad-app-v1\nGET\n/app/v1/stream?after=42&limit=10\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\n__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "sDj4XFaNuMt1meQnW3LJTCoVjXZDZJ9XravY_EY7K_B-6JutFe0fcnr79x7Vwvzv1zyvcMiNsLcns5dwF7lr5A",
+      "valid": true
+    },
+    {
+      "name": "a device removes itself",
+      "method": "DELETE",
+      "target": "/app/v1/device",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "body": "",
+      "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "text": "monad-app-v1\nDELETE\n/app/v1/device\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "2O9wZrF1NHsFU0EcvL-0S3NFaa8XnQ6W2ff-rp23Ib0YqwFVvq80WeGM5rnHk777AY2GdSaREU7A-wVdtlgGZQ",
+      "valid": true
+    },
+    {
+      "name": "a body with characters outside ASCII",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+      "nonce": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+      "body": "{\"text\":\"Gr\u00fc\u00dfe, \u6771\u4eac \ud83d\udc69\u200d\ud83d\udcbb\"}",
+      "bodySha256": "7a2d6c81c9f718902fc97895ac951f2ec2578e7c336a309278b493a08b47d7d2",
+      "text": "monad-app-v1\nPOST\n/app/v1/sessions\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\n__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA\n7a2d6c81c9f718902fc97895ac951f2ec2578e7c336a309278b493a08b47d7d2",
+      "signature": "cNunGz9L6OvYdZW6d3rxFZT8NzNiK_lzhUDM997PNtHlCndtiUBhca6xJeMuY2nBvCH75cmOkKlrCtfKKSzylw",
+      "valid": true
+    },
+    {
+      "name": "the same signature over another path",
+      "method": "POST",
+      "target": "/app/v1/challenge",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\"}",
+      "bodySha256": "c48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "text": "monad-app-v1\nPOST\n/app/v1/challenge\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\nc48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "signature": "TzL2u8Rmc9qL_RzAFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": false
+    },
+    {
+      "name": "the same signature with a query added",
+      "method": "POST",
+      "target": "/app/v1/pair/token?x=1",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\"}",
+      "bodySha256": "c48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "text": "monad-app-v1\nPOST\n/app/v1/pair/token?x=1\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\nc48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "signature": "TzL2u8Rmc9qL_RzAFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": false
+    },
+    {
+      "name": "the same signature over another body",
+      "method": "POST",
+      "target": "/app/v1/pair/token",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5e\"}",
+      "bodySha256": "f3f774fb9959b140aa27256df388426d687c5419cb929b97f7b6d1cea4fece8c",
+      "text": "monad-app-v1\nPOST\n/app/v1/pair/token\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\nf3f774fb9959b140aa27256df388426d687c5419cb929b97f7b6d1cea4fece8c",
+      "signature": "TzL2u8Rmc9qL_RzAFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": false
+    },
+    {
+      "name": "the same signature for another method",
+      "method": "PUT",
+      "target": "/app/v1/pair/token",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\"}",
+      "bodySha256": "c48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "text": "monad-app-v1\nPUT\n/app/v1/pair/token\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\nc48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "signature": "TzL2u8Rmc9qL_RzAFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": false
+    },
+    {
+      "name": "the same signature with another nonce",
+      "method": "POST",
+      "target": "/app/v1/pair/token",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+      "nonce": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+      "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\"}",
+      "bodySha256": "c48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "text": "monad-app-v1\nPOST\n/app/v1/pair/token\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\n__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA\nc48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "signature": "TzL2u8Rmc9qL_RzAFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": false
+    },
+    {
+      "name": "the same signature for another machine",
+      "method": "POST",
+      "target": "/app/v1/pair/token",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6c",
+      "subjectId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\"}",
+      "bodySha256": "c48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "text": "monad-app-v1\nPOST\n/app/v1/pair/token\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6c\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\nc48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "signature": "TzL2u8Rmc9qL_RzAFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": false
+    },
+    {
+      "name": "the same signature for another subject",
+      "method": "POST",
+      "target": "/app/v1/pair/token",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\"}",
+      "bodySha256": "c48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "text": "monad-app-v1\nPOST\n/app/v1/pair/token\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\nc48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "signature": "TzL2u8Rmc9qL_RzAFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": false
+    },
+    {
+      "name": "a signature with one bit changed",
+      "method": "POST",
+      "target": "/app/v1/pair/token",
+      "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+      "subjectId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\"}",
+      "bodySha256": "c48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "text": "monad-app-v1\nPOST\n/app/v1/pair/token\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\nc48a9e6ea48c86c0044fdc74db5cf53357c8316046385635a597cc00a426fecc",
+      "signature": "TzL2u8Rmc9qL_R3AFS9EL0_tNDnm5xrk8G1RPSxWkm8ouHI_Cw9OYeLSLhFQRWYWki31Tq3BXujseCWcPV9rIA",
+      "valid": false
+    }
+  ],
+  "digits": [
+    {
+      "secret": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw",
+      "publicKey": "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI",
+      "digits": "189021"
+    },
+    {
+      "secret": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw",
+      "publicKey": "BKcpRwywKJBYAJ6gY0D9e7K6mXLWqtPWNfn8ItFP9RBfWtbUTYzpvNbrhrLzoplaL3yydO9bDk4Mzd-tyFNB55w",
+      "digits": "014356"
+    },
+    {
+      "secret": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw",
+      "publicKey": "BNJZY3BkUOio07DpFGg55O-oNy8TNLZGlytRsgVtQM7h1bnjfeBu3WZZyuLFM693BKMyufzD1xcg8NfY8fci3H4",
+      "digits": "132239"
+    },
+    {
+      "secret": "qVOwAnOA3uHTsGMC3DAry1XigBQJNUPqUVVLQGMUXdc",
+      "publicKey": "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI",
+      "digits": "013573"
+    }
+  ],
+  "publicKeys": {
+    "valid": [
+      "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI",
+      "BKcpRwywKJBYAJ6gY0D9e7K6mXLWqtPWNfn8ItFP9RBfWtbUTYzpvNbrhrLzoplaL3yydO9bDk4Mzd-tyFNB55w",
+      "BNJZY3BkUOio07DpFGg55O-oNy8TNLZGlytRsgVtQM7h1bnjfeBu3WZZyuLFM693BKMyufzD1xcg8NfY8fci3H4"
+    ],
+    "invalid": [
+      {
+        "name": "a point that is not on the curve",
+        "value": "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeM"
+      },
+      {
+        "name": "the compressed form",
+        "value": "AoYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v"
+      },
+      {
+        "name": "x not below the field prime",
+        "value": "BP__________________________________________41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI"
+      },
+      {
+        "name": "one byte short",
+        "value": "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZQ"
+      },
+      {
+        "name": "padded base64url",
+        "value": "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI="
+      },
+      {
+        "name": "standard base64",
+        "value": "BIYC90p+VUh2ZjQH/OZTRuy9zIK+0+Bj1YjX8Jt/YG4v41LULj5sA7DWFcBDA9FO70Ls4p/Vp52YPOodl0awZeI="
+      }
+    ]
+  },
+  "tokens": {
+    "valid": [
+      {
+        "token": "mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b"
+      }
+    ],
+    "invalid": [
+      "MND_019B2A4C-5D6E-7F80-9A1B-2C3D4E5F6A7B_BRIFLDLGU2BTEOEUOA67YNXI7_WJFIMWPUPXZHF-I5G",
+      "mnd-019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g",
+      "mnd_3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g",
+      "mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5",
+      "mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g=",
+      "mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5gA",
+      " mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g"
+    ]
+  },
+  "names": {
+    "valid": [
+      {
+        "raw": "Kim's iPhone",
+        "name": "Kim's iPhone"
+      },
+      {
+        "raw": "  Duo\n\tfolded  ",
+        "name": "Duo folded"
+      },
+      {
+        "raw": "Dev \ud83d\udc69\u200d\ud83d\udcbb",
+        "name": "Dev \ud83d\udc69\u200d\ud83d\udcbb"
+      },
+      {
+        "raw": "e\u0301",
+        "name": "\u00e9"
+      },
+      {
+        "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    ],
+    "invalid": [
+      "",
+      "   ",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "phone\u202ekcab",
+      "bell\u0007",
+      "rtl\u200fmark",
+      "nul\u0000"
+    ]
+  }
+}
