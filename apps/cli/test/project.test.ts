@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { sep } from "node:path";
+import { sep, resolve } from "node:path";
 import type { ProjectRecord } from "@aaroncx/protocol";
 import { folderArgument, parseAddFlags, type ProjectControl, runProject } from "../src/project.ts";
 import type { Terminal } from "../src/terminal.ts";
@@ -69,16 +69,17 @@ describe("monad project", () => {
   test("add, list and remove, by name or id; two of one name are asked about by id", async () => {
     const term = terminal();
     const fake = control();
-    expect(await runProject(["add", "/srv/app", "--name", "App"], fake, term)).toBe(0);
-    expect(term.out).toContain("Registered App: /srv/app");
-    await runProject(["add", "/srv/other", "--name", "App"], fake, term);
+    const [app, other] = [resolve("/srv/app"), resolve("/srv/other")]; // With a drive on Windows.
+    expect(await runProject(["add", app, "--name", "App"], fake, term)).toBe(0);
+    expect(term.out).toContain(`Registered App: ${app}`);
+    await runProject(["add", other, "--name", "App"], fake, term);
     await runProject(["list"], fake, term);
     expect(term.out).toContain("NAME");
     await expect(runProject(["remove", "App"], fake, term)).rejects.toThrow("2 folders are called App");
     const first = (await fake.list())[0] as ProjectRecord;
     expect(await runProject(["remove", first.id], fake, term)).toBe(0);
     await expect(runProject(["remove", "Nothing"], fake, term)).rejects.toThrow("no registered folder");
-    expect(fake.calls).toEqual(["add /srv/app App", "add /srv/other App", `remove ${first.id}`]);
+    expect(fake.calls).toEqual([`add ${app} App`, `add ${other} App`, `remove ${first.id}`]);
     expect(await runProject([], fake, term)).toBe(1);
   });
 });
