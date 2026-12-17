@@ -114,16 +114,15 @@ export async function cmdExec(argv: string[]): Promise<void> {
     return { line, diagnostics: { scaffoldEstimated: backend !== undefined && first === null } };
   };
   // Written whole and renamed over the last one, so a harness that kills this process still finds a summary.
-  const save = (status: Status) => {
+  const save = ({ line, diagnostics }: ReturnType<typeof summary>) => {
     if (flags.summaryFile !== undefined) {
-      const { line, diagnostics } = summary(status);
       writeFileSync(`${flags.summaryFile}.tmp`, `${JSON.stringify({ ...line, diagnostics })}\n`);
       renameSync(`${flags.summaryFile}.tmp`, flags.summaryFile);
     }
   };
-  const trySave = (status: Status) => {
+  const trySave = (current: ReturnType<typeof summary>) => {
     try {
-      save(status);
+      save(current);
     } catch (error) {
       console.error(`monad exec: could not write the summary file: ${messageOf(error)}`);
     }
@@ -146,7 +145,7 @@ export async function cmdExec(argv: string[]): Promise<void> {
     if (instruction.trim() === "") {
       throw new Error("the instruction is empty");
     }
-    save("running");
+    save(summary("running"));
   } catch (error) {
     console.error(`monad: ${messageOf(error)}`);
     process.exit(2); // Nothing ran.
@@ -164,8 +163,10 @@ export async function cmdExec(argv: string[]): Promise<void> {
       return;
     }
     finished = true;
-    const { line, diagnostics } = summary(status);
-    trySave(status);
+    // Once, for the file and the line: the clock goes on in between.
+    const last = summary(status);
+    const { line, diagnostics } = last;
+    trySave(last);
     if (diagnostics.scaffoldEstimated) {
       console.error("monad exec: scaffold_tokens estimated (the server reported no usage)");
     }
@@ -209,7 +210,7 @@ export async function cmdExec(argv: string[]): Promise<void> {
       },
       onStats: (stats) => {
         latest = stats;
-        trySave("running");
+        trySave(summary("running"));
       },
     });
     manager = new SessionManager({
