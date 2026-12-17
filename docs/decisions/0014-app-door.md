@@ -445,8 +445,9 @@ session's summary.
 `monad/<short name>-<six hex digits of the session id>`, the short name from the first line of the first message,
 at the folder's current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are
 checked out as git stores them) and with no install. `monad gc` removes such a copy of a closed session only when
-git sees neither uncommitted nor untracked work in it, with `git worktree remove` without force, and keeps its
-branch; a review's worktree goes by force, as before; a chat's folder stays.
+git sees no uncommitted or untracked work in it and no file the repository ignores (which `git worktree remove`
+without force would delete), with `git worktree remove` without force, and keeps its branch; a review's worktree
+goes by force, as before; a chat's folder stays.
 
 **A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, declared `device+signature-in-fix`: the dispatcher asks
 the route whether this request must be signed (the session is in fix mode at that moment), right before the

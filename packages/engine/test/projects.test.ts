@@ -328,6 +328,21 @@ describe("a folder's state, its own copy and gc", () => {
     expect(existsSync(join(chatFolder(chatId, env), "notes.md"))).toBe(true);
   });
 
+  test("gc keeps a copy whose only work is in files the repository ignores", async () => {
+    const { root, env } = setup();
+    const folder = repo(join(root, "work", "app"));
+    writeFileSync(join(folder, ".gitignore"), "notes.md\n");
+    git(folder, "add", ".gitignore");
+    git(folder, "commit", "-q", "-m", "ignore notes");
+    const copy = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "notes", env });
+    writeFileSync(join(copy.path, "notes.md"), "hours of work\n");
+    const old = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+    utimesSync(copy.path, old, old);
+    const { removed } = await gcWorktrees({ olderThanDays: 1, isSessionClosed: () => true, env });
+    expect(removed).toEqual([]);
+    expect(readFileSync(join(copy.path, "notes.md"), "utf8")).toBe("hours of work\n");
+  });
+
   test("branch names", () => {
     expect(branchSlug("Fix the login (again)!")).toBe("fix-the-login-again");
     expect(branchSlug("Ça déborde: résumé")).toBe("ca-deborde-resume");

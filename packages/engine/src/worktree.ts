@@ -442,12 +442,15 @@ export async function discardOwnCopy(input: { repoRoot: string; path: string; br
 }
 
 /**
- * Removes a session's own copy only when it holds no work: nothing uncommitted and nothing untracked, by monad's
- * own git, and then through `git worktree remove` without force, which refuses such a copy too. Its branch stays.
- * False when it was kept.
+ * Removes a session's own copy only when it holds no work: nothing uncommitted, nothing untracked and no file the
+ * repository ignores (`git worktree remove` without force refuses the first two, but deletes the last), by monad's
+ * own git, and then through `git worktree remove` without force. Its branch stays. False when it was kept.
  */
 async function removeCleanCopy(path: string, repoRoot: string): Promise<boolean> {
-  const status = await tryGit(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], path);
+  const status = await tryGit(
+    ["status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"],
+    path,
+  );
   if (status === undefined || status.trim() !== "") {
     return false;
   }
@@ -486,7 +489,7 @@ export interface GcWorktreesInput {
   /**
    * Whether a session reviews a pull request: only its worktree is removed by force, as before. Every other one
    * (a session's own copy of a registered folder, decision record 0014) is removed only when it holds no
-   * uncommitted or untracked work, and its branch stays. Absent: none is a review's.
+   * uncommitted or untracked work and no ignored file, and its branch stays. Absent: none is a review's.
    */
   isReviewSession?: (sessionId: string) => boolean;
   env?: Record<string, string | undefined>;

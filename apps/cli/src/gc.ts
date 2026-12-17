@@ -6,7 +6,7 @@ import { ensureDaemon, fetchSessions } from "./daemon.ts";
  * Event logs are never deleted, and a session the daemon still knows as
  * open keeps its worktree no matter how old it is. A session's own copy of
  * a registered folder goes only when it holds no uncommitted or untracked
- * work, and its branch stays (decision record 0014).
+ * work and no ignored file, and its branch stays (decision record 0014).
  */
 
 const DEFAULT_OLDER_THAN = "7d";
