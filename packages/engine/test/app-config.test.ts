@@ -1,9 +1,20 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, fstatSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appConfigPath, ensureAppConfig, readAppConfig, writeAppConfig } from "../src/app-config.ts";
-import { checkOwnFile } from "../src/own-file.ts";
+import { checkOwnFile, replaceOwnFile } from "../src/own-file.ts";
 
 let dirs: string[] = [];
 
@@ -107,5 +118,31 @@ describe("checkOwnFile on win32", () => {
       `monadd: ${join(outside, "app.json")} is outside your user profile; make sure only you can read and change it`,
       `monad native: ${join(outside, "providers.json")} is outside your user profile; make sure only you can read and change it`,
     ]);
+  });
+});
+
+describe("replaceOwnFile", () => {
+  // monadd.json is rewritten while monadd runs, and the command line reads it at any moment.
+  test.skipIf(process.platform === "win32")("never shows a reader half of a file, nor truncates the one it has open", () => {
+    const path = join(tempHome(), "monadd.json");
+    const old = `${JSON.stringify({ port: 1, pid: 2 })}\n`;
+    replaceOwnFile(path, old);
+    const fd = openSync(path, "r");
+    try {
+      replaceOwnFile(path, `${JSON.stringify({ port: 1, pid: 2, appPort: 3 })}\n`);
+      // A file written in place would be truncated under the reader; a replaced one is left whole.
+      expect(readFileSync(fd, "utf8")).toBe(old);
+    } finally {
+      closeSync(fd);
+    }
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ port: 1, pid: 2, appPort: 3 });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readdirSync(join(path, ".."))).toEqual(["monadd.json"]);
+  });
+
+  test("leaves no temporary file behind when it cannot write", () => {
+    const home = tempHome();
+    expect(() => replaceOwnFile(join(home, "missing", "monadd.json"), "{}")).toThrow();
+    expect(readdirSync(home)).toEqual([]);
   });
 });

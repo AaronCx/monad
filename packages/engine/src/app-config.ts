@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type AppConfig, AppConfigSchema } from "@aaroncx/protocol";
-import { checkOwnFile } from "./own-file.ts";
+import { checkOwnFile, replaceOwnFile } from "./own-file.ts";
 import { monadStateDir } from "./paths.ts";
 
 /**
@@ -51,11 +51,7 @@ export function readAppConfig(path = appConfigPath(), fstat: typeof fstatSync = 
 export function writeAppConfig(config: AppConfig, path = appConfigPath()): void {
   const parsed = AppConfigSchema.parse(config);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(parsed, null, 2)}\n`, { mode: 0o600 });
-  // The mode of writeFileSync applies only when it creates the file.
-  chmodSync(temporary, 0o600);
-  renameSync(temporary, path);
+  replaceOwnFile(path, `${JSON.stringify(parsed, null, 2)}\n`);
 }
 
 /** app.json, made with a new random machine id when there is none yet. The id never changes afterwards. */

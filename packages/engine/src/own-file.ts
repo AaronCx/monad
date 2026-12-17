@@ -1,4 +1,4 @@
-import { fstatSync } from "node:fs";
+import { chmodSync, fstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isPathInside } from "./containment.ts";
 
@@ -33,4 +33,22 @@ export function checkOwnFile(
     console.error(`${who}: ${path} is outside your user profile; make sure only you can read and change it`);
   }
   return mode;
+}
+
+/**
+ * Writes a file of monad's state, 0600, in one step: a temporary file beside it, renamed over it, so a reader
+ * finds the old text or the new one, never half of either, and a reader that has the old file open keeps it
+ * whole. The directory must exist.
+ */
+export function replaceOwnFile(path: string, text: string): void {
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, text, { mode: 0o600 });
+    // The mode of writeFileSync applies only when it creates the file.
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }

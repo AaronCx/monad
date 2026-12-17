@@ -7,6 +7,7 @@ import {
   deriveMountToken,
   ensureAuthToken,
   monadStateDir,
+  replaceOwnFile,
   SessionManager,
   SessionStore,
 } from "@aaroncx/engine";
@@ -242,7 +243,15 @@ function writeDaemonInfo(appPort: number | undefined): void {
     startedAt: startedAt.toISOString(),
     ...(appPort === undefined ? {} : { appPort }),
   };
-  writeFileSync(infoPath, `${JSON.stringify(info, null, 2)}\n`, { mode: 0o600 });
+  const text = `${JSON.stringify(info, null, 2)}\n`;
+  try {
+    // Rewritten while monadd runs, whenever the app listener starts or stops: a command line that read half of
+    // it would think no monadd runs and start another.
+    replaceOwnFile(infoPath, text);
+  } catch {
+    // Windows can refuse to replace a file that another process has open at that moment; in place beats stale.
+    writeFileSync(infoPath, text, { mode: 0o600 });
+  }
 }
 writeDaemonInfo(door.port);
 writeFileSync(pidPath, `${process.pid}\n`, { mode: 0o600 });
