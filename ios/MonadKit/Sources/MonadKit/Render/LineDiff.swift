@@ -17,12 +17,19 @@ public struct LineDiff: Hashable, Sendable {
     public private(set) var hunks: [Hunk] = []
     public private(set) var added = 0
     public private(set) var removed = 0
+    /// Lines that read the same end differently, or one of the texts has no line end after its last line.
+    public private(set) var changesLineEnds = false
 
     /// Above this many lines that differ on both sides, they are shown as gone and new, without looking for what they share:
     /// that takes time with the square of them.
     static let limit = 1500
 
-    public init(from old: String?, to new: String, context: Int = 3) {
+    public init(_ change: FileChange) {
+        self.init(from: change.old, to: change.new, skipped: change.skipped ?? 0)
+    }
+
+    /// `skipped`: how many lines of the file are before both texts.
+    public init(from old: String?, to new: String, context: Int = 3, skipped: Int = 0) {
         let before = Self.lines(old ?? "")
         let after = Self.lines(new)
         var start = 0
@@ -34,27 +41,57 @@ public struct LineDiff: Hashable, Sendable {
 
         var all: [Line] = []
         for index in max(0, start - context)..<start {
-            all.append(Line(kind: .same, text: String(before[index]), old: index + 1, new: index + 1))
+            all.append(Line(kind: .same, text: String(before[index].text), old: index + 1, new: index + 1))
         }
-        all += Self.middle(gone, come, oldStart: start, newStart: start)
+        let middle = Self.middle(gone, come, oldStart: start, newStart: start)
+        all += middle
         for step in 0..<min(end, context) {
             let (oldIndex, newIndex) = (before.count - end + step, after.count - end + step)
-            all.append(Line(kind: .same, text: String(before[oldIndex]), old: oldIndex + 1, new: newIndex + 1))
+            all.append(Line(kind: .same, text: String(before[oldIndex].text), old: oldIndex + 1, new: newIndex + 1))
         }
+        // Where nothing was before or after, there were no line ends either.
+        changesLineEnds = !before.isEmpty && !after.isEmpty && (
+            (0..<start).contains { before[$0].end != after[$0].end }
+                || (0..<end).contains { before[before.count - 1 - $0].end != after[after.count - 1 - $0].end }
+                || middle.contains { $0.kind == .same && before[$0.old! - 1].end != after[$0.new! - 1].end })
         added = all.count { $0.kind == .added }
         removed = all.count { $0.kind == .removed }
+        if skipped > 0 {
+            for index in all.indices {
+                all[index].old = all[index].old.map { $0 + skipped }
+                all[index].new = all[index].new.map { $0 + skipped }
+            }
+        }
         hunks = Self.hunks(of: all, context: context)
     }
 
-    private static func lines(_ text: String) -> [Substring] {
-        if text.isEmpty { return [] }
-        // A carriage return and a line feed are one character in Swift.
-        var lines = text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
-        if lines.last?.isEmpty == true { lines.removeLast() }
+    /// A line and how it ends. Two are the same when their bytes are: Swift also calls two letters the same that look it.
+    private struct Source: Equatable {
+        enum End { case none, feed, returnAndFeed }
+        var text: Substring
+        var end: End
+
+        static func == (a: Source, b: Source) -> Bool { a.text.utf8.elementsEqual(b.text.utf8) }
+    }
+
+    private static func lines(_ text: String) -> [Source] {
+        var lines: [Source] = []
+        let bytes = text.utf8
+        var start = bytes.startIndex
+        while start < bytes.endIndex {
+            guard let feed = bytes[start...].firstIndex(of: 0x0A) else {
+                lines.append(Source(text: text[start...], end: .none))
+                break
+            }
+            let last = feed > start ? bytes.index(before: feed) : feed
+            let isPair = last < feed && bytes[last] == 0x0D
+            lines.append(Source(text: text[start..<(isPair ? last : feed)], end: isPair ? .returnAndFeed : .feed))
+            start = bytes.index(after: feed)
+        }
         return lines
     }
 
-    private static func middle(_ gone: [Substring], _ come: [Substring], oldStart: Int, newStart: Int) -> [Line] {
+    private static func middle(_ gone: [Source], _ come: [Source], oldStart: Int, newStart: Int) -> [Line] {
         var removals: Set<Int> = Set(gone.indices)
         var insertions: Set<Int> = Set(come.indices)
         if gone.count <= limit, come.count <= limit {
@@ -70,13 +107,13 @@ public struct LineDiff: Hashable, Sendable {
         var (old, new) = (0, 0)
         while old < gone.count || new < come.count {
             if old < gone.count, removals.contains(old) {
-                lines.append(Line(kind: .removed, text: String(gone[old]), old: oldStart + old + 1, new: nil))
+                lines.append(Line(kind: .removed, text: String(gone[old].text), old: oldStart + old + 1, new: nil))
                 old += 1
             } else if new < come.count, insertions.contains(new) {
-                lines.append(Line(kind: .added, text: String(come[new]), old: nil, new: newStart + new + 1))
+                lines.append(Line(kind: .added, text: String(come[new].text), old: nil, new: newStart + new + 1))
                 new += 1
             } else {
-                lines.append(Line(kind: .same, text: String(gone[old]), old: oldStart + old + 1, new: newStart + new + 1))
+                lines.append(Line(kind: .same, text: String(gone[old].text), old: oldStart + old + 1, new: newStart + new + 1))
                 old += 1
                 new += 1
             }

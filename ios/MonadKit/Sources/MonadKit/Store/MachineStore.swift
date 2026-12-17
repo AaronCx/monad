@@ -2,6 +2,9 @@ import Foundation
 
 /// The phone's copy of one machine's sessions, for reading without a connection. It can always be thrown away: the log on
 /// the machine is the original. It holds no key and no token. One file per machine, so that forgetting one is deleting it.
+///
+/// An open conversation is in memory first. When the disk does not take it, because it is full or the phone is locked, it
+/// goes on from there.
 public actor MachineStore {
     /// What the copy of a session says about itself.
     public struct Place: Equatable, Sendable {
@@ -11,11 +14,31 @@ public actor MachineStore {
         public var hasStart: Bool
     }
 
-    private let db: SQLite
+    /// There is no copy of the conversation, or not any more: start one with `begin`.
+    public struct Missing: Error, Equatable {}
+
+    /// What `prepend` found.
+    public struct Older: Equatable, Sendable {
+        public var rows: [TranscriptRow] = []
+        /// Rows that were the ends of some of these. What they said is in those now.
+        public var gone: Set<Int64> = []
+    }
+
+    private struct Open {
+        var builder: TranscriptBuilder
+        var hasStart: Bool
+        var unsaved: [Int64: TranscriptRow] = [:]
+        /// Rows on disk that are no rows any more.
+        var gone: Set<Int64> = []
+        /// Nothing that the disk has of the conversation belongs to this copy.
+        var isAnew = false
+    }
+
+    private var db: SQLite
     private let file: URL?
-    private var builders: [String: TranscriptBuilder] = [:]
-    /// Sessions whose newest rows are only in their builder.
-    private var unsaved: [String: [Int64: TranscriptRow]] = [:]
+    private var open: [String: Open] = [:]
+    /// How often the file was made anew.
+    private var restarts = 0
 
     private static let version: Int64 = 1
 
@@ -26,7 +49,6 @@ public actor MachineStore {
         do {
             db = try Self.open(file)
         } catch let failure as SQLite.Failure where file != nil && Self.isDamaged(failure) {
-            // A copy that cannot be read is worth nothing. The original is on the machine.
             try Self.remove(file!)
             try Self.prepare(file!)
             db = try Self.open(file)
@@ -37,41 +59,53 @@ public actor MachineStore {
 
     /// Takes over what the machine says about these sessions.
     public func save(_ sessions: [SessionSummary]) throws {
-        try db.transaction {
-            for session in sessions {
-                try db.run(
-                    """
-                    INSERT INTO sessions (id, active_at, summary) VALUES (?, ?, ?)
-                    ON CONFLICT (id) DO UPDATE SET active_at = excluded.active_at, summary = excluded.summary
-                    """, .text(session.id), .text(session.lastActiveAt), .blob(try JSONEncoder().encode(session)))
+        let summaries = try sessions.map { ($0, try JSONEncoder().encode($0)) }
+        try onAnyDisk { db in
+            try db.transaction {
+                for (session, summary) in summaries {
+                    try db.run(
+                        """
+                        INSERT INTO sessions (id, active_at, summary) VALUES (?, ?, ?)
+                        ON CONFLICT (id) DO UPDATE SET active_at = excluded.active_at, summary = excluded.summary
+                        """, .text(session.id), .text(session.lastActiveAt), .blob(summary))
+                }
             }
         }
     }
 
     /// The newest first. One that an older app wrote and this one cannot read is left out.
     public func sessions() throws -> [SessionSummary] {
-        try db.query("SELECT summary FROM sessions WHERE summary IS NOT NULL ORDER BY active_at DESC, id DESC") {
-            try? JSONDecoder().decode(SessionSummary.self, from: $0.blob(0))
-        }.compactMap(\.self)
+        try onAnyDisk { db in
+            try db.query("SELECT summary FROM sessions WHERE summary IS NOT NULL ORDER BY active_at DESC, id DESC") {
+                try? JSONDecoder().decode(SessionSummary.self, from: $0.blob(0))
+            }.compactMap(\.self)
+        }
     }
 
+    /// Everything of it, also what was written and not sent.
     public func forget(session: String) throws {
-        (builders[session], unsaved[session]) = (nil, nil)
-        try db.transaction {
-            try db.run("DELETE FROM rows WHERE session = ?", .text(session))
-            try db.run("DELETE FROM sessions WHERE id = ?", .text(session))
+        open[session] = nil
+        try onAnyDisk { db in
+            try db.transaction {
+                for sql in ["DELETE FROM rows WHERE session = ?", "DELETE FROM sessions WHERE id = ?", "DELETE FROM drafts WHERE session = ?"] {
+                    try db.run(sql, .text(session))
+                }
+            }
+            try Self.wipe(db)
         }
     }
 
     public func draft(for session: String) throws -> String {
-        try db.query("SELECT text FROM drafts WHERE session = ?", .text(session)) { $0.text(0) }.first ?? ""
+        try onAnyDisk { try $0.query("SELECT text FROM drafts WHERE session = ?", .text(session)) { $0.text(0) }.first ?? "" }
     }
 
     public func save(draft: String, for session: String) throws {
-        if draft.isEmpty {
-            try db.run("DELETE FROM drafts WHERE session = ?", .text(session))
-        } else {
-            try db.run("INSERT OR REPLACE INTO drafts (session, text) VALUES (?, ?)", .text(session), .text(draft))
+        try onAnyDisk { db in
+            if draft.isEmpty {
+                try db.run("DELETE FROM drafts WHERE session = ?", .text(session))
+            } else {
+                try db.run("INSERT OR REPLACE INTO drafts (session, text) VALUES (?, ?)", .text(session), .text(draft))
+            }
         }
     }
 
@@ -79,97 +113,140 @@ public actor MachineStore {
 
     /// Nil when nothing of the conversation is here.
     public func place(of session: String) throws -> Place? {
-        if let builder = builders[session] {
-            let start = try stored(session)?.hasStart ?? false
-            return Place(cursor: builder.cursor, hasStart: start)
-        }
+        if let now = open[session] { return Place(cursor: now.builder.cursor, hasStart: now.hasStart) }
         return try stored(session)
     }
 
     /// Starts a copy with the newest page. What was there before goes.
-    public func begin(_ session: String, with page: EventPage) throws -> [TranscriptRow] {
-        (builders[session], unsaved[session]) = (nil, nil)
-        var builder = TranscriptBuilder(after: (page.events.first?.seq ?? 1) - 1)
+    @discardableResult
+    public func begin(_ session: String, with page: EventPage) -> [TranscriptRow] {
+        var builder = Self.builder(for: page)
         page.events.forEach { builder.apply($0) }
         let rows = builder.takeChanges()
-        try db.transaction {
-            try db.run("DELETE FROM rows WHERE session = ?", .text(session))
-            try write(rows, of: session)
-            try write(builder, of: session, hasStart: page.isFirst)
-        }
-        builders[session] = builder
+        open[session] = Open(builder: builder, hasStart: page.isFirst, unsaved: Self.byPosition(rows), isAnew: true)
+        try? save(session: session)
         return rows
     }
 
     /// Takes in the next events, and gives the rows that changed. On disk they are after `save(session:)`: while words
     /// stream in, writing a long row for each few of them would cost more than it is worth, and what is lost with the app
     /// comes again from the machine.
+    @discardableResult
     public func apply(_ events: [LogEvent], to session: String) throws -> [TranscriptRow] {
-        var builder = try builder(of: session)
-        builders[session] = nil
-        defer { builders[session] = builder }
+        var now = try opened(session)
+        // Only one copy of it from here on, so that nothing is copied for a word.
+        open[session] = nil
+        let (known, gone, isAnew, before) = (now.unsaved, now.gone, now.isAnew, restarts)
         for event in events {
-            builder.apply(event) { key in self.row(key, of: session) }
+            now.builder.apply(event) { id in
+                Self.newest(id, in: known) ?? (isAnew ? nil : try? self.storedRow(id, of: session, except: gone, isFirst: false))
+            }
         }
-        let changed = builder.takeChanges()
-        for row in changed { unsaved[session, default: [:]][row.position] = row }
+        guard restarts == before else { throw Missing() }
+        defer { open[session] = now }
+        let changed = now.builder.takeChanges()
+        for row in changed { now.unsaved[row.position] = row }
         return changed
     }
 
-    /// Puts on disk what `apply` gathered, with the number it goes up to, together or not at all.
+    /// Puts on disk what is only in memory, with the number it goes up to, together or not at all.
     public func save(session: String) throws {
-        guard let builder = builders[session] else { return }
-        let rows = (unsaved[session] ?? [:]).values.sorted { $0.position < $1.position }
-        try db.transaction {
-            try write(rows, of: session)
-            try write(builder, of: session, hasStart: nil)
+        guard let now = open[session] else { return }
+        let rows = now.unsaved.values.sorted { $0.position < $1.position }
+        try onDisk { db in
+            try db.transaction {
+                if now.isAnew { try db.run("DELETE FROM rows WHERE session = ?", .text(session)) }
+                for position in now.gone { try db.run("DELETE FROM rows WHERE session = ? AND position = ?", .text(session), .integer(position)) }
+                let encoder = JSONEncoder()
+                for row in rows {
+                    try db.run(
+                        "INSERT OR REPLACE INTO rows (session, position, key, is_prompt, body) VALUES (?, ?, ?, ?, ?)",
+                        .text(session), .integer(row.position), row.key.map(SQLite.Value.text) ?? .null, .integer(row.isPrompt ? 1 : 0),
+                        .blob(try encoder.encode(row)))
+                }
+                try db.run(
+                    """
+                    INSERT INTO sessions (id, cursor, has_start, opened_at, state) VALUES (?1, ?2, ?3, ?4, ?5)
+                    ON CONFLICT (id) DO UPDATE SET cursor = ?2, has_start = ?3, opened_at = ?4, state = ?5
+                    """, .text(session), .integer(now.builder.cursor), .integer(now.hasStart ? 1 : 0), .real(Date.now.timeIntervalSince1970),
+                    .blob(try encoder.encode(now.builder.memo)))
+            }
         }
-        unsaved[session] = nil
+        (open[session]!.unsaved, open[session]!.gone, open[session]!.isAnew) = ([:], [], false)
     }
 
-    /// Puts a page before what is here.
-    public func prepend(_ page: EventPage, to session: String) throws -> [TranscriptRow] {
-        let first = try db.query("SELECT min(position) FROM rows WHERE session = ?", .text(session)) { $0.isNull(0) ? nil : $0.integer(0) }.first ?? nil
-        var builder = TranscriptBuilder(after: (page.events.first?.seq ?? 1) - 1)
-        for event in page.events where event.seq < first ?? .max { builder.apply(event) }
-        let rows = builder.takeChanges()
-        try db.transaction {
-            try write(rows, of: session)
-            if page.isFirst { try db.run("UPDATE sessions SET has_start = 1 WHERE id = ?", .text(session)) }
+    /// Puts a page before what is here. Where a page ends, a call or a plan can be in two halves, or have its end several
+    /// turns later: they become the one row that they are for someone who saw it happen.
+    public func prepend(_ page: EventPage, to session: String) throws -> Older {
+        open[session] = try opened(session)
+        try? save(session: session)
+        guard var now = open[session] else { throw Missing() }
+        // All that the turn at the border has here.
+        let border = try rows(of: session, before: firstPrompt(of: session), limit: .max)
+        let first = try border.first ?? rows(of: session, after: -1, limit: 1).first
+        var builder = Self.builder(for: page)
+        for event in page.events where event.seq < first?.position ?? .max { builder.apply(event) }
+        let isSameTurn = !border.isEmpty || first == nil
+        let goesOn = try isSameTurn && firstPrompt(of: session) == nil && now.builder.turnIsOpen
+        if !goesOn { builder.endTurn() }
+        var found = Older(rows: builder.takeChanges())
+        var whole: Set<Int64> = []
+        var seen: Set<String> = []
+        for index in found.rows.indices.reversed() {
+            guard case .tool(var call) = found.rows[index].content, seen.insert(call.id).inserted,
+                let rest = try row(call.id, of: session, isFirst: true), let end = rest.call, end.isContinued
+            else { continue }
+            call.take(end)
+            found.rows[index].content = .tool(call)
+            found.rows[index].lastSeq = rest.lastSeq
+            found.gone.insert(rest.position)
+            if now.builder.holds(rest.position) { whole.insert(found.rows[index].position) }
         }
-        return rows
+        if isSameTurn, let plan = builder.plan, let rest = border.first(where: \.isPlan), let index = found.rows.firstIndex(where: { $0.position == plan }) {
+            (found.rows[index].content, found.rows[index].lastSeq) = (rest.content, rest.lastSeq)
+            found.gone.insert(rest.position)
+        }
+        if isSameTurn, let last = found.rows.indices.last, case .other(let kind) = found.rows[last].content,
+            let rest = border.first(where: { !found.gone.contains($0.position) && $0.call?.isContinued != true }), case .other(kind) = rest.content
+        {
+            found.rows[last].lastSeq = rest.lastSeq
+            found.gone.insert(rest.position)
+            whole.insert(found.rows[last].position)
+        }
+        let turn = found.rows.last(where: \.isPrompt)?.position ?? 0
+        now.builder.adopt(found.rows.filter { whole.contains($0.position) || goesOn && $0.position >= turn }, insteadOf: found.gone, from: builder)
+        now.unsaved = now.unsaved.filter { !found.gone.contains($0.key) }.merging(Self.byPosition(found.rows)) { $1 }
+        now.gone.formUnion(found.gone)
+        now.hasStart = now.hasStart || page.isFirst
+        open[session] = now
+        try? save(session: session)
+        return found
     }
 
     /// Rows before a position, or the newest, oldest first.
     public func rows(of session: String, before position: Int64? = nil, limit: Int = 300) throws -> [TranscriptRow] {
-        try save(session: session)
-        return try read(
-            "SELECT body FROM rows WHERE session = ? AND position < ? ORDER BY position DESC LIMIT ?",
-            .text(session), .integer(position ?? .max), .integer(Int64(limit))
-        ).reversed()
+        let end = position ?? .max
+        return try rows(of: session, "position < ?2 ORDER BY position DESC", end, limit) { $0 < end }.suffix(limit)
     }
 
     public func rows(of session: String, after position: Int64, limit: Int = 300) throws -> [TranscriptRow] {
-        try save(session: session)
-        return try read(
-            "SELECT body FROM rows WHERE session = ? AND position > ? ORDER BY position ASC LIMIT ?",
-            .text(session), .integer(position), .integer(Int64(limit)))
+        try Array(rows(of: session, "position > ?2 ORDER BY position ASC", position, limit) { $0 > position }.prefix(limit))
     }
 
-    public func context(of session: String) throws -> ContextUse? { try builder(of: session).context }
-    public func commands(of session: String) throws -> [SlashCommand]? { try builder(of: session).commands }
+    public func context(of session: String) throws -> ContextUse? { try opened(session).builder.context }
+    public func commands(of session: String) throws -> [SlashCommand]? { try opened(session).builder.commands }
 
-    /// The session is not on screen any more.
+    /// The session is not on screen any more. What the disk did not take comes again from the machine.
     public func release(_ session: String) throws {
+        defer { open[session] = nil }
         try save(session: session)
-        builders[session] = nil
     }
 
     // MARK: Space
 
     /// Bytes of conversations.
     public func size() throws -> Int64 {
-        try db.query("SELECT coalesce(sum(length(body)), 0) FROM rows") { $0.integer(0) }.first ?? 0
+        try onAnyDisk { try $0.query("SELECT coalesce(sum(length(body)), 0) FROM rows") { $0.integer(0) }.first ?? 0 }
     }
 
     /// Lets go of whole conversations until no more than `limit` bytes are left, those that were opened longest ago first.
@@ -177,20 +254,22 @@ public actor MachineStore {
     public func trim(to limit: Int64) throws {
         var size = try size()
         guard size > limit else { return }
-        let candidates = try db.query(
-            """
-            SELECT r.session, sum(length(r.body)) FROM rows r LEFT JOIN sessions s ON s.id = r.session
-            GROUP BY r.session ORDER BY coalesce(s.opened_at, 0) ASC, r.session ASC
-            """
-        ) { ($0.text(0), $0.integer(1)) }
-        for (session, bytes) in candidates where size > limit && builders[session] == nil {
-            try db.transaction {
-                try db.run("DELETE FROM rows WHERE session = ?", .text(session))
-                try db.run("UPDATE sessions SET cursor = NULL, has_start = 0 WHERE id = ?", .text(session))
+        try onAnyDisk { db in
+            let candidates = try db.query(
+                """
+                SELECT r.session, sum(length(r.body)) FROM rows r LEFT JOIN sessions s ON s.id = r.session
+                GROUP BY r.session ORDER BY coalesce(s.opened_at, 0) ASC, r.session ASC
+                """
+            ) { ($0.text(0), $0.integer(1)) }
+            for (session, bytes) in candidates where size > limit && open[session] == nil {
+                try db.transaction {
+                    try db.run("DELETE FROM rows WHERE session = ?", .text(session))
+                    try db.run("UPDATE sessions SET cursor = NULL, has_start = 0, state = NULL WHERE id = ?", .text(session))
+                }
+                size -= bytes
             }
-            size -= bytes
+            try Self.wipe(db)
         }
-        try db.script("PRAGMA incremental_vacuum")
     }
 
     /// Deletes the file of a machine, with what SQLite keeps beside it.
@@ -203,7 +282,7 @@ public actor MachineStore {
         }
     }
 
-    // MARK: How
+    // MARK: The file
 
     private static func open(_ file: URL?) throws -> SQLite {
         let db = try SQLite(path: file?.path(percentEncoded: false) ?? ":memory:")
@@ -236,6 +315,11 @@ public actor MachineStore {
         return db
     }
 
+    /// What was deleted is overwritten in the database, and here also in the file where changes wait.
+    private static func wipe(_ db: SQLite) throws {
+        try db.script("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE)")
+    }
+
     private static func isDamaged(_ failure: SQLite.Failure) -> Bool {
         // SQLITE_CORRUPT and SQLITE_NOTADB, whatever the details.
         [11, 26].contains(failure.code & 0xFF)
@@ -254,65 +338,134 @@ public actor MachineStore {
         try folder.setResourceValues(values)
     }
 
-    /// What events say about a session and no row holds.
-    private struct State: Codable {
-        var context: ContextUse?
-        var commands: [SlashCommand]?
+    /// A file that turns out to be damaged is made anew: a copy that cannot be read is worth nothing. Conversations that were
+    /// open are Missing then, and begin again from the machine.
+    private func onDisk<T>(_ body: (SQLite) throws -> T) throws -> T {
+        do {
+            return try body(db)
+        } catch let failure as SQLite.Failure where Self.isDamaged(failure) {
+            open = [:]
+            restarts += 1
+            db.close()
+            if let file {
+                try? Self.remove(file)
+                try? Self.prepare(file)
+            }
+            // Without a file that works, this run of the app goes on in memory.
+            db = try (try? Self.open(file)) ?? Self.open(nil)
+            throw Missing()
+        }
+    }
+
+    /// For what is also true on an empty disk.
+    private func onAnyDisk<T>(_ body: (SQLite) throws -> T) throws -> T {
+        do { return try onDisk(body) } catch is Missing { return try onDisk(body) }
+    }
+
+    #if DEBUG
+    /// For tests: a disk without room, as far as SQLite can tell.
+    func fill(isFull: Bool = true) throws {
+        let pages = try db.query("PRAGMA page_count") { $0.integer(0) }.first ?? 0
+        _ = try db.query("PRAGMA max_page_count = \(isFull ? pages : 1 << 30)") { $0.integer(0) }
+    }
+    #endif
+
+    // MARK: Rows
+
+    private static func byPosition(_ rows: [TranscriptRow]) -> [Int64: TranscriptRow] {
+        Dictionary(uniqueKeysWithValues: rows.map { ($0.position, $0) })
+    }
+
+    private static func builder(for page: EventPage) -> TranscriptBuilder {
+        TranscriptBuilder(
+            after: (page.events.first.map { $0.firstSeq ?? $0.seq } ?? 1) - 1,
+            isInTurn: page.startsInTurn ?? (!page.isFirst && page.events.first?.kind != .prompt))
     }
 
     private func stored(_ session: String) throws -> Place? {
-        try db.query("SELECT cursor, has_start FROM sessions WHERE id = ?", .text(session)) {
-            $0.isNull(0) ? nil : Place(cursor: $0.integer(0), hasStart: $0.integer(1) == 1)
-        }.first ?? nil
+        try onAnyDisk {
+            try $0.query("SELECT cursor, has_start FROM sessions WHERE id = ?", .text(session)) {
+                $0.isNull(0) ? nil : Place(cursor: $0.integer(0), hasStart: $0.integer(1) == 1)
+            }.first ?? nil
+        }
     }
 
-    private func builder(of session: String) throws -> TranscriptBuilder {
-        if let builder = builders[session] { return builder }
-        let cursor = try stored(session)?.cursor ?? 0
-        let state = try db.query("SELECT state FROM sessions WHERE id = ?", .text(session)) {
-            try? JSONDecoder().decode(State.self, from: $0.blob(0))
-        }.first ?? nil
-        let turn = try read(
+    private func opened(_ session: String) throws -> Open {
+        if let now = open[session] { return now }
+        guard let place = try stored(session) else { throw Missing() }
+        let state = try onDisk { try $0.query("SELECT state FROM sessions WHERE id = ?", .text(session)) { $0.blob(0) } }.first
+        // A state that cannot be read is like a row that cannot.
+        let memo = try onDisk { _ in try Self.decode(TranscriptBuilder.Memo.self, from: state ?? Data()) }
+        var rows = try read(
             """
             SELECT body FROM rows WHERE session = ?1 AND position >=
                 coalesce((SELECT max(position) FROM rows WHERE session = ?1 AND is_prompt = 1), 0) ORDER BY position ASC
             """, .text(session))
-        return TranscriptBuilder(after: cursor, turn: turn, context: state?.context, commands: state?.commands)
+        for position in memo.loose.reversed() {
+            rows = try read("SELECT body FROM rows WHERE session = ? AND position = ?", .text(session), .integer(position)) + rows
+        }
+        return Open(builder: TranscriptBuilder(after: place.cursor, rows: rows, memo: memo), hasStart: place.hasStart)
     }
 
-    private func row(_ key: String, of session: String) -> TranscriptRow? {
-        if let waiting = unsaved[session]?.values.first(where: { $0.key == key }) { return waiting }
-        return try? read("SELECT body FROM rows WHERE session = ? AND key = ? ORDER BY position DESC LIMIT 1", .text(session), .text(key)).first
+    private func firstPrompt(of session: String) throws -> Int64? {
+        let now = open[session]
+        let unsaved = now?.unsaved.values.filter(\.isPrompt).map(\.position).min()
+        if now?.isAnew == true { return unsaved }
+        let stored = try onDisk {
+            try $0.query("SELECT min(position) FROM rows WHERE session = ? AND is_prompt = 1", .text(session)) { $0.isNull(0) ? nil : $0.integer(0) }.first ?? nil
+        }
+        return [unsaved, stored].compactMap(\.self).min()
+    }
+
+    /// Those on disk and those in memory, which are newer, in order.
+    private func rows(of session: String, _ part: String, _ border: Int64, _ limit: Int, isIn: (Int64) -> Bool) throws -> [TranscriptRow] {
+        // Mostly it works, and then there is nothing to put together.
+        try? save(session: session)
+        let now = open[session]
+        var found = Self.byPosition((now?.unsaved ?? [:]).values.filter { isIn($0.position) })
+        if now?.isAnew != true {
+            let gone = now?.gone ?? []
+            let some = Int64(limit.addingReportingOverflow(gone.count).overflow ? .max : limit + gone.count)
+            let stored = try read("SELECT body FROM rows WHERE session = ?1 AND \(part) LIMIT ?3", .text(session), .integer(border), .integer(some))
+            for row in stored where found[row.position] == nil && !gone.contains(row.position) { found[row.position] = row }
+        }
+        return found.values.sorted { $0.position < $1.position }
+    }
+
+    private static func newest(_ id: String, in rows: [Int64: TranscriptRow]) -> TranscriptRow? {
+        rows.values.filter { $0.key == id }.max { $0.position < $1.position }
+    }
+
+    /// The first or the last row of a tool call.
+    private func row(_ id: String, of session: String, isFirst: Bool) throws -> TranscriptRow? {
+        let now = open[session]
+        let candidates = [
+            (now?.unsaved.values).flatMap { rows in
+                rows.filter { $0.key == id }.max { isFirst ? $0.position > $1.position : $0.position < $1.position }
+            },
+            now?.isAnew == true ? nil : try storedRow(id, of: session, except: now?.gone ?? [], isFirst: isFirst),
+        ].compactMap(\.self)
+        // The same row can be on disk in an older version.
+        return candidates.reduce(nil) { best, row in
+            guard let best, best.position == row.position || (best.position < row.position) == isFirst else { return row }
+            return best
+        }
+    }
+
+    private func storedRow(_ id: String, of session: String, except gone: Set<Int64>, isFirst: Bool) throws -> TranscriptRow? {
+        let rows = try read("SELECT body FROM rows WHERE session = ? AND key = ? ORDER BY position", .text(session), .text(id))
+        return isFirst ? rows.first { !gone.contains($0.position) } : rows.last { !gone.contains($0.position) }
     }
 
     private func read(_ sql: String, _ values: SQLite.Value...) throws -> [TranscriptRow] {
-        var rows: [TranscriptRow] = []
-        let decoder = JSONDecoder()
-        switch values.count {
-        case 1: rows = try db.query(sql, values[0]) { try decoder.decode(TranscriptRow.self, from: $0.blob(0)) }
-        case 2: rows = try db.query(sql, values[0], values[1]) { try decoder.decode(TranscriptRow.self, from: $0.blob(0)) }
-        default: rows = try db.query(sql, values[0], values[1], values[2]) { try decoder.decode(TranscriptRow.self, from: $0.blob(0)) }
-        }
-        return rows
+        try onDisk { db in try db.query(sql, values: values) { try Self.decode(TranscriptRow.self, from: $0.blob(0)) } }
     }
 
-    private func write(_ rows: [TranscriptRow], of session: String) throws {
-        let encoder = JSONEncoder()
-        for row in rows {
-            let isPrompt = if case .prompt = row.content { true } else { false }
-            try db.run(
-                "INSERT OR REPLACE INTO rows (session, position, key, is_prompt, body) VALUES (?, ?, ?, ?, ?)",
-                .text(session), .integer(row.position), row.key.map(SQLite.Value.text) ?? .null, .integer(isPrompt ? 1 : 0),
-                .blob(try encoder.encode(row)))
+    private static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(type, from: data)
+        } catch {
+            throw SQLite.Failure(code: 11, message: "a \(type) that cannot be read")
         }
-    }
-
-    private func write(_ builder: TranscriptBuilder, of session: String, hasStart: Bool?) throws {
-        try db.run(
-            """
-            INSERT INTO sessions (id, cursor, has_start, opened_at, state) VALUES (?1, ?2, coalesce(?3, 0), ?4, ?5)
-            ON CONFLICT (id) DO UPDATE SET cursor = ?2, has_start = coalesce(?3, has_start), opened_at = ?4, state = ?5
-            """, .text(session), .integer(builder.cursor), hasStart.map { .integer($0 ? 1 : 0) } ?? .null,
-            .real(Date.now.timeIntervalSince1970), .blob(try JSONEncoder().encode(State(context: builder.context, commands: builder.commands))))
     }
 }

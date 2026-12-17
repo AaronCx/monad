@@ -45,6 +45,11 @@ public enum JSONValue: Sendable, Hashable {
 
 extension JSONValue: Codable {
     public init(from decoder: any Decoder) throws {
+        // Each level uses the stack, and a phone has little of it.
+        guard decoder.codingPath.count <= JSONText.deepest else {
+            self = .string(JSONText.left)
+            return
+        }
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
             self = .null

@@ -26,7 +26,10 @@ public struct TranscriptWindow: Equatable, Sendable {
     }
 
     /// Rows from right before the window. The newest ones go when there is no room.
-    public mutating func extend(withOlder older: [TranscriptRow]) {
+    ///
+    /// `gone`: rows that were the ends of older ones, and are in them now.
+    public mutating func extend(withOlder older: [TranscriptRow], insteadOf gone: Set<Int64> = []) {
+        if !gone.isEmpty { rows.removeAll { gone.contains($0.position) } }
         guard let first = rows.first?.position ?? older.last.map({ $0.position + 1 }) else { return }
         rows.insert(contentsOf: older.filter { $0.position < first }, at: 0)
         if rows.count > limit {

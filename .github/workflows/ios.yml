@@ -34,12 +34,21 @@ jobs:
       # Both are tested with the same bytes, so the copy has to be one.
       - name: The signature vectors are monadd's
         run: |
-          if [[ -f ../packages/protocol/src/app-vectors.json ]]; then
+          if [[ -f ../packages/protocol/src/app.ts ]]; then
             cmp ../packages/protocol/src/app-vectors.json MonadKit/Tests/MonadKitTests/Fixtures/app-vectors.json
+          else
+            echo "::warning::monadd has no app API on this branch yet, so nothing was compared"
           fi
       - name: Test MonadKit
         run: make test
-      - name: Install XcodeGen
-        run: command -v xcodegen || brew install xcodegen
+      - name: Install XcodeGen 2.45.4
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  xcodegen.zip" | shasum -a 256 -c
+          unzip -q xcodegen.zip
+          echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Build the app
         run: set -o pipefail; make build | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)"
+      - name: Build the app as it is released
+        run: set -o pipefail; make release | grep -E "error:|warning:|SoftwareKey|BUILD (SUCCEEDED|FAILED)"

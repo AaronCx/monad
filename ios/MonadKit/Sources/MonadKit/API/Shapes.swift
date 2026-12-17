@@ -91,15 +91,26 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
     public var lastSeq: Int64
 }
 
-public struct SessionPage: Codable, Hashable, Sendable {
+public struct SessionPage: Decodable, Hashable, Sendable {
     public var sessions: [SessionSummary]
     /// For the next page; nil after the last one.
     public var next: String?
+    /// Sessions that this version of the app cannot read.
+    public var unreadable: Int
+
+    private enum Key: CodingKey { case sessions, next }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        let list = try fields.decode(Lenient<SessionSummary>.self, forKey: .sessions)
+        (sessions, unreadable) = (list.items, list.unreadable)
+        next = try fields.decodeIfPresent(String.self, forKey: .next)
+    }
 }
 
 /// A stretch of a session's log. It starts at a prompt or at the beginning of the log, or else between two whole messages
 /// or tool calls of a very long turn, so none of them is ever cut in two.
-public struct EventPage: Codable, Hashable, Sendable {
+public struct EventPage: Decodable, Hashable, Sendable {
     public var events: [LogEvent]
     /// True when nothing is before it.
     public var isFirst: Bool
@@ -110,6 +121,15 @@ public struct EventPage: Codable, Hashable, Sendable {
         self.events = events
         self.isFirst = isFirst
         self.startsInTurn = startsInTurn
+    }
+
+    private enum Key: CodingKey { case events, isFirst, startsInTurn }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        events = try fields.decode([LogEvent.Entry].self, forKey: .events).compactMap(\.event)
+        isFirst = try fields.decode(Bool.self, forKey: .isFirst)
+        startsInTurn = try fields.decodeIfPresent(Bool.self, forKey: .startsInTurn)
     }
 }
 
@@ -161,6 +181,20 @@ public struct PromptReceipt: Codable, Hashable, Sendable {
     public var state: State
 }
 
+/// The questions of a machine that wait for a person.
+public struct QuestionList: Decodable, Hashable, Sendable {
+    public var questions: [Question]
+    /// Questions that this version of the app cannot read. Someone has to look at the computer for them.
+    public var unreadable: Int
+
+    private enum Key: CodingKey { case questions }
+
+    public init(from decoder: any Decoder) throws {
+        let list = try decoder.container(keyedBy: Key.self).decode(Lenient<Question>.self, forKey: .questions)
+        (questions, unreadable) = (list.items, list.unreadable)
+    }
+}
+
 /// A question that waits for a person.
 public struct Question: Codable, Hashable, Sendable, Identifiable {
     /// Unique over restarts of monadd.
@@ -209,24 +243,53 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     public var cut: Bool?
     /// What is left out of it, in words.
     public var missing: String?
+    /// The card says something that this version of the app has no place for.
+    public private(set) var hasMore = false
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case title, tool, kind, command, folder, reason, changes, paths, choices, cut, missing
+    }
+
+    /// Whether all that an answer would allow can be shown.
+    public var isWhole: Bool { cut != true && missing == nil && !hasMore }
 
     /// The one way to say yes that a phone has: once. Nil when the question offers none, when it offers several, because
-    /// then only a person at the computer can tell them apart, and when the card is cut: what was not shown cannot be
-    /// allowed.
+    /// then only a person at the computer can tell them apart, and when the card is not whole: what was not shown cannot
+    /// be allowed.
     public var allowOnce: Choice? {
         let all = choices.filter { $0.kind == .allowOnce }
-        return all.count == 1 && cut != true ? all[0] : nil
+        return all.count == 1 && isWhole && canTellChoicesApart ? all[0] : nil
     }
 
     public var reject: Choice? {
-        choices.first { $0.kind == .rejectOnce }
+        canTellChoicesApart ? choices.first { $0.kind == .rejectOnce } : nil
+    }
+
+    /// An answer names a choice by its id. With one id for two of them, a no could be a yes.
+    private var canTellChoicesApart: Bool { Set(choices.map(\.id)).count == choices.count }
+
+    init(reading card: String) throws {
+        let data = Data(card.utf8)
+        if let exact = try? JSONDecoder().decode(Self.self, from: data) {
+            self = exact
+            hasMore = try !Self.isKnown(JSONDecoder().decode(JSONValue.self, from: data))
+        } else {
+            self = try JSONText.read(Self.self, from: data)
+            hasMore = true
+        }
+    }
+
+    /// Whether every field of it, and of its changes and choices, is one that this version reads.
+    private static func isKnown(_ card: JSONValue) -> Bool {
+        func has(_ value: JSONValue, only known: Set<String>) -> Bool { known.isSuperset(of: (value.object ?? [:]).keys) }
+        return has(card, only: Set(CodingKeys.allCases.map(\.rawValue)))
+            && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new"]) }
+            && (card["choices"]?.array ?? []).allSatisfy { has($0, only: ["id", "name", "kind"]) }
     }
 }
 
 extension Question {
-    public func readCard() throws -> QuestionCard {
-        try JSONDecoder().decode(QuestionCard.self, from: Data(card.utf8))
-    }
+    public func readCard() throws -> QuestionCard { try QuestionCard(reading: card) }
 }
 
 public struct Answer: Codable, Hashable, Sendable {
@@ -276,7 +339,7 @@ public enum MachineEvent: Equatable, Sendable {
         struct Hello: Decodable { var machineId: String }
         struct Gone: Decodable { var id: String }
         struct Settled: Decodable { var key: String; var by: String? }
-        func read<T: Decodable>(_: T.Type) throws -> T { try JSONDecoder().decode(T.self, from: Data(event.data.utf8)) }
+        func read<T: Decodable>(_: T.Type) throws -> T { try JSONText.read(T.self, from: Data(event.data.utf8)) }
         switch event.name {
         case "hello": self = .hello(machineId: try read(Hello.self).machineId)
         case "session": self = .session(try read(SessionSummary.self))

@@ -17,6 +17,8 @@ public struct LogEvent: Codable, Hashable, Sendable {
         public static let turnEnded = Kind(rawValue: "turn_ended")
         public static let error = Kind(rawValue: "error")
         public static let closed = Kind(rawValue: "closed")
+        /// The phone's own: an event that it could not read. Its place in the log is known.
+        public static let unreadable = Kind(rawValue: "unreadable")
     }
 
     /// Strictly increasing within the whole log of a machine, so also within a session.
@@ -33,6 +35,28 @@ public struct LogEvent: Codable, Hashable, Sendable {
         self.ts = ts
         self.kind = kind
         self.payload = payload
+    }
+
+    /// An event of the stream. Nil only for one without a number, which has no place in the log.
+    init?(_ event: ServerSentEvent) {
+        if let read = try? JSONText.read(LogEvent.self, from: Data(event.data.utf8)) {
+            self = read
+        } else if let seq = event.id.flatMap({ Int64($0) }) {
+            self.init(seq: seq, kind: .unreadable)
+        } else {
+            return nil
+        }
+    }
+
+    /// One of a page: whole, or at least with its place, or nil.
+    struct Entry: Decodable {
+        var event: LogEvent?
+
+        private struct Place: Decodable { var seq: Int64 }
+
+        init(from decoder: any Decoder) throws {
+            event = (try? LogEvent(from: decoder)) ?? (try? Place(from: decoder)).map { LogEvent(seq: $0.seq, kind: .unreadable) }
+        }
     }
 }
 
@@ -56,7 +80,11 @@ public enum SessionUpdate: Hashable, Sendable {
         case "agent_message_chunk": self = .agentText(text, messageId: messageId)
         case "agent_thought_chunk": self = .agentThought(text, messageId: messageId)
         case "user_message_chunk": self = .userText(text)
-        case "tool_call" where update["toolCallId"]?.string != nil: self = .tool(ToolPatch(update), isNew: true)
+        case "tool_call" where update["toolCallId"]?.string != nil:
+            var patch = ToolPatch(update)
+            // ACP: a call that says nothing about it is pending.
+            patch.status = patch.status ?? .pending
+            self = .tool(patch, isNew: true)
         case "tool_call_update" where update["toolCallId"]?.string != nil: self = .tool(ToolPatch(update), isNew: false)
         case "plan": self = .plan((update["entries"]?.array ?? []).map(PlanEntry.init))
         case "usage_update":
@@ -183,11 +211,14 @@ public struct FileChange: Codable, Hashable, Sendable {
     public var path: String
     public var old: String?
     public var new: String
+    /// How many lines of the file come before both texts, when its beginning is left out.
+    public var skipped: Int?
 
-    public init(path: String, old: String?, new: String) {
+    public init(path: String, old: String?, new: String, skipped: Int? = nil) {
         self.path = path
         self.old = old
         self.new = new
+        self.skipped = skipped
     }
 
     init?(_ json: JSONValue) {

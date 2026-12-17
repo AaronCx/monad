@@ -22,10 +22,13 @@ the client of the app API with its signed requests, pairing, the rows of a conve
 phone, Markdown, diffs and colours. `ios/README.md` says what is where, and which rules it keeps. The
 screens come next; until then the app only starts.
 
-- Tested with `swift test` on a Mac, without a simulator: 83 tests. The stream is cut at every byte. A
-  conversation over connections that break at random places ends with exactly the log of the machine.
-  The signatures are checked with the vectors that monadd is tested with, and the rows with two
-  conversations as claude-agent-acp 0.117.1 sent them.
+- Tested with `swift test` on a Mac, without a simulator: 121 tests. The stream is cut at every byte. A
+  conversation over connections that break at random places ends with exactly the log of the machine,
+  and 300 made-up sessions give the same rows by four random ways each: live, in pages, and with the app
+  ended between. The signatures are checked with the vectors that monadd is tested with, and the rows
+  with two conversations as claude-agent-acp 0.117.1 sent them.
+- Reviewed by an agent that did not write it: 6 high, 10 medium and 12 low findings, none of them in the
+  signing itself. All are fixed, with tests.
 - It speaks the routes of decision record 0014 and those that follow it in milestones 3 to 5, which do
   not exist in monadd yet. So nothing here has talked to a real monadd.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.

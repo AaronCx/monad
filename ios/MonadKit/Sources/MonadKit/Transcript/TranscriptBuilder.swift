@@ -2,37 +2,86 @@ import Foundation
 
 /// Turns the events of a session, in order, into rows. A piece of streamed text goes to the row it continues, and what
 /// is said about a tool call goes to the row of that call, so a long turn changes few rows often.
+///
+/// The same log gives the same rows, whether it comes word by word, in pages from its end, or with the app ended anywhere
+/// between.
 public struct TranscriptBuilder: Sendable {
+    /// What no row says, and what it needs to go on after the app was ended.
+    struct Memo: Codable, Hashable, Sendable {
+        var context: ContextUse?
+        var commands: [SlashCommand]?
+        var turnIsOpen = false
+        var newest: Int64?
+        /// Calls from before the last prompt that go on.
+        var loose: [Int64] = []
+    }
+
     /// The last event that is in the rows.
     public private(set) var cursor: Int64
     public private(set) var context: ContextUse?
     public private(set) var commands: [SlashCommand]?
 
-    private var turnIsOpen = false
+    private(set) var turnIsOpen = false
     /// Rows that later events can still change: those of the turn that goes on.
     private var live: [Int64: TranscriptRow] = [:]
+    /// The row that a piece of text can continue.
     private var newest: Int64?
+    /// The calls of this turn, and those of earlier ones.
     private var tools: [String: Int64] = [:]
-    private var plan: Int64?
+    private var earlier: [String: Int64] = [:]
+    private(set) var plan: Int64?
+    private var prompt: Int64?
     private var changed: Set<Int64> = []
 
-    /// `turn`: the rows from the last prompt on, when there are some already.
-    public init(after cursor: Int64 = 0, turn: [TranscriptRow] = [], context: ContextUse? = nil, commands: [SlashCommand]? = nil) {
+    /// `isInTurn` when its prompt is not among the events that come.
+    public init(after cursor: Int64 = 0, isInTurn: Bool = false) {
         self.cursor = cursor
-        self.context = context
-        self.commands = commands
-        turnIsOpen = !turn.isEmpty
-        for row in turn {
+        turnIsOpen = isInTurn
+    }
+
+    /// Goes on where another one was. `rows`: those from the last prompt on, and the loose ones.
+    init(after cursor: Int64, rows: [TranscriptRow], memo: Memo) {
+        self.cursor = cursor
+        (context, commands, turnIsOpen, newest) = (memo.context, memo.commands, memo.turnIsOpen, memo.newest)
+        prompt = rows.last(where: \.isPrompt)?.position
+        take(rows)
+    }
+
+    /// Whether later events can still change this row.
+    func holds(_ position: Int64) -> Bool { live[position] != nil }
+
+    var memo: Memo {
+        Memo(
+            context: context, commands: commands, turnIsOpen: turnIsOpen, newest: newest,
+            loose: live.values.filter { $0.position < prompt ?? 0 && ($0.call.map { !$0.isOver || $0.isAsking } ?? false) }.map(\.position).sorted())
+    }
+
+    private mutating func take(_ rows: [TranscriptRow]) {
+        for row in rows {
             live[row.position] = row
-            newest = max(newest ?? row.position, row.position)
-            if let key = row.key { tools[key] = row.position }
-            if case .plan = row.content { plan = row.position }
+            if let key = row.key { tools[key] = max(tools[key] ?? 0, row.position) }
+            if row.isPlan { plan = max(plan ?? 0, row.position) }
         }
+    }
+
+    /// Rows from before this one began that it can still change. `gone` are those where it had only the end of one of them.
+    mutating func adopt(_ rows: [TranscriptRow], insteadOf gone: Set<Int64>, from older: TranscriptBuilder) {
+        live = live.filter { !gone.contains($0.key) }
+        tools = tools.filter { !gone.contains($0.value) }
+        earlier = earlier.filter { !gone.contains($0.value) }
+        changed.subtract(gone)
+        if let plan, gone.contains(plan) { self.plan = nil }
+        if let newest, gone.contains(newest) { self.newest = rows.last { if case .other = $0.content { true } else { false } }?.position }
+        take(rows)
+        prompt = prompt ?? rows.last(where: \.isPrompt)?.position
+        context = context ?? older.context
+        commands = commands ?? older.commands
     }
 
     /// `find` looks for the row of an older tool call: a command left in the background can end turns later.
     public mutating func apply(_ event: LogEvent, find: (String) -> TranscriptRow? = { _ in nil }) {
         guard event.seq > cursor else { return }
+        let last = cursor
         cursor = event.seq
         switch event.kind {
         case .sessionCreated:
@@ -40,17 +89,16 @@ public struct TranscriptBuilder: Sendable {
         case .prompt:
             endTurn()
             turnIsOpen = true
+            earlier.merge(tools) { max($0, $1) }
             (tools, plan) = ([:], nil)
             let blocks = event.payload["prompt"]?.array ?? []
             let text = blocks.map { SessionUpdate.text(of: $0) }.joined(separator: "\n")
             begin(.prompt(text: text, id: event.payload["_meta"]?["monad.sh/promptId"]?.string), event)
+            prompt = newest
         case .update:
-            apply(SessionUpdate(payload: event.payload), event, find)
+            apply(SessionUpdate(payload: event.payload), event, after: last, find)
         case .permissionRequested:
-            guard let call = event.payload["toolCall"], call["toolCallId"]?.string != nil else { return }
-            let choices = event.payload["options"]?.array ?? []
-            let yes = choices.filter { $0["kind"]?.string?.hasPrefix("allow") == true }.compactMap { $0["optionId"]?.string }
-            changeTool(ToolPatch(call), event, find) { $0.permission = ToolCall.Permission(allowing: yes) }
+            ask(event)
         case .permissionResolved:
             settle(event, find)
         case .turnEnded:
@@ -58,6 +106,8 @@ public struct TranscriptBuilder: Sendable {
             let reason = event.payload["stopReason"]?.string ?? "end_turn"
             if reason != "end_turn" { begin(.stopped(reason: reason), event) }
         case .error:
+            // monadd writes no other end of a turn that failed. One kind of it says only that the mode was set again.
+            if event.payload["reportedModeId"] == nil { endTurn() }
             begin(.failure(message: event.payload["message"]?.string ?? "Something failed."), event)
         case .closed:
             endTurn()
@@ -71,36 +121,35 @@ public struct TranscriptBuilder: Sendable {
         defer {
             changed = []
             // What belongs to an older turn is done.
-            let kept = Set(tools.values).union([newest, plan].compactMap(\.self))
-            if !turnIsOpen { live = live.filter { kept.contains($0.key) } }
+            if !turnIsOpen {
+                let kept = Set(tools.values).union([newest, plan].compactMap(\.self))
+                live = live.filter { kept.contains($0.key) }
+            }
+            earlier = earlier.filter { live[$0.value] != nil }
         }
         return changed.sorted().compactMap { live[$0] }
     }
 
-    private mutating func apply(_ update: SessionUpdate, _ event: LogEvent, _ find: (String) -> TranscriptRow?) {
+    private mutating func apply(_ update: SessionUpdate, _ event: LogEvent, after last: Int64, _ find: (String) -> TranscriptRow?) {
         switch update {
         case .agentText(let text, let messageId):
-            if let newest, case .agent(_, let current)? = live[newest]?.content, current == messageId || current == nil || messageId == nil {
-                append(text, to: newest, event)
-            } else if !text.isEmpty {
-                begin(.agent(text: text, messageId: messageId), event)
+            say(text, event, after: last, as: { .agent(text: $0, messageId: messageId) }) { content in
+                if case .agent(let text, let current) = content, current == messageId || current == nil || messageId == nil { (text, current) } else { nil }
             }
         case .agentThought(let text, let messageId):
-            if let newest, case .thought(_, let current)? = live[newest]?.content, current == messageId || current == nil || messageId == nil {
-                append(text, to: newest, event)
-            } else if !text.isEmpty {
-                begin(.thought(text: text, messageId: messageId), event)
+            say(text, event, after: last, as: { .thought(text: $0, messageId: messageId) }) { content in
+                if case .thought(let text, let current) = content, current == messageId || current == nil || messageId == nil { (text, current) } else { nil }
             }
         case .userText(let text):
             begin(.prompt(text: text, id: nil), event)
-        case .tool(let patch, _):
-            changeTool(patch, event, find) { _ in }
+        case .tool(let patch, let isNew):
+            changeTool(patch, event, isNew: isNew, find) { _ in }
         case .plan(let entries):
             if let plan, live[plan] != nil {
                 change(plan, event) { $0 = .plan(entries) }
             } else {
                 begin(.plan(entries), event)
-                plan = event.firstSeq ?? event.seq
+                plan = newest
             }
         case .usage(let use):
             context = use
@@ -116,11 +165,18 @@ public struct TranscriptBuilder: Sendable {
     /// Updates that say something about the session and nothing in the conversation.
     private static let quiet: Set<String> = ["current_mode_update", "config_option_update", "session_info_update"]
 
-    private mutating func begin(_ content: TranscriptRow.Content, _ event: LogEvent) {
+    // MARK: Rows
+
+    @discardableResult
+    private mutating func put(_ content: TranscriptRow.Content, _ event: LogEvent) -> Int64 {
         let position = event.firstSeq ?? event.seq
         live[position] = TranscriptRow(position: position, lastSeq: event.seq, ts: event.ts, content: content)
-        newest = position
         changed.insert(position)
+        return position
+    }
+
+    private mutating func begin(_ content: TranscriptRow.Content, _ event: LogEvent) {
+        newest = put(content, event)
     }
 
     private mutating func change(_ position: Int64, _ event: LogEvent, _ body: (inout TranscriptRow.Content) -> Void) {
@@ -130,38 +186,70 @@ public struct TranscriptBuilder: Sendable {
         changed.insert(position)
     }
 
-    private mutating func append(_ more: String, to position: Int64, _ event: LogEvent) {
-        guard !more.isEmpty else { return }
-        change(position, event) { content in
+    private mutating func say(
+        _ text: String, _ event: LogEvent, after last: Int64, as content: (String) -> TranscriptRow.Content,
+        continues: (TranscriptRow.Content) -> (text: String, messageId: String?)?
+    ) {
+        // monadd joined pieces of which the first ones are here already: this is all of them.
+        if let first = event.firstSeq, first <= last, let row = live[first], continues(row.content) != nil {
+            change(first, event) { $0 = content(text) }
+            return
+        }
+        guard let newest, let row = live[newest], continues(row.content) != nil else {
+            if !text.isEmpty { begin(content(text), event) }
+            return
+        }
+        if text.isEmpty { return }
+        change(newest, event) { content in
             switch content {
-            case .agent(var text, let messageId):
+            case .agent(var said, let messageId):
                 // Out of the row first, so that the text is not copied for every word.
                 content = .stopped(reason: "")
-                text += more
-                content = .agent(text: text, messageId: messageId)
-            case .thought(var text, let messageId):
+                said += text
+                content = .agent(text: said, messageId: messageId)
+            case .thought(var said, let messageId):
                 content = .stopped(reason: "")
-                text += more
-                content = .thought(text: text, messageId: messageId)
+                said += text
+                content = .thought(text: said, messageId: messageId)
             default:
                 break
             }
         }
     }
 
-    private mutating func changeTool(
-        _ patch: ToolPatch, _ event: LogEvent, _ find: (String) -> TranscriptRow?, _ body: (inout ToolCall) -> Void
-    ) {
-        if tools[patch.id] == nil, let old = find(patch.id) {
-            live[old.position] = old
-            tools[patch.id] = old.position
+    private mutating func other(_ kind: String, _ event: LogEvent) {
+        if let newest, case .other(kind)? = live[newest]?.content {
+            change(newest, event) { _ in }
+        } else {
+            begin(.other(kind: kind), event)
         }
-        guard let position = tools[patch.id], live[position] != nil else {
-            var call = ToolCall(id: patch.id)
+    }
+
+    // MARK: Tool calls
+
+    /// The row of a call that began in this turn or an earlier one.
+    private mutating func place(of id: String, _ find: (String) -> TranscriptRow?) -> Int64? {
+        if let position = tools[id] ?? earlier[id], live[position] != nil {
+            tools[id] = position
+            return position
+        }
+        guard let old = find(id) else { return nil }
+        live[old.position] = old
+        tools[id] = old.position
+        return old.position
+    }
+
+    private mutating func changeTool(
+        _ patch: ToolPatch, _ event: LogEvent, isNew: Bool, _ find: (String) -> TranscriptRow?, _ body: (inout ToolCall) -> Void
+    ) {
+        // A new call can have the id of one in an earlier turn: some vendors count from the start each time.
+        guard let position = isNew ? tools[patch.id] : place(of: patch.id, find), live[position] != nil else {
+            var call = ToolCall(id: patch.id, isContinued: !isNew)
             call.take(patch)
             body(&call)
-            begin(.tool(call), event)
-            tools[patch.id] = event.firstSeq ?? event.seq
+            tools[patch.id] = put(.tool(call), event)
+            // The end of a call from elsewhere comes between the words of a message, and does not end it.
+            if isNew { newest = tools[patch.id] }
             return
         }
         change(position, event) { content in
@@ -172,42 +260,54 @@ public struct TranscriptBuilder: Sendable {
         }
     }
 
+    private mutating func ask(_ event: LogEvent) {
+        var patch = ToolPatch(event.payload["toolCall"] ?? .null)
+        // A question about nothing that has a name is one all the same.
+        if patch.id.isEmpty { patch.id = "question-\(event.seq)" }
+        let choices = event.payload["options"]?.array ?? []
+        let yes = choices.filter { $0["kind"]?.string?.hasPrefix("allow") == true }.compactMap { $0["optionId"]?.string }
+        changeTool(patch, event, isNew: true, { _ in nil }) { call in
+            call.permissions.append(
+                ToolCall.Permission(seq: event.seq, title: patch.title ?? call.title, command: patch.command ?? call.command, allowing: yes))
+        }
+    }
+
     private mutating func settle(_ event: LogEvent, _ find: (String) -> TranscriptRow?) {
         let payload = event.payload
-        guard let id = payload["toolCallId"]?.string ?? lastOpenQuestion, tools[id] != nil || find(id) != nil else { return }
+        let question = payload["requestSeq"]?.integer
+        // Logs from before the call was named in the answer have no id.
+        let named = payload["toolCallId"]?.string
+        let rows = named.map { [place(of: $0, find)].compactMap(\.self) } ?? live.values.filter { $0.call?.isAsking == true }.map(\.position)
+        func isMeant(_ permission: ToolCall.Permission) -> Bool {
+            permission.outcome == nil && (question == nil || permission.seq == question)
+        }
+        let meant = rows.reduce(0) { $0 + (live[$1]?.call?.permissions.count(where: isMeant) ?? 0) }
         let chosen = payload["outcome"]?["outcome"]?.string == "selected" ? payload["outcome"]?["optionId"]?.string : nil
-        changeTool(ToolPatch(["toolCallId": .string(id)]), event, find) { call in
-            let allowing = call.permission?.allowing ?? []
-            call.permission = ToolCall.Permission(allowing: allowing)
-            call.permission?.by = payload["by"]?.string
-            // Only a choice that the question offered as a yes was one.
-            call.permission?.outcome = chosen.map { allowing.contains($0) ? .allowed : .denied } ?? .cancelled
+        for position in rows {
+            change(position, event) { content in
+                guard case .tool(var call) = content else { return }
+                for index in call.permissions.indices where isMeant(call.permissions[index]) {
+                    call.permissions[index].by = payload["by"]?.string
+                    // Only a choice that the question offered as a yes was one. With several questions open, nobody can say
+                    // which one this was about.
+                    call.permissions[index].outcome =
+                        meant > 1 ? .unclear : chosen.map { call.permissions[index].allowing.contains($0) ? .allowed : .denied } ?? .cancelled
+                }
+                if call.permissions.isEmpty {
+                    call.permissions = [ToolCall.Permission(title: call.title, command: call.command, outcome: .unclear, by: payload["by"]?.string)]
+                }
+                content = .tool(call)
+            }
         }
     }
 
-    /// Events from before the call was named in the answer.
-    private var lastOpenQuestion: String? {
-        live.values.sorted { $0.position > $1.position }.lazy.compactMap { row in
-            if case .tool(let call) = row.content, let permission = call.permission, permission.outcome == nil { call.id } else { nil }
-        }.first
-    }
-
-    private mutating func endTurn() {
+    mutating func endTurn() {
         turnIsOpen = false
         for (position, row) in live {
-            guard case .tool(var call) = row.content, !call.isOver else { continue }
-            call.status = ToolCall.stopped
-            if call.permission != nil, call.permission?.outcome == nil { call.permission?.outcome = .cancelled }
+            guard case .tool(var call) = row.content, !call.isOver || call.isAsking else { continue }
+            call.end()
             live[position]!.content = .tool(call)
             changed.insert(position)
-        }
-    }
-
-    private mutating func other(_ kind: String, _ event: LogEvent) {
-        if let newest, case .other(kind)? = live[newest]?.content {
-            change(newest, event) { _ in }
-        } else {
-            begin(.other(kind: kind), event)
         }
     }
 }

@@ -103,6 +103,7 @@ private struct Vectors: Decodable {
             ("monad-pair://v1?", "monad-pair://v2?"), ("monad-pair:", "https:"), ("https%3A", "http%3A"),
             ("%3A7332", ""), ("%3A7332", "%3A443"), ("%3A7332", "%3A8443"), ("%3A7332", "%3A10000"), ("%3A7332", "%3A7332%2F"),
             ("%3A7332", "%3A7332%2Fx"), ("%3A7332", "%3A07332"), ("mac.example", "user%40mac.example"), ("mac.example", "MAC.example"),
+            ("mac.example", "m%C3%A4c.example"), ("mac.example", "xn--mc-uia.example"),
             ("&p=9d1c", "&p=9d1"), ("&p=9d1c4b2a", "&p=9D1C4B2A"), ("dw&m=", "&m="), ("&m=3f2b", "&q=3f2b"),
             ("&m=", "&u=https%3A%2F%2Fother.example%3A7332&m="),
         ]

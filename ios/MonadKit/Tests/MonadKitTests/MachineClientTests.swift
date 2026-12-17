@@ -36,6 +36,7 @@ final class Counter: Transport, @unchecked Sendable {
     static let machine = "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b"
     static let device = "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b"
     static let nonce = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    static let other = "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA"
     static let session = #"{"id":"s1","title":"t","project":{"id":"p","name":"app"},"backend":"claude-acp","mode":"fix","state":"a_new_state","openQuestions":0,"createdAt":"","lastActiveAt":"2026-12-16T20:00:00Z","pinned":false,"archived":false,"writable":true,"lastSeq":7,"later":"ignored"}"#
 
     let key = SoftwareKey()
@@ -119,8 +120,85 @@ final class Counter: Transport, @unchecked Sendable {
         var question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: card, nonce: Self.nonce)
         _ = try await client.answer(question, with: question.readCard().reject!, note: "use the trash")
         question.card = card.replacing(#""cut":true,"#, with: "")
+        question.nonce = Self.other
         _ = try await client.answer(question, with: question.readCard().allowOnce!, note: "use the trash")
-        #expect(try counter.requests.map { try verified($0, nonce: Self.nonce)["note"]?.string } == ["use the trash", nil])
+        #expect(try verified(counter.requests[0], nonce: Self.nonce)["note"]?.string == "use the trash")
+        #expect(try verified(counter.requests[1], nonce: Self.other)["note"] == nil)
+    }
+
+    /// What was not shown cannot be allowed. It can be denied.
+    @Test(arguments: [
+        #""arguments":{"force":true},"#, #""missing":"2 of 3 files","#, #""cut":true,"#, #""reason":"half \ud83d","#,
+        #""changes":[{"path":"a","new":"b","mode":"755"}],"#,
+    ]) func aCardThatIsNotWholeCannotBeAllowed(more: String) async throws {
+        let choices = #""choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#
+        let whole = try QuestionCard(reading: #"{"title":"x","folder":"/w","# + choices)
+        #expect(whole.allowOnce?.id == "y")
+        let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: #"{"title":"x","folder":"/w",\#(more)\#(choices)"#, nonce: Self.nonce)
+        let card = try question.readCard()
+        #expect(card.allowOnce == nil)
+        #expect(card.reject?.id == "n")
+        let counter = Counter()
+        await #expect(throws: MachineFailure.self) { try await client(counter).answer(question, with: whole.allowOnce!) }
+        #expect(counter.requests.isEmpty)
+    }
+
+    /// With one id for both, a no would be a yes.
+    @Test func choicesThatCannotBeToldApartAreNone() throws {
+        let card = try QuestionCard(
+            reading: #"{"title":"x","folder":"/w","choices":[{"id":"1","name":"Yes","kind":"allow_once"},{"id":"1","name":"No","kind":"reject_once"}]}"#)
+        #expect(card.allowOnce == nil)
+        #expect(card.reject == nil)
+    }
+
+    /// The number of a question is for one signature. After a lost answer, or a long time, it takes a new one.
+    @Test func aNumberIsUsedOnce() async throws {
+        let card = #"{"title":"x","folder":"/w","choices":[{"id":"y","name":"Yes","kind":"allow_once"}]}"#
+        let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: card, nonce: Self.nonce)
+        let challenge = (200, #"{"nonce":"\#(Self.other)"}"#)
+        let receipt = (200, #"{"accepted":true,"by":"this"}"#)
+        let old = (401, #"{"error":{"code":"signature_invalid","message":"x"}}"#)
+        let lost = Counter((0, ""), challenge, receipt)
+        let client = try client(lost)
+        await #expect(throws: MachineFailure.self) { try await client.answer(question, with: question.readCard().allowOnce!) }
+        #expect(try await client.answer(question, with: question.readCard().allowOnce!).accepted)
+        _ = try verified(lost.requests[0], nonce: Self.nonce)
+        _ = try verified(lost.requests[2], nonce: Self.other)
+        let late = Counter(old, challenge, receipt)
+        #expect(try await self.client(late).answer(question, with: question.readCard().allowOnce!).accepted)
+        _ = try verified(late.requests[2], nonce: Self.other)
+        // Not for ever, and it does not mean that the phone is not paired.
+        let again = try self.client(Counter(old, challenge, old))
+        let yes = try question.readCard().allowOnce!
+        do {
+            _ = try await again.answer(question, with: yes)
+            Issue.record("accepted")
+        } catch {
+            #expect(error == .refused(status: 401, code: "signature_invalid", message: "x"))
+            #expect(!error.isFinal)
+        }
+    }
+
+    @Test func oneThatCannotBeReadTakesNoOtherWithIt() async throws {
+        let sessions = #"{"sessions":[{"id":"odd"},\#(Self.session),\#(Self.session.replacing(#""title":"t""#, with: #""title":"cut \ud83d""#))]}"#
+        let page = try await client(Counter((200, sessions))).sessions()
+        #expect(page.sessions.map(\.title) == ["t", "cut \u{FFFD}"])
+        #expect(page.unreadable == 1)
+        let questions = #"{"questions":[{"key":1},{"key":"q","sessionId":"s","seq":1,"askedAt":"","card":"{}"}]}"#
+        let list = try await client(Counter((200, questions))).questions()
+        #expect((list.questions.map(\.key), list.unreadable) == (["q"], 1))
+    }
+
+    @Test func noTextHasTheToken() throws {
+        let credentials = Credentials(machineId: "m", address: "https://mac.example.ts.net:7332", deviceId: "d", token: "mnd_secret")
+        let link = try #require(PairingLink(PairingLinkTests.good))
+        let secret = Base64URL.encode(link.secret)
+        let things: [(Any, String)] = [(credentials, "mnd_secret"), (try #require(MachineClient(credentials, key: key, transport: Counter())), "mnd_secret"), (link, secret)]
+        for (thing, hidden) in things {
+            var dumped = ""
+            dump(thing, to: &dumped)
+            for text in ["\(thing)", String(describing: thing), String(reflecting: thing), dumped] { #expect(!text.contains(hidden) && !text.contains("32 bytes"), "\(text)") }
+        }
     }
 
     @Test func aCardWithTwoWaysToSayYesHasNoButtonForIt() throws {
@@ -141,7 +219,8 @@ final class Counter: Transport, @unchecked Sendable {
 
     @Test func refusalsSayWhatToDo() async throws {
         let refusal = #"{"error":{"code":"login_refused","message":"Another person."}}"#
-        let client = try client(Counter((401, refusal), (403, refusal), (502, "<html>"), (0, ""), (200, "[]")))
+        let client = try client(
+            Counter((401, refusal.replacing("login_refused", with: "unauthorized")), (401, "<html>"), (403, refusal), (502, "<html>"), (0, ""), (200, "[]")))
         func failure() async -> MachineFailure? {
             do {
                 _ = try await client.projects()
@@ -149,6 +228,8 @@ final class Counter: Transport, @unchecked Sendable {
             } catch { return error }
         }
         #expect(await failure() == .unpaired)
+        // Only monadd can say that, and not whatever else answers at its address.
+        guard case .refused(401, "http_401", _)? = await failure() else { Issue.record("not refused"); return }
         #expect(await failure() == .refused(status: 403, code: "login_refused", message: "Another person."))
         guard case .refused(502, "http_502", _)? = await failure(), case .unreachable? = await failure(), case .unreadable? = await failure() else {
             Issue.record("other failures")
