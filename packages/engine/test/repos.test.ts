@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commandPaths, expandHome, RepoResolver, toolCallPaths } from "../src/repos.ts";
+import { commandPaths, eventPaths, expandHome, lookupPath, RepoResolver, toolCallPaths } from "../src/repos.ts";
 
 /**
  * Repo tagging's path-to-repository resolution on real temp directories and
@@ -14,9 +14,10 @@ import { commandPaths, expandHome, RepoResolver, toolCallPaths } from "../src/re
 let dirs: string[] = [];
 
 function tempDir(prefix: string): string {
-  // realpath: macOS tmpdir() is behind the /var -> /private/var symlink, and
-  // the resolver returns canonical roots.
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  // realpath: macOS tmpdir() is behind the /var -> /private/var symlink, a
+  // Windows runner's has a short name in it, and the resolver returns
+  // canonical roots.
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   dirs.push(dir);
   return dir;
 }
@@ -86,9 +87,11 @@ describe("RepoResolver", () => {
     const resolver = new RepoResolver({ home });
     expect(resolver.resolve("~/proj/src/a.ts")).toBe(repo);
     expect(resolver.resolve("src", "~/proj")).toBe(repo);
-    expect(expandHome("~/x", "/h")).toBe("/h/x");
-    expect(expandHome("~", "/h")).toBe("/h");
-    expect(expandHome("/abs/~/x", "/h")).toBe("/abs/~/x");
+    expect(expandHome("~/x", "/h", "linux")).toBe("/h/x");
+    expect(expandHome("~", "/h", "linux")).toBe("/h");
+    expect(expandHome("/abs/~/x", "/h", "linux")).toBe("/abs/~/x");
+    expect(expandHome("~\\x", "/h", "linux")).toBe("~\\x");
+    expect(expandHome("~\\x", "C:\\h", "win32")).toBe("C:\\h\\x");
   });
 
   test("a nested repo wins over the repo around it", () => {
@@ -164,13 +167,13 @@ describe("RepoResolver", () => {
     const repo = makeRepo(real, "alpha");
     const links = tempDir("monad-links-");
     const link = join(links, "via-link");
-    symlinkSync(real, link);
+    symlinkSync(real, link, "junction");
     const resolver = new RepoResolver();
     expect(resolver.resolve(join(link, "alpha", "src", "a.ts"))).toBe(repo);
     expect(resolver.resolve(join(link, "alpha"))).toBe(repo);
     // A symlink that IS the repo directory resolves the same way.
     const direct = join(links, "alpha-link");
-    symlinkSync(repo, direct);
+    symlinkSync(repo, direct, "junction");
     expect(new RepoResolver().resolve(join(direct, "src", "a.ts"))).toBe(repo);
   });
 
@@ -182,8 +185,48 @@ describe("RepoResolver", () => {
     git(main, "worktree", "add", "-q", "--detach", worktree, "HEAD");
     const links = tempDir("monad-links-");
     const link = join(links, "wt");
-    symlinkSync(worktrees, link);
+    symlinkSync(worktrees, link, "junction");
     expect(new RepoResolver().resolve(join(link, "review-3", "src", "a.ts"))).toBe(main);
+  });
+
+  test("a worktree whose main repository is gone folds also when git wrote the path with backslashes", () => {
+    const parent = tempDir("monad-repos-");
+    const checkout = join(parent, "checkout");
+    mkdirSync(checkout);
+    const gitdir = join(parent, "gone", ".git", "worktrees", "one");
+    writeFileSync(join(checkout, ".git"), `gitdir: ${gitdir}\r\n`);
+    expect(new RepoResolver().resolve(join(checkout, "a.ts"))).toBe(join(parent, "gone"));
+  });
+
+  test.skipIf(process.platform === "win32")("a pipe named .git or commondir is never opened", () => {
+    // Opening one waits for a writer, and the daemon would wait with it.
+    const parent = tempDir("monad-repos-");
+    const odd = join(parent, "odd");
+    mkdirSync(odd);
+    execFileSync("mkfifo", [join(odd, ".git")]);
+    expect(new RepoResolver().resolve(join(odd, "a.ts"))).toBeUndefined();
+    const checkout = join(parent, "checkout");
+    const gitdir = join(parent, "meta");
+    mkdirSync(checkout);
+    mkdirSync(gitdir);
+    execFileSync("mkfifo", [join(gitdir, "commondir")]);
+    writeFileSync(join(checkout, ".git"), `gitdir: ${gitdir}\n`);
+    expect(new RepoResolver().resolve(join(checkout, "a.ts"))).toBe(checkout);
+  });
+
+  test("a .git file that is no pointer keeps the toplevel", () => {
+    const parent = tempDir("monad-repos-");
+    for (const [name, content] of [["huge", `gitdir: /x\n${"y".repeat(20_000)}`], ["empty", ""], ["words", "hello"]] as const) {
+      mkdirSync(join(parent, name));
+      writeFileSync(join(parent, name, ".git"), content);
+      expect(new RepoResolver().resolve(join(parent, name, "a.ts"))).toBe(join(parent, name));
+    }
+  });
+
+  test.skipIf(process.platform === "linux")("one root however the case is spelled, where the disk ignores it", () => {
+    const parent = tempDir("monad-repos-");
+    const repo = makeRepo(parent, "Alpha");
+    expect(new RepoResolver().resolve(join(parent, "aLPHA", "SRC", "a.ts"))).toBe(repo);
   });
 
   test("the cache is bounded", () => {
@@ -199,16 +242,98 @@ describe("RepoResolver", () => {
   });
 });
 
+describe("lookupPath: what is looked up on disk, and what never is", () => {
+  const win = (path: string, cwd?: string) => lookupPath(path, cwd, "C:\\Users\\me", "win32");
+  const unix = (path: string, cwd?: string) => lookupPath(path, cwd, "/home/me", "linux");
+
+  test("Windows: drive paths, home, Git Bash's drives, and relative ones with a cwd", () => {
+    expect(win("C:\\repo\\src\\a.ts")).toBe("C:\\repo\\src\\a.ts");
+    expect(win("C:/repo/src/../a.ts")).toBe("C:\\repo\\a.ts");
+    expect(win("/c/repo/a.ts")).toBe("c:\\repo\\a.ts");
+    expect(win("~/repo")).toBe("C:\\Users\\me\\repo");
+    expect(win("~\\repo")).toBe("C:\\Users\\me\\repo");
+    expect(win("src/a.ts", "D:\\work")).toBe("D:\\work\\src\\a.ts");
+    expect(win("..\\other", "/d/work")).toBe("d:\\other");
+    expect(win("src/a.ts")).toBeUndefined();
+  });
+
+  test("Windows: never another machine or a device, however it is spelled", () => {
+    const refused = [
+      "\\\\server\\share\\x",
+      "//server/share/x",
+      "\\/server/share/x",
+      "/\\server\\share",
+      "\\\\server@SSL\\DavWWWRoot\\x",
+      "\\\\?\\UNC\\server\\share\\x",
+      "\\\\?\\C:\\repo",
+      "\\\\.\\pipe\\x",
+      "\\??\\UNC\\server\\share",
+      "C:\\repo\\NUL",
+      "C:\\repo\\com1.txt",
+      "C:\\repo\\a.ts:stream",
+    ];
+    for (const path of refused) {
+      expect([path, win(path)]).toEqual([path, undefined]);
+      expect([path, win(path, "C:\\repo")]).toEqual([path, undefined]);
+    }
+    for (const cwd of ["\\\\server\\share", "//server/share", "\\\\?\\C:\\x"]) {
+      expect([cwd, win("a.ts", cwd)]).toEqual([cwd, undefined]);
+      expect([cwd, win(".", cwd)]).toEqual([cwd, undefined]);
+    }
+  });
+
+  test("elsewhere: absolute, home and relative paths, and no backslash, which Bun reads as a separator", () => {
+    expect(unix("/repo/src/../a.ts")).toBe("/repo/a.ts");
+    expect(unix(" ~/repo ")).toBe("/home/me/repo");
+    expect(unix("a.ts", "~/repo")).toBe("/home/me/repo/a.ts");
+    expect(unix("/c/repo")).toBe("/c/repo");
+    expect(unix("/repo/evil\\x")).toBeUndefined();
+    expect(unix("")).toBeUndefined();
+    expect(unix("a.ts", "relative")).toBeUndefined();
+  });
+
+  test("a .git file that points at another machine is not followed", () => {
+    const parent = tempDir("monad-repos-");
+    writeFileSync(join(parent, ".git"), "gitdir: \\\\server.invalid\\share\\.git\\worktrees\\x\n");
+    expect(new RepoResolver().resolve(join(parent, "a.ts"))).toBe(parent);
+  });
+});
+
 describe("path extraction", () => {
   test("commandPaths: absolute and ~ tokens, cd / pushd / git -C targets, --flag=/path", () => {
     expect(
       commandPaths(
         'cd ~/Developer/github/kestrel && git -C ../monad status; cat "/etc/hosts" | grep x --file=/tmp/f',
+        "linux",
       ),
     ).toEqual(["~/Developer/github/kestrel", "../monad", "/etc/hosts", "/tmp/f"]);
     expect(commandPaths("pushd sub && ls -la")).toEqual(["sub"]);
     expect(commandPaths("echo hello world")).toEqual([]);
     expect(commandPaths("cd -")).toEqual([]);
+  });
+
+  test("commandPaths on Windows: drives with either slash, Git Bash's drives, and no options of cmd", () => {
+    const paths = (command: string) => commandPaths(command, "win32");
+    expect(paths('cd /d "C:\\repo" && type src\\a.ts')).toEqual(["C:\\repo"]);
+    expect(paths("cd /c/repo && git -C ../other log --format=x --output=D:/out.txt")).toEqual([
+      "/c/repo",
+      "../other",
+      "D:/out.txt",
+    ]);
+    expect(paths("dir /s /b ~\\notes")).toEqual(["~\\notes"]);
+    expect(paths("curl https://example.com/x s3://bucket/y")).toEqual([]);
+    expect(paths("type \\\\server\\share\\x //server/share/y")).toEqual([]);
+    // Elsewhere these are names, not drives.
+    expect(commandPaths("cat C:/x ~\\y", "linux")).toEqual([]);
+  });
+
+  test("eventPaths: each path once, and no more than 200 of a call", () => {
+    const locations = Array.from({ length: 5000 }, (_, index) => ({ path: `/a/${Math.floor(index / 2)}` }));
+    const payload = { update: { sessionUpdate: "tool_call", toolCallId: "c", locations } };
+    const event = { seq: 1, sessionId: "s", ts: new Date(0).toISOString(), kind: "update" as const, payload };
+    const paths = eventPaths(event, "/cwd");
+    expect([paths.length, paths[0], paths[199]]).toEqual([200, "/a/0", "/a/199"]);
+    expect(lookupPath(`/${"x/".repeat(3000)}`)).toBeUndefined();
   });
 
   test("toolCallPaths reads only vendor-set structured fields", () => {

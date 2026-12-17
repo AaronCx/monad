@@ -1,7 +1,8 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import type { EventRecord } from "@aaroncx/protocol";
+import { lexicalPath } from "./containment.ts";
 
 /**
  * Repos touched (monad Link, decision record 0012). A session is filed under
@@ -17,15 +18,50 @@ import type { EventRecord } from "@aaroncx/protocol";
  * walks is cached.
  */
 
-/** Expands a leading `~` or `~/` against the given home directory. */
-export function expandHome(path: string, home: string = homedir()): string {
+/** Expands a leading `~`, `~/` or, on Windows, `~\` against the given home directory. */
+export function expandHome(path: string, home: string = homedir(), platform: NodeJS.Platform = process.platform): string {
   if (path === "~") {
     return home;
   }
-  if (path.startsWith("~/")) {
-    return join(home, path.slice(2));
+  if (path.startsWith("~/") || (platform === "win32" && path.startsWith("~\\"))) {
+    return (platform === "win32" ? win32 : posix).join(home, path.slice(2));
   }
   return path;
+}
+
+/** Longer than any path a system opens. Every segment of one costs a look at the disk. */
+const MAX_PATH_LENGTH = 4096;
+
+/**
+ * The absolute path an agent's spelling names, or undefined for one that is
+ * never looked up. Agents mention paths in calls nobody has approved yet, so
+ * the mere lookup must be harmless: on Windows a path on another machine
+ * (`\\server\share`) would contact that machine and offer it the user's
+ * login, and a device name would open the device. containment.ts refuses those
+ * by their spelling alone.
+ *
+ * On Windows, Git Bash's `/c/dir` is `C:\dir`; vendors run commands in it.
+ */
+export function lookupPath(
+  path: string,
+  cwd?: string,
+  home: string = homedir(),
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const flavor = platform === "win32" ? win32 : posix;
+  const native = (text: string) => {
+    const drive = platform === "win32" && /^\/([A-Za-z])\//.exec(text);
+    return drive ? `${drive[1]}:/${text.slice(3)}` : expandHome(text, home, platform);
+  };
+  const named = native(path.trim());
+  if (named.length === 0 || named.length > MAX_PATH_LENGTH) {
+    return undefined;
+  }
+  if (flavor.isAbsolute(named)) {
+    return lexicalPath(flavor.resolve(named), { platform });
+  }
+  const base = cwd === undefined ? "" : native(cwd);
+  return flavor.isAbsolute(base) ? lexicalPath(flavor.resolve(base, named), { platform }) : undefined;
 }
 
 export interface RepoResolverOptions {
@@ -35,10 +71,11 @@ export interface RepoResolverOptions {
   maxEntries?: number;
 }
 
-function statKind(path: string): "dir" | "file" | undefined {
+/** "other" is a pipe, a socket or a device: never opened, and no repository. */
+function statKind(path: string): "dir" | "file" | "other" | undefined {
   try {
     const stat = statSync(path);
-    return stat.isDirectory() ? "dir" : "file";
+    return stat.isDirectory() ? "dir" : stat.isFile() ? "file" : "other";
   } catch {
     return undefined;
   }
@@ -46,10 +83,27 @@ function statKind(path: string): "dir" | "file" | undefined {
 
 function canonical(path: string): string {
   try {
-    return realpathSync(path);
+    // native: on Windows and macOS it gives the spelling on disk (case, long
+    // names), so that one repository has one root however agents write it.
+    return realpathSync.native(path);
   } catch {
     return path;
   }
+}
+
+/** What git writes into a `.git` file or a commondir is one path. */
+const MAX_POINTER_BYTES = 16 * 1024;
+
+/**
+ * A small regular file's text. Anything else throws: reading a named pipe
+ * would wait for ever, and the daemon with it.
+ */
+function readPointer(path: string): string {
+  const stat = statSync(path);
+  if (!stat.isFile() || stat.size > MAX_POINTER_BYTES) {
+    throw new Error(`not a git pointer file: ${path}`);
+  }
+  return readFileSync(path, "utf8");
 }
 
 /**
@@ -71,19 +125,20 @@ function canonical(path: string): string {
  */
 function rootForGitFile(toplevel: string, gitFile: string): string {
   try {
-    const match = readFileSync(gitFile, "utf8").match(/^gitdir:\s*(.+?)\s*$/m);
-    if (!match?.[1]) {
+    const match = readPointer(gitFile).match(/^gitdir:(.+)$/m);
+    const gitdir = match?.[1] && lookupPath(match[1], toplevel);
+    if (!gitdir) {
       return toplevel;
     }
-    const gitdir = resolve(toplevel, match[1]);
-    let commondir: string;
+    let commondir: string | undefined;
     try {
-      commondir = resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim());
+      commondir = lookupPath(readPointer(join(gitdir, "commondir")), gitdir);
     } catch {
-      const layout = gitdir.match(/^(.+)\/\.git\/worktrees\/[^/]+\/?$/);
-      return layout?.[1] ?? toplevel;
+      const worktrees = dirname(gitdir);
+      const dotGit = dirname(worktrees);
+      return basename(worktrees) === "worktrees" && basename(dotGit) === ".git" ? dirname(dotGit) : toplevel;
     }
-    if (basename(commondir) === ".git" && statKind(commondir) === "dir") {
+    if (commondir !== undefined && basename(commondir) === ".git" && statKind(commondir) === "dir") {
       return dirname(commondir);
     }
     return toplevel;
@@ -122,21 +177,14 @@ export class RepoResolver {
 
   /**
    * The canonical (realpath) repository root for `path`, or undefined when
-   * the path is in no repository. A relative path resolves against `cwd`;
-   * with no cwd it resolves to nothing.
+   * the path is in no repository or is never looked up (lookupPath). A
+   * relative path resolves against `cwd`; with no cwd it resolves to nothing.
    */
   resolve(path: string, cwd?: string): string | undefined {
-    let absolute = expandHome(path.trim(), this.home);
-    if (absolute.length === 0) {
+    const absolute = lookupPath(path, cwd, this.home);
+    if (absolute === undefined) {
       return undefined;
     }
-    if (!isAbsolute(absolute)) {
-      if (cwd === undefined) {
-        return undefined;
-      }
-      absolute = resolve(expandHome(cwd, this.home), absolute);
-    }
-    absolute = resolve(absolute);
 
     let start = absolute;
     let kind = statKind(start);
@@ -148,7 +196,7 @@ export class RepoResolver {
       start = parent;
       kind = statKind(start);
     }
-    if (kind === "file") {
+    if (kind !== "dir") {
       start = dirname(start);
     }
     return this.rootOfDir(start);
@@ -226,8 +274,15 @@ function stripQuotes(token: string): string {
  * and `git -C`, which may be relative to the session cwd. Everything else in
  * the command (relative file arguments, words, urls) is ignored: a relative
  * argument means the session cwd, which is recorded on its own merit.
+ *
+ * On Windows an absolute path is `C:\x`, `C:/x` or Git Bash's `/c/x`. There
+ * `/d` alone is an option of cmd, and nothing else that starts with a slash
+ * says which drive it is on.
  */
-export function commandPaths(command: string): string[] {
+export function commandPaths(command: string, platform: NodeJS.Platform = process.platform): string[] {
+  const absolute = platform === "win32" ? /^(?:[A-Za-z]:[\\/]|\/[A-Za-z]\/|~[\\/])/ : /^(?:\/|~\/)/;
+  // cmd needs /d to change the drive as well.
+  const isOption = (token: string) => token.startsWith("-") || (platform === "win32" && /^\/d$/i.test(token));
   const tokens = command
     .slice(0, MAX_COMMAND_SCAN)
     .split(/[\s;&|()<>`]+/)
@@ -237,13 +292,13 @@ export function commandPaths(command: string): string[] {
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i] ?? "";
     const next = tokens[i + 1];
-    if (DIRECTORY_FLAGS.has(token) && next !== undefined && !next.startsWith("-")) {
+    if (DIRECTORY_FLAGS.has(token) && next !== undefined && !isOption(next)) {
       paths.push(next);
       i += 1;
       continue;
     }
     const value = token.includes("=") ? token.slice(token.indexOf("=") + 1) : token;
-    if (value.startsWith("/") || value.startsWith("~/") || value === "~") {
+    if (absolute.test(value) || value === "~") {
       paths.push(value);
     }
   }
@@ -316,16 +371,19 @@ export function toolCallUpdate(event: EventRecord): Record<string, unknown> | un
   return kind === "tool_call" || kind === "tool_call_update" ? update : undefined;
 }
 
+/** A call can name any number of files, and the append waits for each lookup. */
+const MAX_EVENT_PATHS = 200;
+
 /**
  * Every path an event contributes to repo tagging, as written. A
  * session_created event contributes the session cwd; tool calls contribute
- * their structured paths; nothing else contributes anything (prompts and
- * agent prose mention paths without touching them).
+ * their first MAX_EVENT_PATHS structured paths; nothing else contributes
+ * anything (prompts and agent prose mention paths without touching them).
  */
 export function eventPaths(event: EventRecord, cwd: string): string[] {
   if (event.kind === "session_created") {
     return [cwd];
   }
   const update = toolCallUpdate(event);
-  return update ? toolCallPaths(update) : [];
+  return update ? [...new Set(toolCallPaths(update))].slice(0, MAX_EVENT_PATHS) : [];
 }
