@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EventKind, SessionRecord } from "@aaroncx/protocol";
-import { joinLog, PAGE_BYTES, PAGE_EVENTS, type PagedEvent, readEventPage } from "../src/pages.ts";
+import { joinLog, PAGE_BYTES, PAGE_EVENTS, PAGE_HARD_FACTOR, type PagedEvent, readEventPage } from "../src/pages.ts";
 import { SessionStore } from "../src/store.ts";
 import {
   chunk,
@@ -254,6 +254,20 @@ describe("pages", () => {
         }
       }
     }
+  });
+
+  test("a tool call whose start never comes does not keep a long turn whole", () => {
+    const store = openStore();
+    const id = newSession(store);
+    store.append(id, "prompt", prompt(id, "go"));
+    for (let step = 0; step < 12_000; step += 1) {
+      store.append(id, "update", { sessionId: id, update: { sessionUpdate: "plan", entries: [] } });
+    }
+    store.append(id, "update", toolUpdate(id, "never-started"));
+    const { pages, events } = allPages(store, id, 300);
+    expect(events).toEqual(wholeLog(store, id));
+    expect(Math.max(...pages.map((page) => page.events.length))).toBeLessThanOrEqual(PAGE_HARD_FACTOR * PAGE_EVENTS + 1);
+    expect(pages.length).toBeGreaterThan(1);
   });
 
   test("a turn of more than 2 MB is cut, and one message larger than that stays whole", () => {

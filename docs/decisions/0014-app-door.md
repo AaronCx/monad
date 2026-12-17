@@ -295,7 +295,9 @@ the first prompt. An archived session wakes nothing: it leaves the list, its str
   start of the log, before the first prompt, is a page of its own when it is not needed to make up the limit.
 - A turn of which the page would hold more than 2 MB or 2,000 (joined) events may be cut inside: between two
   events, and only where none of its tool calls has events on both sides (its `tool_call`, its updates, and its
-  question and answer). `startsInTurn` is then true. A page of smaller turns starts at a prompt.
+  question and answer); past four times those limits anywhere between two events, so that an update of a tool
+  call whose start is not in the log does not keep a turn whole. `startsInTurn` is then true. A page of smaller
+  turns starts at a prompt.
 - The first page of a log of 40,000 chunks took 40 to 70 ms on the development Mac while it ran other work: 1,202
   events and 752 KB when the chunks were 400 messages between tool calls, 3 events and 390 KB as one message.
 

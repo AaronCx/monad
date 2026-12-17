@@ -14,6 +14,12 @@ export const PAGE_BYTES = 2 * 1024 * 1024;
 /** How many (joined) events one page holds before it may start inside a turn. */
 export const PAGE_EVENTS = 2000;
 
+/**
+ * A turn is cut where none of its tool calls has events on both sides; when no such place comes within this
+ * many times the limits (an update of a tool call whose start is not in the log), between any two events.
+ */
+export const PAGE_HARD_FACTOR = 4;
+
 /** An event of a page: one of the log, or the chunks of one message joined, numbered by the last of them. */
 export interface PagedEvent {
   seq: number;
@@ -141,8 +147,9 @@ function toolCallOf(event: PagedEvent): { id: string; starts: boolean } | undefi
  * The page of a session's log that ends before `before` (the whole end without it): at least `limit` events
  * when there are as many, back to the prompt that starts the turn of the oldest of them. A turn of which the
  * page would hold more than PAGE_BYTES or PAGE_EVENTS is cut where none of its tool calls has events on both
- * sides, and between two events, so never inside a message: the page then starts inside the turn. A page of
- * smaller turns starts at a prompt, and holds about `limit` events and the rest of one turn.
+ * sides (or past PAGE_HARD_FACTOR times the limits, wherever), and between two events, so never inside a
+ * message: the page then starts inside the turn. A page of smaller turns starts at a prompt, and holds about
+ * `limit` events and the rest of one turn.
  */
 export function readEventPage(
   reader: PageReader,
@@ -166,9 +173,11 @@ export function readEventPage(
         ending = { isFirst: false, startsInTurn: false };
         return true;
       }
-      // Only a turn this large may be cut, and only where none of its tool calls is cut.
+      // Only a turn this large may be cut, and only where none of its tool calls is cut; past four times that,
+      // anywhere between two events, for a tool call whose start never comes.
       const tooLarge = turn.bytes + size > PAGE_BYTES || turn.events >= PAGE_EVENTS;
-      if (tooLarge && turn.events > 0 && open.size === 0) {
+      const far = turn.bytes + size > PAGE_HARD_FACTOR * PAGE_BYTES || turn.events >= PAGE_HARD_FACTOR * PAGE_EVENTS;
+      if (tooLarge && turn.events > 0 && (open.size === 0 || far)) {
         ending = { isFirst: false, startsInTurn: true };
         return true;
       }
