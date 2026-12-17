@@ -1,7 +1,7 @@
 # monad status
 
-Updated 2026-12-17: R1 after Unit 4, the phone app's milestone 2 merged (PR #51), and its milestone 3a,
-reading, built on `app/sessions`. The R1 brief and the app's brief are the plans; this file is where the work
+Updated 2026-12-17: R1 after Unit 4; of the phone app, pairing, the engine of the app and reading have landed, and
+its screens are being built. The R1 brief and the app's brief are the plans; this file is where the work
 stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 
 # The phone app
@@ -11,16 +11,18 @@ R3. Decision record 0014 has the design of the door and the keys.
 
 | Milestone | Branch | State |
 |---|---|---|
-| 1, titles and search | `app/titles-search` | merged |
+| 1, titles and search | `app/titles-search` | merged (PR #47) |
 | 2, the door and the keys | `app/door` | merged (PR #51): see below |
-| 3a, reading | `app/sessions` | built, tested and reviewed once here, the review's findings fixed, not merged: see below |
-| 6a, the app's engine | `app/kit` | on its own branch |
-| 3b to 10 | | not started |
+| 3a, reading | `app/sessions` | reviewed, its findings fixed and checked again: see below |
+| 6a, the app's engine | `app/kit` | merged (PR #50) |
+| 6b, the screens | `app/screens` | being built and tested on simulators |
+| 3b to 5, 7 to 10 | | not started |
 
 ## Milestone 3a: reading
 
 Built 2026-12-17 on `app/sessions`, from main `a20673c`, and reviewed the same day by an agent that did not write
-it (2 findings of bar A, 7 of bar B; "Review" below); not merged. A paired phone reads: the list
+it (2 findings of bar A, 7 of bar B; "Review" below). A third agent checked the fixes: both A are closed, and it
+found 2 more of bar B, which are written down where they belong. A paired phone reads: the list
 of sessions with a last line, the context, open questions and a state each; a session's log in pages from the end,
 with the words of a message joined; a session's log as a stream from any number, without a gap or a double
 whatever cuts the connection; the machine's stream of sessions that change; the search. It pins, archives and
@@ -50,7 +52,7 @@ other work (load average up to 19).
 - The protocol (`packages/protocol/src/app-sessions.ts`): the shapes, named as in the phone's `Shapes.swift`,
   and the queries as strict schemas.
 - The door (`apps/daemon/src/app/`): the route table with typed path parameters, PATCH and query schemas;
-  the routes `GET /app/v1/sessions`, `PATCH /app/v1/sessions/:id`, `GET /app/v1/sessions/:id/events` (a page
+  the routes `GET /app/v1/sessions`, `GET` and `PATCH /app/v1/sessions/:id`, `GET /app/v1/sessions/:id/events` (a page
   with `before`, the stream with `after`), `GET /app/v1/search`, and the machine stream filled; streams with
   back-pressure (`stream.ts`), the log stream (`log-stream.ts`), one feed for all machine streams
   (`machine-feed.ts`); a cap of 2 machine streams and 4 log streams per device, 429 beyond; well formed strings
