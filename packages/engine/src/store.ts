@@ -227,6 +227,9 @@ export class SessionStore {
     }
     this.db = new Database(dbPath, { create: true, strict: true });
     this.db.exec("PRAGMA journal_mode = WAL;");
+    // Every commit waits for the disk, but those of streamed updates (append).
+    // Set, because macOS's SQLite has another default than Bun's own.
+    this.db.exec("PRAGMA synchronous = FULL;");
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec(`
@@ -427,8 +430,26 @@ export class SessionStore {
    * together, so the index can never run ahead of the log. When that fails,
    * the event is appended again without the index; if this works, the index
    * was to blame, and rests.
+   *
+   * An update (a streamed word, a step of a tool call) does not wait for the
+   * disk: that took 4.8 ms each on Windows. A power cut can lose the last of
+   * them, and a crash of monad none. Everything else waits, and what waits
+   * takes all before it to the disk too. So an approval is there before its
+   * command runs, and no event is ever missing in the middle.
    */
   append(sessionId: SessionId, kind: EventKind, payload: unknown): EventRecord {
+    if (kind !== "update") {
+      return this.write(sessionId, kind, payload);
+    }
+    this.db.exec("PRAGMA synchronous = NORMAL;");
+    try {
+      return this.write(sessionId, kind, payload);
+    } finally {
+      this.db.exec("PRAGMA synchronous = FULL;");
+    }
+  }
+
+  private write(sessionId: SessionId, kind: EventKind, payload: unknown): EventRecord {
     const ts = new Date().toISOString();
     const json = JSON.stringify(payload ?? null);
     const write = (index: boolean): EventRecord =>

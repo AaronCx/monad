@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -192,6 +192,52 @@ describe("SessionStore events", () => {
     const events = reopened.replay(record.id);
     expect(events.map((e) => e.kind)).toEqual(["prompt", "turn_ended"]);
     expect(reopened.get(record.id)?.cwd).toBe("/tmp/repo");
+  });
+});
+
+describe("what waits for the disk", () => {
+  const FULL = 2;
+  const NORMAL = 1;
+
+  test("every commit but that of a streamed update", () => {
+    const store = openStore();
+    const db = (store as unknown as { db: Database }).db;
+    const { query } = db;
+    const level = () => (query.call(db, "PRAGMA synchronous").get() as { synchronous: number }).synchronous;
+    const seen: [string, number][] = [];
+    const spy = spyOn(db, "query").mockImplementation(((sql: string) => {
+      const written = /^\s*(INSERT INTO (?:events|sessions)|UPDATE sessions SET \w+)/.exec(sql)?.[1];
+      if (written !== undefined) {
+        seen.push([written, level()]);
+      }
+      return query.call(db, sql);
+    }) as typeof query);
+    try {
+      const { id } = store.create(makeRecord());
+      store.append(id, "update", { update: {} });
+      store.append(id, "permission_resolved", { outcome: "selected" });
+      store.append(id, "update", { update: {} });
+      store.setMode(id, "review");
+      store.setExecAllowlist(id, ["bun test"]);
+      expect(() => store.append(Bun.randomUUIDv7(), "update", { update: {} })).toThrow();
+      store.append(id, "prompt", {});
+    } finally {
+      spy.mockRestore();
+    }
+    // updated_at is written in the transaction of the append it belongs to.
+    expect(seen.filter(([what]) => what !== "UPDATE sessions SET updated_at")).toEqual([
+      ["INSERT INTO sessions", FULL],
+      ["INSERT INTO events", NORMAL],
+      ["INSERT INTO events", FULL],
+      ["INSERT INTO events", NORMAL],
+      ["UPDATE sessions SET mode", FULL],
+      ["UPDATE sessions SET exec_allowlist", FULL],
+      // One that fails, tried with the index and without, and the level is back after it.
+      ["INSERT INTO events", NORMAL],
+      ["INSERT INTO events", NORMAL],
+      ["INSERT INTO events", FULL],
+    ]);
+    expect(level()).toBe(FULL);
   });
 });
 
