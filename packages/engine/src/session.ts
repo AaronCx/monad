@@ -700,7 +700,9 @@ export class SessionManager {
    * that, in order, for as long as the watch is open: also after the
    * session's backend ends and after it is closed, whose "closed" event it
    * gets. It is never asked a question, never handed a held one, never the
-   * most recently active client, and replays nothing it did not ask for.
+   * most recently active client, and replays nothing it did not ask for: no
+   * event numbered `afterSeq` or less reaches the listener, also when that
+   * number is past the newest event (one of another database).
    * A listener that throws is skipped, like a dead subscriber.
    */
   watch(id: SessionId, afterSeq: number, listener: (event: EventRecord) => void): SessionWatch {
@@ -711,7 +713,11 @@ export class SessionManager {
       watchers = new Set();
       this.watchers.set(id, watchers);
     }
-    const own = (event: EventRecord) => listener(event);
+    const own = (event: EventRecord) => {
+      if (event.seq > afterSeq) {
+        listener(event);
+      }
+    };
     watchers.add(own);
     const store = this.store;
     const set = watchers;

@@ -312,7 +312,9 @@ replaced.
 only with `before`) is `text/event-stream`. Every event of the log after N, then live, each as `id: <seq>`,
 `event: event` and `data: <the event as JSON on one line>`; after the events that were there when it opened, one
 `event: live` with `{"seq": <the newest number then, or N>}` and no `id`, so the phone knows that it has caught
-up. A reader of the stream keeps the id before it, as the standard says, which is the newest event's. The text
+up. A reader of the stream keeps the id before it, as the standard says, which is the newest event's. A number
+past the newest event (one of another database) gets the mark with that number, and then only events numbered
+higher. The text
 of a message is never joined here. `: keepalive` every 15 seconds. A closed session streams its log, ends with
 its `closed` event, and the stream stays until the phone leaves; anything appended later is sent too.
 

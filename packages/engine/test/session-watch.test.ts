@@ -110,6 +110,22 @@ describe("watch", () => {
     expect(() => manager.watch(Bun.randomUUIDv7(), 0, () => {})).toThrow();
   });
 
+  test("asked for more than the log holds, gets only what comes after that number", async () => {
+    const { manager } = setup();
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const newest = manager.appendEvent(record.id, "update", chunk(record.id, "last")).seq;
+    // A phone's number from another database: past the newest event.
+    const seen: number[] = [];
+    const watch = manager.watch(record.id, newest + 3, (event) => seen.push(event.seq));
+    expect(watch.through).toBe(newest);
+    expect([...watch.backlog()]).toEqual([]);
+    for (let index = 0; index < 5; index += 1) {
+      manager.appendEvent(record.id, "update", chunk(record.id, `${index}`));
+    }
+    expect(seen).toEqual([newest + 4, newest + 5]);
+    watch.close();
+  });
+
   test("is never asked a question, never the most recently active client, and gets no held one", async () => {
     const { manager, backends } = setup();
     const record = await manager.create({ cwd: "/tmp/repo" });

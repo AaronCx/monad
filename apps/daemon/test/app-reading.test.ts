@@ -467,6 +467,24 @@ describe("the stream of a log", () => {
     caughtUp.close();
   });
 
+  test("a phone whose number is past the log gets the mark with its own number, then only what comes after it", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const record = await s.manager.create({ cwd: s.home });
+    // A number of another database, or of one that was put back.
+    const ahead = s.store.newestSeq(record.id) + 2;
+    const stream = await phone.openEvents(`/app/v1/sessions/${record.id}/events?after=${ahead}`);
+    await waitFor(() => stream.events.length > 0, "the mark");
+    expect(stream.events).toEqual([{ name: "live", data: JSON.stringify({ seq: ahead }) }]);
+    for (let index = 0; index < 4; index += 1) {
+      s.manager.appendEvent(record.id, "update", { sessionId: record.id, update: { sessionUpdate: "plan", entries: [] } });
+    }
+    await waitFor(() => stream.events.length >= 3, "the events after the number");
+    await Bun.sleep(50);
+    expect(stream.events.slice(1).map((event) => Number(event.id))).toEqual([ahead + 1, ahead + 2]);
+    stream.close();
+  });
+
   test("a half of an emoji in the log goes out as a whole character", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
