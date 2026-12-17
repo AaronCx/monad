@@ -56,6 +56,9 @@ try {
     first?.text.includes(word) === true,
     `session ${sessionId}; exit ${run.code}; expected ${word}; ${said(first)}`,
   );
+  // What the next two steps ask for again. A model can get the joined word wrong, and then its own wrong word is
+  // the right answer to "the word you answered": only the history can hold it.
+  const own = /^[a-z]+$/i.exec(first?.text.trim() ?? "")?.[0].toLowerCase() ?? word;
   h.record(
     "ls: the session is listed idle after the turn",
     (await h.lsStatus(sessionId)) === "idle",
@@ -80,8 +83,8 @@ try {
       attach.stdout.indexOf("--- live ---", liveAt + 1) === -1 &&
       second?.stopReason !== undefined &&
       shownIn(attach.stdout.slice(liveAt), second),
-    second?.text.includes(word.toUpperCase()) === true,
-    `replay lines: ${attach.stdout.split("\n").filter((line) => line.includes("[replay]")).length}; expected ${word.toUpperCase()}; ${said(second)}`,
+    second?.text.includes(own.toUpperCase()) === true,
+    `replay lines: ${attach.stdout.split("\n").filter((line) => line.includes("[replay]")).length}; expected ${own.toUpperCase()}; ${said(second)}`,
   );
 
   // restart: the daemon goes away and comes back, the vendor context survives
@@ -106,8 +109,8 @@ try {
       liveAfter !== -1 &&
       third?.stopReason !== undefined &&
       shownIn(after.stdout.slice(liveAfter), third),
-    third?.text.includes(`${word}7`) === true,
-    `${stop.stdout.trim()}; ${restart.stdout.trim()}; "NOT restored" seen: ${notRestored}; expected ${word}7; ${said(third)}`,
+    third?.text.includes(`${own}7`) === true,
+    `${stop.stdout.trim()}; ${restart.stdout.trim()}; "NOT restored" seen: ${notRestored}; expected ${own}7; ${said(third)}`,
   );
 
   // a second client, attached and idle, sees another client's turn live
@@ -221,7 +224,17 @@ async function holdAndRedeliver(holdId: string): Promise<void> {
   }
   // The attached client did not send the prompt, so it gets no turn-end line;
   // the daemon's own status says when the turn finished.
-  for (let i = 0; i < 60 && (await h.lsStatus(holdId)) !== "idle"; i += 1) {
+  // A model may want to check its work with another call. Each further question is answered no, so that nothing
+  // it thinks of runs here, and the turn goes on.
+  const refused: string[] = [];
+  for (let i = 0; i < 180 && (await h.lsStatus(holdId)) !== "idle"; i += 1) {
+    const next = decisionsFrom(h.db, holdId).find((decision) => decision.answer === "unresolved");
+    const rejectKey = (next?.options.findIndex((option) => option.kind === "reject_once") ?? -1) + 1;
+    if (next !== undefined && rejectKey > 0 && next.toolCallId !== held?.toolCallId) {
+      await h.waitPane((text) => keypressPrompts(text) > refused.length + 1, "the next question on the attached client");
+      refused.push(toolCallsFrom(h.db, holdId).find((entry) => entry.toolCallId === next.toolCallId)?.title ?? "?");
+      await h.pressKey(String(rejectKey));
+    }
     await Bun.sleep(1000);
   }
   const content = existsSync(heldFile) ? readFileSync(heldFile, "utf8").trim() : "";
@@ -237,7 +250,7 @@ async function holdAndRedeliver(holdId: string): Promise<void> {
       answered?.optionKind === "allow_once" &&
       (content === "held" || call?.status === "completed"),
     content === "held",
-    `${hinted ? "" : "the held question came back, but its keypress hint (press 1-N, or q to cancel) is not on screen; "}pressed ${allowKey > 0 ? allowKey : "q"} (allow_once); the call ${JSON.stringify(call?.title ?? "?")} ended ${call?.status ?? "?"}; hold.txt: ${JSON.stringify(content)}; status: ${finalStatus}`,
+    `${hinted ? "" : "the held question came back, but its keypress hint (press 1-N, or q to cancel) is not on screen; "}pressed ${allowKey > 0 ? allowKey : "q"} (allow_once); the call ${JSON.stringify(call?.title ?? "?")} ended ${call?.status ?? "?"}; hold.txt: ${JSON.stringify(content)}; ${refused.length > 0 ? `then refused ${refused.map((title) => JSON.stringify(title)).join(", ")}; ` : ""}status: ${finalStatus}`,
   );
   await h.tmuxSend("C-d", false);
 }

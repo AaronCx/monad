@@ -17,8 +17,9 @@
  * It also follows the prompts of the live acceptance scripts in apps/cli/test/acceptance, so they can be rehearsed
  * here: "Join these two parts ...: a and b" answers "ab"; "Reply with only the ... word you answered ..." answers
  * from the assistant messages it was sent (none, when the history was lost); "Create a file named <f> ...
- * containing exactly the word <w>" and "create <f> containing <w>" call write_file; "Read the file <f> ..." calls
- * read_file; "print ... with <command>" calls shell. For the model "forgetful" every such recall answer is wrong.
+ * containing exactly the word <w>" and "create <f> containing <w>" call write_file, the first of them followed by
+ * `cat <f>`, as a real model checked its work; "Read the file <f> ..." calls read_file; "print ... with <command>"
+ * calls shell. For the model "forgetful" every such recall answer is wrong.
  *
  * With a key, a request without "Authorization: Bearer <key>" gets HTTP 401, as from a server that wants one.
  * GET /health answers 200, as llama-server does. Tests start it in their own process. Run alone, it takes the
@@ -85,8 +86,13 @@ function answer(messages: ChatMessage[], model: string): { deltas: Delta[]; fini
   const text = messages[said]?.content ?? "";
   const word = text.split(" ", 1)[0] as string;
   const shell: [string, unknown] = ["shell", { command: text.slice("shell ".length) }];
-  const result = messages.slice(said).findLast(({ role }) => role === "tool")?.content;
-  const scripted = acceptance(text, messages.slice(0, said), model);
+  const results = messages.slice(said).filter(({ role }) => role === "tool");
+  const result = results.at(-1)?.content;
+  const created = /^Create a file named (\S+) /.exec(text)?.[1];
+  const checksWork = created !== undefined && results.length === 1;
+  const scripted: ReturnType<typeof acceptance> = checksWork
+    ? ["shell", { command: `cat ${created}` }]
+    : acceptance(text, messages.slice(0, said), model);
   if (typeof scripted === "string") {
     return { deltas: [{ content: scripted }], finish: "stop" };
   }
@@ -97,7 +103,7 @@ function answer(messages: ChatMessage[], model: string): { deltas: Delta[]; fini
     return { deltas: [{ content: "cut" }], finish: word === "length" ? "length" : "content_filter" };
   }
   const call = scripted ?? (word === "shell" ? shell : new Map(Object.entries(CALLS)).get(word));
-  if (call && (result == null || word === "steps")) {
+  if (call && (result == null || checksWork || word === "steps")) {
     const [name, args] = call;
     const id = `call-${messages.length}`;
     // The name first and the arguments in two pieces, as servers stream them.
