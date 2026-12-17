@@ -343,6 +343,32 @@ describe("a folder's state, its own copy and gc", () => {
     expect(readFileSync(join(copy.path, "notes.md"), "utf8")).toBe("hours of work\n");
   });
 
+  test("gc keeps a copy whose commits are on no branch, and one with changes that git was told not to see", async () => {
+    const { root, env } = setup();
+    const folder = repo(join(root, "work", "app"));
+    const detached = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "detached", env });
+    git(detached.path, "checkout", "-q", "--detach");
+    writeFileSync(join(detached.path, "new.txt"), "committed work\n");
+    git(detached.path, "add", "new.txt");
+    git(detached.path, "commit", "-q", "-m", "on no branch");
+    const hidden = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "hidden", env });
+    git(hidden.path, "update-index", "--skip-worktree", "a.txt");
+    const assumed = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "assumed", env });
+    git(assumed.path, "update-index", "--assume-unchanged", "a.txt");
+    const clean = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "clean", env });
+    const old = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+    for (const dir of [hidden.path, assumed.path]) {
+      writeFileSync(join(dir, "a.txt"), "work that the status does not show\n");
+      expect(git(dir, "status", "--porcelain").trim()).toBe("");
+    }
+    for (const dir of [detached.path, hidden.path, assumed.path, clean.path]) {
+      utimesSync(dir, old, old);
+    }
+    const { removed } = await gcWorktrees({ olderThanDays: 1, isSessionClosed: () => true, env });
+    expect(removed).toEqual([clean.path]);
+    expect(readFileSync(join(hidden.path, "a.txt"), "utf8")).toBe("work that the status does not show\n");
+  });
+
   test("branch names", () => {
     expect(branchSlug("Fix the login (again)!")).toBe("fix-the-login-again");
     expect(branchSlug("Ça déborde: résumé")).toBe("ca-deborde-resume");

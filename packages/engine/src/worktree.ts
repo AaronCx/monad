@@ -444,7 +444,9 @@ export async function discardOwnCopy(input: { repoRoot: string; path: string; br
 /**
  * Removes a session's own copy only when it holds no work: nothing uncommitted, nothing untracked and no file the
  * repository ignores (`git worktree remove` without force refuses the first two, but deletes the last), by monad's
- * own git, and then through `git worktree remove` without force. Its branch stays. False when it was kept.
+ * own git, and then through `git worktree remove` without force. Its branch stays. Also kept: one whose HEAD is on no
+ * branch, because its commits would go with it, and one with files that git was told not to look at (skip-worktree,
+ * assume-unchanged), because the status says nothing about those. False when it was kept.
  */
 async function removeCleanCopy(path: string, repoRoot: string): Promise<boolean> {
   const status = await tryGit(
@@ -452,6 +454,13 @@ async function removeCleanCopy(path: string, repoRoot: string): Promise<boolean>
     path,
   );
   if (status === undefined || status.trim() !== "") {
+    return false;
+  }
+  if (!(await tryGit(["symbolic-ref", "-q", "HEAD"], path))?.startsWith("refs/heads/")) {
+    return false;
+  }
+  const files = await tryGit(["ls-files", "-v"], path);
+  if (files === undefined || files.split("\n").some((line) => line !== "" && !line.startsWith("H "))) {
     return false;
   }
   return (await tryGit(["worktree", "remove", path], repoRoot)) !== undefined;
