@@ -1,0 +1,315 @@
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
+import { type DaemonInfo, type OpenPairingResponse, parsePairingLink, QueueSchema } from "@aaroncx/protocol";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { type ServerSentEvent, SseParser, TestPhone } from "./fixtures/test-phone.ts";
+import { bootDaemon, type TestDaemon, waitFor } from "./helpers.ts";
+
+/**
+ * Writing against a real monadd (decision record 0014, milestone 3b): src/main.ts under bun with a MONAD_HOME of
+ * its own, the fake ACP agent as its vendor (logging what each of its processes is asked), test mode, and a phone
+ * with a software key. A folder registered over the master listener; a session started with a model, which every
+ * vendor process it runs on is set to; its vendor ended for idleness and woken; a crash in a turn with a queue,
+ * and what monadd makes of it at its next start; starts and messages repeated across the restart.
+ */
+
+setDefaultTimeout(90_000);
+
+const FAKE_AGENT = fileURLToPath(new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url));
+const ADDRESS = "https://monad-test.example.ts.net:7443";
+const LOGIN = "phone-owner@example.com";
+
+let root: string;
+let home: string;
+let vendorLog: string;
+let env: Record<string, string>;
+let daemon: TestDaemon;
+let phone: TestPhone;
+let folder: string;
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "f", GIT_AUTHOR_EMAIL: "f@example.invalid", GIT_COMMITTER_NAME: "f", GIT_COMMITTER_EMAIL: "f@example.invalid" },
+  }).trim();
+}
+
+interface Logged {
+  pid: number;
+  method: string;
+  sessionId?: string;
+  configId?: string;
+  value?: string;
+  model?: string;
+  text?: string;
+}
+
+function vendorCalls(): Logged[] {
+  return existsSync(vendorLog)
+    ? readFileSync(vendorLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Logged)
+    : [];
+}
+
+function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+function appPort(): number | undefined {
+  try {
+    return (JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo).appPort;
+  } catch {
+    return undefined;
+  }
+}
+
+async function master(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
+  const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${daemon.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: response.status, json: await response.json() };
+}
+
+async function boot(): Promise<void> {
+  daemon = await bootDaemon(home, env, ["--app-port", "0"]);
+}
+
+/** The same phone at the port of the monadd that runs now. */
+async function phoneNow(): Promise<TestPhone> {
+  await waitFor(() => appPort() !== undefined, "the app listener");
+  const next = new TestPhone({ baseUrl: `http://127.0.0.1:${appPort()}`, name: phone.name, login: LOGIN });
+  Object.assign(next, { token: phone.token, deviceId: phone.deviceId, link: phone.link, privateKey: phone.privateKey, publicKey: phone.publicKey });
+  return next;
+}
+
+/**
+ * A reader of a session's log as the phone reads it: each event once, by its number, and back by number when its
+ * connection ends. Here Bun's HTTP client (node:http and fetch share its connections) sometimes loses the
+ * stream's connection when a request of node:http goes out beside it on a connection that one used before; a
+ * stream held by curl, or by fetch on a connection of its own, stays (measured on 1.3.10 and 1.3.14). 1.3.10
+ * then sends the GET again and hands on both answers as one body; 1.3.14 ends the body.
+ */
+function watch(from: TestPhone, id: string): { events: ServerSentEvent[]; close(): void } {
+  const events: ServerSentEvent[] = [];
+  let last = 0;
+  let closed = false;
+  const abort = new AbortController();
+  void (async () => {
+    while (!closed) {
+      try {
+        const response = await fetch(`${from.baseUrl.origin}/app/v1/sessions/${id}/events?after=${last}`, {
+          headers: { authorization: `Bearer ${from.token}`, accept: "text/event-stream", "tailscale-user-login": LOGIN },
+          signal: abort.signal,
+        });
+        const parser = new SseParser();
+        const reader = response.body?.getReader();
+        for (let chunk = await reader?.read(); chunk && !chunk.done; chunk = await reader?.read()) {
+          for (const event of parser.feed(chunk.value)) {
+            const seq = Number(event.id);
+            if (event.name !== "event" || seq > last) {
+              events.push(event);
+              last = event.name === "event" ? seq : last;
+            }
+          }
+        }
+      } catch {
+        // Closed by the test, or the connection went: back by number.
+      }
+      await Bun.sleep(20);
+    }
+  })();
+  return {
+    events,
+    close: () => {
+      closed = true;
+      abort.abort();
+    },
+  };
+}
+
+async function signedStart(from: TestPhone, body: unknown) {
+  return await from.send("POST", "/app/v1/sessions", { body, nonce: await from.challenge() });
+}
+
+beforeAll(async () => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-writing-")));
+  home = join(root, "home");
+  vendorLog = join(root, "vendor.jsonl");
+  env = {
+    MONAD_APP_TEST: "1",
+    MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --log=${vendorLog}`,
+    MONAD_IDLE_END_MS: "1500",
+  };
+  folder = join(root, "work", "app");
+  mkdirSync(folder, { recursive: true });
+  git(folder, "init", "-q", "-b", "main");
+  writeFileSync(join(folder, "a.txt"), "a\n");
+  git(folder, "add", "-A");
+  git(folder, "commit", "-q", "-m", "first");
+  await boot();
+  const headers = { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" };
+  const pairing = () => fetch(`http://127.0.0.1:${daemon.port}/v1/app/pairing`, { method: "POST", headers });
+  expect((await pairing()).status).toBe(409);
+  const config = readAppConfig(join(home, "app.json"));
+  writeAppConfig({ machineId: config?.machineId as string, address: ADDRESS }, join(home, "app.json"));
+  const opened = (await (await pairing()).json()) as OpenPairingResponse;
+  phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name: "Phone", login: LOGIN });
+  const link = parsePairingLink(opened.link);
+  expect((await phone.pair(link as NonNullable<typeof link>)).status).toBe(200);
+  const confirmed = await fetch(`http://127.0.0.1:${daemon.port}/v1/app/pairing/${opened.id}/confirm`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ digits: phone.digits() }),
+  });
+  expect(confirmed.status).toBe(200);
+  expect((await phone.collectToken()).json?.status).toBe("paired");
+}, 90_000);
+
+afterAll(async () => {
+  if (daemon && daemon.proc.exitCode === null) {
+    daemon.proc.kill("SIGKILL");
+    await daemon.proc.exited;
+  }
+  for (const pid of new Set(vendorCalls().map((call) => call.pid))) {
+    if (alive(pid)) {
+      process.kill(pid, "SIGKILL");
+    }
+  }
+  await removeDir(root);
+});
+
+describe("writing to a real monadd", () => {
+  test("a folder is registered on the computer only, by its real path; a '..' is refused", async () => {
+    const dotted = await master("POST", "/v1/projects", { path: `${folder}${sep}..${sep}app` });
+    expect([dotted.status, dotted.json.code]).toEqual([400, "folder_refused"]);
+    const inState = await master("POST", "/v1/projects", { path: home });
+    expect(inState.status).toBe(400);
+    const added = await master("POST", "/v1/projects", { path: folder, name: "App" });
+    expect(added.status).toBe(201);
+    expect(added.json.project).toMatchObject({ name: "App", path: folder });
+    expect((await master("GET", "/v1/projects")).json.projects).toHaveLength(1);
+    // The phone has no such route.
+    expect((await phone.send("POST", "/v1/projects", { body: { path: root } })).status).toBe(404);
+    expect((await phone.send("POST", "/app/v1/projects", { body: { path: root } })).status).toBe(404);
+    const machine = (await phone.machine()).json;
+    expect(machine.capabilities).toEqual(expect.arrayContaining(["start-v1", "prompt-v1", "projects-v1"]));
+    expect(machine.backends[0]).toMatchObject({ id: "claude-acp", state: "unknown" });
+  });
+
+  test("a start with a model, an idle end, a wake with the model set again, and a watcher that sees it all", async () => {
+    const project = (await phone.send("GET", "/app/v1/projects")).json.projects[0];
+    const body = {
+      projectId: project.id,
+      backend: "claude-acp",
+      model: "opus",
+      mode: "interactive",
+      ownCopy: false,
+      prompt: { id: "start-1", text: "hello" },
+    };
+    const sent: Array<Promise<{ status: number; json: any }>> = [];
+    for (let index = 0; index < 10; index += 1) {
+      sent.push(phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() }));
+    }
+    const answers = await Promise.all(sent);
+    expect(new Set(answers.map((answer) => `${answer.status} ${answer.json.id}`)).size).toBe(1);
+    const id = answers[0]?.json.id as string;
+    expect(answers[0]?.json).toMatchObject({ model: "opus", writable: true, project: { id: project.id } });
+    const watcher = watch(phone, id);
+    await waitFor(() => vendorCalls().some((call) => call.method === "session/prompt" && call.text === "hello"), "the first turn");
+    const first = vendorCalls().filter((call) => call.method !== "start");
+    expect(first.map((call) => [call.method, call.configId, call.value ?? call.model])).toEqual([
+      ["session/new", undefined, undefined],
+      ["session/set_config_option", "model", "opus"],
+      ["session/prompt", undefined, "opus"],
+    ]);
+    const firstPid = first[0]?.pid as number;
+    // No turn for 1.5 s: the vendor process ends, the session stays.
+    await waitFor(() => !alive(firstPid), "the idle end", 20_000);
+    expect((await phone.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ state: "idle", model: "opus" });
+    const again = await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: "wake", text: "are you there" } });
+    expect(again.json).toEqual({ id: "wake", state: "started" });
+    await waitFor(() => watcher.events.filter((event) => event.data.includes('"turn_ended"')).length === 2, "the second turn, watched");
+    // Every event of the log once, in order, on the one connection the watcher held across the idle end.
+    const seqs = watcher.events.filter((event) => event.name === "event").map((event) => Number(event.id));
+    expect(seqs).toEqual(Array.from({ length: seqs.length }, (_, index) => index + 1));
+    const woken = vendorCalls().filter((call) => call.pid !== firstPid && call.method !== "start");
+    expect(woken.map((call) => [call.method, call.configId, call.value ?? call.model])).toEqual([
+      ["session/load", undefined, undefined],
+      ["session/set_config_option", "model", "opus"],
+      ["session/prompt", undefined, "opus"],
+    ]);
+    watcher.close();
+  });
+
+  test("a crash in a turn with a queue: idle at the next start, one event, the queue held; repeats run nothing", async () => {
+    const project = (await phone.send("GET", "/app/v1/projects")).json.projects[0];
+    const body = {
+      projectId: project.id,
+      backend: "claude-acp",
+      mode: "fix",
+      ownCopy: true,
+      prompt: { id: "crash-start", text: "work fake-agent:until-cancel" },
+    };
+    const started = await signedStart(phone, body);
+    expect(started.status).toBe(200);
+    const id = started.json.id as string;
+    const target = `/app/v1/sessions/${id}/prompt`;
+    const sign = async (message: { id: string; text: string }, from = phone) =>
+      await from.send("POST", target, { body: message, nonce: await from.challenge() });
+    expect((await sign({ id: "q1", text: "one" })).json).toEqual({ id: "q1", state: "queued" });
+    expect((await sign({ id: "q2", text: "two" })).json).toEqual({ id: "q2", state: "queued" });
+    await waitFor(() => vendorCalls().some((call) => call.text === "work fake-agent:until-cancel"), "the long turn");
+    // monadd dies in the turn.
+    daemon.proc.kill("SIGKILL");
+    await daemon.proc.exited;
+    await boot();
+    const back = await phoneNow();
+    const summary = (await back.send("GET", `/app/v1/sessions/${id}`)).json;
+    expect(summary).toMatchObject({ state: "error", writable: true, mode: "fix" });
+    const page = (await back.send("GET", `/app/v1/sessions/${id}/events?before=end`)).json;
+    const errors = page.events.filter((event: { kind: string }) => event.kind === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0].payload).toMatchObject({ interrupted: "running" });
+    expect(QueueSchema.parse((await back.send("GET", `/app/v1/sessions/${id}/queue`)).json)).toMatchObject({
+      held: true,
+      prompts: [{ id: "q1" }, { id: "q2" }],
+    });
+    // The start, and both kinds of message, sent again ten times: nothing runs twice, nothing starts.
+    for (let index = 0; index < 10; index += 1) {
+      expect((await signedStart(back, body)).json.id).toBe(id);
+      expect((await sign({ id: "crash-start", text: "work fake-agent:until-cancel" }, back)).json.state).toBe("started");
+      expect((await sign({ id: "q1", text: "one" }, back)).json.state).toBe("queued");
+    }
+    expect(vendorCalls().filter((call) => call.method === "session/prompt" && call.text === "work fake-agent:until-cancel")).toHaveLength(1);
+    // A person sends something: the held queue goes on, oldest first, then the new one.
+    expect((await sign({ id: "q3", text: "three" }, back)).json).toEqual({ id: "q3", state: "queued" });
+    await waitFor(
+      () => ["one", "two", "three"].every((text) => vendorCalls().some((call) => call.method === "session/prompt" && call.text === text)),
+      "the queue",
+      30_000,
+    );
+    const order = vendorCalls()
+      .filter((call) => call.method === "session/prompt" && ["one", "two", "three"].includes(call.text ?? ""))
+      .map((call) => call.text);
+    expect(order).toEqual(["one", "two", "three"]);
+    // The copy is a worktree on a branch of its own, and gc leaves it while the session is open.
+    const cwd = (await master("GET", "/v1/sessions")).json.sessions.find((record: { id: string }) => record.id === id)?.cwd;
+    expect(git(folder, "worktree", "list")).toContain(id);
+    expect(cwd).toContain(id);
+  });
+});

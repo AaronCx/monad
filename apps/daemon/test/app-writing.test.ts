@@ -445,7 +445,7 @@ describe("a message", () => {
     expect((await phone.send("POST", target, { body: { id: "q3", text: "three" } })).json).toEqual({ id: "q3", state: "withdrawn" });
     expect((await phone.send("POST", target, { body: { id: "q4", text: "four" } })).json.error.code).toBe("session_closed");
     expect(promptsOf(s.store, id).map((prompt) => prompt.id)).toEqual([expect.any(String), "run", "q2"]);
-    const kinds = s.door.devices.auditLog().map((entry) => entry.kind);
+    const kinds: string[] = s.door.devices.auditLog().map((entry) => entry.kind);
     for (const kind of ["session_started", "prompt_sent", "prompt_withdrawn", "session_cancelled", "session_closed"]) {
       expect(kinds).toContain(kind);
     }
