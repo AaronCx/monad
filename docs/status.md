@@ -25,14 +25,15 @@ It is the first part of what a phone app needs; there is no route for the search
   search results (hits per session, what was said before tool calls, any word when no row has all).
 - **Windows.** Paths with a drive, Git Bash's `/c/dir` and `~\` are recognized. The case and the short names of
   a path no longer make two repositories of one.
-- **Looking up a path is harmless now.** The October code looked up whatever an agent named, approved or not. On
-  Windows that contacts `\\server\share` and offers it the user's login; these paths are refused by their spelling.
-  And a folder with a named pipe called `.git` stopped the process for good (measured); only small regular
-  files are read.
-- **`monad exec` does not pay for it.** Measured: 2,000 streamed words cost 244 ms with the index and 17 ms without, in
-  memory. A store in memory has no index. On disk a word costs 0.3 ms instead of 0.04.
-- **FTS5** is in Bun's SQLite on macOS and Linux. Without it a store opens all the same and finds nothing.
-- A database from August with 10 sessions and 1,151 events opened in 69 ms, and all 10 have a title.
+- **An independent review found twelve defects in the October code**, and all are closed, with tests: one row or one
+  large message could hold up monadd for seconds to minutes, a damaged index failed appends, an event that cannot
+  be read stopped the start, tokens next to letters stayed readable, and on Windows a path in a call nobody had
+  approved could make the machine offer its login to a server. The part that writes the index is new: a turn is
+  indexed when it ends, not with every word.
+- **Speed.** A streamed word costs 0.04 ms on disk, as before there was an index; in October it was 0.3. An 8 MB message
+  takes under 0.1 s. `monad exec` keeps its log in memory and has no index.
+- **FTS5** is in Bun's SQLite on all three systems. Without it a store opens all the same and finds nothing.
+- A database from August with 10 sessions and 1,151 events opened in 27 ms, and all 10 have a title.
 
 ## Unit 4: the native loop
 
