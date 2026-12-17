@@ -1,6 +1,7 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, posix, win32 } from "node:path";
+import { basename, dirname, join, parse, posix, win32 } from "node:path";
+import { redactSecretsInWindow } from "@aaroncx/checks";
 import type { EventRecord } from "@aaroncx/protocol";
 import { lexicalPath } from "./containment.ts";
 
@@ -38,7 +39,9 @@ const MAX_PATH_LENGTH = 4096;
  * the mere lookup must be harmless: on Windows a path on another machine
  * (`\\server\share`) would contact that machine and offer it the user's
  * login, and a device name would open the device. containment.ts refuses those
- * by their spelling alone.
+ * by their spelling alone. Folders whose entries the system mounts when they
+ * are looked up, often from another machine, are refused too: each look at
+ * one that does not exist takes tens of milliseconds on macOS.
  *
  * On Windows, Git Bash's `/c/dir` is `C:\dir`; vendors run commands in it.
  */
@@ -57,12 +60,19 @@ export function lookupPath(
   if (named.length === 0 || named.length > MAX_PATH_LENGTH) {
     return undefined;
   }
-  if (flavor.isAbsolute(named)) {
-    return lexicalPath(flavor.resolve(named), { platform });
+  const base = flavor.isAbsolute(named) || cwd === undefined ? "" : native(cwd);
+  if (!flavor.isAbsolute(named) && !flavor.isAbsolute(base)) {
+    return undefined;
   }
-  const base = cwd === undefined ? "" : native(cwd);
-  return flavor.isAbsolute(base) ? lexicalPath(flavor.resolve(base, named), { platform }) : undefined;
+  const absolute = lexicalPath(flavor.isAbsolute(named) ? flavor.resolve(named) : flavor.resolve(base, named), { platform });
+  return absolute !== undefined && platform !== "win32" && AUTOMOUNTED[platform]?.test(absolute) ? undefined : absolute;
 }
+
+/** Where a lookup can mount something, when nobody has changed it. */
+const AUTOMOUNTED: Partial<Record<NodeJS.Platform, RegExp>> = {
+  darwin: /^(?:\/System\/Volumes\/Data)?\/(?:home|net|Network)(?:\/|$)/i,
+  linux: /^\/net(?:\/|$)/,
+};
 
 export interface RepoResolverOptions {
   /** Home directory for `~` expansion. Injectable for tests. */
@@ -71,14 +81,53 @@ export interface RepoResolverOptions {
   maxEntries?: number;
 }
 
-/** "other" is a pipe, a socket or a device: never opened, and no repository. */
-function statKind(path: string): "dir" | "file" | "other" | undefined {
-  try {
-    const stat = statSync(path);
-    return stat.isDirectory() ? "dir" : stat.isFile() ? "file" : "other";
-  } catch {
-    return undefined;
+/** Links followed for one path, as the kernels count. */
+const MAX_LINKS = 40;
+
+/**
+ * Where a judged path is: the deepest directory on it that exists, with no
+ * link in it, and what the path itself is. Every link is judged before it is
+ * followed, because a link in a checkout can lead to another machine.
+ * Undefined when one leads where lookupPath refuses. "other" is a pipe, a
+ * socket or a device: never opened.
+ */
+function locate(path: string): { dir: string; file?: string; kind: "dir" | "file" | "other" | "missing" } | undefined {
+  const split = (text: string) => {
+    const { root } = parse(text);
+    return { root, names: text.slice(root.length).split(/[\\/]/).filter((name) => name !== "") };
+  };
+  let { root: dir, names } = split(path);
+  let links = 0;
+  while (names.length > 0) {
+    const next = join(dir, names[0] as string);
+    let stat: ReturnType<typeof lstatSync>;
+    try {
+      stat = lstatSync(next);
+    } catch {
+      return { dir, kind: "missing" };
+    }
+    names = names.slice(1);
+    if (stat?.isSymbolicLink()) {
+      links += 1;
+      let target: string | undefined;
+      try {
+        target = lookupPath(readlinkSync(next), dir);
+      } catch {
+        return undefined;
+      }
+      if (target === undefined || links > MAX_LINKS) {
+        return undefined;
+      }
+      const to = split(target);
+      dir = to.root;
+      names = [...to.names, ...names];
+    } else if (stat?.isDirectory()) {
+      dir = next;
+    } else {
+      return { dir, file: next, kind: names.length === 0 && stat?.isFile() ? "file" : "other" };
+    }
   }
+  return { dir, kind: "dir" };
 }
 
 function canonical(path: string): string {
@@ -96,14 +145,24 @@ const MAX_POINTER_BYTES = 16 * 1024;
 
 /**
  * A small regular file's text. Anything else throws: reading a named pipe
- * would wait for ever, and the daemon with it.
+ * would wait for ever, and the daemon with it. The file is judged by what was
+ * opened, without waiting, so that swapping it in between changes nothing.
  */
 function readPointer(path: string): string {
-  const stat = statSync(path);
-  if (!stat.isFile() || stat.size > MAX_POINTER_BYTES) {
-    throw new Error(`not a git pointer file: ${path}`);
+  const file = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
+  try {
+    if (!fstatSync(file).isFile()) {
+      throw new Error(`not a file: ${path}`);
+    }
+    const bytes = Buffer.alloc(MAX_POINTER_BYTES + 1);
+    const length = readSync(file, bytes, 0, bytes.length, 0);
+    if (length > MAX_POINTER_BYTES) {
+      throw new Error(`too long for a git pointer: ${path}`);
+    }
+    return bytes.toString("utf8", 0, length);
+  } finally {
+    closeSync(file);
   }
-  return readFileSync(path, "utf8");
 }
 
 /**
@@ -132,13 +191,17 @@ function rootForGitFile(toplevel: string, gitFile: string): string {
     }
     let commondir: string | undefined;
     try {
-      commondir = lookupPath(readPointer(join(gitdir, "commondir")), gitdir);
+      const file = locate(join(gitdir, "commondir"))?.file;
+      if (file === undefined) {
+        throw new Error("no commondir");
+      }
+      commondir = lookupPath(readPointer(file), gitdir);
     } catch {
       const worktrees = dirname(gitdir);
       const dotGit = dirname(worktrees);
       return basename(worktrees) === "worktrees" && basename(dotGit) === ".git" ? dirname(dotGit) : toplevel;
     }
-    if (commondir !== undefined && basename(commondir) === ".git" && statKind(commondir) === "dir") {
+    if (commondir !== undefined && basename(commondir) === ".git" && locate(commondir)?.kind === "dir") {
       return dirname(commondir);
     }
     return toplevel;
@@ -182,24 +245,8 @@ export class RepoResolver {
    */
   resolve(path: string, cwd?: string): string | undefined {
     const absolute = lookupPath(path, cwd, this.home);
-    if (absolute === undefined) {
-      return undefined;
-    }
-
-    let start = absolute;
-    let kind = statKind(start);
-    while (kind === undefined) {
-      const parent = dirname(start);
-      if (parent === start) {
-        return undefined;
-      }
-      start = parent;
-      kind = statKind(start);
-    }
-    if (kind !== "dir") {
-      start = dirname(start);
-    }
-    return this.rootOfDir(start);
+    const found = absolute === undefined ? undefined : locate(absolute);
+    return found && this.rootOfDir(found.dir);
   }
 
   private rootOfDir(start: string): string | undefined {
@@ -213,14 +260,13 @@ export class RepoResolver {
         break;
       }
       visited.push(dir);
-      const gitPath = join(dir, ".git");
-      const gitKind = statKind(gitPath);
-      if (gitKind === "dir") {
+      const git = locate(join(dir, ".git"));
+      if (git?.kind === "dir") {
         found = canonical(dir);
         break;
       }
-      if (gitKind === "file") {
-        found = canonical(rootForGitFile(dir, gitPath));
+      if (git?.kind === "file" && git.file !== undefined) {
+        found = canonical(rootForGitFile(dir, git.file));
         break;
       }
       const parent = dirname(dir);
@@ -260,6 +306,12 @@ export class RepoResolver {
 
 /** Longest command prefix scanned for path tokens. */
 const MAX_COMMAND_SCAN = 8192;
+
+/** How much of a command after that redaction sees, so that no secret is cut there. */
+const COMMAND_CONTEXT = 4096;
+
+/** A call can name any number of files, and the append waits for each lookup. */
+const MAX_EVENT_PATHS = 200;
 
 /** Flags whose next token is a directory the command operates in. */
 const DIRECTORY_FLAGS = new Set(["cd", "pushd", "-C", "--git-dir", "--work-tree"]);
@@ -322,7 +374,7 @@ const RAW_INPUT_PATH_KEYS = ["file_path", "path", "notebook_path", "cwd"] as con
 
 /**
  * The paths an ACP tool_call or tool_call_update update carries, as written
- * (unexpanded, possibly relative). Sources, all vendor-set structured fields:
+ * (unexpanded, possibly relative), each once and at most MAX_EVENT_PATHS. Sources, all vendor-set structured fields:
  * `locations[].path`, `content[]` diff items' `path`, and `rawInput`'s
  * file_path / path / notebook_path / cwd / paths[] plus the path tokens of
  * rawInput.command. Tool OUTPUT is never read for paths.
@@ -355,10 +407,12 @@ export function toolCallPaths(update: Record<string, unknown>): string[] {
       }
     }
     if (typeof rawInput.command === "string") {
-      out.push(...commandPaths(rawInput.command));
+      // Redacted whole: a secret that starts with "/" reads as a path once its name is gone.
+      const read = rawInput.command.slice(0, MAX_COMMAND_SCAN + COMMAND_CONTEXT);
+      out.push(...commandPaths(redactSecretsInWindow(read, 0, MAX_COMMAND_SCAN).text));
     }
   }
-  return out;
+  return [...new Set(out)].slice(0, MAX_EVENT_PATHS);
 }
 
 /** The ACP update object inside an `update` event payload, if it is a tool call. */
@@ -371,13 +425,10 @@ export function toolCallUpdate(event: EventRecord): Record<string, unknown> | un
   return kind === "tool_call" || kind === "tool_call_update" ? update : undefined;
 }
 
-/** A call can name any number of files, and the append waits for each lookup. */
-const MAX_EVENT_PATHS = 200;
-
 /**
  * Every path an event contributes to repo tagging, as written. A
  * session_created event contributes the session cwd; tool calls contribute
- * their first MAX_EVENT_PATHS structured paths; nothing else contributes
+ * their structured paths; nothing else contributes
  * anything (prompts and agent prose mention paths without touching them).
  */
 export function eventPaths(event: EventRecord, cwd: string): string[] {
@@ -385,5 +436,5 @@ export function eventPaths(event: EventRecord, cwd: string): string[] {
     return [cwd];
   }
   const update = toolCallUpdate(event);
-  return update ? [...new Set(toolCallPaths(update))].slice(0, MAX_EVENT_PATHS) : [];
+  return update ? toolCallPaths(update) : [];
 }

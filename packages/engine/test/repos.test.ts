@@ -229,6 +229,33 @@ describe("RepoResolver", () => {
     expect(new RepoResolver().resolve(join(parent, "aLPHA", "SRC", "a.ts"))).toBe(repo);
   });
 
+  test("a .git that is a link to a git directory is one", () => {
+    const parent = tempDir("monad-repos-");
+    const repo = makeRepo(parent, "alpha");
+    const other = join(parent, "other");
+    mkdirSync(other);
+    symlinkSync(join(repo, ".git"), join(other, ".git"), "junction");
+    expect(new RepoResolver().resolve(join(other, "a.ts"))).toBe(other);
+  });
+
+  test("a link is judged before it is followed, and a circle of links ends", () => {
+    const parent = tempDir("monad-repos-");
+    const repo = makeRepo(parent, "alpha");
+    // Where the system would mount something, or ask another machine, at the first look.
+    const away = { win32: "\\\\server.invalid\\share", darwin: "/home/nobody", linux: "/net/server.invalid" }[process.platform as "linux"];
+    symlinkSync(away, join(repo, "away"), "dir");
+    symlinkSync(join(parent, "two"), join(parent, "one"), "junction");
+    symlinkSync(join(parent, "one"), join(parent, "two"), "junction");
+    const resolver = new RepoResolver();
+    const started = performance.now();
+    for (let index = 0; index < 100; index += 1) {
+      expect(resolver.resolve(join(repo, "away", `f${index}`, "a.ts"))).toBeUndefined();
+    }
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(resolver.resolve(join(parent, "one", "a.ts"))).toBeUndefined();
+    expect(resolver.resolve(join(repo, "src", "a.ts"))).toBe(repo);
+  });
+
   test("the cache is bounded", () => {
     const parent = tempDir("monad-repos-");
     const repo = makeRepo(parent, "alpha");
@@ -290,6 +317,15 @@ describe("lookupPath: what is looked up on disk, and what never is", () => {
     expect(unix("/repo/evil\\x")).toBeUndefined();
     expect(unix("")).toBeUndefined();
     expect(unix("a.ts", "relative")).toBeUndefined();
+  });
+
+  test("not where the system mounts whatever is looked up", () => {
+    const mac = (path: string) => lookupPath(path, undefined, "/Users/me", "darwin");
+    for (const path of ["/home/user/repo", "/home", "/net/server/x", "/Network/Servers/x", "/System/Volumes/Data/home/user"]) {
+      expect([path, mac(path)]).toEqual([path, undefined]);
+    }
+    expect([mac("/homes/x"), mac("/Users/me/home/x")]).toEqual(["/homes/x", "/Users/me/home/x"]);
+    expect([unix("/net/server/x"), unix("/home/me/x"), unix("/network/x")]).toEqual([undefined, "/home/me/x", "/network/x"]);
   });
 
   test("a .git file that points at another machine is not followed", () => {
