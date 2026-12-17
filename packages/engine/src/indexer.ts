@@ -455,6 +455,20 @@ const stem = (word: string) => {
 };
 
 /**
+ * Whether every word of a query begins a word of `text`, without case or
+ * accents: how a title is found, which is not in the index when a person set
+ * it. False when the query has no word.
+ */
+export function textMatchesQuery(text: string, query: string): boolean {
+  const wanted = queryParts(query).flatMap(({ words }) => words.map(fold));
+  if (wanted.length === 0) {
+    return false;
+  }
+  const words = [...text.matchAll(WORD)].map(([word]) => fold(word));
+  return wanted.every((each) => words.some((word) => word.startsWith(each)));
+}
+
+/**
  * The part of a row where most of the query's words are close together, as one
  * line, with those words marked. Not SQLite's snippet(), whose time grows with
  * the square of the matches in a row: one message of "the the the" took

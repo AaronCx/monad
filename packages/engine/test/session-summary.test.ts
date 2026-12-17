@@ -384,3 +384,19 @@ describe("a database of milestone 2 (a20673c)", () => {
     expect(again.listing(record.id)?.pinned).toBe(true);
   });
 });
+
+describe("sessions by title", () => {
+  test("every word of the query begins a word of the title, without case or accents, newest first", () => {
+    const store = openStore();
+    const old = store.create(makeRecord({ updatedAt: "2026-01-01T00:00:00.000Z" }));
+    const newer = store.create(makeRecord({ updatedAt: "2026-01-02T00:00:00.000Z" }));
+    const other = store.create(makeRecord());
+    store.setTitle(old.id, "Café deploy notes", "manual");
+    store.setTitle(newer.id, "Deploy the cafe", "manual");
+    store.setTitle(other.id, "Something else", "manual");
+    expect(store.sessionsByTitle("cafe DEPL", 10).map(({ id }) => id)).toEqual([newer.id, old.id]);
+    expect(store.sessionsByTitle("cafe", 1).map(({ id }) => id)).toEqual([newer.id]);
+    expect(store.sessionsByTitle("afe", 10)).toEqual([]);
+    expect(store.sessionsByTitle("  ", 10)).toEqual([]);
+  });
+});

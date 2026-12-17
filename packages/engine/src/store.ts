@@ -16,7 +16,7 @@ import {
   StoredSessionRecordSchema,
   type TitleSource,
 } from "@aaroncx/protocol";
-import { deriveTitle, type IndexRow, SessionIndexer, snippetOf, toFtsQuery } from "./indexer.ts";
+import { deriveTitle, type IndexRow, SessionIndexer, snippetOf, textMatchesQuery, toFtsQuery } from "./indexer.ts";
 import { monadStateDir } from "./paths.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
 import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
@@ -874,6 +874,29 @@ export class SessionStore {
       )
       .all(params)
       .map((row) => this.rowToListing(row));
+  }
+
+  /**
+   * Sessions whose title has every word of a query (textMatchesQuery), newest activity first, at most
+   * `limit`: a title that a person set is not in the index. Reads titles, no log.
+   */
+  sessionsByTitle(query: string, limit: number): SessionListing[] {
+    const found: SessionListing[] = [];
+    const titled = this.db
+      .query<{ id: string; title: string }, []>(
+        "SELECT id, title FROM sessions WHERE title IS NOT NULL ORDER BY updated_at DESC, id DESC",
+      )
+      .all();
+    for (const { id, title } of titled) {
+      if (found.length >= limit) {
+        break;
+      }
+      const listing = textMatchesQuery(title, query) ? this.listing(id) : undefined;
+      if (listing) {
+        found.push(listing);
+      }
+    }
+    return found;
   }
 
   /** One session as a list shows it. */
