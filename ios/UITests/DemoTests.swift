@@ -64,7 +64,6 @@ final class DemoTests: XCTestCase {
         let strip = app.buttons["strip"]
         if strip.waitForExistence(timeout: 5) { strip.tap() }
     }
-    }
 
     func testAQuestionIsAllowed() {
         start()
@@ -207,7 +206,8 @@ final class DemoTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.4)
         }
         if !allow.exists, !app.buttons["Read on"].exists { openTheStrip() }
-        for _ in 0..<12 where !allow.exists { if app.buttons["Read on"].isHittable { app.buttons["Read on"].tap() } else { app.swipeUp() } }
+        // As one reads: downwards, until the button is there.
+        for _ in 0..<15 where !(allow.exists && allow.isHittable) { app.swipeUp(velocity: .slow) }
         XCTAssert(allow.waitForExistence(timeout: 5), "with large letters nothing can be allowed at all")
     }
 

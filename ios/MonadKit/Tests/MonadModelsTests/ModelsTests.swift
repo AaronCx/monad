@@ -492,6 +492,9 @@ import Testing
         await talk.open()
         try await eventually("rows") { !talk.items.isEmpty }
         let newest = talk.items.last?.id
+        // While it opens, its top is in sight for a moment. That must not cost its end.
+        await talk.loadOlder(isAtTheEnd: true)
+        #expect(talk.items.last?.id == newest && talk.isAtEnd)
         var turns = 0
         while !talk.isAtStart, turns < 20 {
             await talk.loadOlder()

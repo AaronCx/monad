@@ -166,9 +166,10 @@ public final class ConversationModel: Identifiable {
         isAtEnd = window.isAtEnd
     }
 
-    /// Rows before the first one. The screen asks when one gets near it.
-    public func loadOlder() async {
-        guard let feed, let first = window.rows.first?.position, !isAtStart, !isLoadingOlder else { return }
+    /// Rows before the first one. The screen asks when one gets near it. Rows at the end go for them when there are many, so
+    /// for someone who is at the end only as many come as a screen may need to be full.
+    public func loadOlder(isAtTheEnd: Bool = false) async {
+        guard let feed, let first = window.rows.first?.position, !isAtStart, !isLoadingOlder, !isAtTheEnd || window.rows.count < 40 else { return }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
         do {

@@ -152,7 +152,7 @@ struct ChatScreen: View {
     /// What is on screen stays where it is, and the older rows are above it.
     private func loadOlder() async {
         let top = position.viewID(type: Int64.self) ?? talk.items.first?.id
-        await talk.loadOlder()
+        await talk.loadOlder(isAtTheEnd: isFollowing)
         if let top, !isFollowing { position.scrollTo(id: top, anchor: .top) }
     }
 

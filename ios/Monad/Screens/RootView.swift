@@ -14,6 +14,7 @@ struct RootView: View {
     @State var selection: String?
     @State var sheet: Sheet?
     @State private var column = NavigationSplitViewColumn.sidebar
+    @State private var chosenAt = ContinuousClock.now
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.isUnderSomething) private var isUnder
 
@@ -34,9 +35,16 @@ struct RootView: View {
         .environment(\.isUnderSomething, isUnder || sheet != nil)
         .environment(\.phoneName, app.phoneName)
         .tint(Look.act)
-        .onChange(of: selection, initial: true) { column = selection == nil ? .sidebar : .detail }
-        // Back in the list of a folded phone nothing is open, so the same session can be opened again.
-        .onChange(of: column) { if column == .sidebar, width == .compact { selection = nil } }
+        .onChange(of: selection, initial: true) {
+            chosenAt = .now
+            column = selection == nil ? .sidebar : .detail
+        }
+        // Back in the list of a folded phone nothing is open, so the same session can be opened again. Who is quick taps the
+        // next one while the last is still on its way out, and its end is not a wish to go back.
+        .onChange(of: column) {
+            guard column == .sidebar, width == .compact, selection != nil else { return }
+            if .now - chosenAt < .seconds(1) { column = .detail } else { selection = nil }
+        }
         .sheet(item: $sheet) { sheet in
             NavigationStack {
                 switch sheet {

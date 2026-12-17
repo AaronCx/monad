@@ -78,8 +78,9 @@ struct PermissionCard: View {
     var item: QuestionItem
     /// How long it waits, in a list of them.
     var waited: String?
-    /// Above this height what is asked scrolls.
-    var tallest: CGFloat = 180
+    /// Above this height what is asked scrolls. Nil where the whole card does: two things that scroll, one in the other, can
+    /// leave the button and the text with no place where both are seen.
+    var tallest: CGFloat? = 180
     /// All questions that are shown, this one included. When one of them goes, the others move to where it was.
     var among: [String]
     /// Brings the card to the top, where it is in something that scrolls.
@@ -197,7 +198,8 @@ struct PermissionCard: View {
         }
         .scrollPosition($position)
         .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: min(tallest, max(90, area.isNull ? tallest : area.height * 0.5))).fixedSize(horizontal: false, vertical: true)
+        .scrollDisabled(tallest == nil)
+        .frame(maxHeight: tallest.map { min($0, max(90, area.isNull ? $0 : area.height * 0.5)) }).fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).rounded } action: { box = $0 }
         // All three of one moment: the new place of one with the old one of another would be a view that never was.
         .onChange(of: [text, box, area], initial: true) { look() }
@@ -332,7 +334,7 @@ struct QuestionList: View {
                         }
                         .padding(.horizontal, Look.Gap.hair)
                         PermissionCard(
-                            item: item, waited: Ago.text(item.question.askedAt, now: now), tallest: 240, among: items.map(\.id),
+                            item: item, waited: Ago.text(item.question.askedAt, now: now), tallest: nil, among: items.map(\.id),
                             show: { withAnimation { position.scrollTo(id: item.id, anchor: .top) } }, note: { noting = item }
                         ) { yes in await answer(item, yes, nil) }
                     }
