@@ -1,0 +1,187 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { type DeviceRecord, singleHeader } from "@aaroncx/engine";
+import type { AppConfig, AppErrorCode } from "@aaroncx/protocol";
+import type { DeviceConnections } from "./connections.ts";
+import { screenAppRequest } from "./guard.ts";
+import { BodyError, readBody, refuseAndClose, sendError } from "./http.ts";
+import { FAILURE_LIMIT, FAILURE_WINDOW_MS, type FailureLimiter } from "./limiter.ts";
+import type { AppRoute, AppServices } from "./routes.ts";
+import { type Signer, verifySignedRequest } from "./signature.ts";
+
+export const APP_BODY_LIMIT_BYTES = 64 * 1024;
+export const APP_REQUEST_TIMEOUT_MS = 10_000;
+
+export interface AppServerOptions {
+  routes: readonly AppRoute[];
+  services: AppServices;
+  /** app.json as it is now, read again for every request; undefined when it is missing or unreadable. */
+  config: () => AppConfig | undefined;
+  testMode: boolean;
+  limiter: FailureLimiter;
+  /** Each device's requests in flight, so a revocation can refuse them. */
+  connections: DeviceConnections;
+  bodyLimitBytes?: number;
+  requestTimeoutMs?: number;
+  log?: (line: string) => void;
+}
+
+export interface AppServer {
+  /** Binds 127.0.0.1 only; `tailscale serve` is what puts it on the tailnet. Resolves with the port. */
+  listen(port: number): Promise<number>;
+  close(): Promise<void>;
+}
+
+/**
+ * The app listener (decision record 0014). Every request goes the same way, and a route cannot skip a step:
+ * the filters (Host, browser, Funnel, Tailscale login), then the route by exact method and path, then the
+ * device token for a device route, then the body (64 KiB, 10 seconds), then the signature for a route that
+ * declares one, then the handler.
+ */
+export function createAppServer(options: AppServerOptions): AppServer {
+  const log = options.log ?? ((line: string) => console.log(line));
+  const bodyLimit = options.bodyLimitBytes ?? APP_BODY_LIMIT_BYTES;
+  const timeoutMs = options.requestTimeoutMs ?? APP_REQUEST_TIMEOUT_MS;
+  const table = new Map(options.routes.map((route) => [`${route.method} ${route.path}`, route]));
+  const { services, limiter } = options;
+  let boundPort = -1;
+
+  function refuseAuth(res: ServerResponse, code: AppErrorCode): void {
+    const wait = limiter.retryAfterSeconds();
+    if (limiter.record()) {
+      services.devices.audit("auth_failures", {
+        detail: { limit: FAILURE_LIMIT, windowSeconds: FAILURE_WINDOW_MS / 1000 },
+      });
+      log(`monadd: the app listener saw ${FAILURE_LIMIT} failed authentications within a minute`);
+    }
+    if (wait === undefined) {
+      sendError(res, code);
+    } else {
+      sendError(res, "too_many_failures", { "retry-after": String(wait) });
+    }
+  }
+
+  async function dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const config = options.config();
+    const screened = screenAppRequest(req.rawHeaders, {
+      address: config?.address,
+      testMode: options.testMode,
+      port: boundPort,
+    });
+    if (!screened.ok) {
+      sendError(res, screened.code);
+      return;
+    }
+    // The target as received; an absolute-form target ("http://...") has no route.
+    const target = req.url ?? "";
+    const path = target.startsWith("/") ? target.split("?", 1)[0] : undefined;
+    const route = path === undefined ? undefined : table.get(`${req.method} ${path}`);
+    const forPairing = route?.auth === "pairing" || route?.auth === "pairing+signature";
+    // The pairing routes exist only while a pairing is live, and are unknown otherwise.
+    if (!route || (forPairing && !services.pairings.live())) {
+      sendError(res, "not_found");
+      return;
+    }
+    const machineId = config?.machineId;
+    if (machineId === undefined) {
+      log("monadd: the app listener has no machine id; $MONAD_HOME/app.json is missing or unreadable");
+      sendError(res, "internal");
+      return;
+    }
+
+    let device: DeviceRecord | undefined;
+    if (!forPairing) {
+      const authorization = singleHeader(req.rawHeaders, "authorization");
+      const token = authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : undefined;
+      device = token === undefined ? undefined : services.devices.authenticate(token);
+      // Another Tailscale user than at pairing looks exactly like no token at all.
+      if (!device || device.login !== screened.login) {
+        refuseAuth(res, "unauthorized");
+        return;
+      }
+      const forget = options.connections.track(device.id, () => {
+        if (!res.headersSent) {
+          refuseAndClose(req, res, "unauthorized");
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
+      res.once("finish", forget);
+      res.once("close", forget);
+    }
+
+    let body: Buffer;
+    try {
+      body = await readBody(req, bodyLimit, timeoutMs);
+    } catch (error) {
+      if (error instanceof BodyError && error.code !== "aborted") {
+        refuseAndClose(req, res, error.code);
+      } else {
+        req.destroy();
+      }
+      return;
+    }
+    // Revoked while the body arrived: the revocation answered already, or does now.
+    if (res.headersSent || res.writableEnded) {
+      return;
+    }
+    if (device && !services.devices.isActive(device.id)) {
+      sendError(res, "unauthorized");
+      return;
+    }
+    if (route.auth === "pairing+signature" || route.auth === "device+signature") {
+      const signer: Signer | undefined = device
+        ? { machineId, subjectId: device.id, publicKey: device.publicKey }
+        : services.pairings.signer(machineId);
+      const signed = { method: req.method ?? "", target, rawHeaders: req.rawHeaders, body };
+      if (!signer || !verifySignedRequest(signed, signer, services.nonces)) {
+        sendError(res, "signature_invalid");
+        return;
+      }
+    }
+    if (device) {
+      services.devices.touch(device.id);
+    }
+    route.handle({
+      req,
+      res,
+      body,
+      login: screened.login,
+      device,
+      machineId,
+      services,
+      refuseAuth: (code) => refuseAuth(res, code),
+    });
+  }
+
+  const server = createServer((req, res) => {
+    dispatch(req, res).catch((error: unknown) => {
+      // The log gets the kind of failure, never the request or the error's text, which can quote either.
+      log(`monadd: an app request failed (${error instanceof Error ? error.name : typeof error})`);
+      sendError(res, "internal");
+    });
+  });
+
+  return {
+    listen(port: number): Promise<number> {
+      return new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, "127.0.0.1", () => {
+          server.off("error", reject);
+          const address = server.address();
+          if (address === null || typeof address === "string") {
+            reject(new Error("unexpected server address"));
+            return;
+          }
+          boundPort = address.port;
+          resolve(address.port);
+        });
+      });
+    },
+    close(): Promise<void> {
+      return new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    },
+  };
+}

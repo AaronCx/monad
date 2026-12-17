@@ -1,0 +1,109 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AppErrorCode } from "@aaroncx/protocol";
+
+/**
+ * What every answer of the app listener carries: nothing is cached, nothing is sniffed, and there is no CORS
+ * header and no cookie, ever. An error is a code and one plain sentence, the same for every caller; it never
+ * holds a path, a stack, an internal message or anything the request sent.
+ */
+export const APP_HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" } as const;
+
+export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string }> = {
+  not_found: { status: 404, message: "There is nothing here." },
+  host_refused: { status: 421, message: "This computer does not answer to that address." },
+  browser_refused: { status: 403, message: "Requests from a web browser are refused." },
+  funnel_refused: { status: 403, message: "Requests from the public internet are refused." },
+  login_refused: { status: 403, message: "Requests must come through Tailscale on this computer." },
+  unauthorized: { status: 401, message: "This device is not paired with this computer." },
+  too_many_failures: { status: 429, message: "Too many failed attempts. Wait a minute and try again." },
+  body_too_large: { status: 413, message: "The request is too large." },
+  request_timeout: { status: 408, message: "The request took too long to arrive." },
+  invalid_request: { status: 400, message: "The request is not valid." },
+  pairing_invalid: { status: 403, message: "This pairing code is not valid. Make a new one on the computer." },
+  pairing_used: { status: 409, message: "This pairing code was already used by another device." },
+  software_key_refused: { status: 403, message: "This computer accepts only a key kept in the phone's Secure Enclave." },
+  signature_invalid: { status: 401, message: "The request's signature is not valid." },
+  internal: { status: 500, message: "Something went wrong on the computer." },
+};
+
+/** Writes a JSON answer once; a response that was answered or cut already is left alone. */
+export function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  if (res.headersSent || res.writableEnded || res.destroyed) {
+    return;
+  }
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    ...APP_HEADERS,
+    "content-type": "application/json; charset=utf-8",
+    "content-length": String(Buffer.byteLength(text)),
+    ...headers,
+  });
+  res.end(text);
+}
+
+export function sendError(res: ServerResponse, code: AppErrorCode, headers: Record<string, string> = {}): void {
+  const { status, message } = APP_ERRORS[code];
+  sendJson(res, status, { error: { code, message } }, headers);
+}
+
+/**
+ * Refuses and drops the connection: for a body that is too large or too slow, whose rest must not be read,
+ * and for a request in flight from a device that was just revoked.
+ */
+export function refuseAndClose(req: IncomingMessage, res: ServerResponse, code: AppErrorCode): void {
+  sendError(res, code, { connection: "close" });
+  setImmediate(() => req.destroy());
+}
+
+export class BodyError extends Error {
+  constructor(readonly code: "body_too_large" | "request_timeout" | "aborted") {
+    super(code);
+  }
+}
+
+/**
+ * The whole body, at most `limit` bytes, within `timeoutMs` of the call. A declared Content-Length over the
+ * limit is refused before a byte is read. Bun's node:http does not time out a request on its own (measured on
+ * 1.3.10: headersTimeout and requestTimeout are not applied), so a slow body is ended here.
+ */
+export function readBody(req: IncomingMessage, limit: number, timeoutMs: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > limit) {
+      reject(new BodyError("body_too_large"));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let done = false;
+    const finish = (error?: BodyError): void => {
+      if (done) {
+        return;
+      }
+      done = true;
+      clearTimeout(timer);
+      req.off("data", onData);
+      req.socket?.off("close", onClose);
+      if (error) {
+        reject(error);
+      } else {
+        resolve(Buffer.concat(chunks));
+      }
+    };
+    const onData = (chunk: Buffer): void => {
+      size += chunk.length;
+      if (size > limit) {
+        finish(new BodyError("body_too_large"));
+        return;
+      }
+      chunks.push(chunk);
+    };
+    // Bun reports a socket that dies mid-body on the socket only.
+    const onClose = (): void => finish(new BodyError("aborted"));
+    const timer = setTimeout(() => finish(new BodyError("request_timeout")), timeoutMs);
+    req.on("data", onData);
+    req.once("end", () => finish());
+    req.once("error", () => finish(new BodyError("aborted")));
+    req.socket?.once("close", onClose);
+  });
+}
