@@ -550,6 +550,29 @@ describe("a route that declares a device signature", () => {
   });
 });
 
+describe("a route of a later milestone", () => {
+  test("a handler that fails later is answered 500, and the log gets only the kind of failure", async () => {
+    const later: AppRoute = {
+      method: "GET",
+      path: "/app/v1/later-test",
+      auth: "device",
+      handle: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        throw new Error("text that must not reach the log");
+      },
+    };
+    const s = setup({ routes: [...APP_ROUTES, later] });
+    const phone = await pairedPhone(s);
+    const answer = await phone.send("GET", "/app/v1/later-test");
+    expect({ status: answer.status, json: answer.json }).toEqual({
+      status: 500,
+      json: { error: { code: "internal", message: "Something went wrong on the computer." } },
+    });
+    expect(s.lines.join("\n")).toContain("an app request failed (Error)");
+    expect(s.lines.join("\n")).not.toContain("must not reach");
+  });
+});
+
 describe("when the listener runs", () => {
   test("only while a pairing is live or a device is paired", async () => {
     const s = setup();

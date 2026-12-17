@@ -161,7 +161,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
     if (device) {
       services.devices.touch(device.id);
     }
-    route.handle({
+    await route.handle({
       req,
       res,
       body,

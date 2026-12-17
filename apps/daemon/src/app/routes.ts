@@ -53,7 +53,8 @@ export interface AppRoute {
   /** Matched exactly against the request's path, which is never decoded or normalized. */
   path: string;
   auth: RouteAuth;
-  handle(ctx: RouteContext): void;
+  /** May be async: the dispatcher awaits it, so a failure later is still answered 500 and logged without its text. */
+  handle(ctx: RouteContext): void | Promise<void>;
 }
 
 /** The part of a zod schema parseBody uses; the daemon does not depend on zod itself. */
