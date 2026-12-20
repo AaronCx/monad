@@ -54,6 +54,10 @@ Smaller windows, pipes, `run -p`, `run --prompt` and `attach` skip the banner.
 Set `NO_COLOR` or `TERM=dumb` for plain text. The banner uses 24-bit colour when
 `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour shades otherwise.
 
+Before each message in an ordinary Claude session, monad restores your chosen model and
+effort if the agent changed them. If monad receives a cancellation during that step, it
+withholds the message from the agent. Cancellation cannot recall a message already sent.
+
 ## How it works
 
 - The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) to
