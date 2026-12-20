@@ -44,6 +44,16 @@ mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/clau
 PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed
 sessions work without the Claude adapter.
 
+## Start a coding session
+
+Run `monad run` in your project, or choose a [native backend](#the-native-loop). When both
+input and output are terminals, a new interactive session opens with a ring of zeroes and
+the monad name. The name moves below the ring at 19–26 columns and stands alone at 5–18.
+Smaller windows, pipes, `run -p`, `run --prompt` and `attach` skip the banner.
+
+Set `NO_COLOR` or `TERM=dumb` for plain text. The banner uses 24-bit colour when
+`COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour shades otherwise.
+
 ## How it works
 
 - The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) to

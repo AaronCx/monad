@@ -8,6 +8,7 @@ import {
   type SessionMode,
   type SessionRecord,
 } from "@aaroncx/protocol";
+import { writeRunBanner } from "./banner.ts";
 import { cmdChecks } from "./checks.ts";
 import { connectAcp, describeSessionStartError, InteractiveSession } from "./client.ts";
 import {
@@ -29,6 +30,7 @@ import { cmdMixed } from "./mixed.ts";
 import { cmdProject } from "./project.ts";
 import { Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
+import { processTerminal } from "./terminal.ts";
 
 const VERSION = "0.1.0";
 
@@ -154,6 +156,7 @@ async function cmdRun(argv: string[]): Promise<void> {
       `the running monadd opened a session with another backend than ${flags.backend}, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.`,
     );
   }
+  if (flags.prompt === undefined) writeRunBanner(processTerminal());
   console.log(`session: ${created.sessionId}`);
   renderer.beginLive(0);
   interactive.bind(session, created.sessionId);

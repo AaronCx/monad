@@ -1,5 +1,10 @@
 import { createInterface } from "node:readline";
 
+/** Check the user's colour preference separately from whether the output is a terminal. */
+export function allowsColor(env: Record<string, string | undefined>): boolean {
+  return env.NO_COLOR === undefined && env.TERM?.toLowerCase() !== "dumb";
+}
+
 /**
  * What `monad device` needs of the terminal: writing, one question at a time, and Ctrl-C. Commands take it as
  * a parameter so tests can type the answers.
