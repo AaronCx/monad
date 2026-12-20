@@ -12,7 +12,7 @@ import Testing
     private static let running = #"{"session":{"id":"s","status":"running","activePrompt":9},"events":[{"seq":9,"ts":"","kind":"prompt","payload":{}}],"before":9}"#
     private static let finished = #"{"session":{"id":"s","status":"idle"},"events":[{"seq":14,"ts":"","kind":"turn_ended","payload":{"stopReason":"end_turn","text":"Done"}}]}"#
 
-    @Test func rowsKeepPreviewInvalidationsAndUnknownKindsVisible() async throws {
+    @Test func rowsShowInvalidationsAndUnknown() async throws {
         let body = #"""
             {"session":{"id":"s","status":"idle"},"events":[
               {"seq":1,"ts":"","kind":"session_created","payload":{}},
@@ -43,7 +43,7 @@ import Testing
         #expect(transcript.events.first { $0.seq == 7 }?.payload["text"]?.string == "Pretend answer")
     }
 
-    @Test func aDroppedReadCatchesUpByNumberAndNeverRepeatsAWrite() async throws {
+    @Test func droppedReadCatchesUpByCursor() async throws {
         let responses = Counter(
             (200, Self.running), (0, ""),
             (200, #"{"session":{"id":"s","status":"idle"},"events":[{"seq":11,"ts":"","kind":"error","payload":{}}],"nextAfter":11}"#),
@@ -75,7 +75,7 @@ import Testing
         #expect(responses.requests.map { $0.url?.query() } == [nil, "after=9", "after=9", "after=11", "before=9"])
     }
 
-    @Test func leavingStopsReadsAndReturningResumesAtThePreviousCursor() async throws {
+    @Test func readsPauseAndResumeAtCursor() async throws {
         let responses = Counter((200, Self.running), (200, Self.finished))
         let client = try client(responses)
         let clock = ManualClock()

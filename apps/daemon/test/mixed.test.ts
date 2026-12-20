@@ -27,6 +27,7 @@ const DRAFT = "A reversible plan: start with step A.";
 const LOCAL = "http://127.0.0.1:1/v1";
 const FLEET = "http://127.0.0.1:2/v1";
 const FLEET_MODEL = "fleet-exact-fixture";
+const GATEWAY_MODEL = "gateway-fixture";
 const GATEWAY = "https://gateway.example/v1";
 const MODEL_OPTIONS = { messages: ["unexpected configured override"], tools: ["unexpected tool"] };
 
@@ -84,7 +85,7 @@ function configure(gateway = GATEWAY, useHostedKey = true): void {
       local: `native:openai-compatible/local-fixture@${LOCAL}`,
       hosted: "native:openai/hosted-fixture",
       fleet: `native:openai-compatible/${FLEET_MODEL}@${FLEET}`,
-      gateway: "native:openai-compatible/gateway-fixture",
+      gateway: `native:openai-compatible/${GATEWAY_MODEL}`,
     },
     models: { "openai/hosted-fixture": { providerOptions: MODEL_OPTIONS } },
   });
@@ -472,6 +473,7 @@ test("a gateway is host-configured and a saved answer can be selected after reop
   expect(requests).toHaveLength(2);
   expect((await turn(id, viaGateway)).status).toBe(200);
   expect(requests[2]?.url).toBe("https://different-gateway.example/v1/chat/completions");
+  expect(requests[2]?.body.model).toBe(GATEWAY_MODEL);
   expect(sent(requests[2]!)).toEqual({ role: "reviewer", instruction: review.text, selectedContext: DRAFT });
   expect(sessions.show(id).session).toEqual({ id, status: "idle" });
 });
@@ -943,7 +945,10 @@ test("destination discovery offers safe configured names without contacting a pr
       { name: "local", model: "local-fixture", backend: "native:openai-compatible/local-fixture", transport: "loopback" },
       { name: "hosted", model: "hosted-fixture", backend: "native:openai/hosted-fixture", transport: "remote" },
       {
-        name: "fleet", model: FLEET_MODEL, backend: `native:openai-compatible/${FLEET_MODEL}`, transport: "loopback",
+        name: "fleet",
+        model: FLEET_MODEL,
+        backend: `native:openai-compatible/${FLEET_MODEL}`,
+        transport: "loopback",
         configuredScope: { kind: "pool", label: "Fixture pool" },
       },
       { name: "unicode", model: "𐐀".repeat(110), backend: `native:openai/${"𐐀".repeat(110)}`, transport: "remote" },

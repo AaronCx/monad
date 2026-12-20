@@ -81,7 +81,7 @@ private final class DelayedPairingTransport: Transport {
         #expect(isUnchanged)
     }
 
-    @Test func onlyExplicitRetryRestoresTheOriginalMachineAfterRejection() async throws {
+    @Test func explicitRetryRestoresPairing() async throws {
         let fixture = try savedFixture()
         let pairing = MixedPairing(store: fixture.store, openKey: { try SoftwareKey(rawRepresentation: $0) })
         let automatic = Counter()
@@ -133,7 +133,7 @@ private final class DelayedPairingTransport: Transport {
         #expect(fixture.store.deleteAttempts == 0)
     }
 
-    @Test func failedForgetPreservesRecoveryUntilExplicitDeletionSucceeds() async throws {
+    @Test func failedForgetKeepsRecovery() async throws {
         let fixture = try savedFixture()
         let pairing = MixedPairing(store: fixture.store, openKey: { try SoftwareKey(rawRepresentation: $0) })
         let automatic = Counter()
@@ -161,7 +161,7 @@ private final class DelayedPairingTransport: Transport {
         #expect(automatic.requests.isEmpty)
     }
 
-    @Test func forgettingDuringRetryDiscardsTheLateResponse() async throws {
+    @Test func forgetDiscardsLateRetry() async throws {
         let fixture = try savedFixture()
         let pairing = MixedPairing(store: fixture.store, openKey: { try SoftwareKey(rawRepresentation: $0) })
         try await pairing.restore(using: Counter())
@@ -189,7 +189,7 @@ private final class DelayedPairingTransport: Transport {
         #expect(try fixture.store.read(Self.item) == nil)
     }
 
-    @Test func unreadableKeyCanBeRetriedWithoutReplacingTheSavedPairing() async throws {
+    @Test func retryRestoresWhenKeyReturns() async throws {
         let fixture = try savedFixture()
         var keyAvailable = false
         let pairing = MixedPairing(store: fixture.store) { handle in

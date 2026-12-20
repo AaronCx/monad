@@ -307,8 +307,8 @@ of a plain http model server on loopback, or a native session that uses it does 
 
 ## Mixed-model text sessions
 
-The opt-in [mixed path](mixed-sessions.md) keeps one ordered log under
-`$MONAD_HOME/mixed-models/sessions.db`. The host control routes under `/v1/mixed` and the
+The opt-in [mixed path](mixed-sessions.md) stores its ordered log in `mixed-models/sessions.db`
+inside the state directory (`MONAD_HOME`). The host control routes under `/v1/mixed` and the
 opt-in app routes under `/app/v1/mixed` use `MixedSessions`. Its store has separate ownership
 and project tables. The store checks the ownership table before migration or indexing
 so a copied mixed database cannot open as the ordinary session store.

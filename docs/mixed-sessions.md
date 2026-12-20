@@ -20,7 +20,7 @@ this configuration uses one loopback server and a hosted API.
 
 Use the native provider's supported API key configuration for hosted APIs. A host can also configure
 `providers["openai-compatible"].baseURL` to an HTTPS gateway and add an alias such as
-`"review-gateway": "native:openai-compatible/your-gateway-model"`. The loopback alias can remain
+`"review-gateway": "native:openai-compatible/review-model"`. The loopback alias can remain
 in the same map. A configured gateway key goes to that configured endpoint. The destination map
 is loaded on the first discovery, preview or turn and stays fixed until the daemon restarts. This path works with
 a direct API, so a gateway and gateway account are optional.

@@ -3,6 +3,7 @@ import { cmdMixed } from "../src/mixed.ts";
 
 const id = "019b7720-1690-7000-8000-000000000001";
 const projectId = "019b7720-1690-7000-8000-000000000002";
+const daemonToken = crypto.randomUUID();
 const turn = ["turn", id, "--to", "local", "--role", "review", "--text", "  prompt\ntext  "];
 
 function fakeConnection(reply: Response | ((request: Request) => Response | Promise<Response>), prepared?: string) {
@@ -10,7 +11,7 @@ function fakeConnection(reply: Response | ((request: Request) => Response | Prom
   const connection: NonNullable<Parameters<typeof cmdMixed>[1]> = {
     findDaemon: async () => ({
       url: "http://127.0.0.1:3210",
-      token: "test-only",
+      token: daemonToken,
       info: { pid: 1, port: 3210, startedAt: "2026-01-01T00:00:00.000Z" },
     }),
     fetch: async (url, options) => {
@@ -140,7 +141,7 @@ test("mixed turn sends only literal text and optional excerpt", async () => {
     const [request] = requests;
     expect(request?.url).toBe(`http://127.0.0.1:3210/v1/mixed/${id}/turn`);
     expect(request?.method).toBe("POST");
-    expect(request?.headers.get("authorization")).toBe("Bearer test-only");
+    expect(request?.headers.get("authorization")).toBe(`Bearer ${daemonToken}`);
     expect(request?.redirect).toBe("error");
     expect(await request?.json()).toEqual({
       destination: "local",
@@ -179,7 +180,7 @@ test("mixed cancel --prompt posts only the prompt sequence to the turn cancellat
   const [request] = requests;
   expect(request?.url).toBe(`http://127.0.0.1:3210/v1/mixed/${id}/cancel-turn`);
   expect(request?.method).toBe("POST");
-  expect(request?.headers.get("authorization")).toBe("Bearer test-only");
+  expect(request?.headers.get("authorization")).toBe(`Bearer ${daemonToken}`);
   expect(request?.headers.get("content-type")).toBe("application/json");
   expect(request?.redirect).toBe("error");
   expect(await request?.json()).toEqual({ promptSeq: 24 });

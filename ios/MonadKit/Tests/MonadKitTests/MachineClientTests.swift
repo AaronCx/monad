@@ -61,7 +61,7 @@ final class Counter: Transport, @unchecked Sendable {
         return body.isEmpty ? .null : try JSONDecoder().decode(JSONValue.self, from: body)
     }
 
-    @Test func mixedStartAndCancelAreSignedAndSeparateFromOrdinarySessions() async throws {
+    @Test func signsMixedStartAndCancel() async throws {
         let counter = Counter(
             (200, #"{"nonce":"\#(Self.nonce)"}"#),
             (201, #"{"id":"s1"}"#),
@@ -94,7 +94,7 @@ final class Counter: Transport, @unchecked Sendable {
     }
 
     @Test(arguments: [#"{"id":"s1"}"#, #"{"id":"s1","projectId":"f6d98ddb-3335-4b67-b1d1-056da0488a61"}"#])
-    func mixedStartRefusesMissingOrMismatchedProjectEcho(reply: String) async throws {
+    func mixedStartChecksProjectEcho(reply: String) async throws {
         let counter = Counter((200, #"{"nonce":"\#(Self.nonce)"}"#), (201, reply))
         let client = try client(counter)
         await #expect(throws: MachineFailure.unreadable("The computer did not confirm the mixed session's project.")) {
@@ -103,7 +103,7 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(counter.requests.count == 2)
     }
 
-    @Test func mixedListAndDetailDecodeProjectAvailability() async throws {
+    @Test func decodesMixedProjectAvailability() async throws {
         let counter = Counter(
             (200, #"{"sessions":[{"id":"s1","createdAt":"2026-12-20T00:00:00Z","project":{"id":"\#(Self.project)","name":"app","available":true}},{"id":"s2","createdAt":"2026-12-19T00:00:00Z"}]}"#),
             (200, #"{"session":{"id":"s1","status":"idle","project":{"id":"\#(Self.project)","available":false}},"events":[]}"#)
@@ -124,7 +124,7 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(!unavailable.available)
     }
 
-    @Test func mixedSessionPageDecodesOptionalLatestTurn() async throws {
+    @Test func decodesOptionalMixedLastTurn() async throws {
         let counter = Counter((200, """
             {"sessions":[
               {"id":"with-summary","createdAt":"2026-12-20T15:00:00.000Z","lastTurn":{
@@ -147,7 +147,7 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(older.createdAt == "2026-12-19T00:00:00Z")
     }
 
-    @Test func mixedSessionPagesPassTheCursorUntilTheLastPage() async throws {
+    @Test func mixedPagesFollowTheCursor() async throws {
         let counter = Counter(
             (200, #"{"sessions":[{"id":"newer","createdAt":"2026-12-20T00:00:00Z"}],"before":"a+b&c=d"}"#),
             (200, #"{"sessions":[{"id":"older","createdAt":"2026-12-19T00:00:00Z"}]}"#)
@@ -167,7 +167,7 @@ final class Counter: Transport, @unchecked Sendable {
         ])
     }
 
-    @Test func mixedCallsDistinguishRevocationFromTemporaryFailure() async throws {
+    @Test func mixedReadsClassifyFailures() async throws {
         let client = try client(Counter(
             (401, #"{"error":{"code":"unauthorized","message":"Device revoked."}}"#),
             (503, #"{"error":{"code":"unavailable","message":"Try again."}}"#)
@@ -188,7 +188,7 @@ final class Counter: Transport, @unchecked Sendable {
         }
     }
 
-    @Test func mixedPreviewAndConfirmUseSeparateSignedRequests() async throws {
+    @Test func signsPreviewAndConfirm() async throws {
         let route = #"{"name":"gateway","backend":"service\u202e","model":"small","transport":"remote","configuredScope":{"kind":"pool","label":"gpu-pool"}}"#
         let capability = "1a55b8e9-8617-4b39-a183-a3a6bfbefdea"
         let response = #"{"destination":\#(route),"outgoing":{"role":"review","instruction":"Review","selectedContext":"exact\u202e excerpt"},"confirmation":"\#(capability)","shareTurn":7,"expiresInMs":30000}"#
@@ -230,7 +230,7 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(counter.requests.last?.url?.query() == "before=12")
     }
 
-    @Test func mixedPreviewMatchesTheCatalogAndSelectedAnswerByBytes() async throws {
+    @Test func previewMatchesRouteAndAnswer() async throws {
         let scope = #"{"kind":"pool","label":"pool-\u00e9"}"#
         let route = #"{"name":"gateway","backend":"service","model":"small","transport":"remote","configuredScope":\#(scope)}"#
         let changedRoutes = [
@@ -265,7 +265,7 @@ final class Counter: Transport, @unchecked Sendable {
     }
 
     @Test(arguments: [false, true])
-    func mixedPreviewOnlyAcceptsANilSelectedAnswerWithoutSharingATurn(usesExcerpt: Bool) async throws {
+    func unsharedPreviewNeedsNilAnswer(usesExcerpt: Bool) async throws {
         let route = #"{"name":"local","backend":"service","model":"small","transport":"loopback"}"#
         let contextField = usesExcerpt ? #","selectedContext":"literal excerpt""# : ""
         let counter = Counter(
@@ -285,7 +285,7 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(!preview.matches(destination: destination, selectedAnswer: ""))
     }
 
-    @Test func mixedPreviewsRejectUnrecognizedOrUnexpectedContentBeforeConfirmation() async throws {
+    @Test func previewRejectsUnexpectedContent() async throws {
         let response = #"{"destination":{"name":"local","backend":"service","model":"small","transport":"loopback","configuredScope":{"kind":"machine","label":"desk"}},"outgoing":{"role":"draft","instruction":"Draft"},"confirmation":"1a55b8e9-8617-4b39-a183-a3a6bfbefdea","expiresInMs":30000}"#
         for (old, new) in [
             (#""outgoing":{"#, #""outgoing":{"extra":"hidden","#),
@@ -310,7 +310,7 @@ final class Counter: Transport, @unchecked Sendable {
     }
 
     @Test(arguments: [409, 429, 500])
-    func mixedTurnGuidanceRequiresTheHostRefusal(status: Int) async throws {
+    func mixedGuidanceMatchesRefusal(status: Int) async throws {
         let code = status == 429 ? "mixed_preview_limit" : "mixed_busy"
         let response = #"{"error":{"code":"\#(code)","message":"Server text should stay hidden."}}"#
         let guidance: String? = switch status {
@@ -348,7 +348,7 @@ final class Counter: Transport, @unchecked Sendable {
         ])
     }
 
-    @Test func mixedConfirmCannotBeRetriedAfterUncertainDelivery() async throws {
+    @Test func uncertainConfirmCannotRetry() async throws {
         let counter = Counter(
             (200, #"{"nonce":"\#(Self.nonce)"}"#),
             (200, #"{"destination":{"name":"local","backend":"service","model":"small","transport":"loopback"},"outgoing":{"role":"draft","instruction":"Draft"},"confirmation":"1a55b8e9-8617-4b39-a183-a3a6bfbefdea","expiresInMs":30000}"#),
