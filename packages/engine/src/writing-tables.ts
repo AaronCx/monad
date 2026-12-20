@@ -172,12 +172,14 @@ export class WritingTables {
     const now = new Date().toISOString();
     return this.atomically(() => {
       const known = this.db
-        .query<{ id: string; removed_at: string | null }, { path: string }>("SELECT id, removed_at FROM projects WHERE path = $path")
+        .query<{ id: string; added_at: string }, { path: string }>("SELECT id, added_at FROM projects WHERE path = $path")
         .get({ path });
       if (known) {
+        // Re-registration reuses the id. Give it a distinct start even within one clock tick.
+        const next = known.added_at >= now ? new Date(Date.parse(known.added_at) + 1).toISOString() : now;
         this.db
           .query("UPDATE projects SET name = $name, removed_at = NULL, added_at = CASE WHEN removed_at IS NULL THEN added_at ELSE $now END WHERE id = $id")
-          .run({ id: known.id, name, now });
+          .run({ id: known.id, name, now: next });
         return this.project(known.id) as ProjectRow;
       }
       const id = crypto.randomUUID();

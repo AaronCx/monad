@@ -1,10 +1,34 @@
 # monad for iPhone
 
-The app for the coding sessions that run on your own computers. It speaks the app API of `monadd`
-(decision record 0014) over Tailscale, and nothing else.
+This development build targets iPhone on iOS 27.1 or later. It connects to a paired computer's
+`monadd` app API over Tailscale. See [the pairing design](../docs/decisions/0014-app-door.md).
+The project retains the settings, scripts and icon from the read-only October app (PR #33).
 
-State: the engine is here, the screens are not. The October app, which could only look, is in pull
-request #33; its settings, scripts and icon are kept.
+## Try a mixed text session
+
+1. On the computer, [configure named destinations](../docs/mixed-sessions.md#configure-destinations-on-the-daemon-host).
+   Start `monadd` with `MONAD_APP_MIXED=1` in its environment. The host advertises `mixed-v1`.
+2. Use a signed build on an iPhone for pairing. Follow the [host pairing steps](../README.md#pairing-a-phone).
+   Paste the private link into **Pairing link** and tap **Request pairing**. On the computer,
+   enter the six digits shown on the phone. Tap **Collect pairing** on the phone. This requires
+   a Secure Enclave, a passcode and enrolled biometrics. The app saves one pairing.
+3. Open **Mixed sessions** and choose **Start mixed session**. For each turn, pick a destination
+   and enter a role and instruction. Tap **Review outgoing message**, check the text and
+   destination, then tap **Confirm and send**.
+4. For a second opinion, choose a different model and enter the new role and instruction. Under
+   **Share context**, select a successful, complete answer from this session. Review the selected
+   answer and the new instruction together before confirming.
+
+The list shows the latest model, role and outcome without a message preview. The transcript shows
+reported token counts and lets you stop a particular turn. Mixed sessions belong to the device
+pairing that created them. A new pairing cannot recover the old pairing's sessions. The host keeps
+the transcript. No folder contents or earlier messages go to a model automatically. A local endpoint
+may forward the selected text to other machines.
+
+The ordinary session API supports reading and writing coding sessions. Its general screens,
+permission questions and in-session model changes are separate work. The mixed workflow has
+synthetic client and provider coverage. Physical pairing, live providers and distribution
+require separate verification.
 
 ## Parts
 
@@ -13,34 +37,34 @@ request #33; its settings, scripts and icon are kept.
   - `API`: the client with its bodies, the network layer, pairing.
   - `Security`: the signed requests, the key in the Secure Enclave, the Keychain, the pairing code.
   - `Transcript`: from log events to the rows of a conversation, the window a screen holds, the feed of
-    one open session.
+    one open session. `MixedTranscript` reads pages into memory and resumes from the latest event.
   - `Store`: the phone's copy of a machine, in SQLite. It can always be thrown away.
   - `Render`: Markdown that grows, line diffs, colours for code, and text that shows what it hides.
 - `Monad/`: the app. `project.yml` is the source of its project; never edit a generated `.xcodeproj`.
 
 ## Build and test
 
-Needs Xcode 27.1 or later and XcodeGen (`brew install xcodegen`).
+Run these commands from `ios/` on a Mac. MonadKit targets macOS 26 or later for tests.
+The app build uses Xcode 27.1 and XcodeGen (CI uses 2.45.4).
 
 ```sh
 make test      # MonadKit, on the Mac, without a simulator
 make build     # the app, for the simulator
-make release   # the same as it is released, and that the key of the tests is not in it
+make release   # unsigned Release simulator build, checks that the test key is absent
 ```
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs the same bytes as monadd checks, and two conversations as claude-agent-acp 0.117.1 sent
 them, with neutral names and paths.
 
-## Rules of the engine
+## Security and design rules
 
-- A token goes to an https address with a port that Tailscale Funnel cannot use, follows no redirect,
-  and is in no file, no log and no backup.
-- What starts or allows something is signed by a key that cannot leave the phone, and each signature asks
-  for the person. An answer is signed over the bytes of the card that was on screen.
-- The phone can allow a thing once, and deny it. It cannot allow something for good, nor what its card
-  does not show whole: a card that was cut, or that says something this version has no place for, can
-  only be denied. An answer names a choice by its id, so without an id of its own for each, there is none.
+- The app keeps pairing credentials in the device-only Keychain. Requests use HTTPS on a port
+  Tailscale Funnel cannot use and follow no redirects. The Secure Enclave holds the signing key.
+- Mixed-session starts, previews, confirmations and stops require a signature. A confirmation
+  covers the digest of the preview the phone received. An unfamiliar preview field blocks sending.
+- For planned ordinary permission screens, a person may allow a request once or deny it. A truncated
+  or unfamiliar card, or one without a distinct ID per choice, cannot be approved.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
 - The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended

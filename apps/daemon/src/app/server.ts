@@ -169,11 +169,11 @@ export function createAppServer(options: AppServerOptions): AppServer {
         return;
       }
     }
-    // Revoked while the body arrived: the revocation answered already, or does now.
+    // Revocation or token replacement can also happen on a second handle while the body arrives.
     if (res.headersSent || res.writableEnded) {
       return;
     }
-    if (device && !services.devices.isActive(device.id)) {
+    if (device && !services.devices.stillAuthenticated(device)) {
       sendError(res, "unauthorized");
       return;
     }

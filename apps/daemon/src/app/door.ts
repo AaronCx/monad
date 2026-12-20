@@ -50,7 +50,9 @@ export interface AppDoorOptions {
   /** For tests: what may wait for a stream in monadd before it is cut off, and what goes to a connection at a time. */
   streamWaitingLimit?: number;
   streamHighWater?: number;
-  /** For tests: another route table. monadd always serves APP_ROUTES. */
+  /** Additional routes for the host-opted-in mixed client. */
+  mixed?: { routes: readonly AppRoute[]; revoke(device: string): void };
+  /** For tests: another route table. */
   routes?: readonly AppRoute[];
   log?: (line: string) => void;
   /** The listener started (its port) or stopped (undefined): monadd.json says which. */
@@ -117,6 +119,7 @@ export class AppDoor {
         void this.refresh();
       },
       onTokenReplaced: (deviceId) => {
+        this.options.mixed?.revoke(deviceId);
         this.endStreams(deviceId);
         this.connections.endDevice(deviceId);
       },
@@ -225,6 +228,7 @@ export class AppDoor {
     }
     // In the same step as the revocation: none of its waiting messages runs after the revocation answered.
     this.options.manager.withdrawDevice(deviceId);
+    this.options.mixed?.revoke(deviceId);
     this.nonces.forget(deviceId);
     this.connections.endDevice(deviceId);
     this.endStreams(deviceId);
@@ -256,7 +260,7 @@ export class AppDoor {
     const streams = kind === "machine" ? this.streams : this.logStreams;
     return {
       keepaliveMs: this.options.keepaliveMs ?? KEEPALIVE_MS,
-      stillPaired: () => this.devices.isActive(device.id),
+      stillPaired: () => this.devices.stillAuthenticated(device),
       seen: () => this.devices.touch(device.id),
       track: (end) => streams.track(device.id, end),
       waitingLimit: this.options.streamWaitingLimit,
@@ -267,6 +271,7 @@ export class AppDoor {
   private services(): AppServices {
     return {
       version: this.options.version,
+      mixedEnabled: this.options.mixed !== undefined,
       machineName: () => this.config()?.name ?? hostname(),
       devices: this.devices,
       pairings: this.pairings,
@@ -294,6 +299,7 @@ export class AppDoor {
           return;
         }
         this.options.manager.withdrawDevice(device.id);
+        this.options.mixed?.revoke(device.id);
         this.nonces.forget(device.id);
         this.endStreams(device.id);
         this.devices.audit("device_removed_self", { deviceId: device.id, detail: { name: device.name } });
@@ -324,7 +330,7 @@ export class AppDoor {
 
   private async listenNow(): Promise<void> {
     const server = createAppServer({
-      routes: this.options.routes ?? APP_ROUTES,
+      routes: this.options.routes ?? [...APP_ROUTES, ...(this.options.mixed?.routes ?? [])],
       services: this.services(),
       config: () => this.config(),
       testMode: this.options.testMode,
