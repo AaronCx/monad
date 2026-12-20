@@ -1,13 +1,15 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DeviceStore, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
-import { type OpenPairingResponse, parsePairingLink } from "@aaroncx/protocol";
+import { isDeepStrictEqual } from "node:util";
+import { DeviceStore, mintDeviceToken, MixedSessions, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { type OpenPairingResponse, parsePairingLink, sha256Hex } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
-import { AppDoor } from "../src/app/door.ts";
+import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
+import { createAppMixedRoutes } from "../src/app/mixed.ts";
 import { sendJson } from "../src/app/http.ts";
 import { APP_ROUTES, type AppRoute } from "../src/app/routes.ts";
 import { TestPhone } from "./fixtures/test-phone.ts";
@@ -53,7 +55,7 @@ function sessionsOf(home: string): { manager: SessionManager; store: SessionStor
 }
 
 function setup(
-  options: { testMode?: boolean; keepaliveMs?: number; requestTimeoutMs?: number; routes?: AppRoute[]; port?: number } = {},
+  options: { testMode?: boolean; keepaliveMs?: number; requestTimeoutMs?: number; routes?: AppRoute[]; port?: number; mixed?: AppDoorOptions["mixed"] } = {},
 ): Setup {
   const home = mkdtempSync(join(tmpdir(), "monad-app-server-"));
   const machineId = crypto.randomUUID();
@@ -72,6 +74,7 @@ function setup(
     requestTimeoutMs: options.requestTimeoutMs,
     retryMs: 100,
     routes: options.routes,
+    mixed: options.mixed,
     log: (line) => lines.push(line),
     onListening: (port) => ports.push(port),
   });
@@ -174,6 +177,7 @@ describe("what exists on the app listener", () => {
       ["PUT", "/app/v1/device"],
       ["OPTIONS", "/app/v1/machine"],
       ["GET", "/v1/status"],
+      ["GET", "/app/v1/mixed/destinations"],
       ["POST", "/v1/shutdown"],
       ["POST", "/v1/app/pairing"],
       ["GET", "/v1/app/devices"],
@@ -248,6 +252,7 @@ describe("what exists on the app listener", () => {
     expect(Object.keys(answer.json).sort()).toEqual(["backends", "capabilities", "id", "name", "platform", "version"]);
     expect(answer.json).toMatchObject({ id: s.machineId, platform: process.platform, version: "0.0.0-test" });
     expect(answer.json.capabilities).toContain("pair-v1");
+    expect(answer.json.capabilities).not.toContain("mixed-v1");
     expect(answer.headers["cache-control"]).toBe("no-store");
     expect(answer.headers["set-cookie"]).toBeUndefined();
     expect(Object.keys(answer.headers).filter((name) => name.startsWith("access-control-"))).toEqual([]);
@@ -500,6 +505,32 @@ describe("streams and revocation", () => {
     expect(stream.text()).not.toContain(": keepalive");
   });
 
+  test("a token replaced through another handle closes only the stream using the old credential", async () => {
+    const s = setup({ keepaliveMs: 500 });
+    const phone = await pairedPhone(s);
+    const deviceId = phone.deviceId!;
+    const stale = await phone.openStream();
+    const replacement = mintDeviceToken(deviceId);
+    const other = new DeviceStore({ dbPath: join(s.home, "monad.db") });
+    try {
+      expect(other.replaceToken(deviceId, replacement.tokenHash)).toBe(true);
+    } finally {
+      other.close();
+    }
+    phone.token = replacement.token;
+    const fresh = await phone.openStream();
+    try {
+      await waitFor(() => fresh.text().includes(": keepalive"), "the fresh stream's first keepalive");
+      expect(s.door.streams.count(deviceId)).toBe(1);
+      await stale.ended;
+      expect(stale.text().includes(": keepalive")).toBe(false);
+      expect((await phone.machine()).status).toBe(200);
+    } finally {
+      stale.close();
+      fresh.close();
+    }
+  });
+
   test("a request in flight from a device that is revoked is refused", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
@@ -516,10 +547,12 @@ describe("streams and revocation", () => {
     expect(answer.closed).toBe(true);
   });
 
-  test("a device revoked elsewhere while its body arrives is refused once the body is there", async () => {
+  test.each(["revocation", "token replacement"] as const)("a device request in flight during %s elsewhere is refused once its body arrives", async (change) => {
     const s = setup();
     const phone = await pairedPhone(s);
+    const deviceId = phone.deviceId!;
     const socket = connect(s.door.port as number, "127.0.0.1");
+    cleanups.push(() => { socket.destroy(); });
     let text = "";
     socket.on("data", (chunk) => {
       text += chunk;
@@ -530,11 +563,18 @@ describe("streams and revocation", () => {
     socket.write(
       `POST /app/v1/challenge HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{`,
     );
-    await waitFor(() => s.door.connections.count(phone.deviceId) === 1, "the request to be in flight");
+    await waitFor(() => s.door.connections.count(deviceId) === 1, "the request to be in flight");
     // Through another handle on the same database, so the door does not end the request itself.
     const other = new DeviceStore({ dbPath: join(s.home, "monad.db") });
-    other.revoke(phone.deviceId as string, "computer");
-    other.close();
+    try {
+      if (change === "revocation") {
+        other.revoke(deviceId, "computer");
+      } else {
+        expect(other.replaceToken(deviceId, mintDeviceToken(deviceId).tokenHash)).toBe(true);
+      }
+    } finally {
+      other.close();
+    }
     socket.write("}");
     await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 3000))]);
     socket.destroy();
@@ -810,4 +850,310 @@ describe("bookkeeping", () => {
       "the vanished stream to be forgotten",
     );
   });
+});
+
+test("opted-in paired mixed projects are label-only and remain readable and stoppable after removal", async () => {
+  const store = new SessionStore({ dbPath: ":memory:", mixed: true });
+  const project = { id: crypto.randomUUID(), name: "Chosen folder", path: "/private/project-path", addedAt: new Date().toISOString() };
+  const projectId = project.id;
+  let registered = true;
+  const projects = { usableById: (id: string) => registered && id === projectId ? project : undefined };
+  const pending = Promise.withResolvers<{ text: string; stopReason: "end_turn" }>();
+  const outgoing: unknown[] = [];
+  const info = { name: "local", model: "test", backend: "native:openai-compatible/test", transport: "loopback" as const };
+  const resolver = Object.assign(() => ({
+    info,
+    prepare: (input: unknown) => () => {
+      outgoing.push(input);
+      return pending.promise;
+    },
+  }), { list: () => [info] });
+  const sessions = new MixedSessions(store, resolver, { projects });
+  cleanups.push(async () => {
+    pending.resolve({ text: "late text", stopReason: "end_turn" });
+    await sessions.shutdown();
+    store.close();
+  });
+  const s = setup({ testMode: true, mixed: {
+    routes: createAppMixedRoutes(() => sessions, resolver.list),
+    revoke: (id) => sessions.revokeDevice(id),
+  } });
+  const phone = await pairedPhone(s, "First", { testMode: true });
+  const other = await pairedPhone(s, "Other", { testMode: true });
+  const signed = async (path: string, body: unknown) => phone.send("POST", path, { body, nonce: await phone.challenge() });
+  const root = "/app/v1/mixed";
+  expect((await signed(root, { projectId, path: project.path })).status).toBe(400);
+  expect((await signed(root, { projectId: crypto.randomUUID() })).json.error.code).toBe("project_unavailable");
+  const start = await signed(root, { projectId });
+  expect(start.status).toBe(201);
+  const { id } = start.json;
+  expect(start.json).toEqual({ id, projectId });
+  const path = `${root}/${id}`;
+  const summary = (await phone.send("GET", root)).json.sessions[0];
+  expect(summary.project).toEqual({ id: projectId, name: project.name, available: true });
+  expect((await other.send("GET", path)).status).toBe(404);
+  const draft = { destination: "local", role: "drafter", text: "Send only this." };
+  const preview = await signed(`${path}/preview`, draft);
+  const proof = { confirmation: preview.json.confirmation, previewSha256: sha256Hex(preview.text) };
+  registered = false;
+  expect((await signed(`${path}/confirm`, proof)).json.error.code).toBe("project_unavailable");
+  expect((await signed(`${path}/preview`, draft)).json.error.code).toBe("project_unavailable");
+  expect(outgoing).toEqual([]);
+  registered = true;
+  const fresh = await signed(`${path}/preview`, draft);
+  const accepted = await signed(`${path}/confirm`, {
+    confirmation: fresh.json.confirmation, previewSha256: sha256Hex(fresh.text),
+  });
+  expect(accepted.status).toBe(202);
+  expect(outgoing).toEqual([{ role: draft.role, instruction: draft.text }]);
+  registered = false;
+  const detail = await phone.send("GET", path);
+  expect(detail.json.session.project).toEqual({ id: projectId, available: false });
+  expect(detail.text).not.toContain(project.path);
+  const attribution = { destination: draft.destination, role: draft.role, backend: info.backend };
+  const running = (await phone.send("GET", root)).json.sessions[0];
+  expect(running).toEqual({
+    id, createdAt: summary.createdAt, project: { id: projectId, available: false },
+    lastTurn: { ...attribution, outcome: "running", at: detail.json.events.at(-1).ts },
+  });
+  expect((await other.send("GET", root)).json.sessions).toEqual([]);
+  expect((await signed(`${path}/cancel`, { promptSeq: accepted.json.promptSeq })).status).toBe(200);
+  pending.resolve({ text: "late text", stopReason: "end_turn" });
+  const stopped = (await phone.send("GET", path)).json.events.at(-1);
+  expect(stopped.payload.stopReason).toBe("cancelled");
+  const cancelled = (await phone.send("GET", root)).json.sessions[0];
+  expect(cancelled.lastTurn).toEqual({ ...attribution, outcome: "cancelled", at: stopped.ts });
+});
+
+test("opted-in paired mixed sessions require signatures and isolate their transcript and cancellation", async () => {
+  const mixedStore = new SessionStore({ dbPath: ":memory:", mixed: true });
+  const entered = Promise.withResolvers<void>();
+  let pending = Promise.withResolvers<{ text: string; stopReason: "end_turn" }>();
+  const outgoing: unknown[] = [];
+  const info = {
+    name: "local", model: "test-model", backend: "native:openai-compatible/test-model", transport: "loopback" as const,
+  };
+  const resolver = Object.assign(() => ({
+    info,
+    prepare: (input: unknown) => () => {
+      outgoing.push(input);
+      entered.resolve();
+      return pending.promise;
+    },
+  }), { list: () => [info] });
+  const sessions = new MixedSessions(mixedStore, resolver);
+  cleanups.push(async () => {
+    pending.resolve({ text: "late text", stopReason: "end_turn" });
+    await sessions.shutdown();
+    mixedStore.close();
+  });
+  const s = setup({ testMode: true, mixed: {
+    routes: createAppMixedRoutes(() => sessions, resolver.list),
+    revoke: (id) => sessions.revokeDevice(id),
+  } });
+  const a = await pairedPhone(s, "First", { testMode: true });
+  const b = await pairedPhone(s, "Second", { testMode: true });
+  const auditBefore = s.door.devices.auditLog().length;
+  const root = "/app/v1/mixed";
+  expect((await a.machine()).json.capabilities).toContain("mixed-v1");
+  const signed = async (phone: TestPhone, path: string, body: unknown) =>
+    phone.send("POST", path, { body, nonce: await phone.challenge() });
+  expect((await a.send("GET", `${root}/destinations`)).json).toEqual({ destinations: [info] });
+  expect((await a.send("POST", root, { body: {} })).status).toBe(401);
+  const started = await signed(a, root, {});
+  expect(started.status).toBe(201);
+  const path = `${root}/${started.json.id}`;
+  const master = sessions.start().id;
+  expect((await a.send("GET", `${root}/${master}`)).status).toBe(404);
+  expect((await b.send("GET", path)).status).toBe(404);
+  expect((await b.send("GET", root)).json.sessions).toEqual([]);
+  expect((await a.send("GET", root)).json.sessions.map(({ id }: { id: string }) => id)).toEqual([started.json.id]);
+  const device = a.deviceId!;
+  for (let i = 0; i < 34; i++) sessions.start(device);
+  const page = (await a.send("GET", root)).json;
+  expect(page.sessions).toHaveLength(32);
+  expect(page.before).toBe(page.sessions.at(-1).id);
+  const more = `${root}?before=${page.before}`;
+  expect((await a.send("GET", more)).json.sessions).toHaveLength(3);
+  expect((await b.send("GET", more)).json.sessions).toEqual([]);
+  expect((await a.send("GET", `${root}?before=invalid`)).status).toBe(400);
+  const draft = { destination: "local", role: "drafter", text: "Send only this." };
+  expect((await a.send("POST", `${path}/preview`, { body: draft })).status).toBe(401);
+  expect((await signed(b, `${path}/preview`, draft)).status).toBe(404);
+  const preview = await signed(a, `${path}/preview`, draft);
+  expect(preview.status).toBe(200);
+  expect(preview.json.outgoing).toEqual({ role: "drafter", instruction: draft.text });
+  const confirmation = { confirmation: preview.json.confirmation, previewSha256: sha256Hex(preview.text) };
+  expect((await a.send("POST", `${path}/confirm`, { body: confirmation })).status).toBe(401);
+  expect((await signed(b, `${path}/confirm`, confirmation)).status).toBe(404);
+  expect((await signed(a, `${path}/confirm`, { confirmation: confirmation.confirmation })).status).toBe(400);
+  for (const changed of [
+    { destination: { ...info, model: "a different model" } },
+    { outgoing: { ...preview.json.outgoing, selectedContext: "a hidden addition" } },
+    { shareTurn: 1 },
+  ]) {
+    const previewSha256 = sha256Hex(JSON.stringify({ ...preview.json, ...changed }));
+    expect((await signed(a, `${path}/confirm`, { ...confirmation, previewSha256 })).status).toBe(400);
+  }
+  expect(outgoing).toEqual([]);
+  const accepted = await signed(a, `${path}/confirm`, confirmation);
+  expect(accepted.status).toBe(202);
+  await entered.promise;
+  expect((await signed(a, `${path}/confirm`, confirmation)).status).toBe(400);
+  const { promptSeq } = accepted.json;
+  expect((await a.send("GET", path)).json.session.activePrompt).toBe(promptSeq);
+  expect((await a.send("POST", `${path}/cancel`, { body: { promptSeq } })).status).toBe(401);
+  expect((await signed(a, `${path}/cancel`, { promptSeq: promptSeq - 1 })).status).toBe(409);
+  expect((await signed(b, `${path}/cancel`, { promptSeq })).status).toBe(404);
+  expect((await signed(a, `${path}/cancel`, { promptSeq })).status).toBe(200);
+  const sessionId = started.json.id;
+  const expectedAudit = [
+    { kind: "session_started", deviceId: device, detail: { sessionId, mixed: true } },
+    { kind: "prompt_sent", deviceId: device, detail: { sessionId, mixed: true, promptSeq } },
+    { kind: "session_cancelled", deviceId: device, detail: { sessionId, mixed: true, promptSeq } },
+  ];
+  const writes = s.door.devices.auditLog().slice(auditBefore).map(({ kind, deviceId, detail }) => ({ kind, deviceId, detail }));
+  expect(writes.length).toBe(expectedAudit.length);
+  for (const [index, entry] of expectedAudit.entries()) {
+    // Compare exact fields without rendering unexpected audit data on failure.
+    expect(isDeepStrictEqual(writes[index], entry), `audit entry for ${entry.kind}`).toBe(true);
+  }
+  pending.resolve({ text: "late text", stopReason: "end_turn" });
+  const completed = await a.send("GET", path);
+  expect(completed.json.session.status).toBe("idle");
+  expect(completed.json.events.at(-1).payload.stopReason).toBe("cancelled");
+  expect(completed.text).not.toContain("late text");
+  expect(outgoing).toHaveLength(1);
+  expect((await a.send("GET", `${path}?before=${promptSeq}`)).json.events).toHaveLength(1);
+  const delta = await a.send("GET", `${path}?after=${promptSeq}`);
+  expect(delta.json.events).toEqual(completed.json.events.slice(-1));
+  expect((await b.send("GET", `${path}?after=${promptSeq}`)).status).toBe(404);
+  expect((await a.send("GET", `${path}?after=${promptSeq}&before=100`)).status).toBe(400);
+  expect((await a.send("GET", `${path}?after=0`)).status).toBe(400);
+  expect((await a.send("GET", `${path}?after=${delta.json.events[0].seq}`)).json.events).toEqual([]);
+  expect((await a.send("GET", "/app/v1/sessions")).json.sessions).toEqual([]);
+  // A different handle can revoke a device without calling this door's in-memory revoke hook.
+  pending = Promise.withResolvers<{ text: string; stopReason: "end_turn" }>();
+  const other = await signed(b, root, {});
+  const otherPath = `${root}/${other.json.id}`;
+  const otherPreview = await signed(b, `${otherPath}/preview`, draft);
+  expect((await signed(b, `${otherPath}/confirm`, {
+    confirmation: otherPreview.json.confirmation, previewSha256: sha256Hex(otherPreview.text),
+  })).status).toBe(202);
+  await waitFor(() => outgoing.length === 2, "the second phone's provider call");
+  const devices = new DeviceStore({ dbPath: join(s.home, "monad.db") });
+  try {
+    devices.revoke(b.deviceId!, "computer");
+  } finally {
+    devices.close();
+  }
+  pending.resolve({ text: "late after revocation", stopReason: "end_turn" });
+  await waitFor(() => sessions.show(other.json.id).session.status === "idle", "the revoked turn to settle");
+  const terminal = sessions.show(other.json.id).events.at(-1)!;
+  expect(terminal.payload).toMatchObject({ stopReason: "cancelled" });
+  expect(JSON.stringify(terminal)).not.toContain("late after revocation");
+  expect(() => sessions.preview(other.json.id, { ...draft, shareTurn: terminal.seq })).toThrow("successful answer");
+  const stale = await signed(a, `${path}/preview`, draft);
+  expect(stale.status).toBe(200);
+  const staleProof = { confirmation: stale.json.confirmation, previewSha256: sha256Hex(stale.text) };
+  // Keep one other paired phone so the listener is still up after revocation.
+  await pairedPhone(s, "Third", { testMode: true });
+  s.door.revoke(device, "computer");
+  expect((await a.send("GET", path)).status).toBe(401);
+  expect(() => sessions.confirmForDevice(started.json.id, staleProof, { id: device, isCurrent: () => false })).toThrow("missing");
+  expect(outgoing).toHaveLength(2);
+});
+
+test("replacing a paired mixed device token elsewhere invalidates previews and cancels pending answers", async () => {
+  const store = new SessionStore({ dbPath: ":memory:", mixed: true });
+  const pending = Promise.withResolvers<{ text: string; stopReason: "end_turn" }>();
+  let calls = 0;
+  const info = { name: "local", model: "test", backend: "native:openai-compatible/test", transport: "loopback" as const };
+  const resolver = Object.assign(() => ({
+    info,
+    prepare: () => async () => {
+      calls += 1;
+      return calls === 1 ? pending.promise : { text: "fresh result", stopReason: "end_turn" as const };
+    },
+  }), { list: () => [info] });
+  const sessions = new MixedSessions(store, resolver);
+  cleanups.push(async () => {
+    pending.resolve({ text: "late after replacement", stopReason: "end_turn" });
+    await sessions.shutdown();
+    store.close();
+  });
+  const s = setup({ testMode: true, mixed: {
+    routes: createAppMixedRoutes(() => sessions, resolver.list),
+    revoke: (id) => sessions.revokeDevice(id),
+  } });
+  const phone = await pairedPhone(s, "Rotating", { testMode: true });
+  const deviceId = phone.deviceId!;
+  const devices = new DeviceStore({ dbPath: join(s.home, "monad.db") });
+  cleanups.push(() => devices.close());
+  const rotate = () => {
+    const replacement = mintDeviceToken(deviceId);
+    expect(devices.replaceToken(deviceId, replacement.tokenHash)).toBe(true);
+    phone.token = replacement.token;
+  };
+  const signed = async (path: string, body: unknown) => phone.send("POST", path, { body, nonce: await phone.challenge() });
+  const root = "/app/v1/mixed";
+  const started = await signed(root, {});
+  expect(started.status).toBe(201);
+  const { id } = started.json;
+  const path = `${root}/${id}`;
+  const draft = { destination: "local", role: "drafter", text: "Send only this." };
+  const stale = await signed(`${path}/preview`, draft);
+  expect(stale.status).toBe(200);
+
+  rotate();
+  const rejected = await signed(`${path}/confirm`, {
+    confirmation: stale.json.confirmation, previewSha256: sha256Hex(stale.text),
+  });
+  expect(rejected.status).toBe(400);
+  expect(calls).toBe(0);
+  const preview = await signed(`${path}/preview`, draft);
+  expect(preview.status).toBe(200);
+  const accepted = await signed(`${path}/confirm`, {
+    confirmation: preview.json.confirmation, previewSha256: sha256Hex(preview.text),
+  });
+  expect(accepted.status).toBe(202);
+  await waitFor(() => calls === 1, "the provider call before token replacement");
+
+  rotate();
+  pending.resolve({ text: "late after replacement", stopReason: "end_turn" });
+  await waitFor(() => sessions.show(id).session.status === "idle", "the replaced device's turn to settle");
+  const cancelled = await phone.send("GET", path);
+  expect(cancelled.status).toBe(200);
+  expect(cancelled.json.events.at(-1).payload.stopReason).toBe("cancelled");
+  expect(cancelled.text).not.toContain("late after replacement");
+  expect(calls).toBe(1);
+
+  const fresh = await signed(`${path}/preview`, draft);
+  expect(fresh.status).toBe(200);
+  expect(calls).toBe(1);
+  const confirmed = await signed(`${path}/confirm`, {
+    confirmation: fresh.json.confirmation, previewSha256: sha256Hex(fresh.text),
+  });
+  expect(confirmed.status).toBe(202);
+  await waitFor(() => sessions.show(id).session.status === "idle", "the explicitly confirmed turn to settle");
+  const completed = await phone.send("GET", path);
+  expect(completed.json.events.at(-1).payload).toMatchObject({ stopReason: "end_turn", text: "fresh result" });
+  expect(calls).toBe(2);
+
+  // A failed audit must not start inference even if the prompt was durably accepted by the mixed store.
+  const final = await signed(`${path}/preview`, draft);
+  expect(final.status).toBe(200);
+  const audit = spyOn(s.door.devices, "audit").mockImplementation(() => { throw new Error("fixture audit unavailable"); });
+  try {
+    const failed = await signed(`${path}/confirm`, {
+      confirmation: final.json.confirmation, previewSha256: sha256Hex(final.text),
+    });
+    expect(failed.status).toBe(500);
+    expect(failed.text).not.toContain("fixture audit unavailable");
+  } finally {
+    audit.mockRestore();
+  }
+  await waitFor(() => sessions.show(id).session.status === "idle", "the unaudited prompt to settle");
+  expect(sessions.show(id).events.at(-1)?.payload).toMatchObject({ stopReason: "cancelled" });
+  expect(calls).toBe(2);
 });

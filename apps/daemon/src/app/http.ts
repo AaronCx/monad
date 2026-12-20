@@ -36,6 +36,10 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   effort_unavailable: { status: 400, message: "That effort is not offered for this model." },
   mode_refused: { status: 400, message: "A phone starts interactive sessions, or fix sessions in their own copy." },
   start_failed: { status: 502, message: "The session's agent could not start." },
+  mixed_busy: { status: 409, message: "The mixed session changed or is still working. Refresh it before trying again." },
+  mixed_unavailable: { status: 503, message: "The mixed destination is unavailable." },
+  mixed_provider_failed: { status: 502, message: "The mixed destination failed." },
+  mixed_preview_limit: { status: 429, message: "Too many mixed turns or previews are open. Wait before trying again." },
   internal: { status: 500, message: "Something went wrong on the computer." },
 };
 

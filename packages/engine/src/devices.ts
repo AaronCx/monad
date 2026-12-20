@@ -108,6 +108,9 @@ function rowToDevice(row: DeviceRow): DeviceRecord {
 }
 
 export class DeviceStore {
+  // A verified request can outlive the credential that opened it. Keep the digest off the
+  // serializable record and discard the association when the last such request lets go.
+  private readonly authenticated = new WeakMap<DeviceRecord, string>();
   private readonly db: Database;
   /** When last_seen_at was last written per device, so a busy phone is not a write per request. */
   private readonly touched = new Map<string, number>();
@@ -204,7 +207,20 @@ export class DeviceStore {
         : this.db.query<DeviceRow, { id: string }>("SELECT * FROM app_devices WHERE id = $id").get({ id: deviceId });
     const stored = row && row.revoked_at === null && row.token_hash !== NO_HASH ? row.token_hash : ABSENT_HASH;
     const equal = timingSafeStringEqual(stored, presented);
-    return row && equal && stored !== ABSENT_HASH ? rowToDevice(row) : undefined;
+    if (!row || !equal || stored === ABSENT_HASH) return undefined;
+    const device = rowToDevice(row);
+    this.authenticated.set(device, presented);
+    return device;
+  }
+
+  /** Only for the record returned by authenticate. A replacement on any handle ends its authority. */
+  stillAuthenticated(device: DeviceRecord): boolean {
+    const expected = this.authenticated.get(device);
+    if (!expected) return false;
+    const current = this.db
+      .query<{ token_hash: string }, [string]>("SELECT token_hash FROM app_devices WHERE id = ? AND revoked_at IS NULL")
+      .get(device.id);
+    return timingSafeStringEqual(current?.token_hash || ABSENT_HASH, expected);
   }
 
   /** Gives an active device a new token hash; the old token stops working. False when it is not active. */

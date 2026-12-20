@@ -305,12 +305,35 @@ process ends. `MONAD_SANDBOX` is a gate, not an override: `monad exec
 `HTTP_PROXY` set, `NO_PROXY` must name 127.0.0.1, or the CLI refuses to talk to monadd, and the host
 of a plain http model server on loopback, or a native session that uses it does not start.
 
+## Mixed-model text sessions
+
+The opt-in [mixed path](mixed-sessions.md) keeps one ordered log under
+`$MONAD_HOME/mixed-models/sessions.db`. The host control routes under `/v1/mixed` and the
+opt-in app routes under `/app/v1/mixed` use `MixedSessions`. Its store has separate ownership
+and project tables. The store checks the ownership table before migration or indexing
+so a copied mixed database cannot open as the ordinary session store.
+A project ID associates the session with a registered folder. No model
+gets the folder, an ACP session, tools or an automatic history. An alias resolves on the host
+to one native API call with the role, instruction and any one approved excerpt or answer.
+
+A preview retains the prepared sender, outgoing text, registration and last event number
+in memory. Confirmation checks them and claims the next prompt atomically with its append.
+The final event releases only that prompt. An interruption records an error when the log is
+reopened. A new call always requires a new submission. The ordinary session manager, ACP
+attach, search and queue continue to use the original database.
+
+The interactive CLI requests `application/x-ndjson` for a host turn or confirmation.
+After committing the prompt the daemon sends its session ID and sequence number, then
+the result or a safe error. Ctrl-C uses that receipt to stop only the submitted prompt.
+Clients requesting JSON still receive one response. Disconnecting never cancels a turn.
+Replay reads the status and its events in one SQLite snapshot.
+
 ## The app door
 
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open or a device is paired,
-and has its own eighteen routes under `/app/v1` (pair, collect the token, a nonce, the machine, the machine
+and has eighteen standard routes under `/app/v1` (pair, collect the token, a nonce, the machine, the machine
 stream, remove itself, since milestone 3a the sessions, their marks, a session's log in pages or as a
 stream, and the search, and since milestone 3b the registered folders, a start, a message, the queue, cancel and
 close); nothing of the master listener exists on it, and everything else is 404. A request to
@@ -346,6 +369,12 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` and `/close`. A phone writes
   only where `Projects.writable` says, at the time of each write: a registered folder, a copy monadd made of one,
   or a chat's folder (`packages/engine/src/projects.ts`).
+- With `MONAD_APP_MIXED=1` the machine advertises `mixed-v1`. A paired phone reads
+  `GET /app/v1/mixed/destinations`, `GET /app/v1/mixed?before=<id>` and
+  `GET /app/v1/mixed/<id>` with an optional `before` or `after` event number. Only sessions
+  created by that device appear. Every mixed POST requires the device signature, including
+  session creation, `/<id>/preview`, `/<id>/confirm` and `/<id>/cancel`. A confirmation covers
+  the digest of the preview bytes and a one-use reference. Cancellation names a prompt number.
 
 A route declares the kind of each parameter of its path (a session id is a UUID, checked before the
 handler; the path is never decoded) and the schema of its query (a parameter it does not know, or one

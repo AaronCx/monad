@@ -10,6 +10,7 @@ import {
   EventsQuerySchema,
   LOG_STREAMS_PER_DEVICE,
   MACHINE_STREAMS_PER_DEVICE,
+  MIXED_APP_CAPABILITY,
   type MachineResponse,
   NewPromptSchema,
   NewSessionSchema,
@@ -56,6 +57,7 @@ export const STREAM_CAPS: Record<StreamKind, number> = {
 /** What the routes need from the door (apps/daemon/src/app/door.ts). */
 export interface AppServices {
   version: string;
+  mixedEnabled?: boolean;
   machineName(): string;
   devices: DeviceStore;
   pairings: PairingBook;
@@ -196,7 +198,7 @@ export function readQuery(raw: string): Record<string, string> | undefined {
 }
 
 /** A JSON body of the right type and shape, or an answer already sent. */
-function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
+export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
   const type = ctx.req.headers["content-type"] ?? "";
   let json: unknown;
   try {
@@ -299,7 +301,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
         name: ctx.services.machineName(),
         platform: process.platform,
         version: ctx.services.version,
-        capabilities: [...APP_CAPABILITIES],
+        capabilities: [...APP_CAPABILITIES, ...(ctx.services.mixedEnabled ? [MIXED_APP_CAPABILITY] : [])],
         backends: ctx.services.writing.backends(),
       };
       sendJson(ctx.res, 200, body);

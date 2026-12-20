@@ -5,6 +5,7 @@ import {
   type EventKind,
   type EventRecord,
   EventRecordSchema,
+  MIXED_BACKEND,
   type SearchHit,
   type SearchKind,
   type SessionId,
@@ -34,6 +35,8 @@ import { WritingTables } from "./writing-tables.ts";
 export interface SessionStoreOptions {
   /** Database file path. Defaults to ~/.monad/monad.db. Injectable for tests. */
   dbPath?: string;
+  /** A separate mixed-session database. Never feeds the ordinary search index. */
+  mixed?: boolean;
   /**
    * Maps tool-call paths to repository roots for session_repos. Injectable so
    * tests can point `~` at a fixture home.
@@ -47,6 +50,8 @@ export interface SessionStoreOptions {
    */
   index?: boolean;
 }
+
+export class SessionStoreModeError extends Error {}
 
 /**
  * Generation of the derived index (search_fts, session_repos, index_state),
@@ -343,6 +348,7 @@ function rowToEvent(row: EventRow): EventRecord {
 export class SessionStore {
   private readonly db: Database;
   private readonly repos: RepoResolver;
+  readonly mixed: boolean;
   private indexed: boolean;
   /** False also when this SQLite has no FTS5: titles and repositories work without it. */
   private searchable = false;
@@ -364,8 +370,10 @@ export class SessionStore {
 
   constructor(options: SessionStoreOptions = {}) {
     this.repos = options.repoResolver ?? new RepoResolver();
+    this.mixed = options.mixed === true;
+    if (this.mixed && !options.dbPath) throw new SessionStoreModeError("mixed sessions need a separate database");
     const dbPath = options.dbPath ?? defaultDbPath();
-    this.indexed = options.index ?? dbPath !== ":memory:";
+    this.indexed = !this.mixed && (options.index ?? dbPath !== ":memory:");
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
     }
@@ -376,6 +384,35 @@ export class SessionStore {
     this.db.exec("PRAGMA synchronous = FULL;");
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA foreign_keys = ON;");
+    try {
+      this.db.transaction(() => this.createSessionTables()).immediate();
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+    this.migrate();
+    this.writing = new WritingTables(this.db);
+    if (this.indexed) {
+      try {
+        this.createIndexTables();
+        this.backfillIndex();
+      } catch (error) {
+        this.stopIndexing(error);
+      }
+    }
+    this.initializeSummaries();
+  }
+
+  /** Check and create in one transaction. A renamed or copied mixed log must never enter ordinary listings. */
+  private createSessionTables(): void {
+    const exists = this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+    const marked = exists.get("mixed_device_sessions") !== null;
+    if (marked && !this.mixed) {
+      throw new SessionStoreModeError("the mixed session database cannot be used as the primary database");
+    }
+    if (this.mixed && !marked && exists.get("sessions")) {
+      throw new SessionStoreModeError("the primary database cannot be used for mixed sessions");
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
@@ -405,6 +442,10 @@ export class SessionStore {
       );
       CREATE INDEX IF NOT EXISTS idx_events_session_seq ON events(session_id, seq);
     `);
+    if (this.mixed) this.createMixedTables();
+  }
+
+  private migrate(): void {
     // M1 databases predate the base/head/pr columns and M2 databases predate
     // trust and exec_allowlist; add them in place. SQLite has no ADD COLUMN IF
     // NOT EXISTS, so a duplicate-column error means the migration already ran.
@@ -442,15 +483,9 @@ export class SessionStore {
         // Column already present.
       }
     }
-    this.writing = new WritingTables(this.db);
-    if (this.indexed) {
-      try {
-        this.createIndexTables();
-        this.backfillIndex();
-      } catch (error) {
-        this.stopIndexing(error);
-      }
-    }
+  }
+
+  private initializeSummaries(): void {
     try {
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS session_summary (
@@ -693,6 +728,9 @@ export class SessionStore {
   /** Inserts a new session record. Throws if the id already exists. */
   create(record: SessionRecord): SessionRecord {
     const parsed = SessionRecordSchema.parse(record);
+    if ((parsed.backend === MIXED_BACKEND) !== this.mixed) {
+      throw new SessionStoreModeError("wrong database for this session");
+    }
     this.db
       .query(
         `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, model, effort, created_at, updated_at)
@@ -721,6 +759,78 @@ export class SessionStore {
         updatedAt: parsed.updatedAt,
       });
     return parsed;
+  }
+
+  /** Only the opt-in mixed store initializes device ownership. */
+  private createMixedTables(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS mixed_device_sessions (
+        session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+        device_id TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS mixed_sessions_by_device ON mixed_device_sessions(device_id, session_id);
+      CREATE TABLE IF NOT EXISTS mixed_projects (
+        session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+        project_id TEXT NOT NULL
+      );
+    `);
+  }
+
+  createMixed(record: SessionRecord, device?: string, projectId?: string): void {
+    if (!this.mixed) throw new SessionStoreModeError("mixed sessions need a separate database");
+    this.db.transaction(() => {
+      this.create(record);
+      if (device !== undefined) {
+        this.db.query("INSERT INTO mixed_device_sessions (session_id, device_id) VALUES (?, ?)").run(record.id, device);
+      }
+      if (projectId !== undefined) {
+        this.db.query("INSERT INTO mixed_projects (session_id, project_id) VALUES (?, ?)").run(record.id, projectId);
+      }
+      this.append(record.id, "session_created", record);
+    })();
+  }
+
+  mixedDevice(id: SessionId): string | undefined {
+    return this.db.query<{ device_id: string }, [SessionId]>(
+      "SELECT device_id FROM mixed_device_sessions WHERE session_id = ?",
+    ).get(id)?.device_id;
+  }
+
+  mixedProject(id: SessionId): string | undefined {
+    return this.db.query<{ project_id: string }, [SessionId]>(
+      "SELECT project_id FROM mixed_projects WHERE session_id = ?",
+    ).get(id)?.project_id;
+  }
+
+  mixedForHost(before: string, limit: number) {
+    return this.db.query<{ id: SessionId; createdAt: string; projectId: string | null }, [string, string, number]>(
+      `SELECT s.id, s.created_at AS createdAt, p.project_id AS projectId FROM sessions s
+       LEFT JOIN mixed_projects p ON p.session_id = s.id
+       WHERE s.backend = ? AND s.id < ?
+       AND NOT EXISTS (SELECT 1 FROM mixed_device_sessions m WHERE m.session_id = s.id)
+       ORDER BY s.id DESC LIMIT ?`,
+    ).all(MIXED_BACKEND, before, limit);
+  }
+
+  mixedByDevice(device: string, before: string, limit: number) {
+    return this.db.query<{ id: SessionId; createdAt: string; projectId: string | null }, [string, string, number]>(
+      `SELECT s.id, s.created_at AS createdAt, p.project_id AS projectId FROM mixed_device_sessions m
+       JOIN sessions s ON s.id = m.session_id
+       LEFT JOIN mixed_projects p ON p.session_id = s.id
+       WHERE m.device_id = ? AND m.session_id < ?
+       ORDER BY m.session_id DESC LIMIT ?`,
+    ).all(device, before, limit);
+  }
+
+  /** Read the status and the latest mixed turn together. An idle cancellation only invalidates previews. */
+  mixedActivity(id: SessionId) {
+    const row = this.db.query<EventRow & { status: SessionStatus }, [SessionId]>(
+      `SELECT s.status, e.seq, e.session_id, e.ts, e.kind, e.payload
+       FROM events e JOIN sessions s ON s.id = e.session_id
+       WHERE e.session_id = ? AND e.kind IN ('session_created', 'prompt', 'turn_ended', 'error')
+       ORDER BY e.seq DESC LIMIT 1`,
+    ).get(id);
+    return row && { status: row.status, event: rowToLogged(row) };
   }
 
   /**
@@ -1054,6 +1164,24 @@ export class SessionStore {
   /** The number of a session's newest event, 0 for none. */
   newestSeq(sessionId: SessionId): number {
     return this.trackers.get(sessionId)?.seq ?? this.lastSeq(sessionId);
+  }
+
+  /** Claims an idle turn or releases an owned one, inside the transaction of its log event. */
+  transitionTurn(id: SessionId, from: number | null, to: number | null): boolean {
+    const result = this.db
+      .query(
+        `UPDATE sessions SET status = $status, runner_pid = $to, updated_at = $updatedAt
+         WHERE id = $id AND status = $expected AND runner_pid IS $from`,
+      )
+      .run({
+        id,
+        from,
+        to,
+        expected: from === null ? "idle" : "running",
+        status: to === null ? "idle" : "running",
+        updatedAt: new Date().toISOString(),
+      });
+    return result.changes === 1;
   }
 
   /** Sets a session's status, and with it the process that runs it (`runnerPid`, null when none does). */

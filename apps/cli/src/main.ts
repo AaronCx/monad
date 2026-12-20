@@ -25,6 +25,7 @@ import {
 } from "./daemon.ts";
 import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
+import { cmdMixed } from "./mixed.ts";
 import { cmdProject } from "./project.ts";
 import { Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
@@ -63,6 +64,8 @@ function usage(): string {
     "                                   sessions in this git repository",
     "  project list                     the registered folders",
     "  project remove <name or id>      phones can no longer write there",
+    "  mixed                           route explicit text and view mixed transcripts",
+    "                                   see monad mixed --help",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
     "  exec --backend native:<p>/<m>    one native session in this process, no",
     "       [--policy sandbox]          daemon; the instruction is the text, - for",
@@ -381,6 +384,9 @@ try {
       break;
     case "project":
       process.exit(await cmdProject(rest));
+      break;
+    case "mixed":
+      if (await cmdMixed(rest) === 130) process.exitCode = 130;
       break;
     case "acp-stdio":
       await cmdAcpStdio();
