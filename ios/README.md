@@ -4,31 +4,72 @@ This development build targets iPhone on iOS 27.1 or later. It connects to a pai
 `monadd` app API over Tailscale. See [the pairing design](../docs/decisions/0014-app-door.md).
 The project retains the settings, scripts and icon from the read-only October app (PR #33).
 
+These instructions describe the source tree. Physical pairing, live providers and distribution
+still need separate verification. For a local preview without a computer or account, use the
+[Debug demo](#build-and-test).
+
+## Pair a computer
+
+1. Follow the [host pairing steps](../README.md#pairing-a-phone) on the computer. Keep the
+   pairing link private. On a physical phone the app requires a signed build, a Secure Enclave,
+   a passcode and enrolled biometrics.
+2. In **Add a computer**, scan the code or tap **Paste the link instead**, paste it and choose
+   **Continue**. Only the person pairing the phone should type the six digits on the computer.
+3. Tap **I typed them**, authenticate and choose **Show the sessions**. Add another computer
+   from **Settings**. If the request or local save fails, retry that step before starting over.
+
+## Ordinary coding sessions
+
+Open **Sessions** to follow or search work across computers. Tap **New session** and enter a
+first message in **What should it do?** Choose the computer and a registered project or
+**No project**, then check the model, backend and permissions before tapping **Start**.
+Ordinary providers can receive conversation context and use workspace tools. A `native:`
+backend can be hosted. Its name alone says nothing about where it runs. The computer
+advertises its ordinary models separately from mixed destinations.
+
+Select a computer before typing in **Search** to keep the query on that computer. **All**
+sends it to each online paired computer. Changing the filter clears the query and results.
+If a computer refuses access, its search results disappear. You can still read the ordinary
+messages saved on the phone. Check your Tailscale login, select that computer and tap
+**Retry pairing** to reconnect. A retry does not resend a failed message.
+
+A message can queue behind a running turn. **Stop** can leave that queue on hold. Sending a
+new message or taking one back can resume other queued work. Check the conversation before
+retrying an uncertain send. Ordinary permission requests still need attention on the computer.
+The demo includes permission cards, changes, usage, plan limits and in-session model controls.
+Their ordinary host routes are still pending.
+
 ## Try a mixed text session
 
 1. On the computer, [configure named destinations](../docs/mixed-sessions.md#configure-destinations-on-the-daemon-host).
    Start `monadd` with `MONAD_APP_MIXED=1` in its environment. The host advertises `mixed-v1`.
-2. Use a signed build on an iPhone for pairing. Follow the [host pairing steps](../README.md#pairing-a-phone).
-   Paste the private link into **Pairing link** and tap **Request pairing**. On the computer,
-   enter the six digits shown on the phone. Tap **Collect pairing** on the phone. This requires
-   a Secure Enclave, a passcode and enrolled biometrics. The app saves one pairing.
-3. Open **Mixed sessions** and choose **Start mixed session**. For each turn, pick a destination
-   and enter a role and instruction. Tap **Review outgoing message**, check the text and
-   destination, then tap **Confirm and send**.
-4. For a second opinion, choose a different model and enter the new role and instruction. Under
-   **Share context**, select a successful, complete answer from this session. Review the selected
-   answer and the new instruction together before confirming.
+2. Open **Mixed sessions**, choose a paired computer and tap **Start mixed session**.
+   Choosing a registered project labels the session without granting access to the folder.
+3. Choose a local destination, set the role to `drafter` and enter `Draft a plan` in **Instruction**.
+   Leave **Share context** at **None**. Tap **Review outgoing message**, check the destination,
+   first hop, role and instruction, then tap **Confirm and send**.
+4. After the reply, switch to a hosted destination. Replace the role with `reviewer` and enter
+   `Review the plan`. Under **Share context**, choose the numbered draft from this session.
+   Review the outgoing message and check the selected text before confirming.
+5. Switch back to the local destination, set the role to `verifier` and enter `Verify the rollback`.
+   Check that **Share context** is **None**. Review and confirm this fresh turn. The local model
+   gets no earlier text, including the reviewer's answer.
+
+After a successful send, the app clears the instruction and keeps the role. Changing
+destination clears the selection.
+You can share a complete, successful answer from this session or enter a literal excerpt.
+No other history, files, approvals or tools go to the model. Returning from the background
+requires a fresh preview. A gateway is optional. A compatible endpoint can forward approved
+text to another computer, even with a loopback first hop.
 
 The list shows the latest model, role and outcome without a message preview. The transcript shows
-reported token counts and lets you stop a particular turn. Mixed sessions belong to the device
-pairing that created them. A new pairing cannot recover the old pairing's sessions. The host keeps
-the transcript. No folder contents or earlier messages go to a model automatically. A local endpoint
-may forward the selected text to other machines.
+reported token counts and lets you stop a specific turn. Refresh it after a connection loss or
+uncertain send. Stopping cannot recall text already sent. The computer keeps the transcript.
 
-The ordinary session API supports reading and writing coding sessions. Its general screens,
-permission questions and in-session model changes are separate work. The mixed workflow has
-synthetic client and provider coverage. Physical pairing, live providers and distribution
-require separate verification.
+The phone can open only mixed sessions created with the selected pairing. Use **Earlier mixed
+pairing** for sessions created by the previous mixed-only app. If access is refused, check
+your Tailscale login and retry that pairing. Replacing or forgetting it can cost access to its
+sessions. Another pairing with the same computer has a different device identity.
 
 ## Parts
 
@@ -38,29 +79,30 @@ require separate verification.
   - `Security`: the signed requests, the key in the Secure Enclave, the Keychain, the pairing code.
   - `Transcript`: from log events to the rows of a conversation, the window a screen holds, the feed of
     one open session. `MixedTranscript` reads pages into memory and resumes from the latest event.
-  - `Store`: the phone's copy of a machine, in SQLite. It can always be thrown away.
+  - `Store` keeps ordinary transcripts, drafts and the outbox in SQLite.
   - `Render`: Markdown that grows, line diffs, colours for code, and text that shows what it hides.
-  - `Fake` (Debug only): `FakeMachine`, a computer that is not there. It answers the routes of the app API
-    and checks tokens, numbers and signatures as monadd does.
-- `MonadKit/Sources/MonadModels`: what each screen knows and does, without a view.
-- `Monad/`: the app. `project.yml` is the source of its project; never edit a generated `.xcodeproj`.
-  - `Look`: the colours, the ring, the paint. `Screens`: the views. `Phone`: Keychain, camera, network.
-  - `Gallery` (Debug only): the demo, and all screens as pictures.
+  - `Fake` supplies signed in-memory computer fixtures for Debug builds.
+- `MonadKit/Sources/MonadModels` holds screen state and actions without SwiftUI.
+- `Monad/` contains the screens, phone integrations, shared visual design and Debug gallery.
+  Generate the project from `project.yml`. Never edit a generated `.xcodeproj`.
 
 ## Build and test
 
 Run these commands from `ios/` on a Mac. MonadKit targets macOS 26 or later for tests.
-The app build uses Xcode 27.1 and XcodeGen (CI uses 2.45.4).
+CI uses Xcode 27.1 and XcodeGen 2.45.4. The UI suite needs an installed iPhone Duo simulator runtime.
 
 ```sh
 make test      # MonadKit, on the Mac, without a simulator
 make build     # the app, for the simulator
 make release   # unsigned Release simulator build, checks that the test key is absent
+make uitest    # runs the synthetic app UI suite on the simulator
 ```
 
-A Debug build started with `-demo YES` is the whole app on computers that are not there. With
-`-gallery export` it draws every screen into pictures; `scripts/gallery.sh` does that on a simulator, and
-the workflow "Look" keeps them.
+Launch the Debug simulator app with `-demo YES` to use in-memory computers. Start at step 2
+of the [mixed text walkthrough](#try-a-mixed-text-session) and choose **Studio**. It offers
+`synthetic-local` and `synthetic-hosted` without pairing, account access or provider calls.
+The instruction `Wait for synthetic cancellation.` keeps a demo
+turn open until you stop it. `-gallery export` renders the screen gallery.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs the same bytes as monadd checks, and two conversations as claude-agent-acp 0.117.1 sent
@@ -72,8 +114,10 @@ them, with neutral names and paths.
   Tailscale Funnel cannot use and follow no redirects. The Secure Enclave holds the signing key.
 - Mixed-session starts, previews, confirmations and stops require a signature. A confirmation
   covers the digest of the preview the phone received. An unfamiliar preview field blocks sending.
-- For planned ordinary permission screens, a person may allow a request once or deny it. A truncated
-  or unfamiliar card, or one without a distinct ID per choice, cannot be approved.
+- Start requests, fix-mode messages and permission answers require signatures. The permission
+  card UI offers one-time approval only after measuring the visible action and location.
+  An incomplete or unfamiliar card cannot be approved. A changed card must be read again.
+  A compact strip opens the question on its own screen when space is tight.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
 - The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended

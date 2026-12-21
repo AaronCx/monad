@@ -1,8 +1,7 @@
 # monad status
 
-Updated 2026-12-17: R1 after Unit 4; of the phone app, pairing, the engine, the screens, reading and writing have
-landed. The R1 brief and the app's brief are the plans; this file is where the work
-stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
+The dated notes below record the individual milestones. For the current source tree, see the
+[project guide](../README.md) and the [iPhone guide](../ios/README.md).
 
 # The phone app
 
@@ -16,8 +15,9 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 3a, reading | `app/sessions` | reviewed, its findings fixed and checked again: see below |
 | 3b, writing | `app/writing` | reviewed twice, its findings fixed and checked again: see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
-| 6b, the screens | `app/screens` | built, reviewed and tested on simulators; a real phone and a first build are still to come |
-| 4, 5, 7 to 10 | | not started |
+| 6b, the screens | `app/screens` | ordinary and opt-in mixed screens in this source tree, physical device verification pending |
+| 4 and 5 | | ordinary permission answers, model changes, usage and file changes need host support |
+| 7 to 10 | | planned |
 
 ## Milestone 3b: writing
 
@@ -516,13 +516,14 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
   with two conversations as claude-agent-acp 0.117.1 sent them.
 - Reviewed three times by agents that did not write it. First 6 high, 10 medium and 12 low findings, none
   of them in the signing itself; then 6 medium and 8 low ones over the fixes; then three small ones, with
-  the review of the screens. All are fixed with tests but one: a card with the same field twice is read as
-  its first one. monadd writes none.
+  the review of the screens. The original review also flagged repeated JSON keys. The client now
+  rejects ambiguous cards and mixed previews before confirmation.
 - A question can be allowed when every line of it was on screen, which is measured, and a moment after that.
   UI tests (`make uitest`, and the workflow "Look") look for it with the keyboard up, with very large letters,
   on a phone that lies, with a long command, and when the card changes while it is open.
-- It speaks the routes of decision record 0014 and those that follow it in milestones 3 to 5, which do
-  not exist in monadd yet. So nothing here has talked to a real monadd.
+- The host supports pairing, ordinary session reading and writing, and the opt-in
+  [mixed workflow](mixed-sessions.md#paired-app). The remaining screens for milestones 4 and 5
+  use demo fixtures. Simulator coverage does not establish live host or provider compatibility.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.
 
 ## Titles and search (after Unit 4, branch `app/titles-search`)

@@ -6,13 +6,14 @@
 
 One daemon for agentic coding and PR review.
 
-monad preserves coding sessions when you close the client. Start one from the CLI or an
-[ACP editor](docs/editors.md) and attach again to replay the log and follow it live. Open a
+monad preserves coding sessions when you close the client. Start one from the CLI, an
+[ACP editor](docs/editors.md) or the development [iPhone app](#the-iphone-app). Reattach
+to replay the log and follow it live. Open a
 GitHub pull request in its own worktree to run checks against the diff and discuss the findings.
 
 For a text handoff, start a [mixed-model session](#mixed-model-sessions). You can ask a local
 model to draft a plan, let a hosted model review just that answer and switch back to the local
-model. The CLI and a development [iPhone app](#the-iphone-app) support this workflow.
+model. Both the CLI and the opt-in phone workflow support this exchange.
 
 **Pre-alpha, available from source.** These instructions describe this tree. Interfaces and storage
 can still change. CLI and daemon CI covers Linux, macOS and Windows.
@@ -219,20 +220,33 @@ container; monadd refuses to start with that variable set. Decision record 0011 
 
 ## The iPhone app
 
-The iPhone development build targets iOS 27.1 or later and saves one computer pairing.
-It talks to `monadd` over HTTPS inside your Tailscale network. The host API for ordinary
-coding sessions and the mixed-session screen have different capabilities.
+The [Swift app](ios/README.md) targets iPhone and iPhone Duo on iOS 27.1 or later. This source
+tree brings the ordinary coding screens and opt-in mixed text sessions into one development app.
+It connects to paired computers over HTTPS inside your Tailscale network.
 
-| Surface | Available in this source tree |
+| Where to start | What this source tree supports |
 |---|---|
-| Host pairing and [MonadKit](ios/README.md) | Per-device credentials, signed requests, transcript and connection handling |
-| Ordinary session API | List, follow, page, search, rename, pin and archive. Choose an available backend and model at startup, send or queue a message, stop a turn and close a session. The general coding screens are still in development. |
-| Opt-in mixed API and screen | Start a text session, choose the model and role each turn, preview and sign a handoff, follow the transcript, see reported token counts and stop a specific turn. |
+| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer and a project or **No project**. Check the model, backend and permissions before **Start**. Send or queue messages and stop the current turn. |
+| **Mixed sessions** | Choose a paired computer and tap **Start mixed session**. Check the destination and role, then enter an instruction for each turn. Review the outgoing text, approve a handoff, follow replies and reported token counts, or stop a specific turn. |
 
-To offer mixed sessions to a paired device, start the daemon with `MONAD_APP_MIXED=1` in its
-environment. The host advertises `mixed-v1`. Each device sees only the mixed sessions it created.
-CLI sessions and other devices' mixed sessions stay out of that list. A project label on a mixed
-session grants no access to files. The CLI works without enabling the phone API.
+Select a computer before searching if the words should go only there. **All** searches every
+online paired computer. Changing the filter clears the search. If a computer refuses access,
+you can still read saved ordinary messages. Check your Tailscale login and tap **Retry pairing**
+for that computer before sending anything else.
+
+Ordinary sessions can use tools and prior context under the computer's workspace and
+permission rules. For an [example handoff](ios/README.md#try-a-mixed-text-session), configure
+[named destinations](docs/mixed-sessions.md) and start `monadd` with `MONAD_APP_MIXED=1`
+in its environment. The host advertises `mixed-v1`. Choose **Share context** to include
+one complete, successful answer from this mixed session or a literal excerpt. Check the model,
+first hop and exact text in **Review outgoing message** before **Confirm and send**. A
+project label grants no file access. Direct models work without a gateway. A compatible
+gateway can relay the text beyond the first hop.
+
+The phone lists only mixed sessions created by the selected pairing. A replacement pairing
+cannot open the old pairing’s sessions. Earlier mixed-only pairings have a separate entry
+under **Mixed sessions**. The host keeps the transcript. CLI mixed sessions work independently
+of this phone opt-in.
 
 ### Pairing a phone
 
@@ -240,7 +254,7 @@ See [iPhone build and pairing instructions](ios/README.md). Run the pairing comm
 
 ```
 monad device expose              # publish the app listener inside your tailnet after confirmation
-monad device pair                # paste the link into the app, then type the phone's digits here
+monad device pair                # scan the code or paste the link, then type the phone’s digits here
 monad device list
 ```
 
@@ -264,6 +278,9 @@ Use `monad project remove <name or id>` to withdraw write access to that folder.
 
 ## Honest limitations
 
+- The phone workflow is in development. Ordinary permission cards, changes, usage, limits and
+  in-session model selection have demo screens. The current host lacks those ordinary routes.
+  Handle permission requests on the computer. Stopping a turn can leave later messages queued.
 - The local draft, hosted review and return to local have been tested with synthetic providers.
   Provider availability, actual billing, gateway routing and a physical phone pairing need separate
   verification. Cancellation cannot recall a request that already reached its destination.
@@ -304,13 +321,13 @@ Use `monad project remove <name or id>` to withdraw write access to that folder.
 - **M2** added local checks, review worktrees, `monad review` and opt-in GitHub comments.
 - **R1** brought the native loop, Windows CI and tighter restrictions on tools in untrusted reviews.
 - **R2 and R4** are being built together. The host has pairing and ordinary session read and
-  write APIs. The Swift app includes MonadKit and the opt-in mixed text workflow described above.
+  write APIs. The Swift app combines MonadKit, ordinary coding screens and opt-in mixed text sessions.
 
 ### What's next
 
 - Continue evaluating and improving the native loop. Codex and Gemini support over ACP is planned.
-- Build out the ordinary coding-session screens and add support for answering questions, changing
-  models during a session and showing usage on the phone. Wake-on-LAN and notifications are planned.
+- Connect ordinary permission answers, changes, model controls and usage screens to the host.
+  Verify the app on a physical phone before distribution. Wake-on-LAN and notifications are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.
 

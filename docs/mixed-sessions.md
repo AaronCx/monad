@@ -147,11 +147,13 @@ through the host CLI. The list includes the latest turn details described above.
 computer's name and short ID appear in the list, transcript and outgoing preview. The app discovers
 named destinations and can associate a session with a registered project. Loading projects
 asks the host for its ordinary project list, including folder status. Choose the role and
-destination for the turn, then select no context, one prior answer or a literal excerpt.
+destination for the turn, then select no context, one complete, successful answer from this
+session or a literal excerpt. Changing the destination clears that selection. Returning from
+the background requires another preview before sending.
 The app checks the returned route and selected answer against what was on screen before
 offering a signed confirmation. The signature covers the session, one-use confirmation
-and a digest of the exact preview
-the phone read. The client refuses unfamiliar preview fields. A changed or expired preview
+and a digest of the exact preview the phone read. The client refuses unfamiliar or duplicate
+preview fields. A changed or expired preview
 requires a fresh review. At most eight previews and two active turns per device can be open,
 with a limit of eight active turns across all clients of one daemon.
 
@@ -165,8 +167,9 @@ It keeps the text in the transcript and out of the device audit.
 Revocation or token replacement invalidates outstanding approvals. The daemon checks
 authorization again before dispatch and before accepting a reply. A request that already
 reached a provider may still run there. If the computer refuses the pairing, the app hides
-the session. Check the original Tailscale login and retry the saved pairing before using
-Forget. A new pairing gets a new device ID and cannot open the old device's mixed sessions.
+the session. Check the original Tailscale login and retry that pairing before removing it.
+Open **Mixed sessions** to retry or forget an earlier mixed-only pairing separately.
+A new pairing gets a new device ID and cannot open the old device's mixed sessions.
 
 ## Scope
 
