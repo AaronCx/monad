@@ -284,4 +284,42 @@ private actor BadLine: Transport {
         await talk.close()
         await screen.app.end()
     }
+
+    private enum Next { case newsThenAnswer, answerThenNews, anotherMessage }
+
+    /// Once the message is in the conversation, that says enough. Whatever the person does next is about something else.
+    @Test(arguments: [Next.newsThenAnswer, .answerThenNews, .anotherMessage]) private func theLineThatItHasStartedGoes(next: Next) async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        await send("second", in: talk)
+        let sent = try #require(talk.outbox.last)
+        #expect(sent.state == .queued)
+        try await eventually("live") { talk.link == .live }
+        switch next {
+        case .newsThenAnswer:
+            await screen.host.hold("/events")
+            try await goOn(screen)
+            let asking = Task { await talk.takeBack(sent.id) }
+            try await eventually("in the conversation") { talk.outbox.isEmpty }
+            await screen.host.letGo()
+            await asking.value
+        case .answerThenNews:
+            // News are gathered for a moment, so the answer is here first.
+            try await goOn(screen)
+            await talk.takeBack(sent.id)
+            try await eventually("in the conversation") { talk.outbox.isEmpty }
+        case .anotherMessage:
+            await screen.line.set(isDeaf: true)
+            try await goOn(screen)
+            await talk.takeBack(sent.id)
+            #expect(talk.problem == "This message has started already, so it cannot be taken back.")
+            await screen.line.lose(.refusal)
+            await send("third", in: talk)
+        }
+        #expect(talk.problem == nil)
+        await talk.close()
+        await screen.app.end()
+    }
 }

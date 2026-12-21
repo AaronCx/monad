@@ -222,6 +222,7 @@ public final class ConversationModel: Identifiable {
     }
 
     private static let unsure = "Not sure whether it arrived."
+    private static let started = "This message has started already, so it cannot be taken back."
     /// A message cannot go out before it is known whether it has to be signed.
     public var canSend: Bool {
         !isEnded && machine.reach != .unpaired && summary?.writable == true && !(isSigned && machine.isKeyGone)
@@ -319,6 +320,7 @@ public final class ConversationModel: Identifiable {
     public func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, canSend else { return }
+        problem = nil
         let same = taken.flatMap { $0.prompt.text.utf8.elementsEqual(text.utf8) ? $0 : nil }
         let prompt = same?.prompt ?? NewPrompt(text: text)
         outbox.append(Outgoing(prompt: prompt, state: .sending))
@@ -336,6 +338,7 @@ public final class ConversationModel: Identifiable {
         case .unsure: wasUnsure = true
         case .sending, .sent, .queued, .withdrawn: return
         }
+        problem = nil
         set(.sending, of: id)
         await deliver(one.prompt, wasUnsure: wasUnsure)
     }
@@ -349,6 +352,7 @@ public final class ConversationModel: Identifiable {
     public func takeBack(_ id: String) async {
         guard let one = outbox.first(where: { $0.id == id }), withdrawing.insert(id).inserted else { return }
         defer { withdrawing.remove(id) }
+        problem = nil
         switch one.state {
         case .sending, .sent: return
         case .withdrawn: restore(one.prompt)
@@ -362,7 +366,9 @@ public final class ConversationModel: Identifiable {
                 // It does not wait there: it has started, or it never came.
                 switch await hasStarted(id) {
                 case true?:
-                    problem = "This message has started already, so it cannot be taken back."
+                    // In the conversation it can be seen.
+                    guard outbox.contains(where: { $0.id == id }) else { return }
+                    problem = Self.started
                     set(.sent, of: id)
                     arrived(window.rows)
                 case false?: giveBack(one.prompt, mayRun: false)
@@ -444,6 +450,7 @@ public final class ConversationModel: Identifiable {
 
     private func arrived(_ rows: [TranscriptRow]) {
         let said = Set(rows.compactMap { row in if case .prompt(_, let id) = row.content { id } else { nil } })
+        if problem == Self.started, outbox.contains(where: { said.contains($0.id) }) { problem = nil }
         outbox.removeAll { said.contains($0.id) }
         if let id = taken?.prompt.id, said.contains(id) { taken?.mayRun = false }
     }
