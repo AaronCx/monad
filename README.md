@@ -68,9 +68,9 @@ On restart, monad returns an abandoned ordinary session to idle and holds its qu
 messages for you. Private lock files in `~/.monad/session-runners/` (or under `MONAD_HOME`)
 let monad recognize a stopped runner even when another program gets its process ID.
 Keep the state directory local and private. Leave the lock files in place and avoid
-linking them into a project. An unreadable or changed lock leaves the session untouched.
-Older turns and turns started without a lock still rely on the process ID and can appear
-busy while that ID is in use.
+linking them into a project. A missing, unreadable or changed lock, older turns and turns
+started without a lock leave only the process ID: monad recovers the session when no
+process has it, and shows it as busy while one does.
 
 ## How it works
 

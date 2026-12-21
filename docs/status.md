@@ -165,7 +165,9 @@ crash if another process had taken its runner's ID. A cancel did nothing. New tu
 questions can now identify the runner by a [local lock](decisions/0014-app-door.md#writing-milestone-3b).
 Once that lock is released, restart records the interruption and holds the queue. A cancel
 can clear the stale status without contacting the new process. Older rows still use the process
-ID alone. An unavailable or changed lock is inconclusive and leaves the session alone.
+ID alone. (Until `fix/mixed-and-recovery` an unavailable or changed lock left the session alone, dead
+process or not, and the lock's identity held the device number, which macOS can change at a restart.
+Now such a lock leaves the decision to the process ID, and the device number is not in it.)
 
 ### Tests
 

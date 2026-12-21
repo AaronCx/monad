@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
   closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdtempSync, openSync,
-  readdirSync, renameSync, rmSync, unlinkSync, writeFileSync,
+  readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -655,7 +655,7 @@ describe("after a crash", () => {
         import { SessionStore } from "../src/store.ts";
         const store = new SessionStore({ dbPath: process.env.DB, runnerRoot: process.env.MONAD_HOME, index: false });
         const run = store.sessionRun(process.env.ID);
-        console.log(store.releasedRun(run));
+        console.log(store.runLock(run));
         store.close();
       `,
     ], {
@@ -663,14 +663,14 @@ describe("after a crash", () => {
       env: { DB: dbPath, ID: id, HOME: state, MONAD_HOME: state, USERPROFILE: state },
       encoding: "utf8",
     }).trim();
-    expect(probe()).toBe("false");
+    expect(probe()).toBe("held");
     if (process.platform !== "win32") {
       // Model an unrelated reader closing a descriptor for one inode in the owner process.
       closeSync(openSync(join(folder, files[0] as string), "r"));
-      expect(probe()).toBe("false");
+      expect(probe()).toBe("held");
     }
     store.close();
-    expect(probe()).toBe("true");
+    expect(probe()).toBe("released");
   });
 
   test("a pid-only writer invalidates the old lock, even on an identical status update", async () => {
@@ -761,6 +761,51 @@ describe("after a crash", () => {
     expect(second.store.replayKinds(id, ["error"])).toEqual([]);
   });
 
+  test.each([
+    ["names a device that has another number", (db: Database) => db.exec("UPDATE session_runners SET proof = replace(proof, ':', ':16777229:')")],
+    ["is missing", (_db: Database, folder: string) => rmSync(folder, { recursive: true })],
+    ["is a copy of itself", (_db: Database, folder: string) => {
+      for (const name of readdirSync(folder)) {
+        writeFileSync(join(folder, `${name}.new`), readFileSync(join(folder, name)), { mode: 0o600 });
+        renameSync(join(folder, `${name}.new`), join(folder, name));
+      }
+    }],
+  ])("a session whose monadd is gone is recovered when its lock %s, by its process, and a live one's never", async (_what, change) => {
+    const dir = newDir();
+    const dbPath = join(dir, "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    first.store.writing.enqueue(id, message("queued"));
+    first.store.close();
+    const db = new Database(dbPath);
+    change(db, join(dir, "session-runners"));
+    db.close();
+    let alive = true;
+    const second = open(dbPath, { pid: 5151, processAlive: (pid) => pid === 4242 && alive });
+    expect(second.store.sessionRun(id)?.proof).toBeString();
+    for (const discovered of [false, true]) expect(second.manager.recoverStates(discovered)).toBe(0);
+    await second.manager.cancel(id);
+    expect(second.store.get(id)?.status).toBe("running");
+    alive = false;
+    // Also beside another live monadd: no process has the pid of this session's own.
+    expect(second.manager.recoverStates(true)).toBe(1);
+    expect(second.store.get(id)?.status).toBe("idle");
+    expect(second.store.writing.held(id)).toBe(true);
+    expect(second.store.replayKinds(id, ["error"])).toHaveLength(1);
+  });
+
+  test("a held lock wins over a pid that looks dead", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    const second = open(dbPath, { pid: 5151, processAlive: () => false });
+    expect(second.manager.recoverStates()).toBe(0);
+    await second.manager.cancel(id);
+    expect(second.store.get(id)?.status).toBe("running");
+  });
+
   test.each(["recover", "cancel"])("%s leaves the queue alone if a live owner took an idle session", async (action) => {
     const dbPath = join(newDir(), "monad.db");
     const owner = open(dbPath, { pid: 4242 });
@@ -789,11 +834,11 @@ describe("after a crash", () => {
     first.store.close();
     const second = open(dbPath, { pid: 5151, processAlive: () => true });
     const replacement = open(dbPath, { pid: 4242 });
-    const released = second.store.releasedRun.bind(second.store);
-    second.store.releasedRun = (run) => {
-      const stopped = released(run);
+    const lock = second.store.runLock.bind(second.store);
+    second.store.runLock = (run) => {
+      const state = lock(run);
       replacement.store.setStatus(id, "running", 4242);
-      return stopped;
+      return state;
     };
     expect(second.manager.recoverStates()).toBe(0);
     expect(second.store.get(id)?.status).toBe("running");

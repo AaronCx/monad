@@ -1795,9 +1795,14 @@ export class SessionManager {
     this.changed({ sessionId: id, kind: "event", event });
   }
 
-  /** A claim needs positive evidence of release. Older rows have only the process id. */
+  /**
+   * Whether the monadd of a claim that is not ours is gone. Its lock decides, because another process can have
+   * its pid by now. A lock that says nothing, and a claim without one, leave the pid: no such process, or our own,
+   * which was another's before.
+   */
   private runnerStopped(run: SessionRun): boolean {
-    if (run.proof !== null) return this.store.releasedRun(run);
+    const lock = this.store.runLock(run);
+    if (lock !== "unknown") return lock === "released";
     return run.pid === null || run.pid === this.pid || !this.processAlive(run.pid);
   }
 

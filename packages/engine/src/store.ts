@@ -29,7 +29,7 @@ import {
 } from "./indexer.ts";
 import { monadStateDir } from "./paths.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
-import { RunnerLock } from "./runner-lock.ts";
+import { type LockState, RunnerLock } from "./runner-lock.ts";
 import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
 import { WritingTables } from "./writing-tables.ts";
 
@@ -1234,8 +1234,9 @@ export class SessionStore {
     return run.pid === pid && (run.proof === null || run.proof === this.runnerLock?.proof);
   }
 
-  releasedRun(run: SessionRun): boolean {
-    return run.pid !== null && run.proof !== null && this.runnerLock?.released(run.proof, run.pid) === true;
+  /** What the lock of a claim says of its runner. "unknown" for a claim without one: only the pid is left. */
+  runLock(run: SessionRun): LockState {
+    return run.pid === null || run.proof === null ? "unknown" : this.runnerLock?.state(run.proof, run.pid) ?? "unknown";
   }
 
   holdRunQueue(id: SessionId, run: SessionRun): boolean {

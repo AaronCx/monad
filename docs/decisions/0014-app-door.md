@@ -549,10 +549,16 @@ the pid. A current writer binds that claim to its locks in the same transaction.
 normally removes its unreferenced files. Recovery removes the matching files after clearing the
 last abandoned claim. A crash without a recorded claim can leave unused files.
 
-Only a read of every matching, released lock proves that runner stopped. A busy, missing or changed lock
-leaves the session alone. When `monadd.json` names a live pid, only sessions with that proof are recovered,
-and the native process sweep still waits. Without a lock claim, including older rows and stores that could
-not create one, the original pid checks apply. Reuse can still delay recovery for those rows.
+The lock has three answers (`RunnerLock.state`). *Released*, a read of every matching file, proves that the runner
+stopped, whatever has its pid now. *Held*, one file that is still locked, proves that it runs, also when something
+touched the file. *Unknown*, a file that is missing, replaced, touched or unreadable, proves nothing, and the pid
+decides: no process has it, so its monadd is gone; one has it, so the session is left alone. So a monadd that is
+gone is recovered from whatever became of its lock files, unless another process took its pid as well, and the
+session of a live monadd is never taken: its lock is held, or its pid is alive. A file is known by its random name,
+its inode and, on POSIX, the time of its last change; not by its device number, which macOS can give anew at a
+restart, the very case that the lock is for. Rows without a lock claim, older ones and those of stores that could
+not create one, have only the pid. When `monadd.json` names a live pid, those rows and the native process sweep
+wait for a later start.
 
 Recovery rechecks the claim in the transaction that records the interruption, clears the runner and holds
 the queue. A cancel of an abandoned turn clears it and holds its queue without contacting the process
