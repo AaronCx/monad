@@ -311,7 +311,7 @@ of a plain http model server on loopback, or a native session that uses it does 
 
 ## Mixed-model text sessions
 
-The opt-in [mixed path](mixed-sessions.md) stores its ordered log in `mixed-models/sessions.db`
+The opt-in [mixed path](mixed-sessions.md) (decision record 0015) stores its ordered log in `mixed-models/sessions.db`
 inside the state directory (`MONAD_HOME`). The host control routes under `/v1/mixed` and the
 opt-in app routes under `/app/v1/mixed` use `MixedSessions`. Its store has separate ownership
 and project tables. The store checks the ownership table before migration or indexing
@@ -382,6 +382,7 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   created by that device appear. Every mixed POST requires the device signature, including
   session creation, `/<id>/preview`, `/<id>/confirm` and `/<id>/cancel`. A confirmation covers
   the digest of the preview bytes and a one-use reference. Cancellation names a prompt number.
+  Decision record 0014, "Mixed sessions", has the signed fields and the preview's larger body.
 
 A route declares the kind of each parameter of its path (a session id is a UUID, checked before the
 handler; the path is never decoded) and the schema of its query (a parameter it does not know, or one

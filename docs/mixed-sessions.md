@@ -1,7 +1,8 @@
 # Mixed-model sessions
 
 Use the CLI or an opted-in paired app to switch models and hand an answer from one model to another.
-Every turn names a destination and a role. The session ID stays the same, and the record identifies
+Every turn names a destination and a role. [Decision record 0015](decisions/0015-mixed-sessions.md)
+says what goes where, what is never shared, and why. The session ID stays the same, and the record identifies
 the destination, configured backend, role, and provider-reported token counts for each finished turn.
 
 ## Configure destinations on the daemon host
@@ -239,6 +240,10 @@ ownership check on every app session request. The computer's master interface is
 and can open a mixed session by its full ID. Pairing records, ordinary sessions, their listings
 and search use the original store. Share only text you want that destination to receive.
 Gateway behavior and retention are controlled by the configured gateway.
+
+The host keeps every transcript, failed turns included. No command deletes one yet, and revoking a
+device leaves its transcripts in place. They live in `mixed-models/sessions.db` in the state directory.
+`monad mixed list` leaves out the sessions that a phone made.
 
 Mixed sessions have text replies and transcript replay through `mixed show` and the opt-in app API.
 Live ACP attach, workspace tools and subscription-agent collaboration are outside this path.
