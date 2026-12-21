@@ -10,7 +10,7 @@ extension XCUIApplication {
         #if targetEnvironment(simulator)
         if state == .runningForeground {
             let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-            settings.activate()
+            settings.launch()
             XCTAssertEqual(settings.state, .runningForeground, file: file, line: line)
         }
         #endif

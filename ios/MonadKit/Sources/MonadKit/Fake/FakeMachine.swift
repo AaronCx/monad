@@ -54,6 +54,7 @@ public actor FakeMachine: Transport {
 
     /// How long it takes for a word. Tests have no time.
     public var pace: Duration
+    private let keepalive: Duration
     public var script: @Sendable (String) -> [Step]
     public private(set) var isReachable = true
     /// Method and path of everything that was asked.
@@ -64,10 +65,11 @@ public actor FakeMachine: Transport {
 
     /// `address`: the name that Tailscale has for it, when that is another one.
     /// `mixedDemo` enables the synthetic mixed routes on this fixture.
-    public init(name: String, address host: String? = nil, id: String = UUID().uuidString.lowercased(), mixedDemo: Bool = false, pace: Duration = .zero, script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
+    public init(name: String, address host: String? = nil, id: String = UUID().uuidString.lowercased(), mixedDemo: Bool = false, pace: Duration = .zero, keepalive: Duration = .seconds(15), script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
         self.name = name
         self.id = id
         self.pace = pace
+        self.keepalive = keepalive
         self.script = script
         mixed = mixedDemo ? FakeMixed() : nil
         address = "https://\(host ?? name.lowercased()).example.ts.net:7332"
@@ -241,7 +243,14 @@ public actor FakeMachine: Transport {
         }
         let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
         let key = UUID()
-        out.onTermination = { _ in Task { await self.left(key) } }
+        // As monadd does. Without a sign of life the phone takes a quiet stream for a dead one after 40 seconds, and opens it anew.
+        let alive = Task { [keepalive] in
+            while (try? await Task.sleep(for: keepalive)) != nil { out.yield(Data(": keepalive\n\n".utf8)) }
+        }
+        out.onTermination = { _ in
+            alive.cancel()
+            Task { await self.left(key) }
+        }
         if path == ["stream"] {
             watchers[key] = out
             out.yield(frame("hello", ["machineId": .string(id)]))
