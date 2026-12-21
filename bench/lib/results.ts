@@ -162,10 +162,13 @@ export interface Run {
   name: string;
   manifest: RunManifest;
   rows: Row[];
+  /** What a person has to say about the run, from `<run>.note.md`. The report shows it under the table. */
+  note?: string;
 }
 
 export const rowsPath = (resultsDir: string, run: string): string => join(resultsDir, `${run}.jsonl`);
 export const manifestPath = (resultsDir: string, run: string): string => join(resultsDir, `${run}.run.json`);
+export const notePath = (resultsDir: string, run: string): string => join(resultsDir, `${run}.note.md`);
 
 function writeAndSync(path: string, flag: "a" | "w", text: string): void {
   const file = openSync(path, flag);
@@ -285,6 +288,9 @@ export function readRuns(resultsDir: string = RESULTS_DIR): Run[] {
       name,
       manifest: JSON.parse(readFileSync(manifestPath(resultsDir, name), "utf8")) as RunManifest,
       rows: readLines<Row>(rowsPath(resultsDir, name)),
+      ...(existsSync(notePath(resultsDir, name)) && {
+        note: readFileSync(notePath(resultsDir, name), "utf8").replaceAll("\r\n", "\n").trim(),
+      }),
     }));
 }
 

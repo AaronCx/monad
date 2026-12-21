@@ -146,6 +146,14 @@ describe("the report", () => {
     expect(text).not.toContain("- monad-native aaaaaaaaaa:");
   });
 
+  test("shows what a person wrote about a finished run, right under its table", () => {
+    const rows = side(BASELINE, twentyFive(3));
+    const text = renderReport([{ ...run("2026-12-20", rows), note: "One number is not fair." }, run("2026-12-21", rows)]);
+    expect(text.match(/Written by hand/g)).toHaveLength(1);
+    expect(text).toMatch(/\|\n\nWritten by hand about this run:\n\nOne number is not fair\.\n/);
+    expect(text.indexOf("run 2026-12-20")).toBeLessThan(text.indexOf("Written by hand"));
+  });
+
   test("a try-out is not a result", () => {
     const text = renderReport([run("2026-12-20", side(BASELINE, [3, 3]))]);
     expect(text).toContain("## No results yet");

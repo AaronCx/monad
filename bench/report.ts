@@ -206,6 +206,7 @@ function runSection(run: Run): string[] {
     title,
     "",
     ...harnessTable(run),
+    ...(run.note ? ["", "Written by hand about this run:", "", run.note] : []),
     ...endingLines(rows),
     ...droppedLines(run),
     ...serverErrorLines(run),
