@@ -184,6 +184,24 @@ private actor RefusedSessionRequest: Transport {
         await app.end()
     }
 
+    /// What the session is stays known, so that is not why nothing can be sent.
+    @Test func theFieldNamesTheRefusedPairing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Ordinary")
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        #expect(app.machines[0].conversation("elsewhere").whyNotSend == "Studio has not said yet what this session is, so nothing can be sent.")
+        await talk.open()
+        try await eventually("it can be written there") { talk.link == .live && talk.canSend }
+        #expect(talk.whyNotSend == nil)
+        await studio.revokeAll()
+        try await eventually("refused") { talk.machine.reach == .unpaired }
+        #expect(!talk.canSend)
+        #expect(talk.whyNotSend == "Studio refused this pairing. Check your Tailscale login, then retry on the list of sessions.")
+        await talk.close()
+        await app.end()
+    }
+
     @Test func aRefusedAnswerLeavesANoticeUntilRetry() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("Private question")

@@ -218,6 +218,14 @@ public final class ConversationModel: Identifiable {
         !isEnded && machine.reach != .unpaired && summary?.writable == true && !(isSigned && machine.isKeyGone)
     }
 
+    /// Why nothing can be sent, for where one writes. Nil when it can.
+    public var whyNotSend: String? {
+        if canSend { return nil }
+        if machine.isKeyGone { return "This phone has no key any more. Pair it again to write here." }
+        if machine.reach == .unpaired { return "\(machine.name) refused this pairing. Check your Tailscale login, then retry on the list of sessions." }
+        return "\(machine.name) has not said yet what this session is, so nothing can be sent."
+    }
+
     private func take(_ news: SessionFeed<ContinuousClock>.News) async {
         switch news {
         case .reset(let rows):

@@ -282,9 +282,8 @@ struct ChatScreen: View {
             TextField("Message", text: $talk.draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
                 .accessibilityIdentifier("Message")
                 .lineLimit(1...6).foregroundStyle(Look.ink).focused($isWriting)
-            if !talk.canSend {
-                Text(talk.machine.isKeyGone ? "This phone has no key any more. Pair it again to write here." : "\(talk.machine.name) has not said yet what this session is, so nothing can be sent.")
-                    .font(.caption).foregroundStyle(Look.quiet)
+            if let why = talk.whyNotSend {
+                Text(why).font(.caption).foregroundStyle(Look.quiet)
             } else if talk.isWorking { Text("New messages join the queue").font(.caption).foregroundStyle(Look.quiet) }
             HStack(spacing: Look.Gap.small) {
                 if !talk.commands.isEmpty {
