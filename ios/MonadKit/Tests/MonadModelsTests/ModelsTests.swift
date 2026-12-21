@@ -311,6 +311,23 @@ import Testing
         await app.becomeInactive()
     }
 
+    /// A card that a test or the demo writes itself: its yes is one in the conversation too.
+    @Test(arguments: [true, false]) func anAnswerToACardOfItsOwn(yes: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let app = try await app(with: studio)
+        let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]
+        await studio.ask(["title": "pwd", "folder": "/w", "kind": "execute", "command": "pwd", "choices": choices], in: session)
+        try await eventually("a question") { app.questions.count == 1 }
+        #expect(await app.machines[0].answer(app.questions[0], yes: yes) == nil)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("the answer") { talk.items.compactMap(\.row.call).first?.permission?.outcome != nil }
+        #expect(talk.items.compactMap(\.row.call).first?.permission?.outcome == (yes ? .allowed : .denied))
+        await talk.close()
+        await app.becomeInactive()
+    }
+
     @Test func someoneAtTheComputerWasFaster() async throws {
         let steps = steps
         let studio = FakeMachine(name: "Studio") { _ in steps }

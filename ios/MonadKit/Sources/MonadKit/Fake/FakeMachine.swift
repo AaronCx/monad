@@ -192,7 +192,11 @@ public actor FakeMachine: Transport {
         var call: [String: JSONValue] = ["toolCallId": .string(key), "title": card["command"] ?? card["title"] ?? "", "kind": card["kind"] ?? "other", "status": "pending"]
         if let command = card["command"] { call["rawInput"] = ["command": command] }
         update(call.merging(["sessionUpdate": "tool_call"]) { $1 }, session)
-        append(.permissionRequested, ["toolCall": .object(call), "options": card["choices"] ?? []], to: session)
+        // The log names a choice otherwise than the card does.
+        let options = (card["choices"]?.array ?? []).map { choice -> JSONValue in
+            ["optionId": choice["id"] ?? .null, "name": choice["name"] ?? .null, "kind": choice["kind"] ?? .null]
+        }
+        append(.permissionRequested, ["toolCall": .object(call), "options": .array(options)], to: session)
         let question = Question(
             key: key, sessionId: session, sessionTitle: talks[session]?.summary.title, seq: seq, askedAt: tick(),
             card: String(decoding: (try? JSONEncoder().encode(card)) ?? Data(), as: UTF8.self), nonce: nonce())
