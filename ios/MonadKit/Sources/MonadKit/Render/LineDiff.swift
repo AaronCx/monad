@@ -30,35 +30,49 @@ public struct LineDiff: Hashable, Sendable {
     private let isOldKnown: Bool
     public private(set) var added = 0
     public private(set) var removed = 0
-    /// Lines that read the same end differently, or one of the texts has no line end after its last line.
-    public private(set) var changesLineEnds = false
-    /// How many lines that read the same get a carriage return at their end.
-    private var newReturns = 0
+    /// Every line end gets a carriage return, or every one loses it, and no line here shows that. Never on a card.
+    private let isConverted: Bool
+    /// True where the last line gets a line end, false where it loses it.
+    private let lastEnd: Bool?
 
     /// Above this many lines that differ on both sides, they are shown as gone and new, without looking for what they share:
     /// that takes time with the square of them.
     static let limit = 1500
 
-    public init(_ change: FileChange) {
-        self.init(from: change.old, to: change.new, skipped: change.skipped ?? 0)
+    public init(_ change: FileChange, onCard: Bool = true) {
+        self.init(from: change.old, to: change.new, skipped: change.skipped ?? 0, onCard: onCard)
     }
 
     /// `skipped`: how many lines of the file are before both texts.
-    public init(from old: String?, to new: String, context: Int = 3, skipped: Int = 0) {
+    /// `onCard`: a line that only gets or loses its carriage return is a changed one, also where all do. An agent chooses how
+    /// much of a file it sends, so all can be two. In a conversation nothing is allowed, and there a sentence says it.
+    public init(from old: String?, to new: String, context: Int = 3, skipped: Int = 0, onCard: Bool = true) {
         isOldKnown = old != nil
+        let (olds, news) = (Self.lines(old ?? ""), Self.lines(new))
+        // A carriage return before a line feed is a character of its line like others: after a backslash it makes two commands
+        // of one. It is left out only where every line has it and keeps it, because there it says nothing new.
+        let (was, will) = (Set(olds.map(\.end)), Set(news.map(\.end)))
+        let isUsual = was == [.returnAndFeed] && !will.contains(.feed)
+        isConverted = !onCard && Set([was.subtracting([.none]), will.subtracting([.none])]) == [[.feed], [.returnAndFeed]]
+        let dropsReturns = isUsual || isConverted
+        // Where nothing was before or after, there was no last line either.
+        let isEnded = [olds, news].compactMap { $0.last.map { $0.end != .none } }
+        lastEnd = isEnded.count == 2 && isEnded[0] != isEnded[1] ? isEnded[1] : nil
         // Each line that is another one gets a number, once, and then only the numbers are compared: two lines can begin with
         // the same thousand letters.
         var numbers: [Source: Int] = [:]
-        func lines(_ text: String) -> [(text: Substring, end: Source.End, number: Int)] {
-            Self.lines(text).map { line in
+        func numbered(_ lines: [(source: Source, end: Source.End)]) -> [(text: Substring, number: Int)] {
+            lines.map { line in
+                var source = line.source
+                if dropsReturns, line.end == .returnAndFeed { source.text = Substring(source.text.unicodeScalars.dropLast()) }
                 let next = numbers.count
-                let number = numbers[line.source, default: next]
-                if number == next { numbers[line.source] = next }
-                return (line.source.text, line.end, number)
+                let number = numbers[source, default: next]
+                if number == next { numbers[source] = next }
+                return (source.text, number)
             }
         }
-        let before = lines(old ?? "")
-        let after = lines(new)
+        let before = numbered(olds)
+        let after = numbered(news)
         var start = 0
         while start < before.count, start < after.count, before[start].number == after[start].number { start += 1 }
         var end = 0
@@ -70,25 +84,11 @@ public struct LineDiff: Hashable, Sendable {
         for index in max(0, start - context)..<start {
             all.append(Line(kind: .same, text: String(before[index].text), old: index + 1, new: index + 1))
         }
-        var middle = Self.middle(gone, come, oldStart: start, newStart: start)
-        // Where every line ends in a carriage return, one more says nothing new. Anywhere else it is a character like others:
-        // after a backslash it can make two commands of one.
-        let isUsual = !before.isEmpty && before.allSatisfy { $0.end == .returnAndFeed }
-        for index in middle.indices where !isUsual && middle[index].kind != .same {
-            let end = middle[index].new.map { after[$0 - 1].end } ?? before[middle[index].old! - 1].end
-            if end == .returnAndFeed { middle[index].text += "\r" }
-        }
-        all += middle
+        all += Self.middle(gone, come, oldStart: start, newStart: start)
         for step in 0..<min(end, context) {
             let (oldIndex, newIndex) = (before.count - end + step, after.count - end + step)
             all.append(Line(kind: .same, text: String(before[oldIndex].text), old: oldIndex + 1, new: newIndex + 1))
         }
-        let same = (0..<start).map { ($0, $0) } + middle.filter { $0.kind == .same }.map { ($0.old! - 1, $0.new! - 1) }
-            + (0..<end).map { (before.count - 1 - $0, after.count - 1 - $0) }
-        newReturns = same.count { before[$0].end != .returnAndFeed && after[$1].end == .returnAndFeed }
-        // Where nothing was before or after, there were no line ends either.
-        changesLineEnds = !before.isEmpty && !after.isEmpty && (
-            same.contains { before[$0].end != after[$1].end } || isUsual && come.contains { $0.end == .feed })
         added = all.count { $0.kind == .added }
         removed = all.count { $0.kind == .removed }
         // An unknown offset can still arrive in a card that the phone can only deny.
@@ -112,20 +112,21 @@ public struct LineDiff: Hashable, Sendable {
     public func aboutLeftOut(before index: Int) -> String? {
         let count = index < hunks.count ? hunks[index].leftOut : leftOutAtEnd
         if count == 0 { return nil }
+        // What is said about the last line is about one of these.
+        let isTextOnly = lastEnd != nil && index >= hunks.count
         let place = hunks.isEmpty ? "" : index == 0 ? " above" : index < hunks.count ? " in between" : " below"
         return count == 1
-            ? "1 line\(place) is not shown, \(changesLineEnds ? "its text" : "it") stays as it is."
-            : "\(count) lines\(place) are not shown, \(changesLineEnds ? "their text stays as it is" : "they stay as they are")."
+            ? "1 line\(place) is not shown, \(isTextOnly ? "its text" : "it") stays as it is."
+            : "\(count) lines\(place) are not shown, \(isTextOnly ? "their text stays as it is" : "they stay as they are")."
     }
 
-    /// What the letters do not show, in words.
+    /// What no line shows, in words.
     public var aboutLineEnds: String? {
-        guard changesLineEnds else { return nil }
-        let returns = newReturns == 1 ? "1 line now ends" : "\(newReturns) lines now end"
-        return (hunks.isEmpty ? "Only the line ends change." : "The line ends change too.") + (newReturns == 0 ? "" : #" \#(returns) in a carriage return (\u{D})."#)
+        if isConverted { return "The line ends change too." }
+        return lastEnd.map { $0 ? "The last line now ends with a line break." : "The last line no longer ends with a line break." }
     }
 
-    /// A line and how it ends. Two are the same when their bytes are: Swift also calls two letters the same that look it.
+    /// A line without its line feed. Two are the same when their bytes are: Swift also calls two letters the same that look it.
     private struct Source: Hashable {
         enum End { case none, feed, returnAndFeed }
         var text: Substring
@@ -153,16 +154,15 @@ public struct LineDiff: Hashable, Sendable {
                 lines.append((Source(text: text[start...]), .none))
                 break
             }
-            let last = feed > start ? bytes.index(before: feed) : feed
-            let isPair = last < feed && bytes[last] == 0x0D
-            lines.append((Source(text: text[start..<(isPair ? last : feed)]), isPair ? .returnAndFeed : .feed))
+            let isPair = feed > start && bytes[bytes.index(before: feed)] == 0x0D
+            lines.append((Source(text: text[start..<feed]), isPair ? .returnAndFeed : .feed))
             start = bytes.index(after: feed)
         }
         return lines
     }
 
     private static func middle(
-        _ gone: [(text: Substring, end: Source.End, number: Int)], _ come: [(text: Substring, end: Source.End, number: Int)], oldStart: Int, newStart: Int
+        _ gone: [(text: Substring, number: Int)], _ come: [(text: Substring, number: Int)], oldStart: Int, newStart: Int
     ) -> [Line] {
         var removals: Set<Int> = Set(gone.indices)
         var insertions: Set<Int> = Set(come.indices)

@@ -26,7 +26,7 @@ actor Renderer {
                 item.blocks = blocks(of: text, at: row.position)
             case .tool(let call):
                 item.blocks = call.output.map { MarkdownDocument($0).blocks } ?? []
-                item.diffs = call.changes.map { LineDiff($0) }
+                item.diffs = call.changes.map { LineDiff($0, onCard: false) }
             default: break
             }
             return item

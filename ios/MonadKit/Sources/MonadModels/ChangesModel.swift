@@ -30,7 +30,7 @@ public final class ChangesModel {
         do {
             let contents = try await conversation.machine.client.contents(of: index, in: list, of: conversation.session)
             let path = list.files.indices.contains(index) ? list.files[index].path : ""
-            let diff = await Task.detached { LineDiff(FileChange(path: path, old: contents.old, new: contents.new ?? "")) }.value
+            let diff = await Task.detached { LineDiff(FileChange(path: path, old: contents.old, new: contents.new ?? ""), onCard: false) }.value
             diffs[index] = diff
             if contents.cut == true { cut.insert(index) }
         } catch MachineFailure.refused(_, "changes_moved", _) {

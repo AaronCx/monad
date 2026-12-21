@@ -287,16 +287,17 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(shown(LineDiff(from: "a", to: "")) == [["-a"]])
         #expect(LineDiff(from: "a\nb", to: "a\nb").hunks.isEmpty)
         #expect(LineDiff(from: "", to: "").hunks.isEmpty)
-        #expect(LineDiff(from: "a\r\nb\r\n", to: "a\nb\n").hunks.isEmpty)
     }
 
     /// A change that cannot be seen in the letters is one all the same.
     @Test func whatLooksTheSameAndIsNotIsSaid() {
-        for (old, new) in [("a\r\nb\r\n", "a\nb\n"), ("a\nb", "a\nb\n"), ("1\na\r\n2\nx\n", "1\na\n2\ny\n"), ("a\r\nx\nb\n", "a\nb\n")] {
-            #expect(LineDiff(from: old, to: new).changesLineEnds, "\(old.debugDescription)")
+        #expect(LineDiff(from: "a\nb", to: "a\nb\n").aboutLineEnds != nil)
+        for (old, new) in [("a\r\nb\r\n", "a\nb\n"), ("1\na\r\n2\nx\n", "1\na\n2\ny\n"), ("a\r\nx\nb\n", "a\nb\n")] {
+            let rows = shown(LineDiff(from: old, to: new)).joined()
+            #expect(rows.contains("-a\r") && rows.contains("+a"), "\(old.debugDescription)")
         }
-        #expect(!LineDiff(from: "a\r\nb", to: "a\r\nc").changesLineEnds)
-        #expect(!LineDiff(from: nil, to: "a").changesLineEnds)
+        #expect(LineDiff(from: "a\r\nb", to: "a\r\nc").aboutLineEnds == nil)
+        #expect(LineDiff(from: nil, to: "a").aboutLineEnds == nil)
         let accents = LineDiff(from: "caf\u{E9}", to: "cafe\u{301}")
         #expect((accents.added, accents.removed) == (1, 1))
     }
@@ -318,11 +319,16 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(words(old.replacing("\n4\n", with: "\nx\n").replacing("\n37\n", with: "\n")) == [
             nil, "26 lines in between are not shown, they stay as they are.", nil,
         ])
-        // Of lines that end otherwise only the text stays.
+        // A line that ends otherwise is not one of them.
         #expect(words(old.replacing("\n20\n", with: "\nx\n").replacing("\n2\n", with: "\n2\r\n")) == [
-            "16 lines above are not shown, their text stays as it is.", "17 lines below are not shown, their text stays as it is.",
+            nil, "11 lines in between are not shown, they stay as they are.", "17 lines below are not shown, they stay as they are.",
         ])
-        #expect(words(old.replacing("\n", with: "\r\n")) == ["40 lines are not shown, their text stays as it is."])
+        // Of the last one without its end only the text stays.
+        #expect(words(String(old.dropLast())) == ["40 lines are not shown, their text stays as it is."])
+        #expect(words(String(old.dropLast()).replacing("\n20\n", with: "\nx\n")) == [
+            "16 lines above are not shown, they stay as they are.", "17 lines below are not shown, their text stays as it is.",
+        ])
+        #expect(words(old.replacing("\n", with: "\r\n")) == [nil, nil])
         #expect(words(old) == ["40 lines are not shown, they stay as they are."])
         #expect(words("") == [nil, nil])
     }
@@ -354,19 +360,67 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(try words(#""old":"a","new":"one line""#) == nil)
     }
 
+    private func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }
+
     /// After a backslash, or after the last word of a heredoc, it decides what a script does.
     @Test func theCarriageReturnOfAChangedLineIsShown() {
-        func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }
         #expect(rows("a\n", "a\nb \\\r\nc\n") == [" a", #"+b \\u{D}"#, "+c"])
         for old in [nil, ""] { #expect(rows(old, "a\r\nb\r\n") == [#"+a\u{D}"#, #"+b\u{D}"#]) }
         // One line that ends otherwise is enough, also the last one without an end.
-        #expect(rows("a\r\nb\nc\r\n", "a\r\nb\nd\r\n") == [" a", " b", #"-c\u{D}"#, #"+d\u{D}"#])
-        #expect(rows("a\r\nb", "a\r\nc\r\nb") == [" a", #"+c\u{D}"#, " b"])
+        #expect(rows("a\r\nb\nc\r\n", "a\r\nb\nd\r\n") == [#" a\u{D}"#, " b", #"-c\u{D}"#, #"+d\u{D}"#])
+        #expect(rows("a\r\nb", "a\r\nc\r\nb") == [#" a\u{D}"#, #"+c\u{D}"#, " b"])
         // In a file where it is at every end it says nothing new. Anywhere else in a line it does.
         #expect(rows("a\r\nb\r\n", "a\r\nc\r\n") == [" a", "-b", "+c"])
         #expect(rows("a\r\n", "a\r\nb\rc\r\nd\r\r\ne\r") == [" a", #"+b\u{D}c"#, #"+d\u{D}"#, #"+e\u{D}"#])
-        #expect(LineDiff(from: "a\r\nb\r\n", to: "a\r\nb\r\nc\n").changesLineEnds)
-        #expect(!LineDiff(from: "a\r\nb\r\n", to: "a\r\nb\r\nc\r\n").changesLineEnds)
+        #expect(rows("a\r\nb\r\n", "a\r\nb\r\nc\r\n") == [" a", " b", "+c"])
+        #expect(rows("a\r\nb\r\n", "a\r\nb\r\nc\n") == [#" a\u{D}"#, #" b\u{D}"#, "+c"])
+        #expect(rows("a\r\nb\r\n", "") == ["-a", "-b"])
+    }
+
+    /// The end of a line decides whether the next one is a part of it, so it is that line that has to be on the card, and not
+    /// a number of lines.
+    @Test func aLineThatOnlyGetsOrLosesACarriageReturnIsDrawn() {
+        let old = "set -e\necho cleaning \\\n  rm -rf work\n" + (1...30).map { "echo step \($0)\n" }.joined()
+        let new = old.replacing("cleaning \\\n", with: "cleaning \\\r\n")
+        let start = [" set -e", #"-echo cleaning \"#, #"+echo cleaning \\u{D}"#, "   rm -rf work", " echo step 1", " echo step 2"]
+        #expect(rows(old, new) == start)
+        #expect(rows(new, old) == [start[0], "-" + start[2].dropFirst(), "+" + start[1].dropFirst()] + start[3...])
+        #expect(rows(old, old.replacing("step 3\n", with: "step 3\r\n")) != start)
+        // Also when another line, far away, gets one with other words.
+        #expect(rows(old, new.replacing("step 25\n", with: "step 25 of 30\r\n")) == start + [
+            " echo step 22", " echo step 23", " echo step 24", "-echo step 25", #"+echo step 25 of 30\u{D}"#,
+            " echo step 26", " echo step 27", " echo step 28",
+        ])
+        // All lines that the agent sends are not all of the file.
+        #expect(rows("echo cleaning \\\n  rm -rf work\n", "echo cleaning \\\r\n  rm -rf work\r\n") == [
+            #"-echo cleaning \"#, "-  rm -rf work", #"+echo cleaning \\u{D}"#, #"+  rm -rf work\u{D}"#,
+        ])
+    }
+
+    /// It was there before and stays, and what is added below it reads as the rest of it.
+    @Test func theCarriageReturnOfALineBesideTheChangeIsShown() {
+        #expect(rows("set -e\necho cleaning \\\r\necho done\n", "set -e\necho cleaning \\\r\nrm -rf work\necho done\n") == [
+            " set -e", #" echo cleaning \\u{D}"#, "+rm -rf work", " echo done",
+        ])
+        #expect(rows("set -e\r\necho cleaning \\\r\n", "set -e\r\necho cleaning \\\r\nrm -rf work\r\n") == [
+            " set -e", #" echo cleaning \"#, "+rm -rf work",
+        ])
+    }
+
+    /// Two changes of one text that are not the same never look the same on a card.
+    @Test func aCardSaysWhichChangeItIs() {
+        var texts = [""]
+        for _ in 0..<4 { texts += texts.flatMap { text in ["a", "\r", "\n"].map { text + $0 } } }
+        texts = Array(Set(texts.map { Array($0.utf8) })).map { String(decoding: $0, as: UTF8.self) }
+        #expect(texts.count == 121)
+        for old in texts where !old.isEmpty {
+            let cards = texts.map { new in
+                let diff = LineDiff(from: old, to: new)
+                let rows = diff.hunks.flatMap(\.lines).map { "\($0.kind) \($0.new ?? $0.old ?? 0) \($0.shown(onCard: true))" }
+                return rows + (0...diff.hunks.count).map { diff.aboutLeftOut(before: $0) ?? "" } + [diff.aboutLineEnds ?? ""]
+            }
+            #expect(Set(cards).count == texts.count, "\(old.debugDescription)")
+        }
     }
 
     /// A change that puts a hidden character where its escape was typed has two lines that must not read the same.
@@ -383,13 +437,25 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(lines("", onCard: false) == ["x", " "])
     }
 
-    @Test func whatIsSaidAboutLineEnds() {
+    /// In a conversation nothing is allowed, and a file with other line ends still shows what else is new in it.
+    @Test func aConvertedFileIsShortInAConversation() {
+        for (old, new) in [("a\nb\n", "a\r\nb\r\n"), ("a\r\nb", "a\nb\n")] {
+            let diff = LineDiff(from: old, to: new, onCard: false)
+            #expect(diff.hunks.isEmpty && diff.aboutLineEnds == "The line ends change too.")
+        }
+        #expect(shown(LineDiff(from: "a\r\nb\r\n", to: "a\nc\n", onCard: false)) == [[" a", "-b", "+c"]])
+        #expect(shown(LineDiff(from: "a\nb\n", to: "a\r\nb\n", onCard: false)) == [["-a", "+a\r", " b"]])
+    }
+
+    @Test func whatIsSaidAboutTheEndOfTheLastLine() {
         func words(_ old: String?, _ new: String) -> String? { LineDiff(from: old, to: new).aboutLineEnds }
-        #expect(words("a\nb\n", "a\r\nb\r\n") == #"Only the line ends change. 2 lines now end in a carriage return (\u{D})."#)
-        #expect(words("a\nb\nc\n", "a\nb\r\nd\n") == #"The line ends change too. 1 line now ends in a carriage return (\u{D})."#)
-        #expect(words("a\r\nb\r\n", "a\nb\n") == "Only the line ends change.")
-        #expect(words("a\nb", "a\nc") == nil)
-        #expect(words(nil, "a\r\n") == nil)
+        #expect(words("a\nb", "a\nb\n") == "The last line now ends with a line break.")
+        #expect(words("a\nb", "a\r\nb\r\n") == "The last line now ends with a line break.")
+        #expect(words("a\nb\n", "a\nc") == "The last line no longer ends with a line break.")
+        // Of the others nothing is said: they are on the card.
+        for (old, new) in [("a\nb\n", "a\r\nb\r\n"), ("a\nb\nc\n", "a\nb\r\nd\n"), ("a\nb", "a\nc"), ("a\nb", ""), ("", "a"), (nil, "a\r\n")] {
+            #expect(words(old, new) == nil, "\(new.debugDescription)")
+        }
     }
 
     /// Both files can be read back from what it found.

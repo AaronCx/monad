@@ -453,7 +453,7 @@ public actor FakeMachine: Transport {
                     settle(question.key, yes: choice.kind == .allowOnce, by: devices[device]?.name ?? "")
                     return (200, ["accepted": true, "by": "this"])
                 }
-            case ("GET", "changes", 3): return (200, ["version": "1", "files": .array(changes(of: id).map { ["path": .string($0.path), "status": $0.old == nil ? "added" : "modified", "added": .integer(Int64(LineDiff($0).added)), "removed": .integer(Int64(LineDiff($0).removed))] })])
+            case ("GET", "changes", 3): return (200, ["version": "1", "files": .array(changes(of: id).map { ["path": .string($0.path), "status": $0.old == nil ? "added" : "modified", "added": .integer(Int64(LineDiff($0, onCard: false).added)), "removed": .integer(Int64(LineDiff($0, onCard: false).removed))] })])
             case ("GET", "changes", 4):
                 let all = changes(of: id)
                 guard let index = Int(path[3]), all.indices.contains(index) else { return nothing }
