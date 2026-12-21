@@ -96,7 +96,7 @@ struct ChatScreen: View {
         .overlay(alignment: .top) { connection }
         .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot.onGeometryChange(for: Int.self) { Int($0.size.height.rounded()) } action: { footHeight = $0 } }
-        .measuresVisibleArea(isCovered: sheet != nil) { if abs(room - $0.height) >= 1 { room = $0.height } }
+        .measuresVisibleArea(isCovered: sheet != nil || noting != nil) { if abs(room - $0.height) >= 1 { room = $0.height } }
         .asksForNote($noting) { item, note in Task { await talk.machine.answer(item, yes: false, note: note) } }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.

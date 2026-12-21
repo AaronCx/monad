@@ -18,12 +18,13 @@ extension CGRect {
 private struct MeasuredArea: ViewModifier {
     @State private var area = CGRect.null
     @Environment(\.isUnderSomething) private var isUnder
+    @Environment(\.scenePhase) private var phase
     var isCovered: Bool
     var changed: (CGRect) -> Void
 
     func body(content: Content) -> some View {
         content
-            .environment(\.visibleArea, isCovered || isUnder ? .null : area)
+            .environment(\.visibleArea, isCovered || isUnder || phase != .active ? .null : area)
             .background {
                 Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global).rounded } action: {
                     area = $0
@@ -82,7 +83,7 @@ struct PermissionCard: View {
     /// leave the button and the text with no place where both are seen.
     var tallest: CGFloat? = 180
     /// All questions that are shown, this one included. When one of them goes, the others move to where it was.
-    var among: [String]
+    var among: [QuestionItem.ID]
     /// Brings the card to the top, where it is in something that scrolls.
     var show: () -> Void = {}
     /// Asks for the words that go with a no.
@@ -91,12 +92,11 @@ struct PermissionCard: View {
     var answer: (_ yes: Bool) async -> Void
     @State private var reading = Reading()
     /// Nothing that appears or moves can be tapped at once: the finger may have been on its way to something else.
-    @State private var settledAmong: [String]?
-    @State private var isReady = false
+    @State private var settledAmong: [QuestionItem.ID]?
+    @State private var ready: Sight?
     @State private var isBusy = false
     @State private var position = ScrollPosition()
-    @State private var text = CGRect.null
-    @State private var box = CGRect.null
+    @State private var sight: Sight?
     @Environment(\.visibleArea) private var area
     @Environment(\.dynamicTypeSize) private var type
 
@@ -112,6 +112,8 @@ struct PermissionCard: View {
 
     private var machine: String { item.machine }
     private var isSettled: Bool { settledAmong == among }
+    private var isRead: Bool { reading.isComplete && !area.isNull && sight?.area == area && sight?.type == type }
+    private var isReady: Bool { isRead && sight == ready }
 
     var body: some View {
         #if DEBUG
@@ -121,13 +123,12 @@ struct PermissionCard: View {
             if let card = item.card {
                 head(question(card), card.reason)
                 subject(card)
-                place(card)
                 if !card.isWhole { notWhole(card) }
                 ButtonPair {
                     if card.reject != nil { deny }
                     if card.allowOnce != nil { allow }
                 }
-                .disabled(isBusy || !isSettled)
+                .disabled(isBusy || !isSettled || area.isNull)
                 if card.reject == nil, card.allowOnce == nil { Text("It can be answered on \(machine).").font(.footnote).foregroundStyle(Look.quiet) }
             } else {
                 head("A question for you", nil)
@@ -142,15 +143,16 @@ struct PermissionCard: View {
             try? await Task.sleep(for: Self.pause)
             if !Task.isCancelled { settledAmong = among }
         }
-        .task(id: reading.isComplete) {
-            isReady = false
-            guard reading.isComplete else { return }
+        .task(id: isRead ? sight : nil) {
+            ready = nil
+            guard isRead, let sight else { return }
             try? await Task.sleep(for: Self.pause)
-            if !Task.isCancelled { isReady = true }
+            if !Task.isCancelled { ready = sight }
         }
     }
 
     private func say(_ yes: Bool) {
+        guard isSettled, !isBusy, !area.isNull, !yes || (isRead && isReady) else { return }
         isBusy = true
         Task {
             await answer(yes)
@@ -188,7 +190,7 @@ struct PermissionCard: View {
                 if let command = card.command { Text(verbatim: Exact.shown(command)).font(.callout.monospaced()) }
                 if card.command == nil, card.changes == nil {
                     Text(verbatim: Exact.shown(card.title)).font(.callout.monospaced())
-                } else if card.command != card.title {
+                } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
                     Said(text: card.title).font(.fact).foregroundStyle(Look.quiet)
                 }
                 // By place and not by path: one file can be changed in several places.
@@ -197,47 +199,63 @@ struct PermissionCard: View {
                     DiffView(diff: LineDiff(change), wraps: true)
                 }
                 // Where else it reaches.
-                ForEach(Array((card.paths ?? []).filter { path in !(card.changes ?? []).contains { $0.path == path } }.enumerated()), id: \.offset) { _, path in
+                ForEach(Array((card.paths ?? []).filter { path in !(card.changes ?? []).contains { $0.path.utf8.elementsEqual(path.utf8) } }.enumerated()), id: \.offset) { _, path in
                     Text(verbatim: Exact.shown(path)).font(.fact).foregroundStyle(Look.quiet)
                 }
+                place(card)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(Look.ink).padding(Look.Gap.medium)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).rounded } action: { text = $0 }
+            .anchorPreference(key: SubjectBounds.self, value: .bounds) { $0 }
         }
         .scrollPosition($position)
         .scrollBounceBehavior(.basedOnSize)
         .scrollDisabled(tallest == nil)
         .frame(maxHeight: tallest.map { min($0, max(90, area.isNull ? $0 : area.height * 0.5)) }).fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global).rounded } action: { box = $0 }
-        // All three of one moment: the new place of one with the old one of another would be a view that never was.
-        .onChange(of: [text, box, area], initial: true) { look() }
+        // Resolve both frames together. Two independent callbacks can combine a new box with an old line break.
+        .overlayPreferenceValue(SubjectBounds.self) { anchor in
+            GeometryReader { proxy in
+                let box = proxy.frame(in: .global)
+                let text = anchor.map { proxy[$0].offsetBy(dx: box.minX, dy: box.minY) } ?? .null
+                let frame = Sight(text: text.isNull ? .null : text.rounded, box: box.rounded, area: area, type: type)
+                Color.clear.onChange(of: frame, initial: true) { _, frame in look(frame) }
+            }
+            .allowsHitTesting(false)
+        }
         .background { Look.sunken }
         .overlay(alignment: .bottom) {
-            if goesOn { LinearGradient(colors: [Look.sunken.opacity(0), Look.sunken], startPoint: .top, endPoint: .bottom).frame(height: Self.fade).allowsHitTesting(false) }
+            if sight?.goesOn == true { LinearGradient(colors: [Look.sunken.opacity(0), Look.sunken], startPoint: .top, endPoint: .bottom).frame(height: Self.fade).allowsHitTesting(false) }
         }
         .clipShape(.rect(cornerRadius: Look.smallCorner, style: .continuous))
     }
 
-    /// There is more of it below.
-    private var goesOn: Bool { !text.isNull && !box.isNull && text.maxY > box.maxY + 2 }
+    private struct SubjectBounds: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = nextValue() ?? value }
+    }
+
+    private struct Sight: Equatable {
+        let text, box, area: CGRect
+        let type: DynamicTypeSize
+        var goesOn: Bool { !text.isNull && text.maxY > box.maxY + 2 }
+    }
 
     /// What of the text is between the edges of its box and on the screen now.
-    private func look() {
-        guard !text.isNull, !box.isNull, !area.isNull else { return }
-        let window = box.intersection(area)
-        guard !window.isNull, window.height > 0 else { return }
-        // Written only when there is something new in it.
-        var now = reading
-        now.saw(from: window.minY - text.minY, to: window.maxY - text.minY - (goesOn ? Self.fade : 0), of: text.height)
+    private func look(_ frame: Sight) {
+        guard sight != frame else { return }
+        var now = sight?.type == frame.type ? reading : Reading()
+        now.saw(text: frame.text, box: frame.box, in: frame.area, inline: tallest != nil, fade: frame.goesOn ? Self.fade : 0)
+        sight = frame
+        ready = nil
         if now != reading { reading = now }
     }
 
     /// To the first part that was not seen, with a line of what was: mostly a page further, and after folding the phone also
     /// back up.
     private func readOn() {
-        guard !text.isNull, !box.isNull else { return show() }
+        guard let sight, !sight.text.isNull, !sight.box.isNull else { return show() }
+        let (text, box) = (sight.text, sight.box)
         let now = box.minY - text.minY
         let target = min(max(0, (reading.firstUnseen ?? 0) - 20), max(0, text.height - box.height))
         // It is in its box, so the box is what is out of sight.
@@ -247,7 +265,7 @@ struct PermissionCard: View {
 
     /// Which computer, and where on it. Never cut: it is a part of what is allowed.
     private func place(_ card: QuestionCard) -> some View {
-        let computer = Label(machine, systemImage: "desktopcomputer")
+        let computer = Label(Exact.shown(machine), systemImage: "desktopcomputer")
         let folder = Text(verbatim: Exact.shown(card.folder) + (card.tool.map { "  (\(Exact.shown($0)))" } ?? ""))
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: Look.Gap.medium) { computer; folder }
@@ -286,7 +304,6 @@ struct PermissionCard: View {
 
     @ViewBuilder private var allow: some View {
         // Nobody allows what they have not had on screen. Both are of one size, so that the card is the same before and after.
-        let isRead = reading.isComplete
         Button { if isRead { say(true) } else { readOn() } } label: {
             ZStack {
                 Label("Allow once", systemImage: "touchid").opacity(isRead ? 1 : 0)
@@ -308,7 +325,8 @@ struct QuestionStrip: View {
         Button(action: open) {
             HStack(spacing: Look.Gap.medium) {
                 StateRing(.waiting, size: 22)
-                Text(count == 1 ? "A question waits for you" : "\(count) questions wait for you").font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(count == 1 ? "A question waits for you" : "\(count) questions wait for you").font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up").font(.footnote.bold())
             }
@@ -329,12 +347,22 @@ struct QuestionList: View {
     var notice: String?
     var answer: (_ item: QuestionItem, _ yes: Bool, _ note: String?) async -> Void
     @State private var noting: QuestionItem?
-    @State private var position = ScrollPosition(idType: String.self)
+    @State private var position = ScrollPosition(idType: QuestionItem.ID.self)
 
     var body: some View {
+        VStack(spacing: 0) {
+            list.measuresVisibleArea(isCovered: noting != nil)
+            // An opaque notice must not cover any of the area treated as visible.
+            if let notice { ProblemLine(text: notice).padding(Look.Gap.large) }
+        }
+        .background { Look.page.ignoresSafeArea() }
+        .asksForNote($noting) { item, note in Task { await answer(item, false, note) } }
+    }
+
+    private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Look.Gap.wide) {
-                if items.isEmpty { Text("Nothing waits for you.").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 80) }
+                if items.isEmpty, notice == nil { Text("Nothing waits for you.").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 80) }
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: Look.Gap.small) {
                         HStack {
@@ -354,9 +382,5 @@ struct QuestionList: View {
             .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
         .scrollPosition($position)
-        .background { Look.page.ignoresSafeArea() }
-        .bottomBar { if let notice { ProblemLine(text: notice) } }
-        .measuresVisibleArea()
-        .asksForNote($noting) { item, note in Task { await answer(item, false, note) } }
     }
 }
