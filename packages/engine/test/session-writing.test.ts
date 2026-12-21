@@ -1000,6 +1000,59 @@ describe("two monadds that both run a turn of one session", () => {
     await until(() => second.store.get(id)?.status === "idle", "the second monadd's turn ending");
   });
 
+  /** A turn in a first monadd, then one in a second, whose claim the session's row is from then on. */
+  async function twoTurns() {
+    const dbPath = join(newDir(), "monad.db");
+    const alive = (pid: number) => pid === 4242 || pid === 5151;
+    const first = open(dbPath, { pid: 4242, processAlive: alive });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(id, message("first"));
+    const one = first.backends[0] as Backend;
+    await until(() => one.turns.length === 1, "the first monadd's turn");
+    const second = open(dbPath, { pid: 5151, processAlive: alive });
+    second.manager.submit(id, message("second"));
+    await until(() => second.backends[0]?.turns.length === 1, "the second monadd's turn");
+    const ask = () => void one.hooks.requestPermission({
+      sessionId: id,
+      toolCall: { toolCallId: "held", title: "Run tests", kind: "execute" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    return { id, first, second, one, two: second.backends[0] as Backend, ask };
+  }
+
+  test("a question that the first one's turn asks leaves the second one's claim, and a closed session closed", async () => {
+    const { id, first, second, one, ask } = await twoTurns();
+    const claim = second.store.sessionRun(id);
+    ask();
+    await until(() => first.manager.openQuestions(id) === 1, "the question");
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+    await first.manager.cancel(id);
+    one.turns[0]?.end("cancelled");
+    await until(() => first.store.replayKinds(id, ["turn_ended"]).length === 1, "the cancelled turn");
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+
+    first.manager.submit(id, message("third"));
+    await until(() => one.turns.length === 2, "another turn");
+    await second.manager.close(id);
+    ask();
+    await until(() => first.manager.openQuestions(id) === 1, "the second question");
+    expect(second.store.get(id)?.status).toBe("closed");
+  });
+
+  test("a turn that ends well in the first one leaves the queue to the second one, whose turn still runs", async () => {
+    const { id, first, second, one, two } = await twoTurns();
+    second.manager.submit(id, message("queued"));
+    const claim = second.store.sessionRun(id);
+    one.turns[0]?.end();
+    await until(() => !first.manager.inTurn(id), "the first monadd's turn ending");
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+    expect(second.manager.queue(id)).toMatchObject({ held: false, prompts: [{ promptId: "queued" }] });
+    two.turns[0]?.end();
+    await until(() => two.turns.length === 2, "the queued message");
+    expect(one.turns).toHaveLength(1);
+    expect(second.store.writing.queueLength(id)).toBe(0);
+  });
+
   test("a cancel reaches this one's turn also after the other one closed the session, which stays closed", async () => {
     const dbPath = join(newDir(), "monad.db");
     const alive = (pid: number) => pid === 4242 || pid === 5151;

@@ -501,7 +501,8 @@ export class SessionManager {
           }
           return;
         }
-        this.setStatus(id, status);
+        // A question of a turn here never takes a claim from another live monadd, or opens a closed session.
+        if (!this.takenOver(id)) this.setStatus(id, status);
       },
       nextClient: (id, asked) => {
         const live = this.live.get(id);
@@ -1196,8 +1197,8 @@ export class SessionManager {
         const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok");
         if (holds || writing.held(id)) {
           this.holdQueue(id);
-        } else if (this.startNext(id, session)) {
-          return;
+        } else if (!this.takenOver(id) && this.startNext(id, session)) {
+          return; // Another live monadd whose turn runs goes on with the queue as that turn ends.
         }
       }
       this.scheduleIdleEnd(id, session);
@@ -1366,16 +1367,19 @@ export class SessionManager {
     }
   }
 
+  /** Whether the session's row is no longer this monadd's to write: it is closed, or another live one's claim. */
+  private takenOver(id: SessionId): boolean {
+    const run = this.store.sessionRun(id);
+    if (!run || run.status === "closed") return true;
+    return run.pid !== null && !this.store.ownsRun(run, this.pid) && !this.runnerStopped(run);
+  }
+
   /**
    * A turn is over: the session is idle, unless it was closed meanwhile, which a turn's end never undoes, or
    * another live monadd has claimed it since, whose turn goes on.
    */
   private turnOver(id: SessionId): void {
-    const run = this.store.sessionRun(id);
-    if (!run || run.status === "closed") return;
-    if (run.pid === null || this.store.ownsRun(run, this.pid) || this.runnerStopped(run)) {
-      this.setStatus(id, "idle");
-    }
+    if (!this.takenOver(id)) this.setStatus(id, "idle");
   }
 
   /**

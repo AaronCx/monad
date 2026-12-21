@@ -67,8 +67,9 @@ an ordinary word; four rules that no test watched; the write lock at every open 
 - The opt-in is for the computer, not per phone, and `providers.json` is read once: a change needs a restart of monadd.
 - The ordinary native loop still repeats a request that failed before any answer, twice, by the SDK's retries: also
   one whose connection dropped after the server had read it (decision record 0011). Mixed turns do not.
-- When a cancelled or finished turn ends beside another monadd's on the same session, its queue is still held, which is
-  the safe side. Two monadds on one state directory stay unsupported.
+- Two monadds on one state directory stay unsupported. When a cancelled or failed turn ends beside another monadd's on
+  the same session, the queue is still held, which is the safe side, and a question of such a turn does not show in
+  the session's status.
 - CI on `e618a9e`: Ubuntu and Windows are green. On macOS one test timed out after 60 s
   (`vendor-startup-git.test.ts`), and its repeats got no runner, so that commit has no green run on macOS yet.
 
