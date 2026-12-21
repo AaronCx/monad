@@ -62,6 +62,67 @@ import Testing
         #expect(try await queue.promptIDs() == [queue.active.id, queue.tail.id, fresh.id])
     }
 
+    /// What is read is what runs, and each change of it is told, as monadd does it.
+    @Test(.timeLimit(.minutes(1)), arguments: [SessionSummary.Mode.interactive, .fix])
+    func theQueueThatIsReadIsTheOneThatRuns(mode: SessionSummary.Mode) async throws {
+        let queue = try await cancelledQueue(mode: mode)
+        let (client, session, isFix) = (queue.client, queue.session, mode == .fix)
+        let held = try await client.queue(in: session, signatures: true)
+        #expect(held.held && held.prompts.map(\.id) == [queue.head.id, queue.tail.id])
+        #expect(held.prompts.map(\.signatureRecorded) == [isFix, isFix])
+
+        // A stream begins with the queues that have messages.
+        var news = QueueNews(try await client.openMachineStream())
+        #expect(try await news.next() == .queue(sessionId: session, held: true, count: 2))
+        try await client.withdraw(prompt: queue.head.id, from: session)
+        if isFix {
+            #expect(try await news.next() == .queue(sessionId: session, held: true, count: 1))
+        } else {
+            #expect(try await news.next() == .queue(sessionId: session, held: false, count: 1))
+            #expect(try await news.next() == .queue(sessionId: session, held: false, count: 0))
+        }
+        let fresh = NewPrompt(text: "Go on")
+        _ = try await client.send(fresh, to: session, isSigned: isFix)
+        _ = try await event(from: client, in: session) { Self.promptID($0) == fresh.id }
+        let now = try await client.queue(in: session, signatures: true)
+        #expect(!now.held && now.prompts.isEmpty)
+        #expect(try await queue.promptIDs() == [queue.active.id, queue.tail.id, fresh.id])
+    }
+
+    /// It can wait there since the session asked for each step. A signed one behind it waits too.
+    @Test(.timeLimit(.minutes(1))) func anUnsignedMessageHoldsTheQueueInFixMode() async throws {
+        let machine = FakeMachine(name: "Studio")
+        let session = await machine.tell("Queue", mode: .fix)
+        await machine.setQueueSample(in: session, signatures: true, held: true, rows: [("old", "Before", false)])
+        let key = SoftwareKey()
+        let client = try #require(MachineClient(await machine.device(named: "Fixture phone", key: key), key: key, transport: machine))
+        let fresh = NewPrompt(text: "After")
+        #expect(try await client.send(fresh, to: session, isSigned: true).state == .queued)
+        let queue = try await client.queue(in: session, signatures: true)
+        #expect(queue.held && queue.prompts.map(\.id) == ["old", fresh.id] && queue.prompts.map(\.signatureRecorded) == [false, true])
+        #expect(await machine.log(of: session).allSatisfy { $0.kind != .prompt })
+        // What waits in a session that is closed never runs.
+        try await client.close(session)
+        #expect(try await client.queue(in: session, signatures: false).prompts.isEmpty)
+        #expect(try await client.send(fresh, to: session, isSigned: true).state == .withdrawn)
+    }
+
+    /// The machine's stream, of which only the queues count here.
+    private struct QueueNews {
+        private var stream: AsyncThrowingStream<Data, any Error>.Iterator
+        private var parser = SSEParser()
+        private var waiting: [MachineEvent] = []
+
+        init(_ stream: AsyncThrowingStream<Data, any Error>) { self.stream = stream.makeAsyncIterator() }
+
+        mutating func next() async throws -> MachineEvent? {
+            while waiting.isEmpty, let data = try await stream.next() {
+                waiting += try parser.feed(data).filter { $0.name == "queue" }.map(MachineEvent.init)
+            }
+            return waiting.isEmpty ? nil : waiting.removeFirst()
+        }
+    }
+
     private func cancelledQueue(mode: SessionSummary.Mode = .interactive) async throws -> HeldQueue {
         let active = NewPrompt(text: "Wait for a decision")
         let head = NewPrompt(text: "First waiting prompt")

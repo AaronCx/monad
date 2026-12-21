@@ -22,9 +22,11 @@ public actor FakeMachine: Transport {
         public var log: [LogEvent] = []
     }
 
-    private struct QueueSample {
-        let held: Bool
-        let rows: [(id: String, text: String, recorded: Bool, queuedAt: String)]
+    /// A message that waits for the turn to end.
+    private struct Waiting {
+        let prompt: NewPrompt
+        let isSigned: Bool
+        let queuedAt: String
     }
 
     public nonisolated let id: String
@@ -36,10 +38,9 @@ public actor FakeMachine: Transport {
     private var questions: [Question] = []
     private var answers: [String: CheckedContinuation<Bool, Never>] = [:]
     private var turns: [String: Task<Void, Never>] = [:]
-    private var queued: [String: [NewPrompt]] = [:]
+    private var queued: [String: [Waiting]] = [:]
     private var heldQueues: Set<String> = []
-    private var queueSampleSignatures: Bool?
-    private var queueSamples: [String: QueueSample] = [:]
+    private var queueCapabilities = ["prompt-v1", "queue-signatures-v1"]
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
     private var seq: Int64 = 0
     private var clock: Int64 = 0
@@ -169,17 +170,16 @@ public actor FakeMachine: Transport {
         announce(session)
     }
 
-    /// Provides a read-only queue for tests and the demo.
+    /// An older computer offers fewer: "prompt-v1" alone, or none of them.
+    public func set(queueCapabilities: [String]) { self.queueCapabilities = queueCapabilities }
+
+    /// Puts these messages into the queue, instead of what waits there. Without `signatures` it is an older computer.
     public func setQueueSample(in session: String, signatures: Bool, held: Bool, rows: [(id: String, text: String, recorded: Bool)]) {
-        let sample = QueueSample(held: held, rows: rows.map { ($0.id, $0.text, $0.recorded, tick()) })
-        queueSampleSignatures = signatures
-        queueSamples[session] = sample
-        let event = frame("queue", [
-            "sessionId": .string(session),
-            "held": .bool(held),
-            "prompts": .array(sample.rows.map { ["id": .string($0.id), "queuedAt": .string($0.queuedAt)] }),
-        ])
-        for out in watchers.values { out.yield(event) }
+        queueCapabilities = signatures ? ["prompt-v1", "queue-signatures-v1"] : ["prompt-v1"]
+        queued[session] = rows.map { Waiting(prompt: NewPrompt(id: $0.id, text: $0.text), isSigned: $0.recorded, queuedAt: tick()) }
+        for row in rows { promptReceipts[session, default: [:]][row.id] = (row.text, .queued) }
+        if held { heldQueues.insert(session) } else { heldQueues.remove(session) }
+        queueChanged(session)
     }
 
     public func add(_ event: LogEvent.Kind, _ payload: JSONValue, to session: String) {
@@ -258,6 +258,7 @@ public actor FakeMachine: Transport {
         if path == ["stream"] {
             watchers[key] = out
             out.yield(frame("hello", ["machineId": .string(id)]))
+            for session in order where queued[session]?.isEmpty == false { out.yield(queueNews(session)) }
         } else {
             let session = path.count > 1 ? path[1] : ""
             let after = Int64(query(request)["after"] ?? "") ?? 0
@@ -344,15 +345,11 @@ public actor FakeMachine: Transport {
         switch (method, path.first ?? "", path.count) {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
-            var capabilities: [JSONValue] = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"])
-            if let signatures = queueSampleSignatures {
-                capabilities.append("prompt-v1")
-                if signatures { capabilities.append("queue-signatures-v1") }
-            }
+            let capabilities = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities
             return (
                 200,
                 [
-                    "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": .array(capabilities),
+                    "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": value(capabilities),
                     "backends": [
                         ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
                         ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
@@ -405,29 +402,34 @@ public actor FakeMachine: Transport {
                 while from > 0, known[from].kind != .prompt { from -= 1 }
                 return (200, ["events": value(Array(known[from...])), "isFirst": .bool(from == 0), "startsInTurn": false])
             case ("GET", "queue", 3):
-                guard let signatures = queueSampleSignatures else { return nothing }
+                guard queueCapabilities.contains("prompt-v1") else { return nothing }
                 let fields = query(request)
-                let includeSignatures = signatures && fields == ["signatures": "true"]
+                let includeSignatures = queueCapabilities.contains("queue-signatures-v1") && fields == ["signatures": "true"]
                 guard fields.isEmpty || includeSignatures else { return (400, Self.refusal("invalid_request", "Unsupported queue query.")) }
-                let sample = queueSamples[id] ?? QueueSample(held: false, rows: [])
-                let prompts = sample.rows.map { row -> JSONValue in
+                let prompts = (queued[id] ?? []).map { waiting -> JSONValue in
                     var fields: [String: JSONValue] = [
-                        "id": .string(row.id), "text": .string(row.text), "queuedAt": .string(row.queuedAt), "deviceId": .null,
+                        "id": .string(waiting.prompt.id), "text": .string(waiting.prompt.text), "queuedAt": .string(waiting.queuedAt), "deviceId": .null,
                     ]
-                    if includeSignatures { fields["signatureRecorded"] = .bool(row.recorded) }
+                    if includeSignatures { fields["signatureRecorded"] = .bool(waiting.isSigned) }
                     return .object(fields)
                 }
-                return (200, ["sessionId": .string(id), "held": .bool(sample.held), "prompts": .array(prompts)])
+                return (200, ["sessionId": .string(id), "held": .bool(heldQueues.contains(id)), "prompts": .array(prompts)])
             case ("POST", "prompt", 3):
                 let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
-                if talk.summary.mode == .fix { return signed { submit(prompt, in: id) } }
-                return submit(prompt, in: id)
+                if talk.summary.mode == .fix { return signed { submit(prompt, in: id, isSigned: true) } }
+                return submit(prompt, in: id, isSigned: false)
             case ("DELETE", "queue", 4):
                 return withdraw(path[3], from: id, releasesHold: talk.summary.mode != .fix)
             case ("POST", "cancel", 3):
                 cancel(id)
                 return (200, [:])
             case ("POST", "close", 3):
+                // What waits never runs then.
+                for waiting in queued[id] ?? [] { promptReceipts[id]?[waiting.prompt.id]?.state = .withdrawn }
+                if queued.removeValue(forKey: id)?.isEmpty == false {
+                    heldQueues.remove(id)
+                    queueChanged(id)
+                }
                 cancel(id)
                 append(.closed, .null, to: id)
                 talks[id]?.summary.state = .closed
@@ -544,7 +546,19 @@ public actor FakeMachine: Transport {
         for out in watchers.values { out.yield(frame("session", value(summary))) }
     }
 
-    private func submit(_ prompt: NewPrompt, in session: String) -> (Int, JSONValue) {
+    /// What the stream of the machine says of a queue. The texts are only in the queue itself.
+    private func queueNews(_ session: String) -> Data {
+        frame("queue", [
+            "sessionId": .string(session), "held": .bool(heldQueues.contains(session)),
+            "prompts": .array((queued[session] ?? []).map { ["id": .string($0.prompt.id), "queuedAt": .string($0.queuedAt)] }),
+        ])
+    }
+
+    private func queueChanged(_ session: String) {
+        for out in watchers.values { out.yield(queueNews(session)) }
+    }
+
+    private func submit(_ prompt: NewPrompt, in session: String, isSigned: Bool) -> (Int, JSONValue) {
         if let receipt = promptReceipts[session]?[prompt.id] {
             guard receipt.text.utf8.elementsEqual(prompt.text.utf8) else {
                 return (409, Self.refusal("prompt_id_reused", "This message id was already used for another text."))
@@ -555,9 +569,10 @@ public actor FakeMachine: Transport {
             guard (queued[session]?.count ?? 0) < 20 else {
                 return (409, Self.refusal("queue_full", "Too many messages wait for this session already."))
             }
-            queued[session, default: []].append(prompt)
+            queued[session, default: []].append(Waiting(prompt: prompt, isSigned: isSigned, queuedAt: tick()))
             promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
             heldQueues.remove(session)
+            queueChanged(session)
             startNext(in: session)
             return (200, value(PromptReceipt(id: prompt.id, state: .queued)))
         }
@@ -566,19 +581,27 @@ public actor FakeMachine: Transport {
     }
 
     private func withdraw(_ id: String, from session: String, releasesHold: Bool) -> (Int, JSONValue) {
-        guard let index = queued[session]?.firstIndex(where: { $0.id == id }),
-            let prompt = queued[session]?.remove(at: index)
+        guard let index = queued[session]?.firstIndex(where: { $0.prompt.id == id }),
+            let waiting = queued[session]?.remove(at: index)
         else { return (409, Self.refusal("not_queued", "This message does not wait any more.")) }
-        promptReceipts[session, default: [:]][id] = (prompt.text, .withdrawn)
+        promptReceipts[session, default: [:]][id] = (waiting.prompt.text, .withdrawn)
         if releasesHold || queued[session]?.isEmpty == true { heldQueues.remove(session) }
+        queueChanged(session)
         if releasesHold { startNext(in: session) }
         return (200, [:])
     }
 
     private func startNext(in session: String) {
         guard turns[session] == nil, !heldQueues.contains(session), let next = queued[session]?.first else { return }
+        // It may have waited since the session asked for each step.
+        if talks[session]?.summary.mode == .fix, !next.isSigned {
+            heldQueues.insert(session)
+            queueChanged(session)
+            return
+        }
         _ = queued[session]?.removeFirst()
-        start(next, in: session)
+        queueChanged(session)
+        start(next.prompt, in: session)
     }
 
     private func start(_ prompt: NewPrompt, in session: String) {
@@ -605,7 +628,7 @@ public actor FakeMachine: Transport {
     }
 
     private func cancel(_ session: String) {
-        if queued[session]?.isEmpty == false { heldQueues.insert(session) }
+        if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) }
         turns[session]?.cancel()
         for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: "human") }
     }

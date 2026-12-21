@@ -40,11 +40,15 @@ private actor InterruptedList: Transport {
             await host.setQueueSample(in: session, signatures: signatures, held: true, rows: [
                 ("first", "The outline", false), ("second", "The review", true),
             ])
+        } else {
+            await host.set(queueCapabilities: [])
         }
         let app = try await app(with: host)
         let talk = app.machines[0].conversation(session)
         await talk.open()
         try await eventually("live conversation") { talk.link == .live && talk.machine.queueConnection != nil }
+        // The stream begins with the queues that have messages, and an open list is read again for it.
+        if signatures != nil { try await eventually("told of the queue") { talk.heldNotice != nil } }
         return Screen(host: host, app: app, talk: talk, page: WaitingMessagesModel(talk))
     }
 
@@ -72,6 +76,61 @@ private actor InterruptedList: Transport {
         page.hide()
         #expect(page.state == .unavailable)
         await screen.app.end()
+    }
+
+    /// Reads again only when the queue is said to have changed, as the screen does.
+    @MainActor private final class Reader {
+        let page: WaitingMessagesModel
+        private var key: WaitingMessagesModel.Read?
+
+        init(_ page: WaitingMessagesModel) {
+            self.page = page
+            page.show()
+        }
+
+        func sees(_ texts: [String], held: Bool, signed: Bool = false, _ what: Comment) async throws {
+            try await eventually(what) {
+                if page.read != key {
+                    key = page.read
+                    await page.load(key)
+                }
+                guard case .ready(let queue) = page.state else { return false }
+                return queue.held == held && queue.prompts.map(\.preview) == texts && queue.prompts.allSatisfy { $0.signatureRecorded == signed }
+            }
+        }
+    }
+
+    @Test(arguments: [SessionSummary.Mode.interactive, .fix]) func theListFollowsWhatIsSentTakenBackAndStopped(mode: SessionSummary.Mode) async throws {
+        let studio = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
+        let session = await studio.tell("One", mode: mode)
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        let reader = Reader(WaitingMessagesModel(talk))
+        let isFix = mode == .fix
+        try await reader.sees([], held: false, signed: isFix, "nothing waits")
+        for text in ["first", "second", "third", "fourth"] {
+            talk.draft = text
+            await talk.send()
+        }
+        try await reader.sees(["second", "third", "fourth"], held: false, signed: isFix, "three wait")
+        let second = try #require(talk.outbox.first { $0.prompt.text == "second" })
+        await talk.takeBack(second.id)
+        try await reader.sees(["third", "fourth"], held: false, signed: isFix, "one was taken back")
+        talk.draft = ""
+        #expect(talk.heldNotice == nil)
+        await talk.stop()
+        try await reader.sees(["third", "fourth"], held: true, signed: isFix, "held after the stop")
+        try await eventually("said in the conversation") { talk.heldNotice == "2 messages wait here. Sending can start them first." }
+        talk.draft = "fifth"
+        await talk.send()
+        try await reader.sees([], held: false, signed: isFix, "all of them ran")
+        try await eventually("in their order") {
+            talk.items.compactMap { if case .prompt(let text, _) = $0.row.content { text } else { nil } } == ["first", "third", "fourth", "fifth"]
+        }
+        #expect(talk.heldNotice == nil)
+        await app.end()
     }
 
     @Test func anOlderHostDoesNotTurnUnknownIntoUnsigned() async throws {
@@ -220,7 +279,7 @@ private actor InterruptedList: Transport {
         try await eventually("new stream") { await host.requests.filter { $0 == "GET /stream" }.count > opens }
         await host.letGo()
         await refresh.value
-        try await eventually("queue reconnected") { page.read != nil }
+        try await eventually("queue reconnected") { page.read != nil && screen.talk.heldNotice != nil }
         #expect(page.read != old)
         await page.load(page.read)
         if case .ready(let queue) = page.state {
@@ -246,7 +305,7 @@ private actor InterruptedList: Transport {
         try await eventually("no queue while the feed reconnects") { page.state == .unavailable && machine.queueConnection == nil }
         await host.letGo()
         await refresh.value
-        try await eventually("live after reconnect") { page.read != nil }
+        try await eventually("live after reconnect") { page.read != nil && screen.talk.heldNotice != nil }
         #expect(machine.queueConnection != connection)
         #expect(page.read != old && page.read != during)
         #expect(page.state == .loading)
@@ -276,7 +335,7 @@ private actor InterruptedList: Transport {
         await talk.open()
         let page = WaitingMessagesModel(talk)
         page.show()
-        try await eventually("initial queue") { page.read != nil }
+        try await eventually("initial queue") { page.read != nil && talk.heldNotice != nil }
         let initial = try #require(page.read)
         await page.load(initial)
         await transport.failNextList()
