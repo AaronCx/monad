@@ -526,9 +526,10 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
   of them in the signing itself; then 6 medium and 8 low ones over the fixes; then three small ones, with
   the review of the screens. The original review also flagged repeated JSON keys. The client now
   rejects ambiguous cards and mixed previews before confirmation.
-- A question can be allowed when every line of it was on screen, which is measured, and a moment after that.
+- A question can be allowed when all of its card was on screen, which is measured, and a moment after that.
   UI tests (`make uitest`, and the workflow "Look") look for it with the keyboard up, with very large letters,
-  on a phone that lies, with a long command, and when the card changes while it is open.
+  on a phone that lies, with a long command, and when the card changes while it is open. Lines of a change that
+  stay as they are can be left out of the card, which then says how many.
 - The host supports pairing, ordinary session reading and writing, and the opt-in
   [mixed workflow](mixed-sessions.md#paired-app). The remaining screens for milestones 4 and 5
   use demo fixtures. Simulator coverage does not establish live host or provider compatibility.

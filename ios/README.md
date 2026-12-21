@@ -65,9 +65,18 @@ demo enters the background.
 ## Reading a permission card
 
 In the demo, read the whole action and location before deciding. Use **Read on** for long
-cards. In a command or path, `\u{200B}` represents a zero-width space. If the text actually
-contains the characters `\u{200B}`, the card shows `\u{5C}u{200B}`. The `\u{5C}` represents
-the literal backslash. This display leaves the original card and the choice unchanged.
+cards. In a command, a path or a line of a change, `\u{200B}` represents a zero-width space. If
+the text actually contains the characters `\u{200B}`, the card shows `\u{5C}u{200B}`. The
+`\u{5C}` represents the literal backslash. This display leaves the original card and the
+choice unchanged.
+
+A letter of another alphabet in a word with Latin letters is written the same way, because it
+can look like one of them. So is a carriage return, `\u{D}`: after a backslash in a script it
+makes the next line a command of its own. The card leaves it out only where every line of a
+change has it at its end, before and after. In a command of several lines each has a number,
+and a long line goes on without one. Where lines of a change are not shown, the card says how
+many.
+
 Answer ordinary requests on the computer until the host supports phone answers.
 
 ## Try a mixed text session
