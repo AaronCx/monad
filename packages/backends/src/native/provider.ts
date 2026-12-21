@@ -157,9 +157,13 @@ export interface NativeModel {
   secrets: string[];
 }
 
-/** Bun gives up on a silent server after 300 s; the loop has its own limits. No key follows a redirect. */
+/**
+ * Bun gives up on a silent server after 300 s; the loop has its own limits. No key follows a redirect. Every call
+ * has a connection of its own: on one kept from an earlier call, Bun 1.3.10 sends the POST again by itself when it
+ * drops before the answer is whole, and the text would go to the model twice without a word.
+ */
 export const nativeProviderFetch = ((url: string, init?: RequestInit) =>
-  fetch(url, { ...init, redirect: "error", timeout: false } as RequestInit)) as typeof fetch;
+  fetch(url, { ...init, redirect: "error", timeout: false, keepalive: false } as RequestInit)) as typeof fetch;
 
 /** The model an id names. A key goes only to the base URL it is configured for, and never in the clear. */
 export function buildNativeModel(

@@ -378,8 +378,12 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
 - Step size: at most 4 MiB per step, counting text, thoughts and arguments, 1 KiB per call and 16
   characters per streamed part. Every delta is a row in the log and a server need not honor
   `maxOutputTokens`. A step over it fails the turn, and none of its calls run.
-- Retries: the SDK retries a failed request twice (408, 409, 429 and 5xx; a 410 or 400 is final). A
-  stream that fails after it started is not retried. After a failure the turn goes on only if a whole
+- Retries: the SDK retries a failed request twice (408, 409, 429, 5xx, and a connection that fails
+  before any answer; a 410 or 400 is final). A stream that fails after it started is not retried. Each
+  model call has a connection of its own (`keepalive: false` in `nativeProviderFetch`): on one kept
+  open from an earlier call, the fetch of Bun 1.3.10 sends the POST again by itself when it drops,
+  also after the answer began, and the loop glued both answers together. Bun 1.3.14 no longer does
+  (both measured on a raw socket, which `one-post.test.ts` keeps watching). After a failure the turn goes on only if a whole
   call (arguments that parse as JSON) had arrived; the failure is then logged. A call with no
   argument text at all counts as cut off and does not run. An answer the provider marks `interrupted`
   is an error.
