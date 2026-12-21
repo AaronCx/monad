@@ -315,28 +315,33 @@ const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: 
 // deliberate decision, not a flag.
 const { port } = await server.listen(flags.port, "127.0.0.1");
 bound.port = port;
-/** Whether the monadd that last wrote monadd.json still runs: one that crashed left the file behind. */
-function anotherMonaddServes(): boolean {
+/**
+ * Whether the monadd that last wrote monadd.json still runs: one that crashed left the file behind. A file that
+ * cannot be read names nobody ("unknown").
+ */
+function otherMonadd(): "none" | "runs" | "unknown" {
   let info: DaemonInfo;
   try {
     info = JSON.parse(readFileSync(daemonInfoPath(), "utf8")) as DaemonInfo;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown";
   }
-  if (!Number.isSafeInteger(info?.pid) || info.pid <= 0) return true;
+  if (!Number.isSafeInteger(info?.pid) || info.pid <= 0) return "unknown";
   try {
-    return process.kill(info.pid, 0);
+    process.kill(info.pid, 0);
+    return "runs";
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+    return (error as NodeJS.ErrnoException).code === "ESRCH" ? "none" : "runs";
   }
 }
-// Only after binding. A live discovery pid still prevents all native process reaping. It need not be
-// the old daemon, though: a particular session's lock can prove that its own runner stopped.
-const anotherMonadd = anotherMonaddServes();
-if (!anotherMonadd) {
+// Only after binding. A live discovery pid, or none that can be read, still prevents all native process reaping. A
+// live one need not be the old daemon, though: a particular session's lock can prove that its own runner stopped.
+// Without a pid to go by, each session's own runner decides.
+const other = otherMonadd();
+if (other === "none") {
   reapNativeLeftovers(scratchRoot);
 }
-const recovered = manager.recoverStates(anotherMonadd);
+const recovered = manager.recoverStates(other === "runs");
 if (recovered > 0) {
   console.log(`monadd: ${recovered} session(s) were left working by a monad that stopped; they are idle now`);
 }

@@ -456,7 +456,8 @@ it listens, monadd reads every `procs.json` and sends SIGKILL to each recorded g
 `ps -o lstart=` reports as started within 2 s of the record, so a reused pid is never killed; then
 it removes the files. POSIX only, and only with `/bin/ps`. It skips the reaping while the pid that
 `monadd.json` names is alive: that monadd's sessions are live. The files then stay for a later
-start. A pid that another process took after a crash also counts as alive, so then the reaping
+start. So they do when `monadd.json` cannot be read; the sessions themselves are still recovered then,
+each by its own runner's lock or pid. A pid that another process took after a crash also counts as alive, so then the reaping
 waits too. Recovering an individual session's status never authorizes reaping a process group.
 
 One monadd per `MONAD_HOME`. Nothing refuses a second one on another port, but the two share the
