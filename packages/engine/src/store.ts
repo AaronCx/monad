@@ -403,7 +403,12 @@ export class SessionStore {
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     try {
-      this.db.transaction(() => this.createSessionTables()).immediate();
+      const check = this.db.transaction(() => this.createSessionTables());
+      // Two processes can make the tables at once, so that takes the write lock. Once they are there the check only
+      // reads, and an open does not wait for another writer.
+      const last = this.mixed ? "mixed_projects" : "events";
+      if (this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(last)) check.deferred();
+      else check.immediate();
     } catch (error) {
       this.db.close();
       throw error;

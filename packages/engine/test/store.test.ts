@@ -241,6 +241,25 @@ describe("what waits for the disk", () => {
   });
 });
 
+test.each(["ordinary", "mixed"])("opening an %s database that has its tables waits for no writer", (kind) => {
+  const dbPath = tempDbPath();
+  const mixed = kind === "mixed";
+  const open = () => {
+    const store = new SessionStore({ dbPath, mixed });
+    stores.push(store);
+    return store;
+  };
+  open().close();
+  const writer = new Database(dbPath);
+  try {
+    writer.exec("BEGIN IMMEDIATE");
+    // It failed with "database is locked" once its 5 s wait was over.
+    expect(open().list()).toEqual([]);
+  } finally {
+    writer.close();
+  }
+}, 20_000);
+
 describe("SessionStore sessions", () => {
   test("create, get, list", () => {
     const store = openStore();
