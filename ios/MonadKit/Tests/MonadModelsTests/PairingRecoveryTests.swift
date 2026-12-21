@@ -154,6 +154,45 @@ private actor LostPairingReply: Transport {
         #expect(pairing.problem?.hasSuffix(Self.newCode) == true)
     }
 
+    /// Five minutes have passed, or somebody ended it on the computer: monadd does not know the way of a pairing any more.
+    @Test(arguments: [false, true]) func aCodeThatHasExpired(atTheDigits: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let between = Between(studio)
+        var phone = environment([studio])
+        phone.transport = { between }
+        let pairing = PairingModel(AppModel(phone))
+        let code = await studio.openPairing()
+        await between.next(atTheDigits ? "POST /pair/token" : "POST /pair", .says(404, Between.refusal("not_found")))
+        await pairing.take(code)
+        if atTheDigits {
+            guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
+            await pairing.typed()
+        }
+        #expect(pairing.step == .scan)
+        #expect(pairing.problem == "This code is not good any more. Make a new one on the computer.")
+        await pairing.take(code)
+        #expect(await between.count("POST /pair") == 1)
+        await pairing.take(studio.openPairing())
+        guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
+    }
+
+    /// For its first phone monadd listens only while a pairing is open, so then Tailscale answers alone.
+    @Test func aCodeThatHasExpiredBeforeTheFirstPhone() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let between = Between(studio)
+        var phone = environment([studio])
+        phone.transport = { between }
+        let pairing = PairingModel(AppModel(phone))
+        await between.next("POST /pair", .says(502, Between.html))
+        await pairing.take(studio.openPairing())
+        #expect(pairing.step == .asking)
+        #expect(pairing.problem == "studio.example.ts.net is not waiting for a phone now. Run \"monad device pair\" there again.")
+        pairing.again()
+        await pairing.take(studio.openPairing())
+        guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
+        #expect(pairing.problem == nil)
+    }
+
     @Test func resetWhileLookingUpTheNameCannotSaveOrDisturbTheNextAttempt() async throws {
         let studio = FakeMachine(name: "Studio")
         let app = AppModel(environment([studio]))

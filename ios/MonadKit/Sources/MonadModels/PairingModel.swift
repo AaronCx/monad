@@ -187,9 +187,16 @@ public final class PairingModel {
     }
 
     private func fail(_ error: any Error) {
+        // monadd has the routes of a pairing only while one is open, so this is its answer to a code that has run out.
+        if case MachineFailure.refused(404, "not_found", _) = error {
+            return fail(MachineFailure.refused(status: 404, code: "pairing_invalid", message: ""))
+        }
         let address = pending?.attempt.link.address.host() ?? "The computer"
         let words =
             switch error {
+            // Before its first phone monadd listens only while a pairing is open.
+            case let failure as MachineFailure where failure == .noMonadd:
+                "\(address) is not waiting for a phone now. Run \"monad device pair\" there again."
             // A server can echo the pairing secret in its message.
             case MachineFailure.refused(let status, let code, _): Words.of(.refused(status: status, code: code, message: ""), address)
             case let failure as MachineFailure: Words.of(failure, address)
