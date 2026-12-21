@@ -518,12 +518,30 @@ and its next message starts the vendor again, only once the old one has exited, 
 
 **After a crash.** At start, before it serves anything, monadd makes every session that the last monadd left
 `running` or `waiting_for_permission` idle, with one `error` event that says so (`{"message", "interrupted": <the
-status>}`), which the phone shows as a failed turn, and holds every queue that has messages. Not while the monadd
-that `monadd.json` names is alive: its sessions are live. And never for a session whose runner is another process
-that still runs: `sessions.runner_pid` is the process that set the session running or waiting for a question, so a
-monadd beside another on the same state directory leaves that one's sessions alone, whatever `monadd.json` says by
-now (a later monadd overwrites it, and removes it when it stops). A runner's process id that another program took
-since keeps its session as it is until that program ends, which is the safe side.
+status>}`), which the phone shows as a failed turn, and holds its queued messages. A live runner keeps its turn.
+
+**Reused process IDs.** Originally `sessions.runner_pid` was the only evidence left when a later daemon
+overwrote `monadd.json`. An unrelated process could inherit the ID after a reboot. New ordinary sessions still
+write the ID for compatibility. Each file-backed store takes exclusive SQLite locks in private files in
+`session-runners/` under monadd's state directory. Each file records its random identity and the pid before
+the lock is taken. Rollback journal mode keeps other readers out. Windows uses one file. On POSIX,
+closing another descriptor for the same file can release a process's locks, so the store holds two
+independent files and requires both to prove release. Keep this directory private to monadd. The locks
+assume local SQLite locking and that other code in the process does not open the lock files.
+
+An active status write gets a fresh `session_runners` claim, even for older writers that know only
+the pid. A current writer binds that claim to its locks in the same transaction. A store closing
+normally removes its unreferenced files. Recovery removes the matching files after clearing the
+last abandoned claim. A crash without a recorded claim can leave unused files.
+
+Only a read of every matching, released lock proves that runner stopped. A busy, missing or changed lock
+leaves the session alone. When `monadd.json` names a live pid, only sessions with that proof are recovered,
+and the native process sweep still waits. Without a lock claim, including older rows and stores that could
+not create one, the original pid checks apply. Reuse can still delay recovery for those rows.
+
+Recovery rechecks the claim in the transaction that records the interruption, clears the runner and holds
+the queue. A cancel of an abandoned turn clears it and holds its queue without contacting the process
+that inherited the pid. A delayed cancel cannot clear a new claim.
 
 **Who did it.** Every start, message, withdrawal, cancel and close goes into the device audit (`app_audit`) with
 the device and the session; a message also carries its device in its prompt's `_meta`. A revoked device's requests

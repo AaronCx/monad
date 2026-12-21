@@ -39,7 +39,7 @@ import {
   type PermissionPolicy,
   type PermissionPolicyHooks,
 } from "./policy.ts";
-import { LOG_READ_BATCH, type LoggedEvent, type SessionStore } from "./store.ts";
+import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type SessionRun, type SessionStore } from "./store.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
 
@@ -368,13 +368,13 @@ export interface SessionManagerOptions {
   processAlive?: (pid: number) => boolean;
 }
 
-/** Whether a process runs: one that exists and belongs to another user (EPERM) counts. */
+/** Only ESRCH proves absence. Lack of permission or an unfamiliar error cannot prove a runner stopped. */
 function processRuns(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
 
@@ -1275,11 +1275,14 @@ export class SessionManager {
   }
 
   /** The queue waits for a person: after a cancel, a turn that did not end well, a restart. */
-  private holdQueue(id: SessionId): void {
-    if (!this.store.writing.held(id)) {
+  private holdQueue(id: SessionId, run?: SessionRun): void {
+    if (run) {
+      if (!this.store.holdRunQueue(id, run)) return;
+    } else {
+      if (this.store.writing.held(id)) return;
       this.store.writing.setHeld(id, true);
-      this.changed({ sessionId: id, kind: "queue" });
     }
+    this.changed({ sessionId: id, kind: "queue" });
   }
 
   /** A person sent or took back something: a held queue goes on. `tell` says so to the observers at once. */
@@ -1298,20 +1301,28 @@ export class SessionManager {
    */
   async cancel(id: SessionId): Promise<void> {
     const session = this.live.get(id);
-    if (!session?.promptLock.held && this.runByAnother(id)) {
+    const run = this.store.sessionRun(id);
+    if (!run || run.status === "closed") return;
+    if (run.pid !== null && !this.store.ownsRun(run, this.pid)) {
+      // An abandoned turn has no local backend to cancel. Never direct this cancel to its successor.
+      if (this.runnerStopped(run)) this.finishRun(id, run, "abandonedCancel");
       return;
     }
     if (session?.promptLock.held) {
       session.cancelled = true;
     }
     if (this.store.writing.queueLength(id) > 0) {
-      this.holdQueue(id);
+      this.holdQueue(id, run);
     }
     try {
       this.policy.cancel(id);
     } finally {
       await session?.backend?.cancel();
-      this.setStatus(id, "idle");
+      // The turn may already have set itself idle while the backend acknowledged the cancel.
+      // Still notify observers of the completed cancel without writing over a successor.
+      if (!this.finishRun(id, run, "localCancel") && this.store.get(id)?.status === "idle") {
+        this.changed({ sessionId: id, kind: "status" });
+      }
     }
   }
 
@@ -1354,27 +1365,18 @@ export class SessionManager {
   /**
    * At monadd's start, before anything else runs: a session that the last monadd left running or waiting for a
    * question did not stop on its own, so it is idle now, with one error event in its log that says why (and that
-   * the turn failed), and a queue it had waits for a person. Never a session whose runner (`sessions.runner_pid`)
-   * is another process that still runs: another monadd on this state directory runs it, whatever monadd.json says
-   * by now. main.ts calls this only when the monadd that monadd.json names is not alive either. Returns how many
-   * sessions it changed.
+   * the turn failed), and a queue it had waits for a person. When discovery names a live pid, only
+   * a released lock proves that a particular session was abandoned. Leave all other sessions alone.
    */
-  recoverStates(): number {
+  recoverStates(anotherMonadd = false): number {
     let changed = 0;
-    for (const record of this.store.list()) {
-      if (this.runByAnother(record.id)) {
-        continue;
-      }
-      if (record.status === "running" || record.status === "waiting_for_permission") {
-        this.appendAndPublish(record.id, "error", {
-          message: "monad stopped while this session was working, so its turn did not finish",
-          interrupted: record.status,
-        });
-        this.setStatus(record.id, "idle");
-        changed += 1;
-      }
-      if (this.store.writing.queueLength(record.id) > 0) {
-        this.holdQueue(record.id);
+    for (const { id } of this.store.list()) {
+      const run = this.store.sessionRun(id);
+      if (!run || (anotherMonadd && run.proof === null)) continue;
+      if (run.status === "running" || run.status === "waiting_for_permission") {
+        if (this.runnerStopped(run) && this.finishRun(id, run, "recovery")) changed += 1;
+      } else if (!anotherMonadd && this.store.writing.queueLength(id) > 0) {
+        this.holdQueue(id, run);
       }
     }
     return changed;
@@ -1750,7 +1752,10 @@ export class SessionManager {
     payload: unknown,
     alongside?: () => void,
   ): EventRecord {
-    const event = this.store.append(id, kind, payload, alongside);
+    return this.publishCommitted(this.store.append(id, kind, payload, alongside));
+  }
+
+  private publishCommitted(event: EventRecord): EventRecord {
     // An event that a subscriber, watcher or observer appends while another is handed out goes to everyone
     // after that one, not in the middle of it: the outermost call hands out every event in the order of the log.
     this.toPublish.push(event);
@@ -1790,10 +1795,19 @@ export class SessionManager {
     this.changed({ sessionId: id, kind: "event", event });
   }
 
-  /** Whether another process that still runs set this session running or waiting: another monadd's turn. */
-  private runByAnother(id: SessionId): boolean {
-    const runner = this.store.writing.runner(id);
-    return runner !== undefined && runner !== this.pid && this.processAlive(runner);
+  /** A claim needs positive evidence of release. Older rows have only the process id. */
+  private runnerStopped(run: SessionRun): boolean {
+    if (run.proof !== null) return this.store.releasedRun(run);
+    return run.pid === null || run.pid === this.pid || !this.processAlive(run.pid);
+  }
+
+  private finishRun(id: SessionId, run: SessionRun, reason: RunEnd): boolean {
+    const result = this.store.finishRun(id, run, reason);
+    if (!result) return false;
+    if (result.event) this.publishCommitted(result.event);
+    this.changed({ sessionId: id, kind: "status" });
+    if (result.held) this.changed({ sessionId: id, kind: "queue" });
+    return true;
   }
 
   /** Sets a session's status, with this monadd as its runner while it runs or waits, and tells the observers. */
