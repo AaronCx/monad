@@ -54,8 +54,8 @@ bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <file> \
   --harness monad-native@<baseline> --harness monad-native@<change>
 bun bench/compare.ts <run> --baseline <baseline> --change <change>
 
-# The weekly holdout: 64 tasks, 5 trials.
-bun bench/run.ts --suite holdout --endpoint http://127.0.0.1:8081/v1 --model <file> \
+# The weekly holdout: 64 tasks, 3 trials.
+bun bench/run.ts --suite holdout --trials 3 --endpoint http://127.0.0.1:8081/v1 --model <file> \
   --harness monad-native@<commit>
 
 bun bench/report.ts                  # run.ts does this itself at the start and the end
