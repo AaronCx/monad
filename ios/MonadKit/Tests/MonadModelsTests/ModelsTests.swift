@@ -764,6 +764,21 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// Someone at the computer said no, and the news of it is still on its way, so the card can be answered here.
+    @Test func aYesThatComesTooLate() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.keep("question-settled")
+        await studio.answerAtTheComputer(question.question.key, yes: false)
+        #expect(app.questions == [question])
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == "Tidy up: this was answered already on Studio, so your yes did not count.")
+        #expect(app.questions.isEmpty)
+        #expect(await between.count("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)") == 1)
+        await app.end()
+    }
+
     private static let perhaps = "Tidy up: This was answered already, perhaps by your first try. Check the conversation."
 
     /// The computer took the first yes, and the phone never heard of it. The second one must not say that it did not count.
