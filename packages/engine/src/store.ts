@@ -1184,6 +1184,17 @@ export class SessionStore {
     return result.changes === 1;
   }
 
+  /** End our wait between turns only if the session still belongs to this runner and is still waiting. */
+  clearPermissionWait(id: SessionId, runnerPid: number): boolean {
+    const result = this.db
+      .query(
+        `UPDATE sessions SET status = 'idle', runner_pid = NULL, updated_at = $updatedAt
+         WHERE id = $id AND status = 'waiting_for_permission' AND runner_pid = $runnerPid`,
+      )
+      .run({ id, runnerPid, updatedAt: new Date().toISOString() });
+    return result.changes === 1;
+  }
+
   /** Sets a session's status, and with it the process that runs it (`runnerPid`, null when none does). */
   setStatus(id: SessionId, status: SessionStatus, runnerPid: number | null = null): void {
     const result = this.db

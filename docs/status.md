@@ -923,8 +923,14 @@ in `packages/engine/test/held-questions.test.ts` and, in two real terminals, in
 
 An independent security review found no approval that no attached client gave, and no loss in who
 decides. Fixed from it: a cancel or a hold whose log entry cannot be written no longer leaves the
-agent waiting or a question behind. Three things it named stay open, all older than this change and
-rare, for a later change to how monad follows the life of a vendor process:
+agent waiting or a question behind.
+
+A later fix in `SessionManager` covers a background task that asks between turns. Answering the
+last held question used to leave an idle session reading `running`. Now it returns to `idle` and
+clears the runner in the same update, so recovery finds no interrupted turn. A live turn resumes
+as before. Reopening the vendor session to switch modes does not count as a turn.
+
+Two issues from that review remain open:
 
 - When the vendor process ends by itself while a client is asked, the question stays open, and comes
   back when that client disconnects, until a cancel or the next answer. Ending it with every failed
@@ -932,8 +938,6 @@ rare, for a later change to how monad follows the life of a vendor process:
   waits for its answer.
 - The vendor adapter can withdraw a question (`$/cancel_request`), and monad ignores that: the question
   stays open until it is answered or the turn is cancelled.
-- A question the vendor asks while no turn runs (a background task), once answered, leaves the idle
-  session reading `running` until the next turn.
 
 ### The CLI and `HTTP_PROXY` (after the unit, branch `r1/cli-proxy`)
 

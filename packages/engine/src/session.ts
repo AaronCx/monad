@@ -252,24 +252,28 @@ export type BackendFactory = (
   signal: AbortSignal,
 ) => Promise<SessionBackend> | SessionBackend;
 
-/** Try-lock mutex: one prompt in flight per session, a second one errors. */
+/** A turn and a mode switch that reopens the backend exclude each other. Only the turn runs a prompt. */
 class PromptLock {
-  private taken = false;
+  private owner?: "turn" | "reopen";
 
   get held(): boolean {
-    return this.taken;
+    return this.owner !== undefined;
   }
 
-  tryAcquire(): boolean {
-    if (this.taken) {
+  get inTurn(): boolean {
+    return this.owner === "turn";
+  }
+
+  tryAcquire(owner: "turn" | "reopen"): boolean {
+    if (this.held) {
       return false;
     }
-    this.taken = true;
+    this.owner = owner;
     return true;
   }
 
   release(): void {
-    this.taken = false;
+    this.owner = undefined;
   }
 }
 
@@ -489,6 +493,14 @@ export class SessionManager {
         this.appendAndPublish(id, "permission_resolved", { ...response, ...meta });
       },
       setStatus: (id, status) => {
+        // The last held answer resumes a turn only if one is still running. A vendor can ask
+        // between turns too. Clear only our own wait, leaving a session that moved on alone.
+        if (status === "running" && !this.live.get(id)?.promptLock.inTurn) {
+          if (this.store.clearPermissionWait(id, this.pid)) {
+            this.changed({ sessionId: id, kind: "status" });
+          }
+          return;
+        }
         this.setStatus(id, status);
       },
       nextClient: (id, asked) => {
@@ -733,7 +745,7 @@ export class SessionManager {
       ? await session.backendStarting.catch(() => undefined)
       : undefined;
     const lock = session && backend?.needsReopenFor?.(mode) === true ? session.promptLock : undefined;
-    if (lock && !lock.tryAcquire()) {
+    if (lock && !lock.tryAcquire("reopen")) {
       throw new Error(
         `cannot switch session ${id} to ${mode} while a turn is running: the vendor session has to be opened again for that mode`,
       );
@@ -970,7 +982,7 @@ export class SessionManager {
     if (client) {
       this.markActive(id, client);
     }
-    if (!session.promptLock.tryAcquire()) {
+    if (!session.promptLock.tryAcquire("turn")) {
       throw new RequestError(
         PROMPT_IN_FLIGHT_ERROR_CODE,
         "a prompt is already in flight for this session; wait for the turn to end",
@@ -1020,7 +1032,7 @@ export class SessionManager {
       }
       return { state: "queued" };
     }
-    session.promptLock.tryAcquire();
+    session.promptLock.tryAcquire("turn");
     this.releaseHold(id, false);
     const params = phonePrompt(id, prompt);
     this.startTurn(id, session, () => this.appendAndPublish(id, "prompt", params), params).catch(() => {
@@ -1229,7 +1241,7 @@ export class SessionManager {
       }
     }
     const next = head;
-    session.promptLock.tryAcquire();
+    session.promptLock.tryAcquire("turn");
     const params = phonePrompt(id, next);
     try {
       this.startTurn(
