@@ -112,6 +112,7 @@ public struct MixedPreview: Sendable, CustomStringConvertible, CustomReflectable
             guard data.count <= 300_000,
                 let wire = try? decoder.decode(Self.self, from: data),
                 let received = try? decoder.decode(JSONValue.self, from: data),
+                JSONText.keptAllFields(data, decoded: received),
                 let known = try? decoder.decode(JSONValue.self, from: JSONEncoder().encode(wire)),
                 received == known, UUID(uuidString: wire.confirmation) != nil,
                 (1...300_000).contains(wire.expiresInMs),
@@ -146,19 +147,7 @@ public struct MixedPreview: Sendable, CustomStringConvertible, CustomReflectable
 
     /// Checks the destination from the catalog and, when sharing a turn, the selected answer shown on the phone.
     public func matches(destination: MixedDestination, selectedAnswer: String?) -> Bool {
-        guard self.destination.name.utf8.elementsEqual(destination.name.utf8),
-            self.destination.backend.utf8.elementsEqual(destination.backend.utf8),
-            self.destination.model.utf8.elementsEqual(destination.model.utf8),
-            self.destination.transport == destination.transport
-        else { return false }
-
-        switch (self.destination.configuredScope, destination.configuredScope) {
-        case (nil, nil): break
-        case (let preview?, let catalog?):
-            guard preview.kind == catalog.kind, preview.label.utf8.elementsEqual(catalog.label.utf8) else { return false }
-        default: return false
-        }
-
+        guard self.destination.matches(destination) else { return false }
         guard shareTurn != nil else { return selectedAnswer == nil }
         guard let selectedAnswer, let selectedContext = outgoing.selectedContext else { return false }
         return selectedContext.utf8.elementsEqual(selectedAnswer.utf8)

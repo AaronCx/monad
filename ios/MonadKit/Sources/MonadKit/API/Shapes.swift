@@ -259,14 +259,22 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     }
 
     /// Whether all that an answer would allow can be shown.
-    public var isWhole: Bool { cut != true && missing == nil && !hasMore && saysSomething }
+    public var isWhole: Bool { cut != true && missing == nil && !hasMore && hasCompleteAction }
 
-    /// An empty command, or a change of nothing, is a question that lost what it was about.
-    private var saysSomething: Bool {
+    /// Every supplied action detail must be readable, even when there is also a command.
+    private var hasCompleteAction: Bool {
         func isBlank(_ text: String) -> Bool { Exact.shown(text).allSatisfy(\.isWhitespace) }
-        if let command { return !isBlank(command) }
-        if let changes { return !changes.isEmpty && changes.allSatisfy { !isBlank($0.path) } }
-        return !isBlank(title)
+        guard !isBlank(title), !isBlank(folder) else { return false }
+        if let command, isBlank(command) { return false }
+        if let changes, changes.isEmpty || changes.contains(where: { isBlank($0.path) }) { return false }
+        if let paths, paths.contains(where: isBlank) { return false }
+
+        switch kind {
+        case .execute: return command != nil
+        case .edit: return changes != nil
+        case nil, .read, .search, .fetch, .other: return true
+        default: return false
+        }
     }
 
     /// The one way to say yes that a phone has: once. Nil when the question offers none, when it offers several, because
@@ -286,9 +294,14 @@ public struct QuestionCard: Codable, Hashable, Sendable {
 
     init(reading card: String) throws {
         let data = Data(card.utf8)
+        let fields = try JSONText.read(JSONValue.self, from: data)
+        guard JSONText.keptAllFields(data, decoded: fields) else {
+            // Even a denial is ambiguous if the computer reads different choices.
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Ambiguous question card"))
+        }
         if let exact = try? JSONDecoder().decode(Self.self, from: data) {
             self = exact
-            hasMore = try !Self.isKnown(JSONDecoder().decode(JSONValue.self, from: data))
+            hasMore = !isKnown(fields)
         } else {
             self = try JSONText.read(Self.self, from: data)
             hasMore = true
@@ -296,11 +309,14 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     }
 
     /// Whether every field of it, and of its changes and choices, is one that this version reads.
-    private static func isKnown(_ card: JSONValue) -> Bool {
+    private func isKnown(_ card: JSONValue) -> Bool {
         func has(_ value: JSONValue, only known: Set<String>) -> Bool { known.isSuperset(of: (value.object ?? [:]).keys) }
+        let choiceKinds: Set<Choice.Kind> = [.allowOnce, .allowAlways, .rejectOnce, .rejectAlways]
         return has(card, only: Set(CodingKeys.allCases.map(\.rawValue)))
+            && ["kind", "command", "changes", "paths"].allSatisfy { card[$0] != .null }
             && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new"]) }
             && (card["choices"]?.array ?? []).allSatisfy { has($0, only: ["id", "name", "kind"]) }
+            && choices.allSatisfy { choiceKinds.contains($0.kind) }
     }
 }
 

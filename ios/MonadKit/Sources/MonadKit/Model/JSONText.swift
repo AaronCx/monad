@@ -8,6 +8,33 @@ enum JSONText {
     /// What stands where something was left out.
     static let left = "[...]"
 
+    /// A decoder can silently discard repeated keys, even when one uses a Unicode escape.
+    /// In already decoded UTF-8 JSON each colon outside a string introduces exactly one member.
+    /// No such member may disappear from a message that someone is asked to sign.
+    static func keptAllFields(_ data: Data, decoded: JSONValue) -> Bool {
+        func count(_ value: JSONValue) -> Int {
+            switch value {
+            case .object(let fields): fields.values.reduce(fields.count) { $0 + count($1) }
+            case .array(let items): items.reduce(0) { $0 + count($1) }
+            default: 0
+            }
+        }
+        var quoted = false
+        var escaped = false
+        var fields = 0
+        for byte in data {
+            if byte == 0 { return false }
+            if escaped { escaped = false; continue }
+            switch byte {
+            case UInt8(ascii: "\""): quoted.toggle()
+            case UInt8(ascii: "\\") where quoted: escaped = true
+            case UInt8(ascii: ":") where !quoted: fields += 1
+            default: break
+            }
+        }
+        return !quoted && fields == count(decoded)
+    }
+
     static func read<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         // JavaScript writes whole pairs as they are, and only a half as an escape. A list would lose the item with it.
         let data = ["\\ud", "\\uD"].contains { data.range(of: Data($0.utf8)) != nil } ? mended(data) : data

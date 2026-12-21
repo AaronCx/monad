@@ -69,7 +69,9 @@ public struct LineDiff: Hashable, Sendable {
                 || middle.contains { $0.kind == .same && before[$0.old! - 1].end != after[$0.new! - 1].end })
         added = all.count { $0.kind == .added }
         removed = all.count { $0.kind == .removed }
-        if skipped > 0 {
+        // An unknown offset can still arrive in a card that the phone can only deny.
+        // Use relative lines if absolute numbers or their combined hunk id would overflow.
+        if skipped > 0, skipped <= Int.max / 3 - max(before.count, after.count) {
             for index in all.indices {
                 all[index].old = all[index].old.map { $0 + skipped }
                 all[index].new = all[index].new.map { $0 + skipped }

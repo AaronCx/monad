@@ -259,8 +259,10 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(!preview.matches(destination: destination, selectedAnswer: "Cafe\u{0301}"))
         #expect(!preview.matches(destination: destination, selectedAnswer: "Different answer"))
         #expect(!preview.matches(destination: destination, selectedAnswer: nil))
+        #expect(destination.matches(destination))
         for changed in destinations.dropFirst() {
             #expect(!preview.matches(destination: changed, selectedAnswer: "Caf\u{00e9}"))
+            #expect(!destination.matches(changed))
         }
     }
 
@@ -294,6 +296,8 @@ final class Counter: Transport, @unchecked Sendable {
             (#""expiresInMs":"#, #""extra":true,"expiresInMs":"#),
             (#""role":"#, #""selectedContext":"hidden","role":"#),
             (#""role":"#, #""roleChanged":"draft","role":"#),
+            (#""instruction":"Draft""#, #""instruction":"Draft","instruct\u0069on":"Hidden""#),
+            (#""model":"small""#, #""model":"small","model":"other""#),
             (#""Draft""#, #""Changed""#),
             (#""local""#, #""remote""#),
             (#""Draft""#, #""\ud800""#),
@@ -435,10 +439,33 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try verified(counter.requests[1], nonce: Self.other)["note"] == nil)
     }
 
+    @Test func anUnrepresentableChangeOffsetStillLetsThePersonDeny() throws {
+        for skipped in [Int.max, Int.max / 2] {
+            let card = try QuestionCard(
+                reading: #"{"title":"Edit","folder":"/w","changes":[{"path":"a","old":"a","new":"b","skipped":\#(skipped)}],"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
+            #expect(card.allowOnce == nil)
+            #expect(card.reject?.id == "n")
+            let change = try #require(card.changes?.first)
+            let hunk = try #require(LineDiff(change).hunks.first)
+            #expect(hunk.lines.compactMap(\.old) == [1])
+            #expect(hunk.lines.compactMap(\.new) == [1])
+            #expect(hunk.id > 0)
+        }
+    }
+
     /// What was not shown cannot be allowed. It can be denied.
     @Test(arguments: [
         #""arguments":{"force":true},"#, #""missing":"2 of 3 files","#, #""cut":true,"#, #""reason":"half \ud83d","#,
         #""changes":[{"path":"a","new":"b","mode":"755"}],"#,
+        #""kind":"unfamiliar","command":"echo example","#,
+        #""kind":"execute","#, #""kind":"edit","#,
+        #""kind":"execute","changes":[{"path":"a","new":"b"}],"#,
+        #""kind":"edit","command":"echo example","#,
+        #""kind":"edit","command":" ","changes":[{"path":"a","new":"b"}],"#,
+        #""command":"echo example","changes":[],"#,
+        #""command":"echo example","changes":[{"path":"a","new":"b"},{"path":" ","new":"c"}],"#,
+        #""command":"echo example","paths":["a"," "],"#,
+        #""kind":null,"#, #""command":null,"#, #""changes":null,"#, #""paths":null,"#,
     ]) func aCardThatIsNotWholeCannotBeAllowed(more: String) async throws {
         let choices = #""choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#
         let whole = try QuestionCard(reading: #"{"title":"x","folder":"/w","# + choices)
@@ -452,12 +479,54 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(counter.requests.isEmpty)
     }
 
+    @Test(arguments: [
+        "",
+        #""kind":"fetch","#,
+        #""kind":"execute","command":"echo example","paths":["a"],"#,
+        #""kind":"edit","changes":[{"path":"a","old":null,"new":""},{"path":"b","old":"before","new":"after"}],"#,
+        #""command":"echo example","changes":[{"path":"a","new":"b"}],"#,
+    ]) func aCompleteActionCanBeAllowed(more: String) throws {
+        let card = try QuestionCard(
+            reading: #"{"title":"Example","folder":"/w",\#(more)"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
+        #expect(card.allowOnce?.id == "y")
+        #expect(card.reject?.id == "n")
+    }
+
+    @Test func aCardWithAnUnfamiliarChoiceCanOnlyBeDenied() async throws {
+        let question = Question(
+            key: "q", sessionId: "s", seq: 1, askedAt: "",
+            card: #"{"title":"Example","folder":"/w","choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"},{"id":"u","name":"New","kind":"unfamiliar"}]}"#,
+            nonce: Self.nonce)
+        let card = try question.readCard()
+        #expect(card.allowOnce == nil)
+        #expect(card.reject?.id == "n")
+        let yes = try #require(card.choices.first { $0.kind == .allowOnce })
+        let counter = Counter()
+        await #expect(throws: MachineFailure.self) { try await client(counter).answer(question, with: yes) }
+        #expect(counter.requests.isEmpty)
+    }
+
     /// With one id for both, a no would be a yes.
     @Test func choicesThatCannotBeToldApartAreNone() throws {
         let card = try QuestionCard(
             reading: #"{"title":"x","folder":"/w","choices":[{"id":"1","name":"Yes","kind":"allow_once"},{"id":"1","name":"No","kind":"reject_once"}]}"#)
         #expect(card.allowOnce == nil)
         #expect(card.reject == nil)
+    }
+
+    @Test func duplicateQuestionFieldsCanNeverBeSigned() async throws {
+        let valid = #"{"title":"a:b \"x:y\" \\","folder":"/w","choices":[{"id":"n","name":"No","kind":"reject_once"}]}"#
+        let reject = try #require(try QuestionCard(reading: valid).reject)
+        for card in [
+            valid.replacing(#""folder":"#, with: #""fold\u0065r":"/other","folder":"#),
+            valid.replacing(#""id":"#, with: #""id":"y","id":"#),
+        ] {
+            let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: card, nonce: Self.nonce)
+            #expect(throws: DecodingError.self) { try question.readCard() }
+            let counter = Counter()
+            await #expect(throws: MachineFailure.self) { try await client(counter).answer(question, with: reject) }
+            #expect(counter.requests.isEmpty)
+        }
     }
 
     /// The number of a question is for one signature. After a lost answer, or a long time, it takes a new one.
