@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { throws } from "node:assert/strict";
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
@@ -683,6 +684,106 @@ test("a second handle in this process cannot recover a live claim", async () => 
   } finally {
     other.close();
   }
+});
+
+test("a turn that runs in another process is read, never recovered, cancelled or doubled, and keeps its answer", async () => {
+  const id = await start();
+  // The claims of this process would hide the check of the other one's pid: a second Bun runs the turn.
+  const other = Bun.spawn([process.execPath, "--no-env-file", "--no-install", "-e", `
+    import { MixedSessions, SessionStore } from "@aaroncx/engine";
+    const store = new SessionStore({ dbPath: process.env.DB, mixed: true });
+    const info = { name: "local", model: "m", backend: "native:openai-compatible/m", transport: "loopback" };
+    const answer = async () => {
+      console.log("sent");
+      for await (const _ of process.stdin) break;
+      return { stopReason: "end_turn", text: "from the other process" };
+    };
+    const sessions = new MixedSessions(store, Object.assign(() => ({ info, prepare: () => answer }), { list: () => [info] }));
+    await sessions.turn(process.env.ID, { destination: "local", role: "drafter", text: "over there" });
+    store.close();
+    process.exit(0);
+  `], {
+    cwd: import.meta.dir,
+    env: { ...process.env, DB: join(dir, "mixed.db"), ID: id, MONAD_HOME: dir },
+    stdin: "pipe", stdout: "pipe", stderr: "inherit",
+  });
+  try {
+    const { value } = await other.stdout.getReader().read();
+    expect(new TextDecoder().decode(value)).toStartWith("sent");
+    sessions.recover();
+    expect(sessions.show(id).session).toEqual({ id, status: "running" });
+    expect(sessions.hostSessions().sessions).toMatchObject([{ id, status: "running" }]);
+    expect((await turn(id, draft)).status).toBe(409);
+    expect((await control("POST", `/v1/mixed/${id}/preview`, draft)).status).toBe(409);
+    expect((await control("POST", `/v1/mixed/${id}/cancel`)).status).toBe(409);
+    expect(sessions.show(id).events.map(({ kind }) => kind)).toEqual(["session_created", "prompt"]);
+    expect(requests).toHaveLength(0);
+    other.stdin.write("answer\n");
+    await other.stdin.end();
+    expect(await other.exited).toBe(0);
+    const { session, events } = sessions.show(id);
+    expect(session.status).toBe("idle");
+    expect(events.at(-1)).toMatchObject({ kind: "turn_ended", payload: { text: "from the other process" } });
+  } finally {
+    other.kill("SIGKILL");
+    await other.exited;
+  }
+}, 30_000);
+
+test("every end of a turn names its own prompt", async () => {
+  const id = await start();
+  const paused = Promise.withResolvers<Response>();
+  closing = async () => paused.resolve(result("late"));
+  const answers = [() => result(DRAFT), () => result("half", "length"), () => new Response("", { status: 500 }), () => paused.promise];
+  for (const [index, answer] of answers.entries()) {
+    reply = answer;
+    const running = turn(id, draft);
+    if (index === answers.length - 1) {
+      await waitFor(() => requests.length === answers.length, "the held call");
+      sessions.cancel(id);
+      paused.resolve(result("late"));
+    }
+    await running;
+  }
+  const ends = sessions.show(id).events.slice(1);
+  expect(ends.map(({ kind }) => kind)).toEqual(["prompt", "turn_ended", "prompt", "turn_ended", "prompt", "error", "prompt", "turn_ended"]);
+  for (let at = 0; at < ends.length; at += 2) {
+    expect(ends[at + 1]?.payload).toMatchObject({ _meta: { "monad.mixed": { promptSeq: ends[at]?.seq } } });
+  }
+});
+
+test("an answer is dropped when its prompt is no longer the last word of the log", async () => {
+  const id = await start();
+  const paused = Promise.withResolvers<Response>();
+  closing = async () => paused.resolve(result("late"));
+  reply = () => paused.promise;
+  const running = sessions.turn(id, draft);
+  await waitFor(() => requests.length === 1, "the held call");
+  // As another daemon would that took the session over and gave it back.
+  store.append(id, "mixed_cancelled", null);
+  paused.resolve(result("an answer to nothing"));
+  await expect(running).rejects.toThrow("ownership changed");
+  expect(sessions.show(id).session.status).toBe("idle");
+  const { events } = sessions.show(id);
+  expect(events.map(({ kind }) => kind)).toEqual(["session_created", "prompt", "mixed_cancelled", "error"]);
+  expect(JSON.stringify(events)).not.toContain("an answer to nothing");
+});
+
+test("the mixed database has no search index, and the ordinary one has", async () => {
+  await sessions.turn(await start(), draft);
+  const ordinary = join(dir, "ordinary.db");
+  new SessionStore({ dbPath: ordinary }).close();
+  const tables = (path: string) => {
+    const db = new Database(path, { readonly: true });
+    try {
+      return db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(({ name }) => name);
+    } finally {
+      db.close();
+    }
+  };
+  const index = ["search_fts", "session_repos", "index_state"];
+  expect(tables(ordinary)).toEqual(expect.arrayContaining(index));
+  expect(tables(join(dir, "mixed.db")).filter((name) => index.includes(name) || name.startsWith("search"))).toEqual([]);
 });
 
 test.each(["show", "appEvents"] as const)("%s reads the status and turn events from one snapshot", async (method) => {
