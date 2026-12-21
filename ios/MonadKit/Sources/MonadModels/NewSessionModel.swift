@@ -9,18 +9,40 @@ public final class NewSessionModel {
         public var backend: String
         public var choice: ModelChoice?
         public var name: String
-        /// It runs on the computer itself, and costs nothing.
-        public var isLocal: Bool
+        /// A built-in provider can also send messages to a remote endpoint.
+        public var isNative: Bool { backend.hasPrefix("native:") }
         public var isReady: Bool
         public var id: String { "\(backend) \(choice?.id ?? "")" }
     }
 
     public var text = ""
+    private var selectedMachine: MachineModel?
     public var machine: MachineModel? {
-        didSet { if machine?.id != oldValue?.id { Task { await load() } } }
+        get { selectedMachine }
+        set {
+            guard selectedMachine !== newValue else { return }
+            selectedMachine = newValue
+            project = nil
+            choseProject = false
+            model = nil
+            isFix = false
+            inItsOwnCopy = true
+            loading = UUID()
+            problem = nil
+            let change = loading
+            Task {
+                guard loading == change else { return }
+                await load()
+            }
+        }
     }
     /// Nil for a chat without a project.
-    public var project: Project?
+    public var project: Project? {
+        didSet { choseProject = true }
+    }
+    /// Choosing "No project" is a choice, even while the list is still loading.
+    @ObservationIgnored private var choseProject = false
+    private var loading: UUID? = UUID()
     public var model: ModelItem? {
         didSet { if let efforts = model?.choice?.efforts, !efforts.contains(effort ?? "") { effort = efforts.last } else if model?.choice?.efforts?.isEmpty ?? true { effort = nil } }
     }
@@ -32,36 +54,51 @@ public final class NewSessionModel {
     public private(set) var isBusy = false
 
     private let app: AppModel
-    /// The same for every try, so that a session is not started twice when an answer is lost.
-    private var prompt = NewPrompt(text: "")
+    /// Only an identical request on the same pairing can reuse an id after a lost reply.
+    private var attempt: (computer: ObjectIdentifier, request: NewSession)?
 
     public init(_ app: AppModel, machine: MachineModel? = nil) {
         self.app = app
-        self.machine = machine ?? app.machines.first { $0.id == app.filter } ?? app.machines.first { $0.reach.isOnline } ?? app.machines.first
+        // The sheet awaits the initial load. Only a subsequent computer selection schedules another one.
+        selectedMachine = machine ?? app.machines.first { $0.id == app.filter } ?? app.machines.first { $0.reach.isOnline } ?? app.machines.first
     }
 
     public var machines: [MachineModel] { app.machines }
     public var projects: [Project] { (machine?.projects ?? []).sorted { ($0.lastSessionAt ?? "", $1.name) > ($1.lastSessionAt ?? "", $0.name) } }
+    public var projectUnavailable: Bool {
+        guard let project else { return false }
+        return !projects.contains { $0.id == project.id }
+    }
 
     public var models: [ModelItem] {
         (machine?.info?.backends ?? []).flatMap { backend in
-            let isLocal = backend.id.hasPrefix("native:")
             let isReady = [.ready, .unknown].contains(backend.state)
             let choices = backend.models ?? []
-            if choices.isEmpty { return [ModelItem(backend: backend.id, choice: nil, name: backend.name, isLocal: isLocal, isReady: isReady)] }
-            return choices.map { ModelItem(backend: backend.id, choice: $0, name: $0.name, isLocal: isLocal, isReady: isReady) }
+            if choices.isEmpty { return [ModelItem(backend: backend.id, choice: nil, name: backend.name, isReady: isReady)] }
+            return choices.map { ModelItem(backend: backend.id, choice: $0, name: $0.name, isReady: isReady) }
         }
     }
 
     public func load() async {
-        await machine?.loadProjects()
-        if machine?.info == nil { await machine?.refresh() }
-        if !projects.contains(where: { $0.id == project?.id }) { project = projects.first }
-        if !models.contains(where: { $0.id == model?.id }) { model = models.first { $0.isReady } }
+        guard let selected = machine else { return }
+        let request = UUID()
+        loading = request
+        await selected.loadProjects()
+        if selected.info == nil { await selected.refresh() }
+        guard loading == request, machine === selected, app.machine(selected.id) === selected else { return }
+        if !choseProject { project = projects.first }
+        if projectUnavailable {
+            isFix = false
+            inItsOwnCopy = true
+        }
+        if model == nil { model = models.first { $0.isReady } }
+        loading = nil
     }
 
     public var canStart: Bool {
-        !isBusy && model?.isReady == true && machine?.reach.isOnline == true && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard loading == nil, let machine, app.machine(machine.id) === machine, !machine.isKeyGone, let model,
+            models.contains(model), !projectUnavailable else { return false }
+        return !isBusy && model.isReady && machine.reach.isOnline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (!isFix || project != nil)
     }
 
@@ -71,13 +108,24 @@ public final class NewSessionModel {
         (isBusy, problem) = (true, nil)
         defer { isBusy = false }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if prompt.text != text { prompt = NewPrompt(text: text) }
-        let new = NewSession(
+        var new = NewSession(
             projectId: project?.id, backend: model.backend, model: model.choice?.id, effort: effort, mode: isFix ? .fix : .interactive,
-            ownCopy: project != nil && (isFix || inItsOwnCopy), prompt: prompt)
+            ownCopy: project != nil && (isFix || inItsOwnCopy), prompt: NewPrompt(text: text))
+        if let attempt, attempt.computer == ObjectIdentifier(machine) {
+            var retry = new
+            retry.prompt.id = attempt.request.prompt.id
+            if retry == attempt.request, retry.prompt.text.utf8.elementsEqual(attempt.request.prompt.text.utf8) { new = retry }
+        }
+        attempt = (ObjectIdentifier(machine), new)
         switch await machine.start(new) {
         case .success(let summary): return SessionItem(summary: summary, machineId: machine.id, machine: machine.name, isReachable: true)
         case .failure(let failure):
+            if case .refused(_, let code, _) = failure,
+                ["start_failed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)
+            {
+                // The computer records these refusals against this id. A deliberate new Start can try again.
+                attempt = nil
+            }
             problem = Words.of(failure, machine.name)
             return nil
         }

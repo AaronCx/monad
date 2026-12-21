@@ -36,6 +36,7 @@ struct NewSessionScreen: View {
                     }
                 }
                 section("Project") {
+                    if new.projectUnavailable { ProblemLine(text: "This project is unavailable. Choose another project or No project.") }
                     VStack(spacing: 0) {
                         ForEach(new.projects) { project in
                             choice(project.name, project.branch ?? "", "folder", isOn: new.project?.id == project.id) { new.project = project }
@@ -51,9 +52,13 @@ struct NewSessionScreen: View {
                 section("Model") {
                     Flow {
                         ForEach(new.models) { model in
-                            Button { new.model = model } label: { Chip(text: model.name, symbol: model.isLocal ? "house" : nil, isOn: new.model?.id == model.id) }
+                            Button { new.model = model } label: { Chip(text: Exact.shown(model.name), isOn: new.model?.id == model.id) }
                                 .disabled(!model.isReady).opacity(model.isReady ? 1 : 0.5)
                         }
+                    }
+                    if let model = new.model, let machine = new.machine {
+                        Text(verbatim: "\(Exact.shown(machine.name)) · \(Exact.shown(model.backend))").font(.fact).foregroundStyle(Look.quiet)
+                        Text("The computer chooses the endpoint. It may send messages and session context to a remote provider.").font(.footnote).foregroundStyle(Look.quiet)
                     }
                     if let efforts = new.model?.choice?.efforts, !efforts.isEmpty {
                         Flow {
@@ -64,14 +69,14 @@ struct NewSessionScreen: View {
                 }
                 section("Permissions") {
                     VStack(spacing: 0) {
-                        mode("Ask me", "It asks before it changes a file or runs a command.", isOn: !new.isFix) { new.isFix = false }
-                        if new.project != nil {
+                        mode("Ask me", "The computer’s permission rules apply. Answer any requests on the computer.", isOn: !new.isFix) { new.isFix = false }
+                        if new.project != nil, !new.projectUnavailable {
                             Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
-                            mode("Fix by itself", "It changes files in its own copy without asking, and asks about commands.", isOn: new.isFix) { new.isFix = true }
+                            mode("Fix by itself", "It can change files in its own copy without asking. Check the computer for permission requests.", isOn: new.isFix) { new.isFix = true }
                         }
                     }
                     .card()
-                    if !new.isFix, new.project != nil {
+                    if !new.isFix, new.project != nil, !new.projectUnavailable {
                         Toggle(isOn: $new.inItsOwnCopy) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("In its own copy").foregroundStyle(Look.ink)
@@ -86,6 +91,7 @@ struct NewSessionScreen: View {
             .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .disabled(new.isBusy)
         .background { Look.page.ignoresSafeArea() }
         .bottomBar {
             VStack(spacing: Look.Gap.small) {
