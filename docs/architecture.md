@@ -19,6 +19,10 @@ The daemon speaks the Agent Client Protocol (ACP) on both sides.
   extension) can therefore drive monad with a stdio bridge, for free.
 - What ACP does not cover (cross-repo session listing, webhook-triggered sessions, check
   results) goes in a small control API beside it, not in a new protocol.
+- The phone app is the exception: it speaks a small API of its own, plain JSON and one event
+  stream, on a listener of its own (decision record 0014), because a phone loses every
+  connection soon after it leaves the screen and an ACP permission question belongs to one live
+  connection.
 - A session can also run on monad's own agent loop, the native loop (decision record 0011),
   instead of a vendor agent. It runs inside monadd, calls a model server over HTTP, and writes
   the same ACP updates and permission requests a vendor sends, so a client tells the two apart
@@ -160,13 +164,45 @@ disconnected client missed, so the daemon does. A native session keeps no conver
 own: each turn rebuilds the model's messages from the log, which is how it survives a daemon
 restart.
 
+Three things are derived from the log, in the same transaction as every append (decision record
+0012; not for a store in memory, which is what `monad exec` uses): an SQLite FTS5 full-text index
+(prompts, agent text when its turn ends, tool call titles and paths, errors; every row carries its
+session id and seq range, and all text is passed through the secrets redactor before it is
+written), the repositories each session touched (resolved from tool call paths to their git
+toplevel, never guessed from the launch directory alone), and the session title (the first
+prompt's first line, or one set by hand). All three are rebuildable
+from the log: `index_state` records how far each session is indexed, and a database that is
+behind (or older than the index generation in `PRAGMA user_version`) is caught up at open
+through the same code path.
+
+The phone's writing (decision record 0014, "Writing") keeps tables of its own in the same database, on the store's
+own handle (`packages/engine/src/writing-tables.ts`): the registered folders (`projects`), the folders monadd made
+for a session (`session_origins`), every message id a phone sent with the hash of its text (`app_prompts`, written
+in the transaction of the prompt's append or of the queue's insert), the queue (`prompt_queue`), the starts
+(`app_starts`) and what a backend offers (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
+`runner_pid` (the process that set the session running or waiting) of `sessions`. A monad that predates them reads
+past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
+private SQLite locks in `session-runners/` under the daemon's state directory, even with `--db`.
+Startup can distinguish a released runner from another process with the same ID (decision record 0014,
+"Writing"). The locks require a private local filesystem. A missing or replaced file cannot establish
+a runner's exit. A copy of the database on another computer cannot prove it either.
+
+A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
+table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
+turn ended, and which lists of commands and options are the newest. It is fed in the transaction of
+every append too, a streamed word in memory only, and a row that is missing or behind its log is
+brought up from the log at open; so the list reads no log (decision record 0014, "Reading"). The
+phone's marks, `pinned` and `archived`, are columns of `sessions`, set by a person and never
+activity.
+
 ## Layout
 
 - `apps/daemon` (`@aaroncx/monadd`, binary `monadd`): owns sessions, the event log, the
   permission policy, the ACP HTTP server, and the control API.
 - `apps/cli` (`@aaroncx/monad`, binary `monad`): thin ACP client over HTTP; also provides
-  `monad acp-stdio`, the bridge editors spawn, and `monad exec`, which runs one native session in
-  its own process with no daemon.
+  `monad acp-stdio`, the bridge editors spawn, `monad exec`, which runs one native session in
+  its own process with no daemon, and `monad device`, which pairs phones and publishes their door
+  (below).
 - `packages/protocol` (`@aaroncx/protocol`): shared zod schemas, session and event types,
   control API types.
 - `packages/engine` (`@aaroncx/engine`): sessions, event log, policy, transport adapter. The
@@ -180,7 +216,7 @@ restart.
 - `packages/checks` (`@aaroncx/checks`): placeholder in M1. The LastGate check engine port
   lands here in M2.
 - `packages/github` (`@aaroncx/github`): placeholder in M1. The LastGate GitHub App port lands
-  here in M3.
+  here with the GitHub App (R5).
 
 ## Wire surface (M1)
 
@@ -198,6 +234,9 @@ every request:
   close the server and the store, remove `monadd.json` and
   `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
+- `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
+  derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
+  `session/list` over ACP carries the title in `SessionInfo.title`.
 - `/mcp/<sessionId>` (M2): that session's monad-checks tools over Streamable HTTP. This is the
   one route the daemon token does NOT open. It takes only that session's derived mount token,
   `HMAC-SHA256(daemonToken, "mcp-mount:" + sessionId)`, because the credential is handed to the
@@ -262,10 +301,141 @@ scripts). The four command overrides are split on whitespace, so each takes a si
 whole command line such as `bun fake-gh.ts`. `MONAD_GH_BIN` and `MONAD_BUN_BIN` first take a
 value that names an existing file as that one path, so theirs can contain a space;
 `MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can
-hold a path that contains a space. `MONAD_SANDBOX` is a gate, not an override: `monad exec
+hold a path that contains a space. `MONAD_TAILSCALE_BIN` swaps the `tailscale` that `monad device
+expose` and `unexpose` run, the same way as `MONAD_GH_BIN` (tests point it at a fake). `MONAD_APP_TEST=1`
+is the app door's test mode (below), and `MONAD_IDLE_END_MS` shortens the 30 minutes after which an idle vendor
+process ends. `MONAD_SANDBOX` is a gate, not an override: `monad exec
 --policy sandbox` needs it set to `1`, and monadd refuses to start when it is set at all. With
-`HTTP_PROXY` set, `NO_PROXY` must name the host of a plain http model server on loopback, or a
-native session that uses it does not start.
+`HTTP_PROXY` set, `NO_PROXY` must name 127.0.0.1, or the CLI refuses to talk to monadd, and the host
+of a plain http model server on loopback, or a native session that uses it does not start.
+
+## Mixed-model text sessions
+
+The opt-in [mixed path](mixed-sessions.md) stores its ordered log in `mixed-models/sessions.db`
+inside the state directory (`MONAD_HOME`). The host control routes under `/v1/mixed` and the
+opt-in app routes under `/app/v1/mixed` use `MixedSessions`. Its store has separate ownership
+and project tables. The store checks the ownership table before migration or indexing
+so a copied mixed database cannot open as the ordinary session store.
+A project ID associates the session with a registered folder. No model
+gets the folder, an ACP session, tools or an automatic history. An alias resolves on the host
+to one native API call with the role, instruction and any one approved excerpt or answer.
+
+A preview retains the prepared sender, outgoing text, registration and last event number
+in memory. Confirmation checks them and claims the next prompt atomically with its append.
+The final event releases only that prompt. An interruption records an error when the log is
+reopened. A new call always requires a new submission. The ordinary session manager, ACP
+attach, search and queue continue to use the original database.
+
+The interactive CLI requests `application/x-ndjson` for a host turn or confirmation.
+After committing the prompt the daemon sends its session ID and sequence number, then
+the result or a safe error. Ctrl-C uses that receipt to stop only the submitted prompt.
+Clients requesting JSON still receive one response. Disconnecting never cancels a turn.
+Replay reads the status and its events in one SQLite snapshot.
+
+## The app door
+
+A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
+`monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
+listener is never published. The app listener runs only while a pairing is open or a device is paired,
+and has eighteen standard routes under `/app/v1` (pair, collect the token, a nonce, the machine, the machine
+stream, remove itself, since milestone 3a the sessions, their marks, a session's log in pages or as a
+stream, and the search, and since milestone 3b the registered folders, a start, a message, the queue, cancel and
+close); nothing of the master listener exists on it, and everything else is 404. A request to
+switch protocols (Upgrade) or for a tunnel (CONNECT) is cut on both listeners. Every other request
+meets the same filters first (Host exactly the saved address, no browser headers, no Funnel, a Tailscale
+login), then the device token, then a signature where the route declares one. A phone holds a token of
+its own, of which monad keeps only the SHA-256 (`DeviceStore`, tables `app_devices` and `app_audit` in
+monad's database), and a P-256 key that signs what changes the computer. `$MONAD_HOME/app.json` holds the
+machine id and the public address. The master listener gained the `/v1/app` routes that open and confirm
+a pairing and list and revoke devices, and a check of its own before the token: Host must be `127.0.0.1`,
+`localhost` or `[::1]` with its port, and a request with `Origin` or `Sec-Fetch-Site` is refused. Pairing,
+the token, the signed text, `MONAD_APP_TEST=1` (the test mode, refused in the default state directory) and
+what this does not protect against are in decision record 0014.
+
+Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine>.<tailnet>.ts.net:7443`:
+
+- `POST /app/v1/pair` and `POST /app/v1/pair/token` (the second signed by the phone's key), only while a
+  pairing is live;
+- `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`, with the
+  device token;
+- with the device token too, what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=`
+  (summaries, newest activity first, at most 100 a page), `GET /app/v1/sessions/<id>` (one summary),
+  `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
+  `archived`), `GET /app/v1/sessions/<id>/events?before=<seq|end>&limit=` (a page, the words of a message
+  joined, starting where a turn does), `GET /app/v1/sessions/<id>/events?after=<seq>` (every event after it,
+  then live, one `event: live` between the two, as `text/event-stream`), `GET /app/v1/search?q=&limit=`. The
+  machine stream says `hello`, then a `session` for each session that is not archived and whenever one
+  changes, `session-gone`, and since milestone 3b a `queue` whenever the queue of a session changes;
+- what a phone writes (milestone 3b), with the device token: `GET /app/v1/projects` (the registered folders,
+  without their paths), `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy or a plain
+  chat; Claude or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message
+  with an id of the phone's making, signed when the session is in fix mode at that moment), `GET` and `DELETE
+  /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` and `/close`. With the
+  `queue-signatures-v1` capability, only the queue GET accepts `?signatures=true` to include each waiting
+  message's stored signature flag. The machine stream's queue events still carry only the session id,
+  hold flag, message ids and times. A phone writes only where `Projects.writable` permits it at the time
+  of each write, in a registered folder, a copy monadd made of one,
+  or a chat's folder (`packages/engine/src/projects.ts`).
+- With `MONAD_APP_MIXED=1` the machine advertises `mixed-v1`. A paired phone reads
+  `GET /app/v1/mixed/destinations`, `GET /app/v1/mixed?before=<id>` and
+  `GET /app/v1/mixed/<id>` with an optional `before` or `after` event number. Only sessions
+  created by that device appear. Every mixed POST requires the device signature, including
+  session creation, `/<id>/preview`, `/<id>/confirm` and `/<id>/cancel`. A confirmation covers
+  the digest of the preview bytes and a one-use reference. Cancellation names a prompt number.
+
+A route declares the kind of each parameter of its path (a session id is a UUID, checked before the
+handler; the path is never decoded) and the schema of its query (a parameter it does not know, or one
+twice, is refused). A device holds at most 2 machine streams and 4 streams of logs; one more is refused
+with 429. A stream reads its backlog from the log as its connection takes it, and a phone for which more
+than 1 MiB waits is cut off and comes back by number. The streams follow sessions through
+`SessionManager.watch`, which is never a client: never asked a question, never handed a held one. Decision
+record 0014 has the rules, "Reading".
+
+The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE
+/v1/app/pairing/<id>`, `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`), `GET /v1/app/devices`,
+`DELETE /v1/app/devices/<id>`, and since milestone 3b `GET` and `POST /v1/projects` and `DELETE
+/v1/projects/<id>` (`apps/daemon/src/project-control.ts`), which only the computer calls. The schemas of both are
+in `packages/protocol/src/app.ts` and `app-writing.ts`, with the test vectors for the phone in `app-vectors.json`.
+
+The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
+message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
+step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (in fix
+mode, a signed act). A waiting message is judged again as it starts: never unsigned in fix mode, never where the
+phone may no longer write (the daemon's gate holds the queue), never from a revoked device (taken back). The
+model and effort a session keeps are set on its vendor after every start and wake, and again before every prompt
+where the vendor changed them, through ACP's `session/set_config_option`, and a value it does not offer stops the
+start. A vendor process without a turn for 30
+minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message. At start, monadd makes the
+sessions a stopped monadd left running idle, with one error event each, never one another live monadd runs. A session's own copy of a folder is a git
+worktree on a branch `monad/<name>-<id>`, made with monad's own git; `monad gc` removes one only when it holds no
+work, and keeps its branch.
+
+The command line (`apps/cli/src/device.ts`), against the local monadd:
+
+- `monad device expose [--yes] [--app-port N]` (`expose.ts`, `tailscale.ts`) finds `tailscale`
+  (`MONAD_TAILSCALE_BIN`, PATH, the macOS app's binary, `%ProgramFiles%\Tailscale\tailscale.exe`), reads
+  the machine's DNS name from `tailscale status --json`, refuses when Tailscale is not running, when the
+  tailnet gives no HTTPS certificates (and says where to switch them on), when Funnel is on for port 7443
+  or the port serves something else (`tailscale serve status --json`). It says that the certificate puts the
+  machine's name in the public certificate logs for good and that only devices of the same tailnet can
+  connect, asks, prints and runs `tailscale serve --bg --https=7443 http://127.0.0.1:<app port>` (7443 is
+  a port Funnel cannot use), writes the address into `app.json`, and fetches it once, because the first
+  connection waits for the certificate. The app port is `--app-port`, else the one in `monadd.json`, else
+  7332. `monad device unexpose` runs `tailscale serve --https=7443 off` when the port forwards to
+  127.0.0.1, leaves any other serve alone, and removes the address.
+- `monad device pair [--name <text>]` (`pair.ts`) needs a terminal on stdin and stdout. It opens a
+  pairing, draws the link as a QR code (`qr.ts`, byte mode, level L or M; `qr-terminal.ts`, half blocks,
+  black on white from the fixed part of the 256-colour palette, about 61 columns for a typical link, a
+  narrower quiet zone or the link alone in a narrower window), prints the link under it and the minutes
+  left, and reads the pairing's state every second. When a phone has asked it shows the phone's name and
+  asks for the six digits the phone shows; it never shows digits itself. Ctrl-C cancels the pairing. Exit
+  0 when paired, 1 when the pairing failed, 130 when it was cancelled. `--name` sets the name the phone
+  shows for this computer, in `app.json`.
+- `monad device list` and `monad device revoke <name or id>`; a name two phones share is asked about,
+  or refused without a terminal.
+- `monad project add <folder> [--name <text>]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
+  folders a paired phone may start sessions in and write to, by their real path; a `..` is left for monadd to
+  refuse.
 
 ## The native loop in monadd
 
@@ -287,7 +457,7 @@ it listens, monadd reads every `procs.json` and sends SIGKILL to each recorded g
 it removes the files. POSIX only, and only with `/bin/ps`. It skips the reaping while the pid that
 `monadd.json` names is alive: that monadd's sessions are live. The files then stay for a later
 start. A pid that another process took after a crash also counts as alive, so then the reaping
-waits too.
+waits too. Recovering an individual session's status never authorizes reaping a process group.
 
 One monadd per `MONAD_HOME`. Nothing refuses a second one on another port, but the two share the
 database and the discovery files, and the second overwrites `monadd.json`. The reaping rule above
@@ -321,7 +491,8 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
 
 - **Stopping the daemon.** On macOS and Linux, SIGTERM and SIGINT run the graceful shutdown.
   On Windows, `process.kill(pid, "SIGTERM")` is TerminateProcess: the process ends at once with
-  exit code 1, no handler runs, held permissions vanish, sessions stay marked running, and the
+  exit code 1, no handler runs, held permissions vanish, sessions stay marked running until the next
+  start makes them idle (decision record 0014, "Writing"), and the
   discovery files stay behind. So `monad daemon stop` asks over HTTP first, on every OS:
   `POST /v1/shutdown` with the daemon token. A 2xx means it waits for the pid to exit and
   removes any discovery file left. A 401 or 403 means a daemon this token does not open (another

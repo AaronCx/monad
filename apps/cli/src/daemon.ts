@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { daemonInfoPath, daemonPidPath, monadStateDir } from "@aaroncx/engine";
+import { daemonInfoPath, daemonPidPath, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
   DaemonInfoSchema,
   DaemonStatusSchema,
@@ -123,8 +123,14 @@ export async function setSessionMode(
   return SetModeResponseSchema.parse(await response.json()).session;
 }
 
-function daemonUrl(info: DaemonInfo): string {
-  return `http://127.0.0.1:${info.port}`;
+/**
+ * Where monadd serves. Every request to it carries the daemon token, which opens every session, so this throws when
+ * a proxy would get them. Call it where nothing takes the error for a monadd that does not answer.
+ */
+function daemonUrl(port: number): string {
+  const url = `http://127.0.0.1:${port}`;
+  refuseProxy(url);
+  return url;
 }
 
 /** A handle to the running daemon, or undefined when none is alive. */
@@ -137,7 +143,7 @@ export async function findRunningDaemon(): Promise<DaemonHandle | undefined> {
   if (!token) {
     return undefined;
   }
-  const url = daemonUrl(info);
+  const url = daemonUrl(info.port);
   const status = await fetchStatus(url, token);
   return status ? { url, token, info } : undefined;
 }
@@ -182,6 +188,7 @@ async function sleep(ms: number): Promise<void> {
 
 /** Spawns monadd detached and waits until it serves /v1/status. */
 export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
+  daemonUrl(port); // Starts no monadd that this process could not talk to.
   const stateDir = monadStateDir();
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   // A stale info file from a dead daemon confuses discovery; clear it.
@@ -221,7 +228,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
     const info = readDaemonInfo();
     const token = readToken();
     if (info && info.pid === proc.pid && token) {
-      const url = daemonUrl(info);
+      const url = daemonUrl(info.port);
       if (await fetchStatus(url, token)) {
         return { url, token, info };
       }
@@ -377,9 +384,10 @@ export async function stopDaemon(options: StopOptions = {}): Promise<StopResult>
     return { outcome: "not_running" };
   }
   const token = readToken();
+  const url = daemonUrl(info.port);
   let answer: Response;
   try {
-    answer = await fetch(`${daemonUrl(info)}/v1/shutdown`, {
+    answer = await fetch(`${url}/v1/shutdown`, {
       method: "POST",
       headers: token ? authHeaders(token) : {},
       // Only the listener on the recorded port answers for the daemon.

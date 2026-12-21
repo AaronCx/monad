@@ -23,5 +23,12 @@ events. Attach is `replay(sessionId, fromSeq)` plus a live subscription.
 - The log is the audit trail for review sessions later (M2+); no second storage design needed.
 - Storing updates verbatim couples stored payloads to ACP's update shapes; version skew is
   handled by keeping events opaque to the store and interpreting them only at the edges.
+- What waits for the disk (added 2026-12-16): every commit but those of `update` events, the streamed
+  words and tool steps. Waiting for each of them cost 4.8 ms per word on a Windows runner and 0.15 on
+  Linux, where not waiting costs 0.05 to 0.3 and 0.02. A power cut or a crash of the system can lose the
+  updates since the last other event. It cannot lose anything before that event or damage the
+  database, because WAL is written in order. A crash of monadd loses nothing. The rest waits because it has
+  to hold from then on: an approval before its command runs, a switch to a stricter mode, the frozen
+  list of commands of fix mode. (On macOS a flush reaches the drive and not always its medium.)
 - Local-first stays true: one file under `~/.monad`, no cloud dependency, and deleting that
   file is a complete, honest reset.

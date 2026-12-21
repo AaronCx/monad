@@ -1,34 +1,95 @@
+<p align="center">
+  <img src="docs/assets/logo.png" width="160" alt="The logo of monad: a ring of marbled paint around a white dot">
+</p>
+
 # monad
 
 One daemon for agentic coding and PR review.
 
-monad runs coding-agent sessions that outlive the client that started them. Open a session
-from the CLI, an editor, or (later) a phone; attach to it from anywhere else. Review sessions
-open from GitHub pull requests, run diff-scoped checks, and are the same sessions you talk to
-when something fails.
+monad preserves coding sessions when you close the client. Start one from the CLI or an
+[ACP editor](docs/editors.md) and attach again to replay the log and follow it live. Open a
+GitHub pull request in its own worktree to run checks against the diff and discuss the findings.
 
-**Status: pre-alpha. Milestones 1 and 2 landed.** M1: `monadd` + `monad` (run, attach, ls,
-acp-stdio), Claude via `claude-agent-acp`, sessions persisted in SQLite. M2: the deterministic
-check engine in `packages/checks`, served to every session as the `monad-checks` MCP server;
-git worktrees; `monad review <pr>` and `monad checks`. Interfaces and storage are still
-unstable, there are no packaged releases yet (build from source with `bun run build`), and
-everything past M2 on the roadmap does not exist, except monad's own agent loop (the native loop,
-below). See `docs/architecture.md`.
+For a text handoff, start a [mixed-model session](#mixed-model-sessions). You can ask a local
+model to draft a plan, let a hosted model review just that answer and switch back to the local
+model. The CLI and a development [iPhone app](#the-iphone-app) support this workflow.
+
+**Pre-alpha, available from source.** These instructions describe this tree. Interfaces and storage
+can still change. CLI and daemon CI covers Linux, macOS and Windows.
+See [Architecture](docs/architecture.md) for the design and [Status](docs/status.md) for dated
+milestone notes.
+
+## Build from source
+
+Use Git and Bun 1.3.10. Install dependencies and build both binaries from the repository root.
+
+```sh
+bun install --frozen-lockfile
+bun run build
+```
+
+Put `apps/cli/dist/monad` and `apps/daemon/dist/monadd` together in a directory on your
+`PATH` (use the `.exe` files on Windows). Both binaries report version `0.1.0`. Build them
+from the same revision. Use `monad --help` for commands and `monad mixed --help` for text turns.
+
+The default Claude backend requires Node.js 22 or later and a Claude Code login. For a compiled
+daemon, install `@agentclientprotocol/claude-agent-acp@0.117.1` in the daemon's `vendor`
+directory. In a POSIX shell, run
+
+```sh
+vendor="${MONAD_HOME:-$HOME/.monad}/vendor"
+mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/claude-agent-acp@0.117.1)
+```
+
+PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed
+sessions work without the Claude adapter.
+
+## Start a coding session
+
+Run `monad run` in your project, or choose a [native backend](#the-native-loop). When both
+input and output are terminals, a new interactive session opens with a ring of zeroes and
+the monad name. The name moves below the ring at 19–26 columns and stands alone at 5–18.
+Smaller windows, pipes, `run -p`, `run --prompt` and `attach` skip the banner.
+
+Set `NO_COLOR` or `TERM=dumb` for plain text. The banner uses 24-bit colour when
+`COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour shades otherwise.
+
+Before each message in an ordinary Claude session, monad restores your chosen model and
+effort if the agent changed them. If monad receives a cancellation during that step, it
+withholds the message from the agent. Cancellation cannot recall a message already sent.
+
+An agent can ask for permission between turns. If no client is connected, use `monad ls`
+to find the session and `monad attach <id>` to answer. After the last held question,
+the session returns to `idle` unless a turn is still running. Answering a question
+doesn't start a new turn.
+
+After a daemon crash, check `monad ls` and use `monad attach <id>` to see the interruption.
+On restart, monad returns an abandoned ordinary session to idle and holds its queued
+messages for you. Private lock files in `~/.monad/session-runners/` (or under `MONAD_HOME`)
+let monad recognize a stopped runner even when another program gets its process ID.
+Keep the state directory local and private. Leave the lock files in place and avoid
+linking them into a project. An unreadable or changed lock leaves the session untouched.
+Older turns and turns started without a lock still rely on the process ID and can appear
+busy while that ID is in use.
 
 ## How it works
 
-- The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) on
-  both sides. Toward vendor agents it is an ACP client, spawning one agent process per session
-  (`claude-agent-acp` today; `codex-acp` and Gemini CLI are M4). Toward its own clients it is
-  an ACP agent over HTTP.
-- Sessions are an append-only event log in SQLite. Attaching is a replay plus a live subscription.
+- The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) to
+  vendor agents and serves ACP over HTTP to coding clients. It spawns `claude-agent-acp` for
+  Claude sessions. Mixed turns use a separate API.
+- Ordinary coding sessions use an append-only event log. Attaching replays the log and subscribes
+  to live events. Mixed sessions have a separate transcript and use `monad mixed show`.
 - Vendor auth stays inside the vendor binaries. monad never stores or forwards an API token for
-  subscription-backed agents. API keys and self-hosted models go through monad's own native loop
-  (below).
-  The native loop never uses a Claude or ChatGPT subscription. Subscriptions are reached only
-  through the vendor's own agent over ACP (`claude-agent-acp`, `codex-acp`), which is the approved
-  path and keeps auth inside the vendor binary.
-- Local-first: one SQLite file under `~/.monad`, loopback only, zero telemetry, MIT.
+  subscription-backed agents. The native loop and mixed turns use API keys or self-hosted
+  endpoints. A Claude or ChatGPT subscription does not supply those keys.
+- By default, monad stores sessions locally in SQLite under `~/.monad`. Ordinary sessions use
+  `monad.db` and mixed sessions use `mixed-models/sessions.db`. Set `MONAD_HOME` to move the
+  state directory. Include both stores when backing up mixed and ordinary sessions. If you
+  override `monadd --db`, use a separate path with an existing parent. The daemon refuses
+  dangling symlinks and reserves the mixed database and its SQLite sidecars.
+- Both listeners bind to loopback. A phone gets in only through `tailscale serve` inside your own
+  tailnet, which `monad device expose` switches on when you run it.
+- monad is MIT licensed and sends no telemetry.
 
 ## Reviewing a pull request
 
@@ -37,12 +98,11 @@ monad review <pr> [--full] [--post] [--fix] [--no-install]
 ```
 
 `monad review` fetches the PR head into the namespaced ref `refs/monad/pr/<n>`, checks it out
-as a detached `git worktree` under `~/.monad/worktrees`, installs the worktree's dependencies
-when the PR is trusted, and runs the checks scoped to the `base..head` diff. It then opens a
-review session in that worktree with the `monad-checks` tools injected, and parses the agent's
-final report into a structured `ReviewReport` (summary, verdict, findings with `path:line` and
-severity). The exit code follows the verdict: 0 when the verdict is `looks_good` or `comment`
-and no check failed, 1 otherwise.
+as a detached `git worktree` under `~/.monad/worktrees` and runs checks scoped to the
+`base..head` diff. It opens a review session in that worktree with the `monad-checks` tools
+and parses the agent's final report into a structured `ReviewReport` with a summary, a verdict
+and findings with `path:line` and severity. The command exits 0 for `looks_good` or `comment`
+when no check failed. Otherwise it exits 1.
 
 ### Trusted and untrusted PRs
 
@@ -63,9 +123,10 @@ by hand. Everything else, including any doubt, is untrusted, and an untrusted re
   at its own code, so no `bun run typecheck`, no `mypy`, no `pyright`, no `eslint`, and no
   `swiftlint`. The tool itself comes only from monad's PATH, never from the worktree and never
   through `bunx`, so where no biome, tsc or ruff is installed outside any repository, untrusted
-  `lint` and `typecheck` are skipped, with the reason (`docs/checks.md`).
+  `lint` and `typecheck` are skipped, with the reason ([Checks](docs/checks.md)).
 
-A trusted review uses the head's config, a real install, and the head's toolchain.
+A trusted review uses the head's config and toolchain. It installs dependencies by default
+when the worktree has a `package.json` at its root.
 
 Trusted or not, a review or fix session never loads the agent configuration a PR carries. Its
 `.claude/settings.json` and `.claude/settings.local.json` (hooks, permission rules) and its
@@ -78,13 +139,15 @@ and the remote-tracking ref the base-branch fetch updates.
 
 The session stays open in `review` mode, which is read-only: the vendor runs in plan mode and
 monad's own policy rejects edits and shell commands on top of it. `monad attach <id> --mode fix`
-switches it to `fix`, where edits are allowed inside the worktree, commits land on a
-`monad/fix/pr-<n>-<sha>` branch created on the first edit, and anything else (`git push`
-included) is forwarded to you as a permission prompt. No policy ever grants a permission
-permanently; only a human can.
+switches it to `fix`, where edits are allowed inside the worktree. The first edit creates a
+`monad/fix/pr-<n>-<sha>` branch. Trusted fix sessions can run allowlisted commands automatically.
+Other shell requests, including `git push`, go to you for approval. The policy blocks operations
+such as edits outside the worktree.
 
 `monad ls` shows each session's mode and PR number. `monad gc [--older-than 7d]` removes the
-worktrees of closed sessions; event logs are never deleted.
+worktrees of closed sessions; event logs are never deleted. A session's own copy of a folder you
+registered for a phone goes only when it holds no uncommitted or untracked work and no file the repository
+ignores, and its branch stays.
 
 ### Posting a review
 
@@ -92,7 +155,7 @@ worktrees of closed sessions; event logs are never deleted.
 that anchor to an added or context line of the diff become inline comments; the rest go in the
 review body next to the summary and the checks table. Re-running against the same head sha
 posts nothing. monad never posts `APPROVE` or `REQUEST_CHANGES`; a review that carries a
-verdict for you belongs to the GitHub App in M3.
+verdict for you belongs to the GitHub App (R5 on the roadmap).
 
 ## Checks
 
@@ -103,21 +166,53 @@ monad checks [--staged | --base <ref>] [--only a,b] [--full] [--json]
 `monad checks` runs the same engine in the current repo with no session and no daemon, and
 exits 1 on any failing check. It is the LastGate CLI replacement and the pre-commit hook entry
 point. Config is `.monad.yml`, falling back to `.lastgate.yml` with a rename notice; unknown
-and removed keys warn by name rather than being silently dropped. See `docs/checks.md` for the
+and removed keys warn by name rather than being silently dropped. See [Checks](docs/checks.md) for the
 hook recipe, what non-JS repos get, and the extension points for new linters and type checkers.
 
-The same functions reach the agent as the `monad-checks` MCP server, injected into every
-session monadd serves (interactive ones too), so "run the checks" is a tool call rather than a
-shell command. A native session gets them as three tools of its own that call the same server;
-`monad exec` offers none.
+Ordinary vendor sessions get the `monad-checks` MCP server. The native loop in `monadd` exposes
+three tools that call the same server. Mixed turns and `monad exec` have no checks tools.
+
+## Mixed-model sessions
+
+Add named destinations to `mixedModels` in the daemon host's `~/.monad/providers.json`. The
+[configuration guide](docs/mixed-sessions.md) shows how to set up the `local` and `hosted`
+aliases used below. Direct connections work on their own. You can also name an
+OpenAI-compatible gateway. A loopback address identifies only the first hop. A gateway can
+forward text to another machine.
+
+Start `monadd` with `monad daemon start` if needed. It keeps the first loaded catalog until
+restart. Run these lines one at a time in a POSIX shell. When prompted, enter the numeric
+`turnId` printed beside the draft's status.
+
+```sh
+monad mixed destinations
+session=$(monad mixed start)
+monad mixed turn "$session" --to local --role drafter --text 'Draft a migration plan.'
+printf 'Draft turn ID: '
+read -r draft
+monad mixed turn "$session" --confirm --to hosted --role reviewer --share-turn "$draft" --text 'Review the rollback step.'
+monad mixed turn "$session" --to local --role drafter --text 'Write a monitoring checklist.'
+monad mixed show "$session"
+```
+
+`--confirm` shows the destination, role, instruction and selected answer before you send.
+Only a successful, complete answer in this session can be selected. You can also share one
+literal excerpt. The last local turn above gets just its role and instruction. There is no
+automatic history, tool access, retry or fallback to another model.
+
+For sensitive prompts, use [`--stdin` with a UTF-8 JSON object](docs/mixed-sessions.md#switch-and-share)
+from a trusted input source to keep the text out of command arguments. Piped input submits
+directly. The host saves the transcript. Use `monad mixed list` to recover the session ID and
+`monad mixed show` to check an uncertain result before sending again.
 
 ## The native loop
 
-monad's own agent loop can serve a session instead of a vendor agent: for a self-hosted model
-server (llama.cpp `llama-server`, Ollama, LM Studio, vLLM) or an Anthropic or OpenAI API key.
+monad's native agent loop works with a self-hosted model server (llama.cpp `llama-server`,
+Ollama, LM Studio, vLLM) or an Anthropic or OpenAI API key. For a local OpenAI-compatible
+server that exposes a model named `local-model`, use
 
 ```
-monad run --backend native:openai-compatible/<model>@http://127.0.0.1:8080/v1
+monad run --backend native:openai-compatible/local-model@http://127.0.0.1:8080/v1
 ```
 
 Attach, replay, a daemon restart and permission holds work as for a Claude session, and every
@@ -136,8 +231,72 @@ process, with no daemon, prints the transcript, then one JSON summary line. `--p
 allows every tool call without asking and runs only with `MONAD_SANDBOX=1`, inside a disposable
 container; monadd refuses to start with that variable set. Decision record 0011 has the details.
 
+## The iPhone app
+
+The iPhone development build targets iOS 27.1 or later and saves one computer pairing.
+It talks to `monadd` over HTTPS inside your Tailscale network. The host API for ordinary
+coding sessions and the mixed-session screen have different capabilities.
+
+| Surface | Available in this source tree |
+|---|---|
+| Host pairing and [MonadKit](ios/README.md) | Per-device credentials, signed requests, transcript and connection handling |
+| Ordinary session API | List, follow, page, search, rename, pin and archive. Choose an available backend and model at startup, send or queue a message, stop a turn and close a session. The general coding screens are still in development. |
+| Opt-in mixed API and screen | Start a text session, choose the model and role each turn, preview and sign a handoff, follow the transcript, see reported token counts and stop a specific turn. |
+
+To offer mixed sessions to a paired device, start the daemon with `MONAD_APP_MIXED=1` in its
+environment. The host advertises `mixed-v1`. Each device sees only the mixed sessions it created.
+CLI sessions and other devices' mixed sessions stay out of that list. A project label on a mixed
+session grants no access to files. The CLI works without enabling the phone API.
+
+### Pairing a phone
+
+See [iPhone build and pairing instructions](ios/README.md). Run the pairing commands on the computer.
+
+```
+monad device expose              # publish the app listener inside your tailnet after confirmation
+monad device pair                # paste the link into the app, then type the phone's digits here
+monad device list
+```
+
+`expose` needs Tailscale with MagicDNS and HTTPS certificates on in your tailnet. It says that the
+certificate puts this machine's name in the public certificate logs for good, asks, and runs
+`tailscale serve --bg --https=7443 http://127.0.0.1:7332`. Only devices of your own tailnet can reach
+that address, and of those only paired phones get in. The daemon's own token never leaves the computer.
+For a lost phone, run `monad device revoke <name or id>` on each computer and remove the phone from
+your tailnet. To withdraw the app listener from the tailnet, run `monad device unexpose`.
+[Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.
+
+The ordinary API lets a paired device read all ordinary sessions. To let it work in a repository
+or in its own worktree, register the folder on the computer. Plain chats need no folder.
+
+```
+monad project add .              # the top of a git repository, by its real path
+monad project list
+```
+
+Use `monad project remove <name or id>` to withdraw write access to that folder.
+
+### Inspect a waiting message
+
+In an ordinary session, a message queued before a switch to fix mode can hold up later
+messages, even signed ones. A paired client can check `GET /app/v1/machine` for
+`queue-signatures-v1`, then call `GET /app/v1/sessions/:id/queue?signatures=true`.
+The response lists messages oldest first. Look at each message's `id` and `signatureRecorded`.
+
+In fix mode, a message with `false` cannot start at the front of the queue. Older entries
+can also have no signature on record. A `true` applies only to that send and grants no
+permission for other work. A cancellation, failed turn or restart can also leave `held` true.
+Reading the queue changes nothing. On older hosts, use the plain queue GET and leave
+signature status unknown. This [API](docs/decisions/0014-app-door.md#writing-milestone-3b)
+is available in source. The ordinary iPhone screen still needs to display it.
+
 ## Honest limitations
 
+- The local draft, hosted review and return to local have been tested with synthetic providers.
+  Provider availability, actual billing, gateway routing and a physical phone pairing need separate
+  verification. Cancellation cannot recall a request that already reached its destination.
+- Mixed turns are text only. They do not offer ACP attach, workspace tools or subscription-backed
+  agents. Model discovery lists configured choices without probing their availability.
 - monad's review reads attacker-controlled text: the diff, the PR title, and the PR body all
   reach the model, because that is the product. A sufficiently clever PR can therefore influence
   what the review SAYS. The prompt fences those regions and tells the model they are data under
@@ -150,41 +309,44 @@ container; monadd refuses to start with that variable set. Decision record 0011 
   the prompt, and enforces policy; the judgment in the report is the model's, and the report is
   only structured when the agent ends its message with the contracted json block. Parse failures
   are printed, not hidden, and are not retried.
-- `lint`, `typecheck`, `build`, and `test` need the repo's dependencies installed. Without them
-  the underlying command fails, and a failing command is a failing check, not a skipped one.
-  An untrusted PR is reviewed without an install on purpose, so its `lint` and `typecheck` are
-  worth less than a trusted PR's. That is the deliberate trade: no type check is cheaper than
-  executing a stranger's code to get one.
+- Missing dependencies can limit lint and typecheck coverage. A tool that cannot be selected
+  safely is skipped with a reason. A command that runs and fails counts as a failed check.
 - A trusted review still executes the head's toolchain, which is correct for your own repo and
   your collaborators, and means a compromised collaborator account is a code-execution path.
-- Every review worktree gets its own real `bun install --frozen-lockfile` (about 0.1 s with a
-  warm cache, and clonefile-backed on APFS). Sharing the main checkout's `node_modules` by
-  symlink is never done: it breaks bun's isolated linker and can make the worktree resolve the
-  main checkout's sources instead of the code under review. Decision record 0008 has the
-  numbers. The cost is a real install per worktree, and a cold cache is slower.
+- When a review installs dependencies, it runs `bun install --frozen-lockfile` in that worktree.
+  Sharing the main checkout's `node_modules` by symlink would risk resolving the wrong sources.
+  Untrusted reviews skip installation by default. See [decision record 0008](docs/decisions/0008-worktree-install.md).
 - Checks that read the diff itself (`secrets`, `file_patterns`, `dependencies`,
   `agent_patterns`) work in any repo. The tool-driven ones cover what is detected: `lint` covers
   biome, eslint, ruff, and swiftlint; `typecheck` covers a package script, `tsc`, pyright, and
-  mypy. A Swift repo gets secrets, file patterns, dependency review, agent patterns, and
-  swiftlint, and nothing else.
-- `--post` ties a review to your own GitHub identity. That is right for a local tool and wrong
-  for a shared one; the M3 App replaces it.
+  mypy. A full trusted check can also detect `swift build` and `swift test` from `Package.swift`.
+- `--post` ties a review to your own GitHub identity. The planned GitHub App would provide
+  a shared identity for reviews.
 
 ## Roadmap
 
-1. M1 (landed): daemon, CLI (`run`, `attach`, `ls`), Claude via `claude-agent-acp`, stdio bridge for Zed
-2. M2 (landed): checks as tools (secrets, file patterns, lint, typecheck, dependencies, agent
-   patterns, build, test), worktrees, `monad review <pr>` and `monad checks` run locally, opt-in
-   `--post` COMMENT reviews
-3. M3: GitHub App trigger, Check Runs and review comments
-4. M4: Codex and Gemini backends, native loop for API-key and self-hosted models
-5. Later: desktop (Tauri sidecar), web, phone attach
+### In the source tree
+
+- **M1** added the daemon, CLI, Claude via `claude-agent-acp`, SQLite replay and the stdio
+  bridge for editors such as Zed.
+- **M2** added local checks, review worktrees, `monad review` and opt-in GitHub comments.
+- **R1** brought the native loop, Windows CI and tighter restrictions on tools in untrusted reviews.
+- **R2 and R4** are being built together. The host has pairing and ordinary session read and
+  write APIs. The Swift app includes MonadKit and the opt-in mixed text workflow described above.
+
+### What's next
+
+- Continue evaluating and improving the native loop. Codex and Gemini support over ACP is planned.
+- Build out the ordinary coding-session screens and add support for answering questions, changing
+  models during a session and showing usage on the phone. Wake-on-LAN and notifications are planned.
+- **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
+  Runs and review comments through a GitHub App.
 
 ## Lineage
 
 monad replaces [Forge](https://github.com/AaronCx/Forge) (its provider-neutral agent loop and
 test suite are the engine spec) and [LastGate](https://github.com/AaronCx/LastGate) (its check
-engine is ported into `packages/checks`; its GitHub App plumbing lands in M3). Both repos are
+engine is ported into `packages/checks`; its GitHub App plumbing comes with R5). Both repos are
 archived.
 
 ## License

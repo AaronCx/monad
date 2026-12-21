@@ -1,4 +1,4 @@
-import { isLoopbackUrl } from "@aaroncx/protocol";
+import { refuseProxy } from "@aaroncx/engine";
 import { z } from "zod";
 import { capOutput } from "../output.ts";
 import type { NativeTool, ToolResult } from "./index.ts";
@@ -53,21 +53,6 @@ const Reply = z.object({
   result: z.object({ isError: z.boolean().optional(), content: z.array(z.object({ text: z.string() })) }).optional(),
   error: z.object({ message: z.string() }).optional(),
 });
-
-/**
- * Throws when Bun would hand a request to this machine to a proxy, in the clear. It reads these variables once,
- * when the process starts, and a request cannot opt out. Bun matches NO_PROXY more loosely than this does.
- */
-export function refuseProxy(url: string, env: Record<string, string | undefined> = process.env): void {
-  const { hostname, protocol } = new URL(url);
-  const direct = (env.no_proxy ?? env.NO_PROXY ?? "").split(",").map((host) => host.trim());
-  const proxied = protocol === "http:" && isLoopbackUrl(url) && (env.http_proxy ?? env.HTTP_PROXY);
-  if (proxied && !direct.includes(hostname) && !direct.includes("*")) {
-    throw new Error(
-      `HTTP_PROXY is set, so a proxy would get the requests to ${url}, keys included; add ${hostname} to NO_PROXY in the environment monad starts from`,
-    );
-  }
-}
 
 /** Calls the daemon's /mcp/<sessionId> mount with that session's mount token, as a vendor session does. */
 export function httpChecksCaller(

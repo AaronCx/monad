@@ -1,0 +1,700 @@
+[
+ {
+  "seq": 11,
+  "ts": "2026-12-12T10:00:00.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "available_commands_update",
+    "availableCommands": [
+     {
+      "name": "compact",
+      "description": "Summarize the conversation",
+      "input": {
+       "hint": "what to keep"
+      }
+     },
+     {
+      "name": "review",
+      "description": "Review a pull request",
+      "input": null
+     }
+    ]
+   }
+  }
+ },
+ {
+  "seq": 14,
+  "ts": "2026-12-12T10:00:01.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "config_option_update",
+    "configOptions": []
+   }
+  }
+ },
+ {
+  "seq": 17,
+  "ts": "2026-12-12T10:00:02.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "available_commands_update",
+    "availableCommands": [
+     {
+      "name": "compact",
+      "description": "Summarize the conversation",
+      "input": {
+       "hint": "what to keep"
+      }
+     },
+     {
+      "name": "review",
+      "description": "Review a pull request",
+      "input": null
+     }
+    ]
+   }
+  }
+ },
+ {
+  "seq": 20,
+  "ts": "2026-12-12T10:00:03.000Z",
+  "kind": "prompt",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "prompt": [
+    {
+     "type": "text",
+     "text": "Create a file named probe.txt in the current directory containing the single character x. Use your file writing tool, not the shell."
+    }
+   ]
+  }
+ },
+ {
+  "seq": 23,
+  "ts": "2026-12-12T10:00:04.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "available_commands_update",
+    "availableCommands": [
+     {
+      "name": "compact",
+      "description": "Summarize the conversation",
+      "input": {
+       "hint": "what to keep"
+      }
+     },
+     {
+      "name": "review",
+      "description": "Review a pull request",
+      "input": null
+     }
+    ]
+   }
+  }
+ },
+ {
+  "seq": 26,
+  "ts": "2026-12-12T10:00:05.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "session_info_update",
+    "title": "Create a file"
+   }
+  }
+ },
+ {
+  "seq": 29,
+  "ts": "2026-12-12T10:00:06.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "usage_update",
+    "used": 41913,
+    "size": 1000000
+   }
+  }
+ },
+ {
+  "seq": 32,
+  "ts": "2026-12-12T10:00:07.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolName": "Write"
+     }
+    },
+    "toolCallId": "toolu_fixture02",
+    "sessionUpdate": "tool_call",
+    "name": "Write",
+    "rawInput": {},
+    "status": "pending",
+    "title": "Preparing file…",
+    "kind": "edit",
+    "content": [],
+    "locations": []
+   }
+  }
+ },
+ {
+  "seq": 35,
+  "ts": "2026-12-12T10:00:08.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolName": "Write"
+     }
+    },
+    "toolCallId": "toolu_fixture02",
+    "sessionUpdate": "tool_call_update",
+    "rawInput": {
+     "file_path": "/work/repo/probe.txt"
+    },
+    "title": "Write probe.txt",
+    "locations": [
+     {
+      "path": "/work/repo/probe.txt"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "seq": 38,
+  "ts": "2026-12-12T10:00:09.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolName": "Write"
+     }
+    },
+    "toolCallId": "toolu_fixture02",
+    "sessionUpdate": "tool_call_update",
+    "rawInput": {
+     "file_path": "/work/repo/probe.txt",
+     "content": "x"
+    },
+    "content": [
+     {
+      "type": "diff",
+      "path": "/work/repo/probe.txt",
+      "oldText": null,
+      "newText": "x"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "seq": 41,
+  "ts": "2026-12-12T10:00:10.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "usage_update",
+    "used": 42012,
+    "size": 1000000
+   }
+  }
+ },
+ {
+  "seq": 44,
+  "ts": "2026-12-12T10:00:11.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "usage_update",
+    "used": 42012,
+    "size": 1000000
+   }
+  }
+ },
+ {
+  "seq": 47,
+  "ts": "2026-12-12T10:00:12.000Z",
+  "kind": "permission_requested",
+  "payload": {
+   "toolCall": {
+    "toolCallId": "toolu_fixture02",
+    "name": "Write",
+    "status": "pending",
+    "rawInput": {
+     "file_path": "/work/repo/probe.txt",
+     "content": "x"
+    },
+    "title": "Write probe.txt",
+    "kind": "edit",
+    "content": [
+     {
+      "type": "diff",
+      "path": "/work/repo/probe.txt",
+      "oldText": null,
+      "newText": "x"
+     }
+    ],
+    "locations": [
+     {
+      "path": "/work/repo/probe.txt"
+     }
+    ]
+   },
+   "options": [
+    {
+     "optionId": "allow-once",
+     "name": "Yes",
+     "kind": "allow_once"
+    },
+    {
+     "optionId": "allow-with-updates",
+     "name": "Yes, allow all edits during this session",
+     "kind": "allow_always"
+    },
+    {
+     "optionId": "reject",
+     "name": "No",
+     "kind": "reject_once"
+    }
+   ],
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "seq": 50,
+  "ts": "2026-12-12T10:00:13.000Z",
+  "kind": "permission_resolved",
+  "payload": {
+   "outcome": {
+    "outcome": "selected",
+    "optionId": "allow-once"
+   },
+   "by": "human",
+   "optionId": "allow-once",
+   "toolCallId": "toolu_fixture02"
+  }
+ },
+ {
+  "seq": 53,
+  "ts": "2026-12-12T10:00:14.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolResponse": {
+       "type": "create",
+       "filePath": "/work/repo/probe.txt",
+       "content": "x",
+       "structuredPatch": [],
+       "originalFile": null,
+       "userModified": false
+      },
+      "toolName": "Write"
+     }
+    },
+    "toolCallId": "toolu_fixture02",
+    "sessionUpdate": "tool_call_update"
+   }
+  }
+ },
+ {
+  "seq": 56,
+  "ts": "2026-12-12T10:00:15.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolName": "Write"
+     }
+    },
+    "toolCallId": "toolu_fixture02",
+    "sessionUpdate": "tool_call_update",
+    "status": "completed"
+   }
+  }
+ },
+ {
+  "seq": 59,
+  "ts": "2026-12-12T10:00:16.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "usage_update",
+    "used": 42128,
+    "size": 1000000
+   }
+  }
+ },
+ {
+  "seq": 62,
+  "ts": "2026-12-12T10:00:17.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": {
+     "type": "text",
+     "text": "Created `probe.txt"
+    },
+    "messageId": "msg_fixture03"
+   }
+  }
+ },
+ {
+  "seq": 65,
+  "ts": "2026-12-12T10:00:18.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": {
+     "type": "text",
+     "text": "` in the current directory with"
+    },
+    "messageId": "msg_fixture03"
+   }
+  }
+ },
+ {
+  "seq": 68,
+  "ts": "2026-12-12T10:00:19.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": {
+     "type": "text",
+     "text": " the"
+    },
+    "messageId": "msg_fixture03"
+   }
+  }
+ },
+ {
+  "seq": 71,
+  "ts": "2026-12-12T10:00:20.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": {
+     "type": "text",
+     "text": " Write tool;"
+    },
+    "messageId": "msg_fixture03"
+   }
+  }
+ },
+ {
+  "seq": 74,
+  "ts": "2026-12-12T10:00:21.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": {
+     "type": "text",
+     "text": " it contains the single character `x"
+    },
+    "messageId": "msg_fixture03"
+   }
+  }
+ },
+ {
+  "seq": 77,
+  "ts": "2026-12-12T10:00:22.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": {
+     "type": "text",
+     "text": "` with"
+    },
+    "messageId": "msg_fixture03"
+   }
+  }
+ },
+ {
+  "seq": 80,
+  "ts": "2026-12-12T10:00:23.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": {
+     "type": "text",
+     "text": " no trailing newline."
+    },
+    "messageId": "msg_fixture03"
+   }
+  }
+ },
+ {
+  "seq": 83,
+  "ts": "2026-12-12T10:00:24.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "usage_update",
+    "used": 42128,
+    "size": 1000000
+   }
+  }
+ },
+ {
+  "seq": 86,
+  "ts": "2026-12-12T10:00:25.000Z",
+  "kind": "turn_ended",
+  "payload": {
+   "stopReason": "end_turn"
+  }
+ },
+ {
+  "seq": 89,
+  "ts": "2026-12-12T10:00:26.000Z",
+  "kind": "prompt",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "prompt": [
+    {
+     "type": "text",
+     "text": "Run the shell command `echo hi` and tell me its output."
+    }
+   ]
+  }
+ },
+ {
+  "seq": 92,
+  "ts": "2026-12-12T10:00:27.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "usage_update",
+    "used": 42167,
+    "size": 1000000
+   }
+  }
+ },
+ {
+  "seq": 95,
+  "ts": "2026-12-12T10:00:28.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolName": "Bash"
+     }
+    },
+    "toolCallId": "toolu_fixture04",
+    "sessionUpdate": "tool_call",
+    "name": "Bash",
+    "rawInput": {},
+    "status": "pending",
+    "title": "Terminal",
+    "kind": "execute",
+    "content": []
+   }
+  }
+ },
+ {
+  "seq": 98,
+  "ts": "2026-12-12T10:00:29.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolName": "Bash"
+     }
+    },
+    "toolCallId": "toolu_fixture04",
+    "sessionUpdate": "tool_call_update",
+    "rawInput": {
+     "command": "echo hi"
+    },
+    "title": "echo hi"
+   }
+  }
+ },
+ {
+  "seq": 101,
+  "ts": "2026-12-12T10:00:30.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolName": "Bash"
+     }
+    },
+    "toolCallId": "toolu_fixture04",
+    "sessionUpdate": "tool_call_update",
+    "rawInput": {
+     "command": "echo hi",
+     "description": "Print \"hi\" to the terminal"
+    },
+    "content": [
+     {
+      "type": "content",
+      "content": {
+       "type": "text",
+       "text": "Print \"hi\" to the terminal"
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "seq": 104,
+  "ts": "2026-12-12T10:00:31.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "usage_update",
+    "used": 42232,
+    "size": 1000000
+   }
+  }
+ },
+ {
+  "seq": 107,
+  "ts": "2026-12-12T10:00:32.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolResponse": {
+       "stdout": "hi",
+       "stderr": "",
+       "interrupted": false,
+       "isImage": false,
+       "noOutputExpected": false
+      },
+      "toolName": "Bash"
+     }
+    },
+    "toolCallId": "toolu_fixture04",
+    "sessionUpdate": "tool_call_update"
+   }
+  }
+ },
+ {
+  "seq": 110,
+  "ts": "2026-12-12T10:00:33.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "_meta": {
+     "claudeCode": {
+      "toolName": "Bash"
+     }
+    },
+    "toolCallId": "toolu_fixture04",
+    "sessionUpdate": "tool_call_update",
+    "status": "completed",
+    "content": [
+     {
+      "type": "content",
+      "content": {
+       "type": "text",
+       "text": "```console\nhi\n```"
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "seq": 113,
+  "ts": "2026-12-12T10:00:34.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "usage_update",
+    "used": 42249,
+    "size": 1000000
+   }
+  }
+ },
+ {
+  "seq": 116,
+  "ts": "2026-12-12T10:00:35.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": {
+     "type": "text",
+     "text": "The output is `hi`."
+    },
+    "messageId": "msg_fixture05"
+   }
+  }
+ },
+ {
+  "seq": 119,
+  "ts": "2026-12-12T10:00:36.000Z",
+  "kind": "update",
+  "payload": {
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "update": {
+    "sessionUpdate": "usage_update",
+    "used": 42249,
+    "size": 1000000
+   }
+  }
+ },
+ {
+  "seq": 122,
+  "ts": "2026-12-12T10:00:37.000Z",
+  "kind": "turn_ended",
+  "payload": {
+   "stopReason": "end_turn"
+  }
+ }
+]

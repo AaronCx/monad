@@ -1,0 +1,57 @@
+export const FAILURE_LIMIT = 10;
+export const FAILURE_WINDOW_MS = 60_000;
+/** The most failures remembered; past it the limit holds anyway, and memory stays bounded under a flood. */
+const REMEMBERED = 1000;
+
+/**
+ * Failed authentications on the app listener, across all callers (decision record 0014). Once there were
+ * `limit` in the window, a failing request gets 429 with Retry-After instead of its plain refusal. A valid
+ * token never asks the limiter, so it is always served: a flood of wrong tokens cannot shut the phone out.
+ */
+export class FailureLimiter {
+  private failures: number[] = [];
+  private inBurst = false;
+  private readonly limit: number;
+  private readonly windowMs: number;
+  private readonly now: () => number;
+
+  constructor(options: { limit?: number; windowMs?: number; now?: () => number } = {}) {
+    this.limit = options.limit ?? FAILURE_LIMIT;
+    this.windowMs = options.windowMs ?? FAILURE_WINDOW_MS;
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Whole seconds until a failing request would get its plain refusal again; undefined when it gets it now. */
+  retryAfterSeconds(): number | undefined {
+    this.prune();
+    if (this.failures.length < this.limit) {
+      return undefined;
+    }
+    const freedAt = (this.failures[this.failures.length - this.limit] as number) + this.windowMs;
+    return Math.max(1, Math.ceil((freedAt - this.now()) / 1000));
+  }
+
+  /** Counts one failure. True when it is the one that reached the limit: a burst starts, worth one audit row. */
+  record(): boolean {
+    this.prune();
+    this.failures.push(this.now());
+    if (this.failures.length > REMEMBERED) {
+      this.failures.shift();
+    }
+    if (!this.inBurst && this.failures.length >= this.limit) {
+      this.inBurst = true;
+      return true;
+    }
+    return false;
+  }
+
+  private prune(): void {
+    const since = this.now() - this.windowMs;
+    while (this.failures.length > 0 && (this.failures[0] as number) <= since) {
+      this.failures.shift();
+    }
+    if (this.failures.length < this.limit) {
+      this.inBurst = false;
+    }
+  }
+}

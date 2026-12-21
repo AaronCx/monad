@@ -8,6 +8,7 @@ import {
   type SessionMode,
   type SessionRecord,
 } from "@aaroncx/protocol";
+import { writeRunBanner } from "./banner.ts";
 import { cmdChecks } from "./checks.ts";
 import { connectAcp, describeSessionStartError, InteractiveSession } from "./client.ts";
 import {
@@ -23,9 +24,13 @@ import {
   startDaemon,
   stopDaemon,
 } from "./daemon.ts";
+import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
+import { cmdMixed } from "./mixed.ts";
+import { cmdProject } from "./project.ts";
 import { Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
+import { processTerminal } from "./terminal.ts";
 
 const VERSION = "0.1.0";
 
@@ -44,9 +49,25 @@ function usage(): string {
     "             [--trust | --no-trust] [--install]",
     "  checks [--staged | --base <ref>] run the checks here, no session",
     "         [--only a,b] [--full] [--json] [--untrusted]",
-    "  gc [--older-than 7d]             remove closed sessions' worktrees",
+    "  gc [--older-than 7d]             remove closed sessions' worktrees (a copy",
+    "                                   of a folder only when it holds no work)",
     "  ls                               list sessions",
     "  daemon start|stop|status         manage monadd",
+    "  device pair [--name <text>]      pair a phone: it scans a code, you type here",
+    "                                   the six digits it shows",
+    "  device list                      the paired phones",
+    "  device revoke <name or id>       a phone's key stops working at once",
+    "  device expose [--yes]            publish monad's door for phones in your",
+    "         [--app-port N]            Tailscale network (tailscale serve, port",
+    "                                   7443); asks first",
+    "  device unexpose                  undo expose",
+    "  project add <folder> [--name <text>]",
+    "                                   let paired phones start and write to",
+    "                                   sessions in this git repository",
+    "  project list                     the registered folders",
+    "  project remove <name or id>      phones can no longer write there",
+    "  mixed                           route explicit text and view mixed transcripts",
+    "                                   see monad mixed --help",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
     "  exec --backend native:<p>/<m>    one native session in this process, no",
     "       [--policy sandbox]          daemon; the instruction is the text, - for",
@@ -66,6 +87,10 @@ function usage(): string {
     "exec exits 0 when the turn ends, 3 at a limit, 2 when nothing ran, 130",
     "on a signal, 1 on an error. Its sandbox policy allows every tool call",
     "without asking, for disposable containers only.",
+    "device pair needs a terminal, and never shows the digits: the person at",
+    "this computer types what the phone shows. Ctrl-C cancels the pairing.",
+    "It exits 0 when the phone is paired, 1 when the pairing failed, 130 when",
+    "it was cancelled (decision record 0014).",
   ].join("\n");
 }
 
@@ -131,6 +156,7 @@ async function cmdRun(argv: string[]): Promise<void> {
       `the running monadd opened a session with another backend than ${flags.backend}, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.`,
     );
   }
+  if (flags.prompt === undefined) writeRunBanner(processTerminal());
   console.log(`session: ${created.sessionId}`);
   renderer.beginLive(0);
   interactive.bind(session, created.sessionId);
@@ -355,6 +381,15 @@ try {
       break;
     case "daemon":
       await cmdDaemon(rest);
+      break;
+    case "device":
+      process.exit(await cmdDevice(rest));
+      break;
+    case "project":
+      process.exit(await cmdProject(rest));
+      break;
+    case "mixed":
+      if (await cmdMixed(rest) === 130) process.exitCode = 130;
       break;
     case "acp-stdio":
       await cmdAcpStdio();

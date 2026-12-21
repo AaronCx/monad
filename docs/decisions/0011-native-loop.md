@@ -419,8 +419,6 @@ calibration request, and the checks tools in `monad exec`.
 - A server or proxy that sends the whole answer and `data: [DONE]` but keeps the connection open makes
   the step wait until the deadline or the silence limit, so a complete answer ends as `timeout` with
   `null` tokens. Unit 5's proxy must close its response after `[DONE]`.
-- The CLI's own requests to monadd go to an `HTTP_PROXY` when `NO_PROXY` does not name the host,
-  carrying the daemon token (older; measured again in this unit).
 - Review and fix reads reach any path but monad's state directory and device files, for both
   backends, and `monad review --post` publishes the report. Confining reads in review is its own
   security change.

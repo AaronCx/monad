@@ -1,24 +1,39 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
+import { MixedRouteUnavailable, MixedSessionError, type MixedSessions, oneLine, runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
 import {
   type DaemonStatus,
   type ListSessionsResponse,
+  type MixedDestinationInfo,
+  type MixedTurnStreamLine,
+  EmptyBodySchema,
+  MIXED_STREAM_TYPE,
+  MixedCancelSchema,
+  MixedConfirmationSchema,
+  MixedProjectStartSchema,
+  MixedSessionsQuerySchema,
+  MixedTurnRequestSchema,
+  MixedTurnSubmissionSchema,
   ReviewRequestSchema,
   type ReviewStreamLine,
+  SessionIdSchema,
   SetModeRequestSchema,
   type SetModeResponse,
+  UpdateSessionRequestSchema,
+  type UpdateSessionResponse,
 } from "@aaroncx/protocol";
 
 /**
  * The control API: plain JSON beside ACP for what the protocol does not
  * cover (cross-repo session listing, daemon introspection, the review
- * playbook, mode switches, shutdown). Runs behind the same bearer check as
- * /acp; the transport wrapper calls this only for authenticated non-ACP
- * paths.
+ * playbook, mode switches, session titles, shutdown). Runs behind the same
+ * bearer check as /acp; the transport wrapper calls this only for
+ * authenticated non-ACP paths.
  */
 
 export interface ControlDeps {
   manager: SessionManager;
+  mixed?: () => MixedSessions;
+  mixedDestinations?: () => MixedDestinationInfo[];
   version: string;
   startedAt: Date;
   /** Starts the daemon's graceful shutdown (main.ts). Must not throw. */
@@ -188,9 +203,212 @@ function handleShutdown(deps: ControlDeps, res: ServerResponse): void {
   res.end(JSON.stringify({ shuttingDown: true }), start);
 }
 
+/**
+ * PATCH /v1/sessions/<id>: names a session by hand ({ title: "..." }) or
+ * drops the manual name and re-derives it from the first prompt
+ * ({ title: null }). A manual title is never overwritten by derivation
+ * (monad Link, decision record 0012). Titles are metadata, not activity, so
+ * updatedAt does not move.
+ */
+async function handleUpdateSession(
+  deps: ControlDeps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  sessionId: string,
+): Promise<void> {
+  let body: unknown;
+  try {
+    body = JSON.parse(await readBody(req));
+  } catch (error) {
+    sendJson(res, 400, { error: `unreadable body: ${errorMessage(error)}` });
+    return;
+  }
+  const parsed = UpdateSessionRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    sendJson(res, 400, { error: `invalid session update: ${parsed.error.message}` });
+    return;
+  }
+  if (!deps.manager.get(sessionId)) {
+    sendJson(res, 404, { error: `no session ${sessionId}` });
+    return;
+  }
+  try {
+    // A title is one line wherever it is shown, and shows what it says.
+    const title = parsed.data.title === null ? null : oneLine(parsed.data.title);
+    if (title === "") {
+      sendJson(res, 400, { error: "invalid session update: the title shows nothing" });
+      return;
+    }
+    const response: UpdateSessionResponse = {
+      session: deps.manager.setTitle(sessionId, title),
+    };
+    sendJson(res, 200, response);
+  } catch (error) {
+    sendJson(res, 500, { error: errorMessage(error) });
+  }
+}
+
+/** The response may disappear after submission. Only a separate exact stop cancels this turn. */
+async function sendMixedTurn(
+  req: IncomingMessage,
+  res: ServerResponse,
+  sessionId: string,
+  { seq, done }: ReturnType<MixedSessions["beginTurn"]>,
+): Promise<void> {
+  if (req.headers?.accept !== MIXED_STREAM_TYPE) {
+    sendJson(res, 200, await done);
+    return;
+  }
+  const completed = done.then(
+    (result): MixedTurnStreamLine => ({ type: "result", result }),
+    (error): MixedTurnStreamLine => ({
+      type: "error",
+      status: error instanceof MixedSessionError ? error.status : 500,
+      ...(error instanceof MixedRouteUnavailable && { routeUnavailable: true as const }),
+    }),
+  );
+  if (res.destroyed || res.writableEnded) return;
+  const receipt: MixedTurnStreamLine = { type: "started", sessionId, promptSeq: seq };
+  res.writeHead(200, { "content-type": MIXED_STREAM_TYPE });
+  res.write(`${JSON.stringify(receipt)}\n`);
+  const final = await completed;
+  if (!res.destroyed && !res.writableEnded) res.end(`${JSON.stringify(final)}\n`);
+}
+
+/** The local master interface. Device clients use their own scoped, signed app routes. */
+async function handleMixed(
+  open: () => MixedSessions,
+  req: IncomingMessage,
+  res: ServerResponse,
+  id: string | undefined,
+  action: string | undefined,
+  query: URLSearchParams,
+): Promise<void> {
+  res.setHeader("cache-control", "no-store");
+  try {
+    if (req.method === "GET" && id === undefined) {
+      const input = MixedSessionsQuerySchema.safeParse(Object.fromEntries(query));
+      if (query.size > 1 || !input.success) {
+        sendJson(res, 400, { error: "invalid mixed session cursor" });
+        return;
+      }
+      sendJson(res, 200, open().hostSessions(input.data.before));
+      return;
+    }
+    if (query.size !== 0) {
+      sendJson(res, 400, { error: "unexpected mixed request parameters" });
+      return;
+    }
+    if (req.method === "POST" && action === undefined && (id === undefined || id === "project")) {
+      const body = await readBody(req).then((text) => text === "" ? {} : JSON.parse(text)).catch(() => undefined);
+      if (id === "project") {
+        // A separate route prevents an older daemon from ignoring the choice and starting a plain chat.
+        const project = MixedProjectStartSchema.safeParse(body);
+        if (!project.success) {
+          sendJson(res, 400, { error: "expected a registered project id" });
+          return;
+        }
+        const { projectId } = project.data;
+        sendJson(res, 201, { id: open().start(undefined, projectId).id, projectId });
+      } else if (EmptyBodySchema.safeParse(body).success) {
+        sendJson(res, 201, { id: open().start().id });
+      } else {
+        sendJson(res, 400, { error: "invalid mixed session request" });
+      }
+      return;
+    }
+    const parsedId = SessionIdSchema.safeParse(id);
+    if (!parsedId.success) {
+      sendJson(res, 404, { error: "no such mixed session" });
+      return;
+    }
+    if (req.method === "GET" && action === undefined) {
+      sendJson(res, 200, open().show(parsedId.data));
+      return;
+    }
+    if (req.method === "POST" && action === "cancel") {
+      if (await readBody(req) !== "") {
+        sendJson(res, 400, { error: "session cancellation takes no body" });
+        return;
+      }
+      open().cancel(parsedId.data);
+      sendJson(res, 200, { cancelled: true });
+      return;
+    }
+    if (req.method === "POST" && action !== undefined) {
+      const body: unknown = await readBody(req).then(JSON.parse).catch(() => undefined);
+      if (action === "cancel-turn") {
+        const input = MixedCancelSchema.safeParse(body);
+        if (!input.success) {
+          sendJson(res, 400, { error: "expected a positive mixed prompt sequence" });
+          return;
+        }
+        open().cancel(parsedId.data, input.data.promptSeq);
+        sendJson(res, 200, { cancelled: true });
+        return;
+      }
+      if (action === "confirm") {
+        const input = MixedConfirmationSchema.safeParse(body);
+        if (!input.success) {
+          sendJson(res, 400, { error: "invalid mixed confirmation" });
+          return;
+        }
+        await sendMixedTurn(req, res, parsedId.data, open().beginConfirmed(parsedId.data, input.data.confirmation));
+        return;
+      }
+      if (action === "prepare" || action === "preview") {
+        const request = MixedTurnRequestSchema.safeParse(body);
+        if (!request.success) {
+          sendJson(res, 400, { error: "invalid mixed turn" });
+          return;
+        }
+        const sessions = open();
+        sendJson(res, 200, action === "preview"
+          ? sessions.preview(parsedId.data, request.data)
+          : sessions.prepareShare(parsedId.data, request.data));
+        return;
+      }
+      const turn = MixedTurnSubmissionSchema.safeParse(body);
+      if (!turn.success) {
+        sendJson(res, 400, { error: "invalid mixed turn" });
+        return;
+      }
+      const { approval, ...request } = turn.data;
+      await sendMixedTurn(req, res, parsedId.data, open().beginTurn(parsedId.data, request, approval));
+      return;
+    }
+    sendJson(res, 405, { error: "method not allowed" });
+  } catch (error) {
+    if (res.headersSent || res.destroyed || res.writableEnded) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    const known = error instanceof MixedSessionError;
+    sendJson(res, known ? error.status : 500, { error: known ? error.message : "mixed session request failed" });
+  }
+}
+
 export function createControlHandler(deps: ControlDeps) {
   return (req: IncomingMessage, res: ServerResponse): void => {
-    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "GET" && pathname === "/v1/mixed/destinations" && deps.mixedDestinations) {
+      res.setHeader("cache-control", "no-store");
+      if (searchParams.size !== 0) {
+        sendJson(res, 400, { error: "unexpected mixed request parameters" });
+        return;
+      }
+      try {
+        sendJson(res, 200, { destinations: deps.mixedDestinations() });
+      } catch {
+        sendJson(res, 503, { error: "mixed destination configuration is unavailable" });
+      }
+      return;
+    }
+    const mixedMatch = /^\/v1\/mixed(?:\/([^/]+)(?:\/(turn|cancel|cancel-turn|prepare|preview|confirm))?)?$/.exec(pathname);
+    if (mixedMatch && deps.mixed) {
+      void handleMixed(deps.mixed, req, res, mixedMatch[1], mixedMatch[2], searchParams);
+      return;
+    }
     if (req.method === "POST") {
       if (pathname === "/v1/shutdown") {
         handleShutdown(deps, res);
@@ -203,6 +421,15 @@ export function createControlHandler(deps: ControlDeps) {
       const modeMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/mode$/);
       if (modeMatch) {
         void handleSetMode(deps, req, res, modeMatch[1] ?? "");
+        return;
+      }
+      sendJson(res, 404, { error: "not found" });
+      return;
+    }
+    if (req.method === "PATCH") {
+      const sessionMatch = pathname.match(/^\/v1\/sessions\/([^/]+)$/);
+      if (sessionMatch) {
+        void handleUpdateSession(deps, req, res, sessionMatch[1] ?? "");
         return;
       }
       sendJson(res, 404, { error: "not found" });

@@ -45,7 +45,9 @@ jobs:
         run: |
           $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Git\\(usr\\|mingw64\\)?bin' }) -join ';'
           if (Get-Command sh -CommandType Application -ErrorAction SilentlyContinue) { throw "sh is still on PATH" }
-          bun test
+          # Tests that run git or start monadd take 1 to 3 s here, and on a slow runner three times that. The
+          # other systems keep the 5 s, so a test that got slow is still seen.
+          bun test --timeout 15000
       - name: Build single binaries
         run: bun run build
       - name: Smoke test the binaries

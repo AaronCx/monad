@@ -1,14 +1,21 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { isPathInside, monadStateDir } from "@aaroncx/engine";
-import { type BackendSpec, isLoopbackUrl, NATIVE_PROVIDERS, NativeProviderSchema, safeBaseUrl } from "@aaroncx/protocol";
+import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
+import {
+  type BackendSpec,
+  isLoopbackUrl,
+  MixedNameSchema,
+  MixedScopeSchema,
+  NATIVE_PROVIDERS,
+  NativeProviderSchema,
+  parseBackendId,
+  safeBaseUrl,
+} from "@aaroncx/protocol";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
-import { refuseProxy } from "./tools/checks.ts";
 import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
 
 type Env = Record<string, string | undefined>;
@@ -37,6 +44,10 @@ const ProvidersFileSchema = z.strictObject({
   /** By "<provider>/<model>". */
   models: z.record(z.string(), ModelEntry).optional(),
   loop: LoopEntry.optional(),
+  mixedModels: z.record(MixedNameSchema, z.union([
+    z.string().max(512),
+    z.strictObject({ backend: z.string().max(512), scope: MixedScopeSchema }),
+  ])).optional(),
 });
 export type ProvidersConfig = z.infer<typeof ProvidersFileSchema>;
 /** The names an error may quote. Any other was typed by the user, who may have put a key there. */
@@ -57,17 +68,8 @@ export function loadProvidersConfig(env: Env, fstat: typeof fstatSync = fstatSyn
   }
   const fd = openSync(path, "r");
   try {
-    const { uid, mode } = fstat(fd);
+    const mode = checkOwnFile(fd, path, "monad native", fstat);
     const posix = process.platform !== "win32"; // win32 has no mode bits: the user profile is the boundary.
-    if (posix && uid !== process.getuid?.()) {
-      throw new Error(`${path} is owned by another user`);
-    }
-    if (posix && (mode & 0o022) !== 0) {
-      throw new Error(`${path} is writable by other users; run chmod 600 ${path}`);
-    }
-    if (!posix && !isPathInside(homedir(), path)) {
-      console.error(`monad native: ${path} is outside your user profile; make sure only you can read and change it`);
-    }
     const { data, error } = ProvidersFileSchema.safeParse(parseJson(readFileSync(fd, "utf8"), path));
     if (error) {
       const where = (at: PropertyKey[]) => at.map((name) => (QUOTABLE.has(name) ? name : "<name>")).join(".");
@@ -89,6 +91,42 @@ function parseJson(text: string, path: string): unknown {
   } catch {
     throw new Error(`${path} is not valid JSON`); // The parser's own message can quote a key.
   }
+}
+
+/**
+ * The native backends a phone may start a session with (decision record 0014): each model that providers.json
+ * names whose provider it configures (openai-compatible with a base URL, the others with a key here or in the
+ * environment), by an id without a base URL, so the requests go where the file says. A phone never names an
+ * address. Unreadable or missing file: none.
+ */
+export function configuredNativeBackends(env: Env): Array<{ id: string; model: string }> {
+  let config: ProvidersConfig;
+  try {
+    config = loadProvidersConfig(env);
+  } catch {
+    return [];
+  }
+  const found: Array<{ id: string; model: string }> = [];
+  for (const key of Object.keys(config.models ?? {})) {
+    const slash = key.indexOf("/");
+    const provider = NativeProviderSchema.safeParse(key.slice(0, slash)).data;
+    if (slash === -1 || provider === undefined) {
+      continue;
+    }
+    const id = `native:${key}`;
+    const spec = parseBackendId(id);
+    if (spec?.kind !== "native" || spec.baseURL !== undefined) {
+      continue;
+    }
+    const configured =
+      provider === "openai-compatible"
+        ? config.providers?.["openai-compatible"]?.baseURL !== undefined
+        : keysOf(provider, config, env).length > 0;
+    if (configured) {
+      found.push({ id, model: spec.model });
+    }
+  }
+  return found;
 }
 
 /** A provider's configured keys, the one to use first: the environment wins over the file. */
@@ -120,7 +158,7 @@ export interface NativeModel {
 }
 
 /** Bun gives up on a silent server after 300 s; the loop has its own limits. No key follows a redirect. */
-const request = ((url: string, init?: RequestInit) =>
+export const nativeProviderFetch = ((url: string, init?: RequestInit) =>
   fetch(url, { ...init, redirect: "error", timeout: false } as RequestInit)) as typeof fetch;
 
 /** The model an id names. A key goes only to the base URL it is configured for, and never in the clear. */
@@ -162,7 +200,7 @@ export function buildNativeModel(
     );
   }
   // Both are always passed, so the SDK reads neither from the environment.
-  const common = { apiKey, baseURL, fetch: options.fetch ?? request };
+  const common = { apiKey, baseURL, fetch: options.fetch ?? nativeProviderFetch };
   const models = {
     // includeUsage: without it Ollama reports no usage at all.
     "openai-compatible": () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel,

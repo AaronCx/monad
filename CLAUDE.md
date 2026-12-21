@@ -10,8 +10,19 @@ Rules:
 - Conventional commits. One concern per PR.
 - No em dashes in docs, comments, or user-facing strings.
 - The daemon speaks ACP on both sides. Do not invent wire formats; extend ACP with a control
-  API next to it. Wrap the SDK's experimental transport exports behind packages/engine/src/transport.
-- Local-first: SQLite under ~/.monad, loopback only, no telemetry, no cloud dependency.
+  API next to it (the phone's app API is one, decision record 0014). Wrap the SDK's experimental
+  transport exports behind packages/engine/src/transport.
+- Local-first: SQLite under ~/.monad, both listeners on loopback only, no telemetry, no cloud
+  dependency. A phone reaches monadd only through the app listener, published in the person's own
+  tailnet by `tailscale serve` when they run `monad device expose` (decision record 0014). Never
+  publish the master listener, and never run `tailscale serve`, `cert` or `funnel` yourself: tests use
+  a fake `tailscale` through `MONAD_TAILSCALE_BIN`, and `MONAD_APP_TEST=1` with a `MONAD_HOME` of
+  their own.
+- Only the person who sees the six digits on the phone confirms a pairing on a real monadd, never an
+  agent: the digits are the lock against a phone that took the code first.
 - Never store or log vendor auth tokens. Vendor agents authenticate inside their own binaries.
 - Out of scope until its milestone: checks, review mode, GitHub App, desktop, web, phone. Do
-  not scaffold them early. The native loop is in scope since R1 Unit 4 (decision record 0011).
+  not scaffold them early. The native loop is in scope since R1 Unit 4 (decision record 0011), and
+  the phone's door in monadd and `monad device` since decision record 0014. The iPhone app is in
+  `ios/` (`ios/README.md`): its project is made from `project.yml`, so never edit an `.xcodeproj`, and its
+  engine is tested with `make test`, without a simulator.

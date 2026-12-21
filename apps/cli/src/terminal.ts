@@ -1,0 +1,78 @@
+import { createInterface } from "node:readline";
+
+/** Check the user's colour preference separately from whether the output is a terminal. */
+export function allowsColor(env: Record<string, string | undefined>): boolean {
+  return env.NO_COLOR === undefined && env.TERM?.toLowerCase() !== "dumb";
+}
+
+/**
+ * What `monad device` needs of the terminal: writing, one question at a time, and Ctrl-C. Commands take it as
+ * a parameter so tests can type the answers.
+ */
+export interface Terminal {
+  /** Both stdin and stdout are a terminal, so a person can be asked. */
+  readonly interactive: boolean;
+  /** Columns of the window, when known. */
+  columns(): number | undefined;
+  write(text: string): void;
+  /** One line the person typed; undefined after Ctrl-C, at the end of input, or once `signal` aborts. */
+  ask(question: string, signal?: AbortSignal): Promise<string | undefined>;
+  /** Calls `handler` at Ctrl-C while no question is open. Returns what stops listening. */
+  onInterrupt(handler: () => void): () => void;
+}
+
+export function processTerminal(): Terminal {
+  const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true;
+  return {
+    interactive,
+    columns: () => (process.stdout.isTTY ? process.stdout.columns : undefined),
+    write: (text) => {
+      process.stdout.write(text);
+    },
+    ask(question, signal) {
+      return new Promise((resolve) => {
+        if (signal?.aborted) {
+          resolve(undefined);
+          return;
+        }
+        const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive });
+        let settled = false;
+        const finish = (answer: string | undefined): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          signal?.removeEventListener("abort", onAbort);
+          rl.close();
+          // readline leaves stdin flowing; paused, it no longer keeps the process alive.
+          process.stdin.pause();
+          resolve(answer);
+        };
+        const onAbort = (): void => {
+          process.stdout.write("\n");
+          finish(undefined);
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        // On a terminal readline takes Ctrl-C itself, so no SIGINT reaches the process while a question is open.
+        rl.on("SIGINT", () => {
+          process.stdout.write("\n");
+          finish(undefined);
+        });
+        rl.on("close", () => finish(undefined));
+        rl.question(question, (answer) => finish(answer));
+      });
+    },
+    onInterrupt(handler) {
+      const listener = (): void => handler();
+      process.on("SIGINT", listener);
+      return () => {
+        process.off("SIGINT", listener);
+      };
+    },
+  };
+}
+
+/** A yes for "y" or "yes" in any case; anything else, Enter included, is no. */
+export function isYes(answer: string | undefined): boolean {
+  return /^y(es)?$/i.test(answer?.trim() ?? "");
+}

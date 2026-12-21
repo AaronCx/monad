@@ -1,5 +1,6 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
 import { type MonadErrorNotification, parseBackendId } from "@aaroncx/protocol";
+import { allowsColor } from "./terminal.ts";
 
 /**
  * Plain stdout rendering for run and attach. No TUI framework in M1.
@@ -75,7 +76,7 @@ export class Renderer {
     this.thoughts = options.thoughts ?? false;
     this.divider = options.divider ?? false;
     this.agentLabel = parseBackendId(options.backend ?? "")?.kind === "native" ? "agent" : "claude";
-    this.useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
+    this.useColor = Boolean(process.stdout.isTTY) && allowsColor(process.env);
     this.live = new Promise((resolve) => {
       this.wentLive = resolve;
     });

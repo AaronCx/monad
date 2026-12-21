@@ -1,0 +1,596 @@
+import CryptoKit
+import Foundation
+import Testing
+
+@testable import MonadKit
+
+/// Answers requests from a list, and remembers them.
+final class Counter: Transport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [(Int, String)]
+    private var seen: [URLRequest] = []
+
+    init(_ answers: (Int, String)...) { self.answers = answers }
+
+    var requests: [URLRequest] { lock.withLock { seen } }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (status, body) = lock.withLock {
+            seen.append(request)
+            return answers.isEmpty ? (500, "") : answers.removeFirst()
+        }
+        if status == 0 { throw URLError(.cannotConnectToHost) }
+        return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+
+    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        let (data, head) = try await send(request)
+        let typed = HTTPURLResponse(
+            url: request.url!, statusCode: head.statusCode, httpVersion: nil,
+            headerFields: ["Content-Type": head.statusCode == 200 ? "text/event-stream" : "application/json"])!
+        return (typed, AsyncThrowingStream { $0.yield(data); $0.finish() })
+    }
+}
+
+@Suite struct MachineClientTests {
+    static let machine = "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b"
+    static let device = "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b"
+    static let project = "6f9103d0-5e73-4d09-a8f4-dc726ec0a69f"
+    static let nonce = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    static let other = "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA"
+    static let session = #"{"id":"s1","title":"t","project":{"id":"p","name":"app"},"backend":"claude-acp","mode":"fix","state":"a_new_state","openQuestions":0,"createdAt":"","lastActiveAt":"2026-12-16T20:00:00Z","pinned":false,"archived":false,"writable":true,"lastSeq":7,"later":"ignored"}"#
+
+    let key = SoftwareKey()
+
+    private func client(_ transport: some Transport) throws -> MachineClient {
+        let credentials = Credentials(machineId: Self.machine, address: "https://mac.example.ts.net:7332", deviceId: Self.device, token: "mnd_secret")
+        return try #require(MachineClient(credentials, key: key, transport: transport))
+    }
+
+    /// Checks a request as monadd does, and gives its body.
+    private func verified(_ request: URLRequest, nonce: String) throws -> JSONValue {
+        let url = try #require(URLComponents(url: request.url!, resolvingAgainstBaseURL: false))
+        let body = request.httpBody ?? Data()
+        let target = url.percentEncodedPath + (url.percentEncodedQuery.map { "?\($0)" } ?? "")
+        let text = [
+            "monad-app-v1", request.httpMethod!, target, Self.machine, Self.device, nonce, SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined(),
+        ].joined(separator: "\n")
+        #expect(request.value(forHTTPHeaderField: "Monad-Nonce") == nonce)
+        let signature = try P256.Signing.ECDSASignature(rawRepresentation: #require(Base64URL.decode(request.value(forHTTPHeaderField: "Monad-Signature") ?? "")))
+        #expect(try P256.Signing.PublicKey(x963Representation: key.publicKey).isValidSignature(signature, for: Data(text.utf8)))
+        return body.isEmpty ? .null : try JSONDecoder().decode(JSONValue.self, from: body)
+    }
+
+    @Test func signsMixedStartAndCancel() async throws {
+        let counter = Counter(
+            (200, #"{"nonce":"\#(Self.nonce)"}"#),
+            (201, #"{"id":"s1"}"#),
+            (200, #"{"sessions":[{"id":"s1","createdAt":"2026-12-20T00:00:00Z"}]}"#),
+            (200, #"{"nonce":"\#(Self.other)"}"#),
+            (200, "{}")
+        )
+        let client = try client(counter)
+        let session = try await client.startMixedSession()
+        #expect(session == "s1")
+        #expect(try await client.mixedSessions().map(\.id) == ["s1"])
+        try await client.cancelMixedTurn(promptSeq: 11, in: session)
+        #expect(counter.requests[1].url?.path() == "/app/v1/mixed")
+        #expect(try verified(counter.requests[1], nonce: Self.nonce) == .object([:]))
+        #expect(counter.requests[4].url?.path() == "/app/v1/mixed/s1/cancel")
+        #expect(try verified(counter.requests[4], nonce: Self.other) == .object(["promptSeq": 11]))
+    }
+
+    @Test func mixedStartSignsTheChosenProject() async throws {
+        let counter = Counter(
+            (200, #"{"nonce":"\#(Self.nonce)"}"#),
+            (201, #"{"id":"s1","projectId":"\#(Self.project)"}"#)
+        )
+        #expect(try await client(counter).startMixedSession(projectId: Self.project) == "s1")
+        #expect(counter.requests.map { "\($0.httpMethod!) \($0.url!.path())" } == [
+            "POST /app/v1/challenge", "POST /app/v1/mixed",
+        ])
+        let start = try #require(counter.requests.last)
+        #expect(try verified(start, nonce: Self.nonce) == .object(["projectId": .string(Self.project)]))
+    }
+
+    @Test(arguments: [#"{"id":"s1"}"#, #"{"id":"s1","projectId":"f6d98ddb-3335-4b67-b1d1-056da0488a61"}"#])
+    func mixedStartChecksProjectEcho(reply: String) async throws {
+        let counter = Counter((200, #"{"nonce":"\#(Self.nonce)"}"#), (201, reply))
+        let client = try client(counter)
+        await #expect(throws: MachineFailure.unreadable("The computer did not confirm the mixed session's project.")) {
+            try await client.startMixedSession(projectId: Self.project)
+        }
+        #expect(counter.requests.count == 2)
+    }
+
+    @Test func decodesMixedProjectAvailability() async throws {
+        let counter = Counter(
+            (200, #"{"sessions":[{"id":"s1","createdAt":"2026-12-20T00:00:00Z","project":{"id":"\#(Self.project)","name":"app","available":true}},{"id":"s2","createdAt":"2026-12-19T00:00:00Z"}]}"#),
+            (200, #"{"session":{"id":"s1","status":"idle","project":{"id":"\#(Self.project)","available":false}},"events":[]}"#)
+        )
+        let client = try client(counter)
+        let sessions = try await client.mixedSessions()
+        let listed = try #require(sessions.first?.project)
+        #expect(listed.id == Self.project)
+        #expect(listed.name == "app")
+        #expect(listed.available)
+        let unassociated = try #require(sessions.first { $0.id == "s2" })
+        #expect(unassociated.project == nil)
+
+        let page = try await client.mixedEvents(in: "s1")
+        let unavailable = try #require(page.session.project)
+        #expect(unavailable.id == Self.project)
+        #expect(unavailable.name == nil)
+        #expect(!unavailable.available)
+    }
+
+    @Test func decodesOptionalMixedLastTurn() async throws {
+        let counter = Counter((200, """
+            {"sessions":[
+              {"id":"with-summary","createdAt":"2026-12-20T15:00:00.000Z","lastTurn":{
+                "destination":"local","backend":"native:openai-compatible/small","role":"review",
+                "outcome":"max_tokens","at":"2026-12-20T15:01:02.345Z"
+              }},
+              {"id":"without-summary","createdAt":"2026-12-19T00:00:00Z"}
+            ]}
+            """))
+        let page = try await client(counter).mixedSessionPage()
+        #expect(page.sessions.map(\.id) == ["with-summary", "without-summary"])
+        let latest = try #require(page.sessions.first?.lastTurn)
+        #expect(latest.destination == "local")
+        #expect(latest.backend == "native:openai-compatible/small")
+        #expect(latest.role == "review")
+        #expect(latest.outcome == "max_tokens")
+        #expect(latest.at == "2026-12-20T15:01:02.345Z")
+        let older = try #require(page.sessions.last)
+        #expect(older.lastTurn == nil)
+        #expect(older.createdAt == "2026-12-19T00:00:00Z")
+    }
+
+    @Test func mixedPagesFollowTheCursor() async throws {
+        let counter = Counter(
+            (200, #"{"sessions":[{"id":"newer","createdAt":"2026-12-20T00:00:00Z"}],"before":"a+b&c=d"}"#),
+            (200, #"{"sessions":[{"id":"older","createdAt":"2026-12-19T00:00:00Z"}]}"#)
+        )
+        let client = try client(counter)
+        let first = try await client.mixedSessionPage()
+        #expect(first.sessions.map(\.id) == ["newer"])
+        let cursor: String = try #require(first.before)
+        #expect(cursor == "a+b&c=d")
+        let last = try await client.mixedSessionPage(before: cursor)
+        #expect(last.sessions.map(\.id) == ["older"])
+        #expect(last.before == nil)
+        #expect(counter.requests.map(\.httpMethod) == ["GET", "GET"])
+        #expect(counter.requests.map { $0.url?.absoluteString } == [
+            "https://mac.example.ts.net:7332/app/v1/mixed",
+            "https://mac.example.ts.net:7332/app/v1/mixed?before=a%2Bb%26c%3Dd",
+        ])
+    }
+
+    @Test func mixedReadsClassifyFailures() async throws {
+        let client = try client(Counter(
+            (401, #"{"error":{"code":"unauthorized","message":"Device revoked."}}"#),
+            (503, #"{"error":{"code":"unavailable","message":"Try again."}}"#)
+        ))
+        do {
+            _ = try await client.mixedSessionPage()
+            Issue.record("Expected the revoked pairing to fail")
+        } catch {
+            #expect(error == .unpaired)
+            #expect(error.isFinal)
+        }
+        do {
+            _ = try await client.mixedEvents(in: "s1")
+            Issue.record("Expected the unavailable service to fail")
+        } catch {
+            #expect(error == .refused(status: 503, code: "unavailable", message: "Try again."))
+            #expect(!error.isFinal)
+        }
+    }
+
+    @Test func signsPreviewAndConfirm() async throws {
+        let route = #"{"name":"gateway","backend":"service\u202e","model":"small","transport":"remote","configuredScope":{"kind":"pool","label":"gpu-pool"}}"#
+        let capability = "1a55b8e9-8617-4b39-a183-a3a6bfbefdea"
+        let response = #"{"destination":\#(route),"outgoing":{"role":"review","instruction":"Review","selectedContext":"exact\u202e excerpt"},"confirmation":"\#(capability)","shareTurn":7,"expiresInMs":30000}"#
+        let counter = Counter(
+            (200, #"{"destinations":[\#(route)]}"#),
+            (200, #"{"nonce":"\#(Self.nonce)"}"#),
+            (200, response),
+            (200, #"{"nonce":"\#(Self.other)"}"#),
+            (202, #"{"promptSeq":11}"#),
+            (200, #"{"session":{"id":"s1","status":"running","activePrompt":11},"events":[],"before":9}"#)
+        )
+        let client = try client(counter)
+        #expect(try await client.mixedDestinations().first?.transport == .remote)
+        let preview = try await client.previewMixedTurn(
+            MixedTurn(destination: "gateway", role: "review", text: "Review", context: .answer(turn: 7)), in: "s1")
+        #expect(counter.requests.count == 3)
+        #expect(preview.outgoing.shownContext == #"exact\u{202E} excerpt"#)
+        #expect(preview.shareTurn == 7)
+        #expect(preview.destination.configuredScope?.kind == .pool)
+        #expect(preview.destination.configuredScope?.label == "gpu-pool")
+        #expect(!String(reflecting: preview).contains(capability))
+        #expect(!Mirror(reflecting: preview).children.contains { $0.label == "confirmation" })
+        let draft = try verified(counter.requests[2], nonce: Self.nonce)
+        #expect(draft["shareTurn"] == 7)
+        #expect(draft["context"] == nil)
+        #expect(try await client.confirmMixedTurn(preview).promptSeq == 11)
+        #expect(try verified(counter.requests[4], nonce: Self.other) == .object([
+            "confirmation": .string(capability), "previewSha256": .string(SHA256.hex(Data(response.utf8))),
+        ]))
+        let page = try await client.mixedEvents(in: "s1", before: 12)
+        #expect(page.session.activePrompt == 11)
+        #expect(page.before == 9)
+        #expect(counter.requests.map { "\($0.httpMethod!) \($0.url!.path())" } == [
+            "GET /app/v1/mixed/destinations",
+            "POST /app/v1/challenge", "POST /app/v1/mixed/s1/preview",
+            "POST /app/v1/challenge", "POST /app/v1/mixed/s1/confirm",
+            "GET /app/v1/mixed/s1",
+        ])
+        #expect(counter.requests.last?.url?.query() == "before=12")
+    }
+
+    @Test func previewMatchesRouteAndAnswer() async throws {
+        let scope = #"{"kind":"pool","label":"pool-\u00e9"}"#
+        let route = #"{"name":"gateway","backend":"service","model":"small","transport":"remote","configuredScope":\#(scope)}"#
+        let changedRoutes = [
+            route.replacingOccurrences(of: "gateway", with: "other"),
+            route.replacingOccurrences(of: "service", with: "other"),
+            route.replacingOccurrences(of: "small", with: "large"),
+            route.replacingOccurrences(of: "remote", with: "loopback"),
+            route.replacingOccurrences(of: #""kind":"pool""#, with: #""kind":"machine""#),
+            route.replacingOccurrences(of: "pool-", with: "other-"),
+            route.replacingOccurrences(of: #"\u00e9"#, with: #"e\u0301"#),
+            route.replacingOccurrences(of: #","configuredScope":\#(scope)"#, with: ""),
+        ]
+        let catalog = ([route] + changedRoutes).joined(separator: ",")
+        let counter = Counter(
+            (200, #"{"destinations":[\#(catalog)]}"#),
+            (200, #"{"nonce":"\#(Self.nonce)"}"#),
+            (200, #"{"destination":\#(route),"outgoing":{"role":"review","instruction":"Review","selectedContext":"Caf\u00e9"},"confirmation":"1a55b8e9-8617-4b39-a183-a3a6bfbefdea","shareTurn":7,"expiresInMs":30000}"#)
+        )
+        let client = try client(counter)
+        let destinations = try await client.mixedDestinations()
+        let destination = try #require(destinations.first)
+        let preview = try await client.previewMixedTurn(
+            MixedTurn(destination: "gateway", role: "review", text: "Review", context: .answer(turn: 7)), in: "s1")
+
+        #expect(preview.matches(destination: destination, selectedAnswer: "Caf\u{00e9}"))
+        #expect(!preview.matches(destination: destination, selectedAnswer: "Cafe\u{0301}"))
+        #expect(!preview.matches(destination: destination, selectedAnswer: "Different answer"))
+        #expect(!preview.matches(destination: destination, selectedAnswer: nil))
+        for changed in destinations.dropFirst() {
+            #expect(!preview.matches(destination: changed, selectedAnswer: "Caf\u{00e9}"))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func unsharedPreviewNeedsNilAnswer(usesExcerpt: Bool) async throws {
+        let route = #"{"name":"local","backend":"service","model":"small","transport":"loopback"}"#
+        let contextField = usesExcerpt ? #","selectedContext":"literal excerpt""# : ""
+        let counter = Counter(
+            (200, #"{"destinations":[\#(route)]}"#),
+            (200, #"{"nonce":"\#(Self.nonce)"}"#),
+            (200, #"{"destination":\#(route),"outgoing":{"role":"draft","instruction":"Draft"\#(contextField)},"confirmation":"1a55b8e9-8617-4b39-a183-a3a6bfbefdea","expiresInMs":30000}"#)
+        )
+        let client = try client(counter)
+        let destinations = try await client.mixedDestinations()
+        let destination = try #require(destinations.first)
+        let context: MixedTurn.Context? = usesExcerpt ? .excerpt("literal excerpt") : nil
+        let preview = try await client.previewMixedTurn(
+            MixedTurn(destination: "local", role: "draft", text: "Draft", context: context), in: "s1")
+
+        #expect(preview.matches(destination: destination, selectedAnswer: nil))
+        #expect(!preview.matches(destination: destination, selectedAnswer: "literal excerpt"))
+        #expect(!preview.matches(destination: destination, selectedAnswer: ""))
+    }
+
+    @Test func previewRejectsUnexpectedContent() async throws {
+        let response = #"{"destination":{"name":"local","backend":"service","model":"small","transport":"loopback","configuredScope":{"kind":"machine","label":"desk"}},"outgoing":{"role":"draft","instruction":"Draft"},"confirmation":"1a55b8e9-8617-4b39-a183-a3a6bfbefdea","expiresInMs":30000}"#
+        for (old, new) in [
+            (#""outgoing":{"#, #""outgoing":{"extra":"hidden","#),
+            (#""destination":{"#, #""destination":{"other":"server","#),
+            (#""configuredScope":{"#, #""configuredScope":{"second":"target","#),
+            (#""expiresInMs":"#, #""extra":true,"expiresInMs":"#),
+            (#""role":"#, #""selectedContext":"hidden","role":"#),
+            (#""role":"#, #""roleChanged":"draft","role":"#),
+            (#""Draft""#, #""Changed""#),
+            (#""local""#, #""remote""#),
+            (#""Draft""#, #""\ud800""#),
+        ] {
+            let changed = response.replacingOccurrences(of: old, with: new)
+            #expect(changed != response)
+            let counter = Counter((200, #"{"nonce":"\#(Self.nonce)"}"#), (200, changed))
+            let client = try client(counter)
+            await #expect(throws: MachineFailure.unreadable("Invalid mixed turn preview.")) {
+                try await client.previewMixedTurn(MixedTurn(destination: "local", role: "draft", text: "Draft"), in: "s1")
+            }
+            #expect(counter.requests.count == 2)
+        }
+    }
+
+    @Test(arguments: [409, 429, 500])
+    func mixedGuidanceMatchesRefusal(status: Int) async throws {
+        let code = status == 429 ? "mixed_preview_limit" : "mixed_busy"
+        let response = #"{"error":{"code":"\#(code)","message":"Server text should stay hidden."}}"#
+        let guidance: String? = switch status {
+        case 409: "The host is busy or the session changed. Refresh the transcript, wait for any running turn to finish, then review again."
+        case 429: "The host has reached its mixed turn or preview limit. Wait, then review the outgoing message again."
+        default: nil
+        }
+        let counter = Counter(
+            (200, #"{"nonce":"\#(Self.nonce)"}"#),
+            (status, response),
+            (200, #"{"nonce":"\#(Self.other)"}"#),
+            (200, #"{"destination":{"name":"local","backend":"service","model":"small","transport":"loopback"},"outgoing":{"role":"draft","instruction":"Draft"},"confirmation":"1a55b8e9-8617-4b39-a183-a3a6bfbefdea","expiresInMs":30000}"#),
+            (200, #"{"nonce":"\#(Self.nonce)"}"#),
+            (status, response)
+        )
+        let client = try client(counter)
+        let turn = MixedTurn(destination: "local", role: "draft", text: "Draft")
+        do throws(MachineFailure) {
+            _ = try await client.previewMixedTurn(turn, in: "s1")
+            Issue.record("Expected the preview to be refused")
+        } catch {
+            #expect(error.mixedTurnRefusalGuidance == guidance)
+        }
+        let preview = try await client.previewMixedTurn(turn, in: "s1")
+        do throws(MachineFailure) {
+            _ = try await client.confirmMixedTurn(preview)
+            Issue.record("Expected confirmation to be refused")
+        } catch {
+            #expect(error.mixedTurnRefusalGuidance == guidance)
+        }
+        #expect(counter.requests.map { $0.url?.path() } == [
+            "/app/v1/challenge", "/app/v1/mixed/s1/preview",
+            "/app/v1/challenge", "/app/v1/mixed/s1/preview",
+            "/app/v1/challenge", "/app/v1/mixed/s1/confirm",
+        ])
+    }
+
+    @Test func uncertainConfirmCannotRetry() async throws {
+        let counter = Counter(
+            (200, #"{"nonce":"\#(Self.nonce)"}"#),
+            (200, #"{"destination":{"name":"local","backend":"service","model":"small","transport":"loopback"},"outgoing":{"role":"draft","instruction":"Draft"},"confirmation":"1a55b8e9-8617-4b39-a183-a3a6bfbefdea","expiresInMs":30000}"#),
+            (200, #"{"nonce":"\#(Self.other)"}"#),
+            (0, ""),
+            (200, #"{"session":{"id":"s1","status":"running","activePrompt":11},"events":[]}"#)
+        )
+        let client = try client(counter)
+        let preview = try await client.previewMixedTurn(MixedTurn(destination: "local", role: "draft", text: "Draft"), in: "s1")
+        do throws(MachineFailure) {
+            _ = try await client.confirmMixedTurn(preview)
+            Issue.record("Expected delivery to be uncertain")
+        } catch {
+            #expect(error.mixedTurnRefusalGuidance == nil)
+        }
+        await #expect(throws: MachineFailure.self) { try await client.confirmMixedTurn(preview) }
+        #expect(counter.requests.count == 4)
+        #expect(try await client.mixedEvents(in: "s1").session.activePrompt == 11)
+    }
+
+    @Test func asksWithTheTokenAndReadsWhatItDoesNotKnow() async throws {
+        let counter = Counter((200, #"{"sessions":[\#(Self.session)],"next":"c2"}"#))
+        let page = try await client(counter).sessions(after: "a+b&c=d/\u{FC}", limit: 20)
+        #expect(page.next == "c2")
+        #expect(page.sessions.first?.state.rawValue == "a_new_state")
+        let request = try #require(counter.requests.first)
+        #expect(request.url?.absoluteString == "https://mac.example.ts.net:7332/app/v1/sessions?cursor=a%2Bb%26c%3Dd/%C3%BC&limit=20")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer mnd_secret")
+        #expect(request.value(forHTTPHeaderField: "Monad-Signature") == nil)
+    }
+
+    @Test func anIdCannotLeaveItsPlaceInThePath() async throws {
+        let counter = Counter((200, #"{"events":[],"isFirst":true}"#))
+        _ = try await client(counter).events(of: "../../v1/shutdown?x#y\u{FC}", before: 9)
+        #expect(counter.requests[0].url?.absoluteString.hasPrefix("https://mac.example.ts.net:7332/app/v1/sessions/%2E%2E%2F%2E%2E%2Fv1%2Fshutdown%3Fx%23y%C3%BC/events?before=9") == true)
+    }
+
+    @Test func startingASessionIsSignedWithEverythingInIt() async throws {
+        let counter = Counter((200, #"{"nonce":"\#(Self.nonce)","expiresInMs":60000}"#), (200, Self.session))
+        let new = NewSession(projectId: "p", backend: "claude-acp", model: "opus", ownCopy: true, prompt: NewPrompt(id: "n1", text: "Gr\u{FC}\u{DF}e / \u{6771}"))
+        #expect(try await client(counter).start(new).id == "s1")
+        #expect(counter.requests.map { "\($0.httpMethod!) \($0.url!.path())" } == ["POST /app/v1/challenge", "POST /app/v1/sessions"])
+        let body = try verified(counter.requests[1], nonce: Self.nonce)
+        #expect(body["prompt"]?["text"]?.string == "Gr\u{FC}\u{DF}e / \u{6771}")
+        #expect(body["ownCopy"] == true)
+        #expect(body["model"]?.string == "opus")
+    }
+
+    @Test func anAnswerIsForTheCardThatWasRead() async throws {
+        let card = #"{"title":"rm -r build","command":"rm -r build","folder":"/work/repo","choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"a","name":"Always","kind":"allow_always"},{"id":"n","name":"No","kind":"reject_once"}]}"#
+        let question = Question(key: "q 1", sessionId: "s1", seq: 12, askedAt: "", card: card, nonce: Self.nonce)
+        let counter = Counter((200, #"{"accepted":false,"by":"computer"}"#))
+        let client = try client(counter)
+        let read = try question.readCard()
+        #expect(try await client.answer(question, with: try #require(read.allowOnce)) == AnswerReceipt(accepted: false, by: "computer"))
+        // With the question's own number, so without asking for one.
+        #expect(counter.requests.count == 1)
+        #expect(counter.requests[0].url?.path(percentEncoded: true) == "/app/v1/sessions/s1/permissions/q%201")
+        let body = try verified(counter.requests[0], nonce: Self.nonce)
+        #expect(body["choiceId"] == "y")
+        #expect(body["cardSha256"]?.string == SHA256.hash(data: Data(card.utf8)).map { String(format: "%02x", $0) }.joined())
+        // "Always" does not leave the phone, nor does a choice that is not the card's, nor a yes to a card that is cut.
+        var other = read.choices[0]
+        other.id = "z"
+        var cut = question
+        cut.card = card.replacing(#""folder""#, with: #""cut":true,"missing":"2 of 3 files","folder""#)
+        for (question, choice) in [(question, read.choices[1]), (question, other), (cut, read.choices[0])] {
+            await #expect(throws: MachineFailure.self) { try await client.answer(question, with: choice) }
+        }
+        #expect(counter.requests.count == 1)
+    }
+
+    @Test func aNoteGoesWithADenialOnly() async throws {
+        let card = #"{"title":"x","folder":"/w","cut":true,"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#
+        let receipt = #"{"accepted":true,"by":"this"}"#
+        let counter = Counter((200, receipt), (200, receipt))
+        let client = try client(counter)
+        var question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: card, nonce: Self.nonce)
+        _ = try await client.answer(question, with: question.readCard().reject!, note: "use the trash")
+        question.card = card.replacing(#""cut":true,"#, with: "")
+        question.nonce = Self.other
+        _ = try await client.answer(question, with: question.readCard().allowOnce!, note: "use the trash")
+        #expect(try verified(counter.requests[0], nonce: Self.nonce)["note"]?.string == "use the trash")
+        #expect(try verified(counter.requests[1], nonce: Self.other)["note"] == nil)
+    }
+
+    /// What was not shown cannot be allowed. It can be denied.
+    @Test(arguments: [
+        #""arguments":{"force":true},"#, #""missing":"2 of 3 files","#, #""cut":true,"#, #""reason":"half \ud83d","#,
+        #""changes":[{"path":"a","new":"b","mode":"755"}],"#,
+    ]) func aCardThatIsNotWholeCannotBeAllowed(more: String) async throws {
+        let choices = #""choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#
+        let whole = try QuestionCard(reading: #"{"title":"x","folder":"/w","# + choices)
+        #expect(whole.allowOnce?.id == "y")
+        let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: #"{"title":"x","folder":"/w",\#(more)\#(choices)"#, nonce: Self.nonce)
+        let card = try question.readCard()
+        #expect(card.allowOnce == nil)
+        #expect(card.reject?.id == "n")
+        let counter = Counter()
+        await #expect(throws: MachineFailure.self) { try await client(counter).answer(question, with: whole.allowOnce!) }
+        #expect(counter.requests.isEmpty)
+    }
+
+    /// With one id for both, a no would be a yes.
+    @Test func choicesThatCannotBeToldApartAreNone() throws {
+        let card = try QuestionCard(
+            reading: #"{"title":"x","folder":"/w","choices":[{"id":"1","name":"Yes","kind":"allow_once"},{"id":"1","name":"No","kind":"reject_once"}]}"#)
+        #expect(card.allowOnce == nil)
+        #expect(card.reject == nil)
+    }
+
+    /// The number of a question is for one signature. After a lost answer, or a long time, it takes a new one.
+    @Test func aNumberIsUsedOnce() async throws {
+        let card = #"{"title":"x","folder":"/w","choices":[{"id":"y","name":"Yes","kind":"allow_once"}]}"#
+        let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: card, nonce: Self.nonce)
+        let challenge = (200, #"{"nonce":"\#(Self.other)"}"#)
+        let receipt = (200, #"{"accepted":true,"by":"this"}"#)
+        let old = (401, #"{"error":{"code":"signature_invalid","message":"x"}}"#)
+        let lost = Counter((0, ""), challenge, receipt)
+        let client = try client(lost)
+        await #expect(throws: MachineFailure.self) { try await client.answer(question, with: question.readCard().allowOnce!) }
+        #expect(try await client.answer(question, with: question.readCard().allowOnce!).accepted)
+        _ = try verified(lost.requests[0], nonce: Self.nonce)
+        _ = try verified(lost.requests[2], nonce: Self.other)
+        let late = Counter(old, challenge, receipt)
+        #expect(try await self.client(late).answer(question, with: question.readCard().allowOnce!).accepted)
+        _ = try verified(late.requests[2], nonce: Self.other)
+        // Not for ever, and it does not mean that the phone is not paired.
+        let again = try self.client(Counter(old, challenge, old))
+        let yes = try question.readCard().allowOnce!
+        do {
+            _ = try await again.answer(question, with: yes)
+            Issue.record("accepted")
+        } catch {
+            #expect(error == .refused(status: 401, code: "signature_invalid", message: "x"))
+            #expect(!error.isFinal)
+        }
+    }
+
+    @Test func oneThatCannotBeReadTakesNoOtherWithIt() async throws {
+        let sessions = #"{"sessions":[{"id":"odd"},\#(Self.session),\#(Self.session.replacing(#""title":"t""#, with: #""title":"cut \ud83d""#))]}"#
+        let page = try await client(Counter((200, sessions))).sessions()
+        #expect(page.sessions.map(\.title) == ["t", "cut \u{FFFD}"])
+        #expect(page.unreadable == 1)
+        let questions = #"{"questions":[{"key":1},{"key":"q","sessionId":"s","seq":1,"askedAt":"","card":"{}"}]}"#
+        let list = try await client(Counter((200, questions))).questions()
+        #expect((list.questions.map(\.key), list.unreadable) == (["q"], 1))
+    }
+
+    @Test func noTextHasTheToken() throws {
+        let credentials = Credentials(machineId: "m", address: "https://mac.example.ts.net:7332", deviceId: "d", token: "mnd_secret")
+        let link = try #require(PairingLink(PairingLinkTests.good))
+        let secret = Base64URL.encode(link.secret)
+        let things: [(Any, String)] = [(credentials, "mnd_secret"), (try #require(MachineClient(credentials, key: key, transport: Counter())), "mnd_secret"), (link, secret)]
+        for (thing, hidden) in things {
+            var dumped = ""
+            dump(thing, to: &dumped)
+            for text in ["\(thing)", String(describing: thing), String(reflecting: thing), dumped] { #expect(!text.contains(hidden) && !text.contains("32 bytes"), "\(text)") }
+        }
+    }
+
+    @Test func aCardWithTwoWaysToSayYesHasNoButtonForIt() throws {
+        let two = #"{"title":"plan","folder":"/w","choices":[{"id":"1","name":"a","kind":"allow_once"},{"id":"2","name":"b","kind":"allow_once"},{"id":"3","name":"c","kind":"reject_once"}]}"#
+        let card = try JSONDecoder().decode(QuestionCard.self, from: Data(two.utf8))
+        #expect(card.allowOnce == nil)
+        #expect(card.reject?.id == "3")
+    }
+
+    @Test func aMessageIsSignedOnlyWhereItCanRunSomething() async throws {
+        let receipt = #"{"id":"n","state":"queued"}"#
+        let counter = Counter((200, receipt), (200, #"{"nonce":"\#(Self.nonce)"}"#), (200, receipt))
+        let client = try client(counter)
+        #expect(try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", isSigned: false).state == .queued)
+        _ = try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", isSigned: true)
+        #expect(counter.requests.map { $0.value(forHTTPHeaderField: "Monad-Signature") != nil } == [false, false, true])
+    }
+
+    @Test func refusalsSayWhatToDo() async throws {
+        let refusal = #"{"error":{"code":"login_refused","message":"Another person."}}"#
+        let client = try client(
+            Counter((401, refusal.replacing("login_refused", with: "unauthorized")), (401, "<html>"), (403, refusal), (502, "<html>"), (0, ""), (200, "[]")))
+        func failure() async -> MachineFailure? {
+            do {
+                _ = try await client.projects()
+                return nil
+            } catch { return error }
+        }
+        #expect(await failure() == .unpaired)
+        // Only monadd can say that, and not whatever else answers at its address.
+        guard case .refused(401, "http_401", _)? = await failure() else { Issue.record("not refused"); return }
+        #expect(await failure() == .refused(status: 403, code: "login_refused", message: "Another person."))
+        guard case .refused(502, "http_502", _)? = await failure(), case .unreachable? = await failure(), case .unreadable? = await failure() else {
+            Issue.record("other failures")
+            return
+        }
+    }
+
+    @Test func anotherMachineAtTheSameAddressIsNotThisOne() async throws {
+        let info = #"{"id":"00000000-0000-4000-8000-000000000000","name":"x","platform":"darwin","version":"1","capabilities":[]}"#
+        await #expect(throws: MachineFailure.unpaired) { try await client(Counter((200, info))).machine() }
+    }
+
+    @Test func aPersonWhoDoesNotConfirmSendsNothing() async throws {
+        struct Unwilling: DeviceKey {
+            var kind: String { "x" }
+            var publicKey: Data { Data() }
+            func signature(for _: Data, reason _: String) async throws -> Data { throw CancellationError() }
+        }
+        let counter = Counter((200, #"{"nonce":"\#(Self.nonce)"}"#))
+        let credentials = Credentials(machineId: Self.machine, address: "https://mac.example.ts.net:7332", deviceId: Self.device, token: "t")
+        let client = try #require(MachineClient(credentials, key: Unwilling(), transport: counter))
+        await #expect(throws: MachineFailure.self) { try await client.start(NewSession(projectId: nil, backend: "x", prompt: NewPrompt(text: "x"))) }
+        #expect(counter.requests.count == 1)
+        // It can leave, though: its key may be void.
+        let leaving = Counter((200, "{}"))
+        try await #require(MachineClient(credentials, key: Unwilling(), transport: leaving)).removeThisDevice()
+        #expect(leaving.requests.map { "\($0.httpMethod!) \($0.url!.path())" } == ["DELETE /app/v1/device"])
+    }
+
+    @Test(arguments: [#""command":"""#, #""command":" \n ""#, #""command":"\u200b""#, #""changes":[]"#, #""changes":[{"path":"","new":"x"}]"#, #""reason":"only this""#])
+    func aCardThatSaysNothingCannotBeAllowed(part: String) throws {
+        let title = part.contains("reason") ? " " : "Looks harmless"
+        let card = try QuestionCard(
+            reading: #"{"title":"\#(title)","folder":"/w",\#(part),"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
+        // A character that shows nothing is written out, so it is something.
+        #expect((card.allowOnce == nil) == !part.contains("200b"))
+        #expect(card.reject != nil)
+    }
+
+    @Test func whatIsConfirmedSaysWhatItIs() throws {
+        func reason(_ part: String, _ isYes: Bool = true) throws -> String {
+            MachineClient.reason(isYes, try QuestionCard(reading: #"{"title":"t","folder":"/w",\#(part),"choices":[]}"#), "Studio")
+        }
+        #expect(try reason(#""command":"ls\nrm -rf /""#) == "Allow once on Studio: ls rm -rf /")
+        #expect(try reason(#""changes":[{"path":"a.txt","new":"x"}]"#, false) == "Deny on Studio: a.txt")
+        #expect(try reason(#""command":"\#(String(repeating: "x", count: 200))""#).count < 130)
+        #expect(MachineClient.reason(true, try QuestionCard(reading: #"{"title":"Fetch https://a.example","folder":"/w","choices":[]}"#), nil) == "Allow once: Fetch https://a.example")
+    }
+
+    @Test func aTokenGoesToNoOtherKindOfAddress() {
+        for address in ["http://mac.example.ts.net:7332", "https://mac.example.ts.net", "https://mac.example.ts.net:443", "https://mac.example.ts.net:7332/x", ""] {
+            #expect(MachineClient(Credentials(machineId: "", address: address, deviceId: "", token: "t"), key: key, transport: Counter()) == nil)
+        }
+    }
+}

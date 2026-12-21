@@ -1,26 +1,46 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import {
+  appConfigPath,
+  containmentOf,
   daemonInfoPath,
   daemonPidPath,
   deriveMountToken,
   ensureAuthToken,
+  MixedSessionError,
+  MixedSessions,
   monadStateDir,
+  Projects,
+  replaceOwnFile,
+  resolvePhysicalPath,
   SessionManager,
   SessionStore,
+  SessionStoreModeError,
 } from "@aaroncx/engine";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { createBackendFactory, createClaudeBackend } from "@aaroncx/backends";
-import { createNativeBackend, httpChecksCaller, reapNativeLeftovers } from "@aaroncx/backends/native";
-import type { DaemonInfo } from "@aaroncx/protocol";
+import {
+  configuredNativeBackends,
+  createMixedResolver,
+  createNativeBackend,
+  httpChecksCaller,
+  reapNativeLeftovers,
+} from "@aaroncx/backends/native";
+import { APP_DEFAULT_PORT, type DaemonInfo } from "@aaroncx/protocol";
 import { createDaemonAgentFactory } from "./acp-agent.ts";
+import { AppDoor } from "./app/door.ts";
+import { createAppMixedRoutes } from "./app/mixed.ts";
+import { createAppControlRoute } from "./app/master.ts";
+import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { createControlHandler } from "./control.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
+import { createProjectControlRoute } from "./project-control.ts";
 
 const VERSION = "0.1.0";
 
 interface Flags {
   port: number;
+  appPort: number;
   db?: string;
   foreground: boolean;
 }
@@ -29,34 +49,41 @@ function usage(): string {
   return [
     "monadd: the monad daemon. Serves ACP on /acp and the control API on /v1/*.",
     "",
-    "Usage: monadd [--port N] [--db PATH] [--foreground]",
+    "Usage: monadd [--port N] [--app-port N] [--db PATH] [--foreground]",
     "",
     "  --port N       TCP port on 127.0.0.1 (default 7331; 0 picks a free port)",
+    "  --app-port N   TCP port on 127.0.0.1 of the app listener, which runs only while",
+    `                 a pairing is open or a device is paired (default ${APP_DEFAULT_PORT}; 0 picks one)`,
     "  --db PATH      SQLite database path (default $MONAD_HOME/monad.db)",
     "  --foreground   run in the foreground (monadd always does; the flag is",
     "                 accepted so supervisors can pass it explicitly)",
     "  --version      print the version and exit",
     "",
-    "State lives under $MONAD_HOME (default ~/.monad): monad.db, token,",
+    "State lives under $MONAD_HOME (default ~/.monad): monad.db, token, app.json,",
     "monadd.pid, monadd.json, logs/, scratch/.",
   ].join("\n");
 }
 
+function parsePort(flag: string, value: string | undefined): number {
+  const port = Number(value);
+  if (value === undefined || value.trim() === "" || !Number.isInteger(port) || port < 0 || port > 65535) {
+    console.error(`monadd: invalid ${flag} ${value ?? "(missing)"}`);
+    process.exit(2);
+  }
+  return port;
+}
+
 function parseFlags(argv: string[]): Flags {
-  const flags: Flags = { port: 7331, foreground: false };
+  const flags: Flags = { port: 7331, appPort: APP_DEFAULT_PORT, foreground: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     switch (arg) {
-      case "--port": {
-        const value = argv[++i];
-        const port = Number(value);
-        if (!Number.isInteger(port) || port < 0 || port > 65535) {
-          console.error(`monadd: invalid --port ${value ?? "(missing)"}`);
-          process.exit(2);
-        }
-        flags.port = port;
+      case "--port":
+        flags.port = parsePort(arg, argv[++i]);
         break;
-      }
+      case "--app-port":
+        flags.appPort = parsePort(arg, argv[++i]);
+        break;
       case "--db": {
         const value = argv[++i];
         if (!value) {
@@ -98,12 +125,62 @@ if (process.env.MONAD_SANDBOX !== undefined) {
 const flags = parseFlags(process.argv.slice(2));
 
 const stateDir = monadStateDir();
+// The app listener's test mode opens it to software keys and requests without Tailscale's headers: never in
+// the state directory where a real monadd keeps its real devices (decision record 0014).
+const testMode = appTestMode();
+if (testMode && isDefaultStateDir(stateDir)) {
+  console.error(
+    `monadd: refusing to start: ${APP_TEST_ENV}=1 is for tests, and needs a MONAD_HOME of its own, never ~/.monad.`,
+  );
+  process.exit(2);
+}
+if (testMode) {
+  console.error(
+    `monadd: ${APP_TEST_ENV}=1: TEST MODE. The app listener accepts its loopback Host, requests without Tailscale's headers and software keys. Never run a monadd that serves a real phone like this.`,
+  );
+}
 mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 const logDir = join(stateDir, "logs");
 mkdirSync(logDir, { recursive: true, mode: 0o700 });
 
+const dbPath = flags.db ?? join(stateDir, "monad.db");
+const mixedDir = join(stateDir, "mixed-models");
+const mixedDbPath = join(mixedDir, "sessions.db");
+// SQLite can truncate or remove its sidecars. Reserve their names even before the first mixed turn.
+function overlapsMixedDatabase(): boolean {
+  if (dbPath === ":memory:") return false;
+  const primary = statSync(dbPath, { throwIfNoEntry: false });
+  if (!primary && lstatSync(dbPath, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+  const reserved = resolvePhysicalPath(resolve(mixedDbPath)) ?? resolve(mixedDbPath);
+  // SQLite follows a directory link before "..". Never drop those components before checking the parent.
+  const parent = statSync(dirname(dbPath), { throwIfNoEntry: false });
+  const folder = statSync(mixedDir, { throwIfNoEntry: false });
+  const sameFolder = parent && folder && parent.dev === folder.dev && parent.ino === folder.ino;
+  const location = resolvePhysicalPath(dbPath, { base: process.cwd() });
+  // If neither the parent nor the full path can be resolved, keep the reserved names off limits.
+  const checkName = sameFolder || (!parent && !location);
+  const inMixedDir = join(dirname(reserved), basename(dbPath));
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    if (location && containmentOf(reserved + suffix, location) !== "outside") return true;
+    if (checkName && containmentOf(reserved + suffix, inMixedDir) !== "outside") return true;
+    const other = statSync(mixedDbPath + suffix, { throwIfNoEntry: false });
+    if (primary && other && primary.dev === other.dev && primary.ino === other.ino) return true;
+  }
+  return false;
+}
+if (overlapsMixedDatabase()) {
+  console.error("monadd: the mixed session database cannot be used as the primary database");
+  process.exit(2);
+}
 const token = ensureAuthToken(join(stateDir, "token"));
-const store = new SessionStore({ dbPath: flags.db ?? join(stateDir, "monad.db") });
+let store: SessionStore;
+try {
+  store = new SessionStore({ dbPath, runnerRoot: stateDir });
+} catch (error) {
+  if (!(error instanceof SessionStoreModeError)) throw error;
+  console.error(`monadd: ${error.message}`);
+  process.exit(2);
+}
 // The bound port is only known after listen(); backends start later (first
 // session/new at the earliest), so the checksMcp thunk is safe by then.
 const bound: { port?: number } = {};
@@ -115,8 +192,11 @@ const checksMcp = (sessionId: string) =>
     ? undefined
     : { port: bound.port, mountToken: deriveMountToken(token, sessionId) };
 const scratchRoot = join(stateDir, "scratch");
+// MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
+const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
 const manager = new SessionManager({
   store,
+  ...(Number.isFinite(idleEndEnv) && idleEndEnv > 0 ? { idleEndMs: idleEndEnv } : {}),
   createBackend: createBackendFactory({
     // MONAD_BACKEND_CMD (read per backend start) overrides the vendor command
     // for tests; CLAUDE_AGENT_LOGS makes the adapter log under $MONAD_HOME.
@@ -145,8 +225,67 @@ const sseGraceEnv = Number(process.env.MONAD_SSE_GRACE_MS ?? "");
 // which authenticate themselves against that session's mount token and
 // refuse the daemon token), then the authenticated /v1/* control API.
 const mcpRoute = createMcpRoute({ manager, daemonToken: token });
+// The phone's door: a listener of its own with its own routes, on only while a pairing is open or a device
+// is paired (decision record 0014). Its port goes into monadd.json while it listens.
+// The folders a phone may write to: registered over the master listener only (/v1/projects).
+const projects = new Projects(store);
+const door = new AppDoor({
+  dbPath,
+  manager,
+  store,
+  projects,
+  ...(process.env.MONAD_APP_MIXED === "1" && {
+    mixed: {
+      routes: createAppMixedRoutes(openMixed, () => mixedResolver.list()),
+      revoke: (id: string) => mixed?.sessions.revokeDevice(id),
+    },
+  }),
+  nativeBackends: () => configuredNativeBackends(process.env),
+  configPath: appConfigPath(),
+  port: flags.appPort,
+  testMode,
+  version: VERSION,
+  onListening: (appPort) => writeDaemonInfo(appPort),
+});
+const appControlRoute = createAppControlRoute(door);
+const projectRoute = createProjectControlRoute(projects);
+// Opening mixed sessions is explicit. Even the private directory is created only on a mixed request.
+let shuttingDown = false;
+const mixedResolver = createMixedResolver(process.env);
+let mixed: { store: SessionStore; sessions: MixedSessions } | undefined;
+function openMixed(): MixedSessions {
+  if (shuttingDown) {
+    throw new MixedSessionError(503, "monadd is shutting down");
+  }
+  if (mixed) {
+    return mixed.sessions;
+  }
+  mkdirSync(mixedDir, { recursive: true, mode: 0o700 });
+  const info = lstatSync(mixedDir);
+  if (!info.isDirectory() || (process.platform !== "win32" && (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0))) {
+    throw new MixedSessionError(503, "mixed sessions need a private state directory");
+  }
+  const file = lstatSync(mixedDbPath, { throwIfNoEntry: false });
+  if ((file && !file.isFile()) || overlapsMixedDatabase()) {
+    throw new MixedSessionError(503, "mixed sessions need a separate database");
+  }
+  let mixedStore: SessionStore | undefined;
+  try {
+    mixedStore = new SessionStore({ dbPath: mixedDbPath, mixed: true });
+    const sessions = new MixedSessions(mixedStore, mixedResolver, { projects });
+    sessions.recover();
+    mixed = { store: mixedStore, sessions };
+    return sessions;
+  } catch (error) {
+    mixedStore?.close();
+    if (error instanceof SessionStoreModeError) throw new MixedSessionError(503, "mixed sessions need a separate database");
+    throw error;
+  }
+}
 const controlHandler = createControlHandler({
   manager,
+  mixed: openMixed,
+  mixedDestinations: mixedResolver.list,
   version: VERSION,
   startedAt,
   // POST /v1/shutdown. Requests only arrive after listen(), by which time
@@ -161,7 +300,7 @@ const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: 
   // check must not run in front of it (decision record 0009).
   selfAuthenticated: isMcpMountPath,
   fallback: (req, res) => {
-    if (mcpRoute(req, res)) {
+    if (mcpRoute(req, res) || appControlRoute(req, res) || projectRoute(req, res)) {
       return;
     }
     controlHandler(req, res);
@@ -178,27 +317,59 @@ const { port } = await server.listen(flags.port, "127.0.0.1");
 bound.port = port;
 /** Whether the monadd that last wrote monadd.json still runs: one that crashed left the file behind. */
 function anotherMonaddServes(): boolean {
+  let info: DaemonInfo;
   try {
-    const { pid } = JSON.parse(readFileSync(daemonInfoPath(), "utf8")) as DaemonInfo;
-    return process.kill(pid, 0);
-  } catch {
-    return false;
+    info = JSON.parse(readFileSync(daemonInfoPath(), "utf8")) as DaemonInfo;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+  if (!Number.isSafeInteger(info?.pid) || info.pid <= 0) return true;
+  try {
+    return process.kill(info.pid, 0);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
-// Only now, and not beside a monadd on another port: a second one must not stop what the first one's sessions run.
-if (!anotherMonaddServes()) {
+// Only after binding. A live discovery pid still prevents all native process reaping. It need not be
+// the old daemon, though: a particular session's lock can prove that its own runner stopped.
+const anotherMonadd = anotherMonaddServes();
+if (!anotherMonadd) {
   reapNativeLeftovers(scratchRoot);
+}
+const recovered = manager.recoverStates(anotherMonadd);
+if (recovered > 0) {
+  console.log(`monadd: ${recovered} session(s) were left working by a monad that stopped; they are idle now`);
 }
 
 const infoPath = daemonInfoPath();
 const pidPath = daemonPidPath();
-const info: DaemonInfo = { port, pid: process.pid, startedAt: startedAt.toISOString() };
-writeFileSync(infoPath, `${JSON.stringify(info, null, 2)}\n`, { mode: 0o600 });
+/** monadd.json: where this monadd serves, with the app listener's port while it listens. */
+function writeDaemonInfo(appPort: number | undefined): void {
+  if (shuttingDown) {
+    return;
+  }
+  const info: DaemonInfo = {
+    port,
+    pid: process.pid,
+    startedAt: startedAt.toISOString(),
+    ...(appPort === undefined ? {} : { appPort }),
+  };
+  const text = `${JSON.stringify(info, null, 2)}\n`;
+  try {
+    // Rewritten while monadd runs, whenever the app listener starts or stops: a command line that read half of
+    // it would think no monadd runs and start another.
+    replaceOwnFile(infoPath, text);
+  } catch {
+    // Windows can refuse to replace a file that another process has open at that moment; in place beats stale.
+    writeFileSync(infoPath, text, { mode: 0o600 });
+  }
+}
+writeDaemonInfo(door.port);
 writeFileSync(pidPath, `${process.pid}\n`, { mode: 0o600 });
 
 console.log(`monadd ${VERSION} listening on http://127.0.0.1:${port} (state: ${stateDir})`);
-
-let shuttingDown = false;
+// Listens at once when a device is paired already; a port that is taken is logged, and monadd goes on.
+await door.start();
 
 /**
  * The daemon's one graceful shutdown, whatever asked for it: POST
@@ -221,7 +392,10 @@ async function shutdown(reason: string): Promise<void> {
       }
     }
     await manager.shutdown().catch(() => {});
+    await mixed?.sessions.shutdown();
+    await door.close().catch(() => {});
     await server.close().catch(() => {});
+    mixed?.store.close();
     store.close();
   } finally {
     rmSync(infoPath, { force: true });

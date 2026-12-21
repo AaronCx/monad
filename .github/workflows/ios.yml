@@ -1,0 +1,54 @@
+name: iOS
+
+on:
+  pull_request:
+    paths: ["ios/**", "packages/protocol/src/app-vectors.json", ".github/workflows/ios.yml"]
+  push:
+    branches: [main]
+    paths: ["ios/**", "packages/protocol/src/app-vectors.json", ".github/workflows/ios.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The release of Xcode 27.1 and no other build: the image also carries betas, whose apps the store refuses.
+      - name: Select Xcode 27.1 (27A9275)
+        run: |
+          app=/Applications/Xcode_27.1.app
+          [[ -d "$app" ]] || { echo "no $app on this image:" >&2; ls /Applications | grep -i xcode >&2; exit 1; }
+          build=$("$app/Contents/Developer/usr/bin/xcodebuild" -version | awk '/^Build version/ {print $3}')
+          [[ "$build" == 27A9275 ]] || { echo "$app is build $build, not 27A9275" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+      # Both are tested with the same bytes, so the copy has to be one.
+      - name: The signature vectors are monadd's
+        run: |
+          if [[ -f ../packages/protocol/src/app.ts ]]; then
+            cmp ../packages/protocol/src/app-vectors.json MonadKit/Tests/MonadKitTests/Fixtures/app-vectors.json
+          else
+            echo "::warning::monadd has no app API on this branch yet, so nothing was compared"
+          fi
+      - name: Test MonadKit
+        run: make test
+      - name: Install XcodeGen 2.45.4
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  xcodegen.zip" | shasum -a 256 -c
+          unzip -q xcodegen.zip
+          echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Build the app
+        run: set -o pipefail; make build | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)"
+      - name: Build the app as it is released
+        run: set -o pipefail; make release | grep -E "error:|warning:|SoftwareKey|BUILD (SUCCEEDED|FAILED)"

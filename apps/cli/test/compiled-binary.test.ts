@@ -37,8 +37,19 @@ beforeAll(() => {
   );
 });
 
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+afterAll(async () => {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      // Windows lets go of a program that just ran a moment later.
+      if (tries === 50 || (error as NodeJS.ErrnoException).code !== "EBUSY") {
+        throw error;
+      }
+      await Bun.sleep(100);
+    }
+  }
 });
 
 /** Compiles an app with its own build script, into `root` instead of dist. */

@@ -1,0 +1,206 @@
+import {
+  oneLine,
+  type Projects,
+  readEventPage,
+  type SessionListing,
+  type SessionManager,
+  type SessionStore,
+  snippetOf,
+} from "@aaroncx/engine";
+import {
+  type AppSearchHit,
+  type AppUpdateSessionRequest,
+  EVENT_PAGE_DEFAULT,
+  type EventPage,
+  MACHINE_STREAM_SESSIONS,
+  parseBackendId,
+  SEARCH_DEFAULT,
+  SEARCH_PER_SESSION,
+  SESSION_PAGE_DEFAULT,
+  type SessionId,
+  SessionIdSchema,
+  type SessionPage,
+  type SessionState,
+  type SessionSummary,
+} from "@aaroncx/protocol";
+import { wellFormedText } from "./http.ts";
+import { appEvent } from "./log-stream.ts";
+
+/** A place in the list, as `next` gives it and `cursor` takes it back: base64url of [lastActiveAt, id]. */
+function cursorOf(listing: SessionListing): string {
+  return Buffer.from(JSON.stringify([listing.updatedAt, listing.id]), "utf8").toString("base64url");
+}
+
+function readCursor(cursor: string): { updatedAt: string; id: SessionId } | undefined {
+  try {
+    const value: unknown = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    if (
+      Array.isArray(value) &&
+      value.length === 2 &&
+      typeof value[0] === "string" &&
+      value[0].length <= 64 &&
+      SessionIdSchema.safeParse(value[1]).success
+    ) {
+      return { updatedAt: value[0], id: value[1] as string };
+    }
+  } catch {
+    // Not one of ours.
+  }
+  return undefined;
+}
+
+/**
+ * What a paired phone reads of the sessions (decision record 0014, milestone 3a), from the store's summaries and
+ * the manager's open questions: no route reads a log for the list. Every session is read, also one outside a
+ * registered folder: reading is what a paired phone may do.
+ */
+export class AppSessions {
+  constructor(
+    readonly manager: SessionManager,
+    readonly store: SessionStore,
+    readonly projects: Projects,
+  ) {}
+
+  /** A session's mode as stored, for the dispatcher's question whether a message to it must be signed. */
+  modeOf(id: SessionId): string | undefined {
+    return this.store.get(id)?.mode;
+  }
+
+  /** The summary of one listing: what a list, the machine stream and PATCH answer with. */
+  summaryOf(listing: SessionListing, usable = this.projects.usable()): SessionSummary {
+    const backend = parseBackendId(listing.backend);
+    // The one answer to whether a phone may write to it (Projects.writable), asked now, as every write asks it;
+    // a list reads the usable folders once for all its summaries.
+    const record = this.store.get(listing.id);
+    const { writable, project } = record ? this.projects.writable(record, usable) : { writable: false, project: undefined };
+    const openQuestions = this.manager.openQuestions(listing.id);
+    const { summary } = listing;
+    let state: SessionState;
+    if (listing.status === "closed") {
+      state = "closed";
+    } else if (listing.status === "waiting_for_permission" || openQuestions > 0) {
+      state = "waiting_for_permission";
+    } else if (listing.status === "running") {
+      state = "running";
+    } else {
+      state = summary.outcome === "failed" ? "error" : "idle";
+    }
+    return {
+      id: listing.id,
+      title: listing.title ?? null,
+      project: project ? { id: project.id, name: project.name } : null,
+      backend: listing.backend,
+      model: record?.model ?? (backend?.kind === "native" ? backend.model : null),
+      effort: record?.effort ?? null,
+      mode: listing.mode,
+      state,
+      openQuestions,
+      lastLine: summary.lastLine ?? null,
+      context: summary.context ?? null,
+      createdAt: listing.createdAt,
+      lastActiveAt: listing.updatedAt,
+      pinned: listing.pinned,
+      archived: listing.archived,
+      writable,
+      lastSeq: summary.seq,
+    };
+  }
+
+  /** One session's summary; undefined for a session that does not exist. */
+  summary(id: SessionId): SessionSummary | undefined {
+    const listing = this.store.listing(id);
+    return listing && this.summaryOf(listing);
+  }
+
+  /** GET /app/v1/sessions. Undefined for a cursor that is not one of ours. */
+  list(query: { cursor?: string; limit?: number; archived?: boolean }): SessionPage | undefined {
+    const after = query.cursor === undefined ? undefined : readCursor(query.cursor);
+    if (query.cursor !== undefined && after === undefined) {
+      return undefined;
+    }
+    const limit = query.limit ?? SESSION_PAGE_DEFAULT;
+    const listings = this.store.listSessions({ archived: query.archived ?? false, after, limit: limit + 1 });
+    const page = listings.slice(0, limit);
+    const last = page.at(-1);
+    const usable = this.projects.usable();
+    return {
+      sessions: page.map((listing) => this.summaryOf(listing, usable)),
+      next: listings.length > limit && last ? cursorOf(last) : null,
+    };
+  }
+
+  /** What the machine stream starts with: the newest sessions that are not archived. */
+  newest(): SessionSummary[] {
+    const usable = this.projects.usable();
+    return this.store
+      .listSessions({ archived: false, limit: MACHINE_STREAM_SESSIONS })
+      .map((listing) => this.summaryOf(listing, usable));
+  }
+
+  /** GET /app/v1/sessions/:id/events?before=. Undefined for a session that does not exist. */
+  page(id: SessionId, before: number | "end", limit: number | undefined): EventPage | undefined {
+    if (this.store.listing(id) === undefined) {
+      return undefined;
+    }
+    const page = readEventPage(this.store, id, {
+      before: before === "end" ? undefined : before,
+      limit: limit ?? EVENT_PAGE_DEFAULT,
+    });
+    return {
+      events: page.events.map((event) => ({ ...appEvent(event), ...(event.firstSeq === undefined ? {} : { firstSeq: event.firstSeq }) })),
+      isFirst: page.isFirst,
+      startsInTurn: page.startsInTurn,
+    };
+  }
+
+  /**
+   * GET /app/v1/search: sessions whose title has every word first, then what was said, at most three hits from
+   * one session (decision record 0012), each with its session's title.
+   */
+  search(q: string, limit: number | undefined): AppSearchHit[] {
+    const most = limit ?? SEARCH_DEFAULT;
+    const hits: AppSearchHit[] = this.store.sessionsByTitle(q, most).map((listing) => ({
+      sessionId: listing.id,
+      title: listing.title ?? null,
+      kind: "title",
+      firstSeq: listing.summary.seq,
+      lastSeq: listing.summary.seq,
+      ts: listing.updatedAt,
+      snippet: snippetOf(listing.title ?? "", q),
+    }));
+    const titles = new Map<SessionId, string | null>();
+    for (const hit of this.store.search(q, { limit: most - hits.length, maxPerSession: SEARCH_PER_SESSION })) {
+      if (hits.length >= most) {
+        break;
+      }
+      if (!titles.has(hit.sessionId)) {
+        titles.set(hit.sessionId, this.store.listing(hit.sessionId)?.title ?? null);
+      }
+      const { sessionId, kind, firstSeq, lastSeq, ts, snippet } = hit;
+      hits.push({ sessionId, title: titles.get(sessionId) ?? null, kind, firstSeq, lastSeq, ts, snippet });
+    }
+    return hits;
+  }
+
+  /**
+   * PATCH /app/v1/sessions/:id: the title (null for the derived one), pinned, archived; none of them is activity.
+   * Undefined for a session that does not exist, "invalid" for a title that shows nothing as one line. A refused
+   * request changes nothing.
+   */
+  update(id: SessionId, change: AppUpdateSessionRequest): SessionSummary | "invalid" | undefined {
+    if (this.store.listing(id) === undefined) {
+      return undefined;
+    }
+    const title = typeof change.title === "string" ? oneLine(wellFormedText(change.title)) : change.title;
+    if (title === "") {
+      return "invalid";
+    }
+    if (title !== undefined) {
+      this.manager.setTitle(id, title);
+    }
+    if (change.pinned !== undefined || change.archived !== undefined) {
+      this.manager.setMarks(id, { pinned: change.pinned, archived: change.archived });
+    }
+    return this.summary(id);
+  }
+}

@@ -1,0 +1,362 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { writeAppConfig } from "@aaroncx/engine";
+import {
+  type DaemonInfo,
+  type DeviceSummary,
+  type OpenPairingResponse,
+  type PairingLink,
+  type PairingStatus,
+  parsePairingLink,
+} from "@aaroncx/protocol";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { TestPhone } from "../../daemon/test/fixtures/test-phone.ts";
+import { bootDaemon, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
+import { type Answer as ControlAnswer, daemonPairingControl, type PairingControl } from "../src/app-control.ts";
+import type { DaemonHandle } from "../src/daemon.ts";
+import { deviceTable, listDevices, matchDevices, revokeDevice } from "../src/device.ts";
+import { PAIR_CANCELLED, PAIR_FAILED, PAIRED, pairDevice } from "../src/pair.ts";
+import { type Answer, FakeTerminal, never } from "./fixtures/fake-terminal.ts";
+
+/**
+ * `monad device pair`, `list` and `revoke` against a real monadd (src/main.ts under bun, a MONAD_HOME of its
+ * own, --app-port 0, MONAD_APP_TEST=1) with test phones, and the pairing's endings on a scripted monadd.
+ */
+
+const ADDRESS = "https://monad-test.example.ts.net:7443";
+const LOGIN = "phone-owner@example.com";
+const MACHINE = "0b0e2d4c-1a2b-4c3d-8e4f-5a6b7c8d9e0f";
+const CLI_MAIN = join(import.meta.dir, "..", "src", "main.ts");
+
+let home: string;
+let daemon: TestDaemon;
+let control: PairingControl;
+
+beforeAll(async () => {
+  home = mkdtempSync(join(tmpdir(), "monad-device-"));
+  daemon = await bootDaemon(home, { MONAD_APP_TEST: "1" }, ["--app-port", "0"]);
+  const info = JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo;
+  const handle: DaemonHandle = { url: `http://127.0.0.1:${daemon.port}`, token: daemon.token, info };
+  control = daemonPairingControl(handle);
+}, 30_000);
+
+afterAll(async () => {
+  if (daemon && daemon.proc.exitCode === null) {
+    daemon.proc.kill("SIGKILL");
+    await daemon.proc.exited;
+  }
+  await removeDir(home);
+});
+
+function appPort(): number {
+  const port = (JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo).appPort;
+  if (port === undefined) {
+    throw new Error("the app listener is not running");
+  }
+  return port;
+}
+
+function phone(name: string): TestPhone {
+  return new TestPhone({ baseUrl: `http://127.0.0.1:${appPort()}`, name, login: LOGIN });
+}
+
+/** The link `monad device pair` printed. */
+function printedLink(output: string): PairingLink {
+  const line = output.split("\n").find((l) => l.startsWith("monad-pair://"));
+  const link = line && parsePairingLink(line);
+  if (!link) {
+    throw new Error(`no pairing link in: ${output}`);
+  }
+  return link;
+}
+
+/** Six digits that are not `digits`. */
+function wrong(digits: string): string {
+  return String((Number(digits) + 1) % 1_000_000).padStart(6, "0");
+}
+
+async function stateOf(id: string): Promise<PairingStatus["state"]> {
+  const answer = await control.pairing(id);
+  if (!answer.ok) {
+    throw new Error(answer.error);
+  }
+  return answer.status.state;
+}
+
+/** Pairs a test phone through the master routes, as the command would. */
+async function pairDirectly(name: string): Promise<TestPhone> {
+  const opened = await control.openPairing();
+  if (!opened.ok) {
+    throw new Error(opened.error);
+  }
+  const p = phone(name);
+  expect((await p.pair(parsePairingLink(opened.pairing.link) as PairingLink)).status).toBe(200);
+  expect((await control.confirm(opened.pairing.id, p.digits())).ok).toBe(true);
+  expect((await p.collectToken()).json.status).toBe("paired");
+  return p;
+}
+
+describe("monad device pair against monadd", () => {
+  test("without an address it sends the person to monad device expose", async () => {
+    const terminal = new FakeTerminal();
+    expect(await pairDevice({ control, terminal, pollMs: 25 })).toBe(PAIR_FAILED);
+    expect(terminal.output).toContain("Run monad device expose first");
+    // monadd made the machine id at the attempt; the address is what expose would add.
+    const made = JSON.parse(readFileSync(join(home, "app.json"), "utf8")) as { machineId: string };
+    writeAppConfig({ machineId: made.machineId, address: ADDRESS }, join(home, "app.json"));
+  });
+
+  test("the code, the link and the minutes, then the digits typed, a wrong try, and the phone paired", async () => {
+    // The phone exists once the code is out; the answers read its digits when the question comes.
+    const phones: TestPhone[] = [];
+    const digits = () => (phones[0] as TestPhone).digits();
+    const terminal = new FakeTerminal({ columns: 80, answers: ["12 34", async () => wrong(digits()), async () => digits()] });
+    const running = pairDevice({ control, terminal, pollMs: 25 });
+    await waitFor(() => terminal.output.includes("Waiting for the phone"), "the code");
+    const link = printedLink(terminal.output);
+    const p = phone("Pocket");
+    phones.push(p);
+    expect((await p.pair(link)).status).toBe(200);
+    await waitFor(() => terminal.output.includes("Confirmed."), "the confirmation");
+    expect((await p.collectToken()).json.status).toBe("paired");
+    expect(await running).toBe(PAIRED);
+
+    const out = terminal.output;
+    // The code: black on white half blocks, as wide as the terminal allows, above the link.
+    const codeLines = out.split("\n").filter((line) => line.startsWith("\x1b[38;5;16;48;5;231m"));
+    expect(codeLines.length).toBeGreaterThan(20);
+    expect(out.indexOf(codeLines[0] as string)).toBeLessThan(out.indexOf("monad-pair://"));
+    expect(out).toContain("Waiting for the phone: 5 minutes left. Ctrl-C cancels.");
+    expect(out).toContain('A phone asked to pair: "Pocket" (its key is in software).');
+    expect(out).toContain("That is not six digits.");
+    expect(out).toContain("Those are not the digits your phone shows. 2 tries left.");
+    expect(out).toContain(`Paired: "Pocket" can reach this computer now.`);
+    expect(out).toContain(`monad device revoke ${p.deviceId}`);
+    // It never shows the digits; the person types them.
+    expect(out.replace(/^monad-pair:\/\/.*$/m, "")).not.toContain(digits());
+    expect(terminal.typed).toContain(digits());
+    expect((await p.machine()).status).toBe(200);
+  });
+
+  test("Ctrl-C while it waits for a phone cancels the pairing", async () => {
+    const terminal = new FakeTerminal();
+    const running = pairDevice({ control, terminal, pollMs: 25 });
+    await waitFor(() => terminal.output.includes("Waiting for the phone"), "the code");
+    terminal.pressCtrlC();
+    expect(await running).toBe(PAIR_CANCELLED);
+    expect(terminal.output).toContain("Cancelled: the code no longer works.");
+    expect(await stateOf(printedLink(terminal.output).pairingId)).toBe("cancelled");
+  });
+
+  test("Ctrl-C at the digits cancels it too, and the phone cannot collect a token", async () => {
+    const terminal = new FakeTerminal({ answers: [undefined] });
+    const running = pairDevice({ control, terminal, pollMs: 25 });
+    await waitFor(() => terminal.output.includes("Waiting for the phone"), "the code");
+    const link = printedLink(terminal.output);
+    const p = phone("Pocket two");
+    expect((await p.pair(link)).status).toBe(200);
+    expect(await running).toBe(PAIR_CANCELLED);
+    expect(await stateOf(link.pairingId)).toBe("cancelled");
+    expect((await p.collectToken()).status).toBe(404);
+  });
+
+  test("an open pairing is left alone on a no, and replaced on a yes", async () => {
+    const first = await control.openPairing();
+    expect(first.ok).toBe(true);
+    const firstId = (first as { pairing: OpenPairingResponse }).pairing.id;
+    const no = new FakeTerminal({ answers: ["n"] });
+    expect(await pairDevice({ control, terminal: no, pollMs: 25 })).toBe(PAIR_FAILED);
+    expect(no.output).toContain("Another pairing is open until");
+    expect(no.output).toContain("Left it open.");
+    expect(await stateOf(firstId)).toBe("open");
+
+    const yes = new FakeTerminal({ answers: ["y"] });
+    const running = pairDevice({ control, terminal: yes, pollMs: 25 });
+    await waitFor(() => yes.output.includes("Waiting for the phone"), "the new code");
+    expect(printedLink(yes.output).pairingId).not.toBe(firstId);
+    yes.pressCtrlC();
+    expect(await running).toBe(PAIR_CANCELLED);
+  });
+
+  test("a window too narrow for the code gets the link alone", async () => {
+    const terminal = new FakeTerminal({ columns: 40 });
+    const running = pairDevice({ control, terminal, pollMs: 25 });
+    await waitFor(() => terminal.output.includes("Waiting for the phone"), "the link");
+    terminal.pressCtrlC();
+    await running;
+    expect(terminal.output).toContain("This window is too narrow for the code");
+    expect(terminal.output).not.toContain("\x1b[38;5;16;48;5;231m");
+    printedLink(terminal.output);
+  });
+});
+
+describe("monad device list and revoke against monadd", () => {
+  let devices: DeviceSummary[];
+
+  test("lists the paired phones", async () => {
+    await pairDirectly("Twin");
+    await pairDirectly("Twin");
+    devices = await control.devices();
+    const terminal = new FakeTerminal();
+    expect(await listDevices(control, terminal)).toBe(0);
+    const lines = terminal.output.trim().split("\n");
+    expect(lines[0]).toMatch(/^NAME\s+KEY\s+PAIRED\s+LAST SEEN\s+ID$/);
+    expect(lines.length).toBe(1 + devices.length);
+    for (const device of devices) {
+      expect(terminal.output).toContain(device.id);
+    }
+  });
+
+  test("a name two phones share: refused without a terminal, asked with one", async () => {
+    const twins = devices.filter((d) => d.name === "Twin");
+    expect(twins.length).toBe(2);
+    const quiet = new FakeTerminal({ interactive: false });
+    expect(await revokeDevice(control, quiet, "twin")).toBe(1);
+    expect(quiet.output).toContain("2 paired phones fit twin");
+    expect(quiet.output).toContain("monad device revoke <id>");
+    expect((await control.devices()).length).toBe(devices.length);
+
+    const none = new FakeTerminal({ answers: [""] });
+    expect(await revokeDevice(control, none, "Twin")).toBe(1);
+    expect(none.output).toContain("Nothing was revoked.");
+
+    const asked = new FakeTerminal({ answers: ["2"] });
+    expect(await revokeDevice(control, asked, "Twin")).toBe(0);
+    expect(asked.questions).toEqual(["Which one? 1 to 2, or Enter for none: "]);
+    const left = await control.devices();
+    expect(left.map((d) => d.id)).not.toContain((twins[1] as DeviceSummary).id);
+    expect(left.map((d) => d.id)).toContain((twins[0] as DeviceSummary).id);
+    expect(asked.output).toContain("its key no longer works");
+  });
+
+  test("by id, by the start of an id, and an unknown one", async () => {
+    const [target] = (await control.devices()).filter((d) => d.name === "Twin");
+    const terminal = new FakeTerminal({ interactive: false });
+    expect(await revokeDevice(control, terminal, (target as DeviceSummary).id.slice(0, 24))).toBe(0);
+    expect((await control.devices()).map((d) => d.id)).not.toContain((target as DeviceSummary).id);
+    const unknown = new FakeTerminal({ interactive: false });
+    expect(await revokeDevice(control, unknown, "Nobody")).toBe(1);
+    expect(unknown.output).toContain("No paired phone is called Nobody");
+  });
+
+  test("the command line: device list through main.ts, and pair refused without a terminal", async () => {
+    const env = {
+      ...process.env,
+      MONAD_HOME: home,
+      // Never start a monadd on the default port, whatever happens.
+      MONAD_DAEMON_BIN: `${process.execPath} --version`,
+    };
+    const list = Bun.spawnSync([process.execPath, CLI_MAIN, "device", "list"], { env, stdin: "ignore" });
+    expect(list.exitCode).toBe(0);
+    expect(list.stdout.toString()).toContain("Pocket");
+    const pair = Bun.spawnSync([process.execPath, CLI_MAIN, "device", "pair"], { env, stdin: "ignore" });
+    expect(pair.exitCode).toBe(1);
+    expect(pair.stderr.toString()).toContain("monad device pair needs a terminal on stdin and stdout");
+    const usage = Bun.spawnSync([process.execPath, CLI_MAIN, "device"], { env, stdin: "ignore" });
+    expect(usage.exitCode).toBe(1);
+    expect(usage.stdout.toString()).toContain("revoke <name or id>");
+  });
+});
+
+describe("device helpers", () => {
+  const a = { id: "01937c00-0000-7000-8000-000000000001", name: "Phone", keyKind: "secure-enclave", pairedAt: "2026-12-16T10:00:00.000Z" } as const;
+  const b = { ...a, id: "01937c00-0000-7000-8000-000000000002", name: "phone " } as const;
+  const c = { ...a, id: "0194aaaa-0000-7000-8000-000000000003", name: "Other" } as const;
+
+  test("a name matches whatever its case and spaces; an id exactly or by its start of 8 or more", () => {
+    expect(matchDevices([a, b, c], "PHONE").map((d) => d.id)).toEqual([a.id, b.id]);
+    expect(matchDevices([a, b, c], c.id)).toEqual([c]);
+    expect(matchDevices([a, b, c], "0194aaaa")).toEqual([c]);
+    expect(matchDevices([a, b, c], "0194")).toEqual([]);
+  });
+
+  test("the table shows control characters as text", () => {
+    const [, row] = deviceTable([{ ...a, name: "Ph‮one" }]);
+    expect(row).toContain("Ph\\u{202e}one");
+    expect(row).toContain("never");
+  });
+});
+
+/** A monadd that answers from a script: for the endings a real one cannot be hurried into. */
+function scripted(states: PairingStatus[], confirmations: ControlAnswer<{ status: PairingStatus }>[] = []): PairingControl {
+  const opened: OpenPairingResponse = {
+    id: "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+    secret: "S_-BE-wMfHCCwW80icQ3wPzRJ42YJAuH54DhoL4_Kss",
+    machineId: MACHINE,
+    address: ADDRESS,
+    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    link: `monad-pair://v1?u=${encodeURIComponent(ADDRESS)}&p=5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50&s=S_-BE-wMfHCCwW80icQ3wPzRJ42YJAuH54DhoL4_Kss&m=${MACHINE}`,
+    appPort: 7332,
+  };
+  let last = states[0] as PairingStatus;
+  return {
+    openPairing: async () => ({ ok: true, pairing: opened }),
+    // Each read takes the next state; the last one stays.
+    pairing: async () => {
+      last = states.shift() ?? last;
+      return { ok: true, status: last };
+    },
+    confirm: async () => confirmations.shift() ?? { ok: false, status: 409, code: "not_waiting", error: "no" },
+    cancel: async () => ({ ok: true, status: { ...last, state: "cancelled" } }),
+    devices: async () => [],
+    revoke: async () => ({ ok: false, status: 404, code: "unknown_device", error: "no" }),
+  };
+}
+
+const base: PairingStatus = {
+  id: "5f0c3e2a-9d1b-4c6e-8a7f-0b1c2d3e4f50",
+  state: "open",
+  expiresAt: new Date(Date.now() + 300_000).toISOString(),
+  digitsLeft: 3,
+};
+const requested: PairingStatus = { ...base, state: "requested", phone: { name: "Pocket", keyKind: "secure-enclave" } };
+
+async function runScripted(control: PairingControl, answers: Answer[] = []): Promise<{ code: number; out: string }> {
+  const terminal = new FakeTerminal({ interactive: false, answers });
+  const code = await pairDevice({ control, terminal, pollMs: 5 });
+  return { code, out: terminal.output };
+}
+
+describe("monad device pair's endings", () => {
+  test("the five minutes run out before a phone asks", async () => {
+    const { code, out } = await runScripted(scripted([base, base, { ...base, state: "expired" }]));
+    expect(code).toBe(PAIR_FAILED);
+    expect(out).toContain("The code ran out: a pairing lasts five minutes.");
+  });
+
+  test("the five minutes run out while the person has not typed yet: the question ends", async () => {
+    const { code, out } = await runScripted(scripted([requested, requested, requested, { ...requested, state: "expired" }]), [
+      never,
+    ]);
+    expect(code).toBe(PAIR_FAILED);
+    expect(out).toContain("The code ran out");
+  });
+
+  test("wrong digits three times use the code up", async () => {
+    const wrongDigits = (left: number): ControlAnswer<{ status: PairingStatus }> => ({
+      ok: false,
+      status: 400,
+      code: "wrong_digits",
+      error: "these are not the digits the phone shows",
+      pairing: { ...requested, digitsLeft: left },
+    });
+    const control = scripted([requested], [wrongDigits(2), wrongDigits(1), wrongDigits(0)]);
+    const { code, out } = await runScripted(control, ["111111", "222222", "333333"]);
+    expect(code).toBe(PAIR_FAILED);
+    expect(out).toContain("2 tries left.");
+    expect(out).toContain("1 try left.");
+    expect(out).toContain("The digits were wrong three times: this code is used up.");
+  });
+
+  test("a pairing that failed, and a phone that never collects its key", async () => {
+    const failed = await runScripted(scripted([{ ...base, state: "failed", reason: "a wrong secret was sent five times" }]));
+    expect(failed.out).toContain("The pairing failed: a wrong secret was sent five times.");
+    const confirmed: PairingStatus = { ...requested, state: "confirmed" };
+    const control = scripted([requested, confirmed, { ...confirmed, state: "expired" }], [{ ok: true, status: confirmed }]);
+    const late = await runScripted(control, ["123456"]);
+    expect(late.code).toBe(PAIR_FAILED);
+    expect(late.out).toContain("The phone did not collect its key before the code ran out.");
+  });
+});
