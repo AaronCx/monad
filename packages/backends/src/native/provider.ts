@@ -7,6 +7,8 @@ import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
   type BackendSpec,
   isLoopbackUrl,
+  MixedNameSchema,
+  MixedScopeSchema,
   NATIVE_PROVIDERS,
   NativeProviderSchema,
   parseBackendId,
@@ -42,6 +44,10 @@ const ProvidersFileSchema = z.strictObject({
   /** By "<provider>/<model>". */
   models: z.record(z.string(), ModelEntry).optional(),
   loop: LoopEntry.optional(),
+  mixedModels: z.record(MixedNameSchema, z.union([
+    z.string().max(512),
+    z.strictObject({ backend: z.string().max(512), scope: MixedScopeSchema }),
+  ])).optional(),
 });
 export type ProvidersConfig = z.infer<typeof ProvidersFileSchema>;
 /** The names an error may quote. Any other was typed by the user, who may have put a key there. */
@@ -152,7 +158,7 @@ export interface NativeModel {
 }
 
 /** Bun gives up on a silent server after 300 s; the loop has its own limits. No key follows a redirect. */
-const request = ((url: string, init?: RequestInit) =>
+export const nativeProviderFetch = ((url: string, init?: RequestInit) =>
   fetch(url, { ...init, redirect: "error", timeout: false } as RequestInit)) as typeof fetch;
 
 /** The model an id names. A key goes only to the base URL it is configured for, and never in the clear. */
@@ -194,7 +200,7 @@ export function buildNativeModel(
     );
   }
   // Both are always passed, so the SDK reads neither from the environment.
-  const common = { apiKey, baseURL, fetch: options.fetch ?? request };
+  const common = { apiKey, baseURL, fetch: options.fetch ?? nativeProviderFetch };
   const models = {
     // includeUsage: without it Ollama reports no usage at all.
     "openai-compatible": () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel,

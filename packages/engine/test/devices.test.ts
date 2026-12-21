@@ -57,6 +57,26 @@ describe("DeviceStore", () => {
     expect(first.device).toMatchObject({ name: "First", keyKind: "secure-enclave", login: "owner@example.com" });
   });
 
+  test("only the request authenticated with the current token survives a second handle's replacement", () => {
+    const path = tempDbPath();
+    const store = openDevices(path);
+    const other = openDevices(path);
+    const { id, token, device } = pair(store);
+    const first = store.authenticate(token)!;
+    expect(store.stillAuthenticated(first)).toBe(true);
+    expect(store.stillAuthenticated(device)).toBe(false);
+    expect(store.stillAuthenticated({ ...first })).toBe(false);
+    expect(JSON.stringify(first).includes(hashDeviceToken(token))).toBe(false);
+    const next = mintDeviceToken(id);
+    expect(other.replaceToken(id, next.tokenHash)).toBe(true);
+    expect(store.isActive(id)).toBe(true);
+    expect(store.stillAuthenticated(first)).toBe(false);
+    const current = store.authenticate(next.token)!;
+    expect(store.stillAuthenticated(current)).toBe(true);
+    other.revoke(id, "computer");
+    expect(store.stillAuthenticated(current)).toBe(false);
+  });
+
   test("unknown, malformed, wrong and revoked tokens all read as nothing", () => {
     const store = openDevices();
     const { id, token } = pair(store);

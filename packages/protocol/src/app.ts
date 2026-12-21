@@ -69,6 +69,10 @@ export const APP_ERROR_CODES = [
   "effort_unavailable",
   "mode_refused",
   "start_failed",
+  "mixed_busy",
+  "mixed_unavailable",
+  "mixed_provider_failed",
+  "mixed_preview_limit",
   "internal",
 ] as const;
 export const AppErrorCodeSchema = z.enum(APP_ERROR_CODES);

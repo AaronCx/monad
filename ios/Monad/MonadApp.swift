@@ -43,3 +43,17 @@ struct MonadApp: App {
             }
     }
 }
+
+struct SnapshotPrivacy: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        let obscured = scenePhase != .active
+        content
+            .opacity(obscured ? 0 : 1)
+            .accessibilityHidden(obscured)
+            .overlay {
+                if obscured { Color(uiColor: .systemBackground).ignoresSafeArea() }
+            }
+    }
+}

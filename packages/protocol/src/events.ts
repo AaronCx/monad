@@ -21,6 +21,7 @@ import { SessionIdSchema, TimestampSchema } from "./session.ts";
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
  * - turn_ended: { stopReason }
  * - error: { message, ...context }
+ * - mixed_cancelled: null, invalidates pending mixed previews across daemons
  * - closed: null
  */
 export const EventKindSchema = z.enum([
@@ -33,6 +34,7 @@ export const EventKindSchema = z.enum([
   "checks",
   "review_report",
   "turn_ended",
+  "mixed_cancelled",
   "error",
   "closed",
 ]);

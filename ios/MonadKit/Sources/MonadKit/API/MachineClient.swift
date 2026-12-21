@@ -6,7 +6,7 @@ import Synchronization
 public enum MachineFailure: Error, Hashable, Sendable {
     /// No connection: Tailscale is off, the computer is off, or monadd is not running.
     case unreachable(String)
-    /// This phone is not paired with the machine any more.
+    /// The computer refused this pairing. A different Tailscale login can also cause this.
     case unpaired
     /// monadd said no, with its code and its words.
     case refused(status: Int, code: String, message: String)
@@ -70,6 +70,102 @@ private final class UsedNonces: Sendable {
 
     /// False when it was used before.
     func use(_ nonce: String) -> Bool { all.withLock { $0.insert(nonce).inserted } }
+}
+
+/// A prepared mixed turn. Present its destination and outgoing message before asking the person to send it.
+public struct MixedPreview: Sendable, CustomStringConvertible, CustomReflectable {
+    public struct Outgoing: Codable, Sendable {
+        public let role: String
+        public let instruction: String
+        public let selectedContext: String?
+
+        public var shownRole: String { Exact.shown(role) }
+        public var shownInstruction: String { Exact.shown(instruction) }
+        public var shownContext: String? { selectedContext.map(Exact.shown) }
+    }
+
+    public let destination: MixedDestination
+    public let outgoing: Outgoing
+    public let shareTurn: Int64?
+    public let expiresInMs: Int
+    public let sessionId: String
+    fileprivate let machineId: String
+    fileprivate let deviceId: String
+    fileprivate let previewSha256: String
+    fileprivate final class Capability: Sendable {
+        let value: Mutex<String?>
+        init(_ value: String) { self.value = Mutex(value) }
+    }
+
+    fileprivate let confirmation: Capability
+
+    fileprivate struct Wire: Codable {
+        let destination: MixedDestination
+        let outgoing: Outgoing
+        let shareTurn: Int64?
+        let expiresInMs: Int
+        let confirmation: String
+
+        /// A confirmation must never approve a field this version did not understand or show.
+        static func read(_ data: Data, for turn: MixedTurn) throws(MachineFailure) -> Wire {
+            let decoder = JSONDecoder()
+            guard data.count <= 300_000,
+                let wire = try? decoder.decode(Self.self, from: data),
+                let received = try? decoder.decode(JSONValue.self, from: data),
+                let known = try? decoder.decode(JSONValue.self, from: JSONEncoder().encode(wire)),
+                received == known, UUID(uuidString: wire.confirmation) != nil,
+                (1...300_000).contains(wire.expiresInMs),
+                wire.destination.name.utf8.elementsEqual(turn.destination.utf8),
+                wire.outgoing.role.utf8.elementsEqual(turn.role.utf8),
+                wire.outgoing.instruction.utf8.elementsEqual(turn.text.utf8),
+                wire.matches(turn.context)
+            else { throw .unreadable("Invalid mixed turn preview.") }
+            return wire
+        }
+
+        private func matches(_ context: MixedTurn.Context?) -> Bool {
+            switch context {
+            case nil: shareTurn == nil && outgoing.selectedContext == nil
+            case .excerpt(let excerpt): shareTurn == nil && outgoing.selectedContext?.utf8.elementsEqual(excerpt.utf8) == true
+            case .answer(let turn): shareTurn == turn && (1...24_000).contains(outgoing.selectedContext?.utf16.count ?? 0)
+            }
+        }
+    }
+
+    fileprivate init(_ wire: Wire, digest: String, sessionId: String, machineId: String, deviceId: String) {
+        destination = wire.destination
+        outgoing = wire.outgoing
+        shareTurn = wire.shareTurn
+        expiresInMs = wire.expiresInMs
+        self.sessionId = sessionId
+        self.machineId = machineId
+        self.deviceId = deviceId
+        previewSha256 = digest
+        confirmation = Capability(wire.confirmation)
+    }
+
+    /// Checks the destination from the catalog and, when sharing a turn, the selected answer shown on the phone.
+    public func matches(destination: MixedDestination, selectedAnswer: String?) -> Bool {
+        guard self.destination.name.utf8.elementsEqual(destination.name.utf8),
+            self.destination.backend.utf8.elementsEqual(destination.backend.utf8),
+            self.destination.model.utf8.elementsEqual(destination.model.utf8),
+            self.destination.transport == destination.transport
+        else { return false }
+
+        switch (self.destination.configuredScope, destination.configuredScope) {
+        case (nil, nil): break
+        case (let preview?, let catalog?):
+            guard preview.kind == catalog.kind, preview.label.utf8.elementsEqual(catalog.label.utf8) else { return false }
+        default: return false
+        }
+
+        guard shareTurn != nil else { return selectedAnswer == nil }
+        guard let selectedAnswer, let selectedContext = outgoing.selectedContext else { return false }
+        return selectedContext.utf8.elementsEqual(selectedAnswer.utf8)
+    }
+
+    public var description: String { "MixedPreview" }
+    public var customMirror: Mirror { Mirror(self, children: ["sessionId": sessionId]) }
 }
 
 /// One machine's app API. Requests that start something or allow something are signed by the phone's key.
@@ -231,6 +327,83 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let _: Empty = try await plain("DELETE", "device", nil as Empty?)
     }
 
+    // MARK: Mixed sessions
+
+    public func mixedDestinations() async throws(MachineFailure) -> [MixedDestination] {
+        struct List: Decodable { let destinations: [MixedDestination] }
+        let list: List = try await get("mixed/destinations")
+        return list.destinations
+    }
+
+    public func mixedSessionPage(before cursor: String? = nil) async throws(MachineFailure) -> MixedSessionPage {
+        try await get("mixed", ["before": cursor])
+    }
+
+    public func mixedSessions() async throws(MachineFailure) -> [MixedSessionSummary] {
+        try await mixedSessionPage().sessions
+    }
+
+    public func mixedEvents(in session: String, before seq: Int64? = nil) async throws(MachineFailure) -> MixedEventPage {
+        try await get("mixed/\(segment(session))", ["before": seq.map(String.init)])
+    }
+
+    public func mixedEvents(in session: String, after seq: Int64) async throws(MachineFailure) -> MixedEventPage {
+        try await get("mixed/\(segment(session))", ["after": String(seq)])
+    }
+
+    public func startMixedSession(projectId: String? = nil) async throws(MachineFailure) -> String {
+        struct Start: Encodable { let projectId: String? }
+        struct Created: Decodable {
+            let id: String
+            let projectId: String?
+        }
+        let reason = projectId.map { "Start a mixed session for project \(Self.mixedReasonLabel($0))" } ?? "Start a mixed session"
+        let created: Created = try await signed("POST", "mixed", Start(projectId: projectId), reason: reason)
+        guard created.projectId == projectId else {
+            throw .unreadable("The computer did not confirm the mixed session's project.")
+        }
+        return created.id
+    }
+
+    public func previewMixedTurn(_ turn: MixedTurn, in session: String) async throws(MachineFailure) -> MixedPreview {
+        let data = try await signedData(
+            "POST", "mixed/\(segment(session))/preview", turn, reason: "Prepare a mixed turn preview")
+        let wire = try MixedPreview.Wire.read(data, for: turn)
+        return MixedPreview(wire, digest: SHA256.hex(data), sessionId: session, machineId: machineId, deviceId: deviceId)
+    }
+
+    /// Call only after presenting the preview and receiving an explicit send action. If delivery is uncertain,
+    /// read the session with `mixedEvents(in:before:)` to catch up before taking any further action.
+    public func confirmMixedTurn(_ preview: MixedPreview) async throws(MachineFailure) -> MixedPromptReceipt {
+        guard preview.machineId == machineId, preview.deviceId == deviceId else {
+            throw .unsigned("The mixed preview belongs to another pairing.")
+        }
+        guard let confirmation = preview.confirmation.value.withLock({ value in
+            let confirmation = value
+            value = nil
+            return confirmation
+        }) else {
+            throw .unsigned("This mixed preview has already been used.")
+        }
+        let route = preview.destination
+        let name = Self.mixedReasonLabel(route.name)
+        let backend = Self.mixedReasonLabel(route.backend)
+        let model = Self.mixedReasonLabel(route.model)
+        let scope = route.configuredScope.map { ", configured \($0.kind.rawValue) \(Self.mixedReasonLabel($0.label))" } ?? ""
+        return try await signed(
+            "POST", "mixed/\(segment(preview.sessionId))/confirm", ["confirmation": confirmation, "previewSha256": preview.previewSha256],
+            reason: "Send mixed turn to \(name) (\(route.transport.rawValue), \(backend) / \(model)\(scope))")
+    }
+
+    private static func mixedReasonLabel(_ label: String) -> String {
+        Exact.shown(label.replacingOccurrences(of: "\n", with: "\\u{A}").replacingOccurrences(of: "\t", with: "\\u{9}"))
+    }
+
+    public func cancelMixedTurn(promptSeq: Int64, in session: String) async throws(MachineFailure) {
+        let _: Empty = try await signed(
+            "POST", "mixed/\(segment(session))/cancel", ["promptSeq": promptSeq], reason: "Cancel a mixed turn")
+    }
+
     // MARK: Streams
 
     /// Opens an event stream for a ReconnectingStream. `lastId` is where the last one got to.
@@ -284,20 +457,26 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private func signed<T: Decodable>(
         _ method: String, _ path: String, _ body: (some Encodable)?, nonce known: String? = nil, reason: String
     ) async throws(MachineFailure) -> T {
+        try read(try await signedData(method, path, body, nonce: known, reason: reason))
+    }
+
+    private func signedData(
+        _ method: String, _ path: String, _ body: (some Encodable)?, nonce known: String? = nil, reason: String
+    ) async throws(MachineFailure) -> Data {
         // A number that came with a question can be used up or too old by now. Then the person is asked once more, over a
         // new one.
         if let known, used.use(known) {
             do {
-                return try await signed(method, path, body, with: known, reason: reason)
+                return try await signedData(method, path, body, with: known, reason: reason)
             } catch .refused(_, MachineFailure.signatureInvalid, _) {}
         }
         let challenge: Challenge = try await plain("POST", "challenge", nil as Empty?)
-        return try await signed(method, path, body, with: challenge.nonce, reason: reason)
+        return try await signedData(method, path, body, with: challenge.nonce, reason: reason)
     }
 
-    private func signed<T: Decodable>(
+    private func signedData(
         _ method: String, _ path: String, _ body: (some Encodable)?, with nonce: String, reason: String
-    ) async throws(MachineFailure) -> T {
+    ) async throws(MachineFailure) -> Data {
         var request = request(method, path, body: try encode(body))
         let url = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
         let target = (url?.percentEncodedPath ?? "") + (url?.percentEncodedQuery.map { "?\($0)" } ?? "")
@@ -309,7 +488,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             throw .unsigned(error.localizedDescription)
         }
         request.setValue(nonce, forHTTPHeaderField: "Monad-Nonce")
-        return try read(try await reply(to: request))
+        return try await reply(to: request)
     }
 
     private func open(_ path: String, _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {

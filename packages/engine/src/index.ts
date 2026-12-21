@@ -5,6 +5,7 @@ export { containmentOf, isPathInside, resolvePhysicalPath } from "./containment.
 export * from "./indexer.ts";
 export * from "./devices.ts";
 export * from "./http-guard.ts";
+export * from "./mixed.ts";
 export * from "./own-file.ts";
 export * from "./pages.ts";
 export * from "./paths.ts";

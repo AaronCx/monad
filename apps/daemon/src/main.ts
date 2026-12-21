@@ -1,21 +1,27 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   appConfigPath,
+  containmentOf,
   daemonInfoPath,
   daemonPidPath,
   deriveMountToken,
   ensureAuthToken,
+  MixedSessionError,
+  MixedSessions,
   monadStateDir,
   Projects,
   replaceOwnFile,
+  resolvePhysicalPath,
   SessionManager,
   SessionStore,
+  SessionStoreModeError,
 } from "@aaroncx/engine";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { createBackendFactory, createClaudeBackend } from "@aaroncx/backends";
 import {
   configuredNativeBackends,
+  createMixedResolver,
   createNativeBackend,
   httpChecksCaller,
   reapNativeLeftovers,
@@ -23,6 +29,7 @@ import {
 import { APP_DEFAULT_PORT, type DaemonInfo } from "@aaroncx/protocol";
 import { createDaemonAgentFactory } from "./acp-agent.ts";
 import { AppDoor } from "./app/door.ts";
+import { createAppMixedRoutes } from "./app/mixed.ts";
 import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { createControlHandler } from "./control.ts";
@@ -136,9 +143,44 @@ mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 const logDir = join(stateDir, "logs");
 mkdirSync(logDir, { recursive: true, mode: 0o700 });
 
-const token = ensureAuthToken(join(stateDir, "token"));
 const dbPath = flags.db ?? join(stateDir, "monad.db");
-const store = new SessionStore({ dbPath });
+const mixedDir = join(stateDir, "mixed-models");
+const mixedDbPath = join(mixedDir, "sessions.db");
+// SQLite can truncate or remove its sidecars. Reserve their names even before the first mixed turn.
+function overlapsMixedDatabase(): boolean {
+  if (dbPath === ":memory:") return false;
+  const primary = statSync(dbPath, { throwIfNoEntry: false });
+  if (!primary && lstatSync(dbPath, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+  const reserved = resolvePhysicalPath(resolve(mixedDbPath)) ?? resolve(mixedDbPath);
+  // SQLite follows a directory link before "..". Never drop those components before checking the parent.
+  const parent = statSync(dirname(dbPath), { throwIfNoEntry: false });
+  const folder = statSync(mixedDir, { throwIfNoEntry: false });
+  const sameFolder = parent && folder && parent.dev === folder.dev && parent.ino === folder.ino;
+  const location = resolvePhysicalPath(dbPath, { base: process.cwd() });
+  // If neither the parent nor the full path can be resolved, keep the reserved names off limits.
+  const checkName = sameFolder || (!parent && !location);
+  const inMixedDir = join(dirname(reserved), basename(dbPath));
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    if (location && containmentOf(reserved + suffix, location) !== "outside") return true;
+    if (checkName && containmentOf(reserved + suffix, inMixedDir) !== "outside") return true;
+    const other = statSync(mixedDbPath + suffix, { throwIfNoEntry: false });
+    if (primary && other && primary.dev === other.dev && primary.ino === other.ino) return true;
+  }
+  return false;
+}
+if (overlapsMixedDatabase()) {
+  console.error("monadd: the mixed session database cannot be used as the primary database");
+  process.exit(2);
+}
+const token = ensureAuthToken(join(stateDir, "token"));
+let store: SessionStore;
+try {
+  store = new SessionStore({ dbPath });
+} catch (error) {
+  if (!(error instanceof SessionStoreModeError)) throw error;
+  console.error(`monadd: ${error.message}`);
+  process.exit(2);
+}
 // The bound port is only known after listen(); backends start later (first
 // session/new at the earliest), so the checksMcp thunk is safe by then.
 const bound: { port?: number } = {};
@@ -192,6 +234,12 @@ const door = new AppDoor({
   manager,
   store,
   projects,
+  ...(process.env.MONAD_APP_MIXED === "1" && {
+    mixed: {
+      routes: createAppMixedRoutes(openMixed, () => mixedResolver.list()),
+      revoke: (id: string) => mixed?.sessions.revokeDevice(id),
+    },
+  }),
   nativeBackends: () => configuredNativeBackends(process.env),
   configPath: appConfigPath(),
   port: flags.appPort,
@@ -201,8 +249,43 @@ const door = new AppDoor({
 });
 const appControlRoute = createAppControlRoute(door);
 const projectRoute = createProjectControlRoute(projects);
+// Opening mixed sessions is explicit. Even the private directory is created only on a mixed request.
+let shuttingDown = false;
+const mixedResolver = createMixedResolver(process.env);
+let mixed: { store: SessionStore; sessions: MixedSessions } | undefined;
+function openMixed(): MixedSessions {
+  if (shuttingDown) {
+    throw new MixedSessionError(503, "monadd is shutting down");
+  }
+  if (mixed) {
+    return mixed.sessions;
+  }
+  mkdirSync(mixedDir, { recursive: true, mode: 0o700 });
+  const info = lstatSync(mixedDir);
+  if (!info.isDirectory() || (process.platform !== "win32" && (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0))) {
+    throw new MixedSessionError(503, "mixed sessions need a private state directory");
+  }
+  const file = lstatSync(mixedDbPath, { throwIfNoEntry: false });
+  if ((file && !file.isFile()) || overlapsMixedDatabase()) {
+    throw new MixedSessionError(503, "mixed sessions need a separate database");
+  }
+  let mixedStore: SessionStore | undefined;
+  try {
+    mixedStore = new SessionStore({ dbPath: mixedDbPath, mixed: true });
+    const sessions = new MixedSessions(mixedStore, mixedResolver, { projects });
+    sessions.recover();
+    mixed = { store: mixedStore, sessions };
+    return sessions;
+  } catch (error) {
+    mixedStore?.close();
+    if (error instanceof SessionStoreModeError) throw new MixedSessionError(503, "mixed sessions need a separate database");
+    throw error;
+  }
+}
 const controlHandler = createControlHandler({
   manager,
+  mixed: openMixed,
+  mixedDestinations: mixedResolver.list,
   version: VERSION,
   startedAt,
   // POST /v1/shutdown. Requests only arrive after listen(), by which time
@@ -254,7 +337,6 @@ if (!anotherMonaddServes()) {
 
 const infoPath = daemonInfoPath();
 const pidPath = daemonPidPath();
-let shuttingDown = false;
 /** monadd.json: where this monadd serves, with the app listener's port while it listens. */
 function writeDaemonInfo(appPort: number | undefined): void {
   if (shuttingDown) {
@@ -304,8 +386,10 @@ async function shutdown(reason: string): Promise<void> {
       }
     }
     await manager.shutdown().catch(() => {});
+    await mixed?.sessions.shutdown();
     await door.close().catch(() => {});
     await server.close().catch(() => {});
+    mixed?.store.close();
     store.close();
   } finally {
     rmSync(infoPath, { force: true });

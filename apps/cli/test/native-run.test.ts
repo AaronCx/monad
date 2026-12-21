@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { agent, methods, PROTOCOL_VERSION, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { REPLAY_COUNT_META_KEY } from "@aaroncx/protocol";
@@ -73,6 +74,15 @@ test("run --backend opens a native session, and attach replays it under its own 
   expect(stdout).toContain(`active backend: ${fake.backend} for session ${sessionId}\n`);
 }, 30_000);
 
+test("run with piped output starts at the session label", async () => {
+  const run = await monad(["run", "--backend", fake.backend], { "> ": "hello" });
+  expect(run.code).toBe(0);
+  expect(run.stdout).toMatch(/^session: \S+\n/);
+  expect(stripVTControlCharacters(run.stdout)).not.toContain("   monad\n");
+  expect(run.stdout).toEndWith("echo: hello\n");
+  expect(run.stderr).toBe("");
+}, 30_000);
+
 test("a permission question in the line loop is answered with a key, and the call runs", async () => {
   const { code, stdout } = await monad(["attach", sessionId], {
     "--- live ---": "perm please",
@@ -100,6 +110,20 @@ function inTerminal(args: string[], home = daemon.home) {
   });
   return { proc, screen: () => screen, press: (key: string) => proc.terminal?.write(key) };
 }
+
+test.skipIf(process.platform === "win32")("run --prompt in a terminal starts at the session label", async () => {
+  const run = inTerminal(["run", "--backend", fake.backend, "--prompt", "hello"]);
+  try {
+    await waitFor(() => run.screen().includes("echo: hello\r\n"), "the reply");
+    expect(await run.proc.exited).toBe(0);
+    expect(stripVTControlCharacters(run.screen())).toMatch(/^session: \S+\r\necho: hello\r\n$/);
+  } finally {
+    if (run.proc.exitCode === null) {
+      run.proc.kill("SIGKILL");
+      await run.proc.exited;
+    }
+  }
+}, 30_000);
 
 test.skipIf(process.platform === "win32")("attach to a held question leaves the keys to press on the screen", async () => {
   const HINT = "press 1-2, or q to cancel: ";
@@ -139,11 +163,17 @@ test.skipIf(process.platform === "win32")("attach to a held question leaves the 
 test.skipIf(process.platform === "win32")("a question whose window was closed comes to a window that is already attached", async () => {
   const first = inTerminal(["run", "--backend", fake.backend]);
   await waitFor(() => first.screen().includes("> "), "the prompt");
+  const startup = stripVTControlCharacters(first.screen());
+  expect(startup).toMatch(
+    /^(?:[ 0]{1,19}\r\n){4}[ 0]{1,19} {3}monad\r\n(?:[ 0]{1,19}\r\n){4}(?:\r\n)?session: \S+\r\n/,
+  );
+  expect(startup.match(/ {3}monad\r\n/g)).toHaveLength(1);
   first.press("perm please\r");
   await waitFor(() => first.screen().includes("press 1-2, or q to cancel: "), "the question");
   const id = /session: (\S+)/.exec(first.screen())?.[1] as string;
   const next = inTerminal(["attach", id]);
   await waitFor(() => next.screen().includes("--- live ---"), "the second window");
+  expect(stripVTControlCharacters(next.screen())).not.toContain("   monad\r\n");
   expect(next.screen()).not.toContain("permission requested:"); // The first one is being asked.
   first.proc.kill("SIGKILL");
   await waitFor(() => next.screen().includes("press 1-2, or q to cancel: "), "the question in the second window");

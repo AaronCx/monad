@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BackendIdSchema, StoredBackendIdSchema } from "./backend.ts";
+import { MIXED_BACKEND } from "./mixed.ts";
 
 /**
  * Session identifier: an RFC 9562 UUID of any version. monad mints v7 for the
@@ -75,7 +76,7 @@ export type Timestamp = z.infer<typeof TimestampSchema>;
 export const SessionRecordSchema = z.object({
   id: SessionIdSchema,
   cwd: z.string(),
-  backend: BackendIdSchema,
+  backend: z.union([BackendIdSchema, z.literal(MIXED_BACKEND)]),
   agentSessionId: z.string().optional(),
   mode: SessionModeSchema,
   status: SessionStatusSchema,

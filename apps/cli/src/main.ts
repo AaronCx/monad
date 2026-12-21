@@ -8,6 +8,7 @@ import {
   type SessionMode,
   type SessionRecord,
 } from "@aaroncx/protocol";
+import { writeRunBanner } from "./banner.ts";
 import { cmdChecks } from "./checks.ts";
 import { connectAcp, describeSessionStartError, InteractiveSession } from "./client.ts";
 import {
@@ -25,9 +26,11 @@ import {
 } from "./daemon.ts";
 import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
+import { cmdMixed } from "./mixed.ts";
 import { cmdProject } from "./project.ts";
 import { Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
+import { processTerminal } from "./terminal.ts";
 
 const VERSION = "0.1.0";
 
@@ -63,6 +66,8 @@ function usage(): string {
     "                                   sessions in this git repository",
     "  project list                     the registered folders",
     "  project remove <name or id>      phones can no longer write there",
+    "  mixed                           route explicit text and view mixed transcripts",
+    "                                   see monad mixed --help",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
     "  exec --backend native:<p>/<m>    one native session in this process, no",
     "       [--policy sandbox]          daemon; the instruction is the text, - for",
@@ -151,6 +156,7 @@ async function cmdRun(argv: string[]): Promise<void> {
       `the running monadd opened a session with another backend than ${flags.backend}, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.`,
     );
   }
+  if (flags.prompt === undefined) writeRunBanner(processTerminal());
   console.log(`session: ${created.sessionId}`);
   renderer.beginLive(0);
   interactive.bind(session, created.sessionId);
@@ -381,6 +387,9 @@ try {
       break;
     case "project":
       process.exit(await cmdProject(rest));
+      break;
+    case "mixed":
+      if (await cmdMixed(rest) === 130) process.exitCode = 130;
       break;
     case "acp-stdio":
       await cmdAcpStdio();
