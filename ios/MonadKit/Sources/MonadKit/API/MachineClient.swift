@@ -375,7 +375,10 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     static func reason(_ isYes: Bool, _ card: QuestionCard, _ machine: String?) -> String {
         // It has one line. With a space for a line feed, a second command would be a part of the first, or of its comment.
         let subject = Exact.linesForApproval(card.command ?? card.changes?.first?.path ?? card.title).joined(separator: #"\u{A}"#)
-        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(cut(subject))"
+        // By their bytes: for Swift two names are the same when they look it.
+        let others = card.command == nil ? Set((card.changes ?? []).map { Array($0.path.utf8) }).count - 1 : 0
+        let more = others > 0 ? " and \(others) more \(others == 1 ? "file" : "files")" : ""
+        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(cut(subject))\(more)"
     }
 
     /// Not within a character that is written out: the half of one reads as other letters.

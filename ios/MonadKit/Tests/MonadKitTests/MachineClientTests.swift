@@ -801,6 +801,16 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try reason(#""command":"a # b\r\nc\n""#) == #"Allow once on Studio: a # b\u{D}\u{A}c\u{A}"#)
         #expect(try reason(#""changes":[{"path":"a.txt","new":"x"}]"#, false) == "Deny on Studio: a.txt")
         #expect(try reason(#""command":"\#(String(repeating: "x", count: 200))""#).count < 130)
+        // How many files there are, also after a long name. One file can be changed in several places.
+        func files(_ paths: String...) throws -> String {
+            try reason(#""changes":["# + paths.map { #"{"path":"\#($0)","new":"x"}"# }.joined(separator: ",") + "]")
+        }
+        #expect(try files("a.ts", "b.ts", "c.ts") == "Allow once on Studio: a.ts and 2 more files")
+        #expect(try files("a.ts", "a.ts", "b.ts") == "Allow once on Studio: a.ts and 1 more file")
+        #expect(try files("a.ts", "a.ts") == "Allow once on Studio: a.ts")
+        #expect(try files("caf\u{E9}", "cafe\u{301}") == "Allow once on Studio: caf\u{E9} and 1 more file")
+        #expect(try files(String(repeating: "x", count: 200), "b.ts") == "Allow once on Studio: \(String(repeating: "x", count: 90))... and 1 more file")
+        #expect(try reason(#""command":"ls","changes":[{"path":"a","new":"x"},{"path":"b","new":"x"}]"#) == "Allow once on Studio: ls")
         #expect(MachineClient.reason(true, try QuestionCard(reading: #"{"title":"Fetch https://a.example","folder":"/w","choices":[]}"#), nil) == "Allow once: Fetch https://a.example")
     }
 
