@@ -29,10 +29,21 @@ public final class PairingModel {
         var collected: (credentials: Credentials, name: String)?
     }
 
+    /// The code that was taken last, without its secret. The camera sees the same one many times in a second.
+    private struct Seen {
+        let id: String
+        /// The computer can have taken this phone though its answer was lost. With another key it would be another phone.
+        var key: (any DeviceKey)?
+        /// Nil when it can be taken again at once.
+        var at: ContinuousClock.Instant?
+        /// Why it cannot be used again, for whoever shows it once more.
+        var refusal: String?
+    }
+
     private let app: AppModel
     private var pending: Pending?
-    /// The camera sees the same code many times in a second. Keep only its id.
-    private var last: (id: String, at: ContinuousClock.Instant, isFinal: Bool)?
+    private var last: Seen?
+    private static let needsNewCode = "Make a new code on the computer."
 
     public init(_ app: AppModel) {
         self.app = app
@@ -46,13 +57,19 @@ public final class PairingModel {
             problem = "This is not a code of monad. Run \"monad device pair\" on the computer."
             return
         }
-        if let last, last.id == link.pairingId, last.isFinal || .now - last.at < .seconds(3) { return }
-        last = (link.pairingId, .now, true)
+        let seen = last?.id == link.pairingId ? last : nil
+        if let refusal = seen?.refusal {
+            if problem != refusal { problem = refusal }
+            return
+        }
+        if let at = seen?.at, .now - at < .seconds(3) { return }
+        last = Seen(id: link.pairingId, key: seen?.key, at: .now)
         problem = nil
         do {
             // Before the computer is told: a phone that cannot keep what it gets would be paired there and not here.
             let old = try app.savedComputer(link.machineId)
-            let key = try app.environment.newKey()
+            let key = try seen?.key ?? app.environment.newKey()
+            last?.key = key
             let attempt = PairingAttempt(link, name: phoneName, key: key, transport: app.environment.transport())
             pending = Pending(attempt: attempt, key: key, replacing: old?.credentials.deviceId)
             if let old {
@@ -63,7 +80,6 @@ public final class PairingModel {
             await request()
         } catch {
             fail(error)
-            last?.isFinal = false
         }
     }
 
@@ -127,13 +143,12 @@ public final class PairingModel {
             // Another sheet may have added, removed or replaced this computer since we asked.
             let old = try app.savedComputer(collected.credentials.machineId)
             guard old?.credentials.deviceId == pending.replacing else {
-                again()
-                problem = "The saved pairing changed. Make a new code on the computer and start over."
+                giveUp("The saved pairing changed. Make a new code on the computer and start over.")
                 return
             }
             try await app.add(collected.credentials, name: collected.name, key: pending.key)
             guard current(pending) else { return }
-            again()
+            reset()
             step = .done(machine: collected.name)
         } catch {
             guard current(pending) else { return }
@@ -141,22 +156,39 @@ public final class PairingModel {
         }
     }
 
-    /// Back to the camera, with another code. Ignore any replies still on their way.
+    /// Back to the camera. After a request that failed the same code is still good, and is taken again at once.
     public func again() {
+        switch step {
+        // This code has been used, and the camera may still look at it: that would lead straight back to the same digits.
+        case .digits, .saving: giveUp(Self.needsNewCode)
+        default:
+            last?.at = nil
+            reset()
+        }
+    }
+
+    /// Ignores any replies still on their way.
+    private func reset() {
         (pending, problem, isBusy) = (nil, nil, false)
         step = .scan
     }
 
+    /// Back to the camera, which must not send this code again.
+    private func giveUp(_ why: String) {
+        reset()
+        last?.refusal = why
+        problem = why
+    }
+
     private func current(_ request: Pending) -> Bool {
         guard pending?.attempt === request.attempt else { return false }
-        if Task.isCancelled { again(); return false }
+        if Task.isCancelled { reset(); return false }
         return true
     }
 
     private func fail(_ error: any Error) {
         let address = pending?.attempt.link.address.host() ?? "The computer"
-        if (error as? MachineFailure)?.isFinal == true { again() }
-        problem =
+        let words =
             switch error {
             // A server can echo the pairing secret in its message.
             case MachineFailure.refused(let status, let code, _): Words.of(.refused(status: status, code: code, message: ""), address)
@@ -164,5 +196,14 @@ public final class PairingModel {
             case is AppModel.NoKeychain: "The Keychain of this phone did not answer. Unlock the phone and try again."
             default: "This phone could not make a key. A passcode and Face ID or Touch ID have to be set up."
             }
+        guard let failure = error as? MachineFailure, failure.isFinal else {
+            problem = words
+            return
+        }
+        switch failure {
+        // These say it themselves, or no code would help.
+        case .refused(_, "pairing_invalid", _), .refused(_, "pairing_used", _), .refused(_, "software_key_refused", _): giveUp(words)
+        default: giveUp("\(words) \(Self.needsNewCode)")
+        }
     }
 }

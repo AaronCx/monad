@@ -205,7 +205,7 @@ struct PairScreen: View {
                     else { Button("Retry saving pairing") { run { await pairing.save() } }.buttonStyle(MainButton()) }
                 case .done(let machine): done(machine)
                 }
-                if let problem = pairing.problem { ProblemLine(text: problem) }
+                if !closed, let problem = pairing.problem { ProblemLine(text: problem) }
             }
             .frame(maxWidth: 420).padding(Look.Gap.wide).frame(maxWidth: .infinity)
         }

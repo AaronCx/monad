@@ -86,8 +86,72 @@ private actor LostPairingReply: Transport {
         pairing.again()
         secrets.set(isLocked: false)
         await pairing.save()
-        #expect(pairing.step == .scan && pairing.problem == nil)
+        #expect(pairing.step == .scan && pairing.problem == Self.newCode)
         #expect(try app.savedComputer(studio.id) == nil)
+    }
+
+    private static let newCode = "Make a new code on the computer."
+
+    /// Tailscale was off, or the answer was lost. The code is still good, also when the computer has taken this phone for it.
+    @Test(arguments: [false, true]) func theSameCodeAfterStartOver(replyWasLost: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        var phone = environment([studio])
+        if replyWasLost {
+            let transport = LostPairingReply(studio)
+            phone.transport = { transport }
+        } else { await studio.set(isReachable: false) }
+        let app = AppModel(phone)
+        let pairing = PairingModel(app)
+        let code = await studio.openPairing()
+        await pairing.take(code)
+        #expect(pairing.step == .asking && pairing.problem != nil)
+        pairing.again()
+        #expect(pairing.step == .scan && pairing.problem == nil)
+        await studio.set(isReachable: true)
+        await pairing.take(code)
+        #expect(pairing.problem == nil)
+        try await confirm(pairing, on: studio)
+        await pairing.typed()
+        #expect(pairing.step == .done(machine: "Studio"))
+        await app.end()
+    }
+
+    /// The camera still looks at the code that was used, many times in a second.
+    @Test func startingOverFromTheDigitsNeedsANewCode() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let pairing = PairingModel(AppModel(environment([studio])))
+        let code = await studio.openPairing()
+        await pairing.take(code)
+        guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
+        pairing.again()
+        #expect(pairing.step == .scan && pairing.problem == Self.newCode)
+        for _ in 0..<12 { await pairing.take(code) }
+        #expect(await studio.requests == ["POST /pair"])
+        #expect(pairing.step == .scan && pairing.problem == Self.newCode)
+        // Said again to whoever pastes it after something else.
+        await pairing.take("nonsense")
+        #expect(pairing.problem != Self.newCode)
+        await pairing.take(code)
+        #expect(pairing.problem == Self.newCode)
+        await pairing.take(studio.openPairing())
+        #expect(pairing.problem == nil)
+        guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
+    }
+
+    /// What is refused for good is not asked again by itself, so it has to be said how to go on.
+    @Test func aRefusalForAnotherReasonAlsoNeedsANewCode() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let between = Between(studio)
+        var phone = environment([studio])
+        phone.transport = { between }
+        let pairing = PairingModel(AppModel(phone))
+        let code = await studio.openPairing()
+        await between.next("POST /pair", .says(403, Between.refusal("login_refused")))
+        for _ in 0..<12 { await pairing.take(code) }
+        #expect(await between.count("POST /pair") == 1)
+        #expect(pairing.step == .scan)
+        #expect(pairing.problem?.hasPrefix("Tailscale on this phone is signed in as someone else") == true)
+        #expect(pairing.problem?.hasSuffix(Self.newCode) == true)
     }
 
     @Test func resetWhileLookingUpTheNameCannotSaveOrDisturbTheNextAttempt() async throws {
