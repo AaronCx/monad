@@ -197,10 +197,13 @@ final class DemoTests: XCTestCase {
             let top = bounds.minY + 12
             guard !bounds.isEmpty, bottom > top + 20 else { return XCTFail("no room above the keyboard: \(view)") }
             let later = !view.message.isEmpty && view.message.maxY > bounds.maxY
+            // Only as far as it is away from the middle. The whole height, again and again, takes it from too low to too high
+            // and back, where little more than the message has room. The first ten points only begin the drag.
+            let away = view.message.isEmpty ? bottom - top : min(abs(view.message.midY - bounds.midY) + 10, bottom - top)
             let screen = app.frame
             let origin = app.coordinate(withNormalizedOffset: .zero)
             let from = origin.withOffset(CGVector(dx: bounds.midX - screen.minX, dy: (later ? bottom : top) - screen.minY))
-            let to = origin.withOffset(CGVector(dx: bounds.midX - screen.minX, dy: (later ? top : bottom) - screen.minY))
+            let to = origin.withOffset(CGVector(dx: bounds.midX - screen.minX, dy: (later ? bottom - away : top + away) - screen.minY))
             from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
             guard let settled = transcript(conversation, field, message) else { return }
             view = settled
