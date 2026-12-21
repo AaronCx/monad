@@ -25,10 +25,17 @@ public struct SearchItem: Identifiable, Equatable, Sendable {
 /// All computers of this phone.
 @Observable @MainActor
 public final class AppModel {
-    public private(set) var machines: [MachineModel] = []
+    public private(set) var machines: [MachineModel] = [] {
+        didSet {
+            if !machines.elementsEqual(oldValue, by: { $0 === $1 }) { clearSearch() }
+        }
+    }
     public private(set) var problem: String?
     /// Only this computer, or all of them.
-    public var filter: String?
+    public var filter: String? {
+        didSet { if filter != oldValue { clearSearch() } }
+    }
+    public private(set) var searchText = ""
     public private(set) var hits: [SearchItem]?
     public private(set) var isLoaded = false
 
@@ -37,7 +44,7 @@ public final class AppModel {
     public var phoneName: String { DeviceName.clean(environment.phoneName) }
     private var saved: [SavedMachine] = []
     private var isActive = false
-    private var searching: Task<Void, Never>?
+    @ObservationIgnored private(set) var searching: Task<Void, Never>?
     private static let place = "computers"
 
     public init(_ environment: AppEnvironment) {
@@ -168,9 +175,10 @@ public final class AppModel {
         guard let all = try? savedNow().filter({ $0.credentials.machineId != machine.id }) else { return "The Keychain cannot be read now. Try it again." }
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { return "The Keychain did not take the change." }
         saved = all
+        let remainingHits = hits?.filter { $0.machineId != machine.id }
         machines.removeAll { $0.id == machine.id }
         if filter == machine.id { filter = nil }
-        hits = hits?.filter { $0.machineId != machine.id }
+        hits = remainingHits
         nameApart()
         await machine.end()
         if let folder = environment.folder, !saved.contains(where: { $0.credentials.machineId == machine.id }) {
@@ -208,23 +216,44 @@ public final class AppModel {
 
     public func machine(_ id: String) -> MachineModel? { machines.first { $0.id == id } }
 
-    /// Looks in the titles and conversations of every computer that can be reached.
-    public func search(_ words: String) {
+    private func clearSearch() {
         searching?.cancel()
-        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        searching = nil
+        searchText = ""
+        hits = nil
+    }
+
+    /// Looks in the titles and conversations of the computers selected when the words were typed.
+    public func search(_ text: String) {
+        searching?.cancel()
+        hits = nil
+        searchText = text
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard words.count > 1 else {
-            hits = nil
+            searching = nil
             return
         }
-        searching = Task {
+        let destinations = machines.filter { filter == nil || $0.id == filter }.map { ($0, $0.accessGeneration) }
+        searching = Task { [weak self] in
             // Not for every letter.
             try? await Task.sleep(for: .milliseconds(250))
-            if Task.isCancelled { return }
-            var found: [SearchItem] = []
-            for machine in machines where machine.reach.isOnline {
-                found += ((try? await machine.client.search(words)) ?? []).map { SearchItem(hit: $0, machineId: machine.id, machine: machine.name) }
+            let isCurrent: @MainActor @Sendable (MachineModel, UUID) -> Bool = { [weak self] machine, generation in
+                self?.machine(machine.id) === machine && machine.accessGeneration == generation
             }
-            if !Task.isCancelled { hits = found.sorted { ($0.hit.ts, $0.id) > ($1.hit.ts, $1.id) } }
+            var batches: [(machine: MachineModel, generation: UUID, matches: [SearchHit])] = []
+            for (machine, generation) in destinations {
+                guard !Task.isCancelled else { return }
+                guard machine.reach.isOnline, isCurrent(machine, generation) else { continue }
+                let client = machine.client.whilePaired { !Task.isCancelled && isCurrent(machine, generation) }
+                if let matches = try? await client.search(words) {
+                    batches.append((machine, generation, matches))
+                }
+            }
+            guard !Task.isCancelled else { return }
+            let found = batches.filter { isCurrent($0.machine, $0.generation) }.flatMap { batch in
+                batch.matches.map { SearchItem(hit: $0, machineId: batch.machine.id, machine: batch.machine.name) }
+            }
+            self?.hits = found.sorted { ($0.hit.ts, $0.id) > ($1.hit.ts, $1.id) }
         }
     }
 }

@@ -6,7 +6,6 @@ struct HomeScreen: View {
     @Bindable var app: AppModel
     @Binding var selection: String?
     @Binding var sheet: RootView.Sheet?
-    @State private var search = ""
     @State private var isAtTop = true
     @State private var problem: String?
     @State private var renaming: SessionItem?
@@ -56,7 +55,7 @@ struct HomeScreen: View {
                     }
                 }
                 if !app.questions.isEmpty { needsYou }
-                if let hits = app.hits { results(hits) } else { sessions }
+                if !app.searchText.isEmpty, let hits = app.hits { results(hits) } else { sessions }
             }
             .padding(.top, Look.Gap.hair)
         }
@@ -67,10 +66,12 @@ struct HomeScreen: View {
             HStack(spacing: Look.Gap.small) {
                 HStack(spacing: Look.Gap.small) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Look.quiet)
-                    TextField("Search", text: $search, prompt: Text("Titles and conversations").foregroundStyle(Look.quiet)).foregroundStyle(Look.ink)
-                        .submitLabel(.search).autocorrectionDisabled()
-                    if !search.isEmpty {
-                        Button("Clear", systemImage: "xmark.circle.fill") { search = "" }.labelStyle(.iconOnly).foregroundStyle(Look.quiet)
+                    TextField(
+                        "Search", text: Binding(get: { app.searchText }, set: { app.search($0) }),
+                        prompt: Text("Titles and conversations").foregroundStyle(Look.quiet)
+                    ).foregroundStyle(Look.ink).submitLabel(.search).autocorrectionDisabled()
+                    if !app.searchText.isEmpty {
+                        Button("Clear", systemImage: "xmark.circle.fill") { app.search("") }.labelStyle(.iconOnly).foregroundStyle(Look.quiet)
                     }
                 }
                 .padding(.horizontal, Look.Gap.large).frame(minHeight: 48)
@@ -80,7 +81,6 @@ struct HomeScreen: View {
                     .frame(width: 50, height: 50).background(Look.act, in: .circle)
             }
         }
-        .onChange(of: search) { app.search(search) }
     }
 
     private var filters: some View {
