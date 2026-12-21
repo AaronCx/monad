@@ -130,7 +130,9 @@ public final class AppModel {
         return []
     }
 
-    func checkKeychain() throws { _ = try savedNow() }
+    func savedComputer(_ machineId: String) throws -> SavedMachine? {
+        try savedNow().first { $0.credentials.machineId == machineId }
+    }
 
     func add(_ credentials: Credentials, name: String, key: any DeviceKey) async throws {
         let one = SavedMachine(credentials: credentials, name: name, key: environment.handle(key))

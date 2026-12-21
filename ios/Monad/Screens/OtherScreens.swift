@@ -176,14 +176,27 @@ struct PairScreen: View {
     @State private var isAllowed = CodeCamera.isAllowed
     @State private var link = ""
     @State private var isPasting = false
+    @State private var operation: Task<Void, Never>?
+    @State private var closed = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
             VStack(spacing: Look.Gap.wide) {
                 switch pairing.step {
-                case .scan, .asking: scan
+                case .scan: scan
+                case .replace(let machine):
+                    Text("Replace the pairing with \(machine)?").font(.headline)
+                    Text("A new pairing cannot open mixed sessions created with the current pairing.")
+                    Button("Replace pairing", role: .destructive) { run { await pairing.request(replace: true) } }
+                    Button("Keep current pairing", role: .cancel) { close() }
+                case .asking:
+                    if pairing.isBusy { ProgressView("Requesting pairing") }
+                    else { Button("Retry pairing request") { run { await pairing.request() } }.buttonStyle(MainButton()) }
                 case .digits(let digits): compare(digits)
+                case .saving:
+                    if pairing.isBusy { ProgressView("Saving pairing") }
+                    else { Button("Retry saving pairing") { run { await pairing.save() } }.buttonStyle(MainButton()) }
                 case .done(let machine): done(machine)
                 }
                 if let problem = pairing.problem { ProblemLine(text: problem) }
@@ -194,11 +207,13 @@ struct PairScreen: View {
         .background { Look.page.ignoresSafeArea() }
         .bottomBar {
             switch pairing.step {
-            case .digits:
+            case .asking, .digits, .saving:
                 VStack(spacing: Look.Gap.small) {
-                    Button { Task { await pairing.typed() } } label: { if pairing.isBusy { ProgressView().tint(Look.onAct) } else { Label("I typed them", systemImage: "touchid") } }
-                        .buttonStyle(MainButton()).disabled(pairing.isBusy)
-                    Button("Start over") { pairing.again() }.font(.footnote).foregroundStyle(Look.quiet)
+                    if case .digits = pairing.step {
+                        Button { run { await pairing.typed() } } label: { if pairing.isBusy { ProgressView().tint(Look.onAct) } else { Label("I typed them", systemImage: "touchid") } }
+                            .buttonStyle(MainButton()).disabled(pairing.isBusy)
+                    }
+                    Button("Start over") { pairing.again() }.font(.footnote).foregroundStyle(Look.quiet).disabled(pairing.isBusy)
                 }
             case .done: Button("Show the sessions") { dismiss() }.buttonStyle(MainButton())
             default: EmptyView()
@@ -206,23 +221,55 @@ struct PairScreen: View {
         }
         .navigationTitle("Add a computer")
         .navigationBarTitleDisplayMode(.inline)
-        .closeButton()
+        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { close() } } }
+        .interactiveDismissDisabled(pairing.isBusy)
+        .onDisappear { cancel() }
+        .modifier(SnapshotPrivacy())
         .alert("The link from the computer", isPresented: $isPasting) {
-            TextField("monad-pair://", text: $link)
-            Button("Continue") { Task { await pairing.take(link) } }
-            Button("Cancel", role: .cancel) {}
+            SecureField("monad-pair://", text: $link)
+                .textContentType(.none)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Continue") {
+                let text = link
+                link = ""
+                run { await pairing.take(text) }
+            }
+            Button("Cancel", role: .cancel) { link = "" }
         }
+    }
+
+    private func run(_ action: @escaping @MainActor () async -> Void) {
+        guard !closed, operation == nil else { return }
+        operation = Task {
+            defer { operation = nil }
+            if !Task.isCancelled { await action() }
+        }
+    }
+
+    private func cancel() {
+        closed = true
+        operation?.cancel()
+        link = ""
+        pairing.again()
+    }
+
+    private func close() {
+        cancel()
+        dismiss()
     }
 
     private var scan: some View {
         VStack(spacing: Look.Gap.wide) {
             // The camera looks through the ring.
             ZStack {
-                if isAllowed, pairing.step == .scan { CodeCamera { text in Task { await pairing.take(text) } }.frame(width: 186, height: 186).clipShape(.circle) }
+                if isAllowed, !isPasting, !closed {
+                    CodeCamera { text in
+                        if !isPasting { run { await pairing.take(text) } }
+                    }.frame(width: 186, height: 186).clipShape(.circle)
+                }
                 BigRing(size: 236, point: nil)
-                if pairing.step == .asking {
-                    ProgressView()
-                } else if !isAllowed {
+                if !isAllowed {
                     RoundedRectangle(cornerRadius: Look.smallCorner, style: .continuous).strokeBorder(Look.quiet, style: StrokeStyle(lineWidth: 2, dash: [14, 10])).frame(width: 96, height: 96)
                     Image(systemName: "qrcode").font(.system(size: 46, weight: .light)).foregroundStyle(Look.quiet)
                 }
