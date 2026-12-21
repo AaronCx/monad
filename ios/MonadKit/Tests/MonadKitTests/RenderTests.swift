@@ -301,6 +301,30 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect((accents.added, accents.removed) == (1, 1))
     }
 
+    /// After a backslash, or after the last word of a heredoc, it decides what a script does.
+    @Test func theCarriageReturnOfAChangedLineIsShown() {
+        func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }
+        #expect(rows("a\n", "a\nb \\\r\nc\n") == [" a", #"+b \\u{D}"#, "+c"])
+        for old in [nil, ""] { #expect(rows(old, "a\r\nb\r\n") == [#"+a\u{D}"#, #"+b\u{D}"#]) }
+        // One line that ends otherwise is enough, also the last one without an end.
+        #expect(rows("a\r\nb\nc\r\n", "a\r\nb\nd\r\n") == [" a", " b", #"-c\u{D}"#, #"+d\u{D}"#])
+        #expect(rows("a\r\nb", "a\r\nc\r\nb") == [" a", #"+c\u{D}"#, " b"])
+        // In a file where it is at every end it says nothing new. Anywhere else in a line it does.
+        #expect(rows("a\r\nb\r\n", "a\r\nc\r\n") == [" a", "-b", "+c"])
+        #expect(rows("a\r\n", "a\r\nb\rc\r\nd\r\r\ne\r") == [" a", #"+b\u{D}c"#, #"+d\u{D}"#, #"+e\u{D}"#])
+        #expect(LineDiff(from: "a\r\nb\r\n", to: "a\r\nb\r\nc\n").changesLineEnds)
+        #expect(!LineDiff(from: "a\r\nb\r\n", to: "a\r\nb\r\nc\r\n").changesLineEnds)
+    }
+
+    @Test func whatIsSaidAboutLineEnds() {
+        func words(_ old: String?, _ new: String) -> String? { LineDiff(from: old, to: new).aboutLineEnds }
+        #expect(words("a\nb\n", "a\r\nb\r\n") == #"Only the line ends change. 2 lines now end in a carriage return (\u{D})."#)
+        #expect(words("a\nb\nc\n", "a\nb\r\nd\n") == #"The line ends change too. 1 line now ends in a carriage return (\u{D})."#)
+        #expect(words("a\r\nb\r\n", "a\nb\n") == "Only the line ends change.")
+        #expect(words("a\nb", "a\nc") == nil)
+        #expect(words(nil, "a\r\n") == nil)
+    }
+
     /// Both files can be read back from what it found.
     @Test(arguments: 1...30) func losesNothing(seed: UInt64) {
         var dice = Dice(state: seed)

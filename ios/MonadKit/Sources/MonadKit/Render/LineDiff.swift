@@ -21,6 +21,8 @@ public struct LineDiff: Hashable, Sendable {
     public private(set) var removed = 0
     /// Lines that read the same end differently, or one of the texts has no line end after its last line.
     public private(set) var changesLineEnds = false
+    /// How many lines that read the same get a carriage return at their end.
+    private var newReturns = 0
 
     /// Above this many lines that differ on both sides, they are shown as gone and new, without looking for what they share:
     /// that takes time with the square of them.
@@ -56,17 +58,25 @@ public struct LineDiff: Hashable, Sendable {
         for index in max(0, start - context)..<start {
             all.append(Line(kind: .same, text: String(before[index].text), old: index + 1, new: index + 1))
         }
-        let middle = Self.middle(gone, come, oldStart: start, newStart: start)
+        var middle = Self.middle(gone, come, oldStart: start, newStart: start)
+        // Where every line ends in a carriage return, one more says nothing new. Anywhere else it is a character like others:
+        // after a backslash it can make two commands of one.
+        let isUsual = !before.isEmpty && before.allSatisfy { $0.end == .returnAndFeed }
+        for index in middle.indices where !isUsual && middle[index].kind != .same {
+            let end = middle[index].new.map { after[$0 - 1].end } ?? before[middle[index].old! - 1].end
+            if end == .returnAndFeed { middle[index].text += "\r" }
+        }
         all += middle
         for step in 0..<min(end, context) {
             let (oldIndex, newIndex) = (before.count - end + step, after.count - end + step)
             all.append(Line(kind: .same, text: String(before[oldIndex].text), old: oldIndex + 1, new: newIndex + 1))
         }
+        let same = (0..<start).map { ($0, $0) } + middle.filter { $0.kind == .same }.map { ($0.old! - 1, $0.new! - 1) }
+            + (0..<end).map { (before.count - 1 - $0, after.count - 1 - $0) }
+        newReturns = same.count { before[$0].end != .returnAndFeed && after[$1].end == .returnAndFeed }
         // Where nothing was before or after, there were no line ends either.
         changesLineEnds = !before.isEmpty && !after.isEmpty && (
-            (0..<start).contains { before[$0].end != after[$0].end }
-                || (0..<end).contains { before[before.count - 1 - $0].end != after[after.count - 1 - $0].end }
-                || middle.contains { $0.kind == .same && before[$0.old! - 1].end != after[$0.new! - 1].end })
+            same.contains { before[$0].end != after[$1].end } || isUsual && come.contains { $0.end == .feed })
         added = all.count { $0.kind == .added }
         removed = all.count { $0.kind == .removed }
         // An unknown offset can still arrive in a card that the phone can only deny.
@@ -78,6 +88,13 @@ public struct LineDiff: Hashable, Sendable {
             }
         }
         hunks = Self.hunks(of: all, context: context)
+    }
+
+    /// What the letters do not show, in words.
+    public var aboutLineEnds: String? {
+        guard changesLineEnds else { return nil }
+        let returns = newReturns == 1 ? "1 line now ends" : "\(newReturns) lines now end"
+        return (hunks.isEmpty ? "Only the line ends change." : "The line ends change too.") + (newReturns == 0 ? "" : #" \#(returns) in a carriage return (\u{D})."#)
     }
 
     /// A line and how it ends. Two are the same when their bytes are: Swift also calls two letters the same that look it.

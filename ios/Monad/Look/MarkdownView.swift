@@ -140,8 +140,9 @@ struct DiffView: View {
                         .frame(minWidth: 0, alignment: .leading)
                 }
             }
-            if diff.changesLineEnds {
-                Label("The line ends change too.", systemImage: "arrow.turn.down.left").font(.caption).foregroundStyle(Look.quiet).padding(Look.Gap.small)
+            if let words = diff.aboutLineEnds {
+                // A conversation keeps only a part of a long change, so there a number of lines would be wrong.
+                Label(wraps ? words : "The line ends change too.", systemImage: "arrow.turn.down.left").font(.caption).foregroundStyle(Look.quiet).padding(Look.Gap.small)
             }
         }
         .background { Look.sunken }
