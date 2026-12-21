@@ -35,7 +35,13 @@ export const MixedDestinationSchema = z.strictObject({
   configuredScope: MixedScopeSchema.optional(),
 });
 export type MixedDestinationInfo = z.infer<typeof MixedDestinationSchema>;
-export const MixedCatalogSchema = z.strictObject({ destinations: z.array(MixedDestinationSchema) });
+/** An alias that cannot be used, for the owner at the computer. Without a name when monad cannot show it. */
+export const MixedUnavailableSchema = z.strictObject({ name: MixedNameSchema.optional(), reason: z.string().min(1).max(1000) });
+export type MixedUnavailable = z.infer<typeof MixedUnavailableSchema>;
+export const MixedCatalogSchema = z.strictObject({
+  destinations: z.array(MixedDestinationSchema),
+  unavailable: z.array(MixedUnavailableSchema).optional(),
+});
 
 const MixedUsageSchema = z.strictObject({
   inputTokens: z.int().nonnegative().optional(),

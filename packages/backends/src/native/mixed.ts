@@ -1,7 +1,15 @@
 import { type MixedDestination, type MixedDestinationResolver, MixedRouteUnavailable, MixedSessionError } from "@aaroncx/engine";
-import { isLoopbackUrl, parseBackendId } from "@aaroncx/protocol";
+import { isLoopbackUrl, MixedNameSchema, MixedScopeSchema, type MixedUnavailable, parseBackendId } from "@aaroncx/protocol";
 import { APICallError } from "ai";
-import { buildNativeModel, loadProvidersConfig, nativeProviderFetch, optionName, type ProvidersConfig } from "./provider.ts";
+import { z } from "zod";
+import {
+  buildNativeModel,
+  configuredKeys,
+  loadProvidersConfig,
+  nativeProviderFetch,
+  optionName,
+  type ProvidersConfig,
+} from "./provider.ts";
 
 const TURN_TIMEOUT_MS = 120_000;
 const ANSWER_LIMIT = 24_000;
@@ -17,71 +25,91 @@ function tokenCount(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
+const AliasSchema = z.union([
+  z.string().max(512),
+  z.strictObject({ backend: z.string().max(512), scope: MixedScopeSchema }),
+]);
+
 /** Named aliases and provider clients are fixed together for this daemon once it first runs a mixed turn. */
-export function createMixedResolver(env: Env, request?: typeof fetch): MixedDestinationResolver {
-  let destinations: Map<string, MixedDestination | null> | undefined;
-  function configured(): Map<string, MixedDestination | null> {
+export function createMixedResolver(env: Env, request?: typeof fetch) {
+  let destinations: Map<string, MixedDestination | MixedUnavailable> | undefined;
+  function configured() {
     if (!destinations) {
       let config: ProvidersConfig;
       try {
         config = loadProvidersConfig(env);
-      } catch {
-        throw new MixedSessionError(503, "mixed destination configuration is unavailable");
+      } catch (error) {
+        // It quotes no value of the file. A phone gets a code only.
+        throw new MixedSessionError(503, `mixed destination configuration is unavailable: ${(error as Error).message}`);
       }
       destinations = new Map();
-      for (const [alias, entry] of Object.entries(config.mixedModels ?? {})) {
+      const aliases = z.record(z.string(), z.unknown()).safeParse(config.mixedModels ?? {});
+      if (!aliases.success) destinations.set("", { reason: "mixedModels must map names to native models" });
+      const secrets = configuredKeys(config, env).map((key) => JSON.stringify(key).slice(1, -1));
+      const holdsKey = (item: unknown) => secrets.some((key) => JSON.stringify(item).includes(key));
+      for (const [alias, value] of Object.entries(aliases.data ?? {})) {
+        // Another alias may be available even if this one cannot be used.
+        const known = MixedNameSchema.safeParse(alias).success;
+        const name = known && !holdsKey(alias) ? alias : undefined;
         try {
-          destinations.set(alias, buildDestination(alias, entry, config, env, request));
-        } catch {
-          // Another alias may be available even if this one cannot be used.
-          destinations.set(alias, null);
+          if (holdsKey([alias, value])) throw new Error("it holds a configured API key");
+          if (!known) throw new Error("a name has 1 to 64 letters, digits, - and _, and starts with a letter or a digit");
+          destinations.set(alias, buildDestination(alias, value, config, env, request));
+        } catch (error) {
+          destinations.set(alias, { name, reason: (error as Error).message.slice(0, 1000) });
         }
       }
     }
     return destinations;
   }
-  const resolve = (name: string) => {
+  const resolve: MixedDestinationResolver = Object.assign((name: string) => {
     const target = configured().get(name);
-    if (target === null) {
-      throw new MixedSessionError(503, "selected mixed destination is unavailable");
+    if (target && "reason" in target) {
+      throw new MixedSessionError(503, `selected mixed destination is unavailable: ${target.reason}`);
     }
     return target;
-  };
+  }, {
+    list: () => [...configured().values()].flatMap((target) => "info" in target ? [{ ...target.info }] : []),
+  });
   return Object.assign(resolve, {
-    list: () => [...configured().values()].flatMap((target) => target ? [{ ...target.info }] : []),
+    /** For the computer only: a reason can name the state directory or an endpoint. */
+    unavailable: (): MixedUnavailable[] => [...configured().values()].filter((target) => "reason" in target),
   });
 }
 
+/** Throws why the alias cannot be used. */
 function buildDestination(
   alias: string,
-  entry: NonNullable<ProvidersConfig["mixedModels"]>[string],
+  value: unknown,
   config: ProvidersConfig,
   env: Env,
   request: typeof fetch | undefined,
 ): MixedDestination {
+  const entry = AliasSchema.safeParse(value).data;
+  if (entry === undefined) {
+    throw new Error("its value must be a native model id, or an object with a backend and a scope");
+  }
   const id = typeof entry === "string" ? entry : entry.backend;
   const scope = typeof entry === "string" ? undefined : entry.scope;
   const spec = parseBackendId(id);
   if (spec?.kind !== "native") {
-    throw new Error("mixed destinations must name native models");
+    throw new Error("it does not name a native model (native:<provider>/<model>)");
   }
   const endpoint = spec.baseURL ?? config.providers?.[spec.provider]?.baseURL;
   if (endpoint?.startsWith("http:") && !isLoopbackUrl(endpoint)) {
-    throw new Error("mixed destinations require HTTPS or loopback");
+    throw new Error("its endpoint needs https or a loopback address");
   }
   const { model, settings, secrets } = buildNativeModel(spec, config, env, {
     idBaseUrl: "loopback-or-configured",
     fetch: boundedFetch(request ?? nativeProviderFetch, spec.provider !== "anthropic"),
   });
-  if (
-    model.specificationVersion !== "v4" || spec.model.includes("://") || /\p{Bidi_Control}/u.test(spec.model) ||
-    secrets.some((key) => alias.includes(key) || id.includes(key) || scope?.label.includes(key))
-  ) {
-    throw new Error("invalid mixed model");
+  if (model.specificationVersion !== "v4" || spec.model.includes("://") || /\p{Bidi_Control}/u.test(spec.model)) {
+    throw new Error("its model's name cannot be shown safely");
   }
   const options = Object.values(settings.providerOptions).flatMap((set) => Object.keys(set));
-  if (options.some((name) => BEYOND_PREVIEW.has(optionName(name)))) {
-    throw new Error("mixed turns cannot take these provider options");
+  const beyond = options.find((name) => BEYOND_PREVIEW.has(optionName(name)));
+  if (beyond !== undefined) {
+    throw new Error(`its model's providerOptions have "${beyond}", which could bring in another model, tools or an earlier conversation`);
   }
   return {
     info: {

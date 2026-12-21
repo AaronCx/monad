@@ -109,7 +109,7 @@ beforeEach(() => {
   reply = () => result(DRAFT);
   sessions = open();
   handle = createControlHandler({
-    manager, mixed: () => sessions, mixedDestinations: () => resolver.list(), version: "test", startedAt: new Date(), requestShutdown: () => {},
+    manager, mixed: () => sessions, mixedDestinations: () => resolver.list(), mixedUnavailable: () => resolver.unavailable(), version: "test", startedAt: new Date(), requestShutdown: () => {},
   });
 });
 
@@ -1007,6 +1007,57 @@ test("destination discovery offers safe configured names without contacting a pr
     ] },
   });
   expect(requests).toHaveLength(0);
+});
+
+test("each alias that cannot be used is listed for the owner with its reason, and the others work", async () => {
+  writeConfig({
+    providers: { anthropic: { apiKey: HOSTED_KEY } },
+    mixedModels: {
+      local: `native:openai-compatible/local-fixture@${LOCAL}`,
+      keyless: "native:openai/hosted-fixture",
+      vendor: "claude-acp",
+      plain: "native:openai-compatible/m@http://192.0.2.1/v1",
+      shape: { backend: `native:openai-compatible/m@${FLEET}`, scope: { kind: "cluster", label: "x" } },
+      number: 7,
+      "gpt-5.1": `native:openai-compatible/m@${LOCAL}`,
+      [HOSTED_KEY]: `native:openai-compatible/m@${LOCAL}`,
+      leaking: `native:openai-compatible/${HOSTED_KEY}@${LOCAL}`,
+    },
+  });
+  const { status, body } = await control("GET", "/v1/mixed/destinations");
+  expect(status).toBe(200);
+  expect(MixedCatalogSchema.parse(body).destinations.map(({ name }) => name)).toEqual(["local"]);
+  const shape = "its value must be a native model id, or an object with a backend and a scope";
+  const keyHeld = "it holds a configured API key";
+  expect(body.unavailable).toEqual([
+    { name: "keyless", reason: expect.stringContaining("native:openai needs an API key: set OPENAI_API_KEY") },
+    { name: "vendor", reason: "it does not name a native model (native:<provider>/<model>)" },
+    { name: "plain", reason: "its endpoint needs https or a loopback address" },
+    { name: "shape", reason: shape },
+    { name: "number", reason: shape },
+    // The names may be anything here, a key included: these are not repeated.
+    { reason: "a name has 1 to 64 letters, digits, - and _, and starts with a letter or a digit" },
+    { reason: keyHeld },
+    { name: "leaking", reason: keyHeld },
+  ]);
+  expect(JSON.stringify(body)).not.toContain(HOSTED_KEY);
+  const id = await start();
+  const refused = await turn(id, { ...draft, destination: "vendor" });
+  expect(refused).toEqual({ status: 503, body: { error: `selected mixed destination is unavailable: ${body.unavailable[1].reason}` } });
+  expect((await turn(id, draft)).status).toBe(200);
+});
+
+test("a map of aliases that is no map, and a file that cannot be read, say so", async () => {
+  writeConfig({ mixedModels: ["native:openai/m"] });
+  expect((await control("GET", "/v1/mixed/destinations")).body).toEqual({
+    destinations: [], unavailable: [{ reason: "mixedModels must map names to native models" }],
+  });
+  resolver = createMixedResolver({ MONAD_HOME: dir }, fetchFixture);
+  writeConfig({ mixedModel: { secret: HOSTED_KEY } });
+  const { status, body } = await control("GET", "/v1/mixed/destinations");
+  expect(status).toBe(503);
+  expect(body.error).toStartWith("mixed destination configuration is unavailable: ");
+  expect(body.error).toEndWith("has settings monad does not understand: the top level (unrecognized_keys)");
 });
 
 test("preview shows the exact submitted text and selected answer before requiring one confirmation", async () => {

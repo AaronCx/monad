@@ -60,6 +60,15 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       "native:openai-compatible/qwen",
       "native:anthropic/claude-x",
     ]);
+    // A mistake in the mixed destinations is theirs alone.
+    for (const mixedModels of [{ "gpt-5.1": "native:openai/m", "my model": 7 }, [], "native:openai/m", null]) {
+      write({
+        providers: { "openai-compatible": { baseURL: "http://127.0.0.1:8080/v1" } },
+        models: { "openai-compatible/qwen": {} },
+        mixedModels,
+      });
+      expect(configuredNativeBackends(env)).toEqual([{ id: "native:openai-compatible/qwen", model: "qwen" }]);
+    }
     // None without the file, and none with one that cannot be read.
     write("{");
     expect(configuredNativeBackends(env)).toEqual([]);

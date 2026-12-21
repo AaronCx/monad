@@ -347,7 +347,8 @@ export async function cmdMixed(
     if (!catalog.success) {
       throw new Error("monadd did not return a mixed destination catalog");
     }
-    console.log(mixedJson({ destinations: catalog.data.destinations.map(describeDestination) }));
+    const { destinations, unavailable } = catalog.data;
+    console.log(mixedJson({ destinations: destinations.map(describeDestination), unavailable }));
     return;
   }
   if (command === "list") {

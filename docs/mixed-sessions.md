@@ -25,6 +25,14 @@ in the same map. A configured gateway key goes to that configured endpoint. The 
 is loaded on the first discovery, preview or turn and stays fixed until the daemon restarts. This path works with
 a direct API, so a gateway and gateway account are optional.
 
+Each alias is judged on its own. One that cannot be used (no key for its provider, a name with a dot,
+an address without https) stops neither the other aliases nor ordinary native sessions.
+`monad mixed destinations` lists it under `unavailable` with the reason. A phone sees only the
+aliases that work. Names have 1 to 64 letters, digits, `-` and `_`, and start with a letter or a digit.
+
+A Monad from before mixed sessions refuses a `providers.json` with `mixedModels` whole, so its native
+sessions do not start. Take the map out before you go back to one.
+
 ### Options for one model
 
 A turn sends the `providerOptions` that `models` has for its model, as an ordinary native session
@@ -99,7 +107,8 @@ unavailable, you can still read the session and stop a running turn. Registering
 again requires a fresh preview for any previously prepared handoff.
 
 Use `monad mixed destinations` to see the configured choices before sending. The catalog does
-not contact model endpoints, so it cannot report live availability. It shows the first hop and
+not contact model endpoints, so `unavailable` names only what the configuration rules out, not a
+server that is down. It shows the first hop and
 any host-configured pool or machine label.
 
 Use `monad mixed turn <id> --confirm --to <name> --role <name>` from an interactive

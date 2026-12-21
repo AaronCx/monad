@@ -286,6 +286,7 @@ const controlHandler = createControlHandler({
   manager,
   mixed: openMixed,
   mixedDestinations: mixedResolver.list,
+  mixedUnavailable: mixedResolver.unavailable,
   version: VERSION,
   startedAt,
   // POST /v1/shutdown. Requests only arrive after listen(), by which time

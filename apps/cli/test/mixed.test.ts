@@ -600,6 +600,18 @@ test("mixed destinations labels first hops and safely prints model names", async
   }
 });
 
+test("mixed destinations lists what cannot be used with its reason", async () => {
+  const unavailable = [{ name: "hosted", reason: "native:openai needs an API key" }, { reason: "it holds a configured API key" }];
+  const { connection } = fakeConnection(Response.json({ destinations: [destination], unavailable }));
+  const output = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await cmdMixed(["destinations"], connection);
+    expect(JSON.parse(output.mock.calls[0]?.[0]).unavailable).toEqual(unavailable);
+  } finally {
+    output.mockRestore();
+  }
+});
+
 test("a turn receipt shows the configured scope, first hop and reported usage", async () => {
   const { connection } = fakeConnection(Response.json({
     destination: "local", role: "review", backend: "native:openai-compatible/test",

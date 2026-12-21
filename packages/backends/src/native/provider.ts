@@ -7,8 +7,6 @@ import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
   type BackendSpec,
   isLoopbackUrl,
-  MixedNameSchema,
-  MixedScopeSchema,
   NATIVE_PROVIDERS,
   NativeProviderSchema,
   parseBackendId,
@@ -60,10 +58,8 @@ const ProvidersFileSchema = z.strictObject({
   /** By "<provider>/<model>". */
   models: z.record(z.string(), ModelEntry).optional(),
   loop: LoopEntry.optional(),
-  mixedModels: z.record(MixedNameSchema, z.union([
-    z.string().max(512),
-    z.strictObject({ backend: z.string().max(512), scope: MixedScopeSchema }),
-  ])).optional(),
+  /** Judged alias by alias in mixed.ts: a mistake there never stops an ordinary session. */
+  mixedModels: z.unknown().optional(),
 });
 export type ProvidersConfig = z.infer<typeof ProvidersFileSchema>;
 /** The names an error may quote. Any other was typed by the user, who may have put a key there. */
@@ -153,6 +149,10 @@ function keysOf(provider: NativeSpec["provider"], config: ProvidersConfig, env: 
   return keys.map((key) => key?.trim() ?? "").filter((key) => key !== "");
 }
 
+/** Every key configured for any provider: what must never be logged or reach a tool. */
+export const configuredKeys = (config: ProvidersConfig, env: Env): string[] =>
+  NATIVE_PROVIDERS.flatMap((name) => keysOf(name, config, env));
+
 /**
  * Why monadd may not use the base URL an id names, or undefined when it may. Any client can send an id, and
  * none may pick the host that gets the user's code.
@@ -171,7 +171,7 @@ export interface NativeModel {
     maxOutputTokens: number;
     providerOptions: NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
   };
-  /** Every key configured for any provider: what must never be logged or reach a tool. */
+  /** configuredKeys(). */
   secrets: string[];
 }
 
@@ -237,7 +237,7 @@ export function buildNativeModel(
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
       providerOptions: { [compatible ? "local" : provider]: set.providerOptions ?? {} },
     },
-    secrets: NATIVE_PROVIDERS.flatMap((name) => keysOf(name, config, env)),
+    secrets: configuredKeys(config, env),
   };
 }
 
