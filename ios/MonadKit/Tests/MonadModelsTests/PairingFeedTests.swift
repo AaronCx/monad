@@ -460,3 +460,75 @@ actor Between: Transport {
         await app.end()
     }
 }
+
+/// Staying in touch with a computer whose answers fail in between.
+@MainActor @Suite struct MachineStreamTests {
+    private static let broken = Between.Reply.says(500, Between.refusal("internal"))
+
+    /// The stream is open and says that the computer is there, but what was asked right after it did not come.
+    @Test func aReadThatFailsAfterAConnectIsTriedAgain() async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        let session = await studio.tell("a")
+        let (app, machine, between) = try await appWithSomethingBetween(studio, active: false)
+        await between.next("GET /machine", Self.broken, .lost)
+        await between.next("GET /permissions", Self.broken)
+        await studio.ask(["title": "x", "folder": "/w", "choices": []], in: session)
+        await app.becomeActive()
+        try await eventually("everything is read") { machine.info != nil && machine.queueConnection != nil && app.questions.count == 1 }
+        #expect(machine.reach == .online && app.mixedAccess(to: machine) != nil)
+        #expect(await between.count("GET /stream") == 1)
+        // Once it is all there, nobody asks again.
+        #expect(await between.count("GET /machine") == 4)
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(await between.count("GET /machine") == 4)
+
+        // A pull to refresh that fails is no worse: what it took away comes back by itself.
+        await between.next("GET /machine", .lost)
+        await machine.refresh()
+        #expect(machine.queueConnection == nil)
+        try await eventually("read again") { machine.queueConnection != nil && machine.reach == .online }
+        #expect(await between.count("GET /stream") == 1)
+
+        // Who reads what waits in a session is not interrupted while only the list of sessions is asked for again.
+        await between.next("GET /sessions", Self.broken, Self.broken, Self.broken)
+        await machine.refresh()
+        let connection = try #require(machine.queueConnection)
+        let asked = await between.count("GET /sessions")
+        try await eventually("the list is read again") {
+            #expect(machine.queueConnection == connection)
+            return await between.count("GET /sessions") == asked + 3
+        }
+        #expect(machine.queueConnection == connection)
+        await app.end()
+    }
+
+    /// One try after the other, with a pause between them, however often someone pulls. None while the app is away.
+    @Test func triesDoNotPileUpAndEndWithTheStream() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let between = Between(studio)
+        var services = environment([studio])
+        services.transport = { between }
+        (services.backoff.first, services.backoff.longest, services.backoff.random) = (.milliseconds(40), .milliseconds(40), { 1 })
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        let machine = app.machines[0]
+        for _ in 0..<500 { await between.next("GET /machine", Self.broken) }
+        await app.becomeActive()
+        try await eventually("a first try") { await between.count("GET /machine") > 0 }
+        let started = ContinuousClock.now
+        for _ in 0..<10 { await machine.refresh() }
+        try await Task.sleep(for: .milliseconds(400))
+        let most = 13 + Int((ContinuousClock.now - started) / .milliseconds(40))
+        let count = await between.count("GET /machine")
+        #expect(count > 12 && count <= most)
+        // The computer says by its stream that it is there, and an answer that fails again takes nothing from that.
+        #expect(machine.reach == .online)
+
+        await app.becomeInactive()
+        let before = await between.count("GET /machine")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await between.count("GET /machine") == before)
+        await app.end()
+    }
+}

@@ -63,6 +63,8 @@ public final class MachineModel: Identifiable {
     private(set) var accessGeneration = UUID()
     /// A reconnect has no queue event for a queue that emptied while we were away.
     private var machineFeedOpen = false
+    /// The stream is open, though not everything may have been read since.
+    @ObservationIgnored private var isStreamOpen = false
     private var queueVerification: UUID?
     var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
     /// How many messages are in each queue that waits for a person.
@@ -102,7 +104,10 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var losing: Task<Void, Never>?
     @ObservationIgnored private var lastFailure: MachineFailure?
-    @ObservationIgnored private var refreshing: Task<Void, Never>?
+    /// Whether all of it came.
+    @ObservationIgnored private var refreshing: Task<Bool, Never>?
+    /// Reads again what did not come, for as long as the stream is open.
+    @ObservationIgnored private var rereading: Task<Void, Never>?
     /// What happened while everything was read anew: it is newer than what was read.
     @ObservationIgnored private var meanwhile: [MachineEvent] = []
     @ObservationIgnored private var stream: ReconnectingStream<ContinuousClock>?
@@ -137,7 +142,7 @@ public final class MachineModel: Identifiable {
     }
 
     public func stop() async {
-        machineFeedOpen = false
+        streamClosed()
         queueVerification = nil
         let loop = loop
         self.loop = nil
@@ -177,6 +182,7 @@ public final class MachineModel: Identifiable {
             if Task.isCancelled || reach == .unpaired { break }
             switch item {
             case .opened:
+                isStreamOpen = true
                 // The new stream names each queue that has messages. One that emptied meanwhile it does not name.
                 heldQueues = [:]
                 // What changes while this is read waits in the stream, so it is applied after.
@@ -191,17 +197,23 @@ public final class MachineModel: Identifiable {
                 guard let event = try? MachineEvent(event) else { continue }
                 await take(event)
             case .lost(let failure, _), .ended(let failure):
-                machineFeedOpen = false
+                streamClosed()
                 lose(failure)
             }
         }
+    }
+
+    private func streamClosed() {
+        (isStreamOpen, machineFeedOpen) = (false, false)
+        rereading?.cancel()
+        rereading = nil
     }
 
     private func lose(_ failure: MachineFailure) {
         guard !ended, reach != .unpaired else { return }
         lastFailure = failure
         if failure == .unpaired {
-            machineFeedOpen = false
+            streamClosed()
             queueVerification = nil
             losing?.cancel()
             losing = nil
@@ -239,24 +251,44 @@ public final class MachineModel: Identifiable {
 
     /// Everything anew. Who asks while that is under way gets the same.
     public func refresh() async {
-        guard !ended, reach != .unpaired else { return }
-        if let refreshing { return await refreshing.value }
-        let task = Task { await read() }
-        refreshing = task
-        await task.value
+        if await !readOnce() { readAgain() }
     }
 
-    private func read() async {
-        queueVerification = nil
+    private func readOnce(again: Bool = false) async -> Bool {
+        guard !ended, reach != .unpaired else { return false }
+        if let refreshing { return await refreshing.value }
+        let task = Task { await read(again: again) }
+        refreshing = task
+        return await task.value
+    }
+
+    /// Nothing else would ask before the next connection. Not in the loop of the stream, or its events would wait.
+    private func readAgain() {
+        guard isStreamOpen, rereading == nil else { return }
+        rereading = Task { [backoff = environment.backoff] in
+            var failures = 0
+            repeat {
+                try? await Task.sleep(for: backoff.delay(afterFailures: failures))
+                failures += 1
+                if Task.isCancelled { return }
+            } while await !readOnce(again: true)
+        }
+    }
+
+    private func read(again: Bool) async -> Bool {
+        // What was verified in this connection stays so while the rest is read again.
+        if !again { queueVerification = nil }
         meanwhile = []
-        defer { refreshing = nil }
+        // Another one can start while this one only saves what it read.
+        var isReading = true
+        defer { if isReading { refreshing = nil } }
         do {
             let info = try await client.machine()
-            guard !Task.isCancelled, !ended, reach != .unpaired else { return }
+            guard !Task.isCancelled, !ended, reach != .unpaired else { return false }
             if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
             self.info = info
             // The feed and the verified machine info suffice. The list of questions may fail separately.
-            queueVerification = UUID()
+            if queueVerification == nil { queueVerification = UUID() }
             if !info.name.isEmpty, info.name != ownName {
                 ownName = info.name
                 renamed()
@@ -269,7 +301,7 @@ public final class MachineModel: Identifiable {
             } catch .refused(404, "not_found", _) {
                 list = nil
             }
-            guard !Task.isCancelled, !ended, reach != .unpaired else { return }
+            guard !Task.isCancelled, !ended, reach != .unpaired else { return false }
             (next, hasMore) = (page.next, page.next != nil)
             // What is on later pages stays as it was.
             let oldest = page.next == nil ? nil : page.sessions.last?.lastActiveAt
@@ -278,14 +310,23 @@ public final class MachineModel: Identifiable {
             questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             unreadable = page.unreadable + (list?.unreadable ?? 0)
             found()
-            refreshing = nil
+            (refreshing, isReading) = (nil, false)
+            rereading?.cancel()
+            rereading = nil
             // Without a pause between them, or something newer would come in between and lose.
             let later = meanwhile
             later.forEach(apply)
             try? await store.save(page.sessions)
             for event in later { await keep(event) }
+            return true
         } catch {
-            if !Task.isCancelled { lose(error) }
+            guard !Task.isCancelled else { return false }
+            // While its stream is open, a computer that answers with a refusal is there all the same.
+            switch error {
+            case .refused, .unreadable, .unsigned: if !isStreamOpen { lose(error) }
+            case .unreachable, .unpaired: lose(error)
+            }
+            return false
         }
     }
 
