@@ -1,9 +1,17 @@
+import Foundation
+
 /// Text of a command or a path as it really is. A character that shows nothing, or that turns the text around it, is written
 /// out, so that what a person allows is what they read. The command line does the same.
 ///
 /// Letters of scripts that are written from the right would be drawn in another order than they are in: `cp a b` with two
 /// Hebrew names reads as `cp b a`. A line with such letters is laid out from the left, one letter after the other.
 public enum Exact {
+    /// Reserve the escape notation for the scalars we show. Doubling just the backslash would look like
+    /// a real backslash followed by an invisible character. Other shell and path separators stay as written.
+    public static func forApproval(_ text: String) -> String {
+        shown(text.replacingOccurrences(of: #"\u{"#, with: #"\u{5C}u{"#, options: .literal))
+    }
+
     public static func shown(_ text: String) -> String {
         var out = ""
         var line = ""

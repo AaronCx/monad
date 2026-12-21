@@ -39,6 +39,14 @@ retrying an uncertain send. Ordinary permission requests still need attention on
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
 Their ordinary host routes are still pending.
 
+## Reading a permission card
+
+In the demo, read the whole action and location before deciding. Use **Read on** for long
+cards. In a command or path, `\u{200B}` represents a zero-width space. If the text actually
+contains the characters `\u{200B}`, the card shows `\u{5C}u{200B}`. The `\u{5C}` represents
+the literal backslash. This display leaves the original card and the choice unchanged.
+Answer ordinary requests on the computer until the host supports phone answers.
+
 ## Try a mixed text session
 
 1. On the computer, [configure named destinations](../docs/mixed-sessions.md#configure-destinations-on-the-daemon-host).

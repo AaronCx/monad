@@ -401,6 +401,30 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(body["model"]?.string == "opus")
     }
 
+    @Test func approvalDisplayKeepsTheOriginalCardAndChoice() async throws {
+        let counter = Counter((200, #"{"accepted":true}"#), (200, #"{"accepted":true}"#))
+        let phone = try client(counter)
+        let cases = [
+            (#"\u200B"#, "\u{200B}", #"\u{200B}"#, Self.nonce),
+            (#"\\u{200B}"#, #"\u{200B}"#, #"\u{5C}u{200B}"#, Self.other),
+        ]
+        for (encoded, original, displayed, nonce) in cases {
+            let raw = #"{"title":"Test","kind":"execute","command":"echo a\#(encoded)b","folder":"/work/a\#(encoded)b","choices":[{"id":"y","name":"Yes","kind":"allow_once"}]}"#
+            let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: raw, nonce: nonce)
+            let card = try question.readCard()
+            #expect(card.folder.utf8.elementsEqual("/work/a\(original)b".utf8))
+            #expect(Exact.forApproval(card.folder) == "/work/a\(displayed)b")
+            #expect(MachineClient.reason(true, card, nil) == "Allow once: echo a\(displayed)b")
+            let choice = try #require(card.allowOnce)
+            #expect(try await phone.answer(question, with: choice).accepted)
+            let request = try #require(counter.requests.last)
+            let body = try verified(request, nonce: nonce)
+            #expect(body["choiceId"] == "y")
+            #expect(body["cardSha256"]?.string == SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined())
+        }
+        #expect(counter.requests.count == 2)
+    }
+
     @Test func anAnswerIsForTheCardThatWasRead() async throws {
         let card = #"{"title":"rm -r build","command":"rm -r build","folder":"/work/repo","choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"a","name":"Always","kind":"allow_always"},{"id":"n","name":"No","kind":"reject_once"}]}"#
         let question = Question(key: "q 1", sessionId: "s1", seq: 12, askedAt: "", card: card, nonce: Self.nonce)

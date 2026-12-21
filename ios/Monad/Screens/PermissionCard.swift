@@ -187,20 +187,20 @@ struct PermissionCard: View {
     private func subject(_ card: QuestionCard) -> some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: Look.Gap.small) {
-                if let command = card.command { Text(verbatim: Exact.shown(command)).font(.callout.monospaced()) }
+                if let command = card.command { Text(verbatim: Exact.forApproval(command)).font(.callout.monospaced()) }
                 if card.command == nil, card.changes == nil {
-                    Text(verbatim: Exact.shown(card.title)).font(.callout.monospaced())
+                    Text(verbatim: Exact.forApproval(card.title)).font(.callout.monospaced())
                 } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
                     Said(text: card.title).font(.fact).foregroundStyle(Look.quiet)
                 }
                 // By place and not by path: one file can be changed in several places.
                 ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
-                    Text(verbatim: Exact.shown(change.path)).font(.fact.weight(.semibold))
+                    Text(verbatim: Exact.forApproval(change.path)).font(.fact.weight(.semibold))
                     DiffView(diff: LineDiff(change), wraps: true)
                 }
                 // Where else it reaches.
                 ForEach(Array((card.paths ?? []).filter { path in !(card.changes ?? []).contains { $0.path.utf8.elementsEqual(path.utf8) } }.enumerated()), id: \.offset) { _, path in
-                    Text(verbatim: Exact.shown(path)).font(.fact).foregroundStyle(Look.quiet)
+                    Text(verbatim: Exact.forApproval(path)).font(.fact).foregroundStyle(Look.quiet)
                 }
                 place(card)
             }
@@ -265,8 +265,8 @@ struct PermissionCard: View {
 
     /// Which computer, and where on it. Never cut: it is a part of what is allowed.
     private func place(_ card: QuestionCard) -> some View {
-        let computer = Label(Exact.shown(machine), systemImage: "desktopcomputer")
-        let folder = Text(verbatim: Exact.shown(card.folder) + (card.tool.map { "  (\(Exact.shown($0)))" } ?? ""))
+        let computer = Label(Exact.forApproval(machine), systemImage: "desktopcomputer")
+        let folder = Text(verbatim: Exact.forApproval(card.folder) + (card.tool.map { "  (\(Exact.forApproval($0)))" } ?? ""))
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: Look.Gap.medium) { computer; folder }
             VStack(alignment: .leading, spacing: 2) { computer; folder.fixedSize(horizontal: false, vertical: true) }

@@ -280,7 +280,9 @@ Use `monad project remove <name or id>` to withdraw write access to that folder.
 
 - The phone workflow is in development. Ordinary permission cards, changes, usage, limits and
   in-session model selection have demo screens. The current host lacks those ordinary routes.
-  Handle permission requests on the computer. Stopping a turn can leave later messages queued.
+  The [approval card guide](ios/README.md#reading-a-permission-card) explains how the demo
+  distinguishes invisible characters from literal escapes. Handle permission requests on
+  the computer. Stopping a turn can leave later messages queued.
 - The local draft, hosted review and return to local have been tested with synthetic providers.
   Provider availability, actual billing, gateway routing and a physical phone pairing need separate
   verification. Cancellation cannot recall a request that already reached its destination.

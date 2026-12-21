@@ -380,6 +380,28 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
 }
 
 @Suite struct ExactTests {
+    @Test func literalEscapesAndInvisibleCharactersReadDifferentlyOnApprovals() {
+        for prefix in ["/work/a", "echo a"] {
+            for count in 0...2 {
+                let start = prefix + String(repeating: "\\", count: count)
+                let hidden = Exact.forApproval(start + "\u{200B}b")
+                let literal = Exact.forApproval(start + #"\u{200B}b"#)
+                #expect(hidden == start + #"\u{200B}b"#)
+                #expect(literal == start + #"\u{5C}u{200B}b"#)
+                #expect(hidden != literal)
+            }
+        }
+        #expect(Exact.forApproval(#"\u{5C}"#) == #"\u{5C}u{5C}"#)
+        #expect(Exact.forApproval("\u{202E}" + #"\u{202E}"#) == #"\u{202E}\u{5C}u{202E}"#)
+    }
+
+    @Test func approvalKeepsOrdinarySeparatorsAndScalarOrder() {
+        let line = #"C:\Users\me \\host\share echo a\ b"# + "\n\tCafe\u{301}"
+        #expect(Exact.forApproval(line).utf8.elementsEqual(line.utf8))
+        #expect(Exact.forApproval("cp \u{5D0} \u{5D1}") == Exact.shown("cp \u{5D0} \u{5D1}"))
+        #expect(Exact.shown(#"\u{200B}"#) == #"\u{200B}"#)
+    }
+
     @Test func showsWhatShowsNothing() {
         #expect(Exact.shown("rm -r build\n\techo \u{FC} \u{6771} \u{1F600}") == "rm -r build\n\techo \u{FC} \u{6771} \u{1F600}")
         #expect(Exact.shown("ls \u{202E}txt.exe\u{202C}") == "ls \\u{202E}txt.exe\\u{202C}")

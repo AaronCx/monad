@@ -358,7 +358,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     /// What the phone asks to confirm says what it is about, in case the card is not the one that the person thinks.
     static func reason(_ isYes: Bool, _ card: QuestionCard, _ machine: String?) -> String {
-        let subject = Exact.shown(card.command ?? card.changes?.first?.path ?? card.title).split(whereSeparator: \.isNewline).joined(separator: " ")
+        let subject = Exact.forApproval(card.command ?? card.changes?.first?.path ?? card.title).split(whereSeparator: \.isNewline).joined(separator: " ")
         return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(subject.count > 90 ? subject.prefix(90) + "..." : subject)"
     }
 
