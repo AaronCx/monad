@@ -116,6 +116,15 @@ public final class ConversationModel: Identifiable {
     public var isWorking: Bool { [.running, .waiting].contains(summary?.state) }
     /// A message alone can change files there, so it is signed.
     public var isSigned: Bool { summary?.mode == .fix }
+    /// Who decides what the agent may do there, in as few words as a row has room for.
+    public var permissions: String {
+        switch summary?.mode {
+        case .interactive: "Asks"
+        case .fix: "Fixes by itself"
+        case .review: "Read only"
+        case let mode: mode?.rawValue ?? ""
+        }
+    }
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. In
     /// fix mode one without a signature does not start then either, so it only says what can happen.
     public var heldNotice: String? {

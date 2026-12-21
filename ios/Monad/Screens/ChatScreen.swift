@@ -428,7 +428,7 @@ struct SessionScreen: View {
                     line
                     fact("Model", talk.summary?.model ?? talk.summary?.backend ?? "")
                     line
-                    fact("Permissions", talk.summary.map { $0.mode == .fix ? "Fixes by itself" : "Asks" } ?? "")
+                    fact("Permissions", talk.permissions)
                 }
                 .card()
                 if let problem { ProblemLine(text: problem) }

@@ -616,6 +616,16 @@ import Testing
         await app.becomeInactive()
     }
 
+    /// A review never asks a person: it may read, and the computer turns the rest away.
+    @Test(arguments: [(SessionSummary.Mode.interactive, "Asks"), (.fix, "Fixes by itself"), (.review, "Read only"), (.init(rawValue: "plan"), "plan")])
+    func thePermissionsOfASession(mode: SessionSummary.Mode, words: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", mode: mode)
+        let app = try await app(with: studio)
+        #expect(app.machines[0].conversation(session).permissions == words)
+        await app.becomeInactive()
+    }
+
     @Test func stoppingAndChoosing() async throws {
         let steps = steps
         let studio = FakeMachine(name: "Studio") { _ in steps }
