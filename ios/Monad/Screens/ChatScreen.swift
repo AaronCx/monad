@@ -3,6 +3,7 @@ import MonadModels
 import SwiftUI
 
 struct ChatScreen: View {
+    @State private var nudge = false
     @Bindable var talk: ConversationModel
     /// Rows that the person opened.
     @State private var opened: Set<Int64> = []
@@ -62,7 +63,7 @@ struct ChatScreen: View {
             }
             .scrollTargetLayout()
             .frame(maxWidth: Look.readingWidth)
-            .padding(.horizontal, Look.Gap.large).padding(.top, Look.Gap.medium)
+            .padding(.horizontal, Look.Gap.large).padding(.top, Look.Gap.medium).padding(.bottom, nudge ? 1 : 0)
             .frame(maxWidth: .infinity)
         }
         .accessibilityIdentifier("conversation")
@@ -83,7 +84,10 @@ struct ChatScreen: View {
         }
         // New words keep the end in sight by the anchor above. When a question takes room below, the keyboard comes or the phone
         // is folded, it is brought back once.
-        .onChange(of: Below(room: Int(room), foot: footHeight)) { if isFollowing { position.scrollTo(edge: .bottom) } }
+        .onChange(of: Below(room: Int(room), foot: footHeight)) {
+            if isFollowing { position.scrollTo(edge: .bottom) }
+            if Trial.nudges { nudge.toggle() }
+        }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
         .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
@@ -494,3 +498,6 @@ struct ChangesScreen: View {
         .padding(Look.Gap.medium).card()
     }
 }
+
+/// Only on the branch that looks for the reason why the rows stay under the keyboard.
+private enum Trial { static let nudges = UserDefaults.standard.bool(forKey: "nudges") }
