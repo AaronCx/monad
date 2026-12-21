@@ -65,7 +65,7 @@ struct SettingsScreen: View {
         ) { machine in
             Button("Remove", role: .destructive) { Task { problem = await app.remove(machine) } }
         } message: { _ in
-            Text("Sessions stay on the computer. A new pairing cannot reopen mixed sessions created with this pairing.")
+            Text("Its sessions, drafts and unsent messages go from this phone. The sessions stay on the computer. A new pairing cannot reopen mixed sessions created with this pairing.")
         }
     }
 
