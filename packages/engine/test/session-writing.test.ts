@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdtempSync, openSync,
   readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync,
@@ -808,6 +808,44 @@ describe("after a crash", () => {
     expect(store.get(id)?.status).toBe("idle");
     await switched;
   });
+
+  test.each(["at once", "from the queue"])("a message whose prompt is in the log is never lost without a word: killed as it starts %s", (how) => {
+    const dir = newDir();
+    const dbPath = join(dir, "monad.db");
+    // A process of its own, killed the moment that the last prompt is in the log.
+    const { stdout } = spawnSync(process.execPath, [
+      "--no-env-file", "--no-install", "-e", `
+        import { SessionManager } from "../src/session.ts";
+        import { SessionStore } from "../src/store.ts";
+        const store = new SessionStore({ dbPath: process.env.DB, index: false });
+        const turns = [];
+        const prompt = () => new Promise((end) => turns.push(end));
+        const manager = new SessionManager({ store, createBackend: () => ({ prompt, cancel: async () => {}, close: async () => {} }) });
+        const { id } = await manager.create({ cwd: process.env.HOME });
+        console.log(id);
+        manager.observe(({ event }) => {
+          if (event?.kind === "prompt" && JSON.stringify(event).includes("last")) process.kill(process.pid, "SIGKILL");
+        });
+        if (process.env.HOW === "from the queue") {
+          manager.submit(id, { promptId: "first", text: "first" });
+          manager.submit(id, { promptId: "last", text: "last" });
+          while (turns.length === 0) await Bun.sleep(1);
+          turns[0]({ stopReason: "end_turn" });
+          await Bun.sleep(10_000);
+        }
+        manager.submit(id, { promptId: "last", text: "last" });
+        console.log("alive");
+      `,
+    ], { cwd: import.meta.dir, env: { DB: dbPath, HOW: how, HOME: dir, MONAD_HOME: dir, USERPROFILE: dir }, encoding: "utf8" });
+    const id = stdout.trim();
+    const { store, manager } = open(dbPath);
+    expect(promptsOf(store, id).at(-1)).toEqual({ id: "last", text: "last" });
+    expect(manager.recoverStates()).toBe(1);
+    expect(store.get(id)?.status).toBe("idle");
+    expect(store.replayKinds(id, ["error"]).map((event) => event.payload)).toEqual([expect.objectContaining({ interrupted: "running" })]);
+    expect(store.summaryOf(id)?.outcome).toBe("failed");
+    expect(manager.submit(id, { promptId: "last", text: "last" })).toEqual({ state: "started" });
+  }, 20_000);
 
   test("a held lock wins over a pid that looks dead", async () => {
     const dbPath = join(newDir(), "monad.db");

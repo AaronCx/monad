@@ -549,6 +549,8 @@ and its next message starts the vendor again, only once the old one has exited, 
 **After a crash.** At start, before it serves anything, monadd makes every session that the last monadd left
 `running` or `waiting_for_permission` idle, with one `error` event that says so (`{"message", "interrupted": <the
 status>}`), which the phone shows as a failed turn, and holds its queued messages. A live runner keeps its turn.
+A message goes into the log and its session is `running` in one transaction, so no crash leaves one that counts as
+sent without that event.
 
 **Reused process IDs.** Originally `sessions.runner_pid` was the only evidence left when a later daemon
 overwrote `monadd.json`. An unrelated process could inherit the ID after a reboot. New ordinary sessions still

@@ -991,7 +991,7 @@ export class SessionManager {
       );
     }
     this.releaseHold(id);
-    return await this.startTurn(id, session, () => this.appendAndPublish(id, "prompt", params), params, options);
+    return await this.startTurn(id, session, (claim) => this.appendAndPublish(id, "prompt", params, claim), params, options);
   }
 
   /**
@@ -1036,7 +1036,7 @@ export class SessionManager {
     session.promptLock.tryAcquire("turn");
     this.releaseHold(id, false);
     const params = phonePrompt(id, prompt);
-    this.startTurn(id, session, () => this.appendAndPublish(id, "prompt", params), params).catch(() => {
+    this.startTurn(id, session, (claim) => this.appendAndPublish(id, "prompt", params, claim), params).catch(() => {
       // In the log already: the error event of the turn.
     });
     return { state: "started" };
@@ -1116,13 +1116,15 @@ export class SessionManager {
 
   /**
    * The part of a turn that cannot wait: the prompt goes into the log (`append`) and the session is running, both
-   * before this returns. A failure there is in the log as before (an error event, the session idle) and is thrown
-   * here, at once. The caller holds the prompt lock; the turn gives it back when it ends.
+   * before this returns and in one transaction, for which `append` takes the claim: a crash between the two would
+   * leave a message that counts as sent in an idle session, and nothing would say so. A failure there is in the log
+   * as before (an error event, the session idle) and is thrown here, at once. The caller holds the prompt lock; the
+   * turn gives it back when it ends.
    */
   private startTurn(
     id: SessionId,
     session: LiveSession,
-    append: () => void,
+    append: (claim: () => void) => void,
     params: PromptRequest,
     options?: { beforeTurnEnded?: (stopReason: string) => void },
   ): Promise<PromptResponse> {
@@ -1132,8 +1134,8 @@ export class SessionManager {
       session.cancelled = false;
       session.actedAfterCancel = false;
       clearTimeout(session.idleTimer);
-      append();
-      this.setStatus(id, "running");
+      append(() => this.store.setStatus(id, "running", this.pid));
+      this.changed({ sessionId: id, kind: "status" });
     } catch (error) {
       try {
         this.appendAndPublish(id, "error", {
@@ -1248,8 +1250,9 @@ export class SessionManager {
       this.startTurn(
         id,
         session,
-        () => {
+        (claim) => {
           this.appendAndPublish(id, "prompt", params, () => {
+            claim();
             this.store.writing.dequeue(id, next.promptId);
           });
           this.changed({ sessionId: id, kind: "queue" });
