@@ -4,23 +4,26 @@ import Testing
 
 @testable import MonadModels
 
-/// A line that loses a message or the reply to it, turns one away, or brings no news of a conversation.
+/// A line that loses a message or the reply to it, turns one away, or has gaps.
 private actor BadLine: Transport {
     enum Loss { case message, reply, refusal }
+    /// What does not get through for as long as the gap is there.
+    enum Gap { case news, pages }
 
     let host: FakeMachine
     private var loss: Loss?
-    private var isDeaf = false
+    private var gaps: Set<Gap> = []
 
     init(_ host: FakeMachine) { self.host = host }
 
     func lose(_ loss: Loss) { self.loss = loss }
-    func set(isDeaf: Bool) async {
-        self.isDeaf = isDeaf
-        if isDeaf { await host.hangUp() }
+    func set(_ gaps: Set<Gap>) async {
+        self.gaps = gaps
+        if gaps.contains(.news) { await host.hangUp() }
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if gaps.contains(.pages), request.url?.path().hasSuffix("/events") == true { throw URLError(.networkConnectionLost) }
         guard let loss, request.url?.path().hasSuffix("/prompt") == true else { return try await host.send(request) }
         self.loss = nil
         switch loss {
@@ -34,7 +37,7 @@ private actor BadLine: Transport {
     }
 
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        if isDeaf, request.url?.path().hasSuffix("/events") == true { throw URLError(.networkConnectionLost) }
+        if gaps.contains(.news), request.url?.path().hasSuffix("/events") == true { throw URLError(.networkConnectionLost) }
         return try await host.open(request)
     }
 }
@@ -50,6 +53,8 @@ private actor BadLine: Transport {
         func prompts() async -> [String] {
             await host.log(of: session).filter { $0.kind == .prompt }.compactMap { $0.payload["prompt"]?.array?.first?["text"]?.string }
         }
+        /// How often this was asked for. An answer comes after its request.
+        func count(_ request: String) async -> Int { await host.requests.count { $0 == request } }
         func ids() async -> [String] {
             await host.log(of: session).compactMap { $0.payload["_meta"]?["monad.sh/promptId"]?.string }
         }
@@ -112,7 +117,7 @@ private actor BadLine: Transport {
         let talk = screen.talk
         await talk.open()
         try await eventually("live") { talk.link == .live }
-        await screen.line.set(isDeaf: true)
+        await screen.line.set([.news])
         try await eventually("no news") { if case .lost = talk.link { true } else { false } }
         await screen.line.lose(.reply)
         await send("delete it", in: talk)
@@ -120,9 +125,9 @@ private actor BadLine: Transport {
         for index in 0..<later { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
         await talk.takeBack(sent.id)
         #expect(talk.problem == "This message has started already, so it cannot be taken back.")
-        #expect(talk.draft.isEmpty && talk.outbox == [.init(prompt: sent.prompt, state: .sent)])
+        #expect(talk.draft.isEmpty && talk.outbox == [.init(prompt: sent.prompt, state: .sent, after: sent.after)])
         #expect(talk.takenNotice == nil)
-        await screen.line.set(isDeaf: false)
+        await screen.line.set([])
         await talk.networkChanged()
         try await eventually("in the conversation") { talk.outbox.isEmpty }
         await talk.close()
@@ -222,7 +227,7 @@ private actor BadLine: Transport {
         }
         await screen.line.lose(.refusal)
         if afterTakingBack { await talk.send() } else { await talk.sendAgain(sent.id) }
-        #expect(talk.outbox.last == .init(prompt: sent.prompt, state: .unsure("Not sure whether it arrived. Too many requests.")))
+        #expect(talk.outbox.last == .init(prompt: sent.prompt, state: .unsure("Not sure whether it arrived. Too many requests."), after: sent.after))
         await talk.takeBack(sent.id)
         #expect(talk.draft == "delete it" && talk.takenNotice == nil)
         try await goOn(screen)
@@ -250,7 +255,7 @@ private actor BadLine: Transport {
         await screen.host.letGo()
         await asking.value
         #expect(talk.draft == "something else" && talk.withdrawing.isEmpty)
-        #expect(talk.outbox.last == .init(prompt: sent.prompt, state: arrived ? .withdrawn : .failed("This message is not on Studio.")))
+        #expect(talk.outbox.last == .init(prompt: sent.prompt, state: arrived ? .withdrawn : .failed("This message is not on Studio."), after: sent.after))
         await talk.close()
         await screen.app.end()
     }
@@ -311,7 +316,7 @@ private actor BadLine: Transport {
             await talk.takeBack(sent.id)
             try await eventually("in the conversation") { talk.outbox.isEmpty }
         case .anotherMessage:
-            await screen.line.set(isDeaf: true)
+            await screen.line.set([.news])
             try await goOn(screen)
             await talk.takeBack(sent.id)
             #expect(talk.problem == "This message has started already, so it cannot be taken back.")
@@ -319,6 +324,60 @@ private actor BadLine: Transport {
             await send("third", in: talk)
         }
         #expect(talk.problem == nil)
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// The conversation did not load when the message went out, and much was said since: no row shows it.
+    @Test(arguments: [true, false], [true, false]) func aMessageThatRanLongAgoIsNotGivenBack(takesBack: Bool, isOfAnEarlierVersion: Bool) async throws {
+        let screen = try await open()
+        let store = screen.app.machines[0].store
+        var sent = ""
+        do {
+            let talk = screen.talk
+            await screen.line.set([.pages])
+            await talk.open()
+            await screen.line.lose(.reply)
+            await send("delete it", in: talk)
+            sent = try #require(talk.outbox.last).id
+            try await eventually("it ran") { await screen.host.summary(of: screen.session)?.state == .idle }
+            await talk.close()
+        }
+        if isOfAnEarlierVersion {
+            let old = #"[{"prompt":{"id":"\#(sent)","text":"delete it"},"state":{"failed":{"_0":"Not sure whether it arrived."}}}]"#
+            try await store.save(outbox: Data(old.utf8), for: screen.session)
+        }
+        for index in 0..<700 { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
+        await screen.line.set([])
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        #expect(talk.outbox.map(\.state) == [.unsure("Not sure whether it arrived.")])
+        if takesBack { await talk.takeBack(sent) } else { await talk.sendAgain(sent) }
+        #expect(talk.problem == "This message has started already, so it \(takesBack ? "cannot be taken back" : "was not sent again").")
+        #expect(talk.draft.isEmpty && talk.outbox.isEmpty && talk.takenNotice == nil)
+        await send("delete it", in: talk)
+        #expect(talk.problem == nil)
+        try await eventually("said twice") { await screen.prompts().count { $0 == "delete it" } == 2 }
+        try await eventually("nothing waits") { talk.outbox.isEmpty }
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// The log is read only as far back as the message can be.
+    @Test func whatWasSaidBeforeItIsNotReadAgain() async throws {
+        let screen = try await open()
+        for index in 0..<1000 { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("earlier \(index)")]]], to: screen.session) }
+        await screen.app.machines[0].refresh()
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await screen.line.lose(.message)
+        await send("delete it", in: talk)
+        let pages = await screen.count("GET /sessions/\(screen.session)/events")
+        await talk.takeBack(try #require(talk.outbox.first).id)
+        #expect(talk.draft == "delete it" && talk.takenNotice == nil)
+        #expect(await screen.count("GET /sessions/\(screen.session)/events") == pages + 1)
         await talk.close()
         await screen.app.end()
     }

@@ -23,14 +23,30 @@ public final class ConversationModel: Identifiable {
 
         public var prompt: NewPrompt
         public var state: State
+        /// The newest event that was known when it was first sent: it can only come after that one. Nil from an earlier version.
+        var after: Int64?
         public var id: String { prompt.id }
     }
 
     /// A message whose text is in the field again. Sent unchanged, it is the same message, so it cannot run twice.
     private struct Taken: Equatable, Codable {
         var prompt: NewPrompt
+        /// As in `Outgoing`.
+        var after: Int64?
         /// The computer could not be asked for it.
         var mayRun: Bool
+    }
+
+    /// What the computer says when it is asked to give a message back.
+    private enum Answer {
+        /// It did, and it would not take the same message again.
+        case back
+        /// It is in the log, at this place.
+        case started(Int64)
+        /// It does not wait there, and it is not in the log.
+        case absent
+        /// It can be there or not. With why, when it may still wait as it did before.
+        case unknown(MachineFailure?)
     }
 
     /// What the phone keeps of messages that are not in the log yet.
@@ -88,6 +104,8 @@ public final class ConversationModel: Identifiable {
     private var taken: Taken? {
         didSet { if taken != oldValue { keepOutbox() } }
     }
+    /// Where the newest row began that ever came. What is before it does not come with the news any more.
+    @ObservationIgnored private var newest: Int64 = 0
     /// Messages that the computer is asked to give back.
     public private(set) var withdrawing: Set<String> = []
     @ObservationIgnored private var isEnded = false
@@ -148,7 +166,7 @@ public final class ConversationModel: Identifiable {
                 outbox = (sent?.outbox ?? []).map { message in
                     switch message.state {
                     case .queued, .withdrawn: message
-                    default: Outgoing(prompt: message.prompt, state: .unsure(Self.unsure))
+                    default: Outgoing(prompt: message.prompt, state: .unsure(Self.unsure), after: message.after)
                     }
                 } + outbox
                 taken = taken ?? sent?.taken
@@ -322,11 +340,12 @@ public final class ConversationModel: Identifiable {
         guard !text.isEmpty, canSend else { return }
         problem = nil
         let same = taken.flatMap { $0.prompt.text.utf8.elementsEqual(text.utf8) ? $0 : nil }
-        let prompt = same?.prompt ?? NewPrompt(text: text)
-        outbox.append(Outgoing(prompt: prompt, state: .sending))
+        let one = Outgoing(
+            prompt: same?.prompt ?? NewPrompt(text: text), state: .sending, after: same == nil ? summary?.lastSeq : same?.after)
+        outbox.append(one)
         taken = nil
         draft = ""
-        await deliver(prompt, wasUnsure: same?.mayRun == true)
+        await deliver(one, wasUnsure: same?.mayRun == true)
     }
 
     /// The same message, with the same id: if it did arrive, it is not said twice.
@@ -340,7 +359,7 @@ public final class ConversationModel: Identifiable {
         }
         problem = nil
         set(.sending, of: id)
-        await deliver(one.prompt, wasUnsure: wasUnsure)
+        await deliver(one, wasUnsure: wasUnsure)
     }
 
     /// Said until something is sent, or until the message is in the conversation.
@@ -355,91 +374,114 @@ public final class ConversationModel: Identifiable {
         problem = nil
         switch one.state {
         case .sending, .sent: return
-        case .withdrawn: restore(one.prompt)
-        case .failed: if draft.isEmpty { giveBack(one.prompt, mayRun: false) }
+        case .withdrawn: restore(one)
+        case .failed: if draft.isEmpty { giveBack(one, mayRun: false) }
         case .queued, .unsure:
             guard one.state == .queued || draft.isEmpty else { return }
-            do {
-                try await machine.client.withdraw(prompt: id, from: session)
-                restore(one.prompt)
-            } catch MachineFailure.refused(404, _, _), MachineFailure.refused(409, "not_queued", _) {
-                // It does not wait there: it has started, or it never came.
-                switch await hasStarted(id) {
-                case true?:
-                    // In the conversation it can be seen.
-                    guard outbox.contains(where: { $0.id == id }) else { return }
-                    problem = Self.started
-                    set(.sent, of: id)
-                    arrived(window.rows)
-                case false?: giveBack(one.prompt, mayRun: false)
-                case nil: giveBack(one.prompt, mayRun: true)
-                }
-            } catch {
-                // One that waits for sure keeps its place, so that it can be tried again.
-                if one.state == .queued { problem = Words.of(error, machine.name) } else { giveBack(one.prompt, mayRun: true) }
+            switch await withdraw(id, after: one.after) {
+            case .back: restore(one)
+            case .started(let seq):
+                // In the conversation it can be seen.
+                guard outbox.contains(where: { $0.id == id }) else { return }
+                problem = Self.started
+                if !letGo(id, startedAt: seq) { set(.sent, of: id) }
+            case .absent: giveBack(one, mayRun: false)
+            // One that waits for sure keeps its place, so that it can be tried again.
+            case .unknown(let why?) where one.state == .queued: problem = Words.of(why, machine.name)
+            case .unknown: giveBack(one, mayRun: true)
             }
         }
     }
 
-    /// Whether a message is in the log of the computer. The rows that are here already have been looked at, so only what is
-    /// newer is read. Nil when the computer does not say.
-    private func hasStarted(_ id: String) async -> Bool? {
-        let known = window.rows.last?.position ?? 0
+    /// Asks the computer to give a message back.
+    private func withdraw(_ id: String, after: Int64?) async -> Answer {
+        do {
+            try await machine.client.withdraw(prompt: id, from: session)
+            return .back
+        } catch {
+            switch error {
+            // It does not wait there: it has started, or it never came.
+            case .refused(404, _, _), .refused(409, "not_queued", _): return await lookUp(id, after: after)
+            default: return .unknown(error)
+            }
+        }
+    }
+
+    /// Whether a message is in the log of the computer. Not every row of it was on this phone, so it is read back to where the
+    /// message was sent.
+    private func lookUp(_ id: String, after: Int64?) async -> Answer {
         var before: Int64?
         while true {
             let page: EventPage
             do { page = try await machine.client.events(of: session, before: before) }
-            catch .refused(404, _, _) { return false }
-            catch { return nil }
-            if page.events.contains(where: { $0.kind == .prompt && $0.payload["_meta"]?["monad.sh/promptId"]?.string == id }) { return true }
-            guard !page.isFirst, let first = page.events.first?.seq, first > known, first < before ?? .max else { return false }
+            catch .refused(404, _, _) { return .absent }
+            catch { return .unknown(nil) }
+            if let event = page.events.first(where: { $0.kind == .prompt && $0.payload["_meta"]?["monad.sh/promptId"]?.string == id }) {
+                return .started(event.seq)
+            }
+            guard !page.isFirst, let first = page.events.first?.seq, first > after ?? 0, first < before ?? .max else { return .absent }
             before = first
         }
     }
 
-    /// For a message that the computer did not take back. While something else is in the field, it keeps its place.
-    private func giveBack(_ prompt: NewPrompt, mayRun: Bool) {
-        guard outbox.contains(where: { $0.id == prompt.id }) else { return }
-        guard draft.isEmpty else {
-            set(mayRun ? .unsure(Self.unsure) : .failed("This message is not on \(machine.name)."), of: prompt.id)
-            return
-        }
-        taken = Taken(prompt: prompt, mayRun: mayRun)
-        draft = prompt.text
-        outbox.removeAll { $0.id == prompt.id }
+    /// Lets go of a message that is older than the rows that came: the news do not bring it any more.
+    private func letGo(_ id: String, startedAt seq: Int64) -> Bool {
+        guard seq <= newest, outbox.contains(where: { $0.id == id }) else { return false }
+        outbox.removeAll { $0.id == id }
+        return true
     }
 
-    private func restore(_ prompt: NewPrompt) {
-        guard outbox.contains(where: { $0.id == prompt.id }) else { return }
-        guard draft.isEmpty else { set(.withdrawn, of: prompt.id); return }
+    /// For the same message once more: it is on its way into the conversation, or was said long ago.
+    private func startedBefore(_ id: String, at seq: Int64) {
+        if letGo(id, startedAt: seq) { problem = "This message has started already, so it was not sent again." } else { set(.sent, of: id) }
+    }
+
+    /// For a message that the computer did not take back. While something else is in the field, it keeps its place.
+    private func giveBack(_ one: Outgoing, mayRun: Bool) {
+        guard outbox.contains(where: { $0.id == one.id }) else { return }
+        guard draft.isEmpty else {
+            set(mayRun ? .unsure(Self.unsure) : .failed("This message is not on \(machine.name)."), of: one.id)
+            return
+        }
+        taken = Taken(prompt: one.prompt, after: one.after, mayRun: mayRun)
+        draft = one.prompt.text
+        outbox.removeAll { $0.id == one.id }
+    }
+
+    private func restore(_ one: Outgoing) {
+        guard outbox.contains(where: { $0.id == one.id }) else { return }
+        guard draft.isEmpty else { set(.withdrawn, of: one.id); return }
         taken = nil
-        draft = prompt.text
-        outbox.removeAll { $0.id == prompt.id }
+        draft = one.prompt.text
+        outbox.removeAll { $0.id == one.id }
     }
 
     /// `wasUnsure`: an earlier try can have arrived, whatever becomes of this one.
-    private func deliver(_ prompt: NewPrompt, wasUnsure: Bool) async {
+    private func deliver(_ one: Outgoing, wasUnsure: Bool) async {
         do {
-            let receipt = try await machine.client.send(prompt, to: session, isSigned: isSigned)
+            let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned)
             // It can be in the log already.
-            guard receipt.id == prompt.id else { set(.unsure(Self.unsure), of: prompt.id); return }
+            guard receipt.id == one.id else { set(.unsure(Self.unsure), of: one.id); return }
             switch receipt.state {
-            case .queued: set(.queued, of: prompt.id)
-            case .started: set(.sent, of: prompt.id)
+            case .queued: set(.queued, of: one.id)
+            case .started: set(.sent, of: one.id)
             case .withdrawn:
-                restore(prompt)
+                restore(one)
                 problem = "This message was taken back. Send it again only if you want a new turn."
-            default: set(.unsure(Self.unsure), of: prompt.id)
+            default: set(.unsure(Self.unsure), of: one.id)
             }
-            // It can be in the conversation already, when it is the same message once more.
+            // It can be in the conversation already, when it is the same message once more, or have started long ago.
             arrived(window.rows)
+            if receipt.state == .started, wasUnsure, case .started(let seq) = await lookUp(one.id, after: one.after) {
+                startedBefore(one.id, at: seq)
+            }
         } catch {
             let why = Words.of(error, machine.name)
             let isUnsure = switch error {
             case .unreachable, .unreadable, .refused(500..., _, _): true
             case .unpaired, .refused, .unsigned: wasUnsure
             }
-            set(isUnsure ? .unsure("\(Self.unsure) \(why)") : .failed(why), of: prompt.id)
+            set(isUnsure ? .unsure("\(Self.unsure) \(why)") : .failed(why), of: one.id)
         }
     }
 
@@ -449,6 +491,7 @@ public final class ConversationModel: Identifiable {
     }
 
     private func arrived(_ rows: [TranscriptRow]) {
+        newest = max(newest, rows.last?.position ?? 0)
         let said = Set(rows.compactMap { row in if case .prompt(_, let id) = row.content { id } else { nil } })
         if problem == Self.started, outbox.contains(where: { said.contains($0.id) }) { problem = nil }
         outbox.removeAll { said.contains($0.id) }
