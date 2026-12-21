@@ -118,6 +118,13 @@ export class MixedRouteUnavailable extends MixedSessionError {
   }
 }
 
+/** A call that gave no answer. The reason is one of monad's own sentences, never an endpoint's words. */
+export class MixedDestinationFailed extends MixedSessionError {
+  constructor(readonly reason: string) {
+    super(502, `mixed destination failed: ${reason}`);
+  }
+}
+
 interface MixedSessionOptions {
   projects?: Pick<Projects, "usableById">;
   pid?: number;
@@ -495,7 +502,10 @@ export class MixedSessions {
       } catch (error) {
         checkPairing();
         if (!abort.signal.aborted) {
-          if (error instanceof MixedProjectUnavailable || error instanceof MixedRouteUnavailable) {
+          if (
+            error instanceof MixedProjectUnavailable || error instanceof MixedRouteUnavailable ||
+            error instanceof MixedDestinationFailed
+          ) {
             this.finish(id, started.seq, "error", { message: error.message, _meta: completedMeta });
             throw error;
           }

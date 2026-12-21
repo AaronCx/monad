@@ -80,7 +80,7 @@ test.each(["end", "resetAndDestroy"] as const)("a mixed turn whose kept connecti
   const target = createMixedResolver({ MONAD_HOME: home })("local");
   const turn = (instruction: string) => target?.prepare({ role: "drafter", instruction })(new AbortController().signal);
   expect(await turn("FIRST")).toMatchObject({ text: "ok" });
-  await expect(turn("SECOND")).rejects.toThrow();
+  await expect(turn("SECOND")).rejects.toThrow("the connection broke before the answer was complete; the endpoint may have the text");
   expect(posts).toEqual(["FIRST", "SECOND"]);
 });
 

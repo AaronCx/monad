@@ -519,6 +519,13 @@ test("mixed streamed confirmation reports the known route failure", async () => 
   expect(removeInterrupt).toHaveBeenCalledTimes(1);
 });
 
+test("an interactive turn that fails says why", async () => {
+  const { terminal } = fakeTerminal(undefined);
+  const reason = "no answer within 120 seconds";
+  const { connection } = fakeConnection(() => streamedReply([frameLine(startedFrame), frameLine({ type: "error", status: 502, reason })]));
+  await expect(cmdMixed(turn, connection, stdin(), terminal)).rejects.toThrow(`mixed turn failed (HTTP 502): ${reason}`);
+});
+
 test("an interrupt during discovery withdraws the turn before sending it", async () => {
   const { terminal, pressCtrlC, removeInterrupt } = fakeTerminal(undefined);
   const { connection, requests } = fakeConnection(Response.json({ stopReason: "end_turn" }));

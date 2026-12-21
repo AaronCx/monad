@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { MixedRouteUnavailable, MixedSessionError, type MixedSessions, oneLine, runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
+import { MixedDestinationFailed, MixedRouteUnavailable, MixedSessionError, type MixedSessions, oneLine, runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
 import {
   type DaemonStatus,
   type ListSessionsResponse,
@@ -268,6 +268,7 @@ async function sendMixedTurn(
       type: "error",
       status: error instanceof MixedSessionError ? error.status : 500,
       ...(error instanceof MixedRouteUnavailable && { routeUnavailable: true as const }),
+      ...(error instanceof MixedDestinationFailed && { reason: error.reason }),
     }),
   );
   if (res.destroyed || res.writableEnded) return;

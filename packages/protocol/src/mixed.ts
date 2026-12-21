@@ -63,7 +63,13 @@ export const MIXED_STREAM_TYPE = "application/x-ndjson";
 export const MixedTurnStreamLineSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("started"), sessionId: z.uuid(), promptSeq: z.int().positive() }),
   z.strictObject({ type: z.literal("result"), result: MixedTurnResultSchema }),
-  z.strictObject({ type: z.literal("error"), status: z.int().min(400).max(599), routeUnavailable: z.literal(true).optional() }),
+  z.strictObject({
+    type: z.literal("error"),
+    status: z.int().min(400).max(599),
+    routeUnavailable: z.literal(true).optional(),
+    /** Why the destination gave no answer, in monad's own words. */
+    reason: z.string().min(1).max(300).optional(),
+  }),
 ]);
 export type MixedTurnStreamLine = z.infer<typeof MixedTurnStreamLineSchema>;
 

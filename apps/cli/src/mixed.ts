@@ -247,7 +247,7 @@ async function readTurnStream(response: Response, receipt: TurnReceipt) {
   }
   if (final.type === "error") {
     if (final.status === 503 && final.routeUnavailable) throw new Error(MIXED_ROUTE_UNAVAILABLE);
-    throw new Error(`mixed turn failed (HTTP ${final.status})`);
+    throw new Error(`mixed turn failed (HTTP ${final.status})${final.reason ? `: ${displayMixedLine(final.reason)}` : ""}`);
   }
   return final.result;
 }

@@ -378,21 +378,89 @@ test.each([draft, review])("missing or invalid token counts never hide a success
 
 test("an unusable chat answer still fails when its usage is malformed", async () => {
   const id = await start();
-  for (const message of [
-    { role: "assistant", content: { text: "wrong content shape" } },
-    { role: "assistant", content: "a proposed action", tool_calls: [
+  for (const [message, reason] of [
+    [{ role: "assistant", content: { text: "wrong content shape" } }, "the endpoint's answer could not be read"],
+    [{ role: "assistant", content: "a proposed action", tool_calls: [
       { id: "fixture", type: "function", function: { name: "unavailable", arguments: "{}" } },
-    ] },
-  ]) {
+    ] }, "the model did not answer with text alone"],
+  ] as const) {
     reply = () => Response.json({
       id: "fixture", choices: [{ index: 0, message, finish_reason: "stop" }],
       usage: { prompt_tokens: "unknown", completion_tokens: 2 },
     });
     const { body } = await control("POST", `/v1/mixed/${id}/turn`, draft, []);
-    expect(body).toEqual({ type: "error", status: 502 });
+    expect(body).toEqual({ type: "error", status: 502, reason });
     expect(sessions.show(id).events.at(-1)?.kind).toBe("error");
   }
   expect(requests).toHaveLength(2);
+});
+
+test("a failed turn says why in monad's own words, in the reply and on the record", async () => {
+  const slow = Promise.withResolvers<Response>();
+  closing = async () => slow.resolve(result("late"));
+  const secret = "private words of the endpoint";
+  const cases: Array<[() => Response | Promise<Response>, string]> = [
+    [() => new Response(secret, { status: 401 }), "the endpoint refused the credentials (HTTP 401)"],
+    [() => new Response(secret, { status: 403 }), "the endpoint refused the credentials (HTTP 403)"],
+    [() => new Response(secret, { status: 500 }), "the endpoint answered HTTP 500"],
+    [() => new Response(secret), "the endpoint's answer could not be read"],
+    [() => result("  "), "the model answered without any text"],
+    [() => result("", "length"), "the model used its limit of 2048 output tokens before it wrote any text"],
+    [() => result("half", "content_filter"), "the provider or its model refused to answer"],
+    [() => result("x".repeat(24_001)), "the answer is longer than 24000 characters"],
+    [() => result("x".repeat(1024 * 1024)), "the endpoint sent more than 1 MiB"],
+    [() => slow.promise, "no answer within 0.2 seconds"],
+  ];
+  const failing = createMixedResolver({ MONAD_HOME: dir }, (async (input: string, init?: RequestInit) => {
+    const answer = fetchFixture(input, init);
+    return Promise.race([answer, new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)))]);
+  }) as typeof fetch, 200);
+  sessions = new MixedSessions(store, failing, { projects });
+  const id = await start();
+  for (const [answer, reason] of cases) {
+    reply = answer;
+    const error = `mixed destination failed: ${reason}`;
+    expect(await turn(id, draft)).toEqual({ status: 502, body: { error } });
+    expect(sessions.show(id).events.at(-1)).toMatchObject({ kind: "error", payload: { message: error } });
+  }
+  expect(JSON.stringify(sessions.show(id))).not.toContain(secret);
+  expect(requests).toHaveLength(cases.length);
+  writeConfig({
+    providers: { openai: { apiKey: HOSTED_KEY } },
+    mixedModels: { hosted: "native:openai/hosted-fixture" },
+    models: { "openai/hosted-fixture": { providerOptions: { serviceTier: "fixture" } } },
+  });
+  sessions = open();
+  expect((await turn(id, review)).body.error).toBe("mixed destination failed: the provider does not take the providerOptions of this model");
+  expect(requests).toHaveLength(cases.length);
+});
+
+test("an endpoint that nobody serves, and one that redirects, are told apart", async () => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.redirect("http://127.0.0.1:1/", 307) });
+  const model = `native:openai-compatible/m@http://127.0.0.1:${server.port}/v1`;
+  writeConfig({ mixedModels: { local: model } });
+  sessions = new MixedSessions(store, createMixedResolver({ MONAD_HOME: dir }));
+  const id = await start();
+  expect((await turn(id, draft)).body.error).toEndWith(": the endpoint answered with a redirect, which monad never follows");
+  await server.stop(true);
+  expect((await turn(id, draft)).body.error).toEndWith(": the endpoint could not be reached");
+});
+
+test("a turn asks for the output tokens its model is configured with, and for 2,048 without", async () => {
+  writeConfig({
+    mixedModels: {
+      local: `native:openai-compatible/local-fixture@${LOCAL}`,
+      long: `native:openai-compatible/long-fixture@${LOCAL}`,
+      small: `native:openai-compatible/small-fixture@${LOCAL}`,
+    },
+    models: {
+      "openai-compatible/long-fixture": { maxOutputTokens: 6000 },
+      "openai-compatible/small-fixture": { contextWindow: 1000 },
+    },
+  });
+  const id = await start();
+  for (const destination of ["local", "long", "small"]) await turn(id, { ...draft, destination });
+  expect(requests.map(({ body }) => body.max_tokens)).toEqual([2048, 6000, 500]);
 });
 
 test("redaction cannot expand a successful answer beyond the preview and receipt limit", async () => {
@@ -489,7 +557,7 @@ test("unknown destinations, endpoint injection, cross-session and unsuccessful r
   reply = () => result("Incomplete response.", "length");
   const truncated = (await turn(id, draft)).body as MixedTurnResult;
   reply = () => Response.json({ error: { message: "private provider failure body" } }, { status: 503 });
-  expect(await turn(id, draft)).toEqual({ status: 502, body: { error: "mixed destination failed" } });
+  expect(await turn(id, draft)).toEqual({ status: 502, body: { error: "mixed destination failed: the endpoint answered HTTP 503" } });
   const failed = sessions.show(id).events.at(-1)!;
   expect(JSON.stringify(failed)).not.toContain("private provider failure body");
   expect(requests).toHaveLength(3);
@@ -835,7 +903,7 @@ test.each(["reserved", "unavailable"])("fleet 503 (%s) makes one attempt and lea
   const failure = await turn(id, {
     destination: "fleet", role: "reviewer", text: "Review the draft.", shareTurn: selected.body.turnId,
   });
-  expect(failure).toEqual({ status: 502, body: { error: "mixed destination failed" } });
+  expect(failure).toEqual({ status: 502, body: { error: "mixed destination failed: the endpoint answered HTTP 503" } });
   const failed = sessions.show(id).events.at(-1)!;
   expect(failed.kind).toBe("error");
   expect((await turn(id, { ...review, shareTurn: failed.seq })).status).toBe(400);

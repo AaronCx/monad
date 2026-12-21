@@ -61,6 +61,25 @@ sessions too. A model whose options have `models`, `fallbacks`, `mcpServers`, `c
 answer, or tools or an earlier conversation could join a call that you previewed without them.
 Ordinary sessions keep those.
 
+### Limits of a turn
+
+| Limit | Value |
+|---|---|
+| Output tokens | The model's `maxOutputTokens` in `models`, else 2,048 (or half of a smaller `contextWindow`). A model that thinks uses them for its thoughts too. An Anthropic thinking budget comes on top. |
+| Time | 120 seconds from the request to the whole answer. |
+| Answer | 24,000 characters, in at most 1 MiB from the endpoint. |
+| Instruction, and shared text | 24,000 characters each. |
+
+An answer cut at the token limit is kept with the outcome `max_tokens` and cannot be shared. The
+other limits fail the turn. For a slower model or a longer answer, use an ordinary
+[native session](../README.md#the-native-loop).
+
+A failed turn says why, in Monad's own words: the endpoint refused the credentials, could not be
+reached, answered an HTTP status, or broke the connection (it may then have the text); no answer came
+in time; or the model wrote no text before its limit. The endpoint's own message is never shown,
+since it can name private machines or quote the prompt. The reason is in the reply and in
+`monad mixed show`.
+
 ### Optional loopback fleet endpoint
 
 A host can add a named alias for a trusted OpenAI-compatible router. The alias specifies the exact
