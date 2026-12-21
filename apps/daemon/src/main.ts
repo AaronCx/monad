@@ -175,7 +175,7 @@ if (overlapsMixedDatabase()) {
 const token = ensureAuthToken(join(stateDir, "token"));
 let store: SessionStore;
 try {
-  store = new SessionStore({ dbPath });
+  store = new SessionStore({ dbPath, runnerRoot: stateDir });
 } catch (error) {
   if (!(error instanceof SessionStoreModeError)) throw error;
   console.error(`monadd: ${error.message}`);
@@ -317,22 +317,28 @@ const { port } = await server.listen(flags.port, "127.0.0.1");
 bound.port = port;
 /** Whether the monadd that last wrote monadd.json still runs: one that crashed left the file behind. */
 function anotherMonaddServes(): boolean {
+  let info: DaemonInfo;
   try {
-    const { pid } = JSON.parse(readFileSync(daemonInfoPath(), "utf8")) as DaemonInfo;
-    return process.kill(pid, 0);
-  } catch {
-    return false;
+    info = JSON.parse(readFileSync(daemonInfoPath(), "utf8")) as DaemonInfo;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+  if (!Number.isSafeInteger(info?.pid) || info.pid <= 0) return true;
+  try {
+    return process.kill(info.pid, 0);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
-// Only now, and not beside a monadd on another port: a second one must not stop what the first one's sessions run,
-// nor call them stopped. A session the last monadd left running or waiting is idle now, with an event that says so,
-// and its queue waits for a person (decision record 0014). Before this monadd serves anything: no request has run.
-if (!anotherMonaddServes()) {
+// Only after binding. A live discovery pid still prevents all native process reaping. It need not be
+// the old daemon, though: a particular session's lock can prove that its own runner stopped.
+const anotherMonadd = anotherMonaddServes();
+if (!anotherMonadd) {
   reapNativeLeftovers(scratchRoot);
-  const recovered = manager.recoverStates();
-  if (recovered > 0) {
-    console.log(`monadd: ${recovered} session(s) were left working by a monad that stopped; they are idle now`);
-  }
+}
+const recovered = manager.recoverStates(anotherMonadd);
+if (recovered > 0) {
+  console.log(`monadd: ${recovered} session(s) were left working by a monad that stopped; they are idle now`);
 }
 
 const infoPath = daemonInfoPath();

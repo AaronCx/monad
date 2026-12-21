@@ -63,6 +63,15 @@ to find the session and `monad attach <id>` to answer. After the last held quest
 the session returns to `idle` unless a turn is still running. Answering a question
 doesn't start a new turn.
 
+After a daemon crash, check `monad ls` and use `monad attach <id>` to see the interruption.
+On restart, monad returns an abandoned ordinary session to idle and holds its queued
+messages for you. Private lock files in `~/.monad/session-runners/` (or under `MONAD_HOME`)
+let monad recognize a stopped runner even when another program gets its process ID.
+Keep the state directory local and private. Leave the lock files in place and avoid
+linking them into a project. An unreadable or changed lock leaves the session untouched.
+Older turns and turns started without a lock still rely on the process ID and can appear
+busy while that ID is in use.
+
 ## How it works
 
 - The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) to

@@ -159,6 +159,13 @@ At the computer: `monad project add`, `list` and `remove`; `monad gc` keeps a se
 session that was running when monadd died reads idle after the next start, with an error in its log. Claude
 sessions that a phone started with a model run that model after every restart of their vendor. Nothing else.
 
+**Later fix for reused process IDs.** An ordinary session used to keep reading as running after a
+crash if another process had taken its runner's ID. A cancel did nothing. New turns and held
+questions can now identify the runner by a [local lock](decisions/0014-app-door.md#writing-milestone-3b).
+Once that lock is released, restart records the interruption and holds the queue. A cancel
+can clear the stale status without contacting the new process. Older rows still use the process
+ID alone. An unavailable or changed lock is inconclusive and leaves the session alone.
+
 ### Tests
 
 New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packages/backends/test/session-model.test.ts`;
@@ -172,8 +179,6 @@ New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packag
   ones: a cancel that came before the vendor had the message was lost, and gc took a copy whose commits were on no
   branch or whose changes git was told not to see. Both are fixed, each with a test that failed before; those two
   fixes have had no other reader.
-- The process that runs a session is known by its pid alone. After a reboot another program can have it, and the
-  session then reads as running, and a cancel does nothing, until the next message (bar B, with milestone 4).
 - In fix mode, an unsigned message from before holds the queue in front of signed ones, and the phone cannot see
   which one it is, because the queue does not say what was signed (bar B, with milestone 4).
 - Never run on Windows or Linux; CI will tell. A Windows short name is tested on a fake file system only.
@@ -1926,8 +1931,8 @@ Each is written up in decision record 0009, "Re-verified for R1 Unit 2".
   after its turn is cancelled (closed after Unit 4, "Held permission questions"); `checkLint` hid why a linter could
   not start (closed in Unit 3: a command that cannot start fails with the system's reason);
   `cmdAcpStdio` drops the promises of its stdout writes; after a forced stop or a crash, a
-  session stored as running or waiting for permission is not set back at the next start (read,
-  not run; on Windows a forced stop is now a real path).
+  session stored as running or waiting for permission was not set back at the next start
+  (addressed in milestone 3b, with the later fix for reused process IDs above).
 - Smaller ones: `swiftlint lint --path` no longer exists in current swiftlint, so a trusted
   swiftlint run fails (older); `bun audit` rewrites `package.json` in a pnpm checkout (older; in the
   copy for an untrusted audit); on Windows the `npm audit` fallback probably never starts, since npm
