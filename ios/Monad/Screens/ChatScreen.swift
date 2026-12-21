@@ -213,6 +213,7 @@ struct ChatScreen: View {
         VStack(spacing: Look.Gap.small) {
             VStack(spacing: Look.Gap.hair) {
                 if let problem = talk.problem { ProblemLine(text: problem) }
+                if let notice = talk.takenNotice { ProblemLine(text: notice) }
                 if let notice = talk.machine.notice { ProblemLine(text: notice) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
@@ -350,10 +351,11 @@ struct ChatScreen: View {
                 case .withdrawn:
                     Text("Taken back. Restore when the message field is empty.").foregroundStyle(Look.quiet)
                     Button("Restore") { Task { await talk.takeBack(one.id) } }.disabled(!talk.draft.isEmpty)
-                case .failed(let why):
+                case .failed(let why), .unsure(let why):
+                    let isAsked = talk.withdrawing.contains(one.id)
                     Text(why).foregroundStyle(Look.failed).multilineTextAlignment(.trailing)
-                    Button("Again") { Task { await talk.sendAgain(one.id) } }.disabled(!talk.canSend)
-                    Button("Take back") { Task { await talk.takeBack(one.id) } }.disabled(!talk.draft.isEmpty)
+                    Button("Again") { Task { await talk.sendAgain(one.id) } }.disabled(!talk.canSend || isAsked)
+                    Button("Take back") { Task { await talk.takeBack(one.id) } }.disabled(!talk.draft.isEmpty || isAsked)
                 }
             }
             .font(.caption).foregroundStyle(Look.act)

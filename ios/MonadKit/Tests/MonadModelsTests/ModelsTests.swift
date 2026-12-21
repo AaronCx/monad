@@ -408,7 +408,7 @@ import Testing
             await studio.set(isReachable: false)
             talk.draft = "important"
             await talk.send()
-            guard case .failed(let why) = talk.outbox.first?.state else { Issue.record("\(talk.outbox)"); return }
+            guard case .unsure(let why) = talk.outbox.first?.state else { Issue.record("\(talk.outbox)"); return }
             #expect(why.hasPrefix("Not sure whether it arrived."))
             await talk.close()
         }
@@ -523,7 +523,7 @@ import Testing
         try await eventually("lost") { if case .lost = talk.link { true } else { false } }
         talk.draft = "again"
         await talk.send()
-        guard case .failed = talk.outbox.first?.state else { Issue.record("\(talk.outbox)"); return }
+        guard case .unsure = talk.outbox.first?.state else { Issue.record("\(talk.outbox)"); return }
         talk.draft = "half a tho"
         try await Task.sleep(for: .milliseconds(400))
         await talk.close()
