@@ -357,9 +357,17 @@ struct QuestionList: View {
     /// Opens the session of a question, where that is not the one that is open.
     var open: ((QuestionItem) -> Void)?
     var notice: String?
+    /// When nothing is left here to answer or to read.
+    var whenDone: () -> Void = {}
     var answer: (_ item: QuestionItem, _ yes: Bool, _ note: String?) async -> Void
     @State private var noting: QuestionItem?
+    /// A no with a note is on its way.
+    @State private var isDenying = false
     @State private var position = ScrollPosition(idType: QuestionItem.ID.self)
+
+    /// The questions go with the connection, but a note that is typed just then must not go with them: when it is sent, a
+    /// notice says what became of it.
+    private var isDone: Bool { items.isEmpty && notice == nil && noting == nil && !isDenying }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -368,13 +376,20 @@ struct QuestionList: View {
             if let notice { ProblemLine(text: notice).padding(Look.Gap.large) }
         }
         .background { Look.page.ignoresSafeArea() }
-        .asksForNote($noting) { item, note in Task { await answer(item, false, note) } }
+        .asksForNote($noting) { item, note in
+            isDenying = true
+            Task {
+                await answer(item, false, note)
+                isDenying = false
+            }
+        }
+        .onChange(of: isDone) { if isDone { whenDone() } }
     }
 
     private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Look.Gap.wide) {
-                if items.isEmpty, notice == nil { Text("Nothing waits for you.").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 80) }
+                if isDone { Text("Nothing waits for you.").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 80) }
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: Look.Gap.small) {
                         HStack {

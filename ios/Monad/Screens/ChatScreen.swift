@@ -125,9 +125,10 @@ struct ChatScreen: View {
                 case .changes: ChangesScreen(changes: ChangesModel(talk))
                 case .session: SessionScreen(talk: talk)
                 case .questions:
-                    QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice) { item, yes, note in _ = await talk.machine.answer(item, yes: yes, note: note) }
-                        .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
-                        .onChange(of: talk.questions.isEmpty) { if talk.questions.isEmpty, talk.machine.notice == nil { self.sheet = nil } }
+                    QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice, whenDone: { self.sheet = nil }) { item, yes, note in
+                        _ = await talk.machine.answer(item, yes: yes, note: note)
+                    }
+                    .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
                 case .waiting: WaitingMessagesScreen(talk: talk).id(ObjectIdentifier(talk)).closeButton()
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
