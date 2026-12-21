@@ -187,9 +187,9 @@ struct PermissionCard: View {
     private func subject(_ card: QuestionCard) -> some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: Look.Gap.small) {
-                if let command = card.command { Text(verbatim: Exact.forApproval(command)).font(.callout.monospaced()) }
+                if let command = card.command { action(command) }
                 if card.command == nil, card.changes == nil {
-                    Text(verbatim: Exact.forApproval(card.title)).font(.callout.monospaced())
+                    action(card.title)
                 } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
                     Said(text: card.title).font(.fact).foregroundStyle(Look.quiet)
                 }
@@ -230,6 +230,23 @@ struct PermissionCard: View {
             if sight?.goesOn == true { LinearGradient(colors: [Look.sunken.opacity(0), Look.sunken], startPoint: .top, endPoint: .bottom).frame(height: Self.fade).allowsHitTesting(false) }
         }
         .clipShape(.rect(cornerRadius: Look.smallCorner, style: .continuous))
+    }
+
+    /// Several lines have numbers, and a long one goes on below beside its number: only what begins at one is a line.
+    @ViewBuilder private func action(_ text: String) -> some View {
+        let lines = Exact.linesForApproval(text)
+        if lines.count == 1 {
+            Text(verbatim: lines[0]).font(.callout.monospaced())
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
+                        Text(verbatim: "\(index + 1)").font(.code).foregroundStyle(Look.quiet).frame(minWidth: 26, alignment: .trailing)
+                        Text(verbatim: line.isEmpty ? " " : line).font(.callout.monospaced())
+                    }
+                }
+            }
+        }
     }
 
     private struct SubjectBounds: PreferenceKey {

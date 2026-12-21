@@ -12,6 +12,11 @@ public enum Exact {
         shown(text.replacingOccurrences(of: #"\u{"#, with: #"\u{5C}u{"#, options: .literal))
     }
 
+    /// Its real lines. A long one goes on below when it is drawn, and that must not look like the next one.
+    public static func linesForApproval(_ text: String) -> [String] {
+        forApproval(text).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
     public static func shown(_ text: String) -> String {
         var out = ""
         var line = ""

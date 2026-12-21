@@ -472,6 +472,16 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(Exact.forApproval("\u{202E}" + #"\u{202E}"#) == #"\u{202E}\u{5C}u{202E}"#)
     }
 
+    /// A line that is too long for the card goes on below, and must not look like the next one.
+    @Test func eachLineOfACommandIsOneOfItsOwn() {
+        #expect(Exact.linesForApproval("bun test packages/upload") == ["bun test packages/upload"])
+        #expect(Exact.linesForApproval("bun test # never runs\nrm -rf ~/work") == ["bun test # never runs", "rm -rf ~/work"])
+        #expect(Exact.linesForApproval("a\r\n\n\u{301}b\n") == [#"a\u{D}"#, "", "\u{301}b", ""])
+        #expect(Exact.linesForApproval("a\u{2028}b\u{B}c\rd\u{85}e") == [#"a\u{2028}b\u{B}c\u{D}d\u{85}e"#])
+        let text = "cp \u{5D0} \u{5D1}\n" + #"echo \u{200B}"# + "\n"
+        #expect(Exact.linesForApproval(text).joined(separator: "\n") == Exact.forApproval(text))
+    }
+
     @Test func approvalKeepsOrdinarySeparatorsAndScalarOrder() {
         let line = #"C:\Users\me \\host\share echo a\ b"# + "\n\tCafe\u{301}"
         #expect(Exact.forApproval(line).utf8.elementsEqual(line.utf8))

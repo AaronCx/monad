@@ -373,8 +373,19 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     /// What the phone asks to confirm says what it is about, in case the card is not the one that the person thinks.
     static func reason(_ isYes: Bool, _ card: QuestionCard, _ machine: String?) -> String {
-        let subject = Exact.forApproval(card.command ?? card.changes?.first?.path ?? card.title).split(whereSeparator: \.isNewline).joined(separator: " ")
-        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(subject.count > 90 ? subject.prefix(90) + "..." : subject)"
+        // It has one line. With a space for a line feed, a second command would be a part of the first, or of its comment.
+        let subject = Exact.linesForApproval(card.command ?? card.changes?.first?.path ?? card.title).joined(separator: #"\u{A}"#)
+        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(cut(subject))"
+    }
+
+    /// Not within a character that is written out: the half of one reads as other letters.
+    private static func cut(_ subject: String) -> String {
+        guard subject.count > 90 else { return subject }
+        let end = subject.index(subject.startIndex, offsetBy: 90)
+        // One can begin with the last two of them.
+        if let open = subject.prefix(92).range(of: #"\u{"#, options: [.backwards, .literal])?.lowerBound,
+            open < end, !subject.unicodeScalars[open..<end].contains("}") { return subject[..<open] + "..." }
+        return subject[..<end] + "..."
     }
 
     /// Forgets this phone on the machine. Not signed: a phone whose key is void must still be able to leave.

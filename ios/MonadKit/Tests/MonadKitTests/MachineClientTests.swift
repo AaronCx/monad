@@ -796,10 +796,35 @@ final class Counter: Transport, @unchecked Sendable {
         func reason(_ part: String, _ isYes: Bool = true) throws -> String {
             MachineClient.reason(isYes, try QuestionCard(reading: #"{"title":"t","folder":"/w",\#(part),"choices":[]}"#), "Studio")
         }
-        #expect(try reason(#""command":"ls\nrm -rf /""#) == "Allow once on Studio: ls rm -rf /")
+        // Not a space: that would be another command.
+        #expect(try reason(#""command":"ls\nrm -rf /""#) == #"Allow once on Studio: ls\u{A}rm -rf /"#)
+        #expect(try reason(#""command":"a # b\r\nc\n""#) == #"Allow once on Studio: a # b\u{D}\u{A}c\u{A}"#)
         #expect(try reason(#""changes":[{"path":"a.txt","new":"x"}]"#, false) == "Deny on Studio: a.txt")
         #expect(try reason(#""command":"\#(String(repeating: "x", count: 200))""#).count < 130)
         #expect(MachineClient.reason(true, try QuestionCard(reading: #"{"title":"Fetch https://a.example","folder":"/w","choices":[]}"#), nil) == "Allow once: Fetch https://a.example")
+    }
+
+    /// Half of a written-out character would read as letters of the command.
+    @Test func whatIsConfirmedIsNotCutWithinAnEscape() throws {
+        func subject(_ command: String) throws -> String {
+            var card = try QuestionCard(reading: #"{"title":"t","folder":"/w","choices":[]}"#)
+            card.command = command
+            return String(MachineClient.reason(true, card, nil).dropFirst("Allow once: ".count))
+        }
+        let x = String(repeating: "x", count: 90)
+        #expect(try subject(x) == x)
+        #expect(try subject(x + "x") == x + "...")
+        for (hidden, shown) in [("\n", #"\u{A}"#), ("\u{200B}", #"\u{200B}"#), ("\u{10FFFF}", #"\u{10FFFF}"#), (#"\u{"#, #"\u{5C}"#)] {
+            for before in 80...90 {
+                let start = String(x.prefix(before))
+                let fits = before + shown.count <= 90
+                let cut = try subject(start + hidden + x)
+                #expect(fits ? cut.hasPrefix(start + shown) && cut.count == 93 : cut == start + "...", "\(shown) after \(before)")
+            }
+        }
+        // One that just fits, and a mark on the last character of one.
+        #expect(try subject(String(x.prefix(85)) + "\n") == x.prefix(85) + #"\u{A}"#)
+        #expect(try subject(String(x.prefix(86)) + "\n\u{301}" + x) == x.prefix(86) + "...")
     }
 
     @Test func aTokenGoesToNoOtherKindOfAddress() {
