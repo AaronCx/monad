@@ -58,6 +58,75 @@ private actor RefusedSessionRequest: Transport {
     }
 }
 
+/// Stands between the phone and a computer, and answers instead of it when a test wants that.
+actor Between: Transport {
+    enum Reply: Sendable {
+        case says(Int, String)
+        /// The computer gets the request, and the phone never gets the answer.
+        case lost
+    }
+
+    static let html = "<html>Bad Gateway</html>"
+    static func refusal(_ code: String) -> String { #"{"error":{"code":"\#(code)","message":"Fixture"}}"# }
+
+    private let machine: FakeMachine
+    private var replies: [String: [Reply]] = [:]
+    private var asked: [String] = []
+
+    init(_ machine: FakeMachine) { self.machine = machine }
+
+    /// What the next requests of this kind get, one each: "GET /machine".
+    func next(_ request: String, _ replies: Reply...) { self.replies[request, default: []] += replies }
+    func count(_ request: String) -> Int { asked.count { $0 == request } }
+
+    private func reply(to request: URLRequest) -> Reply? {
+        let name = "\(request.httpMethod ?? "") \(request.url?.path().dropFirst("/app/v1".count) ?? "")"
+        asked.append(name)
+        guard let first = replies[name]?.first else { return nil }
+        replies[name]?.removeFirst()
+        return first
+    }
+
+    private func head(_ request: URLRequest, _ status: Int) -> HTTPURLResponse {
+        HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        switch reply(to: request) {
+        case .says(let status, let body): return (Data(body.utf8), head(request, status))
+        case .lost:
+            _ = try await machine.send(request)
+            throw URLError(.networkConnectionLost)
+        case nil: return try await machine.send(request)
+        }
+    }
+
+    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        switch reply(to: request) {
+        case .says(let status, let body):
+            return (head(request, status), AsyncThrowingStream { $0.yield(Data(body.utf8)); $0.finish() })
+        case .lost: throw URLError(.networkConnectionLost)
+        case nil: return try await machine.open(request)
+        }
+    }
+}
+
+/// An app on screen that is paired with this computer, and what stands between the two.
+@MainActor func appWithSomethingBetween(_ machine: FakeMachine, active: Bool = true) async throws -> (AppModel, MachineModel, Between) {
+    let between = Between(machine)
+    var services = environment([machine])
+    services.transport = { between }
+    let app = AppModel(services)
+    let key = SoftwareKey()
+    try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
+    let model = try #require(app.machine(machine.id))
+    if active {
+        await app.becomeActive()
+        try await eventually("computer is online") { model.reach == .online }
+    }
+    return (app, model, between)
+}
+
 @MainActor @Suite struct PairingFeedTests {
     private func pairedApp(with studio: FakeMachine, transport: RefusedSessionRequest) async throws -> (AppModel, MachineModel) {
         var services = environment([studio])
@@ -74,6 +143,21 @@ private actor RefusedSessionRequest: Transport {
         await app.becomeActive()
         try await eventually("computer is online") { machine.reach == .online }
         return (app, machine)
+    }
+
+    /// Tailscale answers for a computer on which monadd is not running. That is not the end of it.
+    @Test(arguments: [502, 503, 504]) func aComputerOnWhichMonaddDoesNotAnswer(status: Int) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio, active: false)
+        for _ in 0..<40 { await between.next("GET /stream", .says(status, Between.html)) }
+        await app.becomeActive()
+        try await eventually("off") { if case .off(_, .noMonadd) = machine.reach { true } else { false } }
+        #expect(Words.of(.noMonadd, machine.name) == "Studio is on, but monadd does not answer there.")
+        try await eventually("tried again until it answers") { machine.reach == .online }
+        // What monadd itself says stays what it is.
+        await between.next("GET /projects", .says(status, Between.refusal("mixed_unavailable")))
+        await #expect(throws: MachineFailure.refused(status: status, code: "mixed_unavailable", message: "Fixture")) { try await machine.client.projects() }
+        await app.end()
     }
 
     @Test func pairingRetryResumesTheOpenConversation() async throws {

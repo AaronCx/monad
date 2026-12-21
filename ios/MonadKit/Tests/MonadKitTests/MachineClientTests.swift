@@ -754,10 +754,14 @@ final class Counter: Transport, @unchecked Sendable {
         // Only monadd can say that, and not whatever else answers at its address.
         guard case .refused(401, "http_401", _)? = await failure() else { Issue.record("not refused"); return }
         #expect(await failure() == .refused(status: 403, code: "login_refused", message: "Another person."))
-        guard case .refused(502, "http_502", _)? = await failure(), case .unreachable? = await failure(), case .unreadable? = await failure() else {
+        // Tailscale answers with a page of its own when monadd is not running.
+        #expect(await failure() == .noMonadd)
+        #expect(!MachineFailure.noMonadd.isFinal)
+        guard case .unreachable(let why)? = await failure(), case .unreadable? = await failure() else {
             Issue.record("other failures")
             return
         }
+        #expect(MachineFailure.unreachable(why) != .noMonadd)
     }
 
     @Test func anotherMachineAtTheSameAddressIsNotThisOne() async throws {

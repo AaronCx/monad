@@ -54,6 +54,7 @@ struct VoidKey: DeviceKey {
 public enum Words {
     public static func of(_ failure: MachineFailure, _ machine: String) -> String {
         switch failure {
+        case .noMonadd: "\(machine) is on, but monadd does not answer there."
         case .unreachable: "\(machine) cannot be reached. Is it awake, and is Tailscale on here and there?"
         case .unpaired: "This phone is not paired with \(machine) any more."
         case .refused(_, "login_refused", _): "Tailscale on this phone is signed in as someone else than on \(machine)."

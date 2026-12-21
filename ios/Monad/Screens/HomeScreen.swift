@@ -199,8 +199,8 @@ struct MachineNotice: View {
                 Button("Pair again", action: pair).fontWeight(.semibold).foregroundStyle(Look.act)
             }
         case .off(_, let failure):
-            notice("\(machine.name) cannot be reached", "moon.zzz") {
-                if case .unreachable = failure { Text("Is it awake, and is Tailscale on here and there?") } else { Text(Words.of(failure, machine.name)) }
+            notice("\(machine.name) \(failure == .noMonadd ? "does not answer" : "cannot be reached")", "moon.zzz") {
+                if case .unreachable = failure, failure != .noMonadd { Text("Is it awake, and is Tailscale on here and there?") } else { Text(Words.of(failure, machine.name)) }
                 Button("Try again") { Task { await machine.networkChanged() } }.fontWeight(.semibold).foregroundStyle(Look.act)
             }
         }

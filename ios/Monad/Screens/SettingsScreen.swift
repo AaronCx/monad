@@ -94,6 +94,7 @@ struct SettingsScreen: View {
         case .connecting: "Connecting"
         case .online where machine.isKeyGone: "Can only be read: pair it again"
         case .online: "Online\(machine.info.map { ", monad \($0.version)" } ?? "")"
+        case .off(_, .noMonadd): "On, but monadd does not answer there"
         case .off: "Cannot be reached"
         case .unpaired: "Does not know this phone any more"
         }
