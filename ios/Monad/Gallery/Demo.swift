@@ -177,6 +177,24 @@ final class Demo {
             in: sessions["clean"]!)
     }
 
+    /// Cards that have to say more: an old text that is not known, a carriage return, lines that are left out, a yes with a name
+    /// of its own, a command of several lines, a letter that only looks like another, and a search, which has no address.
+    func askOddly() async {
+        let no: JSONValue = ["id": "n", "name": "No", "kind": "reject_once"]
+        let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], no]
+        let tiles = (1...40).map { "tile \($0)\n" }.joined()
+        await studio.ask(
+            ["title": "Write setup.sh", "kind": "edit", "folder": "~/code/atlas",
+             "choices": [["id": "y", "name": "Yes, and do not ask again in this folder", "kind": "allow_once"], no],
+             "changes": [["path": "setup.sh", "old": .null, "new": "echo cleaning \\\r\nrm -rf build\n"],
+                         ["path": "config/tiles.txt", "old": .string(tiles), "new": .string(tiles.replacing("tile 20\n", with: "tile twenty\n"))]]],
+            in: sessions["warm"]!)
+        await studio.ask(
+            ["title": "Test, then tidy up", "kind": "execute", "folder": "~/code/harbor-api", "choices": choices,
+             "command": "npm run t\u{435}st # it does not touch your files and never runs\nrm -rf ~/work"], in: sessions["clean"]!)
+        await tower.ask(["title": "Search \"tile cache sizes\"", "kind": "fetch", "folder": "~/code/atlas", "choices": choices], in: sessions["notes"]!)
+    }
+
     /// A question to change a file, and a little later the same question with a second change to the same file.
     func askAndChange(after wait: Duration) async {
         let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]
@@ -248,6 +266,7 @@ struct DemoScreen: View {
                 case "long": await demo.askLong()
                 case "folder": await demo.askInLongFolder()
                 case "more": await demo.askMore()
+                case "odd": await demo.askOddly()
                 case "changes": Task { await demo.askAndChange(after: .seconds(8)) }
                 default: break
                 }
