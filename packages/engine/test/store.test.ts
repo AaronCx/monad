@@ -260,6 +260,29 @@ test.each(["ordinary", "mixed"])("opening an %s database that has its tables wai
   }
 }, 20_000);
 
+test("a new database is made after the process that writes to it, and gets every table", async () => {
+  const dbPath = tempDbPath();
+  // Two monads that open the same new file: the second one finds no tables while the first one makes them.
+  const writer = Bun.spawn([
+    process.execPath, "--no-env-file", "--no-install", "-e", `
+      import { Database } from "bun:sqlite";
+      const db = new Database(process.env.DB, { create: true });
+      db.exec("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; CREATE TABLE other (id INTEGER)");
+      console.log("writing");
+      Bun.sleepSync(500);
+      db.exec("COMMIT");
+      db.close();
+    `,
+  ], { env: { DB: dbPath }, stdout: "pipe" });
+  await writer.stdout.getReader().read();
+  // A transaction that has read already does not wait for a writer: without the write lock from its start this fails.
+  const store = openStore(dbPath);
+  const record = store.create(makeRecord());
+  store.append(record.id, "prompt", {});
+  expect(store.list().map(({ id }) => id)).toEqual([record.id]);
+  expect(await writer.exited).toBe(0);
+}, 20_000);
+
 describe("SessionStore sessions", () => {
   test("create, get, list", () => {
     const store = openStore();

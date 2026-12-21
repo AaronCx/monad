@@ -847,6 +847,19 @@ describe("after a crash", () => {
     expect(manager.submit(id, { promptId: "last", text: "last" })).toEqual({ state: "started" });
   }, 20_000);
 
+  test("a new monadd with the dead one's process ID recovers its session, also without the lock files", () => {
+    const dir = newDir();
+    const dbPath = join(dir, "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    first.store.close();
+    rmSync(join(dir, "session-runners"), { recursive: true });
+    const second = open(dbPath, { pid: 4242, processAlive: () => true });
+    expect(second.manager.recoverStates()).toBe(1);
+    expect(second.store.get(id)?.status).toBe("idle");
+  });
+
   test("a held lock wins over a pid that looks dead", async () => {
     const dbPath = join(newDir(), "monad.db");
     const first = open(dbPath, { pid: 4242 });
@@ -1075,6 +1088,14 @@ describe("two monadds that both run a turn of one session", () => {
     ask();
     await until(() => first.manager.openQuestions(id) === 1, "the second question");
     expect(second.store.get(id)?.status).toBe("closed");
+  });
+
+  test("a second one that dies in its turn leaves the session idle once the first one's turn ends", async () => {
+    const { id, first, second, one } = await twoTurns();
+    second.store.close();
+    one.turns[0]?.end();
+    await until(() => !first.manager.inTurn(id), "the first monadd's turn ending");
+    expect(first.store.get(id)?.status).toBe("idle");
   });
 
   test("a turn that ends well in the first one leaves the queue to the second one, whose turn still runs", async () => {
