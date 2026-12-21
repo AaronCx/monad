@@ -477,10 +477,13 @@ public final class MachineModel: Identifiable {
             if note != nil { notice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
             return nil
         }
+        let isRetry = unsure.contains(item.id)
         func unsent(_ why: String) -> String { note == nil ? why : "\(Self.sentence(why)) Your note was not sent." }
+        /// Whoever reads that nothing was sent would not look whether the earlier try was taken.
+        let notThisTry = "This try\(note == nil ? " was" : " and its note were") not sent, but an earlier one may have arrived. Check the conversation."
         let noteInDoubt = note == nil ? "" : " Your note may not have arrived."
         func alreadyAnswered(by: String?) -> String {
-            if by == "this" || by == DeviceName.clean(environment.phoneName) || unsure.contains(item.id) {
+            if by == "this" || by == DeviceName.clean(environment.phoneName) || isRetry {
                 return "\(item.session): This was answered already, perhaps by your first try. Check the conversation.\(noteInDoubt)"
             }
             let who = by.map { $0 == "computer" || $0 == "human" ? " on \(name)" : " by \($0)" } ?? ""
@@ -489,7 +492,8 @@ public final class MachineModel: Identifiable {
         /// The question still waits, and only its computer is not there.
         func notSent() -> String {
             let why = if case .off(_, let failure) = reach { failure } else { lastFailure ?? .unreachable("") }
-            return "\(item.session): \(Self.sentence(Words.of(why, name))) Nothing was sent.\(note == nil ? "" : " Your note was not sent either.")"
+            let what = isRetry ? notThisTry : "Nothing was sent.\(note == nil ? "" : " Your note was not sent either.")"
+            return "\(item.session): \(Self.sentence(Words.of(why, name))) \(what)"
         }
         notice = nil
         if isKeyGone {
@@ -499,7 +503,7 @@ public final class MachineModel: Identifiable {
         guard isOpen(item) else {
             if lastSettlement?.id == item.id {
                 notice = alreadyAnswered(by: lastSettlement?.by)
-            } else if unsure.contains(item.id), !questions.contains(where: { $0.key == item.question.key }) {
+            } else if isRetry, !questions.contains(where: { $0.key == item.question.key }) {
                 // Everything was read anew since, and it was gone without a word of who answered.
                 notice = alreadyAnswered(by: nil)
             } else {
@@ -548,6 +552,8 @@ public final class MachineModel: Identifiable {
             if Self.mayHaveArrived(error) {
                 unsure.insert(item.id)
                 words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
+            } else if isRetry, case .unsigned = error {
+                words = "Not confirmed. \(notThisTry)"
             } else { words = unsent(words) }
             notice = "\(item.session): \(words)"
             if pending(item) { return words }

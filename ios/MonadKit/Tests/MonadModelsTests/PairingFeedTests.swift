@@ -126,10 +126,13 @@ actor Between: Transport {
 }
 
 /// An app on screen that is paired with this computer, and what stands between the two.
-@MainActor func appWithSomethingBetween(_ machine: FakeMachine, active: Bool = true) async throws -> (AppModel, MachineModel, Between) {
+@MainActor func appWithSomethingBetween(
+    _ machine: FakeMachine, active: Bool = true, key: (@Sendable (Data) throws -> any DeviceKey)? = nil
+) async throws -> (AppModel, MachineModel, Between) {
     let between = Between(machine)
     var services = environment([machine])
     services.transport = { between }
+    if let key { services.key = key }
     let app = AppModel(services)
     let key = SoftwareKey()
     try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)

@@ -764,6 +764,53 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    private static let notThisTry = "This try was not sent, but an earlier one may have arrived. Check the conversation."
+    private static let notThisNote = "This try and its note were not sent, but an earlier one may have arrived. Check the conversation."
+
+    /// The computer took the first yes, and the phone never heard of it. That a later try was not sent says nothing of that one.
+    @Test func aSecondTryWithoutAConnection() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.keep("question-settled")
+        await between.next("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .lost)
+        _ = await machine.answer(question, yes: true)
+        #expect(await studio.open().isEmpty && app.questions == [question])
+        await studio.set(isReachable: false)
+        try await eventually("off") { isOff(machine) }
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == "Tidy up: \(Words.of(.unreachable(""), "Studio")) \(Self.notThisTry)")
+        #expect(await machine.answer(question, yes: false, note: "wait") == nil)
+        #expect(app.notice == "Tidy up: \(Words.of(.unreachable(""), "Studio")) \(Self.notThisNote)")
+        await app.end()
+    }
+
+    /// The same, when the second try ends while the person confirms: the connection goes, or the person does not confirm.
+    @Test(arguments: [true, false]) func aSecondTryThatIsNotConfirmed(connectionGoes: Bool) async throws {
+        struct Cancelled: Error {}
+        @MainActor final class Confirming { var meanwhile: () async throws -> Void = {} }
+        let confirming = Confirming()
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio) { handle in
+            SlowKey(key: try SoftwareKey(rawRepresentation: handle)) { try await confirming.meanwhile() }
+        }
+        let question = try await asks(studio, app)
+        await between.keep("question-settled")
+        await between.next("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .lost)
+        _ = await machine.answer(question, yes: true)
+        #expect(await studio.open().isEmpty && app.questions == [question])
+        confirming.meanwhile = {
+            guard connectionGoes else { throw Cancelled() }
+            await studio.set(isReachable: false)
+            try await eventually("off") { isOff(machine) }
+        }
+        let why = connectionGoes ? Words.of(.unreachable(""), "Studio") : "Not confirmed."
+        _ = await machine.answer(question, yes: false, note: "wait")
+        #expect(app.notice == "Tidy up: \(why) \(Self.notThisNote)")
+        await studio.set(isReachable: true)
+        await app.end()
+    }
+
     /// Someone at the computer said no, and the news of it is still on its way, so the card can be answered here.
     @Test func aYesThatComesTooLate() async throws {
         let studio = FakeMachine(name: "Studio")
