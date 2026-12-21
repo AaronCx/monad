@@ -397,8 +397,6 @@ test("an unusable chat answer still fails when its usage is malformed", async ()
 });
 
 test("a failed turn says why in monad's own words, in the reply and on the record", async () => {
-  const slow = Promise.withResolvers<Response>();
-  closing = async () => slow.resolve(result("late"));
   const secret = "private words of the endpoint";
   const cases: Array<[() => Response | Promise<Response>, string]> = [
     [() => new Response(secret, { status: 401 }), "the endpoint refused the credentials (HTTP 401)"],
@@ -410,13 +408,7 @@ test("a failed turn says why in monad's own words, in the reply and on the recor
     [() => result("half", "content_filter"), "the provider or its model refused to answer"],
     [() => result("x".repeat(24_001)), "the answer is longer than 24000 characters"],
     [() => result("x".repeat(1024 * 1024)), "the endpoint sent more than 1 MiB"],
-    [() => slow.promise, "no answer within 0.2 seconds"],
   ];
-  const failing = createMixedResolver({ MONAD_HOME: dir }, (async (input: string, init?: RequestInit) => {
-    const answer = fetchFixture(input, init);
-    return Promise.race([answer, new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)))]);
-  }) as typeof fetch, 200);
-  sessions = new MixedSessions(store, failing, { projects });
   const id = await start();
   for (const [answer, reason] of cases) {
     reply = answer;
@@ -434,6 +426,22 @@ test("a failed turn says why in monad's own words, in the reply and on the recor
   sessions = open();
   expect((await turn(id, review)).body.error).toBe("mixed destination failed: the provider does not take the providerOptions of this model");
   expect(requests).toHaveLength(cases.length);
+});
+
+test("a turn ends when its time is over, and says so", async () => {
+  const never = Promise.withResolvers<Response>();
+  const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => never.promise });
+  try {
+    writeConfig({ mixedModels: { local: `native:openai-compatible/m@http://127.0.0.1:${silent.port}/v1` } });
+    sessions = new MixedSessions(store, createMixedResolver({ MONAD_HOME: dir }, undefined, 200));
+    const id = await start();
+    const error = "mixed destination failed: no answer within 0.2 seconds";
+    expect(await turn(id, draft)).toEqual({ status: 502, body: { error } });
+    expect(sessions.show(id).session.status).toBe("idle");
+  } finally {
+    never.resolve(new Response("late")); // On Bun 1.3.10 a server with an open request never stops.
+    await silent.stop(true);
+  }
 });
 
 test("an endpoint that nobody serves, and one that redirects, are told apart", async () => {
