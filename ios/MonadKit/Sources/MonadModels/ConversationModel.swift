@@ -56,6 +56,7 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var rendered: [Int64: ConversationItem] = [:]
     @ObservationIgnored private var feed: SessionFeed<ContinuousClock>?
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var stopping: Task<Void, Never>?
     @ObservationIgnored private var keeping: Task<Void, Never>?
     @ObservationIgnored private var isDraftLoaded = false
     /// A message that was taken back and may have arrived all the same. Sent again unchanged, it is the same message.
@@ -96,23 +97,54 @@ public final class ConversationModel: Identifiable {
                 isDraftLoaded = true
             }
         }
-        await machine.find(session)
+        await resumeFeed()
+    }
+
+    /// Retry after an explicit pairing check. The same screens may still be open on an unfolded phone.
+    func resumeFeed() async {
+        guard screens > 0, !isEnded, loop == nil else { return }
+        await stopping?.value
+        if machine.reach != .unpaired { await machine.find(session) }
+        // The session lookup can itself be the first request the computer refuses.
+        if machine.reach == .unpaired {
+            // The saved conversation remains readable. Do not create a feed or probe the computer.
+            let rows = (try? await machine.store.rows(of: session, limit: window.limit)) ?? []
+            guard screens > 0, !isEnded, loop == nil, machine.reach == .unpaired else { return }
+            link = .ended(Words.of(.unpaired, machine.name))
+            if !rows.isEmpty { await take(.reset(rows)) }
+            return
+        }
         guard loop == nil, screens > 0, !isEnded else { return }
+        link = .connecting
         let feed = SessionFeed(session: session, source: machine.client, store: machine.store, clock: ContinuousClock(), backoff: backoff)
         self.feed = feed
         loop = Task {
             await feed.start()
-            for await news in feed.news { await take(news) }
+            for await news in feed.news {
+                guard self.feed === feed else { return }
+                await take(news)
+            }
         }
+    }
+
+    private func stopFeed() {
+        guard let feed else { return }
+        loop?.cancel()
+        (self.feed, loop) = (nil, nil)
+        stopping = Task { await feed.stop() }
+    }
+
+    func pairingRefused() {
+        stopFeed()
+        link = .ended(Words.of(.unpaired, machine.name))
     }
 
     public func close() async {
         screens = max(0, screens - 1)
         guard screens == 0 else { return }
-        let feed = feed
-        (self.feed, loop) = (nil, nil)
-        await feed?.stop()
+        stopFeed()
         link = .connecting
+        await stopping?.value
     }
 
     /// Its computer is gone from this phone, or is another one now.
@@ -125,13 +157,16 @@ public final class ConversationModel: Identifiable {
     }
 
     func networkChanged() async {
+        guard machine.reach != .unpaired else { return }
         await feed?.retryNow()
         await machine.find(session)
     }
 
     private static let unsure = "Not sure whether it arrived."
     /// A message cannot go out before it is known whether it has to be signed.
-    public var canSend: Bool { summary != nil && !(isSigned && machine.isKeyGone) }
+    public var canSend: Bool {
+        !isEnded && machine.reach != .unpaired && summary?.writable == true && !(isSigned && machine.isKeyGone)
+    }
 
     private func take(_ news: SessionFeed<ContinuousClock>.News) async {
         switch news {
@@ -142,10 +177,14 @@ public final class ConversationModel: Identifiable {
             show()
             arrived(rows)
             isEmpty = false
-            isAtStart = (try? await machine.store.place(of: session)?.hasStart) ?? false
+            let hasStart = (try? await machine.store.place(of: session)?.hasStart) ?? false
+            // A complete cache can still contain earlier rows outside this window.
+            isAtStart = rows.count < window.limit && (hasStart || machine.reach == .unpaired)
         case .rows(let rows):
             let items = await renderer.render(rows)
+            let first = window.rows.first?.position
             window.update(rows)
+            if window.rows.count == window.limit, window.rows.first?.position != first { isAtStart = false }
             for item in items { rendered[item.id] = item }
             show()
             arrived(rows)
@@ -169,16 +208,26 @@ public final class ConversationModel: Identifiable {
     /// Rows before the first one. The screen asks when one gets near it. Rows at the end go for them when there are many, so
     /// for someone who is at the end only as many come as a screen may need to be full.
     public func loadOlder(isAtTheEnd: Bool = false) async {
-        guard let feed, let first = window.rows.first?.position, !isAtStart, !isLoadingOlder, !isAtTheEnd || window.rows.count < 40 else { return }
+        guard let first = window.rows.first?.position, !isAtStart, !isLoadingOlder, !isAtTheEnd || window.rows.count < 40 else { return }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
         do {
-            let older = try await feed.older(than: first)
-            let items = await renderer.render(older.rows)
+            // Leave room for the visible rows and the scroll anchor when prepending a full page.
+            let limit = window.limit / 2
+            let rows: [TranscriptRow]
+            let gone: Set<Int64>
+            if let feed {
+                let older = try await feed.older(than: first, limit: limit)
+                (rows, gone) = (older.rows, older.gone)
+            } else if machine.reach == .unpaired {
+                rows = try await machine.store.rows(of: session, before: first, limit: limit)
+                gone = []
+            } else { return }
+            let items = await renderer.render(rows)
             // The window can be another one by now.
             guard window.rows.first?.position == first else { return }
-            if older.rows.isEmpty { isAtStart = true }
-            window.extend(withOlder: older.rows, insteadOf: older.gone)
+            if rows.isEmpty || (machine.reach == .unpaired && rows.count < limit) { isAtStart = true }
+            window.extend(withOlder: rows, insteadOf: gone)
             for item in items { rendered[item.id] = item }
             show()
         } catch let failure as MachineFailure {
@@ -276,6 +325,7 @@ public final class ConversationModel: Identifiable {
     }
 
     public func loadOptions() async {
+        guard machine.reach != .unpaired else { return }
         if let found = try? await machine.client.options(of: session) { options = found }
     }
 

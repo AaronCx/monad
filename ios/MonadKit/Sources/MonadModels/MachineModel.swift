@@ -4,16 +4,30 @@ import Observation
 
 /// A question, with its card read.
 public struct QuestionItem: Identifiable, Equatable, Sendable {
-    public var question: Question
+    public let question: Question
     /// Nil when this version of the app cannot read it.
-    public var card: QuestionCard?
-    public var machineId: String
-    public var machine: String
-    public var session: String
+    public let card: QuestionCard?
+    public let machineId: String
+    public let machine: String
+    public let session: String
+    public let id: ID
 
-    /// The same key can be on two computers, and a question can come again with another card: then it is another one, and
-    /// nothing that was seen of the first counts for it.
-    public var id: String { "\(machineId) \(question.key) \(question.card)" }
+    /// Swift strings can compare equal with different bytes. The signed card uses the bytes.
+    /// A fresh nonce for the very same question does not change what the person saw.
+    public struct ID: Hashable, Sendable {
+        fileprivate let pairing: UUID
+        private let session, key, card, computer: Data
+        private let sequence: Int64
+
+        init(_ question: Question, pairing: UUID, computer: String) {
+            self.pairing = pairing
+            self.computer = Data(computer.utf8)
+            session = Data(question.sessionId.utf8)
+            key = Data(question.key.utf8)
+            card = Data(question.card.utf8)
+            sequence = question.seq
+        }
+    }
 }
 
 /// One computer: whether it can be reached, its sessions and its open questions, as they change.
@@ -36,12 +50,16 @@ public final class MachineModel: Identifiable {
     /// Set when another computer of this phone has the same name.
     var isNamesake = false
     @ObservationIgnored var renamed: () -> Void = {}
+    @ObservationIgnored var onRefusal: () -> Void = {}
     private let host: String
     public var name: String { isNamesake ? "\(ownName) (\(host))" : ownName }
     var plainName: String { ownName }
     /// The phone has no key for it any more, so it can only look, until it is paired again.
     public let isKeyGone: Bool
     public private(set) var reach = Reach.connecting
+    private(set) var accessGeneration = UUID()
+    private(set) var mixedGeneration = UUID()
+    private var ended = false
     /// Newest first.
     public private(set) var sessions: [SessionSummary] = []
     public private(set) var questions: [Question] = []
@@ -51,7 +69,22 @@ public final class MachineModel: Identifiable {
     public private(set) var projects: [Project] = []
     public private(set) var hasMore = false
 
-    public let client: MachineClient
+    private let pairedClient: MachineClient
+    /// Requests, including stream reconnects, belong to one uninterrupted pairing.
+    public var client: MachineClient {
+        let generation = accessGeneration
+        return pairedClient.whilePaired(onRefusal: { [weak self] in self?.refusedPairing() }) { [weak self] in
+            guard let self else { return false }
+            return !ended && reach != .unpaired && generation == accessGeneration
+        }
+    }
+    /// Local removal can explicitly ask a computer that refused the pairing to revoke it too.
+    func removeThisDevice() async throws(MachineFailure) {
+        guard !ended else { throw .unpaired }
+        try await (reach == .unpaired ? pairedClient : client).removeThisDevice()
+        // The computer has revoked access even if the phone cannot update the Keychain yet.
+        refusedPairing()
+    }
     let store: MachineStore
     private let environment: AppEnvironment
     private let transport: any Transport
@@ -76,7 +109,7 @@ public final class MachineModel: Identifiable {
         id = saved.credentials.machineId
         ownName = saved.name
         host = URL(string: saved.credentials.address)?.host()?.split(separator: ".").first.map(String.init) ?? ""
-        self.client = client
+        pairedClient = client
         self.store = store
         self.transport = transport
         self.environment = environment
@@ -88,7 +121,7 @@ public final class MachineModel: Identifiable {
 
     /// Shows what the phone has, and then what the computer says, for as long as the app is on screen.
     public func start() {
-        guard loop == nil else { return }
+        guard loop == nil, reach != .unpaired, !ended else { return }
         loop = Task { await run() }
     }
 
@@ -104,12 +137,16 @@ public final class MachineModel: Identifiable {
     }
 
     public func networkChanged() async {
+        guard reach != .unpaired, !ended else { return }
         await stream?.retryNow()
         for conversation in conversations.values { await conversation.model?.networkChanged() }
     }
 
     /// For good: nothing of it goes on, and its file can be opened by another one or be deleted.
     func end() async {
+        ended = true
+        accessGeneration = UUID()
+        mixedGeneration = UUID()
         await stop()
         for conversation in conversations.values { await conversation.model?.end() }
         (transport as? NetworkTransport)?.close()
@@ -118,12 +155,13 @@ public final class MachineModel: Identifiable {
 
     private func run() async {
         if sessions.isEmpty, let known = try? await store.sessions() { sessions = known.filter { !$0.archived } }
+        guard !Task.isCancelled, reach != .unpaired, !ended else { return }
         let stream = ReconnectingStream(after: nil, clock: ContinuousClock(), backoff: environment.backoff) { [client] _ in try await client.openMachineStream() }
         self.stream = stream
         if Task.isCancelled { return }
         await stream.start()
         for await item in stream.items {
-            if Task.isCancelled { break }
+            if Task.isCancelled || reach == .unpaired { break }
             switch item {
             case .opened:
                 // What changes while this is read waits in the stream, so it is applied after.
@@ -138,11 +176,21 @@ public final class MachineModel: Identifiable {
     }
 
     private func lose(_ failure: MachineFailure) {
+        guard !ended, reach != .unpaired else { return }
         lastFailure = failure
         if failure == .unpaired {
             losing?.cancel()
             losing = nil
+            accessGeneration = UUID()
+            mixedGeneration = UUID()
             reach = .unpaired
+            questions = []
+            lastSettlement = nil
+            notice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(.unpaired, name))" : nil
+            outstandingAnswers = 0
+            onRefusal()
+            for entry in conversations.values { entry.model?.pairingRefused() }
+            if let stream { Task { await stream.stop() } }
         } else if reach.isHopeful {
             // Most breaks are over before anyone has to know. It counts from the first try that failed.
             reach = .connecting
@@ -159,6 +207,7 @@ public final class MachineModel: Identifiable {
     }
 
     private func found() {
+        guard !ended, reach != .unpaired else { return }
         losing?.cancel()
         losing = nil
         (reach, lastSeen) = (.online, environment.now())
@@ -166,6 +215,7 @@ public final class MachineModel: Identifiable {
 
     /// Everything anew. Who asks while that is under way gets the same.
     public func refresh() async {
+        guard !ended, reach != .unpaired else { return }
         if let refreshing { return await refreshing.value }
         let task = Task { await read() }
         refreshing = task
@@ -177,19 +227,29 @@ public final class MachineModel: Identifiable {
         defer { refreshing = nil }
         do {
             let info = try await client.machine()
+            guard !Task.isCancelled, !ended, reach != .unpaired else { return }
+            if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
             self.info = info
             if !info.name.isEmpty, info.name != ownName {
                 ownName = info.name
                 renamed()
             }
             let page = try await client.sessions()
-            let list = try await client.questions()
+            // A host that has session reading and writing may not have the questions route yet.
+            let list: QuestionList?
+            do {
+                list = try await client.questions()
+            } catch .refused(404, "not_found", _) {
+                list = nil
+            }
+            guard !Task.isCancelled, !ended, reach != .unpaired else { return }
             (next, hasMore) = (page.next, page.next != nil)
             // What is on later pages stays as it was.
             let oldest = page.next == nil ? nil : page.sessions.last?.lastActiveAt
             let ids = Set(page.sessions.map(\.id))
             sessions = sorted(page.sessions + sessions.filter { known in oldest.map { known.lastActiveAt < $0 } ?? false && !ids.contains(known.id) })
-            (questions, unreadable) = (list.questions.sorted { $0.seq < $1.seq }, page.unreadable + list.unreadable)
+            questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
+            unreadable = page.unreadable + (list?.unreadable ?? 0)
             found()
             refreshing = nil
             // Without a pause between them, or something newer would come in between and lose.
@@ -207,6 +267,24 @@ public final class MachineModel: Identifiable {
         (next, hasMore) = (page.next, page.next != nil)
         page.sessions.forEach(put)
         try? await store.save(page.sessions)
+    }
+
+    func refusedPairing() { lose(.unpaired) }
+
+    /// A network change alone cannot restore a refused pairing. Check the machine identity on an explicit retry.
+    func retryPairing() async -> Bool {
+        guard reach == .unpaired, !ended else { return false }
+        let generation = accessGeneration
+        guard let verified = try? await pairedClient.machine(), !Task.isCancelled, !ended,
+            generation == accessGeneration, reach == .unpaired else { return false }
+        accessGeneration = UUID()
+        info = verified
+        notice = nil
+        reach = .connecting
+        await refresh()
+        guard !ended, reach != .unpaired else { return false }
+        for entry in conversations.values { await entry.model?.resumeFeed() }
+        return !ended && reach != .unpaired
     }
 
     private func take(_ event: MachineEvent) async {
@@ -237,7 +315,10 @@ public final class MachineModel: Identifiable {
             questions.removeAll { $0.key == question.key }
             questions.append(question)
             questions.sort { $0.seq < $1.seq }
-        case .questionSettled(let key, _):
+        case .questionSettled(let key, let by):
+            if let question = questions.first(where: { $0.key == key }) {
+                lastSettlement = (identity(question), by)
+            }
             questions.removeAll { $0.key == key }
         case .other:
             break
@@ -258,11 +339,19 @@ public final class MachineModel: Identifiable {
 
     // MARK: Questions
 
+    @ObservationIgnored private var lastSettlement: (id: QuestionItem.ID, by: String?)?
+    @ObservationIgnored private var outstandingAnswers = 0
+
+    private func identity(_ question: Question) -> QuestionItem.ID {
+        QuestionItem.ID(question, pairing: accessGeneration, computer: name)
+    }
+
     public var questionItems: [QuestionItem] {
         questions.map { question in
             QuestionItem(
                 question: question, card: try? question.readCard(), machineId: id, machine: name,
-                session: question.sessionTitle ?? sessions.first { $0.id == question.sessionId }?.title ?? "A session")
+                session: question.sessionTitle ?? sessions.first { $0.id == question.sessionId }?.title ?? "A session",
+                id: identity(question))
         }
     }
 
@@ -270,30 +359,62 @@ public final class MachineModel: Identifiable {
     public private(set) var notice: String?
     public func forgetNotice() { notice = nil }
 
-    private func settle(_ key: String) {
-        if refreshing != nil { meanwhile.append(.questionSettled(key: key, by: nil)) }
-        questions.removeAll { $0.key == key }
+    private func pending(_ item: QuestionItem) -> Bool {
+        !ended && reach.isHopeful && item.machineId == id && item.machine == name
+            && questions.contains { $0.key == item.question.key && identity($0) == item.id }
+    }
+
+    private func settle(_ item: QuestionItem) {
+        guard pending(item) else { return }
+        if refreshing != nil { meanwhile.append(.questionSettled(key: item.question.key, by: nil)) }
+        questions.removeAll { identity($0) == item.id }
     }
 
     /// Says yes or no to what is on the card. Nil when it went through, or when nothing of the question is left and `notice`
     /// says why.
     public func answer(_ item: QuestionItem, yes: Bool, note: String? = nil) async -> String? {
+        guard item.id.pairing == accessGeneration else { return nil }
+        func alreadyAnswered(by: String?) -> String {
+            let who = by.map { $0 == "computer" || $0 == "human" ? " on \(name)" : " by \($0)" } ?? ""
+            return "\(item.session): this was answered already\(who), so your \(yes ? "yes" : "no") did not count."
+        }
         notice = nil
-        if isKeyGone { return "This phone has no key for \(name) any more. Pair it again." }
-        guard let choice = yes ? item.card?.allowOnce : item.card?.reject else { return "This question has to be answered on \(name)." }
+        if isKeyGone {
+            notice = "This phone has no key for \(name) any more. Pair it again."
+            return notice
+        }
+        guard pending(item) else {
+            notice = lastSettlement?.id == item.id ? alreadyAnswered(by: lastSettlement?.by)
+                : "\(item.session): this changed or was answered already on \(name). Check the current question."
+            return nil
+        }
+        guard let choice = yes ? item.card?.allowOnce : item.card?.reject else {
+            notice = "This question has to be answered on \(name)."
+            return notice
+        }
+        outstandingAnswers += 1
+        defer { if item.id.pairing == accessGeneration { outstandingAnswers -= 1 } }
         do {
-            let receipt = try await client.answer(item.question, with: choice, note: note, machine: name)
-            settle(item.question.key)
+            let receipt = try await client.answer(item.question, with: choice, note: note, machine: name) { [weak self] in
+                self?.pending(item) == true
+            }
+            guard item.id.pairing == accessGeneration else { return nil }
+            settle(item)
             if receipt.accepted { return nil }
-            let who = receipt.by.map { $0 == "computer" || $0 == "human" ? " on \(name)" : " by \($0)" } ?? ""
-            notice = "\(item.session): this was answered already\(who), so your \(yes ? "yes" : "no") did not count."
+            notice = alreadyAnswered(by: receipt.by)
             return nil
         } catch {
             // Someone may have answered meanwhile, and then the question is another one or gone.
+            guard item.id.pairing == accessGeneration else { return nil }
+            if case .refused(_, "card_changed", _) = error, lastSettlement?.id == item.id {
+                notice = alreadyAnswered(by: lastSettlement?.by)
+                return nil
+            }
             if case .refused = error { await refresh() }
+            guard item.id.pairing == accessGeneration else { return nil }
             let words = Words.of(error, name)
             notice = "\(item.session): \(words)"
-            if questions.contains(where: { $0.key == item.question.key && $0.card == item.question.card }) { return words }
+            if pending(item) { return words }
             return nil
         }
     }

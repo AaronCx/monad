@@ -320,6 +320,7 @@ import Testing
         try await eventually("a question") { app.questions.count == 1 }
         let question = app.questions[0]
         await studio.answerAtTheComputer(question.question.key, yes: false)
+        try await eventually("the computer settled the question") { app.questions.isEmpty }
         // The card is gone by then, so it is said elsewhere, and what it means for the person.
         #expect(await app.machines[0].answer(question, yes: true) == nil)
         #expect(app.notice?.contains("answered already on Studio, so your yes did not count") == true)

@@ -63,7 +63,12 @@ public final class AppModel {
         // A copy that cannot be opened is no reason to have no computer.
         let file = environment.folder?.appending(path: "\(saved.credentials.machineId).sqlite")
         guard let store = (try? MachineStore(file: file)) ?? (try? MachineStore()) else { return nil }
-        return MachineModel(saved, store: store, environment: environment)
+        guard let machine = MachineModel(saved, store: store, environment: environment) else { return nil }
+        machine.onRefusal = { [weak self, weak machine] in
+            guard let self, let machine, self.machine(machine.id) === machine else { return }
+            hits?.removeAll { $0.machineId == machine.id }
+        }
+        return machine
     }
 
     /// Two computers with the same name have to be told apart wherever something is allowed on one of them.
@@ -134,6 +139,7 @@ public final class AppModel {
         saved = all
         // The old one lets go of the file first, with what was written and not sent.
         if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) { await machines.remove(at: old).end() }
+        guard saved.contains(where: { $0.credentials == credentials }), machine(credentials.machineId) == nil else { throw NoKeychain() }
         guard let model = model(of: one) else { throw SigningFailure.unsignable }
         machines.append(model)
         nameApart()
@@ -148,13 +154,15 @@ public final class AppModel {
     /// Takes the phone off the computer, if it can be reached, and the computer off the phone in any case. Says when the
     /// computer still knows this phone.
     public func remove(_ machine: MachineModel) async -> String? {
+        guard self.machine(machine.id) === machine else { return nil }
         var problem: String?
         do {
-            try await machine.client.removeThisDevice()
+            try await machine.removeThisDevice()
         } catch MachineFailure.unpaired {
         } catch {
             problem = "\(machine.name) could not be told. Run \"monad device revoke\" there as well."
         }
+        guard self.machine(machine.id) === machine else { return nil }
         guard let all = try? savedNow().filter({ $0.credentials.machineId != machine.id }) else { return "The Keychain cannot be read now. Try it again." }
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { return "The Keychain did not take the change." }
         saved = all
@@ -163,8 +171,17 @@ public final class AppModel {
         hits = hits?.filter { $0.machineId != machine.id }
         nameApart()
         await machine.end()
-        if let folder = environment.folder { try? MachineStore.remove(folder.appending(path: "\(machine.id).sqlite")) }
+        if let folder = environment.folder, !saved.contains(where: { $0.credentials.machineId == machine.id }) {
+            try? MachineStore.remove(folder.appending(path: "\(machine.id).sqlite"))
+        }
         return problem
+    }
+
+    public func retry(_ machine: MachineModel) async {
+        guard self.machine(machine.id) === machine, machine.reach == .unpaired else { return }
+        await machine.stop()
+        guard self.machine(machine.id) === machine, await machine.retryPairing() else { return }
+        if isActive, self.machine(machine.id) === machine { machine.start() }
     }
 
     // MARK: What the list shows
@@ -178,7 +195,9 @@ public final class AppModel {
     /// Of all computers, whatever the filter says: a question waits for a person. The one that waits longest first. None of
     /// a computer that is out of reach, because it could not be answered.
     public var questions: [QuestionItem] {
-        machines.filter(\.reach.isHopeful).flatMap(\.questionItems).sorted { ($0.question.askedAt, $0.id) < ($1.question.askedAt, $1.id) }
+        machines.filter(\.reach.isHopeful).flatMap(\.questionItems).sorted {
+            ($0.question.askedAt, $0.machineId, $0.question.key) < ($1.question.askedAt, $1.machineId, $1.question.key)
+        }
     }
 
     /// Why an answer did not count, of any computer.

@@ -166,6 +166,10 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private let key: any DeviceKey
     private let transport: any Transport
     private let used = UsedNonces()
+    private var stillPaired: (@MainActor @Sendable () -> Bool)?
+    private var onRefusal: (@MainActor @Sendable () -> Void)?
+    private var stillPending: (@MainActor @Sendable () -> Bool)?
+    private var stillReviewed: (@MainActor @Sendable () -> Bool)?
 
     /// Without the token.
     public var description: String { "MachineClient(\(machineId))" }
@@ -180,6 +184,50 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         token = credentials.token
         self.key = key
         self.transport = transport
+    }
+
+    /// A view can outlive the pairing that opened it, even during a biometric prompt.
+    /// Narrow this copy only. A caller cannot remove a check already attached to the client.
+    public func whilePaired(
+        onRefusal: (@MainActor @Sendable () -> Void)? = nil, _ current: @escaping @MainActor @Sendable () -> Bool
+    ) -> Self {
+        var copy = self
+        let previous = stillPaired
+        copy.stillPaired = { current() && (previous?() ?? true) }
+        if let onRefusal {
+            let previousRefusal = self.onRefusal
+            // A narrower caller (such as a cancelled search) can discard data, but cannot
+            // suppress an actual refusal of the underlying pairing.
+            let installed = copy.stillPaired
+            copy.onRefusal = {
+                previousRefusal?()
+                if installed?() == true { onRefusal() }
+            }
+        }
+        return copy
+    }
+
+    /// Only an actual refusal from this pairing can invalidate it. A stale view also throws
+    /// "unpaired" locally, but must never invalidate a pairing the person has since restored.
+    private func refuse(_ status: Int, _ body: Data) async throws(MachineFailure) -> Never {
+        let failure = MachineFailure.refusal(status, body)
+        if failure == .unpaired { await onRefusal?() }
+        try await checkPairing()
+        throw failure
+    }
+
+    private func checkPairing(sending: Bool = false) async throws(MachineFailure) {
+        guard stillPaired != nil || stillPending != nil || stillReviewed != nil else { return }
+        let failure = await MainActor.run { () -> MachineFailure? in
+            if stillPaired?() == false { return .unpaired }
+            // The answer itself may settle the question before its receipt arrives.
+            if sending, stillPending?() == false {
+                return .refused(status: 0, code: "card_changed", message: "This question changed or was answered already.")
+            }
+            if sending, stillReviewed?() == false { return .unsigned("Review the outgoing message again.") }
+            return nil
+        }
+        if let failure { throw failure }
     }
 
     // MARK: Reading
@@ -289,7 +337,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// Answers a question with one of the choices of its card. "Always" is for the computer, so it is refused here already.
     /// `machine` is its name, for the person who confirms.
     public func answer(
-        _ question: Question, with choice: QuestionCard.Choice, note: String? = nil, machine: String? = nil
+        _ question: Question, with choice: QuestionCard.Choice, note: String? = nil, machine: String? = nil,
+        ifPending: (@MainActor @Sendable () -> Bool)? = nil
     ) async throws(MachineFailure) -> AnswerReceipt {
         guard choice.kind == .allowOnce || choice.kind == .rejectOnce else {
             throw .refused(status: 0, code: "always_refused", message: "Only the computer can allow or deny something for good.")
@@ -300,7 +349,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         }
         let isYes = choice.kind == .allowOnce
         let answer = Answer(choiceId: choice.id, cardSha256: SHA256.hex(Data(question.card.utf8)), note: isYes ? nil : note)
-        return try await signed(
+        var scoped = self
+        scoped.stillPending = ifPending
+        return try await scoped.signed(
             "POST", "sessions/\(segment(question.sessionId))/permissions/\(segment(question.key))", answer, nonce: question.nonce,
             reason: Self.reason(isYes, card, machine))
     }
@@ -471,6 +522,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let target = (url?.percentEncodedPath ?? "") + (url?.percentEncodedQuery.map { "?\($0)" } ?? "")
         let fields = SignedRequestFields(
             method: method, target: target, machineId: machineId, subjectId: deviceId, nonce: nonce, body: request.httpBody ?? Data())
+        try await checkPairing(sending: true)
         do {
             request.setValue(try await key.sign(fields, reason: reason), forHTTPHeaderField: "Monad-Signature")
         } catch {
@@ -481,6 +533,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     }
 
     private func open(_ path: String, _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+        try await checkPairing()
         var request = request("GET", path, query)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         // monadd gives a sign of life every 15 seconds.
@@ -500,13 +553,15 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
                     if said.count > 64 * 1024 { break }
                 }
             } catch {}
-            throw .refusal(head.statusCode, said)
+            try await refuse(head.statusCode, said)
         }
+        try await checkPairing()
         guard head.mimeType == "text/event-stream" else { throw .unreadable("not an event stream") }
         return body
     }
 
     private func reply(to request: URLRequest) async throws(MachineFailure) -> Data {
+        try await checkPairing(sending: true)
         let data: Data
         let head: HTTPURLResponse
         do {
@@ -514,7 +569,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         } catch {
             throw .unreachable(error.localizedDescription)
         }
-        guard (200..<300).contains(head.statusCode) else { throw .refusal(head.statusCode, data) }
+        guard (200..<300).contains(head.statusCode) else { try await refuse(head.statusCode, data) }
+        try await checkPairing()
         return data
     }
 
