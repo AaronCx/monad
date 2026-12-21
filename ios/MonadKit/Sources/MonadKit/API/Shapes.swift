@@ -259,6 +259,14 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         case title, tool, kind, command, folder, reason, changes, paths, choices, cut, missing
     }
 
+    /// What the app asks, in its own words: by what is on the card, because the kind is only what the agent calls it. A search
+    /// of the web is a fetch too, and has no address.
+    public var heading: String {
+        if command != nil { return "Run this command?" }
+        if changes?.isEmpty == false { return "Change this file?" }
+        return kind == .fetch && title.contains(/\bhttps?:\/\/[^\s\/]/.ignoresCase()) ? "Open this address?" : "Allow this?"
+    }
+
     /// Whether all that an answer would allow can be shown.
     public var isWhole: Bool { cut != true && missing == nil && !hasMore && hasCompleteAction }
 

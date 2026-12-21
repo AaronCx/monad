@@ -121,7 +121,7 @@ struct PermissionCard: View {
         #endif
         VStack(alignment: .leading, spacing: Look.Gap.medium) {
             if let card = item.card {
-                head(question(card), card.reason)
+                head(card.heading, card.reason)
                 subject(card)
                 if !card.isWhole { notWhole(card) }
                 ButtonPair {
@@ -160,7 +160,7 @@ struct PermissionCard: View {
         }
     }
 
-    private func head(_ title: LocalizedStringKey, _ reason: String?) -> some View {
+    private func head(_ title: String, _ reason: String?) -> some View {
         HStack(alignment: .top, spacing: Look.Gap.medium) {
             StateRing(.waiting, size: type.isAccessibilitySize ? 20 : 26)
             VStack(alignment: .leading, spacing: 2) {
@@ -170,15 +170,6 @@ struct PermissionCard: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if isBusy { ProgressView() } else if let waited { Text(waited).font(.fact).foregroundStyle(Look.waitsText) }
-        }
-    }
-
-    private func question(_ card: QuestionCard) -> LocalizedStringKey {
-        switch card.kind {
-        case .execute: "Run this command?"
-        case .edit: "Change this file?"
-        case .fetch: "Open this address?"
-        default: "Allow this?"
         }
     }
 
