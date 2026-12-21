@@ -103,7 +103,8 @@
  * entry an object: `toolCall` over the default one (an execute named Bash, its id "ask_1", "ask_2" and so on) and
  * `options` in place of allow, always and reject. The turn ends once all are answered, each answer said as
  * "<toolCallId>: <optionId or cancelled>". With "fake-agent:withdraw=<ms>" the agent takes all of them back after
- * that long ($/cancel_request), as claude-agent-acp does when Claude Code aborts a tool call, and goes on;
+ * that long ($/cancel_request), as claude-agent-acp does when Claude Code aborts a tool call, and goes on, and with
+ * "fake-agent:withdraw-at-file" it does so once a file named "withdraw" is in the session's folder;
  * "fake-agent:exit=<ms>" ends its process that long after it asked; "fake-agent:stop-after-denial" ends the turn
  * "cancelled" when an answer is no.
  *
@@ -671,6 +672,15 @@ async function askQuestions(cx: AgentContext, sessionId: string, text: string): 
   const withdrawn = new AbortController();
   if (withdrawAfter !== undefined) {
     setTimeout(() => withdrawn.abort(), withdrawAfter);
+  }
+  if (text.includes("fake-agent:withdraw-at-file")) {
+    const file = join(cwdBySession.get(sessionId) ?? "", "withdraw");
+    const look = setInterval(() => {
+      if (existsSync(file)) {
+        clearInterval(look);
+        withdrawn.abort();
+      }
+    }, 20);
   }
   if (exitAfter !== undefined) {
     setTimeout(() => process.exit(3), exitAfter);

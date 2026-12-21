@@ -185,9 +185,11 @@ describe("a question of a real session", () => {
 
   test("ends at once when the vendor takes it back, and when its process is killed", async () => {
     const [phone] = phones;
-    const taken = await start(phone, "fake-agent:withdraw=700 fake-agent:ask [{}]");
+    const taken = await start(phone, "fake-agent:withdraw-at-file fake-agent:ask [{}]");
     const [question] = await waitForQuestions(phone, taken);
     const client = await attach(taken, "terminal");
+    await waitFor(() => client.permissionRequests.length === 1, "the question at the client");
+    writeFileSync(join(folder, "withdraw"), "");
     await waitFor(() => client.settled.length === 1, "the client to be told");
     expect(client.settled).toEqual([{ sessionId: taken, questionKey: question?.key as string, by: null, message: "the agent took the question back" }]);
     expect((await answer(phone, question as Question, "allow")).json).toEqual({ accepted: false, by: null });

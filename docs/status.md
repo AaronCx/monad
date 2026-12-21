@@ -1,7 +1,7 @@
 # monad status
 
-Updated 2026-12-17: R1 after Unit 4; of the phone app, pairing, the engine of the app and reading have landed,
-writing is built and reviewed and its review's findings are fixed, and its screens are being built. The R1 brief and the app's brief are the plans; this file is where the work
+Updated 2026-12-21: R1 after Unit 4; of the phone app, pairing, the engine of the app, reading and writing have
+landed, questions from anywhere is built and waits for its review, and its screens are being built. The R1 brief and the app's brief are the plans; this file is where the work
 stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 
 # The phone app
@@ -17,8 +17,87 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 3b, writing | `app/writing` | reviewed twice, its findings fixed and checked again: see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
 | 6b, the screens | `app/screens` | being built and tested on simulators |
-| 4 | | Queue signature records available through the ordinary session API. Phone display pending. |
+| 4, questions from anywhere | `app/questions` | built, not reviewed yet: see below. Queue signature records landed before it (PR #61); the phone's display of both is pending |
 | 5, 7 to 10 | | not started |
+
+## Milestone 4: questions from anywhere
+
+Built 2026-12-21 on `app/questions`, from `e618a9e`. A permission question of any session reaches the command line as
+before and every paired phone: a phone lists the open ones, reads each as a card, and answers one with a signature
+over exactly that card. The first answer counts, wherever it comes from, and the others are told whose it was. A
+denial can carry words, which are the session's next message. Decision record 0014, section "Questions", has the
+design as built, the signed fields, who is named how, and the departures. The phone's screen for it is on
+`app/screens`; nothing under `ios/` changed here.
+
+### Gates
+
+Measured on the development Mac (bun 1.3.10, and 1.3.14 as on CI), one test file at a time.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 345 files |
+| `turbo run typecheck --concurrency=1 --force` | ok, 6 of 6 packages |
+| each new test file, on 1.3.10 and 1.3.14 | all pass: `open-questions` 23, `withdrawn-questions` 2, `app-card` 16, `app-questions` 22, `app-questions-monadd` 4, `app-questions` (protocol) 3, `question-elsewhere` 1 |
+| each changed one, on both | all pass: `app-units` 30, `app-server` 45, `app-writing` 19, `client` 13 (1 skip, as before), `native-run` 11 |
+| the tests of held questions, unchanged, on both | all pass: `held-questions` 15, `policy` 17 |
+| every other test file of the engine, the protocol, the backends, the daemon and the command line, on both | all pass; none of them changed |
+| 28 mutations of the guards (a second answer taken, another card, "always", a cut card, the folder, the number of another question, a signature unchecked, a revoked device, a key meant for the last question, and so on) | 27 caught. The other one, an id that names two choices, is refused twice: by the door and by the policy |
+| the whole suite in one run | not run here, by the rule for this Mac: CI runs it |
+
+### What landed
+
+- The engine (`policy.ts`, `session.ts`): a key for every request; the list of open questions; an answer by key through
+  the `settle` that a client's answer goes through; who settled what, told to every client that was asked and to
+  `SessionManager.observeQuestions`; a question that ends when its vendor takes it back or ends; `requestSeq` and
+  `deviceId` in `permission_resolved`; a cancel that says whose it was; a denial with words that goes on after a turn
+  the agent ends over it.
+- The backends: the vendor's `$/cancel_request`, the end of its connection or process, and the end of a native turn reach
+  the policy as one abort signal. `provider.ts` is untouched.
+- The door: `GET /app/v1/permissions`, `POST /app/v1/sessions/:id/permissions/:key` with a kind of authentication of its
+  own (`device+signature-on-question`), the card (`card.ts`), numbers bound to a question and kept replies
+  (`nonces.ts`), `question` and `question-settled` on the machine stream, two audit kinds, `questions-v1`.
+- The command line: a question that somebody else settled goes off the screen and says who did.
+- A phone's cancel needs a session it may write to, and has a limit of ten a minute per device.
+
+### Where the build departed from the contract
+
+Decision record 0014 ("Questions") lists them; in short: the log's `by` stays `human` for the computer, and a cancel
+there keeps its shape without `requestSeq`, because the tests of held questions pin both and pass unchanged; an
+answer to a settled question is a receipt with `accepted: false` and by whom, not an error; the second try of the
+phone's client, over a number from `POST /app/v1/challenge`, is refused, so the phone lists again first.
+`app-writing.test.ts` changed in the test that had a cancel work on every session a phone reads: it now asserts the
+refusal, by this milestone's contract. `app-server.test.ts` names the two new routes.
+
+### How it was verified
+
+- The test files above. In one process: a terminal and two phones asked at once, answered in every order, and twenty
+  times at the same moment, with one answer counted each time. Against a real monadd with the fake agent as its
+  vendor: a client over HTTP and two phones; a vendor that takes its question back; a vendor killed with two questions
+  open; a denial with words in a fix session whose turn the vendor ends over it; monadd killed with a question open,
+  after which an answer to it is refused with `question_gone`. `monad attach` as its own process dropped a question that
+  a phone answered, and took the next one.
+- Across versions, with the code of `e618a9e` itself (from `git archive`, in a scratch folder), one state directory and
+  real monadds: `e618a9e` made a session with an answered question, a paired phone and a folder; this version read
+  them, took a phone's answer with a note and was killed with a question open; `e618a9e` opened it again, read the
+  answers and ran the next turn; then this version again. The schema was the same at every step.
+
+### What a user of monad will notice
+
+A question on screen can go away by itself, with who answered it. A question whose agent is gone no longer waits.
+`monad ls` shows no session as waiting for one. Nothing else, until the phone has its screen.
+
+### Limits that remain
+
+- Not reviewed by anyone else yet; the brief asks for that before it merges.
+- Never run with the real `claude-agent-acp`: the shapes of its requests are read from 0.117.1's source, and the cards of
+  its tools are tested with requests written after it.
+- Never run on Windows or Linux; CI will tell.
+- A phone that is not on the network hears of nothing: notifications are milestones 6 and 9.
+- A card has no field for arguments, so those of an MCP tool are its `command`, as JSON, and those beside a command are
+  in its `title`. A `Write` over an existing file shows the new text only, as the agent sends it.
+- Settled questions are remembered for late answers in memory, the last 500; a later answer to an older one is
+  refused as gone.
+- An editor that ignores `$/cancel_request` goes on showing a question that is over; its answer changes nothing.
 
 ## Milestone 3b: writing
 
@@ -147,8 +226,8 @@ message still waits after the revocation, which was the first finding; it now as
 
 ### Review findings left for later
 
-- Cancel by token alone on every session a phone reads, and no rate limit on it: milestone 4, where answers and who
-  may act on a session are decided.
+- Cancel by token alone on every session a phone reads, and no rate limit on it: closed in milestone 4, which wants a
+  session the phone may write to, and at most ten a minute.
 - An older `monad gc` on this state directory: moving copies and chat folders where it does not look needs a move
   of the existing ones. Before milestone 6, the first build that makes copies for a person.
 - A start that crashed between its copy and its row leaves the copy and its branch (`monad/...`) unknown to gc:
@@ -187,8 +266,7 @@ New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packag
 - Never run on Windows or Linux; CI will tell. A Windows short name is tested on a fake file system only.
 - Never run with the real `claude-agent-acp`: its config options are those the research read in 0.117.1, played by
   the fake agent.
-- A phone's change of model or effort during a session, questions on the machine stream, and the native model lists
-  of local servers wait for milestones 4 and 5.
+- A phone's change of model or effort during a session and the native model lists of local servers wait for milestone 5.
 - The machine stream tells a change of `writable` or `project` only with the session's next change: registering or
   removing a folder is no change of a session.
 - Where the phone may no longer write, it reads a held queue but takes nothing back; the computer closes the session
@@ -938,14 +1016,15 @@ last held question used to leave an idle session reading `running`. Now it retur
 clears the runner in the same update, so recovery finds no interrupted turn. A live turn resumes
 as before. Reopening the vendor session to switch modes does not count as a turn.
 
-Two issues from that review remain open:
+Two issues from that review stayed open until milestone 4 of the phone app closed them ("Milestone 4:
+questions from anywhere"):
 
-- When the vendor process ends by itself while a client is asked, the question stays open, and comes
-  back when that client disconnects, until a cancel or the next answer. Ending it with every failed
-  turn would be wrong: a turn can fail while the vendor runs on, with a background task that still
-  waits for its answer.
-- The vendor adapter can withdraw a question (`$/cancel_request`), and monad ignores that: the question
-  stays open until it is answered or the turn is cancelled.
+- When the vendor process ended by itself while a client was asked, the question stayed open, and came
+  back when that client disconnected, until a cancel or the next answer. It now ends with the vendor's
+  connection or process, and not with a failed turn: a turn can fail while the vendor runs on, with a
+  background task that still waits for its answer.
+- The vendor adapter can withdraw a question (`$/cancel_request`), and monad ignored that. The question
+  now ends as cancelled at once.
 
 ### The CLI and `HTTP_PROXY` (after the unit, branch `r1/cli-proxy`)
 

@@ -1,12 +1,13 @@
 # 0014: The app door: a listener of its own, device tokens and signed requests
 
-Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading") and what it writes the same
-day (milestone 3b, "Writing")
+Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading"), what it writes the same
+day (milestone 3b, "Writing") and the questions it answers on 2026-12-21 (milestone 4, "Questions")
 Status: accepted
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
 0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
 Milestone 3a fills the door with what a paired phone reads: the section "Reading" below. Milestone 3b adds what it
-writes: the section "Writing".
+writes: the section "Writing". Milestone 4 adds the questions of every session and a signed answer to one: the
+section "Questions".
 
 ## Question
 
@@ -120,15 +121,17 @@ The app listener, and nothing else:
 | `GET /app/v1/sessions/:id/queue` | device | The messages that wait for the turn to end (milestone 3b) |
 | `GET /app/v1/sessions/:id/queue?signatures=true` | device | The same queue with a signature flag per message (`queue-signatures-v1`) |
 | `DELETE /app/v1/sessions/:id/queue/:promptId` | device | Take a waiting message back (milestone 3b) |
-| `POST /app/v1/sessions/:id/cancel` | device | End the running turn (milestone 3b) |
+| `POST /app/v1/sessions/:id/cancel` | device | End the running turn, where the phone may write, ten times a minute at most (milestones 3b and 4) |
 | `POST /app/v1/sessions/:id/close` | device | Close the session, where the phone may write (milestone 3b) |
+| `GET /app/v1/permissions` | device | Every question that waits for a person, each with its one-time number (milestone 4) |
+| `POST /app/v1/sessions/:id/permissions/:key` | device+signature-on-question | The answer to one question (milestone 4) |
 
 The two pairing routes exist only while a pairing is live and are 404 otherwise. `GET /app/v1/machine`
 answers `{id, name, platform, version, capabilities, backends}`: the machine id, the name from `app.json` or the host
 name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`, `stream-v1`,
 `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b `start-v1`,
-`prompt-v1` and `projects-v1`, and for queue inspection `queue-signatures-v1`) so that an app can ask an older
-monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing").
+`prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, and from milestone 4 `questions-v1`) so
+that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing").
 Nothing about accounts, paths or sessions.
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
@@ -232,11 +235,13 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
 - ECDSA P-256 with SHA-256; the signature is raw r||s, 64 bytes (CryptoKit's `rawRepresentation`), base64url.
 - A nonce comes from `POST /app/v1/challenge` or from an answer that names one. It is bound to its device (or
   pairing), lives 60 seconds and works once: presenting it spends it, also when the signature is wrong and
-  whoever presents it. At most 8 are open per device; a new one pushes out the oldest.
+  whoever presents it. At most 8 are open per device; a new one pushes out the oldest. One that came with a question
+  is bound to that question too, and lives longer (section "Questions").
 - `verifySignedRequest` (`apps/daemon/src/app/signature.ts`) is called only by the dispatcher, for a route
   declared `"pairing+signature"` or `"device+signature"`. The contract named three kinds; a fourth,
   "pairing+signature", exists because the token request is signed by the pairing's key before any device
-  exists, and it must go through the same dispatcher step rather than a handler's own call.
+  exists, and it must go through the same dispatcher step rather than a handler's own call. An answer has a sixth,
+  `"device+signature-on-question"`, checked there by `verifySignedAnswer` (section "Questions").
 
 ## Failures, revocation, streams (contract 4, 8)
 
@@ -363,8 +368,8 @@ for each of the 200 newest sessions that are not archived, then a `session` when
 second for one session and always with its last state, and `session-gone` with `{"id"}` when one is archived. One
 observer of the manager (`SessionManager.observe`) feeds all machine streams, and each summary is computed once
 for all of them (`MachineFeed`). A stream that opens while a change waits to be told gets that session's next
-news whatever the others were told last, so the others may hear the same summary twice. Questions come in
-milestone 4.
+news whatever the others were told last, so the others may hear the same summary twice. Since milestone 4 it also
+says each question that waits, and that it was settled (section "Questions").
 
 **The search.** `GET /app/v1/search?q=&limit=` (30 by default, 100 at most, `q` up to 4,096 characters, of which
 the search reads 1,000): first the sessions whose title has every word of the query at the start of one of its
@@ -507,9 +512,12 @@ The plain GET and successful DELETE keep `QueueSchema`. The snapshot and live `q
 A client should repeat the opted-in GET on changes and identify messages by session and prompt id. Without the
 capability, use plain GET and show signature status as unknown.
 
-**Cancel and close.** `POST .../cancel {}` ends the running turn, a question open in it included, which is settled
-as a cancel settles it, and holds the queue; it works on every session a phone reads, because it only stops, and
-changes nothing of a closed one, nor of one whose turn another live monadd runs (below). `POST .../close {}` is
+**Cancel and close.** `POST .../cancel {}` ends the running turn, every question open in it included, which is settled
+as a cancel settles it, in the device's name, and holds the queue. It changes nothing of a closed session, nor of one
+whose turn another live monadd runs (below). Since milestone 4 it needs a session the phone may write to
+(`not_writable`), and a device has ten a minute (`CANCELS_PER_MINUTE`, then 429 `too_many_cancels`): it is not signed,
+and in milestone 3b it worked on every session a phone reads, so a stolen token could stop any work, and every
+question with it, as often as it liked. `POST .../close {}` is
 refused (`not_writable`) where the phone may not write; closing a closed session changes nothing. A close refuses
 messages (`session_closed`) from the moment it begins, while the vendor still exits, and a turn that ends after it
 leaves the session closed. Both answer the summary.
@@ -577,11 +585,135 @@ could not work as written:
   monad's state directory except a worktree there.
 - A copy's branch has six hex digits of the session id after its short name, so two copies of one title never
   share a branch.
-- Cancel works on every session a phone reads; only close needs `writable`. Withdrawing a message needs `writable`.
+- Withdrawing a message needs `writable`, as closing does, and since milestone 4 a cancel.
 - A start that fails at the backend closes the session it made, and repeats get the same refusal.
 - The queue goes on when a person sends something or takes a waiting message back; there is no route to release it
   otherwise. In fix mode a withdrawal, which the phone does not sign, does not release it: a signed message does.
 - A prompt from the command line on a held queue runs first; the queue goes on once its turn has ended well.
+
+## Questions (milestone 4)
+
+A question reaches everyone: the command line or editor that is attached is asked as before, and every paired phone
+can read it and answer it, signed. The first answer counts, whoever gives it, and the others learn whose it was. The
+shapes are in `packages/protocol/src/app-questions.ts`, named as the phone's `Shapes.swift` names them (`Question`,
+`QuestionCard`, `Answer`, `AnswerReceipt`), and a test compares them with that file.
+
+**A question of its own.** The policy (`packages/engine/src/policy.ts`) routes a permission request to one attached
+client at a time, or holds it; that stays as it is. Beside it, every request has a key, a random UUID that never comes
+again, also after a restart, which monadd puts into the request's `_meta["monad.sh/questionKey"]`: so it stands in the
+log's `permission_requested` and in the request a client gets. `questions()` lists every open one, asked or held,
+Claude's and the native loop's; `answer(key, optionId, by)` settles one through the same private `settle` that a
+client's answer goes through, so there is one place where a question ends by an answer, and the first one there wins.
+An answer by key can only be one that the request offers, under an id that names one option, of the kind `allow_once`
+or `reject_once`. A phone is never asked: it reads, so one that goes away changes nothing.
+
+**The list.** `GET /app/v1/permissions` answers `{"questions": [...]}`, oldest first, of every session, also of one
+outside the registered folders (reading is what a paired phone may do). Each has `key`, `sessionId`, `sessionTitle`,
+`seq` and `askedAt` (of its `permission_requested`), `card` and `nonce`.
+
+**The card** is a JSON text, and that text, byte for byte, is what the phone shows and what an answer is about.
+`questionCard` (`apps/daemon/src/app/card.ts`) makes it from the request and the session's folder alone, so the same
+question gives the same text every time. Its fields are those the phone knows, no other, because the phone allows
+nothing on a card that has a field it cannot show:
+
+| Field | What |
+|---|---|
+| `title`, `kind` | the agent's own; after the title, as JSON, any argument that has no other place (`Bash {"run_in_background":true}`, `Edit a.ts {"replace_all":true}`) |
+| `tool` | the tool's name, where every field that names it agrees (`permissionToolNameTrusted`) |
+| `command` | the command of a shell call; the plan of a plan approval; for any other call without a change, its arguments as JSON |
+| `folder` | where the session works |
+| `reason` | what the agent says it is for, and any text of the call that is not on the card yet |
+| `changes` | the diffs of the call, or, for monad's own file tools, the change that their arguments describe |
+| `paths` | the places it names |
+| `choices` | every option with its kind, in the agent's order, "always" too: the phone shows no button for it |
+| `cut` | the card is a part of the question |
+| `missing` | what is not on it, in words |
+
+Texts go out exactly: an invisible or a bidirectional character stays, and the phone makes it visible. A card holds
+at most 256 KB. A larger one is cut, its texts and lists, never the id of a choice, and says `cut` and how many
+characters and entries are gone. `missing` alone says that the question holds something a card has no place for: a
+picture, a name of the tool that disagrees with itself, an option that cannot be read, half of a character, nothing to
+say at all. Neither can be allowed from a phone; both can be denied.
+
+**The numbers.** The nonce of a question (`NonceBook`) is bound to the device, to that question and, through the signed
+text, to the machine. It lives 15 minutes, because a person reads first, and is spent by any use. No other number
+answers a question, one of `POST /app/v1/challenge` included, and it signs nothing else. Every list and every stream
+gives a new one; a device holds four for each open question, the newest, so a phone that lists again and again makes
+nothing grow, and pushes none of its other numbers out.
+
+**The answer.** `POST /app/v1/sessions/:id/permissions/:key {"choiceId", "cardSha256", "note"?}`. The signature is the
+one of every signed request, so what it covers is, line by line: `monad-app-v1`, `POST`, the path with the session's id
+and the question's key, the machine id, the device id, the number of that question, and the SHA-256 of the body, which
+holds the choice, the SHA-256 of the card and the note. In this order, in one step with nothing in between:
+
+1. The key must be one that waits, or was settled lately, in that session: otherwise 410 `question_gone`. After a
+   restart of monadd that is every question from before.
+2. The signature (401 `signature_invalid`), and its number (401 `nonce_refused`), which is told apart, so that the
+   phone shows the question again rather than asking for a second fingerprint over the same number.
+3. Settled already: 200 with `{"accepted": false, "by"}`. `accepted` is true when it was this device, with this choice.
+4. `Projects.writable`, asked now: 403 `not_writable`.
+5. The card is made again from the question that waits: another SHA-256 is 409 `card_changed`.
+6. The choice: not on the card, or an id that names two: 400 `choice_unknown`. Of a kind "always": 403
+   `always_refused`. A yes to a card that is cut or lacks something, or a kind monad does not know: 403
+   `needs_computer`. A note with a yes: 400 `invalid_request`.
+7. The audit (`question_answered`: device, session, question, its number in the log, choice, kind, the card's hash),
+   then the policy. An answer that changed nothing is in the audit too (`answer_refused`, with why).
+
+The answer is `{"accepted": true, "by": "this"}`. The same signed request again, its number and signature the same,
+gets the answer it got, a refusal included, and does nothing: the reply is kept with the spent number for 15 minutes,
+at most 32 for a device. A revoked device gets 401 before any of this, also when it was revoked while its answer was
+on its way.
+
+**A denial with words.** The note goes to the session as a message of that device, as if it had sent it signed: with an
+id of its own, exactly once, behind the messages that wait already, also in fix mode. An agent can end its turn over a
+denial (`claude-agent-acp` does for a plan), and a turn that ends so holds the queue; not after a denial with words,
+which are the person's decision about how to go on. A cancel after it still holds. When 20 messages wait already, the
+whole answer is refused (`queue_full`), so that the person knows before anything is denied.
+
+**The machine stream** says `question` with a `Question` as one is asked, `question-settled` with `{"key", "by"}` as it is
+settled, and every open question when a stream opens, after `hello`, the sessions and the queues. Those that were
+there are sent one by one as the connection has room and do not count against the stream's 1 MiB, because five cards
+can be larger than that; what comes meanwhile waits behind them. The session's summary (`openQuestions`, `state`)
+follows.
+
+**Who answered**, wherever it is said:
+
+| By whom | `permission_resolved.by` | `AnswerReceipt.by`, `question-settled.by` |
+|---|---|---|
+| a person at the computer, by an answer or a cancel | `human` | `computer` |
+| a paired device, by an answer or a cancel | its name, with `deviceId` | its name; `this` in a receipt to itself |
+| nobody: the agent took it back, or its process ended | `agent`, with `message` | `null` |
+| a policy of monad's | `policy:interactive`, `policy:review`, `policy:fix` | never asked |
+
+The contract has `computer` in the log as well. The log keeps `human`, which it has said since the first version and
+which the tests of held questions pin; the phone reads both as the computer. A device whose name is one of these words,
+in any case, is written `phone "computer"`, and `deviceId` says which it was whatever its name.
+`permission_resolved` also carries `requestSeq`, the number of the request it resolves, because two requests can
+name one tool call. The one exception, for the same tests: a cancel at the computer, which settles every question of
+the session at once, has it only where its tool call does not name one question.
+
+**A window that still shows it.** When somebody else settles a question, monadd sends each client that was asked
+`_monad.sh/question_settled` (`{sessionId, questionKey, by, optionId?, message?}`) and cancels its request the way ACP has
+it, with `$/cancel_request`. monad's command line takes the question off the screen, says "answered by Pocket: No", and
+goes on; a key pressed within 0.7 seconds of that is not taken as the answer to the next question. When its own answer
+was the later one it says so. An editor gets the cancelled request, which is what the protocol offers.
+
+**When nobody waits for the answer.** A vendor that takes its request back (`$/cancel_request`, as `claude-agent-acp` does
+when Claude Code aborts a call) or whose process ends settles its questions as cancelled at once, and everyone is
+told; so does a native turn that ends. Only the questions of that process: another one's stay. This closes the two
+findings that the held questions had left open (docs/status.md).
+
+**Not there:** an answer for good, a rule, an allow list, a change of mode. The routes take a choice for once and
+nothing else.
+
+**Where this departs from the milestone's contract:**
+
+- `by` in the log is `human` for the computer, and a cancel there mostly has no `requestSeq` (above).
+- A question that is settled already is answered 200 with `accepted: false`, not refused with an error: the phone reads
+  who was first from the receipt.
+- The phone's code asks `POST /app/v1/challenge` for a number once a question's is used up, and signs again. By the
+  contract such a number answers no question, so that second try is refused (`nonce_refused`), the phone lists again,
+  and the person answers with the number of the new list.
 
 ## The command line (`monad device`)
 
@@ -674,6 +806,9 @@ could not work as written:
   git settings; the native shell a short list and `TERM=dumb`), and a variable added for it could be
   removed by the agent it is meant to stop. The person who types the digits stays the lock.
 
+- **What the agent says about itself.** A card shows the request as the agent sent it. A title or a reason can mislead,
+  and a command can do more than it seems to; the command, the change and the arguments are what runs. A write that
+  replaces a file is shown as the agent sends it, which for Claude is the new text without the old.
 - **A registered folder is the person's own code.** A session a phone starts directly in it is trusted, as `monad run`
   there would be: the vendor loads the folder's own settings, hooks and `.mcp.json`. A copy and a chat are untrusted.
   A phone with a token can send messages to such interactive sessions, which then run only what needs no question
@@ -751,6 +886,17 @@ could not work as written:
   `app-writing-monadd.test.ts` (a real monadd and the fake agent: the idle end and the wake, a crash in a turn with a
   queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
   phone's field names).
+- Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with
+  a terminal and two phones, who is told, a vendor that takes a question back or ends, a cancel, the words of a denial,
+  a log of e618a9e and back), `packages/backends/test/withdrawn-questions.test.ts` (the same with the fake agent's own
+  process), `packages/protocol/test/app-questions.test.ts` (the shapes against `Shapes.swift`),
+  `apps/daemon/test/app-card.test.ts` (every kind of call, what is missing, what is cut), `app-units.test.ts` (the numbers
+  of questions, the kept replies), `app-questions.test.ts` (both routes and the stream: the orders of answering, 20
+  races, another card, another question's, session's, device's or machine's signature, replays, a restart, a
+  revocation and a folder removed in between, "always", cut cards, notes in both modes, the cancel's limit),
+  `app-questions-monadd.test.ts` (a real monadd, the fake agent, a client and two phones, a vendor killed, a monadd
+  killed), `apps/cli/test/client.test.ts`, `question-elsewhere.test.ts` and `native-run.test.ts` (the command line that
+  drops a question).
 - `apps/cli/test/qr.test.ts`: the encoder against python-qrcode's matrices, its choices, the drawing read
   back module by module.
 - `apps/cli/test/device-expose.test.ts`: `expose` and `unexpose` against a fake tailscale program
@@ -767,8 +913,10 @@ could not work as written:
   measured during a turn;
 - Bun resolves `..` after links in `realpathSync.native`, or the phone needs a folder spelled with one;
 
-- a route of D4 arrives (answers, starts, fix messages): it is declared `"device+signature"` and its signed
-  fields are written down here;
+- another route needs a signature: it is declared with its kind, and its signed fields are written down here;
+- the phone's card gets a field for arguments, or for text that is not the agent's reason: then they leave the title
+  and the command; the phone knows a card's fields one by one, so its app has to come first;
+- an adapter newer than 0.117.1 is pinned: which fields a permission request has, and which are texts;
 - App Attest is added, or a key kind other than the two;
 - Bun applies `headersTimeout`, or the listener gets a client other than `tailscale serve`;
 - Tailscale changes what `serve` adds or strips (`Tailscale-User-Login`, `Tailscale-Funnel-Request`, Host),

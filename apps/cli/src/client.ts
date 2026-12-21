@@ -152,7 +152,7 @@ export function describeSessionStartError(error: unknown): string {
 type InputState = "idle" | "turn" | "permission";
 
 /** How long a question that was withdrawn waits to hear who settled it: the two come on different streams. */
-const WHO_SETTLED_IT_MS = 400;
+const WHO_SETTLED_IT_MS = 1500;
 /** A key pressed this soon after a question went away was meant for that one, never for the next. */
 const STRAY_KEY_MS = 700;
 /** How many questions are remembered, those that wait aside, to say when an answer came too late. */
