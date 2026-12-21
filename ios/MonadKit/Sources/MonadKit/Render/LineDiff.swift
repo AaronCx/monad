@@ -13,10 +13,14 @@ public struct LineDiff: Hashable, Sendable {
 
     public struct Hunk: Hashable, Sendable, Identifiable {
         public var lines: [Line]
+        /// How many lines before it, from the last hunk or the beginning, are on both sides and not here.
+        public var leftOut = 0
         public var id: Int { lines.first.map { ($0.old ?? 0) * 2 + ($0.new ?? 0) } ?? 0 }
     }
 
     public private(set) var hunks: [Hunk] = []
+    /// The same after the last one.
+    public private(set) var leftOutAtEnd = 0
     /// Without the old text all lines are new, as in a file that was not there.
     private let isOldKnown: Bool
     public private(set) var added = 0
@@ -90,12 +94,23 @@ public struct LineDiff: Hashable, Sendable {
                 all[index].new = all[index].new.map { $0 + skipped }
             }
         }
-        hunks = Self.hunks(of: all, context: context)
+        hunks = Self.hunks(of: all, context: context, leftOut: max(0, start - context))
+        leftOutAtEnd = before.count - hunks.reduce(0) { $0 + $1.leftOut + $1.lines.count { $0.kind != .added } }
     }
 
     /// For a card, above the lines. An empty old text is a known one.
     public var aboutOldText: String? {
         isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
+    }
+
+    /// For a card, before the hunk with this index, or after the last one.
+    public func aboutLeftOut(before index: Int) -> String? {
+        let count = index < hunks.count ? hunks[index].leftOut : leftOutAtEnd
+        if count == 0 { return nil }
+        let place = hunks.isEmpty ? "" : index == 0 ? " above" : index < hunks.count ? " in between" : " below"
+        return count == 1
+            ? "1 line\(place) is not shown, \(changesLineEnds ? "its text" : "it") stays as it is."
+            : "\(count) lines\(place) are not shown, \(changesLineEnds ? "their text stays as it is" : "they stay as they are")."
     }
 
     /// What the letters do not show, in words.
@@ -173,20 +188,26 @@ public struct LineDiff: Hashable, Sendable {
         return lines
     }
 
-    private static func hunks(of lines: [Line], context: Int) -> [Hunk] {
+    /// `leftOut`: how many lines there are before these.
+    private static func hunks(of lines: [Line], context: Int, leftOut: Int) -> [Hunk] {
         let changes = lines.indices.filter { lines[$0].kind != .same }
         guard let first = changes.first else { return [] }
         var hunks: [Hunk] = []
         var (start, end) = (max(0, first - context), first)
+        var gap = leftOut + start
+        func add() {
+            hunks.append(Hunk(lines: Array(lines[start...min(lines.count - 1, end + context)]), leftOut: gap))
+        }
         for index in changes.dropFirst() {
             // Where nothing would be left out between them, two are one.
             if index - end > 2 * context + 1 {
-                hunks.append(Hunk(lines: Array(lines[start...min(lines.count - 1, end + context)])))
+                add()
+                gap = index - end - 2 * context - 1
                 start = index - context
             }
             end = index
         }
-        hunks.append(Hunk(lines: Array(lines[start...min(lines.count - 1, end + context)])))
+        add()
         return hunks
     }
 }

@@ -301,6 +301,45 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect((accents.added, accents.removed) == (1, 1))
     }
 
+    /// What an answer covers and the card does not show is said, with how much it is.
+    @Test func linesThatAreLeftOutAreCounted() {
+        let old = (1...40).map(String.init).joined(separator: "\n") + "\n"
+        func words(_ new: String) -> [String?] {
+            let diff = LineDiff(from: old, to: new)
+            return (0...diff.hunks.count).map(diff.aboutLeftOut)
+        }
+        #expect(words(old.replacing("\n20\n", with: "\nx\n")) == [
+            "16 lines above are not shown, they stay as they are.", "17 lines below are not shown, they stay as they are.",
+        ])
+        #expect(words(old.replacing("\n5\n", with: "\nx\n").replacing("\n36\n", with: "\ny\nz\n")) == [
+            "1 line above is not shown, it stays as it is.", "24 lines in between are not shown, they stay as they are.",
+            "1 line below is not shown, it stays as it is.",
+        ])
+        #expect(words(old.replacing("\n4\n", with: "\nx\n").replacing("\n37\n", with: "\n")) == [
+            nil, "26 lines in between are not shown, they stay as they are.", nil,
+        ])
+        // Of lines that end otherwise only the text stays.
+        #expect(words(old.replacing("\n20\n", with: "\nx\n").replacing("\n2\n", with: "\n2\r\n")) == [
+            "16 lines above are not shown, their text stays as it is.", "17 lines below are not shown, their text stays as it is.",
+        ])
+        #expect(words(old.replacing("\n", with: "\r\n")) == ["40 lines are not shown, their text stays as it is."])
+        #expect(words(old) == ["40 lines are not shown, they stay as they are."])
+        #expect(words("") == [nil, nil])
+    }
+
+    /// Everything that is on both sides is on the card or counted.
+    @Test(arguments: 1...30) func leavesNothingOutInSilence(seed: UInt64) {
+        var dice = Dice(state: seed)
+        let old = (0..<Int.random(in: 1...60, using: &dice)).map { "\($0)" }
+        let new = old.map { Int.random(in: 0...15, using: &dice) == 0 ? "x\($0)" : $0 }
+        for context in 0...3 {
+            let diff = LineDiff(from: old.joined(separator: "\n"), to: new.joined(separator: "\n"), context: context)
+            let shown = diff.hunks.flatMap(\.lines).count { $0.kind != .added }
+            #expect(shown + diff.hunks.map(\.leftOut).reduce(diff.leftOutAtEnd, +) == old.count)
+            #expect(diff.hunks.dropFirst().allSatisfy { $0.leftOut > 0 })
+        }
+    }
+
     /// Only new lines look like adding to a file, also where they replace all of it.
     @Test func anOldTextThatIsNotKnownIsSaid() throws {
         func words(_ change: String) throws -> String? {

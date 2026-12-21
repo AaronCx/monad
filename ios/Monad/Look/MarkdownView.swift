@@ -152,11 +152,19 @@ struct DiffView: View {
     private var lines: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(diff.hunks.enumerated()), id: \.offset) { index, hunk in
-                if index > 0 { Text(verbatim: "  \u{22EF}").font(.code).foregroundStyle(Look.quiet).padding(.vertical, 2) }
+                if wraps { leftOut(before: index) } else if index > 0 { Text(verbatim: "  \u{22EF}").font(.code).foregroundStyle(Look.quiet).padding(.vertical, 2) }
                 ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in row(line) }
             }
+            if wraps { leftOut(before: diff.hunks.count) }
         }
         .padding(.vertical, Look.Gap.hair)
+    }
+
+    /// An answer to a question is also about the lines that are not here.
+    @ViewBuilder private func leftOut(before index: Int) -> some View {
+        if let words = diff.aboutLeftOut(before: index) {
+            Text(words).font(.caption).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.small).padding(.vertical, 2)
+        }
     }
 
     private func row(_ line: LineDiff.Line) -> some View {

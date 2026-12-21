@@ -606,6 +606,8 @@ final class Counter: Transport, @unchecked Sendable {
         #""kind":"edit","command":"echo example","#,
         #""kind":"edit","command":" ","changes":[{"path":"a","new":"b"}],"#,
         #""command":"echo example","changes":[],"#,
+        #""kind":"edit","changes":[{"path":"a","old":"b","new":"b"}],"#,
+        #""command":"echo example","changes":[{"path":"a","old":"b","new":"c"},{"path":"a","old":"","new":""}],"#,
         #""command":"echo example","changes":[{"path":"a","new":"b"},{"path":" ","new":"c"}],"#,
         #""command":"echo example","paths":["a"," "],"#,
         #""kind":null,"#, #""command":null,"#, #""changes":null,"#, #""paths":null,"#,

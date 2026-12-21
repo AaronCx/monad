@@ -267,7 +267,7 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         func isBlank(_ text: String) -> Bool { Exact.shown(text).allSatisfy(\.isWhitespace) }
         guard !isBlank(title), !isBlank(folder) else { return false }
         if let command, isBlank(command) { return false }
-        if let changes, changes.isEmpty || changes.contains(where: { isBlank($0.path) }) { return false }
+        if let changes, changes.isEmpty || changes.contains(where: { isBlank($0.path) || $0.changesNothing }) { return false }
         if let paths, paths.contains(where: isBlank) { return false }
 
         switch kind {
@@ -319,6 +319,11 @@ public struct QuestionCard: Codable, Hashable, Sendable {
             && (card["choices"]?.array ?? []).allSatisfy { has($0, only: ["id", "name", "kind"]) }
             && choices.allSatisfy { choiceKinds.contains($0.kind) }
     }
+}
+
+extension FileChange {
+    /// Both texts are the same bytes. There is nothing to see in it, so nobody can say what a yes would do.
+    public var changesNothing: Bool { old.map { $0.utf8.elementsEqual(new.utf8) } ?? false }
 }
 
 extension Question {

@@ -281,7 +281,9 @@ struct PermissionCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(
                     card.hasMore ? "This version of the app cannot show all of it. It can be allowed on \(machine)."
-                        : card.cut == true || card.missing != nil ? "Too long to show whole. It can be allowed on \(machine)." : "It does not say what it is about. It can be allowed on \(machine).")
+                        : card.cut == true || card.missing != nil ? "Too long to show whole. It can be allowed on \(machine)."
+                        : card.changes?.contains(where: \.changesNothing) == true ? "The old and the new text of a change are the same. It can be allowed on \(machine)."
+                        : "It does not say what it is about. It can be allowed on \(machine).")
                 if let missing = card.missing { Text("Not shown: \(Exact.shown(missing))").foregroundStyle(Look.quiet) }
             }
         } icon: {
