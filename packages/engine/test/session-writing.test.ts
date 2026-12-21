@@ -951,6 +951,42 @@ describe("a session another monadd runs", () => {
   });
 });
 
+describe("two monadds that both run a turn of one session", () => {
+  test("each cancel reaches its own turn, and never clears the other's claim", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const alive = (pid: number) => pid === 4242 || pid === 5151;
+    const first = open(dbPath, { pid: 4242, processAlive: alive });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(id, message("first"));
+    await until(() => first.backends[0]?.turns.length === 1, "the first monadd's turn");
+    const second = open(dbPath, { pid: 5151, processAlive: alive });
+    second.manager.submit(id, message("second"));
+    await until(() => second.backends[0]?.turns.length === 1, "the second monadd's turn");
+    second.store.writing.enqueue(id, message("queued"));
+    const claim = second.store.sessionRun(id);
+    expect(claim).toMatchObject({ status: "running", pid: 5151 });
+
+    await first.manager.cancel(id);
+    expect(first.backends[0]?.cancels).toBe(1);
+    expect(second.backends[0]?.cancels).toBe(0);
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+    expect(second.store.writing.held(id)).toBe(false);
+
+    // The cancelled turn ends in the first one: the second one's still runs.
+    first.backends[0]?.turns[0]?.end("cancelled");
+    await until(() => first.store.replayKinds(id, ["turn_ended"]).length === 1, "the cancelled turn");
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+    // Nothing of its own is left to cancel there.
+    await first.manager.cancel(id);
+    expect(first.backends[0]?.cancels).toBe(1);
+
+    await second.manager.cancel(id);
+    expect(second.backends[0]?.cancels).toBe(1);
+    second.backends[0]?.turns[0]?.end("cancelled");
+    await until(() => second.store.get(id)?.status === "idle", "the second monadd's turn ending");
+  });
+});
+
 describe("the idle end", () => {
   test("ends an idle vendor process, keeps the session, and the next message wakes it", async () => {
     const { store, manager, backends, starts } = open(join(newDir(), "monad.db"), { idleEndMs: 40 });

@@ -1296,14 +1296,16 @@ export class SessionManager {
   }
 
   /**
-   * Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. A
-   * turn that another live monadd runs on the same state directory is not this one's: nothing changes.
+   * Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. The
+   * turn that this process runs is always reached. The row may be another live monadd's all the same, one on this
+   * state directory that wrote it since: its claim and its queue stay as they are.
    */
   async cancel(id: SessionId): Promise<void> {
     const session = this.live.get(id);
     const run = this.store.sessionRun(id);
     if (!run || run.status === "closed") return;
-    if (run.pid !== null && !this.store.ownsRun(run, this.pid)) {
+    const ours = run.pid === null || this.store.ownsRun(run, this.pid);
+    if (!ours && !session?.promptLock.held) {
       // An abandoned turn has no local backend to cancel. Never direct this cancel to its successor.
       if (this.runnerStopped(run)) this.finishRun(id, run, "abandonedCancel");
       return;
@@ -1311,7 +1313,7 @@ export class SessionManager {
     if (session?.promptLock.held) {
       session.cancelled = true;
     }
-    if (this.store.writing.queueLength(id) > 0) {
+    if (ours && this.store.writing.queueLength(id) > 0) {
       this.holdQueue(id, run);
     }
     try {
@@ -1320,7 +1322,7 @@ export class SessionManager {
       await session?.backend?.cancel();
       // The turn may already have set itself idle while the backend acknowledged the cancel.
       // Still notify observers of the completed cancel without writing over a successor.
-      if (!this.finishRun(id, run, "localCancel") && this.store.get(id)?.status === "idle") {
+      if (ours && !this.finishRun(id, run, "localCancel") && this.store.get(id)?.status === "idle") {
         this.changed({ sessionId: id, kind: "status" });
       }
     }
@@ -1355,9 +1357,14 @@ export class SessionManager {
     }
   }
 
-  /** A turn is over: the session is idle, unless it was closed meanwhile, which a turn's end never undoes. */
+  /**
+   * A turn is over: the session is idle, unless it was closed meanwhile, which a turn's end never undoes, or
+   * another live monadd has claimed it since, whose turn goes on.
+   */
   private turnOver(id: SessionId): void {
-    if (this.store.get(id)?.status !== "closed") {
+    const run = this.store.sessionRun(id);
+    if (!run || run.status === "closed") return;
+    if (run.pid === null || this.store.ownsRun(run, this.pid) || this.runnerStopped(run)) {
       this.setStatus(id, "idle");
     }
   }

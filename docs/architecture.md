@@ -184,8 +184,8 @@ in the transaction of the prompt's append or of the queue's insert), the queue (
 past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
 private SQLite locks in `session-runners/` under the daemon's state directory, even with `--db`.
 Startup can distinguish a released runner from another process with the same ID (decision record 0014,
-"Writing"). The locks require a private local filesystem. A missing or replaced file cannot establish
-a runner's exit. A copy of the database on another computer cannot prove it either.
+"Writing"). The locks require a private local filesystem. A missing or replaced file says nothing, and
+neither does a copy of the database on another computer: the pid then decides.
 
 A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
 table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
