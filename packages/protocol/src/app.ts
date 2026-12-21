@@ -37,6 +37,8 @@ export const APP_CAPABILITIES = [
   "start-v1",
   "prompt-v1",
   "projects-v1",
+  // The optional signature flag on a queue GET.
+  "queue-signatures-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */

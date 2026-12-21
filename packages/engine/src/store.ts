@@ -29,12 +29,29 @@ import {
 } from "./indexer.ts";
 import { monadStateDir } from "./paths.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
+import { RunnerLock } from "./runner-lock.ts";
 import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
 import { WritingTables } from "./writing-tables.ts";
+
+/** An ordinary session's status and the exact write that claimed it, read together. */
+export interface SessionRun {
+  status: SessionStatus;
+  pid: number | null;
+  claim: number | null;
+  proof: string | null;
+}
+
+export type RunEnd = "recovery" | "abandonedCancel" | "localCancel";
+
+// Recheck the exact claim even when the old and new runners have the same pid.
+const SAME_RUN = `id = $id AND status = $status AND runner_pid IS $pid
+  AND (SELECT claim FROM session_runners WHERE session_id = $id) IS $claim`;
 
 export interface SessionStoreOptions {
   /** Database file path. Defaults to ~/.monad/monad.db. Injectable for tests. */
   dbPath?: string;
+  /** monadd keeps runner files in its protected state directory even when --db names a different folder. */
+  runnerRoot?: string;
   /** A separate mixed-session database. Never feeds the ordinary search index. */
   mixed?: boolean;
   /**
@@ -347,6 +364,7 @@ function rowToEvent(row: EventRow): EventRecord {
  */
 export class SessionStore {
   private readonly db: Database;
+  private readonly runnerLock?: RunnerLock;
   private readonly repos: RepoResolver;
   readonly mixed: boolean;
   private indexed: boolean;
@@ -391,6 +409,25 @@ export class SessionStore {
       throw error;
     }
     this.migrate();
+    if (!this.mixed) {
+      // An older monadd knows only the status and pid. Every write by one must drop the previous
+      // claim, even if it happens to write the same pid. Assign a fresh number even for these pid-only
+      // writes. A new writer also binds its lock in the same transaction.
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS session_runners (
+          claim INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT UNIQUE NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          proof TEXT
+        );
+        CREATE TRIGGER IF NOT EXISTS replace_session_runner AFTER UPDATE OF status, runner_pid ON sessions
+        BEGIN
+          DELETE FROM session_runners WHERE session_id = NEW.id;
+          INSERT INTO session_runners (session_id)
+            SELECT NEW.id WHERE NEW.status IN ('running', 'waiting_for_permission');
+        END;
+      `);
+      if (dbPath && dbPath !== ":memory:") this.runnerLock = new RunnerLock(options.runnerRoot ?? dirname(dbPath));
+    }
     this.writing = new WritingTables(this.db);
     if (this.indexed) {
       try {
@@ -1184,14 +1221,84 @@ export class SessionStore {
     return result.changes === 1;
   }
 
+  sessionRun(id: SessionId): SessionRun | undefined {
+    return this.db
+      .query<SessionRun, { id: string }>(
+        `SELECT status, runner_pid AS pid, claim, proof FROM sessions
+         LEFT JOIN session_runners ON session_id = id WHERE id = $id`,
+      )
+      .get({ id }) ?? undefined;
+  }
+
+  ownsRun(run: SessionRun, pid: number): boolean {
+    return run.pid === pid && (run.proof === null || run.proof === this.runnerLock?.proof);
+  }
+
+  releasedRun(run: SessionRun): boolean {
+    return run.pid !== null && run.proof !== null && this.runnerLock?.released(run.proof, run.pid) === true;
+  }
+
+  holdRunQueue(id: SessionId, run: SessionRun): boolean {
+    return this.db
+      .query(
+        `UPDATE sessions SET queue_held = 1 WHERE ${SAME_RUN} AND queue_held IS NOT 1
+         AND EXISTS (SELECT 1 FROM prompt_queue WHERE session_id = $id) RETURNING id`,
+      )
+      .get({ id, status: run.status, pid: run.pid, claim: run.claim }) !== null;
+  }
+
+  /** The owner may have changed since we looked, even to a new turn of the very same process. */
+  finishRun(id: SessionId, run: SessionRun, reason: RunEnd) {
+    const result = this.db.transaction(() => {
+      const update = this.db
+        .query(
+          `UPDATE sessions SET status = 'idle', runner_pid = NULL, updated_at = $updatedAt
+           WHERE ${SAME_RUN} RETURNING id`,
+        )
+        .get({ id, status: run.status, pid: run.pid, claim: run.claim, updatedAt: new Date().toISOString() });
+      if (!update) return undefined;
+      // A local cancel held the queue before waiting on the vendor. A person can have released it since.
+      const held = reason !== "localCancel" && this.writing.queueLength(id) > 0 && !this.writing.held(id);
+      if (held) this.writing.setHeld(id, true);
+      const event = reason === "recovery" ? this.append(id, "error", {
+        message: "monad stopped while this session was working, so its turn did not finish",
+        interrupted: run.status,
+      }) : undefined;
+      return { held, event };
+    }).immediate();
+    if (result && run.proof && this.runnerLock?.proof !== run.proof && !this.referencesLock(run.proof)) {
+      this.runnerLock?.remove(run.proof);
+    }
+    return result;
+  }
+
+  private referencesLock(proof: string): boolean {
+    return this.db.query("SELECT 1 FROM session_runners WHERE proof = ? LIMIT 1").get(proof) !== null;
+  }
+
+  /** End our wait between turns only if the session still belongs to this runner and is still waiting. */
+  clearPermissionWait(id: SessionId, runnerPid: number): boolean {
+    const result = this.db
+      .query(
+        `UPDATE sessions SET status = 'idle', runner_pid = NULL, updated_at = $updatedAt
+         WHERE id = $id AND status = 'waiting_for_permission' AND runner_pid = $runnerPid
+           AND (SELECT proof FROM session_runners WHERE session_id = $id) IS $proof
+         RETURNING id`,
+      )
+      .get({ id, runnerPid, proof: this.runnerLock?.proof ?? null, updatedAt: new Date().toISOString() });
+    return result !== null;
+  }
+
   /** Sets a session's status, and with it the process that runs it (`runnerPid`, null when none does). */
   setStatus(id: SessionId, status: SessionStatus, runnerPid: number | null = null): void {
-    const result = this.db
-      .query("UPDATE sessions SET status = $status, runner_pid = $runnerPid, updated_at = $updatedAt WHERE id = $id")
-      .run({ id, status, runnerPid, updatedAt: new Date().toISOString() });
-    if (result.changes === 0) {
-      throw new Error(`setStatus: unknown session ${id}`);
-    }
+    const proof = runnerPid === null ? null : this.runnerLock?.acquire(runnerPid);
+    this.db.transaction(() => {
+      const result = this.db
+        .query("UPDATE sessions SET status = $status, runner_pid = $runnerPid, updated_at = $updatedAt WHERE id = $id")
+        .run({ id, status, runnerPid, updatedAt: new Date().toISOString() });
+      if (result.changes === 0) throw new Error(`setStatus: unknown session ${id}`);
+      if (proof) this.db.query("UPDATE session_runners SET proof = ? WHERE session_id = ?").run(proof, id);
+    })();
   }
 
   setMode(id: SessionId, mode: SessionMode): void {
@@ -1447,8 +1554,12 @@ export class SessionStore {
     this.indexCache.clear();
     this.trackers.clear();
     this.foldedTitles.clear();
+    const proof = this.runnerLock?.proof;
+    const remove = proof && !this.referencesLock(proof);
     this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     this.db.close();
+    this.runnerLock?.close();
+    if (proof && remove) this.runnerLock?.remove(proof);
   }
 
   private lastSeq(sessionId: SessionId): number {

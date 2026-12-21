@@ -59,6 +59,20 @@ Before each message in an ordinary Claude session, monad restores your chosen mo
 effort if the agent changed them. If monad receives a cancellation during that step, it
 withholds the message from the agent. Cancellation cannot recall a message already sent.
 
+An agent can ask for permission between turns. If no client is connected, use `monad ls`
+to find the session and `monad attach <id>` to answer. After the last held question,
+the session returns to `idle` unless a turn is still running. Answering a question
+doesn't start a new turn.
+
+After a daemon crash, check `monad ls` and use `monad attach <id>` to see the interruption.
+On restart, monad returns an abandoned ordinary session to idle and holds its queued
+messages for you. Private lock files in `~/.monad/session-runners/` (or under `MONAD_HOME`)
+let monad recognize a stopped runner even when another program gets its process ID.
+Keep the state directory local and private. Leave the lock files in place and avoid
+linking them into a project. An unreadable or changed lock leaves the session untouched.
+Older turns and turns started without a lock still rely on the process ID and can appear
+busy while that ID is in use.
+
 ## How it works
 
 - The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) to
@@ -280,6 +294,20 @@ monad project list
 ```
 
 Use `monad project remove <name or id>` to withdraw write access to that folder.
+
+### Inspect a waiting message
+
+In an ordinary session, a message queued before a switch to fix mode can hold up later
+messages, even signed ones. A paired client can check `GET /app/v1/machine` for
+`queue-signatures-v1`, then call `GET /app/v1/sessions/:id/queue?signatures=true`.
+The response lists messages oldest first. Look at each message's `id` and `signatureRecorded`.
+
+In fix mode, a message with `false` cannot start at the front of the queue. Older entries
+can also have no signature on record. A `true` applies only to that send and grants no
+permission for other work. A cancellation, failed turn or restart can also leave `held` true.
+Reading the queue changes nothing. On older hosts, use the plain queue GET and leave
+signature status unknown. This [API](docs/decisions/0014-app-door.md#writing-milestone-3b)
+is available in source, and the iPhone app shows it under the session ring, **Waiting messages**.
 
 ## Honest limitations
 

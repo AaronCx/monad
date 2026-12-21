@@ -181,7 +181,11 @@ for a session (`session_origins`), every message id a phone sent with the hash o
 in the transaction of the prompt's append or of the queue's insert), the queue (`prompt_queue`), the starts
 (`app_starts`) and what a backend offers (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
 `runner_pid` (the process that set the session running or waiting) of `sessions`. A monad that predates them reads
-past them.
+past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
+private SQLite locks in `session-runners/` under the daemon's state directory, even with `--db`.
+Startup can distinguish a released runner from another process with the same ID (decision record 0014,
+"Writing"). The locks require a private local filesystem. A missing or replaced file cannot establish
+a runner's exit. A copy of the database on another computer cannot prove it either.
 
 A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
 table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
@@ -366,8 +370,11 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   without their paths), `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy or a plain
   chat; Claude or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message
   with an id of the phone's making, signed when the session is in fix mode at that moment), `GET` and `DELETE
-  /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` and `/close`. A phone writes
-  only where `Projects.writable` says, at the time of each write: a registered folder, a copy monadd made of one,
+  /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` and `/close`. With the
+  `queue-signatures-v1` capability, only the queue GET accepts `?signatures=true` to include each waiting
+  message's stored signature flag. The machine stream's queue events still carry only the session id,
+  hold flag, message ids and times. A phone writes only where `Projects.writable` permits it at the time
+  of each write, in a registered folder, a copy monadd made of one,
   or a chat's folder (`packages/engine/src/projects.ts`).
 - With `MONAD_APP_MIXED=1` the machine advertises `mixed-v1`. A paired phone reads
   `GET /app/v1/mixed/destinations`, `GET /app/v1/mixed?before=<id>` and
@@ -450,7 +457,7 @@ it listens, monadd reads every `procs.json` and sends SIGKILL to each recorded g
 it removes the files. POSIX only, and only with `/bin/ps`. It skips the reaping while the pid that
 `monadd.json` names is alive: that monadd's sessions are live. The files then stay for a later
 start. A pid that another process took after a crash also counts as alive, so then the reaping
-waits too.
+waits too. Recovering an individual session's status never authorizes reaping a process group.
 
 One monadd per `MONAD_HOME`. Nothing refuses a second one on another port, but the two share the
 database and the discovery files, and the second overwrites `monadd.json`. The reaping rule above

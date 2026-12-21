@@ -9,7 +9,24 @@ import {
   PromptReceiptSchema,
   QueueNewsSchema,
   QueueSchema,
+  QueueWithSignaturesSchema,
 } from "../src/index.ts";
+
+test("only the opt-in queue shape carries a signature record for each waiting message", () => {
+  const base = { sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: true };
+  const item = { id: "m1", queuedAt: "t" };
+  const prompt = { ...item, text: "waiting", deviceId: null };
+  const plain = { ...base, prompts: [prompt] };
+  const detail = { ...base, prompts: [{ ...prompt, signatureRecorded: false }] };
+  expect(QueueSchema.parse(plain)).toEqual(plain);
+  expect(QueueSchema.safeParse(detail).success).toBe(false);
+  expect(QueueWithSignaturesSchema.parse(detail)).toEqual(detail);
+  expect(QueueWithSignaturesSchema.safeParse(plain).success).toBe(false);
+  expect(QueueWithSignaturesSchema.safeParse({ ...base, prompts: [{ ...prompt, signatureRecorded: "false" }] }).success).toBe(false);
+  expect(QueueWithSignaturesSchema.safeParse({ ...detail, reason: "unsigned" }).success).toBe(false);
+  expect(QueueNewsSchema.safeParse(plain).success).toBe(false);
+  expect(QueueNewsSchema.safeParse({ ...base, prompts: [{ ...item, signatureRecorded: false }] }).success).toBe(false);
+});
 
 /**
  * The bodies of milestone 3b's routes against the phone's own types (ios/MonadKit/Sources/MonadKit/API/Shapes.swift):

@@ -118,6 +118,92 @@ async function setup() {
 }
 const settle = () => Bun.sleep(5);
 
+describe("the status after a held answer", () => {
+  test("the last held answer returns an idle session to idle", async () => {
+    const { manager, store, id, background, attached, status, resolved } = await setup();
+    const no: RequestPermissionResponse = { outcome: { outcome: "selected", optionId: "no" } };
+    expect(status()).toBe("idle");
+    const one = background("one");
+    const two = background("two");
+    const first = attached();
+    const other = attached();
+    expect(first.asked).toEqual(["one", "two"]);
+    expect(other.asked).toEqual(first.asked);
+    first.answer("two");
+    expect(await two).toEqual(YES);
+    expect([status(), manager.openQuestions(id)]).toEqual(["waiting_for_permission", 1]);
+    expect(store.writing.runner(id)).toBe(process.pid);
+
+    first.answer("one", no);
+    expect(await one).toEqual(no);
+    other.answer("one");
+    await Promise.resolve();
+    expect(resolved()).toHaveLength(2);
+    expect(manager.openQuestions(id)).toBe(0);
+    expect(status()).toBe("idle");
+    expect(store.writing.runner(id)).toBeUndefined();
+    expect(manager.recoverStates()).toBe(0);
+  });
+
+  test("a late answer leaves another runner's wait alone", async () => {
+    const { store, id, background, attached, status } = await setup();
+    const answer = background("earlier");
+    const first = attached();
+    const other = process.pid + 1;
+    store.setStatus(id, "waiting_for_permission", other);
+    first.answer("earlier");
+    expect(await answer).toEqual(YES);
+    expect(status()).toBe("waiting_for_permission");
+    expect(store.writing.runner(id)).toBe(other);
+  });
+
+  test("a mode switch that reopens the vendor session is not a turn", async () => {
+    const store = new SessionStore({ dbPath: ":memory:" });
+    stores.push(store);
+    const listener = client();
+    const manager: SessionManager = new SessionManager({
+      store,
+      createBackend: async (record, hooks) => {
+        if (record.mode === "interactive") {
+          const answer = hooks.requestPermission(question("reopen"));
+          manager.attach(record.id, listener);
+          listener.answer("reopen");
+          expect(await answer).toEqual(YES);
+        }
+        return {
+          needsReopenFor: () => true,
+          prompt: async () => ({ stopReason: "end_turn" as const }),
+          cancel: async () => {},
+          close: async () => {},
+        };
+      },
+    });
+    const { id } = await manager.create({ cwd: process.cwd(), mode: "review" });
+    const reopened = await manager.setMode(id, "interactive");
+    expect(listener.asked).toEqual(["reopen"]);
+    expect(reopened.status).toBe("idle");
+    expect(store.writing.runner(id)).toBeUndefined();
+  });
+
+  test("the last held answer during a turn resumes it until it ends", async () => {
+    const { manager, ask, attached, status } = await setup();
+    const states: (string | undefined)[] = [];
+    const waiting = new Promise<void>((resolve) => {
+      manager.observe((change) => {
+        if (change.kind === "status") {
+          states.push(status());
+          if (status() === "waiting_for_permission") resolve();
+        }
+      });
+    });
+    const turn = ask("live");
+    await waiting;
+    attached().answer("live");
+    await turn;
+    expect(states).toEqual(["running", "waiting_for_permission", "running", "idle"]);
+  });
+});
+
 describe("a client whose connection dies while it is asked", () => {
   // monadd sees the failed request and the closed connection in either order.
   test.each(["the request fails first", "it is detached first"])("hands the question to one already attached: %s", async (order) => {

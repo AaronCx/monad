@@ -15,8 +15,9 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 3a, reading | `app/sessions` | reviewed, its findings fixed and checked again: see below |
 | 3b, writing | `app/writing` | reviewed twice, its findings fixed and checked again: see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
-| 6b, the screens | `app/screens` | ordinary and opt-in mixed screens in this source tree, physical device verification pending |
-| 4 and 5 | | ordinary permission answers, model changes, usage and file changes need host support |
+| 6b, the screens | `app/screens` | ordinary and opt-in mixed screens in this source tree, used on simulators, not on a phone yet |
+| 4 | | the computer tells which waiting messages have a signature, and the phone shows it; answers to permission questions need host support |
+| 5 | | model changes, usage and file changes need host support |
 | 7 to 10 | | planned |
 
 ## Milestone 3b: writing
@@ -159,6 +160,13 @@ At the computer: `monad project add`, `list` and `remove`; `monad gc` keeps a se
 session that was running when monadd died reads idle after the next start, with an error in its log. Claude
 sessions that a phone started with a model run that model after every restart of their vendor. Nothing else.
 
+**Later fix for reused process IDs.** An ordinary session used to keep reading as running after a
+crash if another process had taken its runner's ID. A cancel did nothing. New turns and held
+questions can now identify the runner by a [local lock](decisions/0014-app-door.md#writing-milestone-3b).
+Once that lock is released, restart records the interruption and holds the queue. A cancel
+can clear the stale status without contacting the new process. Older rows still use the process
+ID alone. An unavailable or changed lock is inconclusive and leaves the session alone.
+
 ### Tests
 
 New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packages/backends/test/session-model.test.ts`;
@@ -172,10 +180,10 @@ New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packag
   ones: a cancel that came before the vendor had the message was lost, and gc took a copy whose commits were on no
   branch or whose changes git was told not to see. Both are fixed, each with a test that failed before; those two
   fixes have had no other reader.
-- The process that runs a session is known by its pid alone. After a reboot another program can have it, and the
-  session then reads as running, and a cancel does nothing, until the next message (bar B, with milestone 4).
-- In fix mode, an unsigned message from before holds the queue in front of signed ones, and the phone cannot see
-  which one it is, because the queue does not say what was signed (bar B, with milestone 4).
+- Milestone 4 follow-up (bar B, 2026-12-21). A paired client can now request
+  [signature records](decisions/0014-app-door.md#writing-milestone-3b) to identify a waiting message
+  that cannot start in fix mode. The phone shows this for each message under **Waiting messages**, and says
+  that it does not know where an older host does not tell. Other holds, including cancellation, remain possible.
 - Never run on Windows or Linux; CI will tell. A Windows short name is tested on a fake file system only.
 - Never run with the real `claude-agent-acp`: its config options are those the research read in 0.117.1, played by
   the fake agent.
@@ -928,8 +936,14 @@ in `packages/engine/test/held-questions.test.ts` and, in two real terminals, in
 
 An independent security review found no approval that no attached client gave, and no loss in who
 decides. Fixed from it: a cancel or a hold whose log entry cannot be written no longer leaves the
-agent waiting or a question behind. Three things it named stay open, all older than this change and
-rare, for a later change to how monad follows the life of a vendor process:
+agent waiting or a question behind.
+
+A later fix in `SessionManager` covers a background task that asks between turns. Answering the
+last held question used to leave an idle session reading `running`. Now it returns to `idle` and
+clears the runner in the same update, so recovery finds no interrupted turn. A live turn resumes
+as before. Reopening the vendor session to switch modes does not count as a turn.
+
+Two issues from that review remain open:
 
 - When the vendor process ends by itself while a client is asked, the question stays open, and comes
   back when that client disconnects, until a cancel or the next answer. Ending it with every failed
@@ -937,8 +951,6 @@ rare, for a later change to how monad follows the life of a vendor process:
   waits for its answer.
 - The vendor adapter can withdraw a question (`$/cancel_request`), and monad ignores that: the question
   stays open until it is answered or the turn is cancelled.
-- A question the vendor asks while no turn runs (a background task), once answered, leaves the idle
-  session reading `running` until the next turn.
 
 ### The CLI and `HTTP_PROXY` (after the unit, branch `r1/cli-proxy`)
 
@@ -1927,8 +1939,8 @@ Each is written up in decision record 0009, "Re-verified for R1 Unit 2".
   after its turn is cancelled (closed after Unit 4, "Held permission questions"); `checkLint` hid why a linter could
   not start (closed in Unit 3: a command that cannot start fails with the system's reason);
   `cmdAcpStdio` drops the promises of its stdout writes; after a forced stop or a crash, a
-  session stored as running or waiting for permission is not set back at the next start (read,
-  not run; on Windows a forced stop is now a real path).
+  session stored as running or waiting for permission was not set back at the next start
+  (addressed in milestone 3b, with the later fix for reused process IDs above).
 - Smaller ones: `swiftlint lint --path` no longer exists in current swiftlint, so a trusted
   swiftlint run fails (older); `bun audit` rewrites `package.json` in a pnpm checkout (older; in the
   copy for an untrusted audit); on Windows the `npm audit` fallback probably never starts, since npm

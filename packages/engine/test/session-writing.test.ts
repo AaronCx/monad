@@ -1,8 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdtempSync, openSync,
+  readdirSync, renameSync, rmSync, unlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
 import { QUEUE_MAX, type SessionMode } from "@aaroncx/protocol";
 import {
@@ -292,6 +296,33 @@ describe("the queue", () => {
     expect(promptsOf(store, record.id).map((prompt) => prompt.id)).toEqual(["long", "waiting", "after the cancel"]);
   });
 
+  test("a slow cancel acknowledgement respects a message sent while it was pending", async () => {
+    const { manager, store, backends } = open(join(newDir(), "monad.db"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const backend = backends[0] as Backend;
+    manager.submit(id, message("first"));
+    manager.submit(id, message("next"));
+    await until(() => backend.turns.length === 1, "the first turn");
+    let acknowledge = () => {};
+    backend.cancel = () => new Promise((resolve) => {
+      acknowledge = resolve;
+    });
+    const cancel = manager.cancel(id);
+    expect(manager.queue(id).held).toBe(true);
+    expect(manager.submit(id, message("last"))).toEqual({ state: "queued" });
+    expect(manager.queue(id).held).toBe(false);
+    acknowledge();
+    await cancel;
+    expect(manager.queue(id).held).toBe(false);
+    backend.turns[0]?.end("cancelled");
+    await until(() => backend.turns.length === 2, "the waiting message");
+    backend.turns[1]?.end();
+    await until(() => backend.turns.length === 3, "the last message");
+    backend.turns[2]?.end();
+    await until(() => store.get(id)?.status === "idle", "the last turn ending");
+    expect(promptsOf(store, id).map((prompt) => prompt.id)).toEqual(["first", "next", "last"]);
+  });
+
   test("a failed turn holds the queue; taking a message back lets the rest go on", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/repo" });
@@ -534,6 +565,290 @@ describe("a close under way", () => {
 });
 
 describe("after a crash", () => {
+  test.each(["recover", "cancel"])("%s works after the runner exits and another process gets its pid", async (action) => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(id, message("working"));
+    first.manager.submit(id, message("queued"));
+    await until(() => first.backends[0]?.turns.length === 1, "the first turn");
+    const second = open(dbPath, { pid: 5151, processAlive: (pid) => pid === 4242 });
+
+    // The same answer to the pid check before and after the original owner goes away.
+    expect(second.manager.recoverStates()).toBe(0);
+    await second.manager.cancel(id);
+    expect(second.store.get(id)?.status).toBe("running");
+    expect(second.store.writing.held(id)).toBe(false);
+    expect(first.backends[0]?.cancels).toBe(0);
+    first.store.close();
+
+    if (action === "recover") {
+      expect(second.manager.recoverStates()).toBe(1);
+      expect(second.store.replayKinds(id, ["error"]).map((e) => e.payload)).toEqual([
+        expect.objectContaining({ interrupted: "running" }),
+      ]);
+    } else {
+      await second.manager.cancel(id);
+      expect(second.store.replayKinds(id, ["error"])).toEqual([]);
+    }
+    expect(second.store.get(id)?.status).toBe("idle");
+    expect(second.store.writing.runner(id)).toBeUndefined();
+    expect(second.manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "queued" }] });
+    expect(second.manager.recoverStates()).toBe(0);
+    expect(second.starts()).toBe(0);
+  });
+
+  test("with a live discovery pid, recover only released claims, even with the same pid", async () => {
+    const dir = newDir();
+    const dbPath = join(dir, "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const second = open(dbPath, { pid: 4242, processAlive: () => true });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    const waiting = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(id, message("working"));
+    first.manager.submit(id, message("queued"));
+    await until(() => first.backends[0]?.turns.length === 1, "the turn");
+    const vendor = first.backends[1] as Backend;
+    void vendor.hooks.requestPermission({
+      sessionId: waiting.id,
+      toolCall: { toolCallId: "held", title: "Run tests", kind: "execute" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    const idle = second.manager.createRecord({ cwd: "/tmp/repo" });
+    second.store.writing.enqueue(idle.id, message("left alone"));
+    expect(second.store.get(waiting.id)?.status).toBe("waiting_for_permission");
+    expect(second.manager.recoverStates(true)).toBe(0);
+    await second.manager.cancel(id);
+    expect(second.store.clearPermissionWait(waiting.id, 4242)).toBe(false);
+    expect(second.store.writing.held(id)).toBe(false);
+    expect(second.changes.filter((c) => c.kind === "status")).toEqual([]);
+    first.store.close();
+
+    expect(readdirSync(join(dir, "session-runners"))).toHaveLength(process.platform === "win32" ? 1 : 2);
+    expect(second.manager.recoverStates(true)).toBe(2);
+    expect(second.manager.recoverStates(true)).toBe(0);
+    expect(second.store.get(waiting.id)?.status).toBe("idle");
+    expect(second.store.replayKinds(waiting.id, ["error"])[0]?.payload).toMatchObject({ interrupted: "waiting_for_permission" });
+    expect(second.store.replayKinds(waiting.id, ["permission_resolved"])).toEqual([]);
+    expect(second.store.writing.held(id)).toBe(true);
+    expect(second.store.writing.held(idle.id)).toBe(false);
+    expect(readdirSync(join(dir, "session-runners"))).toEqual([]);
+  });
+
+  test("another process sees the lock under the daemon's state directory until release", () => {
+    const state = newDir();
+    const custom = newDir();
+    const dbPath = join(custom, "monad.db");
+    const store = new SessionStore({ dbPath, runnerRoot: state, index: false });
+    closers.push(() => store.close());
+    const manager = new SessionManager({ store, createBackend: (_record, hooks) => new Backend(hooks) });
+    const { id } = manager.createRecord({ cwd: custom });
+    store.setStatus(id, "running", 4242);
+    expect(existsSync(join(custom, "session-runners"))).toBe(false);
+    const folder = join(state, "session-runners");
+    const files = readdirSync(folder);
+    expect(files).toHaveLength(process.platform === "win32" ? 1 : 2);
+
+    // No process lookup. A second Bun opens only the fixture database and probes the stored lock.
+    const probe = () => execFileSync(process.execPath, [
+      "--no-env-file", "--no-install", "-e", `
+        import { SessionStore } from "../src/store.ts";
+        const store = new SessionStore({ dbPath: process.env.DB, runnerRoot: process.env.MONAD_HOME, index: false });
+        const run = store.sessionRun(process.env.ID);
+        console.log(store.releasedRun(run));
+        store.close();
+      `,
+    ], {
+      cwd: import.meta.dir,
+      env: { DB: dbPath, ID: id, HOME: state, MONAD_HOME: state, USERPROFILE: state },
+      encoding: "utf8",
+    }).trim();
+    expect(probe()).toBe("false");
+    if (process.platform !== "win32") {
+      // Model an unrelated reader closing a descriptor for one inode in the owner process.
+      closeSync(openSync(join(folder, files[0] as string), "r"));
+      expect(probe()).toBe("false");
+    }
+    store.close();
+    expect(probe()).toBe("true");
+  });
+
+  test("a pid-only writer invalidates the old lock, even on an identical status update", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    first.store.close();
+    const old = new Database(dbPath);
+    old.query("UPDATE sessions SET status = 'running', runner_pid = 4242 WHERE id = ?").run(id);
+    old.close();
+    let alive = true;
+    const second = open(dbPath, { pid: 5151, processAlive: () => alive });
+    expect(second.store.sessionRun(id)?.proof).toBeNull();
+    expect(second.manager.recoverStates()).toBe(0);
+    await second.manager.cancel(id);
+    expect(second.store.get(id)?.status).toBe("running");
+    alive = false;
+    expect(second.manager.recoverStates(true)).toBe(0);
+    const earlier = second.store.sessionRun(id);
+    if (!earlier) throw new Error("missing session");
+    const replacement = new Database(dbPath);
+    replacement.query("UPDATE sessions SET status = 'running', runner_pid = 4242 WHERE id = ?").run(id);
+    replacement.close();
+    expect(second.store.finishRun(id, earlier, "recovery")).toBeUndefined();
+    expect(second.store.replayKinds(id, ["error"])).toEqual([]);
+    expect(second.manager.recoverStates()).toBe(1);
+  });
+
+  test("when no lock can be created the older pid checks still apply", async () => {
+    const dir = newDir();
+    writeFileSync(join(dir, "session-runners"), "occupied");
+    const dbPath = join(dir, "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    first.store.close();
+    let alive = true;
+    const second = open(dbPath, { pid: 5151, processAlive: () => alive });
+    expect(second.store.sessionRun(id)?.proof).toBeNull();
+    await second.manager.cancel(id);
+    expect(second.manager.recoverStates()).toBe(0);
+    alive = false;
+    expect(second.manager.recoverStates()).toBe(1);
+  });
+
+  test.skipIf(process.platform === "win32")("a temporary hard link invalidates a POSIX lock's identity", async () => {
+    const dir = newDir();
+    const dbPath = join(dir, "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    const folder = join(dir, "session-runners");
+    const file = join(folder, readdirSync(folder)[0] as string);
+    const alias = join(dir, "alias");
+    const initial = lstatSync(file, { bigint: true }).ctimeNs;
+    // The filesystem can give two changes within the same clock tick the same timestamp.
+    await until(() => {
+      linkSync(file, alias);
+      unlinkSync(alias);
+      return lstatSync(file, { bigint: true }).ctimeNs !== initial;
+    }, "a change to the lock file's metadata");
+    first.store.close();
+    const second = open(dbPath, { pid: 5151, processAlive: () => true });
+    expect(second.manager.recoverStates()).toBe(0);
+    expect(second.store.get(id)?.status).toBe("running");
+    expect(existsSync(file)).toBe(true);
+  });
+
+  test("a missing lock or a copy in its place cannot prove a runner stopped", async () => {
+    const dir = newDir();
+    const dbPath = join(dir, "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    first.store.close();
+    const folder = join(dir, "session-runners");
+    const file = join(folder, readdirSync(folder)[0] as string);
+    renameSync(file, `${file}.held`);
+    const second = open(dbPath, { pid: 5151, processAlive: () => true });
+    expect(second.manager.recoverStates()).toBe(0);
+    expect(existsSync(file)).toBe(false);
+    expect(readdirSync(folder)).toContain(`${basename(file)}.held`);
+    copyFileSync(`${file}.held`, file);
+    expect(second.manager.recoverStates()).toBe(0);
+    await second.manager.cancel(id);
+    expect(second.store.get(id)?.status).toBe("running");
+    expect(second.store.replayKinds(id, ["error"])).toEqual([]);
+  });
+
+  test.each(["recover", "cancel"])("%s leaves the queue alone if a live owner took an idle session", async (action) => {
+    const dbPath = join(newDir(), "monad.db");
+    const owner = open(dbPath, { pid: 4242 });
+    const { id } = owner.manager.createRecord({ cwd: "/tmp/repo" });
+    owner.store.writing.enqueue(id, message("queued"));
+    const peer = open(dbPath, { pid: 5151, processAlive: () => true });
+    const observe = peer.store.sessionRun.bind(peer.store);
+    peer.store.sessionRun = (session) => {
+      const before = observe(session);
+      owner.store.setStatus(session, "running", 4242);
+      return before;
+    };
+    if (action === "recover") expect(peer.manager.recoverStates()).toBe(0);
+    else await peer.manager.cancel(id);
+    expect(owner.store.get(id)?.status).toBe("running");
+    expect(owner.store.writing.held(id)).toBe(false);
+    expect(peer.changes).toEqual([]);
+  });
+
+  test("recovery cannot interrupt a replacement that claimed the session during the check", () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    first.store.writing.enqueue(id, message("queued"));
+    first.store.close();
+    const second = open(dbPath, { pid: 5151, processAlive: () => true });
+    const replacement = open(dbPath, { pid: 4242 });
+    const released = second.store.releasedRun.bind(second.store);
+    second.store.releasedRun = (run) => {
+      const stopped = released(run);
+      replacement.store.setStatus(id, "running", 4242);
+      return stopped;
+    };
+    expect(second.manager.recoverStates()).toBe(0);
+    expect(second.store.get(id)?.status).toBe("running");
+    expect(second.store.writing.held(id)).toBe(false);
+    expect(second.store.replayKinds(id, ["error"])).toEqual([]);
+    expect(second.changes).toEqual([]);
+  });
+
+  test("a cancel returning after a new turn was claimed cannot clear that turn", async () => {
+    const { manager, store, backends } = open(join(newDir(), "monad.db"), { pid: 4242 });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(id, message("first"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the first turn");
+    let done = () => {};
+    backend.cancel = () => new Promise((resolve) => {
+      done = resolve;
+    });
+    const cancel = manager.cancel(id);
+    backend.turns[0]?.end("cancelled");
+    await until(() => store.get(id)?.status === "idle", "the cancelled turn");
+    manager.submit(id, message("second"));
+    await until(() => backend.turns.length === 2, "the second turn");
+    done();
+    await cancel;
+    expect(store.get(id)?.status).toBe("running");
+    expect(store.writing.runner(id)).toBe(4242);
+    backend.turns[1]?.end();
+    await until(() => store.get(id)?.status === "idle", "the second turn ending");
+  });
+
+  test("an interruption that cannot be recorded leaves the turn and queue untouched for retry", () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    first.store.writing.enqueue(id, message("queued"));
+    first.store.close();
+    const second = open(dbPath, { pid: 5151, processAlive: () => true });
+    const db = new Database(dbPath);
+    db.exec("CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind = 'error' BEGIN SELECT RAISE(FAIL, 'disk full'); END");
+    try {
+      expect(() => second.manager.recoverStates()).toThrow("disk full");
+      expect(second.store.get(id)?.status).toBe("running");
+      expect(second.store.writing.held(id)).toBe(false);
+      expect(second.changes).toEqual([]);
+      db.exec("DROP TRIGGER refuse");
+    } finally {
+      db.close();
+    }
+    expect(second.manager.recoverStates()).toBe(1);
+    expect(second.store.replayKinds(id, ["error"])).toHaveLength(1);
+    expect(second.store.writing.held(id)).toBe(true);
+  });
+
   test("a session left running is idle with one event that says so, and its queue waits for a person", async () => {
     const dbPath = join(newDir(), "monad.db");
     const first = open(dbPath);
@@ -699,6 +1014,7 @@ describe("the model and effort", () => {
 function as1602c05LeftIt(dbPath: string): void {
   const db = new Database(dbPath, { strict: true });
   db.exec(`
+    DROP TRIGGER replace_session_runner; DROP TABLE session_runners;
     DROP TABLE projects; DROP TABLE session_origins; DROP TABLE app_prompts; DROP TABLE prompt_queue;
     DROP TABLE app_starts; DROP TABLE backend_catalog;
     ALTER TABLE sessions DROP COLUMN model; ALTER TABLE sessions DROP COLUMN effort; ALTER TABLE sessions DROP COLUMN queue_held;
