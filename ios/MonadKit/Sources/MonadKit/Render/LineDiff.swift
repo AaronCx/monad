@@ -17,6 +17,8 @@ public struct LineDiff: Hashable, Sendable {
     }
 
     public private(set) var hunks: [Hunk] = []
+    /// Without the old text all lines are new, as in a file that was not there.
+    private let isOldKnown: Bool
     public private(set) var added = 0
     public private(set) var removed = 0
     /// Lines that read the same end differently, or one of the texts has no line end after its last line.
@@ -34,6 +36,7 @@ public struct LineDiff: Hashable, Sendable {
 
     /// `skipped`: how many lines of the file are before both texts.
     public init(from old: String?, to new: String, context: Int = 3, skipped: Int = 0) {
+        isOldKnown = old != nil
         // Each line that is another one gets a number, once, and then only the numbers are compared: two lines can begin with
         // the same thousand letters.
         var numbers: [Source: Int] = [:]
@@ -88,6 +91,11 @@ public struct LineDiff: Hashable, Sendable {
             }
         }
         hunks = Self.hunks(of: all, context: context)
+    }
+
+    /// For a card, above the lines. An empty old text is a known one.
+    public var aboutOldText: String? {
+        isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
     }
 
     /// What the letters do not show, in words.

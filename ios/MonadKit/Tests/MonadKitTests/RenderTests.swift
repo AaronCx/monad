@@ -301,6 +301,20 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect((accents.added, accents.removed) == (1, 1))
     }
 
+    /// Only new lines look like adding to a file, also where they replace all of it.
+    @Test func anOldTextThatIsNotKnownIsSaid() throws {
+        func words(_ change: String) throws -> String? {
+            let card = try QuestionCard(reading: #"{"title":"Write a.ts","kind":"edit","folder":"/w","changes":[{"path":"a.ts",\#(change)}],"choices":[]}"#)
+            return LineDiff(try #require(card.changes?.first)).aboutOldText
+        }
+        let unknown = "The old text is not known. If this file exists, all of it is replaced."
+        #expect(try words(#""old":null,"new":"one line""#) == unknown)
+        #expect(try words(#""new":"one line""#) == unknown)
+        #expect(try words(#""old":null,"new":"""#) == unknown + " The new text is empty.")
+        #expect(try words(#""old":"","new":"one line""#) == nil)
+        #expect(try words(#""old":"a","new":"one line""#) == nil)
+    }
+
     /// After a backslash, or after the last word of a heredoc, it decides what a script does.
     @Test func theCarriageReturnOfAChangedLineIsShown() {
         func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }

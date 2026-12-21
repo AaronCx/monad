@@ -196,7 +196,9 @@ struct PermissionCard: View {
                 // By place and not by path: one file can be changed in several places.
                 ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
                     Text(verbatim: Exact.forApproval(change.path)).font(.fact.weight(.semibold))
-                    DiffView(diff: LineDiff(change), wraps: true)
+                    let diff = LineDiff(change)
+                    if let words = diff.aboutOldText { Text(words).font(.footnote) }
+                    DiffView(diff: diff, wraps: true)
                 }
                 // Where else it reaches.
                 ForEach(Array((card.paths ?? []).filter { path in !(card.changes ?? []).contains { $0.path.utf8.elementsEqual(path.utf8) } }.enumerated()), id: \.offset) { _, path in
