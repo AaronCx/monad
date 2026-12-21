@@ -58,6 +58,11 @@ Before each message in an ordinary Claude session, monad restores your chosen mo
 effort if the agent changed them. If monad receives a cancellation during that step, it
 withholds the message from the agent. Cancellation cannot recall a message already sent.
 
+An agent can ask for permission between turns. If no client is connected, use `monad ls`
+to find the session and `monad attach <id>` to answer. After the last held question,
+the session returns to `idle` unless a turn is still running. Answering a question
+doesn't start a new turn.
+
 ## How it works
 
 - The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) to
