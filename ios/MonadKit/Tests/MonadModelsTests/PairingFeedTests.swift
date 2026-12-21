@@ -502,6 +502,72 @@ actor Between: Transport {
         await app.end()
     }
 
+    private static let refusal = Between.Reply.says(403, Between.refusal("login_refused"))
+    private func isOff(_ machine: MachineModel) -> Bool { if case .off = machine.reach { true } else { false } }
+
+    /// A refusal for good ends the stream, but whatever caused it can be put right on the computer.
+    @Test func tryAgainAfterTheStreamWasRefusedForGood() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio, active: false)
+        await between.next("GET /stream", Self.refusal, Self.refusal)
+        await app.becomeActive()
+        try await eventually("off") { isOff(machine) }
+        #expect(await between.count("GET /stream") == 1)
+        await machine.networkChanged()
+        try await eventually("asked again") { await between.count("GET /stream") == 2 }
+        #expect(!machine.reach.isOnline)
+        // It ends once more, and there can be another try. Two at a time are still one stream.
+        try await eventually("a third time") {
+            await machine.networkChanged()
+            await machine.networkChanged()
+            return await between.count("GET /stream") == 3
+        }
+        try await eventually("online") { machine.reach == .online && machine.queueConnection != nil }
+        await machine.networkChanged()
+        await studio.ask(["title": "x", "folder": "/w", "choices": []], in: studio.tell("a"))
+        try await eventually("news arrive") { app.questions.count == 1 }
+        #expect(await between.count("GET /stream") == 3)
+        await app.end()
+    }
+
+    /// Other requests go through, but nothing would keep the phone up to date.
+    @Test func aPullToRefreshIsNoConnection() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio, active: false)
+        for _ in 0..<6 { await between.next("GET /stream", Self.refusal) }
+        await app.becomeActive()
+        try await eventually("off") { isOff(machine) }
+        for tries in 2...6 {
+            await machine.refresh()
+            #expect(isOff(machine))
+            try await eventually("the stream is tried too") { await between.count("GET /stream") == tries }
+            // Long enough for the refusal to arrive, which nobody answers with another try.
+            try await Task.sleep(for: .milliseconds(30))
+            #expect(isOff(machine))
+            #expect(await between.count("GET /stream") == tries)
+        }
+        await machine.refresh()
+        try await eventually("online") { machine.reach == .online }
+        await app.end()
+    }
+
+    @Test func nothingIsTriedWhileTheAppIsAway() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio, active: false)
+        await between.next("GET /stream", Self.refusal)
+        await app.becomeActive()
+        try await eventually("off") { isOff(machine) }
+        await app.becomeInactive()
+        await app.networkChanged()
+        await machine.refresh()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await between.count("GET /stream") == 1)
+        await app.becomeActive()
+        try await eventually("connected") { machine.reach == .online && machine.queueConnection != nil }
+        #expect(await between.count("GET /stream") == 2)
+        await app.end()
+    }
+
     /// One try after the other, with a pause between them, however often someone pulls. None while the app is away.
     @Test func triesDoNotPileUpAndEndWithTheStream() async throws {
         let studio = FakeMachine(name: "Studio")

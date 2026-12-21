@@ -101,6 +101,8 @@ public final class MachineModel: Identifiable {
     let store: MachineStore
     private let environment: AppEnvironment
     private let transport: any Transport
+    /// The app wants news of it. The loop can have ended by itself all the same, after a refusal for good.
+    @ObservationIgnored private var isOn = false
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var losing: Task<Void, Never>?
     @ObservationIgnored private var lastFailure: MachineFailure?
@@ -137,11 +139,17 @@ public final class MachineModel: Identifiable {
 
     /// Shows what the phone has, and then what the computer says, for as long as the app is on screen.
     public func start() {
-        guard loop == nil, reach != .unpaired, !ended else { return }
+        isOn = true
+        connect()
+    }
+
+    private func connect() {
+        guard isOn, loop == nil, reach != .unpaired, !ended else { return }
         loop = Task { await run() }
     }
 
     public func stop() async {
+        isOn = false
         streamClosed()
         queueVerification = nil
         let loop = loop
@@ -156,8 +164,19 @@ public final class MachineModel: Identifiable {
 
     public func networkChanged() async {
         guard reach != .unpaired, !ended else { return }
-        await stream?.retryNow()
+        await tryNow()
         for conversation in conversations.values { await conversation.model?.networkChanged() }
+    }
+
+    /// No reason to wait for the next try, whichever it is, and one after a refusal for good.
+    private func tryNow() async {
+        guard loop != nil else { return connect() }
+        if rereading != nil {
+            rereading?.cancel()
+            rereading = nil
+            readAgain()
+        }
+        await stream?.retryNow()
     }
 
     /// For good: nothing of it goes on, and its file can be opened by another one or be deleted.
@@ -201,6 +220,8 @@ public final class MachineModel: Identifiable {
                 lose(failure)
             }
         }
+        // It ended by itself, so there can be another one.
+        if !Task.isCancelled { (loop, self.stream) = (nil, nil) }
     }
 
     private func streamClosed() {
@@ -251,7 +272,7 @@ public final class MachineModel: Identifiable {
 
     /// Everything anew. Who asks while that is under way gets the same.
     public func refresh() async {
-        if await !readOnce() { readAgain() }
+        if await !readOnce() { readAgain() } else if isOn, !isStreamOpen { await tryNow() }
     }
 
     private func readOnce(again: Bool = false) async -> Bool {
@@ -309,7 +330,8 @@ public final class MachineModel: Identifiable {
             sessions = sorted(page.sessions + sessions.filter { known in oldest.map { known.lastActiveAt < $0 } ?? false && !ids.contains(known.id) })
             questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             unreadable = page.unreadable + (list?.unreadable ?? 0)
-            found()
+            // Without its stream nothing would come after this, so then it is not said to be online.
+            if isStreamOpen || !isOn { found() }
             (refreshing, isReading) = (nil, false)
             rereading?.cancel()
             rereading = nil
