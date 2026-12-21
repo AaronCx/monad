@@ -463,6 +463,32 @@ test("a turn asks for the output tokens its model is configured with, and for 2,
   expect(requests.map(({ body }) => body.max_tokens)).toEqual([2048, 6000, 500]);
 });
 
+test("a placeholder key that is an ordinary word blocks and hides nothing, and a real one still does", async () => {
+  for (const word of ["ollama", "EMPTY", "Placeholder", "not-needed", "x"]) {
+    writeConfig({
+      providers: { "openai-compatible": { baseURL: LOCAL, apiKey: word }, openai: { apiKey: HOSTED_KEY } },
+      mixedModels: { [word]: "native:openai-compatible/local-fixture" },
+    });
+    sessions = open();
+    const id = await start();
+    const text = `How do I start ${word}?`;
+    reply = () => result(`Run ${word} serve, not ${HOSTED_KEY}.`);
+    const answer = await turn(id, { destination: word, role: word, text });
+    expect(answer.body.text).toBe(`Run ${word} serve, not [redacted].`);
+    expect(sent(requests.at(-1)!)).toEqual({ role: word, instruction: text });
+    expect(requests.at(-1)?.authorization).toBe(`Bearer ${word}`);
+    expect((await turn(id, { ...draft, destination: word, text: HOSTED_KEY })).status).toBe(400);
+  }
+  for (const key of ["zx17", "aBcDefGh", "pass1234", "correcthorsebatterystaple"]) {
+    writeConfig({
+      providers: { "openai-compatible": { baseURL: LOCAL, apiKey: key } },
+      mixedModels: { local: "native:openai-compatible/local-fixture" },
+    });
+    sessions = open();
+    expect((await turn(await start(), { ...draft, text: `Use ${key}.` })).body.error).toBe("mixed input contains a configured API key");
+  }
+});
+
 test("redaction cannot expand a successful answer beyond the preview and receipt limit", async () => {
   const short = "zx17";
   writeConfig({

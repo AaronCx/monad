@@ -30,6 +30,11 @@ an address without https) stops neither the other aliases nor ordinary native se
 `monad mixed destinations` lists it under `unavailable` with the reason. A phone sees only the
 aliases that work. Names have 1 to 64 letters, digits, `-` and `_`, and start with a letter or a digit.
 
+A configured API key never goes along in a turn's text: an instruction, excerpt or role that holds one
+is refused, and one in an answer is replaced by `[redacted]`. A key that is an ordinary word of under
+16 letters, such as the `ollama` or `not-needed` that a local server is given, is no secret and is
+left alone.
+
 A Monad from before mixed sessions refuses a `providers.json` with `mixedModels` whole, so its native
 sessions do not start. Take the map out before you go back to one.
 
