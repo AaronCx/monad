@@ -332,17 +332,39 @@ is available in source. The ordinary iPhone screen still needs to display it.
 - **M1** added the daemon, CLI, Claude via `claude-agent-acp`, SQLite replay and the stdio
   bridge for editors such as Zed.
 - **M2** added local checks, review worktrees, `monad review` and opt-in GitHub comments.
-- **R1** brought the native loop, Windows CI and tighter restrictions on tools in untrusted reviews.
+- **R1** brought the native loop, Windows CI, tighter restrictions on tools in untrusted reviews, and a
+  scoreboard (below).
 - **R2 and R4** are being built together. The host has pairing and ordinary session read and
   write APIs. The Swift app includes MonadKit and the opt-in mixed text workflow described above.
 
 ### What's next
 
-- Continue evaluating and improving the native loop. Codex and Gemini support over ACP is planned.
+- Improve the native loop, one measured change at a time. Codex and Gemini support over ACP is planned.
 - Build out the ordinary coding-session screens and add support for answering questions, changing
   models during a session and showing usage on the phone. Wake-on-LAN and notifications are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.
+
+## How the native loop does
+
+`bench/` runs monad's own loop and five other open harnesses on the same tasks of Terminal-Bench 2.1, with one
+local model (Qwen3.8-27B on a 16 GB graphics card), the same limits and one token counter for all. The first
+result, from December 2026, is 24 tasks with three trials each:
+
+| Harness | Passed | Tokens per task (median) |
+|---|---|---|
+| terminus-2 | 42 of 72 | 121,598 |
+| mini-swe-agent | 41 of 72 | 177,204 |
+| pi | 36 of 72 | 182,344 |
+| opencode | 31 of 72 | 192,519 |
+| **monad** | **29 of 72** | **80,698** |
+| codex | 27 of 72, see the note | 161,247 |
+
+monad uses the fewest tokens and passes fewer tasks than the best. Nearly half of its failed trials end
+because one answer runs into the output limit. The intervals are wide, codex was held back by our setup, and the
+time limit makes the numbers unlike those of the public leaderboard: [the report](bench/REPORT.md) has all of
+it. A change to the loop is kept only when a rule that was fixed beforehand says so, and
+[the journal](bench/JOURNAL.md) lists every try, kept or not. So far one was tried and dropped.
 
 ## Lineage
 

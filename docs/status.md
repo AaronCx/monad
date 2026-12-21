@@ -560,8 +560,127 @@ acted on, and every fix came with a test that failed before it.
 | 2, Windows | `r1/windows` | done (PR #40), see below |
 | 3, `bunx` resolving a binary the PR committed | `r1/bunx` | done (PR #41), see below |
 | 4, the native loop | `r1/native-loop` | done (PR #42), see below |
-| 5, the scoreboard | `r1/bench` | in work (PR #43), not on main |
-| 6, the improvement loop | `r1/exp-*` | nothing on main |
+| 5, the scoreboard | `r1/bench` | done (PR #43), see below |
+| 6, the improvement loop | `r1/exp-*` | experiment 1 run and dropped (`bench/JOURNAL.md`); two more to come |
+
+## Unit 5: the scoreboard
+
+Done on 2026-12-21 (PR #43). `bench/` runs monad's native loop and five other harnesses on Terminal-Bench 2.1 through
+Harbor, with the same model, settings, time cap and token count for each. It runs on local models
+only: there is no `bench/budget.json`, so no paid API was called. `bench/README.md` says how a run
+works and how a trial ends, `bench/harnesses.md` how each harness is set up, `bench/JOURNAL.md` holds
+the rule that judges a change. Decision record 0010 says why monad runs as an installed agent and not
+over ACP.
+
+### The baseline
+
+Run `2026-12-16`, 432 trials from 2026-12-17 to 2026-12-20: six harnesses, 24 dev tasks, three trials each. `bench/REPORT.md` has
+the table with intervals, times, errors and void tries.
+
+| Harness | Passed | Median tokens per task | Median time per task |
+|---|---|---|---|
+| monad-native `2f0311c91` | 29 of 72 (40.3%) | 80,698 | 171 s |
+| terminus-2 2.0.0 | 42 of 72 (58.3%) | 121,598 | 665 s |
+| mini-swe-agent 2.4.6 | 41 of 72 (56.9%) | 177,204 | 215 s |
+| pi 1.10.0 | 36 of 72 (50.0%) | 182,344 | 217 s |
+| opencode 1.19.6 | 31 of 72 (43.1%) | 192,519 | 249 s |
+| codex 0.177.4 | 27 of 72 (37.5%) | 161,247 | 176 s |
+
+- Every trial has a valid result. 7 tries were void and made again.
+- **codex's number is not fair.** Our configuration had not told it that the model takes only text; 7 of its trials ended because it sent a
+  picture. `bench/results/2026-12-16.note.md` and `bench/harnesses.md` have the details, and the setting that should mend it.
+- Only terminus-2's lead over monad-native is more than a hint (11 tasks better, 1 worse, two-sided p = 0.02, not corrected for five
+  comparisons).
+- **Why monad's trials fail**, from the transcripts of both baseline builds (2 runs, 84 failed trials): 39 end because one answer ran into the
+  limit of 10,000 output tokens without a tool call, on 13 tasks; 34 run out of time, nearly all of it spent in generating; 11 end by
+  themselves with a wrong result. None ran out of context. The other harnesses meet the same limit less often: mini-swe-agent hardly ever.
+- Experiment 1 of Unit 6 (go on after a cut answer) ran right after it and was dropped by the rule: `bench/JOURNAL.md`.
+
+### The model
+
+Model L is **Qwen3.8-27B, the UD-IQ3_S build, at medium reasoning effort**, served by llama.cpp b13171
+on a 16 GB NVIDIA card in another machine, through an SSH tunnel: 49,152 tokens of context with a
+q8_0 cache, one slot, 10,000 output tokens a request, and the sampling its vendor names for agent
+work. `bench/models/qwen3.8-27b-ud-iq3-s.json` holds the settings.
+
+It was picked on 2026-12-16 with 12 coding tasks written for that purpose, none from Terminal-Bench,
+in a small agent loop of their own with 900 s a task. Five configurations of four models had one trial
+on six tasks; the best three had two trials on all 12:
+
+| Configuration | Passed | Stopped by the time limit |
+|---|---|---|
+| Qwen3.8-27B, low effort | 16 of 24 | 6 |
+| **Qwen3.8-27B, medium effort** | **15 of 24** | **1** |
+| Bonsai, medium effort | 11 of 24 | 3 |
+
+No gap between them is larger than chance. The tie break was written down before the run: fewest
+trials stopped by time. The context is 48K because opencode and codex spend 7,000 to 9,000 tokens
+before a task begins. At that size the server read a prompt of 40,805 tokens at 1,539 tokens/s, wrote
+68 tokens/s, and took 40,801 of the next turn's 41,700 tokens from its cache.
+
+### Gates
+
+On the development Mac, after the merge with main `e618a9e`: `bun run lint` ok (394 files), `tsc -p bench` ok, all test files of `bench/`
+269 pass, 0 fail. The whole suite of main at `e618a9e`: 2,374 pass, 18 skip, 0 fail. CI runs all of it.
+
+### CI on three OSes
+
+PR #43 has the numbers of its last run.
+
+### What landed
+
+- **The suites.** Terminal-Bench 2.1 (digest pinned in every row), split once with seed 20261213 by
+  difficulty: 25 dev and 64 holdout tasks. A test recomputes the split. `check-task-ids.ts` fails CI
+  when a task id appears in `packages/`, `apps/` or the adapter.
+- **The adapter**, `bench/harbor_monad/agent.py`: copies a compiled monad of one commit into the task's
+  container and runs `monad exec --policy sandbox` there.
+- **The runner**, `bench/run.ts`: one trial at a time, harnesses take turns on every task, images come
+  and go in batches of three tasks, and the same command goes on after a stop. `--server-cmd` is for a
+  model server on a machine that its owner sometimes needs.
+- **The proxy**, `bench/proxy.ts`: counts every token from the server's answers, sets the model,
+  settings and output limit on every request, and passes on only the fields on a list.
+- **What counts as a fair try** is decided without looking at whether the tests passed
+  (`bench/collect.ts`). A try is void, whatever its result, when the model server was taken away
+  during it or this machine was too busy.
+- **The report and the verdict**: `bench/report.ts` (pass rate with an interval from resampling whole
+  tasks) and `bench/compare.ts` (the keep rule: better on average, p < 0.05 in a paired sign-flip test
+  over tasks, and at most 25% more median tokens).
+
+### How it was verified
+
+- Each part was built by one agent and reviewed by others that had not written it, with a recheck after
+  the fixes. The runner was fuzzed: 103 generated histories of outages, voids, stops and restarts, with
+  no finding on the last version.
+- The path through Harbor was proven on its public hello-world task with the real binary and a scripted
+  server, on a glibc and on an Alpine image, and all five other harnesses were recorded there.
+- That the effort setting means the same on `/v1/chat/completions` and `/v1/responses`, which only codex
+  uses, was checked against the real server.
+- A try-out with the real model on 2026-12-16, one task and one trial for each of the six harnesses, found that the model's chat template
+  refused the system messages that codex sends late in a conversation. The served template was changed (`bench/harnesses.md`), and codex
+  then passed that task.
+- The verdict of experiment 1 and the numbers above were computed a second time from the rows by a script that shares no code with
+  `compare.ts` and `report.ts`.
+
+### Deferred, each with its place
+
+- **On Windows a server command outlives the runner** (the guard ends only the shell). Before any run
+  on Windows. The runner is a Mac.
+- `bench/status.ts` trusts a stale process id after a `kill -9`, and its time to go leaves out waits. No
+  row changes.
+- Docker on Linux as the runner's host is not tried: it has no `host.docker.internal` by default.
+- codex: tell it that the model takes only text (`features.view_image = false`), try it on one task, before the next run that includes it.
+- Paid endpoints: they need a `bench/budget.json` written by a person, and code that counts the money.
+- ACP as a second row ("monad over ACP"): decision 0010.
+
+### Limits that remain
+
+- One dev task and 7 holdout tasks ask for 8 GB of memory, and Docker on this Mac has 7.75 GiB. They are
+  left out for every harness, by that rule alone, and the report names the dev task.
+- A harness is compared with others only inside one run. The packages it depends on are resolved at
+  install time, so a row is comparable to rows of the same weeks, not of next year.
+- monad stops itself 60 seconds before the cap, to end with a complete summary. The others use them.
+- Three trials on 25 tasks see large effects only: a change that adds 10 points is kept in about a third
+  of runs (`bench/JOURNAL.md`).
 
 ## The phone app: its engine (branch `app/kit`)
 

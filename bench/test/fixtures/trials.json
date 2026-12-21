@@ -1,0 +1,616 @@
+{
+  "smoke-ok": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__MpbLDyH",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "stub",
+      "model_info": {
+        "name": "openai/stub-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 2100,
+      "n_cache_tokens": 800,
+      "n_output_tokens": 90,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": 0,
+          "summary_problem": null,
+          "status": "end_turn",
+          "steps": 2,
+          "wall_ms": 4000,
+          "scaffold_tokens": 700,
+          "diagnostics": {
+            "textToolCalls": 0,
+            "errorAfterOutput": 0,
+            "scaffoldEstimated": false
+          }
+        }
+      }
+    },
+    "verifier_result": {
+      "rewards": {
+        "reward": 1.0
+      }
+    },
+    "exception_info": null,
+    "environment_setup": {
+      "started_at": "2026-12-13T15:43:07.227315Z",
+      "finished_at": "2026-12-13T15:43:10.000699Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T15:43:10.000871Z",
+      "finished_at": "2026-12-13T15:43:10.454895Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T15:43:10.455011Z",
+      "finished_at": "2026-12-13T15:43:10.665848Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T15:43:11.096686Z",
+      "finished_at": "2026-12-13T15:43:26.657004Z"
+    },
+    "reward_valid": true
+  },
+  "smoke-limit": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__pgj45oK",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "stub",
+      "model_info": {
+        "name": "openai/stub-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 2100,
+      "n_cache_tokens": 800,
+      "n_output_tokens": 90,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": 3,
+          "summary_problem": null,
+          "status": "max_steps",
+          "steps": 2,
+          "wall_ms": 4000,
+          "scaffold_tokens": 700,
+          "diagnostics": {
+            "textToolCalls": 0,
+            "errorAfterOutput": 0,
+            "scaffoldEstimated": false
+          }
+        }
+      }
+    },
+    "verifier_result": {
+      "rewards": {
+        "reward": 1.0
+      }
+    },
+    "exception_info": null,
+    "environment_setup": {
+      "started_at": "2026-12-13T15:43:33.975079Z",
+      "finished_at": "2026-12-13T15:43:37.518018Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T15:43:37.518153Z",
+      "finished_at": "2026-12-13T15:43:38.001762Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T15:43:38.001979Z",
+      "finished_at": "2026-12-13T15:43:38.228862Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T15:43:38.641276Z",
+      "finished_at": "2026-12-13T15:43:56.078309Z"
+    },
+    "reward_valid": true
+  },
+  "smoke-error": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__PEtwrBT",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "stub",
+      "model_info": {
+        "name": "openai/stub-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 2100,
+      "n_cache_tokens": 800,
+      "n_output_tokens": 90,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": 1,
+          "summary_problem": null,
+          "status": "error",
+          "steps": 2,
+          "wall_ms": 4000,
+          "scaffold_tokens": 700,
+          "diagnostics": {
+            "textToolCalls": 0,
+            "errorAfterOutput": 0,
+            "scaffoldEstimated": false
+          }
+        }
+      }
+    },
+    "verifier_result": {
+      "rewards": {
+        "reward": 0.0
+      }
+    },
+    "exception_info": {
+      "exception_type": "NonZeroAgentExitCodeError",
+      "exception_message": "monad exec exited 1; see agent/monad.txt",
+      "policy": {
+        "should_retry": false,
+        "should_grade": true,
+        "has_valid_reward": true
+      }
+    },
+    "environment_setup": {
+      "started_at": "2026-12-13T15:44:03.843118Z",
+      "finished_at": "2026-12-13T15:44:07.342928Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T15:44:07.343061Z",
+      "finished_at": "2026-12-13T15:44:07.782793Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T15:44:07.782906Z",
+      "finished_at": "2026-12-13T15:44:07.968311Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T15:44:08.346204Z",
+      "finished_at": "2026-12-13T15:44:22.388847Z"
+    },
+    "reward_valid": true
+  },
+  "smoke-hang": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__aV2jqJm",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "stub",
+      "model_info": {
+        "name": "openai/stub-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 21000,
+      "n_cache_tokens": 800,
+      "n_output_tokens": 1050,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": null,
+          "summary_problem": null,
+          "status": "running",
+          "steps": 21,
+          "wall_ms": 20000,
+          "scaffold_tokens": 700,
+          "diagnostics": {
+            "textToolCalls": 0,
+            "errorAfterOutput": 0,
+            "scaffoldEstimated": false
+          }
+        }
+      }
+    },
+    "verifier_result": {
+      "rewards": {
+        "reward": 0.0
+      }
+    },
+    "exception_info": {
+      "exception_type": "AgentTimeoutError",
+      "exception_message": "Agent execution timed out after 20.0 seconds",
+      "policy": {
+        "should_retry": false,
+        "should_grade": true,
+        "has_valid_reward": true
+      }
+    },
+    "environment_setup": {
+      "started_at": "2026-12-13T15:45:29.700309Z",
+      "finished_at": "2026-12-13T15:45:33.197006Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T15:45:33.197162Z",
+      "finished_at": "2026-12-13T15:45:33.660316Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T15:45:33.660544Z",
+      "finished_at": "2026-12-13T15:45:53.666997Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T15:45:54.093557Z",
+      "finished_at": "2026-12-13T15:46:09.296451Z"
+    },
+    "reward_valid": true
+  },
+  "smoke-no-summary": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__aGVAJPs",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "stub",
+      "model_info": {
+        "name": "openai/stub-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": null,
+      "n_cache_tokens": null,
+      "n_output_tokens": null,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": 0,
+          "summary_problem": "missing",
+          "status": null,
+          "steps": null,
+          "wall_ms": null,
+          "scaffold_tokens": null,
+          "diagnostics": null
+        }
+      }
+    },
+    "verifier_result": {
+      "rewards": {
+        "reward": 1.0
+      }
+    },
+    "exception_info": null,
+    "environment_setup": {
+      "started_at": "2026-12-13T15:44:29.713619Z",
+      "finished_at": "2026-12-13T15:44:33.224478Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T15:44:33.224555Z",
+      "finished_at": "2026-12-13T15:44:33.659517Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T15:44:33.659664Z",
+      "finished_at": "2026-12-13T15:44:33.860236Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T15:44:34.217721Z",
+      "finished_at": "2026-12-13T15:44:53.070425Z"
+    },
+    "reward_valid": true
+  },
+  "cmp-monad-native-1c849bc": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__cQcrTNS",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "0123456789abcdef0123456789abcdef01234567",
+      "model_info": {
+        "name": "openai/fake-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": null,
+      "n_cache_tokens": null,
+      "n_output_tokens": null,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": 2,
+          "summary_problem": "missing",
+          "status": null,
+          "steps": null,
+          "wall_ms": null,
+          "scaffold_tokens": null,
+          "diagnostics": null
+        }
+      }
+    },
+    "verifier_result": null,
+    "exception_info": {
+      "exception_type": "MonadRefusedError",
+      "exception_message": "monad exec exited 2 before it ran anything; see agent/monad.txt",
+      "policy": {
+        "should_retry": false,
+        "should_grade": false,
+        "has_valid_reward": false
+      }
+    },
+    "environment_setup": {
+      "started_at": "2026-12-13T15:46:17.029157Z",
+      "finished_at": "2026-12-13T15:46:20.199938Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T15:46:20.200049Z",
+      "finished_at": "2026-12-13T15:46:25.093951Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T15:46:25.094189Z",
+      "finished_at": "2026-12-13T15:46:25.484614Z"
+    },
+    "verifier": null,
+    "reward_valid": false
+  },
+  "cmp-terminus-2": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__SH9satX",
+    "agent_info": {
+      "name": "terminus-2",
+      "version": "2.0.0",
+      "model_info": {
+        "name": "fake-model",
+        "provider": "openai"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 3000,
+      "n_cache_tokens": 2400,
+      "n_output_tokens": 60,
+      "cost_usd": null,
+      "metadata": {
+        "n_episodes": 3
+      }
+    },
+    "verifier_result": {
+      "rewards": {
+        "reward": 1.0
+      }
+    },
+    "exception_info": null,
+    "environment_setup": {
+      "started_at": "2026-12-13T15:28:07.553945Z",
+      "finished_at": "2026-12-13T15:28:09.121303Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T15:28:09.121389Z",
+      "finished_at": "2026-12-13T15:28:13.092029Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T15:28:13.092374Z",
+      "finished_at": "2026-12-13T15:28:14.790971Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T15:28:15.008001Z",
+      "finished_at": "2026-12-13T15:28:22.407519Z"
+    },
+    "reward_valid": true
+  },
+  "cmp-codex": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__5WZBaJj",
+    "agent_info": {
+      "name": "codex",
+      "version": "0.177.4",
+      "model_info": {
+        "name": "fake-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 2000,
+      "n_cache_tokens": 1600,
+      "n_output_tokens": 40,
+      "cost_usd": null,
+      "metadata": null
+    },
+    "verifier_result": {
+      "rewards": {
+        "reward": 1.0
+      }
+    },
+    "exception_info": null,
+    "environment_setup": {
+      "started_at": "2026-12-13T15:19:28.339022Z",
+      "finished_at": "2026-12-13T15:19:30.088896Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T15:19:30.089027Z",
+      "finished_at": "2026-12-13T15:20:33.001177Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T15:20:33.002313Z",
+      "finished_at": "2026-12-13T15:20:34.092189Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T15:20:34.294865Z",
+      "finished_at": "2026-12-13T15:20:38.748087Z"
+    },
+    "reward_valid": true
+  },
+  "oom": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__XWs9AdR",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "oom",
+      "model_info": {
+        "name": "openai/m",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 1000,
+      "n_cache_tokens": 0,
+      "n_output_tokens": 50,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": 137,
+          "summary_problem": null,
+          "status": "running",
+          "steps": 1,
+          "wall_ms": 100,
+          "scaffold_tokens": 700,
+          "diagnostics": null
+        }
+      }
+    },
+    "verifier_result": {
+      "rewards": {
+        "reward": 0.0
+      }
+    },
+    "exception_info": {
+      "exception_type": "NonZeroAgentExitCodeError",
+      "exception_message": "monad exec exited 137; see agent/monad.txt",
+      "policy": {
+        "should_retry": false,
+        "should_grade": true,
+        "has_valid_reward": true
+      }
+    },
+    "environment_setup": {
+      "started_at": "2026-12-13T15:36:07.230819Z",
+      "finished_at": "2026-12-13T15:36:11.561728Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T15:36:11.561843Z",
+      "finished_at": "2026-12-13T15:36:12.090179Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T15:36:12.090309Z",
+      "finished_at": "2026-12-13T15:36:39.815037Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T15:36:40.337854Z",
+      "finished_at": "2026-12-13T15:37:00.514942Z"
+    },
+    "reward_valid": true
+  },
+  "tests-stuck": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__SA2qtZe",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "stub",
+      "model_info": {
+        "name": "openai/test-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 1,
+      "n_cache_tokens": 0,
+      "n_output_tokens": 1,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": 0,
+          "summary_problem": null,
+          "status": "end_turn",
+          "steps": 1,
+          "wall_ms": 1,
+          "scaffold_tokens": 1,
+          "diagnostics": null
+        }
+      }
+    },
+    "verifier_result": null,
+    "exception_info": {
+      "exception_type": "VerifierTimeoutError",
+      "exception_message": "Verifier execution timed out after 120.0 seconds",
+      "policy": {
+        "should_retry": false,
+        "should_grade": true,
+        "has_valid_reward": false
+      }
+    },
+    "environment_setup": {
+      "started_at": "2026-12-13T16:49:53.363041Z",
+      "finished_at": "2026-12-13T16:49:56.353461Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T16:49:56.353592Z",
+      "finished_at": "2026-12-13T16:49:56.921584Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T16:49:56.921809Z",
+      "finished_at": "2026-12-13T16:49:57.100983Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T16:49:57.493274Z",
+      "finished_at": "2026-12-13T16:51:57.496317Z"
+    },
+    "reward_valid": false
+  },
+  "timeout-tests-stuck": {
+    "schema_version": 1,
+    "task_name": "hello-world/hello-world",
+    "trial_name": "hello-world__3be4C9V",
+    "agent_info": {
+      "name": "monad-native",
+      "version": "stub",
+      "model_info": {
+        "name": "openai/test-model",
+        "provider": "harbor-skip-parsing"
+      }
+    },
+    "agent_result": {
+      "n_input_tokens": 1,
+      "n_cache_tokens": 0,
+      "n_output_tokens": 1,
+      "cost_usd": null,
+      "metadata": {
+        "monad": {
+          "exit_code": null,
+          "summary_problem": null,
+          "status": "end_turn",
+          "steps": 1,
+          "wall_ms": 1,
+          "scaffold_tokens": 1,
+          "diagnostics": null
+        }
+      }
+    },
+    "verifier_result": null,
+    "exception_info": {
+      "exception_type": "AgentTimeoutError",
+      "exception_message": "Agent execution timed out after 20.0 seconds",
+      "policy": {
+        "should_retry": false,
+        "should_grade": true,
+        "has_valid_reward": true
+      }
+    },
+    "environment_setup": {
+      "started_at": "2026-12-13T16:52:05.447799Z",
+      "finished_at": "2026-12-13T16:52:08.089103Z"
+    },
+    "agent_setup": {
+      "started_at": "2026-12-13T16:52:08.089222Z",
+      "finished_at": "2026-12-13T16:52:08.529931Z"
+    },
+    "agent_execution": {
+      "started_at": "2026-12-13T16:52:08.530104Z",
+      "finished_at": "2026-12-13T16:52:28.540447Z"
+    },
+    "verifier": {
+      "started_at": "2026-12-13T16:52:28.963237Z",
+      "finished_at": "2026-12-13T16:54:28.965785Z"
+    },
+    "reward_valid": false
+  }
+}
