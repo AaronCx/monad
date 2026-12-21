@@ -80,7 +80,7 @@ final class Demo {
     }
 
     init(pace: Duration = .milliseconds(45)) {
-        studio = FakeMachine(name: "Studio", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", pace: pace, script: Self.script)
+        studio = FakeMachine(name: "Studio", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: Self.script)
         tower = FakeMachine(name: "Tower", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02", pace: pace, script: Self.script)
         attic = FakeMachine(name: "Attic", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a03", pace: pace)
         let network = FakeNetwork([studio, tower, attic])

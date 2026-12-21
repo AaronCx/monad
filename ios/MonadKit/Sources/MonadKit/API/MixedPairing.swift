@@ -25,7 +25,7 @@ import Observation
         self.init(store: Keychain(), openKey: { try SecureEnclaveKey(handle: $0) })
     }
 
-    init(store: any SecretStore, openKey: @escaping (Data) throws -> any DeviceKey) {
+    public init(store: any SecretStore, openKey: @escaping (Data) throws -> any DeviceKey) {
         self.store = store
         self.openKey = openKey
     }

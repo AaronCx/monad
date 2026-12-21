@@ -20,6 +20,7 @@ struct MixedSession: View {
     let id: String
     let onUnpaired: () -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.phoneCovered) private var covered
     @State private var transcript = MixedTranscript()
     @State private var revision = UUID()
     @State private var current = false
@@ -33,6 +34,7 @@ struct MixedSession: View {
     @State private var sharing = Sharing.none
     @State private var excerpt = ""
     @State private var review: Review?
+    @State private var reviewGeneration = UUID()
     @State private var busy = false
     @State private var message: String?
 
@@ -41,7 +43,7 @@ struct MixedSession: View {
     private var status: MixedEventPage.Session? { transcript.session }
 
     private var canReview: Bool {
-        guard current, status?.status == "idle", status?.project?.available != false,
+        guard scenePhase == .active, !covered, current, status?.status == "idle", status?.project?.available != false,
             !destination.isEmpty, !role.isEmpty, validText(instruction)
         else { return false }
         switch sharing {
@@ -79,6 +81,7 @@ struct MixedSession: View {
                 }
                 if let prompt = awaitingPrompt ?? status?.activePrompt {
                     Button("Stop turn \(prompt)", role: .destructive) { stop(prompt) }
+                        .accessibilityIdentifier("mixed.stop")
                 } else if status?.status == "running" {
                     Text("This turn is running outside this host process. Stop it from the runner that started it.")
                 }
@@ -115,6 +118,9 @@ struct MixedSession: View {
                         Text(verbatim: "\(Exact.shown(route.name)) · \(Exact.shown(route.model))").tag(route.name)
                     }
                 }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("mixed.destination")
+                .onChange(of: destination) { clearRecipient() }
                 if let route = destinations.first(where: { $0.name == destination }) {
                     Text(verbatim: Exact.shown(route.backend)).font(.caption)
                     Text(route.transport == .loopback ? "Loopback first hop. The endpoint can forward your message." : "Remote first hop.")
@@ -124,9 +130,12 @@ struct MixedSession: View {
                     }
                 }
                 TextField("Role (for example, reviewer)", text: $role)
+                    .accessibilityIdentifier("mixed.role")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 TextField("Instruction", text: $instruction, axis: .vertical)
+                    .accessibilityIdentifier("mixed.instruction")
+                    .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Picker("Share context", selection: $sharing) {
                     Text("None").tag(Sharing.none)
@@ -136,6 +145,8 @@ struct MixedSession: View {
                         Text(verbatim: "Answer \(answer.seq) · \(Exact.shown(route))").tag(Sharing.answer(answer.seq))
                     }
                 }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("mixed.context")
                 if sharing == .excerpt {
                     TextField("Exact text to share", text: $excerpt, axis: .vertical)
                         .textInputAutocapitalization(.never)
@@ -149,8 +160,16 @@ struct MixedSession: View {
                     .disabled(!canReview)
             }
         }
+        .accessibilityIdentifier("mixed.form")
         .disabled(busy)
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Mixed session")
+        .onChange(of: scenePhase) {
+            if scenePhase == .background {
+                review = nil
+                reviewGeneration = UUID()
+            }
+        }
         .task(id: readID) {
             guard let readID else { return }
             current = false
@@ -200,11 +219,13 @@ struct MixedSession: View {
                         }
                         Button("Confirm and send") { send(item) }
                             .buttonStyle(.borderedProminent)
+                            .disabled(covered || scenePhase != .active)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
                 }
                 .navigationTitle("Review outgoing message")
+                .accessibilityIdentifier("mixed.preview")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel") { review = nil }
@@ -288,6 +309,13 @@ struct MixedSession: View {
             let list = try await client.mixedDestinations()
             guard !Task.isCancelled else { return }
             catalogUnavailable = false
+            if let previous = destinations.first(where: { $0.name == destination }),
+                !list.contains(where: { previous.matches($0) })
+            {
+                clearRecipient()
+                destination = ""
+                message = "The destination changed. Choose the destination and context again."
+            }
             destinations = list
             if !destinations.contains(where: { $0.name == destination }) { destination = "" }
         } catch MachineFailure.unpaired {
@@ -298,6 +326,12 @@ struct MixedSession: View {
             destination = ""
             catalogUnavailable = true
         }
+    }
+
+    private func clearRecipient() {
+        sharing = .none
+        review = nil
+        reviewGeneration = UUID()
     }
 
     private func loadEarlier() async {
@@ -323,9 +357,11 @@ struct MixedSession: View {
             context = .answer(turn: seq)
         }
         let turn = MixedTurn(destination: destination, role: role, text: instruction, context: context)
+        let generation = reviewGeneration
         run {
             do throws(MachineFailure) {
                 let preview = try await client.previewMixedTurn(turn, in: id)
+                guard generation == reviewGeneration else { return }
                 guard preview.matches(destination: route, selectedAnswer: selectedAnswer) else {
                     destination = ""
                     message = "The destination or answer changed. Check the transcript and choose a destination again."
@@ -346,7 +382,8 @@ struct MixedSession: View {
     }
 
     private func send(_ item: Review) {
-        guard review?.id == item.id, !busy else { return }
+        guard review?.id == item.id, !busy, scenePhase == .active, !covered else { return }
+        let generation = reviewGeneration
         review = nil
         guard ContinuousClock.now < item.expires else {
             message = "The preview expired. Review the outgoing message again."
@@ -355,7 +392,9 @@ struct MixedSession: View {
         run {
             current = false
             do throws(MachineFailure) {
-                let receipt = try await client.confirmMixedTurn(item.preview)
+                let receipt = try await client.confirmMixedTurn(item.preview) {
+                    generation == reviewGeneration && ContinuousClock.now < item.expires
+                }
                 instruction = ""
                 sharing = .none
                 excerpt = ""

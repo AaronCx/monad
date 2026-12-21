@@ -106,10 +106,12 @@ struct ChatScreen: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(talk.summary?.title ?? "New session").font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1)
-                    Text(verbatim: "\(talk.summary?.project?.name ?? "chat") \u{00B7} \(talk.machine.name)").font(.caption2.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
+                    Text(verbatim: [talk.summary?.project?.name, talk.machine.name].compactMap(\.self).joined(separator: " · ")).font(.caption2.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) { Button("Changes", systemImage: "plus.forwardslash.minus") { sheet = .changes } }
+            if talk.machine.info?.capabilities.contains("changes") == true {
+                ToolbarItem(placement: .topBarTrailing) { Button("Changes", systemImage: "plus.forwardslash.minus") { sheet = .changes } }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { sheet = .session } label: { StateRing(activity, context: (talk.context ?? talk.summary?.context)?.share, name: talk.session, size: 24) }
                     .accessibilityHint("Shows the session")

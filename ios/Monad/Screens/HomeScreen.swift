@@ -25,7 +25,11 @@ struct HomeScreen: View {
         }
         .navigationTitle(app.machines.isEmpty ? "" : "Sessions")
         .toolbar {
-            if !app.machines.isEmpty {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Mixed sessions", systemImage: "arrow.triangle.branch") { sheet = .mixed }
+                    .labelStyle(.titleAndIcon)
+            }
+            if app.machines.contains(where: { $0.info?.capabilities.contains("usage") == true }) {
                 ToolbarItem(placement: .topBarTrailing) { Button("Usage", systemImage: "chart.bar") { sheet = .usage } }
             }
             ToolbarItem(placement: .topBarTrailing) { Button("Settings", systemImage: "gearshape") { sheet = .settings } }
@@ -222,7 +226,7 @@ struct NoComputer: View {
             BigRing()
             VStack(spacing: Look.Gap.small) {
                 Text("Your computer is the one that works").font(.title3.weight(.semibold)).foregroundStyle(Look.ink)
-                Text("monad runs the coding sessions there. Connect it once, and you can follow them, answer their questions and start new ones from here.")
+                Text("monad runs the coding sessions there. Connect it once to follow sessions, send messages and start new ones from here.")
                     .font(.subheadline).foregroundStyle(Look.quiet)
             }
             .multilineTextAlignment(.center)
@@ -264,6 +268,6 @@ struct SessionRow: View {
     }
 
     private var facts: String {
-        [item.summary.project?.name ?? "chat", item.machine, item.summary.model].compactMap(\.self).joined(separator: " \u{00B7} ")
+        [item.summary.project?.name, item.machine, item.summary.model].compactMap(\.self).joined(separator: " \u{00B7} ")
     }
 }

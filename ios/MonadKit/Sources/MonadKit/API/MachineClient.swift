@@ -414,7 +414,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     /// Call only after presenting the preview and receiving an explicit send action. If delivery is uncertain,
     /// read the session with `mixedEvents(in:before:)` to catch up before taking any further action.
-    public func confirmMixedTurn(_ preview: MixedPreview) async throws(MachineFailure) -> MixedPromptReceipt {
+    public func confirmMixedTurn(
+        _ preview: MixedPreview, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil
+    ) async throws(MachineFailure) -> MixedPromptReceipt {
         guard preview.machineId == machineId, preview.deviceId == deviceId else {
             throw .unsigned("The mixed preview belongs to another pairing.")
         }
@@ -430,7 +432,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let backend = Self.mixedReasonLabel(route.backend)
         let model = Self.mixedReasonLabel(route.model)
         let scope = route.configuredScope.map { ", configured \($0.kind.rawValue) \(Self.mixedReasonLabel($0.label))" } ?? ""
-        return try await signed(
+        var scoped = self
+        scoped.stillReviewed = ifCurrent
+        return try await scoped.signed(
             "POST", "mixed/\(segment(preview.sessionId))/confirm", ["confirmation": confirmation, "previewSha256": preview.previewSha256],
             reason: "Send mixed turn to \(name) (\(route.transport.rawValue), \(backend) / \(model)\(scope))")
     }

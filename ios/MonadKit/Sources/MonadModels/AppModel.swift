@@ -40,6 +40,9 @@ public final class AppModel {
     public private(set) var isLoaded = false
 
     public let environment: AppEnvironment
+    /// Earlier versions kept one mixed-only pairing. It may name the same computer but a different device.
+    public let savedMixed: MixedPairing
+    @ObservationIgnored var savedMixedTransport: (any Transport)?
     /// What the computers call this phone.
     public var phoneName: String { DeviceName.clean(environment.phoneName) }
     private var saved: [SavedMachine] = []
@@ -49,6 +52,7 @@ public final class AppModel {
 
     public init(_ environment: AppEnvironment) {
         self.environment = environment
+        savedMixed = MixedPairing(store: environment.secrets, openKey: environment.key)
     }
 
     /// Reads the Keychain. It cannot be read while the phone is locked, and then nothing is thrown away.

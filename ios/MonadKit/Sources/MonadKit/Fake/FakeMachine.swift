@@ -36,6 +36,7 @@ public actor FakeMachine: Transport {
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
     private var seq: Int64 = 0
     private var clock: Int64 = 0
+    private var mixed: FakeMixed?
 
     private var devices: [String: (token: String, key: Data, name: String)] = [:]
     private var nonces: Set<String> = []
@@ -55,11 +56,13 @@ public actor FakeMachine: Transport {
     public var projects: [Project] = []
 
     /// `address`: the name that Tailscale has for it, when that is another one.
-    public init(name: String, address host: String? = nil, id: String = UUID().uuidString.lowercased(), pace: Duration = .zero, script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
+    /// `mixedDemo` enables the synthetic mixed routes on this fixture.
+    public init(name: String, address host: String? = nil, id: String = UUID().uuidString.lowercased(), mixedDemo: Bool = false, pace: Duration = .zero, script: @escaping @Sendable (String) -> [Step] = { [.say("You said: \($0)")] }) {
         self.name = name
         self.id = id
         self.pace = pace
         self.script = script
+        mixed = mixedDemo ? FakeMixed() : nil
         address = "https://\(host ?? name.lowercased()).example.ts.net:7332"
     }
 
@@ -127,6 +130,7 @@ public actor FakeMachine: Transport {
     }
 
     public func revokeAll() {
+        for device in devices.keys { mixed?.revoke(device) }
         devices = [:]
         hangUp()
     }
@@ -191,9 +195,16 @@ public actor FakeMachine: Transport {
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if !isReachable { throw URLError(.cannotConnectToHost) }
-        let (status, body) = answer(request)
+        let path = request.url!.path(percentEncoded: true).dropFirst("/app/v1/".count).split(separator: "/").map { $0.removingPercentEncoding ?? "" }
+        let (status, body) = answer(request, at: path)
+        let data = try JSONEncoder().encode(body)
+        if status == 200, request.httpMethod == "POST", path.count == 3, path[0] == "mixed", path[2] == "preview",
+            let confirmation = body["confirmation"]?.string
+        {
+            mixed?.seal(confirmation, in: path[1], response: data)
+        }
         if let held, request.url?.path().hasSuffix(held.path) == true { await withCheckedContinuation { self.held?.go.append($0) } }
-        return (try JSONEncoder().encode(body), head(request, status, "application/json"))
+        return (data, head(request, status, "application/json"))
     }
 
     public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
@@ -203,6 +214,10 @@ public actor FakeMachine: Transport {
         guard device(of: request) != nil else {
             let body = try JSONEncoder().encode(Self.refusal("unauthorized", "This device is not paired with this computer."))
             return (head(request, 401, "application/json"), AsyncThrowingStream { $0.yield(body); $0.finish() })
+        }
+        if path.first == "mixed" {
+            let body = try JSONEncoder().encode(Self.refusal("not_found", "There is nothing here."))
+            return (head(request, 404, "application/json"), AsyncThrowingStream { $0.yield(body); $0.finish() })
         }
         let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
         let key = UUID()
@@ -243,7 +258,7 @@ public actor FakeMachine: Transport {
 
     // MARK: Who asks
 
-    private static func refusal(_ code: String, _ message: String) -> JSONValue { ["error": ["code": .string(code), "message": .string(message)]] }
+    static func refusal(_ code: String, _ message: String) -> JSONValue { ["error": ["code": .string(code), "message": .string(message)]] }
 
     private func device(of request: URLRequest) -> String? {
         let token = request.value(forHTTPHeaderField: "Authorization")?.dropFirst("Bearer ".count)
@@ -273,9 +288,8 @@ public actor FakeMachine: Transport {
 
     // MARK: Routes
 
-    private func answer(_ request: URLRequest) -> (Int, JSONValue) {
+    private func answer(_ request: URLRequest, at path: [String]) -> (Int, JSONValue) {
         let method = request.httpMethod ?? "GET"
-        let path = request.url!.path(percentEncoded: true).dropFirst("/app/v1/".count).split(separator: "/").map { $0.removingPercentEncoding ?? "" }
         requests.append("\(method) /\(path.joined(separator: "/"))")
         let body = request.httpBody.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) } ?? .null
         if path.first == "pair" { return pair(path, body, request) }
@@ -286,13 +300,22 @@ public actor FakeMachine: Transport {
             isSigned(request, by: device, with: key) ? then() : (401, Self.refusal("signature_invalid", "The request's signature is not valid."))
         }
         let nothing: (Int, JSONValue) = (404, Self.refusal("not_found", "There is nothing here."))
+        if path.first == "mixed" {
+            let route = Array(path.dropFirst())
+            switch method {
+            case "GET": return mixed?.read(route, query: query(request), device: device) ?? nothing
+            case "POST" where mixed != nil: return signed { mixed?.write(route, body: body, device: device) ?? nothing }
+            default: return nothing
+            }
+        }
         switch (method, path.first ?? "", path.count) {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
+            let capabilities: [JSONValue] = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"])
             return (
                 200,
                 [
-                    "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": ["sessions", "usage", "changes"],
+                    "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": .array(capabilities),
                     "backends": [
                         ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
                         ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
@@ -306,6 +329,7 @@ public actor FakeMachine: Transport {
         case ("GET", "search", 1): return (200, ["hits": .array(search(query(request)["q"] ?? ""))])
         case ("DELETE", "device", 1):
             devices[device] = nil
+            mixed?.revoke(device)
             return (200, [:])
         case ("GET", "sessions", 1):
             let sorted = order.compactMap { talks[$0]?.summary }.sorted { ($0.lastActiveAt, $0.id) > ($1.lastActiveAt, $1.id) }

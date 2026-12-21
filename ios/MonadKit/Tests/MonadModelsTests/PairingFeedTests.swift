@@ -1,0 +1,340 @@
+import Foundation
+import MonadKit
+import Testing
+
+@testable import MonadModels
+
+private actor RefusedSessionRequest: Transport {
+    enum Route: Equatable, Sendable { case events, prompt, session, search, remove, answer }
+
+    let machine: FakeMachine
+    let path: String
+    private var refused: Route?
+    private(set) var opens = 0
+    private(set) var prompts = 0
+    private(set) var refusals = 0
+
+    init(_ machine: FakeMachine, session: String) {
+        self.machine = machine
+        path = "/app/v1/sessions/\(session)"
+    }
+
+    func refuse(_ route: Route?) { refused = route }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if let url = request.url {
+            if url.path() == "\(path)/prompt", request.httpMethod == "POST" {
+                prompts += 1
+                if refused == .prompt { return unauthorized(at: url) }
+            }
+            if refused == .session, url.path() == path, request.httpMethod == "GET" { return unauthorized(at: url) }
+            if refused == .remove, url.path() == "/app/v1/device", request.httpMethod == "DELETE" { return unauthorized(at: url) }
+            if refused == .answer, url.path().hasPrefix("\(path)/permissions/"), request.httpMethod == "POST" { return unauthorized(at: url) }
+            if refused == .search, url.path() == "/app/v1/search" {
+                // A response already in flight can arrive after cancellation or another pairing check.
+                _ = try await machine.send(request)
+                return unauthorized(at: url)
+            }
+        }
+        return try await machine.send(request)
+    }
+
+    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        guard let url = request.url, url.path() == "\(path)/events" else { return try await machine.open(request) }
+        opens += 1
+        guard refused == .events else { return try await machine.open(request) }
+        let (body, head) = unauthorized(at: url)
+        return (head, AsyncThrowingStream { out in
+            out.yield(body)
+            out.finish()
+        })
+    }
+
+    private func unauthorized(at url: URL) -> (Data, HTTPURLResponse) {
+        refusals += 1
+        let head = HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        let body = Data(#"{"error":{"code":"unauthorized","message":"Fixture"}}"#.utf8)
+        return (body, head)
+    }
+}
+
+@MainActor @Suite struct PairingFeedTests {
+    private func pairedApp(with studio: FakeMachine, transport: RefusedSessionRequest) async throws -> (AppModel, MachineModel) {
+        var services = environment([studio])
+        services.transport = { transport }
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        let machine = try #require(app.machine(studio.id))
+        return (app, machine)
+    }
+
+    private func activeApp(with studio: FakeMachine, transport: RefusedSessionRequest) async throws -> (AppModel, MachineModel) {
+        let (app, machine) = try await pairedApp(with: studio, transport: transport)
+        await app.becomeActive()
+        try await eventually("computer is online") { machine.reach == .online }
+        return (app, machine)
+    }
+
+    @Test func pairingRetryResumesTheOpenConversation() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Ordinary", turns: [("Start", [.say("Ready")])])
+        let transport = RefusedSessionRequest(studio, session: session)
+        let (app, machine) = try await activeApp(with: studio, transport: transport)
+
+        let talk = machine.conversation(session)
+        await talk.open()
+        await talk.open()
+        try await eventually("both screens share the live conversation") { talk.link == .live && talk.items.count == 2 }
+        #expect(await transport.opens == 1)
+
+        await transport.refuse(.events)
+        await studio.hangUp()
+        try await eventually("session stream refusal disconnects the talk and latches the pairing") {
+            machine.reach == .unpaired && talk.link != .live
+        }
+        #expect(await transport.opens == 2)
+
+        await transport.refuse(nil)
+        await app.becomeInactive()
+        await app.becomeActive()
+        await app.networkChanged()
+        await machine.refresh()
+        await studio.work(on: "while unpaired", in: session)
+        try await eventually("the computer has finished the missed turn") {
+            await studio.log(of: session).count { $0.kind == .turnEnded } == 2
+        }
+        #expect(machine.reach == .unpaired && talk.link != .live)
+        #expect(await transport.opens == 2)
+        #expect(talk.items.count == 2)
+
+        await app.retry(machine)
+        try await eventually("the open conversation reconnects and catches up") {
+            machine.reach == .online && talk.link == .live
+                && talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: while unpaired"]
+        }
+        #expect(machine.conversation(session) === talk)
+
+        await talk.close()
+        #expect(talk.link == .live)
+        await studio.work(on: "after retry", in: session)
+        try await eventually("the remaining screen receives a live reply") {
+            talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: after retry"]
+        }
+        #expect(await transport.opens == 3)
+        await talk.close()
+        #expect(talk.link == .connecting)
+        await app.end()
+    }
+
+    @Test func unpairedConversationOpensItsSavedTranscriptWithoutRequests() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Ordinary", turns: [("Start", [.say("Saved reply")])])
+        let app = try await app(with: studio)
+        let machine = try #require(app.machine(studio.id))
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("the original conversation loads from the computer") { talk.link == .live && talk.items.count == 2 }
+        await talk.close()
+        await app.becomeInactive()
+
+        machine.refusedPairing()
+        let requests = await studio.requests
+        let reopened = ConversationModel(session: session, machine: machine, backoff: app.environment.backoff)
+        await reopened.open()
+        #expect(reopened.link == .ended(Words.of(.unpaired, machine.name)))
+        #expect(!reopened.isEmpty)
+        #expect(reopened.items.last?.blocks.map { String($0.text.characters) } == ["Saved reply"])
+        await machine.loadProjects()
+        await #expect(throws: MachineFailure.unpaired) { try await machine.client.machine() }
+        #expect(await studio.requests == requests)
+        await reopened.close()
+        await app.end()
+    }
+
+    @Test func refusedPromptLatchesThePairingWhileTheStreamsAreHealthy() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Ordinary")
+        let transport = RefusedSessionRequest(studio, session: session)
+        let (app, machine) = try await activeApp(with: studio, transport: transport)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("the conversation is live and writable") { talk.link == .live && talk.canSend }
+
+        await transport.refuse(.prompt)
+        talk.draft = "try again"
+        await talk.send()
+        #expect(await transport.prompts == 1)
+        #expect(machine.reach == .unpaired)
+        #expect(talk.link == .ended(Words.of(.unpaired, machine.name)))
+        #expect(!talk.canSend)
+        let failed = try #require(talk.outbox.first)
+        #expect(failed.state == .failed(Words.of(.unpaired, machine.name)))
+
+        await transport.refuse(nil)
+        await app.retry(machine)
+        try await eventually("the conversation can send again") { machine.reach == .online && talk.link == .live && talk.canSend }
+        await talk.sendAgain(failed.id)
+        try await eventually("the retried prompt receives a reply") {
+            talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: try again"]
+        }
+        #expect(await transport.prompts == 2)
+        #expect(await studio.log(of: session).count { $0.kind == .prompt } == 1)
+        await talk.close()
+        await app.end()
+    }
+
+    @Test func aRefusedAnswerLeavesANoticeUntilRetry() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Private question")
+        let transport = RefusedSessionRequest(studio, session: session)
+        let (app, machine) = try await activeApp(with: studio, transport: transport)
+        let choices: JSONValue = [["id": "n", "name": "No", "kind": "reject_once"]]
+        await studio.ask(["title": "Action", "folder": "/work", "choices": choices], in: session)
+        try await eventually("a pending question") { app.questions.count == 1 }
+        let question = try #require(app.questions.first)
+        await transport.refuse(.answer)
+        _ = await machine.answer(question, yes: false)
+        #expect(await transport.refusals == 1)
+        #expect(machine.reach == .unpaired && app.questions.isEmpty)
+        #expect(app.notice == "Could not confirm the answer. \(Words.of(.unpaired, machine.name))")
+        #expect(await studio.open().count == 1)
+        await app.retry(machine)
+        #expect(machine.reach == .online && app.notice == nil && app.questions.count == 1)
+        _ = await machine.answer(question, yes: false)
+        #expect(app.notice == nil)
+        #expect(await transport.refusals == 1)
+        await app.end()
+    }
+
+    @Test(arguments: [200, 330])
+    func aRefusedLookupStillOpensAndPagesTheSavedConversation(turns: Int) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Earlier work", turns: (1...turns).map { ("ask \($0)", [.say("answer \($0)")]) })
+        let transport = RefusedSessionRequest(studio, session: session)
+        let (app, machine) = try await pairedApp(with: studio, transport: transport)
+        // A conversation found by search can have a saved transcript but no current list entry.
+        let page = try await machine.client.events(of: session, limit: 2000)
+        let saved = await machine.store.begin(session, with: page)
+        #expect(saved.count == 2 * turns && page.isFirst)
+        #expect(machine.summary(of: session) == nil)
+        let before = await studio.requests
+        await transport.refuse(.session)
+        let talk = machine.conversation(session)
+        await talk.open()
+        #expect(machine.reach == .unpaired && !talk.canSend)
+        #expect(talk.link == .ended(Words.of(.unpaired, machine.name)))
+        #expect(talk.items.count == 300 && !talk.isAtStart && talk.isAtEnd)
+        #expect(talk.items.last?.blocks.map { String($0.text.characters) } == ["answer \(turns)"])
+        for _ in 0..<4 where !talk.isAtStart {
+            let anchor = try #require(talk.items.first?.id)
+            await talk.loadOlder()
+            #expect(talk.items.contains { $0.id == anchor })
+        }
+        #expect(talk.isAtStart && !talk.isAtEnd)
+        #expect(talk.items.first?.id == saved.first?.position)
+        await talk.jumpToEnd()
+        #expect(talk.isAtEnd && !talk.isAtStart)
+        #expect(talk.items.last?.blocks.map { String($0.text.characters) } == ["answer \(turns)"])
+        #expect(await transport.refusals == 1)
+        #expect(await transport.opens == 0)
+        #expect(await studio.requests == before)
+        await talk.close()
+        await app.end()
+    }
+
+    @Test func liveTurnsCanMoveTheFirstSavedRowOutOfTheWindow() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Earlier work", turns: (1...149).map { ("ask \($0)", [.say("answer \($0)")]) })
+        let app = try await app(with: studio)
+        let machine = try #require(app.machine(studio.id))
+        let page = try await machine.client.events(of: session, limit: 2000)
+        let saved = await machine.store.begin(session, with: page)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("all the saved rows fit") { talk.link == .live && talk.isAtStart && talk.items.count == 298 }
+        for text in ["one", "two"] {
+            await studio.work(on: text, in: session)
+            try await eventually("reply added to the window") {
+                talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: \(text)"]
+            }
+        }
+        #expect(talk.items.count == 300 && talk.items.first?.id != saved.first?.position)
+        machine.refusedPairing()
+        #expect(!talk.isAtStart)
+        await talk.loadOlder()
+        #expect(talk.isAtStart && talk.items.first?.id == saved.first?.position)
+        await talk.close()
+        await app.end()
+    }
+
+    @Test func anEmptyCopyCanCatchUpByMoreThanAWindow() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Earlier work", turns: (1...151).map { ("ask \($0)", [.say("answer \($0)")]) })
+        let app = try await app(with: studio)
+        let machine = try #require(app.machine(studio.id))
+        await machine.store.begin(session, with: EventPage(events: [], isFirst: true))
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("caught up from an empty copy") {
+            talk.items.last?.blocks.map { String($0.text.characters) } == ["answer 151"]
+        }
+        #expect(talk.items.count == 300 && !talk.isAtStart)
+        machine.refusedPairing()
+        await talk.loadOlder()
+        #expect(talk.isAtStart && !talk.isAtEnd)
+        let oldest = try await machine.store.rows(of: session, after: -1, limit: 1)
+        #expect(talk.items.first?.id == oldest.first?.position)
+        await talk.close()
+        await app.end()
+    }
+
+    @Test(arguments: [false, true])
+    func aLateSearchRefusalBelongsToThePairingThatSentIt(retried: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Earlier work")
+        let transport = RefusedSessionRequest(studio, session: session)
+        let (app, machine) = try await activeApp(with: studio, transport: transport)
+        await transport.refuse(.search)
+        await studio.hold("/search")
+        app.search("earlier")
+        let pending = app.searching
+        try await eventually("search in flight") { await studio.isHolding }
+        app.search("")
+        if retried {
+            machine.refusedPairing()
+            await app.retry(machine)
+            #expect(machine.reach == .online)
+        }
+        await studio.letGo()
+        await pending?.value
+        #expect(await transport.refusals == 1)
+        #expect(machine.reach == (retried ? .online : .unpaired))
+        #expect(app.hits == nil && app.searchText.isEmpty)
+        await app.end()
+    }
+
+    @Test(arguments: [false, true])
+    func removalEndsAccessEvenWhenLocalCleanupCannotFinish(alreadyRevoked: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let transport = RefusedSessionRequest(studio, session: await studio.tell("Earlier work"))
+        let (app, machine) = try await activeApp(with: studio, transport: transport)
+        let secrets = try #require(app.environment.secrets as? FakeSecrets)
+        if alreadyRevoked { await transport.refuse(.remove) }
+        secrets.set(isLocked: true)
+        let problem = await app.remove(machine)
+        secrets.set(isLocked: false)
+        #expect(problem?.contains("Keychain") == true)
+        #expect(await transport.refusals == (alreadyRevoked ? 1 : 0))
+        #expect(await studio.requests.filter { $0 == "DELETE /device" }.count == (alreadyRevoked ? 0 : 1))
+        #expect(app.machine(studio.id) === machine && machine.reach == .unpaired)
+        let before = await studio.requests
+        await app.networkChanged()
+        await machine.refresh()
+        #expect(await studio.requests == before)
+        #expect(await app.remove(machine) == nil)
+        #expect(await transport.refusals == (alreadyRevoked ? 2 : 0))
+        #expect(app.machine(studio.id) == nil)
+        await app.end()
+    }
+}

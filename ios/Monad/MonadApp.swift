@@ -27,6 +27,7 @@ struct MonadApp: App {
     private var real: some View {
         RootView(app: app)
             .environment(\.isUnderSomething, lock.isLocked || lock.isCovered)
+            .environment(\.phoneCovered, lock.isLocked || lock.isCovered)
             .background { CoverWindow(lock: lock, isUp: lock.isLocked || lock.isCovered) }
             .task { for await _ in NetworkWatch().changes() { await app.networkChanged() } }
             .onChange(of: phase, initial: true) { _, now in
@@ -44,14 +45,20 @@ struct MonadApp: App {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var phoneCovered = false
+}
+
 struct SnapshotPrivacy: ViewModifier {
+    @Environment(\.phoneCovered) private var covered
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
-        let obscured = scenePhase != .active
+        let obscured = covered || scenePhase != .active
         content
             .opacity(obscured ? 0 : 1)
             .accessibilityHidden(obscured)
+            .allowsHitTesting(!obscured)
             .overlay {
                 if obscured { Color(uiColor: .systemBackground).ignoresSafeArea() }
             }

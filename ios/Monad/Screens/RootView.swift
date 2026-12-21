@@ -5,7 +5,7 @@ import SwiftUI
 /// The list, and beside it or after it the conversation. On an unfolded phone both are there.
 struct RootView: View {
     enum Sheet: String, Identifiable {
-        case new, pair, questions, usage, settings
+        case new, pair, questions, usage, settings, mixed
         var id: String { rawValue }
     }
 
@@ -46,13 +46,14 @@ struct RootView: View {
             if .now - chosenAt < .seconds(1) { column = .detail } else { selection = nil }
         }
         .sheet(item: $sheet) { sheet in
-            NavigationStack {
+            Group {
                 switch sheet {
-                case .new: NewSessionScreen(new: NewSessionModel(app)) { open($0) }
-                case .pair: PairScreen(pairing: PairingModel(app))
-                case .questions: NeedsYouScreen(app: app) { open($0) }
-                case .usage: UsageScreen(usage: UsageModel(app))
-                case .settings: SettingsScreen(app: app) { self.sheet = .pair }
+                case .mixed: MixedBrowser(app: app) { self.sheet = .pair }
+                case .new: NavigationStack { NewSessionScreen(new: NewSessionModel(app)) { open($0) } }
+                case .pair: NavigationStack { PairScreen(pairing: PairingModel(app)) }
+                case .questions: NavigationStack { NeedsYouScreen(app: app) { open($0) } }
+                case .usage: NavigationStack { UsageScreen(usage: UsageModel(app)) }
+                case .settings: NavigationStack { SettingsScreen(app: app) { self.sheet = .pair } }
                 }
             }
             .tint(Look.act)
