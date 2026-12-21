@@ -109,6 +109,8 @@
  * A prompt containing "fake-agent:switch-model=<model>" switches the
  * session's model on the vendor's own, as the adapter can after a refusal or
  * a model-list refresh, and says so with config_option_update.
+ * "fake-agent:hold-next-config" reports the next option change in this
+ * session but holds the response until session/cancel.
  *
  *   --log=<file>   append one JSON line per process start, session/new,
  *                  session/load, session/set_config_option, session/prompt
@@ -207,8 +209,9 @@ function configOptions(sessionId: string) {
   };
 }
 
-/** Sessions whose turn waits for a session/cancel (fake-agent:until-cancel). */
+/** Sessions whose prompt or configuration request waits for session/cancel. */
 const cancelWaiters = new Map<string, () => void>();
+const holdNextConfig = new Set<string>();
 
 /** For --hold: waits before answering `method`, forever when no time was given. */
 async function holdIfAsked(method: string): Promise<void> {
@@ -770,7 +773,14 @@ const app = agent({ name: "fake-agent" })
       sessionId,
       configId === "model" ? { model: value, effort: efforts(value).includes(config.effort) ? config.effort : "default" } : { ...config, effort: value },
     );
-    return configOptions(sessionId) as { configOptions: [] };
+    const response = configOptions(sessionId);
+    if (holdNextConfig.delete(sessionId) && response.configOptions) {
+      // Be ready for the cancel before telling the client that the change is in progress.
+      const cancelled = new Promise<void>((resolve) => cancelWaiters.set(sessionId, resolve));
+      await notifyUpdate(ctx.client, sessionId, { sessionUpdate: "config_option_update", configOptions: response.configOptions });
+      await cancelled;
+    }
+    return response as { configOptions: [] };
   })
   .onRequest(methods.agent.session.setMode, async (ctx) => {
     const { sessionId, modeId } = ctx.params;
@@ -826,6 +836,9 @@ const app = agent({ name: "fake-agent" })
     recordCall(ctx.params.sessionId, "session/prompt");
     const config = configBySession.get(ctx.params.sessionId);
     log({ method: "session/prompt", sessionId: ctx.params.sessionId, text: promptText(ctx.params), ...config });
+    if (promptText(ctx.params).includes("fake-agent:hold-next-config")) {
+      holdNextConfig.add(ctx.params.sessionId);
+    }
     const switchTo = /fake-agent:switch-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
     if (switchTo !== undefined && MODELS.includes(switchTo)) {
       configBySession.set(ctx.params.sessionId, { model: switchTo, effort: "default" });

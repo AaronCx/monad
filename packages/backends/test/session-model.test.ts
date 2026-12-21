@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { SessionNotification } from "@agentclientprotocol/sdk";
 import { type BackendHooks, SessionManager, SessionOptionError, SessionStore } from "@aaroncx/engine";
 import { createBackendFactory, createClaudeBackend } from "../src/index.ts";
 
@@ -142,16 +143,27 @@ describe("Claude's model and effort", () => {
     const store = fileStore(dir);
     const { manager, log } = setup(dir, store);
     const record = await manager.create({ cwd: dir, model: "opus", effort: "high" });
-    await manager.prompt(record.id, say(record.id, "one fake-agent:switch-model=haiku"));
-    const sets = () => logged(log).filter((call) => call.method === "session/set_config_option").length;
-    const before = sets();
-    const turn = manager.prompt(record.id, say(record.id, "two"));
-    while (sets() === before) {
-      await Bun.sleep(0);
+    await manager.prompt(record.id, say(record.id, "one fake-agent:switch-model=haiku fake-agent:hold-next-config"));
+    const before = logged(log).length;
+    // The agent reports the model change, but cannot finish the request before it sees the cancel.
+    const resetting = Promise.withResolvers<SessionNotification["update"]>();
+    const watch = manager.watch(record.id, store.newestSeq(record.id), (event) => {
+      if (event.kind !== "update") return;
+      const { update } = event.payload as SessionNotification;
+      if (update.sessionUpdate === "config_option_update") resetting.resolve(update);
+    });
+    try {
+      const turn = manager.prompt(record.id, say(record.id, "two"));
+      expect(await Promise.race([resetting.promise, turn])).toMatchObject({ sessionUpdate: "config_option_update" });
+      await manager.cancel(record.id);
+      expect((await turn).stopReason).toBe("cancelled");
+    } finally {
+      watch.close();
     }
-    await manager.cancel(record.id);
-    // Either the vendor never had it, or it had it before the cancel, which then ended it there.
-    expect((await turn).stopReason).toBe("cancelled");
+    const calls = logged(log).slice(before);
+    expect(calls[0]).toMatchObject({ method: "session/set_config_option", configId: "model", value: "opus" });
+    expect(calls[1]?.method).toBe("session/cancel");
+    expect(calls.some((call) => call.method === "session/prompt")).toBe(false);
   });
 
   test("a vendor that answers a choice and keeps its own value stops the start", async () => {
