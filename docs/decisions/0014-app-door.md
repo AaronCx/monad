@@ -579,8 +579,8 @@ Recovery rechecks the claim in the transaction that records the interruption, cl
 the queue. A cancel of an abandoned turn clears it and holds its queue without contacting the process
 that inherited the pid. A delayed cancel cannot clear a new claim. A cancel always reaches the turn that runs in
 the monadd that got it, also when another monadd on the same state directory (which is not supported, and which
-nothing refuses) has written the session's row since; neither that cancel nor the end of that turn clears the
-other's claim.
+nothing refuses) has written the session's row since, or closed the session; neither that cancel nor the end of that
+turn clears the other's claim or opens the session again.
 
 **Who did it.** Every start, message, withdrawal, cancel and close goes into the device audit (`app_audit`) with
 the device and the session; a message also carries its device in its prompt's `_meta`. A revoked device's requests

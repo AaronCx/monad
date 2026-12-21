@@ -1295,17 +1295,26 @@ export class SessionManager {
     }
   }
 
+  /** Whether this process runs a turn of the session, whatever its row says by now. */
+  inTurn(id: SessionId): boolean {
+    return this.live.get(id)?.promptLock.inTurn === true;
+  }
+
   /**
    * Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. The
    * turn that this process runs is always reached. The row may be another live monadd's all the same, one on this
-   * state directory that wrote it since: its claim and its queue stay as they are.
+   * state directory that wrote it since, or closed by one: its claim and its queue stay as they are, and closed
+   * stays closed.
    */
   async cancel(id: SessionId): Promise<void> {
     const session = this.live.get(id);
     const run = this.store.sessionRun(id);
-    if (!run || run.status === "closed") return;
-    const ours = run.pid === null || this.store.ownsRun(run, this.pid);
-    if (!ours && !session?.promptLock.held) {
+    if (!run) return;
+    const inTurn = this.inTurn(id);
+    const closed = run.status === "closed";
+    if (closed && !inTurn) return;
+    const ours = !closed && (run.pid === null || this.store.ownsRun(run, this.pid));
+    if (!ours && !inTurn) {
       // An abandoned turn has no local backend to cancel. Never direct this cancel to its successor.
       if (this.runnerStopped(run)) this.finishRun(id, run, "abandonedCancel");
       return;

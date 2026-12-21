@@ -795,6 +795,20 @@ describe("after a crash", () => {
     expect(second.store.replayKinds(id, ["error"])).toHaveLength(1);
   });
 
+  test("a cancel clears a dead monadd's turn also while this one opens the vendor session again for a mode", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const { manager, store, starts } = open(dbPath, { pid: 5151, processAlive: () => false, reopen: true, laterStartMs: 50 });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const dead = open(dbPath, { pid: 999 });
+    dead.store.setStatus(id, "running", 999);
+    dead.store.close();
+    const switched = manager.setMode(id, "review");
+    await until(() => starts() === 2, "the reopen");
+    await manager.cancel(id);
+    expect(store.get(id)?.status).toBe("idle");
+    await switched;
+  });
+
   test("a held lock wins over a pid that looks dead", async () => {
     const dbPath = join(newDir(), "monad.db");
     const first = open(dbPath, { pid: 4242 });
@@ -984,6 +998,28 @@ describe("two monadds that both run a turn of one session", () => {
     expect(second.backends[0]?.cancels).toBe(1);
     second.backends[0]?.turns[0]?.end("cancelled");
     await until(() => second.store.get(id)?.status === "idle", "the second monadd's turn ending");
+  });
+
+  test("a cancel reaches this one's turn also after the other one closed the session, which stays closed", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const alive = (pid: number) => pid === 4242 || pid === 5151;
+    const first = open(dbPath, { pid: 4242, processAlive: alive });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(id, message("working"));
+    const backend = first.backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    const second = open(dbPath, { pid: 5151, processAlive: alive });
+    await second.manager.close(id);
+
+    await first.manager.cancel(id);
+    expect(backend.cancels).toBe(1);
+    expect(second.store.get(id)?.status).toBe("closed");
+    backend.turns[0]?.end("cancelled");
+    await until(() => first.store.replayKinds(id, ["turn_ended"]).length === 1, "the cancelled turn");
+    expect(second.store.get(id)?.status).toBe("closed");
+    // Nothing runs there any more.
+    await first.manager.cancel(id);
+    expect(backend.cancels).toBe(1);
   });
 });
 
