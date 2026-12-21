@@ -64,10 +64,12 @@ leave out any other. The preview does not show the options.
 Two kinds are refused. A name that Monad writes into the request itself (`model`, `messages`,
 `input`, `prompt`, `system`, `instructions`, `tools`, `tool_choice`, `functions`, `function_call`,
 `stream`, `stream_options` and the token limits) is an error when the file is read, for ordinary
-sessions too. A model whose options have `models`, `fallbacks`, `mcpServers`, `container`,
-`plugins`, `web_search_options` or `thread` cannot be a mixed destination: another model could
-answer, or tools or an earlier conversation could join a call that you previewed without them.
-Ordinary sessions keep those.
+sessions too. A model whose options have `models`, `fallbacks`, `context_window_fallbacks`,
+`content_policy_fallbacks`, `route`, `preset`, `mcpServers`, `container`, `plugins`,
+`web_search_options`, `thread`, `previous_response_id` or `conversation` cannot be a mixed
+destination: another model could answer, or tools or an earlier conversation could join a call that
+you previewed without them. Ordinary sessions keep those. The list has the names that Monad knows. A
+gateway can have others, so check each option that you give it.
 
 ### Limits of a turn
 

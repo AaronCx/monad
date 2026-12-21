@@ -206,7 +206,11 @@ test("a turn sends the options its model is configured with, whatever the provid
   expect(requests.map(({ body }) => body.model)).toEqual([GATEWAY_MODEL, "hosted-fixture", "claude-fixture", "local-fixture"]);
 });
 
-test.each(["models", "fallbacks", "mcpServers", "container", "plugins", "web_search_options", "thread"])(
+test.each([
+  "models", "fallbacks", "context_window_fallbacks", "content_policy_fallbacks", "route", "preset",
+  "mcpServers", "container", "plugins", "web_search_options",
+  "thread", "previous_response_id", "conversation",
+])(
   "an alias whose options could bring in %s is not offered, and an ordinary session keeps them",
   async (name) => {
     writeConfig({

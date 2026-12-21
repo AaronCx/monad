@@ -155,7 +155,7 @@ function keysOf(provider: NativeSpec["provider"], config: ProvidersConfig, env: 
 }
 
 /** Every key configured for any provider: what must never be logged or reach a tool. */
-export const configuredKeys = (config: ProvidersConfig, env: Env): string[] =>
+const configuredKeys = (config: ProvidersConfig, env: Env): string[] =>
   NATIVE_PROVIDERS.flatMap((name) => keysOf(name, config, env));
 
 /**

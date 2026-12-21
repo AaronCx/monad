@@ -26,7 +26,11 @@ const RESPONSE_LIMIT = 1024 * 1024;
  * Provider options that an ordinary session may use, but that bring another model, tools or an earlier conversation
  * into a call. The person confirmed one model, without tools, that sees the previewed text only.
  */
-const BEYOND_PREVIEW = new Set(["models", "fallbacks", "mcpservers", "container", "plugins", "websearchoptions", "thread"]);
+const BEYOND_PREVIEW = new Set([
+  "models", "fallbacks", "contextwindowfallbacks", "contentpolicyfallbacks", "route", "preset",
+  "mcpservers", "container", "plugins", "websearchoptions",
+  "thread", "previousresponseid", "conversation",
+]);
 type Env = Record<string, string | undefined>;
 
 function tokenCount(value: unknown): number | undefined {

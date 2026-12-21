@@ -84,8 +84,10 @@ A second send would give the text away twice and can cost twice, so:
 
 What a gateway does behind its address, its own retries and fallbacks included, is the gateway's. The owner's options
 for it go along (`"provider": {"allow_fallbacks": false}`, for one). Options that would bring another model, tools or
-an earlier conversation into a call by themselves (`models`, `fallbacks`, `mcpServers`, `container`, `plugins`,
-`web_search_options`, `thread`) make a model unusable as a destination, because the preview could not say so.
+an earlier conversation into a call by themselves (`models`, `fallbacks`, `context_window_fallbacks`,
+`content_policy_fallbacks`, `route`, `preset`, `mcpServers`, `container`, `plugins`, `web_search_options`, `thread`,
+`previous_response_id`, `conversation`) make a model unusable as a destination, because the preview could not say so.
+Those are the names that monad knows; what another option does at a gateway is the owner's to know.
 
 ## Limits
 
