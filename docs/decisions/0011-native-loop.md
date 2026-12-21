@@ -136,9 +136,9 @@ session shows. A mixed turn sends the same options (record 0015).
 The `openai` and `anthropic` providers take only the options that their SDK knows, by its names
 (`inferenceGeo`, `serviceTier`), and leave out any other without an error: a wire name such as
 `inference_geo`, or an option for a gateway behind that provider's `baseURL`. An ordinary session runs all
-the same, as it did before anybody noticed, so check a privacy setting there. monadd says so in its log when
-it starts, a mixed destination with such an option is not offered, and a gateway that needs options of its
-own belongs under `openai-compatible`. A `providers.json` that monad refuses is in that log too, since a
+the same, so check a privacy setting there. monadd says so in its log when it starts, a mixed destination
+with such an option is not offered, and a gateway that needs options of its own belongs under
+`openai-compatible`. A `providers.json` that monad refuses is in that log too, since a
 phone's list of models only goes empty.
 
 ## What it shares with a vendor session
