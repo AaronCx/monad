@@ -32,6 +32,8 @@ public actor FakeMachine: Transport {
     private var answers: [String: CheckedContinuation<Bool, Never>] = [:]
     private var turns: [String: Task<Void, Never>] = [:]
     private var queued: [String: [NewPrompt]] = [:]
+    private var heldQueues: Set<String> = []
+    private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
     private var seq: Int64 = 0
     private var clock: Int64 = 0
 
@@ -343,20 +345,10 @@ public actor FakeMachine: Transport {
                 return (200, ["events": value(Array(known[from...])), "isFirst": .bool(from == 0), "startsInTurn": false])
             case ("POST", "prompt", 3):
                 let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
-                func take() -> (Int, JSONValue) {
-                    // The same message again, after an answer that was lost.
-                    if talk.log.contains(where: { $0.payload["_meta"]?["monad.sh/promptId"]?.string == prompt.id }) { return (200, ["id": .string(prompt.id), "state": "started"]) }
-                    if turns[id] != nil {
-                        if queued[id]?.contains(where: { $0.id == prompt.id }) != true { queued[id, default: []].append(prompt) }
-                        return (200, ["id": .string(prompt.id), "state": "queued"])
-                    }
-                    start(prompt, in: id)
-                    return (200, ["id": .string(prompt.id), "state": "started"])
-                }
-                return talk.summary.mode == .fix ? signed(take) : take()
+                if talk.summary.mode == .fix { return signed { submit(prompt, in: id) } }
+                return submit(prompt, in: id)
             case ("DELETE", "queue", 4):
-                queued[id]?.removeAll { $0.id == path[3] }
-                return (200, [:])
+                return withdraw(path[3], from: id, releasesHold: talk.summary.mode != .fix)
             case ("POST", "cancel", 3):
                 cancel(id)
                 return (200, [:])
@@ -477,7 +469,45 @@ public actor FakeMachine: Transport {
         for out in watchers.values { out.yield(frame("session", value(summary))) }
     }
 
+    private func submit(_ prompt: NewPrompt, in session: String) -> (Int, JSONValue) {
+        if let receipt = promptReceipts[session]?[prompt.id] {
+            guard receipt.text.utf8.elementsEqual(prompt.text.utf8) else {
+                return (409, Self.refusal("prompt_id_reused", "This message id was already used for another text."))
+            }
+            return (200, value(PromptReceipt(id: prompt.id, state: receipt.state)))
+        }
+        if turns[session] != nil || queued[session]?.isEmpty == false {
+            guard (queued[session]?.count ?? 0) < 20 else {
+                return (409, Self.refusal("queue_full", "Too many messages wait for this session already."))
+            }
+            queued[session, default: []].append(prompt)
+            promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
+            heldQueues.remove(session)
+            startNext(in: session)
+            return (200, value(PromptReceipt(id: prompt.id, state: .queued)))
+        }
+        start(prompt, in: session)
+        return (200, value(PromptReceipt(id: prompt.id, state: .started)))
+    }
+
+    private func withdraw(_ id: String, from session: String, releasesHold: Bool) -> (Int, JSONValue) {
+        guard let index = queued[session]?.firstIndex(where: { $0.id == id }),
+            let prompt = queued[session]?.remove(at: index)
+        else { return (409, Self.refusal("not_queued", "This message does not wait any more.")) }
+        promptReceipts[session, default: [:]][id] = (prompt.text, .withdrawn)
+        if releasesHold || queued[session]?.isEmpty == true { heldQueues.remove(session) }
+        if releasesHold { startNext(in: session) }
+        return (200, [:])
+    }
+
+    private func startNext(in session: String) {
+        guard turns[session] == nil, !heldQueues.contains(session), let next = queued[session]?.first else { return }
+        _ = queued[session]?.removeFirst()
+        start(next, in: session)
+    }
+
     private func start(_ prompt: NewPrompt, in session: String) {
+        promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .started)
         if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
         append(.prompt, ["prompt": [["type": "text", "text": .string(prompt.text)]], "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
         talks[session]?.summary.state = .running
@@ -495,16 +525,12 @@ public actor FakeMachine: Transport {
         turns[session] = nil
         append(.turnEnded, ["stopReason": wasCancelled ? "cancelled" : "end_turn"], to: session)
         talks[session]?.summary.state = .idle
-        if var waiting = queued[session], !waiting.isEmpty {
-            let next = waiting.removeFirst()
-            queued[session] = waiting
-            start(next, in: session)
-        } else {
-            announce(session)
-        }
+        startNext(in: session)
+        if turns[session] == nil { announce(session) }
     }
 
     private func cancel(_ session: String) {
+        if queued[session]?.isEmpty == false { heldQueues.insert(session) }
         turns[session]?.cancel()
         for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: "human") }
     }

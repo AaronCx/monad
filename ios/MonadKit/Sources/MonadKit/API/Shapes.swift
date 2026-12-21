@@ -183,6 +183,7 @@ public struct PromptReceipt: Codable, Hashable, Sendable {
         public init(rawValue: String) { self.rawValue = rawValue }
         public static let started = State(rawValue: "started")
         public static let queued = State(rawValue: "queued")
+        public static let withdrawn = State(rawValue: "withdrawn")
     }
 
     public var id: String

@@ -11,8 +11,10 @@ public final class ConversationModel: Identifiable {
             case sending
             /// On the computer, and any moment in the conversation.
             case sent
-            /// On the computer, until the turn ends.
+            /// On the computer. The queue may be held after a stop, failure or restart.
             case queued
+            /// Taken back while another draft was in the field. Restoring this starts no work.
+            case withdrawn
             case failed(String)
         }
 
@@ -47,7 +49,7 @@ public final class ConversationModel: Identifiable {
     public private(set) var problem: String?
     /// What is written and not sent. It survives the end of the app.
     public var draft = "" {
-        didSet { if draft != oldValue, isDraftLoaded { keepDraft() } }
+        didSet { if !draft.utf8.elementsEqual(oldValue.utf8), isDraftLoaded { keepDraft() } }
     }
 
     private let backoff: Backoff
@@ -61,6 +63,7 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var isDraftLoaded = false
     /// A message that was taken back and may have arrived all the same. Sent again unchanged, it is the same message.
     @ObservationIgnored private var taken: NewPrompt?
+    @ObservationIgnored private var withdrawing: Set<String> = []
     @ObservationIgnored private var isEnded = false
     @ObservationIgnored private var isLoadingOlder = false
     /// How many screens show it. When the phone is folded or unfolded, the new one is there before the old one goes.
@@ -93,7 +96,12 @@ public final class ConversationModel: Identifiable {
             if !isDraftLoaded {
                 if draft.isEmpty { draft = kept }
                 // What was on its way when the app ended may have arrived or not.
-                outbox = sent.map { $0.state == .queued ? $0 : Outgoing(prompt: $0.prompt, state: .failed(Self.unsure)) } + outbox
+                outbox = sent.map { message in
+                    switch message.state {
+                    case .queued, .withdrawn: message
+                    default: Outgoing(prompt: message.prompt, state: .failed(Self.unsure))
+                    }
+                } + outbox
                 isDraftLoaded = true
             }
         }
@@ -250,7 +258,7 @@ public final class ConversationModel: Identifiable {
     public func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, canSend else { return }
-        let prompt = taken?.text == text ? taken! : NewPrompt(text: text)
+        let prompt = taken.flatMap { $0.text.utf8.elementsEqual(text.utf8) ? $0 : nil } ?? NewPrompt(text: text)
         taken = nil
         outbox.append(Outgoing(prompt: prompt, state: .sending))
         draft = ""
@@ -259,16 +267,20 @@ public final class ConversationModel: Identifiable {
 
     /// The same message, with the same id: if it did arrive, it is not said twice.
     public func sendAgain(_ id: String) async {
-        guard let one = outbox.first(where: { $0.id == id }) else { return }
+        guard canSend, let one = outbox.first(where: { $0.id == id }), case .failed = one.state else { return }
         set(.sending, of: id)
         await deliver(one.prompt)
     }
 
     /// Takes a message back. Its text is in the field again, unless something else is there.
     public func takeBack(_ id: String) async {
-        guard let one = outbox.first(where: { $0.id == id }) else { return }
-        if one.state == .queued {
-            do { try await machine.client.withdraw(prompt: id, from: session) } catch MachineFailure.refused(404, _, _) {
+        guard let one = outbox.first(where: { $0.id == id }), withdrawing.insert(id).inserted else { return }
+        defer { withdrawing.remove(id) }
+        switch one.state {
+        case .sending, .sent: return
+        case .queued:
+            do { try await machine.client.withdraw(prompt: id, from: session) }
+            catch MachineFailure.refused(404, _, _), MachineFailure.refused(409, "not_queued", _) {
                 // It waits there no more: it went out, or the computer lost it.
                 set(.failed(Self.unsure), of: id)
                 return
@@ -276,17 +288,37 @@ public final class ConversationModel: Identifiable {
                 problem = Words.of(error, machine.name)
                 return
             }
+            restore(one.prompt)
+        case .withdrawn: restore(one.prompt)
+        case .failed:
+            guard draft.isEmpty else { return }
+            taken = one.prompt
+            draft = one.prompt.text
+            outbox.removeAll { $0.id == id }
         }
-        outbox.removeAll { $0.id == id }
-        if one.state != .queued { taken = one.prompt }
-        if draft.isEmpty { draft = one.prompt.text }
+    }
+
+    private func restore(_ prompt: NewPrompt) {
+        guard outbox.contains(where: { $0.id == prompt.id }) else { return }
+        guard draft.isEmpty else { set(.withdrawn, of: prompt.id); return }
+        taken = nil
+        draft = prompt.text
+        outbox.removeAll { $0.id == prompt.id }
     }
 
     private func deliver(_ prompt: NewPrompt) async {
         do {
             let receipt = try await machine.client.send(prompt, to: session, isSigned: isSigned)
             // It can be in the log already.
-            set(receipt.state == .queued ? .queued : .sent, of: prompt.id)
+            guard receipt.id == prompt.id else { set(.failed(Self.unsure), of: prompt.id); return }
+            switch receipt.state {
+            case .queued: set(.queued, of: prompt.id)
+            case .started: set(.sent, of: prompt.id)
+            case .withdrawn:
+                restore(prompt)
+                problem = "This message was taken back. Send it again only if you want a new turn."
+            default: set(.failed(Self.unsure), of: prompt.id)
+            }
             // It can be in the conversation already, when it is the same message once more.
             arrived(window.rows)
         } catch {

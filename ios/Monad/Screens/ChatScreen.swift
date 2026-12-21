@@ -213,20 +213,31 @@ struct ChatScreen: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
             if let item = talk.questions.first, room > 0 { question(item) }
             if talk.summary?.writable == false {
-                Text("This session can only be read here.").font(.footnote).foregroundStyle(Look.quiet).padding(.vertical, Look.Gap.small)
+                HStack {
+                    Text("This session can only be read here.").font(.footnote).foregroundStyle(Look.quiet)
+                    if talk.isWorking { stop }
+                }
+                .padding(.vertical, Look.Gap.small)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             } else if hasComposer {
                 composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
+            } else if talk.isWorking {
+                stop.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             }
         }
     }
 
     /// With very large letters, or on a phone that lies, the question needs the place. A no can have a note.
-    private var hasComposer: Bool { talk.questions.isEmpty || isWriting || !type.isAccessibilitySize && height != .compact }
+    private var hasComposer: Bool { talk.summary?.writable == false || talk.questions.isEmpty || isWriting || !type.isAccessibilitySize && height != .compact }
+
+    private var stop: some View {
+        round("stop.fill", "Stop", on: Look.ink, Look.page) { await talk.stop() }.disabled(isJustSent)
+    }
 
     /// The card, when all of it has room: between the bar above and what is below it. Otherwise it is opened on its own screen,
     /// because a part of it that nobody sees could be the one that matters.
     private func question(_ item: QuestionItem) -> some View {
-        Capped(height: max(60, room - linesHeight - (hasComposer ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
+        Capped(height: max(60, room - linesHeight - (hasComposer || talk.isWorking ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: Look.Gap.small) {
                     PermissionCard(item: item, among: talk.questions.map(\.id), note: { noting = item }) { yes in _ = await talk.machine.answer(item, yes: yes) }.id(item.id)
@@ -248,7 +259,7 @@ struct ChatScreen: View {
             if !talk.canSend {
                 Text(talk.machine.isKeyGone ? "This phone has no key any more. Pair it again to write here." : "\(talk.machine.name) has not said yet what this session is, so nothing can be sent.")
                     .font(.caption).foregroundStyle(Look.quiet)
-            } else if talk.isWorking { Text("Sent when this turn ends").font(.caption).foregroundStyle(Look.quiet) }
+            } else if talk.isWorking { Text("New messages join the queue").font(.caption).foregroundStyle(Look.quiet) }
             HStack(spacing: Look.Gap.small) {
                 if !talk.commands.isEmpty {
                     Button { sheet = .commands } label: { Text(verbatim: "/").font(.title3.monospaced().weight(.medium)).frame(minWidth: 32, minHeight: 32) }
@@ -256,10 +267,9 @@ struct ChatScreen: View {
                 }
                 model
                 Spacer(minLength: 0)
-                // While it works, the button stops it, until there is something to send.
-                if talk.isWorking, !hasText {
-                    round("stop.fill", "Stop", on: Look.ink, Look.page) { await talk.stop() }.disabled(isJustSent)
-                } else {
+                // Stopping the current turn should never require deleting a draft.
+                if talk.isWorking { stop }
+                if !talk.isWorking || hasText {
                     round("arrow.up", "Send", on: Look.act, Look.onAct) {
                         isJustSent = true
                         Task {
@@ -310,12 +320,15 @@ struct ChatScreen: View {
                 switch one.state {
                 case .sending, .sent: Text("Sending").foregroundStyle(Look.quiet)
                 case .queued:
-                    Text("Sent when this turn ends").foregroundStyle(Look.quiet)
+                    Text("Queued. After a stop, sending or taking back a message can resume the queue.").foregroundStyle(Look.quiet)
                     Button("Take back") { Task { await talk.takeBack(one.id) } }
+                case .withdrawn:
+                    Text("Taken back. Restore when the message field is empty.").foregroundStyle(Look.quiet)
+                    Button("Restore") { Task { await talk.takeBack(one.id) } }.disabled(!talk.draft.isEmpty)
                 case .failed(let why):
                     Text(why).foregroundStyle(Look.failed).multilineTextAlignment(.trailing)
-                    Button("Again") { Task { await talk.sendAgain(one.id) } }
-                    Button("Take back") { Task { await talk.takeBack(one.id) } }
+                    Button("Again") { Task { await talk.sendAgain(one.id) } }.disabled(!talk.canSend)
+                    Button("Take back") { Task { await talk.takeBack(one.id) } }.disabled(!talk.draft.isEmpty)
                 }
             }
             .font(.caption).foregroundStyle(Look.act)

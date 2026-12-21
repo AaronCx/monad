@@ -458,6 +458,43 @@ import Testing
         await app.becomeInactive()
     }
 
+    @Test func stopAndTakeBackKeepAnotherDraft() async throws {
+        let studio = FakeMachine(name: "Studio") { text in
+            text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")]
+        }
+        let session = await studio.tell("a")
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        talk.draft = "first"
+        await talk.send()
+        try await eventually("waiting for approval") { talk.questions.count == 1 && talk.outbox.isEmpty }
+        talk.draft = "second"
+        await talk.send()
+        let waiting = try #require(talk.outbox.first)
+        #expect(waiting.state == .queued)
+        talk.draft = "unsent"
+        await talk.stop()
+        try await eventually("stopped") { !talk.isWorking && talk.questions.isEmpty }
+        await talk.takeBack(waiting.id)
+        #expect(talk.outbox.map(\.state) == [.withdrawn])
+        #expect(talk.draft == "unsent")
+        await talk.takeBack(waiting.id)
+        await talk.sendAgain(waiting.id)
+        #expect(talk.draft == "unsent" && talk.outbox.first?.state == .withdrawn)
+        #expect(await studio.log(of: session).count { $0.kind == .prompt } == 1)
+        talk.draft = ""
+        await talk.takeBack(waiting.id)
+        #expect(talk.draft == "second" && talk.outbox.isEmpty)
+        await talk.send()
+        try await eventually("fresh turn") { talk.items.last?.blocks.map { String($0.text.characters) } == ["ok second"] }
+        let sent = await studio.log(of: session).filter { $0.kind == .prompt }
+        #expect(sent.count == 2)
+        #expect(sent.last?.payload["_meta"]?["monad.sh/promptId"]?.string != waiting.id)
+        await talk.close()
+        await app.becomeInactive()
+    }
+
     @Test func withoutAConnectionNothingIsLost() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("a", turns: [("go", [.say("done")])])
