@@ -381,4 +381,45 @@ private actor BadLine: Transport {
         await talk.close()
         await screen.app.end()
     }
+
+    /// What waits when a session is closed never runs, so nobody is warned of it.
+    @Test func aMessageOfAClosedSessionReturnsWithoutAWarning() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        await screen.line.lose(.reply)
+        await send("delete it", in: talk)
+        let sent = try #require(talk.outbox.last)
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
+        try await other.close(screen.session)
+        try await eventually("closed") { talk.summary?.state == .closed }
+        #expect(!talk.canSend)
+        await talk.takeBack(sent.id)
+        #expect(talk.takenNotice == nil && talk.problem == nil && talk.draft == "delete it" && talk.outbox.allSatisfy { $0.id != sent.id })
+        #expect(await screen.prompts() == ["first"])
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// Where a phone may only read for now, what waits still waits.
+    @Test func aMessageWhereNothingCanBeWrittenAnyMoreMayStillRun() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        await send("second", in: talk)
+        await screen.line.lose(.reply)
+        await send("delete it", in: talk)
+        let sent = talk.outbox.suffix(2).map(\.id)
+        await screen.host.set(isWritable: false, of: screen.session)
+        await talk.takeBack(sent[0])
+        #expect(talk.problem == "A phone can read this session but not write to it.")
+        #expect(talk.draft.isEmpty && talk.outbox.suffix(2).map(\.id) == sent)
+        await talk.takeBack(sent[1])
+        #expect(talk.draft == "delete it" && talk.takenNotice == Self.warning && talk.problem == nil)
+        await talk.close()
+        await screen.app.end()
+    }
 }

@@ -44,7 +44,7 @@ public final class ConversationModel: Identifiable {
         /// It is in the log, at this place.
         case started(Int64)
         /// It does not wait there, and it is not in the log.
-        case absent
+        case absent(isClosed: Bool)
         /// It can be there or not. With why, when it may still wait as it did before.
         case unknown(MachineFailure?)
     }
@@ -402,6 +402,12 @@ public final class ConversationModel: Identifiable {
             switch error {
             // It does not wait there: it has started, or it never came.
             case .refused(404, _, _), .refused(409, "not_queued", _): return await lookUp(id, after: after)
+            case .refused(403, "not_writable", _):
+                // It can still wait there, unless the session is closed: what waited then never runs.
+                switch await lookUp(id, after: after) {
+                case .absent(isClosed: false), .unknown: return .unknown(error)
+                case let answer: return answer
+                }
             default: return .unknown(error)
             }
         }
@@ -410,16 +416,20 @@ public final class ConversationModel: Identifiable {
     /// Whether a message is in the log of the computer. Not every row of it was on this phone, so it is read back to where the
     /// message was sent.
     private func lookUp(_ id: String, after: Int64?) async -> Answer {
+        var isClosed = false
         var before: Int64?
         while true {
             let page: EventPage
             do { page = try await machine.client.events(of: session, before: before) }
-            catch .refused(404, _, _) { return .absent }
+            catch .refused(404, _, _) { return .absent(isClosed: true) }
             catch { return .unknown(nil) }
             if let event = page.events.first(where: { $0.kind == .prompt && $0.payload["_meta"]?["monad.sh/promptId"]?.string == id }) {
                 return .started(event.seq)
             }
-            guard !page.isFirst, let first = page.events.first?.seq, first > after ?? 0, first < before ?? .max else { return .absent }
+            isClosed = isClosed || page.events.contains { $0.kind == .closed }
+            guard !page.isFirst, let first = page.events.first?.seq, first > after ?? 0, first < before ?? .max else {
+                return .absent(isClosed: isClosed)
+            }
             before = first
         }
     }

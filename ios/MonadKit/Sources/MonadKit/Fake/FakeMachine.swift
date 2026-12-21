@@ -170,6 +170,12 @@ public actor FakeMachine: Transport {
         announce(session)
     }
 
+    /// False where phones may only read, as in a folder that is not registered any more.
+    public func set(isWritable: Bool, of session: String) {
+        talks[session]?.summary.writable = isWritable
+        announce(session)
+    }
+
     /// An older computer offers fewer: "prompt-v1" alone, or none of them.
     public func set(queueCapabilities: [String]) { self.queueCapabilities = queueCapabilities }
 
@@ -419,6 +425,7 @@ public actor FakeMachine: Transport {
                 if talk.summary.mode == .fix { return signed { submit(prompt, in: id, isSigned: true) } }
                 return submit(prompt, in: id, isSigned: false)
             case ("DELETE", "queue", 4):
+                guard talk.summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
                 return withdraw(path[3], from: id, releasesHold: talk.summary.mode != .fix)
             case ("POST", "cancel", 3):
                 cancel(id)
@@ -433,6 +440,7 @@ public actor FakeMachine: Transport {
                 cancel(id)
                 append(.closed, .null, to: id)
                 talks[id]?.summary.state = .closed
+                talks[id]?.summary.writable = false
                 announce(id)
                 return (200, [:])
             case ("GET", "options", 3), ("PUT", "options", 3):
@@ -622,7 +630,8 @@ public actor FakeMachine: Transport {
     private func end(_ session: String, wasCancelled: Bool) {
         turns[session] = nil
         append(.turnEnded, ["stopReason": wasCancelled ? "cancelled" : "end_turn"], to: session)
-        talks[session]?.summary.state = .idle
+        // The end of its last turn does not open a closed session again.
+        if talks[session]?.summary.state != .closed { talks[session]?.summary.state = .idle }
         startNext(in: session)
         if turns[session] == nil { announce(session) }
     }
