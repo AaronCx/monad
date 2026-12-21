@@ -12,7 +12,14 @@ import {
 import { claudeAgentSearchRoots, resolveClaudeAgentBin } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import { PROMPT_IN_FLIGHT_ERROR_CODE } from "@aaroncx/engine";
-import { ERROR_NOTIFICATION_METHOD, MonadErrorNotificationSchema } from "@aaroncx/protocol";
+import {
+  ERROR_NOTIFICATION_METHOD,
+  MonadErrorNotificationSchema,
+  QUESTION_KEY_META_KEY,
+  QUESTION_SETTLED_METHOD,
+  type QuestionSettledNotification,
+  QuestionSettledNotificationSchema,
+} from "@aaroncx/protocol";
 import type { DaemonHandle } from "./daemon.ts";
 import { displayLine, type Renderer } from "./render.ts";
 
@@ -25,7 +32,10 @@ export interface AcpSession {
 }
 
 export interface PermissionPrompter {
-  ask(params: RequestPermissionRequest): Promise<RequestPermissionResponse>;
+  /** `signal` aborts once somebody else settled the question. */
+  ask(params: RequestPermissionRequest, signal?: AbortSignal): Promise<RequestPermissionResponse>;
+  /** Who settled a question this CLI was asked, when it was not the answer given here. */
+  settled?(news: QuestionSettledNotification): void;
 }
 
 /**
@@ -47,7 +57,10 @@ export async function connectAcp(
     .onNotification(ERROR_NOTIFICATION_METHOD, MonadErrorNotificationSchema, (ctx) => {
       renderer.onError(ctx.params);
     })
-    .onRequest(methods.client.session.requestPermission, (ctx) => permissions.ask(ctx.params))
+    .onNotification(QUESTION_SETTLED_METHOD, QuestionSettledNotificationSchema, (ctx) => {
+      permissions.settled?.(ctx.params);
+    })
+    .onRequest(methods.client.session.requestPermission, (ctx) => permissions.ask(ctx.params, ctx.signal))
     .connect(stream);
   const init = await connection.agent.request(methods.agent.initialize, {
     protocolVersion: PROTOCOL_VERSION,
@@ -138,6 +151,33 @@ export function describeSessionStartError(error: unknown): string {
 
 type InputState = "idle" | "turn" | "permission";
 
+/** How long a question that was withdrawn waits to hear who settled it: the two come on different streams. */
+const WHO_SETTLED_IT_MS = 400;
+/** A key pressed this soon after a question went away was meant for that one, never for the next. */
+const STRAY_KEY_MS = 700;
+/** How many questions are remembered, those that wait aside, to say when an answer came too late. */
+const ASKED_KEPT = 50;
+
+/** A question this terminal was asked. */
+interface AskedHere {
+  params: RequestPermissionRequest;
+  /** Set once it went away without an answer from here: what to say about it. */
+  over?: string;
+  /** Takes it off the screen, while it is there. */
+  drop?: () => void;
+  answered: boolean;
+}
+
+/** Who settled a question elsewhere and how, in words for this terminal. */
+function settledWords({ by, optionId, message }: QuestionSettledNotification, params: RequestPermissionRequest): string {
+  const chosen = params.options.find((option) => option.optionId === optionId);
+  const who = by === null ? undefined : by === "computer" ? "in another window on this computer" : `by ${displayLine(by)}`;
+  if (chosen && who) {
+    return `answered ${who}: ${displayLine(chosen.name)}`;
+  }
+  return who ? `cancelled ${who}` : `no longer asked: ${displayLine(message ?? "nobody answered")}`;
+}
+
 /**
  * Owns stdin for run and attach: lines are prompts, and while a permission
  * request is pending one keypress (TTY) or one line (piped stdin) picks an
@@ -161,6 +201,10 @@ export class InteractiveSession implements PermissionPrompter {
    */
   private permissionQueue: Promise<unknown> = Promise.resolve();
   private permissionsWaiting = 0;
+  /** The questions asked here, by key: those that wait, and the last ones that were answered. */
+  private readonly asked = new Map<string, AskedHere>();
+  /** Until when a key belongs to a question that just went away. */
+  private strayUntil = 0;
 
   constructor(renderer: Renderer) {
     this.renderer = renderer;
@@ -255,11 +299,25 @@ export class InteractiveSession implements PermissionPrompter {
    * arrived, so a parallel pair of tool calls (or a whole backlog delivered
    * on attach) is all shown to the human rather than clobbering each other.
    */
-  ask(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+  ask(params: RequestPermissionRequest, signal?: AbortSignal): Promise<RequestPermissionResponse> {
     this.permissionsWaiting += 1;
+    const question: AskedHere = { params, answered: false };
+    const key = params._meta?.[QUESTION_KEY_META_KEY];
+    if (typeof key === "string") {
+      this.remember(key, question);
+    }
+    // Any ACP agent can withdraw a request; who settled it, monadd says in a message of its own (settled).
+    const withdrawn = () => {
+      setTimeout(() => this.drop(question, "no longer asked"), WHO_SETTLED_IT_MS).unref?.();
+    };
+    if (signal?.aborted) {
+      withdrawn();
+    } else {
+      signal?.addEventListener("abort", withdrawn, { once: true });
+    }
     const answer = this.permissionQueue.then(
-      () => this.askOne(params),
-      () => this.askOne(params),
+      () => this.askOne(question),
+      () => this.askOne(question),
     );
     // Keep the chain alive whatever one question does, and never leave a
     // rejected promise unhandled on it.
@@ -272,10 +330,50 @@ export class InteractiveSession implements PermissionPrompter {
     });
   }
 
+  /** A question asked here was settled by somebody else: it goes off the screen, and the terminal says by whom. */
+  settled(news: QuestionSettledNotification): void {
+    const question = this.asked.get(news.questionKey);
+    if (!question) {
+      return;
+    }
+    this.asked.delete(news.questionKey);
+    const words = settledWords(news, question.params);
+    if (question.answered) {
+      this.renderer.ensureLine();
+      this.renderer.line(`your answer came too late, it was ${words}`);
+    } else {
+      this.drop(question, words);
+    }
+  }
+
+  private remember(key: string, question: AskedHere): void {
+    this.asked.set(key, question);
+    for (const [old, { answered, over }] of this.asked) {
+      if (this.asked.size <= ASKED_KEPT) {
+        return;
+      }
+      if (answered || over !== undefined) {
+        this.asked.delete(old);
+      }
+    }
+  }
+
+  private drop(question: AskedHere, words: string): void {
+    if (question.answered || question.over !== undefined) {
+      return;
+    }
+    question.over = words;
+    question.drop?.();
+  }
+
   /** Asks one permission question: options plus one choice. */
-  private async askOne(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+  private async askOne(question: AskedHere): Promise<RequestPermissionResponse> {
+    const { params } = question;
     // A held question arrives with the replay of what led to it: it belongs under that, not above it.
     await this.renderer.live;
+    if (question.over !== undefined) {
+      return { outcome: { outcome: "cancelled" } }; // Settled before it was its turn: it was never on this screen.
+    }
     if (this.closing) {
       // stdin is gone; nobody can answer, so do not hang the vendor's turn.
       return { outcome: { outcome: "cancelled" } };
@@ -293,13 +391,20 @@ export class InteractiveSession implements PermissionPrompter {
     this.state = "permission";
     try {
       for (;;) {
-        const choice = await this.readChoice(options.length);
+        const choice = await this.readChoice(options.length, question);
+        if (question.over !== undefined) {
+          this.renderer.line(this.renderer.dim(question.over));
+          this.strayUntil = Date.now() + STRAY_KEY_MS;
+          return { outcome: { outcome: "cancelled" } };
+        }
         if (choice === null) {
+          question.answered = true;
           this.renderer.line(this.renderer.dim("cancelled"));
           return { outcome: { outcome: "cancelled" } };
         }
         const option = options[choice];
         if (option) {
+          question.answered = true;
           this.renderer.line(this.renderer.dim(`chose: ${displayLine(option.name)}`));
           return { outcome: { outcome: "selected", optionId: option.optionId } };
         }
@@ -312,20 +417,30 @@ export class InteractiveSession implements PermissionPrompter {
 
   /**
    * Reads one option choice: a raw single keypress on a TTY, one line
-   * otherwise. Returns the zero-based option index, or null for cancel.
+   * otherwise. Returns the zero-based option index, or null for cancel, also
+   * when the question goes away meanwhile (question.over says so).
    */
-  private async readChoice(optionCount: number): Promise<number | null> {
+  private async readChoice(optionCount: number, question: AskedHere): Promise<number | null> {
     const stdin = process.stdin;
     if (stdin.isTTY && typeof stdin.setRawMode === "function") {
       process.stdout.write(`press 1-${optionCount}, or q to cancel: `);
       const key = await new Promise<string>((resolve) => {
         const wasRaw = stdin.isRaw === true;
+        const done = (text: string) => {
+          question.drop = undefined;
+          stdin.off("data", onData);
+          stdin.setRawMode(wasRaw);
+          resolve(text);
+        };
+        const onData = (buffer: Buffer) => {
+          if (Date.now() >= this.strayUntil) {
+            done(buffer.toString("utf8"));
+          }
+        };
         stdin.setRawMode(true);
         stdin.resume();
-        stdin.once("data", (buffer: Buffer) => {
-          stdin.setRawMode(wasRaw);
-          resolve(buffer.toString("utf8"));
-        });
+        stdin.on("data", onData);
+        question.drop = () => done("q");
       });
       process.stdout.write("\n");
       // The keypress also lands in readline's edit buffer; clear it.
@@ -344,7 +459,9 @@ export class InteractiveSession implements PermissionPrompter {
     }
     const line = await new Promise<string>((resolve) => {
       this.permissionResolve = resolve;
+      question.drop = () => resolve("q");
     });
+    question.drop = undefined;
     this.permissionResolve = undefined;
     if (line === "q" || line === "Q" || line === "") {
       return null;

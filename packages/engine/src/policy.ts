@@ -51,6 +51,14 @@ export interface SettledQuestion {
   readonly message?: string;
 }
 
+/** Who settled a question, as everyone is told: "computer", a device by its name, or null when nobody answered. */
+export function settledBy({ by }: SettledQuestion): string | null {
+  if (by === undefined) {
+    return null;
+  }
+  return by.kind === "computer" ? "computer" : deviceLabel(by.name);
+}
+
 /**
  * What an answer by key did: it settled the question; it came after another one that had; the question does not
  * offer it as an answer for once, under one id; or no question has that key now, nor had lately.

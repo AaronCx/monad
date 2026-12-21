@@ -11,7 +11,7 @@ import {
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { idBaseUrlRefusal } from "@aaroncx/backends/native";
-import type { SessionClient, SessionManager } from "@aaroncx/engine";
+import { type AskedQuestion, type SessionClient, type SessionManager, type SettledQuestion, settledBy } from "@aaroncx/engine";
 import type { AcpAgentFactory } from "@aaroncx/engine/transport";
 import {
   BACKEND_META_KEY,
@@ -22,6 +22,8 @@ import {
   type EventRecord,
   parseBackendId,
   POLICY_META_KEY,
+  QUESTION_SETTLED_METHOD,
+  type QuestionSettledNotification,
   REPLAY_COUNT_META_KEY,
   SESSION_STATUS_META_KEY,
 } from "@aaroncx/protocol";
@@ -124,13 +126,32 @@ class ConnectionSessionClient implements SessionClient {
       default:
         // session_created, permission_*, turn_ended, closed have no live ACP
         // representation toward clients; permission requests go through
-        // requestPermission and turn ends ride the prompt response.
+        // requestPermission, what became of them through questionSettled,
+        // and turn ends ride the prompt response.
         return;
     }
   }
 
-  requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
-    return this.cx.request(methods.client.session.requestPermission, params);
+  /** Once somebody else settled it, the client gets `$/cancel_request`, and nothing waits for its answer. */
+  requestPermission(params: RequestPermissionRequest, question?: AskedQuestion): Promise<RequestPermissionResponse> {
+    return this.cx.request(
+      methods.client.session.requestPermission,
+      params,
+      question && { cancellationSignal: question.signal, stopWaitingOnCancel: true },
+    );
+  }
+
+  /** Says who settled a question this client was asked: monad's own CLI shows it, any other client ignores it. */
+  questionSettled(settled: SettledQuestion): void {
+    const { sessionId, key, optionId, message } = settled;
+    const news: QuestionSettledNotification = {
+      sessionId,
+      questionKey: key,
+      by: settledBy(settled),
+      ...(optionId === undefined ? {} : { optionId }),
+      ...(message === undefined ? {} : { message }),
+    };
+    this.enqueue(() => this.cx.notify(QUESTION_SETTLED_METHOD, news));
   }
 
   private enqueue(op: () => Promise<void>): void {

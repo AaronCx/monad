@@ -183,6 +183,37 @@ test.skipIf(process.platform === "win32")("a question whose window was closed co
   await next.proc.exited;
 }, 30_000);
 
+test.skipIf(process.platform === "win32")("two windows that show one question: the one that did not answer says that the other did", async () => {
+  const HINT = "press 1-2, or q to cancel: ";
+  const first = inTerminal(["run", "--backend", fake.backend]);
+  await waitFor(() => first.screen().includes("> "), "the prompt");
+  first.press("perm please\r");
+  await waitFor(() => first.screen().includes(HINT), "the question");
+  const id = /session: (\S+)/.exec(first.screen())?.[1] as string;
+  first.proc.kill("SIGKILL");
+  await waitFor(async () => {
+    const { sessions } = await control<{ sessions: { id: string; status: string }[] }>(daemon, "/v1/sessions");
+    return sessions.find((session) => session.id === id)?.status === "waiting_for_permission";
+  }, "monadd to hold the question");
+  const windows = [inTerminal(["attach", id]), inTerminal(["attach", id])] as const;
+  const [answers, watches] = windows;
+  try {
+    await waitFor(() => windows.every((window) => window.screen().includes(HINT)), "the question in both");
+    answers.press("1");
+    await waitFor(() => windows.every((window) => window.screen().includes("permission outcome: allowed")), "the turn to go on");
+    await waitFor(() => watches.screen().includes("answered in another window on this computer: Yes"), "who answered");
+    expect(answers.screen()).not.toContain("answered in another window");
+    // It takes a prompt again.
+    watches.press("hello again\r");
+    await waitFor(() => watches.screen().includes("echo: hello again"), "the next turn");
+  } finally {
+    for (const { proc } of windows) {
+      proc.kill("SIGKILL");
+      await proc.exited;
+    }
+  }
+}, 30_000);
+
 test.skipIf(process.platform === "win32")("a replay that lost an update does not keep the question from being asked", async () => {
   const home = join(root, "newer-home");
   mkdirSync(home, { mode: 0o700 });
