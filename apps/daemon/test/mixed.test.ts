@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createMixedResolver } from "@aaroncx/backends/native";
+import { loadProvidersConfig } from "../../../packages/backends/src/native/provider.ts";
 import { DeviceStore, mintDeviceToken, MixedSessions, Projects, SessionManager, SessionStore } from "@aaroncx/engine";
 import {
   MIXED_STREAM_TYPE,
@@ -29,7 +30,7 @@ const FLEET = "http://127.0.0.1:2/v1";
 const FLEET_MODEL = "fleet-exact-fixture";
 const GATEWAY_MODEL = "gateway-fixture";
 const GATEWAY = "https://gateway.example/v1";
-const MODEL_OPTIONS = { messages: ["unexpected configured override"], tools: ["unexpected tool"] };
+const MODEL_OPTIONS = { store: false, metadata: { purpose: "fixture" } };
 
 interface ModelRequest {
   url: string;
@@ -170,6 +171,57 @@ function sent(request: ModelRequest): unknown {
   expect(request.body.providerOptions).toBeUndefined();
   return JSON.parse(messages[0]!.content);
 }
+
+test("a turn sends the options its model is configured with, whatever the provider", async () => {
+  const privacy = { store: false, provider: { data_collection: "deny", allow_fallbacks: false } };
+  writeConfig({
+    providers: {
+      "openai-compatible": { baseURL: GATEWAY, apiKey: GATEWAY_KEY },
+      openai: { apiKey: HOSTED_KEY },
+      anthropic: { apiKey: HOSTED_KEY },
+    },
+    mixedModels: {
+      gateway: `native:openai-compatible/${GATEWAY_MODEL}`,
+      hosted: "native:openai/hosted-fixture",
+      critic: "native:anthropic/claude-fixture",
+      plain: `native:openai-compatible/local-fixture@${LOCAL}`,
+    },
+    models: {
+      [`openai-compatible/${GATEWAY_MODEL}`]: { providerOptions: privacy },
+      "openai/hosted-fixture": { providerOptions: { store: false, serviceTier: "default" } },
+      "anthropic/claude-fixture": { providerOptions: { inferenceGeo: "us", metadata: { userId: "fixture-user" } } },
+    },
+  });
+  const id = await start();
+  for (const destination of ["gateway", "hosted", "critic", "plain"]) await turn(id, { ...draft, destination });
+  const own = ["model", "max_tokens", "messages"];
+  const options = requests.map(({ body }) => Object.fromEntries(Object.entries(body).filter(([name]) => !own.includes(name))));
+  expect(options).toEqual([
+    privacy,
+    { store: false, service_tier: "default" },
+    { inference_geo: "us", metadata: { user_id: "fixture-user" } },
+    {},
+  ]);
+  expect(requests.map(({ body }) => body.model)).toEqual([GATEWAY_MODEL, "hosted-fixture", "claude-fixture", "local-fixture"]);
+});
+
+test.each(["models", "fallbacks", "mcpServers", "container", "plugins", "web_search_options", "thread"])(
+  "an alias whose options could bring in %s is not offered, and an ordinary session keeps them",
+  async (name) => {
+    writeConfig({
+      mixedModels: {
+        chosen: `native:openai-compatible/${FLEET_MODEL}@${FLEET}`,
+        local: `native:openai-compatible/local-fixture@${LOCAL}`,
+      },
+      models: { [`openai-compatible/${FLEET_MODEL}`]: { providerOptions: { [name]: ["another-model"] } } },
+    });
+    const id = await start();
+    expect((await turn(id, { ...draft, destination: "chosen" })).status).toBe(503);
+    expect(resolver.list().map((destination) => destination.name)).toEqual(["local"]);
+    expect(requests).toHaveLength(0);
+    expect(loadProvidersConfig({ MONAD_HOME: dir }).models).toBeDefined();
+  },
+);
 
 function registerProject() {
   const root = join(dir, "private-folder");

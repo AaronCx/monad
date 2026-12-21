@@ -126,7 +126,12 @@ error, not a default), and quotes no value in an error. Its shape:
 Defaults: a context window of 32,768 tokens for `openai-compatible`, 200,000 for `anthropic`,
 128,000 for `openai`; `maxOutputTokens` the smaller of 8,192 and half the window. `contextWindow`
 must match the server's context size (`llama-server -c`, Ollama `num_ctx`). An `openai-compatible`
-server gets `providerOptions` in its request body as they are.
+server gets `providerOptions` in its request body as they are. What monad writes into a request itself
+is refused there when the file is read, for every provider: `model`, `messages`, `input`, `prompt`,
+`system`, `instructions`, `tools`, `tool_choice`, `functions`, `function_call`, `stream` and
+`stream_options`, and the token limits, for which `maxOutputTokens` is the setting (without case, `_`
+and `-`, so `toolChoice` too). Over the body they would send other text, or ask another model, than the
+session shows. A mixed turn sends the same options (record 0015).
 
 ## What it shares with a vendor session
 

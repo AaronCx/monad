@@ -1,11 +1,16 @@
 import { type MixedDestination, type MixedDestinationResolver, MixedRouteUnavailable, MixedSessionError } from "@aaroncx/engine";
 import { isLoopbackUrl, parseBackendId } from "@aaroncx/protocol";
 import { APICallError } from "ai";
-import { buildNativeModel, loadProvidersConfig, nativeProviderFetch, type ProvidersConfig } from "./provider.ts";
+import { buildNativeModel, loadProvidersConfig, nativeProviderFetch, optionName, type ProvidersConfig } from "./provider.ts";
 
 const TURN_TIMEOUT_MS = 120_000;
 const ANSWER_LIMIT = 24_000;
 const RESPONSE_LIMIT = 1024 * 1024;
+/**
+ * Provider options that an ordinary session may use, but that bring another model, tools or an earlier conversation
+ * into a call. The person confirmed one model, without tools, that sees the previewed text only.
+ */
+const BEYOND_PREVIEW = new Set(["models", "fallbacks", "mcpservers", "container", "plugins", "websearchoptions", "thread"]);
 type Env = Record<string, string | undefined>;
 
 function tokenCount(value: unknown): number | undefined {
@@ -74,6 +79,10 @@ function buildDestination(
   ) {
     throw new Error("invalid mixed model");
   }
+  const options = Object.values(settings.providerOptions).flatMap((set) => Object.keys(set));
+  if (options.some((name) => BEYOND_PREVIEW.has(optionName(name)))) {
+    throw new Error("mixed turns cannot take these provider options");
+  }
   return {
     info: {
       name: alias,
@@ -95,6 +104,7 @@ function buildDestination(
           result = await model.doGenerate({
             prompt: [{ role: "user", content: [{ type: "text", text: content }] }],
             maxOutputTokens: Math.min(settings.maxOutputTokens, 2048),
+            providerOptions: settings.providerOptions,
             abortSignal: signal,
           });
         } catch (error) {

@@ -28,11 +28,27 @@ const ProviderEntry = z.strictObject({
   apiKey: z.string().min(1).optional(),
   baseURL: z.string().refine((url) => safeBaseUrl(url) !== undefined).optional(),
 });
+/** An option's name without case, "_" and "-": the SDKs write maxTokens, the wire max_tokens, and some servers read "Model". */
+export const optionName = (name: string) => name.replace(/[_-]/g, "").toLowerCase();
+/**
+ * What monad writes into a request itself. openai-compatible spreads the options over the body, so one of these would
+ * send other text, or ask another model, than the session or the preview shows.
+ */
+const OWN_FIELDS = new Set([
+  "model", "messages", "input", "prompt", "system", "instructions", "tools", "toolchoice", "functions", "functioncall",
+  "stream", "streamoptions", "maxtokens", "maxcompletiontokens", "maxoutputtokens",
+]);
+const isOwnField = (name: PropertyKey) => typeof name === "string" && OWN_FIELDS.has(optionName(name));
 const ModelEntry = z.strictObject({
   contextWindow: z.int().positive().optional(),
   maxOutputTokens: z.int().positive().optional(),
   /** Passed to the provider as they are; openai-compatible puts them in the request body. */
-  providerOptions: z.record(z.string(), z.json()).optional(),
+  providerOptions: z.record(z.string(), z.json()).superRefine((options, ctx) => {
+    for (const name of Object.keys(options).filter(isOwnField)) {
+      const why = optionName(name).startsWith("max") ? "use the model's maxOutputTokens" : "monad sets this itself";
+      ctx.addIssue({ code: "custom", path: [name], params: { why } });
+    }
+  }).optional(),
 });
 const LoopEntry = z.strictObject({
   maxSteps: z.int().min(1).max(1000).optional(),
@@ -72,8 +88,10 @@ export function loadProvidersConfig(env: Env, fstat: typeof fstatSync = fstatSyn
     const posix = process.platform !== "win32"; // win32 has no mode bits: the user profile is the boundary.
     const { data, error } = ProvidersFileSchema.safeParse(parseJson(readFileSync(fd, "utf8"), path));
     if (error) {
-      const where = (at: PropertyKey[]) => at.map((name) => (QUOTABLE.has(name) ? name : "<name>")).join(".");
-      const issues = error.issues.map(({ path: at, code }) => `${where(at) || "the top level"} (${code})`);
+      const quotable = (name: PropertyKey) => QUOTABLE.has(name) || isOwnField(name);
+      const where = (at: PropertyKey[]) => at.map((name) => (quotable(name) ? name : "<name>")).join(".");
+      const why = (issue: (typeof error.issues)[number]) => (issue.code === "custom" && issue.params?.why) || issue.code;
+      const issues = error.issues.map((issue) => `${where(issue.path) || "the top level"} (${why(issue)})`);
       throw new Error(`${path} has settings monad does not understand: ${issues.join(", ")}`);
     }
     if (posix && (mode & 0o077) !== 0 && Object.values(data.providers ?? {}).some((entry) => entry?.apiKey)) {

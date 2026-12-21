@@ -102,6 +102,23 @@ describe("providers.json", () => {
     expect(message).not.toContain(SECRET);
   });
 
+  test("a provider option that would replace what monad sends is refused, however it is spelled", () => {
+    const refusal = (options: object) => {
+      write({ models: { [`openai-compatible/${SECRET}`]: { providerOptions: { top_k: 20, ...options } } } });
+      return thrown(() => loadProvidersConfig(env));
+    };
+    const start = `${file()} has settings monad does not understand: models.<name>.providerOptions.`;
+    for (const name of [
+      "model", "Model", "messages", "input", "prompt", "system", "instructions", "tools", "tool_choice", "toolChoice",
+      "functions", "function_call", "stream", "stream_options",
+    ]) {
+      expect(refusal({ [name]: SECRET })).toBe(`${start}${name} (monad sets this itself)`);
+    }
+    for (const name of ["max_tokens", "max_completion_tokens", "maxCompletionTokens"]) {
+      expect(refusal({ [name]: 1 })).toBe(`${start}${name} (use the model's maxOutputTokens)`);
+    }
+  });
+
   test("broken JSON is an error without its content", () => {
     write(`{"providers": {"openai": {"apiKey": ${SECRET}`);
     expect(thrown(() => loadProvidersConfig(env))).toBe(`${file()} is not valid JSON`);

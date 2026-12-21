@@ -25,6 +25,34 @@ in the same map. A configured gateway key goes to that configured endpoint. The 
 is loaded on the first discovery, preview or turn and stays fixed until the daemon restarts. This path works with
 a direct API, so a gateway and gateway account are optional.
 
+### Options for one model
+
+A turn sends the `providerOptions` that `models` has for its model, as an ordinary native session
+does, so a privacy or routing setting of a gateway holds here too:
+
+```json
+{
+  "models": {
+    "openai-compatible/review-model": {
+      "maxOutputTokens": 4096,
+      "providerOptions": { "store": false, "provider": { "data_collection": "deny" } }
+    }
+  }
+}
+```
+
+An OpenAI-compatible endpoint gets the options in its request body as they are. The `openai` and
+`anthropic` providers take the options their SDK knows, by its names (`store`, `inferenceGeo`), and
+leave out any other. The preview does not show the options.
+
+Two kinds are refused. A name that Monad writes into the request itself (`model`, `messages`,
+`input`, `prompt`, `system`, `instructions`, `tools`, `tool_choice`, `functions`, `function_call`,
+`stream`, `stream_options` and the token limits) is an error when the file is read, for ordinary
+sessions too. A model whose options have `models`, `fallbacks`, `mcpServers`, `container`,
+`plugins`, `web_search_options` or `thread` cannot be a mixed destination: another model could
+answer, or tools or an earlier conversation could join a call that you previewed without them.
+Ordinary sessions keep those.
+
 ### Optional loopback fleet endpoint
 
 A host can add a named alias for a trusted OpenAI-compatible router. The alias specifies the exact
