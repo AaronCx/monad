@@ -72,12 +72,16 @@ actor Between: Transport {
     private let machine: FakeMachine
     private var replies: [String: [Reply]] = [:]
     private var asked: [String] = []
+    private var kept: String?
 
     init(_ machine: FakeMachine) { self.machine = machine }
 
     /// What the next requests of this kind get, one each: "GET /machine".
     func next(_ request: String, _ replies: Reply...) { self.replies[request, default: []] += replies }
     func count(_ request: String) -> Int { asked.count { $0 == request } }
+    /// Events of this name do not reach the phone from now on.
+    func keep(_ event: String?) { kept = event }
+    private func passes(_ frame: Data) -> Bool { kept.map { !String(decoding: frame, as: UTF8.self).hasPrefix("event: \($0)\n") } ?? true }
 
     private func reply(to request: URLRequest) -> Reply? {
         let name = "\(request.httpMethod ?? "") \(request.url?.path().dropFirst("/app/v1".count) ?? "")"
@@ -106,7 +110,17 @@ actor Between: Transport {
         case .says(let status, let body):
             return (head(request, status), AsyncThrowingStream { $0.yield(Data(body.utf8)); $0.finish() })
         case .lost: throw URLError(.networkConnectionLost)
-        case nil: return try await machine.open(request)
+        case nil:
+            let (head, frames) = try await machine.open(request)
+            let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
+            let passing = Task {
+                do {
+                    for try await frame in frames where passes(frame) { out.yield(frame) }
+                    out.finish()
+                } catch { out.finish(throwing: error) }
+            }
+            out.onTermination = { _ in passing.cancel() }
+            return (head, stream)
         }
     }
 }

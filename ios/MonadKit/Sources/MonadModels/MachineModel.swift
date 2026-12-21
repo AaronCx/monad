@@ -374,6 +374,8 @@ public final class MachineModel: Identifiable {
 
     @ObservationIgnored private var lastSettlement: (id: QuestionItem.ID, by: String?)?
     @ObservationIgnored private var outstandingAnswers = 0
+    /// What was answered from here without a clear reply. The computer can have taken it.
+    @ObservationIgnored private var unsure: Set<QuestionItem.ID> = []
 
     private func identity(_ question: Question) -> QuestionItem.ID {
         QuestionItem.ID(question, pairing: accessGeneration, computer: name)
@@ -414,6 +416,9 @@ public final class MachineModel: Identifiable {
         }
         func unsent(_ why: String) -> String { note == nil ? why : "\(why) Your note was not sent." }
         func alreadyAnswered(by: String?) -> String {
+            if by == "this" || by == DeviceName.clean(environment.phoneName) || unsure.contains(item.id) {
+                return "\(item.session): This was answered already, perhaps by your first try. Check the conversation."
+            }
             let who = by.map { $0 == "computer" || $0 == "human" ? " on \(name)" : " by \($0)" } ?? ""
             return "\(item.session): this was answered already\(who), so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
         }
@@ -428,8 +433,14 @@ public final class MachineModel: Identifiable {
             return notice
         }
         guard isOpen(item) else {
-            notice = lastSettlement?.id == item.id ? alreadyAnswered(by: lastSettlement?.by)
-                : unsent("\(item.session): this changed or was answered already on \(name). Check the current question.")
+            if lastSettlement?.id == item.id {
+                notice = alreadyAnswered(by: lastSettlement?.by)
+            } else if unsure.contains(item.id), !questions.contains(where: { $0.key == item.question.key }) {
+                // Everything was read anew since, and it was gone without a word of who answered.
+                notice = alreadyAnswered(by: nil)
+            } else {
+                notice = unsent("\(item.session): this changed or was answered already on \(name). Check the current question.")
+            }
             return nil
         }
         guard reach.isHopeful else {
@@ -465,8 +476,11 @@ public final class MachineModel: Identifiable {
             }
             if case .refused = error { await refresh() }
             guard item.id.pairing == accessGeneration else { return nil }
-            let words = Self.mayHaveArrived(error)
-                ? "\(Words.of(error, name)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived." : unsent(Words.of(error, name))
+            var words = Words.of(error, name)
+            if Self.mayHaveArrived(error) {
+                unsure.insert(item.id)
+                words += " Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
+            } else { words = unsent(words) }
             notice = "\(item.session): \(words)"
             if pending(item) { return words }
             return nil

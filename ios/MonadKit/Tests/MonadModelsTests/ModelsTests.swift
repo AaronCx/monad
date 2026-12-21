@@ -764,6 +764,53 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    private static let perhaps = "Tidy up: This was answered already, perhaps by your first try. Check the conversation."
+
+    /// The computer took the first yes, and the phone never heard of it. The second one must not say that it did not count.
+    @Test(arguments: ["this", "computer", "Duo"]) func aSecondYesAfterALostReply(by: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        let path = "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)"
+        // Neither the reply nor the news of it comes, so the card is still there.
+        await between.keep("question-settled")
+        await between.next(path, .lost, .says(200, #"{"accepted":false,"by":"\#(by)"}"#))
+        _ = await machine.answer(question, yes: true)
+        #expect(await studio.open().isEmpty && app.questions == [question])
+        #expect(app.notice?.hasSuffix("Not sure whether your answer arrived.") == true)
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == Self.perhaps)
+        #expect(app.questions.isEmpty)
+        await app.end()
+    }
+
+    /// The computer names this phone, though this run of the app knows nothing of a first try.
+    @Test(arguments: ["this", "Duo"]) func anAnswerThatThisPhoneGaveBefore(by: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.next(
+            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(200, #"{"accepted":false,"by":"\#(by)"}"#))
+        #expect(await machine.answer(question, yes: false) == nil)
+        #expect(app.notice == Self.perhaps)
+        await app.end()
+    }
+
+    /// A second yes, when the phone hears of the answer or reads the questions anew before the second yes.
+    @Test(arguments: [true, false]) func aSecondYesAfterTheQuestionIsGone(news: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        if !news { await between.keep("question-settled") }
+        await between.next("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .lost)
+        _ = await machine.answer(question, yes: true)
+        if !news { await machine.refresh() }
+        try await eventually("gone") { app.questions.isEmpty }
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == Self.perhaps)
+        await app.end()
+    }
+
     /// A note is kept nowhere, so none of these ways may lose it without a word.
     @Test func aNoteIsNeverLostWithoutAWord() async throws {
         let studio = FakeMachine(name: "Studio")
