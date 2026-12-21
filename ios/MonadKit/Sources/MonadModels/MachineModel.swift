@@ -62,6 +62,10 @@ public final class MachineModel: Identifiable {
     private var machineFeedOpen = false
     private var queueVerification: UUID?
     var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
+    /// How many messages are in each queue that waits for a person.
+    private var heldQueues: [String: Int] = [:]
+    /// Zero also when it is not known.
+    func heldMessages(in session: String) -> Int { machineFeedOpen ? heldQueues[session] ?? 0 : 0 }
     private(set) var mixedGeneration = UUID()
     private var ended = false
     /// Newest first.
@@ -170,6 +174,8 @@ public final class MachineModel: Identifiable {
             if Task.isCancelled || reach == .unpaired { break }
             switch item {
             case .opened:
+                // The new stream names each queue that has messages. One that emptied meanwhile it does not name.
+                heldQueues = [:]
                 // What changes while this is read waits in the stream, so it is applied after.
                 await refresh()
                 // A refresh shared across a reconnect can already have verified this pairing.
@@ -307,7 +313,8 @@ public final class MachineModel: Identifiable {
 
     private func take(_ event: MachineEvent) async {
         found()
-        if case .queue(let session) = event {
+        if case .queue(let session, let held, let count) = event {
+            heldQueues[session] = held == true ? count : nil
             conversations[session]?.model?.queueChanged()
             return
         }

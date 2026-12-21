@@ -382,8 +382,9 @@ public enum MachineEvent: Equatable, Sendable {
     /// New, or changed.
     case session(SessionSummary)
     case sessionGone(id: String)
-    /// A hint to refresh an open queue. Its messages come only from the session GET.
-    case queue(sessionId: String)
+    /// The queue of a session changed. `held`: it waits for a person. `count`: how many messages are in it. Nil when the
+    /// computer does not say. What the messages say comes only from the session GET.
+    case queue(sessionId: String, held: Bool?, count: Int?)
     case question(Question)
     case questionSettled(key: String, by: String?)
     case other(name: String)
@@ -391,14 +392,16 @@ public enum MachineEvent: Equatable, Sendable {
     public init(_ event: ServerSentEvent) throws {
         struct Hello: Decodable { var machineId: String }
         struct Gone: Decodable { var id: String }
-        struct QueueChange: Decodable { var sessionId: String }
+        struct QueueChange: Decodable { var sessionId: String; var held: Bool?; var prompts: [JSONValue]? }
         struct Settled: Decodable { var key: String; var by: String? }
         func read<T: Decodable>(_: T.Type) throws -> T { try JSONText.read(T.self, from: Data(event.data.utf8)) }
         switch event.name {
         case "hello": self = .hello(machineId: try read(Hello.self).machineId)
         case "session": self = .session(try read(SessionSummary.self))
         case "session-gone": self = .sessionGone(id: try read(Gone.self).id)
-        case "queue": self = .queue(sessionId: try read(QueueChange.self).sessionId)
+        case "queue":
+            let queue = try read(QueueChange.self)
+            self = .queue(sessionId: queue.sessionId, held: queue.held, count: queue.prompts?.count)
         case "question": self = .question(try read(Question.self))
         case "question-settled":
             let settled = try read(Settled.self)

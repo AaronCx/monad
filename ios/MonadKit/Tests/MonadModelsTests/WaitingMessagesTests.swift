@@ -131,6 +131,38 @@ private actor InterruptedList: Transport {
         await screen.app.end()
     }
 
+    /// The next message that is sent starts what waits, also what another phone wrote, so it is said before that.
+    @Test func aHeldQueueIsSaidWhereOneWrites() async throws {
+        let host = FakeMachine(name: "Studio")
+        let session = await host.tell("One", mode: .fix)
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        let other = app.machines[0].conversation(await host.tell("Two"))
+        await talk.open()
+        await other.open()
+        try await eventually("both can send") { talk.canSend && other.canSend }
+        #expect(talk.heldNotice == nil && talk.outbox.isEmpty)
+        let rows = [("first", "The outline", false), ("second", "The review", true), ("third", "The rest", true)]
+        await host.setQueueSample(in: session, signatures: true, held: true, rows: Array(rows.prefix(1)))
+        try await eventually("one") { talk.heldNotice == "1 message waits here. Sending can start it first." }
+        await host.setQueueSample(in: session, signatures: true, held: true, rows: rows)
+        try await eventually("three") { talk.heldNotice == "3 messages wait here. Sending can start them first." }
+        #expect(other.heldNotice == nil)
+        // It goes on by itself, so sending changes nothing for it.
+        await host.setQueueSample(in: session, signatures: true, held: false, rows: rows)
+        try await eventually("not held") { talk.heldNotice == nil }
+        await host.setQueueSample(in: session, signatures: true, held: true, rows: rows)
+        try await eventually("held again") { talk.heldNotice != nil }
+        await host.setQueueSample(in: session, signatures: true, held: true, rows: [])
+        try await eventually("empty") { talk.heldNotice == nil }
+        await host.setQueueSample(in: session, signatures: true, held: true, rows: rows)
+        try await eventually("held once more") { talk.heldNotice != nil }
+        // What was known of it can be over by now.
+        await host.set(isReachable: false)
+        try await eventually("not known") { talk.heldNotice == nil }
+        await app.end()
+    }
+
     @Test func aLateReadCannotRestoreAPreviousPresentation() async throws {
         let screen = try await open()
         let (host, page) = (screen.host, screen.page)

@@ -28,7 +28,7 @@ struct ChatScreen: View {
     @Environment(\.verticalSizeClass) private var height
 
     enum Sheet: String, Identifiable {
-        case changes, session, commands, questions
+        case changes, session, commands, questions, waiting
         var id: String { rawValue }
     }
 
@@ -128,6 +128,7 @@ struct ChatScreen: View {
                     QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice) { item, yes, note in _ = await talk.machine.answer(item, yes: yes, note: note) }
                         .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
                         .onChange(of: talk.questions.isEmpty) { if talk.questions.isEmpty, talk.machine.notice == nil { self.sheet = nil } }
+                case .waiting: WaitingMessagesScreen(talk: talk).id(ObjectIdentifier(talk)).closeButton()
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
             }
@@ -224,7 +225,11 @@ struct ChatScreen: View {
                 .padding(.vertical, Look.Gap.small)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             } else if hasComposer {
-                composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
+                VStack(spacing: Look.Gap.small) {
+                    if let notice = talk.heldNotice { held(notice) }
+                    composer
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             } else if talk.isWorking {
                 stop.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             }
@@ -253,6 +258,21 @@ struct ChatScreen: View {
                 }
             }
         }
+    }
+
+    /// Before something is sent, because what waits can start with it. It opens the list of what that is.
+    private func held(_ notice: String) -> some View {
+        Button { sheet = .waiting } label: {
+            HStack(spacing: Look.Gap.medium) {
+                Text(notice).font(.footnote).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.footnote.bold())
+            }
+            .foregroundStyle(Look.waitsText).padding(Look.Gap.medium)
+            .background(Look.waitsWash, in: .rect(cornerRadius: Look.corner, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows the waiting messages").accessibilityIdentifier("chat.waiting")
     }
 
     private var composer: some View {

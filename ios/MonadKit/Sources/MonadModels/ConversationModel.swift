@@ -90,6 +90,13 @@ public final class ConversationModel: Identifiable {
     public var isWorking: Bool { [.running, .waiting].contains(summary?.state) }
     /// A message alone can change files there, so it is signed.
     public var isSigned: Bool { summary?.mode == .fix }
+    /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. In
+    /// fix mode one without a signature does not start then either, so it only says what can happen.
+    public var heldNotice: String? {
+        let count = machine.heldMessages(in: session)
+        guard count > 0, canSend else { return nil }
+        return count == 1 ? "1 message waits here. Sending can start it first." : "\(count) messages wait here. Sending can start them first."
+    }
 
     // MARK: On screen
 
