@@ -814,6 +814,20 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(MachineClient.reason(true, try QuestionCard(reading: #"{"title":"Fetch https://a.example","folder":"/w","choices":[]}"#), nil) == "Allow once: Fetch https://a.example")
     }
 
+    /// The button says "Allow once" whatever the agent calls it, and the name is signed with the rest.
+    @Test func aYesWithAnotherNameSaysIt() throws {
+        func name(_ name: String, _ more: String = "") throws -> String? {
+            try QuestionCard(reading: #"{"title":"t","folder":"/w",\#(more)"choices":[{"id":"y","name":"\#(name)","kind":"allow_once"},{"id":"n","name":"No, and stop","kind":"reject_once"}]}"#).otherNameOfYes
+        }
+        for usual in ["Yes", "Allow", "Allow once", "yes", "ALLOW ONCE"] { #expect(try name(usual) == nil, "\(usual)") }
+        for other in ["Yes, and do not ask again in this folder", "Allow always", "", "Yes ", #"Yes\u200b"#, #"Y\u0435s"#] {
+            #expect(try name(other) != nil, "\(other)")
+        }
+        #expect(try name("Yes, and do not ask again in this folder") == "Yes, and do not ask again in this folder")
+        // Where nobody can say yes, there is no name for it.
+        #expect(try name("Yes, always", #""cut":true,"#) == nil)
+    }
+
     /// The app asks it in its own words, so it goes by what is on the card and not by the kind that the agent names.
     @Test func theHeadingSaysWhatIsAsked() throws {
         func heading(_ title: String, _ part: String) throws -> String {
