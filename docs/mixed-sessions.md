@@ -81,9 +81,10 @@ other limits fail the turn. For a slower model or a longer answer, use an ordina
 [native session](../README.md#the-native-loop).
 
 A failed turn says why, in Monad's own words: the endpoint refused the credentials, could not be
-reached, answered an HTTP status, or broke the connection (it may then have the text); no answer came
-in time; or the model wrote no text before its limit. The endpoint's own message is never shown,
-since it can name private machines or quote the prompt. The reason is in the reply and in
+reached, has a certificate that is not trusted, answered an HTTP status, or broke the connection (it
+may then have the text); no answer came in time; or the model wrote no text before its limit. A reason
+that Monad does not know is named as that, with the error's code. The endpoint's own message is never
+shown, since it can name private machines or quote the prompt. The reason is in the reply and in
 `monad mixed show`.
 
 ### Optional loopback fleet endpoint
@@ -177,7 +178,8 @@ If the entire instruction or excerpt is itself an option such as `--confirm`, us
 input. The argument parser refuses option names as values.
 
 If a connection drops during a send, check `mixed show` before deciding whether to send
-another turn. An interrupted turn is recorded as failed and stays out of the shareable answers.
+another turn. An interrupted turn is recorded as failed, with the note that the endpoint may have the
+text, and stays out of the shareable answers.
 
 While a terminal turn is waiting for a reply, Ctrl-C requests a stop for that turn only.
 The CLI uses the prompt number from its own submission. It never guesses from the latest

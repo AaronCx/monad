@@ -428,6 +428,21 @@ test("a failed turn says why in monad's own words, in the reply and on the recor
   expect(requests).toHaveLength(cases.length);
 });
 
+test.each([
+  ["DEPTH_ZERO_SELF_SIGNED_CERT", "the endpoint's certificate is not trusted (DEPTH_ZERO_SELF_SIGNED_CERT)"],
+  ["ERR_TLS_CERT_ALTNAME_INVALID", "the endpoint's certificate is not trusted (ERR_TLS_CERT_ALTNAME_INVALID)"],
+  ["ENETUNREACH", "the call failed for a reason that monad does not know (ENETUNREACH)"],
+  ["private words", "the call failed for a reason that monad does not know"],
+  [undefined, "the call failed for a reason that monad does not know"],
+])("a call that fails with the code %s says so, without the error's own words", async (code, reason) => {
+  reply = () => { throw Object.assign(new Error("private words"), { code }); };
+  const id = await start();
+  const error = `mixed destination failed: ${reason}`;
+  expect(await turn(id, draft)).toEqual({ status: 502, body: { error } });
+  expect(sessions.show(id).events.at(-1)).toMatchObject({ kind: "error", payload: { message: error } });
+  expect(requests).toHaveLength(1);
+});
+
 test("a turn ends when its time is over, and says so", async () => {
   const never = Promise.withResolvers<Response>();
   const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => never.promise });
@@ -844,7 +859,7 @@ test("an interrupted prompt stays attributed and unshareable without replay or c
   expect(session.status).toBe("idle");
   expect(events.filter(({ kind }) => kind === "error")).toHaveLength(1);
   expect(events.at(-1)?.payload).toEqual({
-    message: "mixed turn interrupted", _meta: { "monad.mixed": { ...meta, promptSeq: prompt.seq } },
+    message: "mixed turn interrupted; the endpoint may have the text", _meta: { "monad.mixed": { ...meta, promptSeq: prompt.seq } },
   });
   expect(() => sessions.preview(id, { ...review, shareTurn: events.at(-1)!.seq })).toThrow("successful answer");
   expect(requests).toHaveLength(1);

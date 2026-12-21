@@ -211,29 +211,40 @@ const UNREADABLE = "the endpoint's answer could not be read";
 /** A dropped connection: the endpoint may have read the request, and a server that nobody reached has not. */
 const DROPPED = new Set(["ECONNRESET", "ConnectionClosed", "EPIPE"]);
 const UNREACHED = new Set(["ConnectionRefused", "ECONNREFUSED", "FailedToOpenSocket", "ENOTFOUND"]);
+/** The codes of a certificate that does not hold, as for a private gateway with one that it signed itself. */
+const UNTRUSTED = new Set([
+  "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
 
 /** What went wrong with a call, by its status or its code only: a message can name a machine or quote the prompt. */
-function failure(error: unknown): unknown {
+function failure(error: unknown): MixedDestinationFailed {
   const chain: Error[] = [];
   for (let at = error; at instanceof Error && !chain.includes(at); at = at.cause) chain.push(at);
   const known = chain.find((at) => at instanceof MixedDestinationFailed);
   if (known) return known;
-  const status = chain.find((at) => APICallError.isInstance(at))?.statusCode;
-  if (status === 401 || status === 403) return new MixedDestinationFailed(`the endpoint refused the credentials (HTTP ${status})`);
-  if (status !== undefined && status >= 300) return new MixedDestinationFailed(`the endpoint answered HTTP ${status}`);
-  if (status !== undefined) return new MixedDestinationFailed(UNREADABLE);
   const codes = chain.map((at) => (at as { code?: unknown }).code).filter((code) => typeof code === "string");
-  if (codes.some((code) => UNREACHED.has(code))) return new MixedDestinationFailed("the endpoint could not be reached");
-  if (codes.some((code) => DROPPED.has(code))) {
-    return new MixedDestinationFailed("the connection broke before the answer was complete; the endpoint may have the text");
-  }
-  if (codes.includes("UnexpectedRedirect")) {
-    return new MixedDestinationFailed("the endpoint answered with a redirect, which monad never follows");
-  }
-  if (chain.some(({ name }) => name === "AI_InvalidArgumentError")) {
-    return new MixedDestinationFailed("the provider does not take the providerOptions of this model");
-  }
-  return error;
+  const status = chain.find((at) => APICallError.isInstance(at))?.statusCode;
+  const reason = () => {
+    if (status === 401 || status === 403) return `the endpoint refused the credentials (HTTP ${status})`;
+    if (status !== undefined && status >= 300) return `the endpoint answered HTTP ${status}`;
+    // Before the status of a success: the SDK gives that to an answer whose connection broke in the middle.
+    if (codes.some((code) => DROPPED.has(code))) {
+      return "the connection broke before the answer was complete; the endpoint may have the text";
+    }
+    if (status !== undefined) return UNREADABLE;
+    if (codes.some((code) => UNREACHED.has(code))) return "the endpoint could not be reached";
+    const untrusted = codes.find((code) => UNTRUSTED.has(code));
+    if (untrusted) return `the endpoint's certificate is not trusted (${untrusted})`;
+    if (codes.includes("UnexpectedRedirect")) return "the endpoint answered with a redirect, which monad never follows";
+    if (chain.some(({ name }) => name === "AI_InvalidArgumentError")) {
+      return "the provider does not take the providerOptions of this model";
+    }
+    const code = codes.find((name) => /^\w{1,64}$/.test(name));
+    return `the call failed for a reason that monad does not know${code ? ` (${code})` : ""}`;
+  };
+  return new MixedDestinationFailed(reason());
 }
 
 /** Chat usage is optional. Bad telemetry must not fail SDK validation of an otherwise valid answer.

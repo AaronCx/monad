@@ -582,7 +582,8 @@ export class MixedSessions {
       [MIXED_TURN_META_KEY]: { ...parsed.data._meta[MIXED_TURN_META_KEY], promptSeq: last.seq },
     } : undefined;
     try {
-      this.store.append(id, "error", { message: "mixed turn interrupted", _meta: meta }, () => {
+      // Nobody knows any more how far its call had come.
+      this.store.append(id, "error", { message: "mixed turn interrupted; the endpoint may have the text", _meta: meta }, () => {
         if (!this.store.transitionTurn(id, runner, null) || this.latestEvent(id) !== (last?.seq ?? 0)) {
           throw new MixedSessionError(409, "the mixed session changed during recovery");
         }

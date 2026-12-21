@@ -84,6 +84,26 @@ test.each(["end", "resetAndDestroy"] as const)("a mixed turn whose kept connecti
   expect(posts).toEqual(["FIRST", "SECOND"]);
 });
 
+test.each(["anthropic", "openai", "openai-compatible"])("an answer of %s that breaks off in its body says that the endpoint may have the text", async (provider) => {
+  let posts = 0;
+  const url = await listen((_body, socket) => {
+    posts += 1;
+    const head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 500\r\n\r\n";
+    socket.write(`${head}{"content":[{"type":"text","te`, () => setTimeout(() => socket.destroy(), 50));
+  });
+  home = mkdtempSync(join(tmpdir(), "monad-one-post-"));
+  const config = {
+    providers: { [provider]: { baseURL: url, apiKey: "synthetic-key-0" } },
+    mixedModels: { broken: `native:${provider}/fixture` },
+  };
+  writeFileSync(join(home, "providers.json"), JSON.stringify(config), { mode: 0o600 });
+  const turn = createMixedResolver({ MONAD_HOME: home })("broken")?.prepare({ role: "drafter", instruction: "FIRST" });
+  await expect(turn?.(new AbortController().signal)).rejects.toThrow(
+    "the connection broke before the answer was complete; the endpoint may have the text",
+  );
+  expect(posts).toBe(1);
+});
+
 test("an ordinary native turn whose answer breaks off is sent once, and neither answer is glued to the other", async () => {
   const posts: string[] = [];
   const url = await listen((body, socket) => {
