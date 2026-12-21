@@ -122,7 +122,9 @@ private actor InterruptedList: Transport {
         #expect(talk.heldNotice == nil)
         await talk.stop()
         try await reader.sees(["third", "fourth"], held: true, signed: isFix, "held after the stop")
-        try await eventually("said in the conversation") { talk.heldNotice == "2 messages wait here. Sending can start them first." }
+        try await eventually("said in the conversation") {
+            talk.heldNotice == (isFix ? "2 messages wait here. If they were signed, sending starts them first." : "2 messages wait here. Sending a message or taking one back can start them.")
+        }
         talk.draft = "fifth"
         await talk.send()
         try await reader.sees([], held: false, signed: isFix, "all of them ran")
@@ -131,6 +133,34 @@ private actor InterruptedList: Transport {
         }
         #expect(talk.heldNotice == nil)
         await app.end()
+    }
+
+    /// Outside fix mode every message can start, and one that is taken back lets the rest go on.
+    @Test func whatStartsAHeldQueueIsSaidBeforeItIsDone() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("One")
+        await studio.setQueueSample(in: session, signatures: true, held: true, rows: [("mine", "The outline", false), ("other", "The review", false)])
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("two") { talk.heldNotice == "2 messages wait here. Sending a message or taking one back can start them." }
+        try await app.machines[0].client.withdraw(prompt: "mine", from: session)
+        try await eventually("the other one runs") { talk.items.contains { if case .prompt("The review", _) = $0.row.content { true } else { false } } }
+        await studio.setQueueSample(in: session, signatures: true, held: true, rows: [("last", "The rest", false)])
+        try await eventually("one") { talk.heldNotice == "1 message waits here. Sending can start it first." }
+        await app.end()
+    }
+
+    /// Sending does not help a message that was not signed, so nothing says that it does.
+    @Test func aMessageWithoutASignatureStaysFirst() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        #expect(talk.heldNotice == "2 messages wait here. If they were signed, sending starts them first.")
+        talk.draft = "Go on"
+        await talk.send()
+        try await eventually("three") { talk.heldNotice == "3 messages wait here. If they were signed, sending starts them first." }
+        #expect(await screen.host.log(of: talk.session).allSatisfy { $0.kind != .prompt })
+        await screen.app.end()
     }
 
     @Test func anOlderHostDoesNotTurnUnknownIntoUnsigned() async throws {
@@ -203,9 +233,9 @@ private actor InterruptedList: Transport {
         #expect(talk.heldNotice == nil && talk.outbox.isEmpty)
         let rows = [("first", "The outline", false), ("second", "The review", true), ("third", "The rest", true)]
         await host.setQueueSample(in: session, signatures: true, held: true, rows: Array(rows.prefix(1)))
-        try await eventually("one") { talk.heldNotice == "1 message waits here. Sending can start it first." }
+        try await eventually("one") { talk.heldNotice == "1 message waits here. If it was signed, sending starts it first." }
         await host.setQueueSample(in: session, signatures: true, held: true, rows: rows)
-        try await eventually("three") { talk.heldNotice == "3 messages wait here. Sending can start them first." }
+        try await eventually("three") { talk.heldNotice == "3 messages wait here. If they were signed, sending starts them first." }
         #expect(other.heldNotice == nil)
         // It goes on by itself, so sending changes nothing for it.
         await host.setQueueSample(in: session, signatures: true, held: false, rows: rows)

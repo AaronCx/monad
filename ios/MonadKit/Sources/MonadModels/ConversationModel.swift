@@ -144,11 +144,16 @@ public final class ConversationModel: Identifiable {
         }
     }
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. In
-    /// fix mode one without a signature does not start then either, so it only says what can happen.
+    /// fix mode only one that was signed starts, and taking one back starts none.
     public var heldNotice: String? {
         let count = machine.heldMessages(in: session)
         guard count > 0, canSend else { return nil }
-        return count == 1 ? "1 message waits here. Sending can start it first." : "\(count) messages wait here. Sending can start them first."
+        return switch (isSigned, count) {
+        case (true, 1): "1 message waits here. If it was signed, sending starts it first."
+        case (true, _): "\(count) messages wait here. If they were signed, sending starts them first."
+        case (false, 1): "1 message waits here. Sending can start it first."
+        case (false, _): "\(count) messages wait here. Sending a message or taking one back can start them."
+        }
     }
 
     // MARK: On screen
