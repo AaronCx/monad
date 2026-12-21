@@ -9,6 +9,7 @@ extension XCUIApplication {
         XCUIDevice.shared.press(.home)
         #if targetEnvironment(simulator)
         if state == .runningForeground {
+            // Started anew: one that already runs can come to the front and leave the demo there as well.
             let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
             settings.launch()
             XCTAssertEqual(settings.state, .runningForeground, file: file, line: line)
