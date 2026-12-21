@@ -8,7 +8,7 @@ import Testing
 private actor BadLine: Transport {
     enum Loss { case message, reply, refusal }
     /// What does not get through for as long as the gap is there.
-    enum Gap { case news, pages }
+    enum Gap { case news, pages, withdrawals }
 
     let host: FakeMachine
     private var loss: Loss?
@@ -23,7 +23,9 @@ private actor BadLine: Transport {
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if gaps.contains(.pages), request.url?.path().hasSuffix("/events") == true { throw URLError(.networkConnectionLost) }
+        if gaps.contains(.withdrawals) && request.httpMethod == "DELETE" || gaps.contains(.pages) && request.url?.path().hasSuffix("/events") == true {
+            throw URLError(.networkConnectionLost)
+        }
         guard let loss, request.url?.path().hasSuffix("/prompt") == true else { return try await host.send(request) }
         self.loss = nil
         switch loss {
@@ -167,6 +169,8 @@ private actor BadLine: Transport {
             await talk.takeBack(sent)
             #expect(talk.draft == "delete it" && talk.outbox.allSatisfy { $0.id != sent })
             #expect(talk.takenNotice == Self.warning)
+            // It is back, and still nobody can ask it for the message.
+            await screen.line.set([.withdrawals])
             await screen.host.set(isReachable: true)
             try await eventually("live") { talk.link == .live && talk.machine.reach == .online }
             #expect(talk.takenNotice == Self.warning)
@@ -198,14 +202,15 @@ private actor BadLine: Transport {
         await screen.host.set(isReachable: false)
         await talk.takeBack(try #require(talk.outbox.last).id)
         #expect(talk.takenNotice == Self.warning)
+        await screen.line.set([.withdrawals])
         await screen.host.set(isReachable: true)
         try await goOn(screen)
         try await eventually("nothing left to warn of") { talk.takenNotice == nil }
-        // The same text in the field is still the same message.
+        // It is there to see, so whoever sends the same text now says it once more.
         #expect(talk.draft == "delete it")
         await talk.send()
+        try await eventually("said twice") { await screen.prompts() == ["first", "delete it", "delete it"] }
         try await eventually("nothing waits") { talk.outbox.isEmpty }
-        #expect(await screen.prompts() == ["first", "delete it"])
         await talk.close()
         await screen.app.end()
     }
@@ -222,11 +227,13 @@ private actor BadLine: Transport {
         if afterTakingBack {
             await screen.host.set(isReachable: false)
             await talk.takeBack(sent.id)
+            await screen.line.set([.withdrawals])
             await screen.host.set(isReachable: true)
             try await eventually("online") { talk.link == .live && talk.machine.reach == .online }
         }
         await screen.line.lose(.refusal)
         if afterTakingBack { await talk.send() } else { await talk.sendAgain(sent.id) }
+        await screen.line.set([])
         #expect(talk.outbox.last == .init(prompt: sent.prompt, state: .unsure("Not sure whether it arrived. Too many requests."), after: sent.after))
         await talk.takeBack(sent.id)
         #expect(talk.draft == "delete it" && talk.takenNotice == nil)
@@ -383,7 +390,7 @@ private actor BadLine: Transport {
     }
 
     /// What waits when a session is closed never runs, so nobody is warned of it.
-    @Test func aMessageOfAClosedSessionReturnsWithoutAWarning() async throws {
+    @Test(arguments: [true, false]) func aMessageOfAClosedSessionReturnsWithoutAWarning(takenBefore: Bool) async throws {
         let screen = try await open()
         let talk = screen.talk
         await talk.open()
@@ -391,13 +398,23 @@ private actor BadLine: Transport {
         await screen.line.lose(.reply)
         await send("delete it", in: talk)
         let sent = try #require(talk.outbox.last)
+        if takenBefore {
+            await screen.host.set(isReachable: false)
+            await talk.takeBack(sent.id)
+            #expect(talk.takenNotice == Self.warning)
+            await screen.line.set([.withdrawals])
+            await screen.host.set(isReachable: true)
+            try await eventually("online") { talk.link == .live && talk.machine.reach == .online }
+        }
         let key = SoftwareKey()
         let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
         try await other.close(screen.session)
         try await eventually("closed") { talk.summary?.state == .closed }
         #expect(!talk.canSend)
-        await talk.takeBack(sent.id)
-        #expect(talk.takenNotice == nil && talk.problem == nil && talk.draft == "delete it" && talk.outbox.allSatisfy { $0.id != sent.id })
+        await screen.line.set([])
+        if takenBefore { await screen.host.hangUp() } else { await talk.takeBack(sent.id) }
+        try await eventually("nothing to warn of") { talk.takenNotice == nil }
+        #expect(talk.problem == nil && talk.draft == "delete it" && talk.outbox.allSatisfy { $0.id != sent.id })
         #expect(await screen.prompts() == ["first"])
         await talk.close()
         await screen.app.end()
@@ -419,6 +436,194 @@ private actor BadLine: Transport {
         #expect(talk.draft.isEmpty && talk.outbox.suffix(2).map(\.id) == sent)
         await talk.takeBack(sent[1])
         #expect(talk.draft == "delete it" && talk.takenNotice == Self.warning && talk.problem == nil)
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// What was said is said again when the person says it again, however much came in between, and also when it ran while
+    /// nobody looked.
+    @Test(arguments: [0, 400], [true, false]) func theSameWordsLaterAreANewMessage(later: Int, isSeen: Bool) async throws {
+        let screen = try await open()
+        do {
+            let talk = screen.talk
+            await talk.open()
+            await send("first", in: talk)
+            await screen.line.lose(.reply)
+            await send("continue", in: talk)
+            await screen.host.set(isReachable: false)
+            await talk.takeBack(try #require(talk.outbox.last).id)
+            #expect(talk.takenNotice == Self.warning)
+            talk.draft = ""
+            if !isSeen { await talk.close() }
+            await screen.line.set([.withdrawals])
+            await screen.host.set(isReachable: true)
+            try await goOn(screen)
+            if isSeen {
+                try await eventually("it is in the conversation") { talk.takenNotice == nil }
+                await talk.close()
+            }
+        }
+        await screen.line.set([])
+        for index in 0..<later { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
+        let store = screen.app.machines[0].store
+        try await eventually("the empty field is kept") { try await store.draft(for: screen.session).isEmpty }
+        // Then the conversation begins with the newest rows.
+        try await store.trim(to: 0)
+        let again = screen.talk
+        await again.open()
+        try await eventually("live, and nothing to warn of") { again.link == .live && again.takenNotice == nil }
+        #expect(again.problem == (isSeen || later == 0 ? nil : "The message you took back has started already."))
+        await send("continue", in: again)
+        try await eventually("said twice") { await screen.prompts().count { $0 == "continue" } == 2 }
+        try await eventually("nothing waits") { again.outbox.isEmpty }
+        await again.close()
+        await screen.app.end()
+    }
+
+    /// The computer is asked as soon as it is back, also in a conversation that was left meanwhile.
+    @Test(arguments: [true, false], [true, false]) func aComputerThatIsBackIsAsked(arrived: Bool, leaves: Bool) async throws {
+        let screen = try await open()
+        var talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        await screen.line.lose(arrived ? .reply : .message)
+        await send("delete it", in: talk)
+        let sent = try #require(talk.outbox.last)
+        await screen.host.set(isReachable: false)
+        await talk.takeBack(sent.id)
+        #expect(talk.draft == "delete it" && talk.takenNotice == Self.warning)
+        if leaves {
+            talk.draft = ""
+            await talk.close()
+            let store = screen.app.machines[0].store
+            try await eventually("the empty field is kept") { try await store.draft(for: screen.session).isEmpty }
+            // Nobody has the first one any more, so what is known comes from the store.
+            talk = screen.app.machines[0].conversation("another")
+            talk = screen.talk
+            #expect(talk.takenNotice == nil)
+            await talk.open()
+            #expect(talk.takenNotice == Self.warning)
+        }
+        await screen.host.set(isReachable: true)
+        try await eventually("nothing left to warn of") { talk.takenNotice == nil }
+        #expect(await screen.count("DELETE /sessions/\(screen.session)/queue/\(sent.id)") == 1)
+        #expect(talk.problem == nil && talk.draft == (leaves ? "" : "delete it"))
+        try await goOn(screen)
+        #expect(await screen.prompts() == ["first"])
+        await send("delete it", in: talk)
+        try await eventually("sent") { await screen.prompts() == ["first", "delete it"] }
+        // One that never arrived could still come late, so it stays the same message.
+        #expect(await (screen.ids().last == sent.id) == !arrived)
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// Another text goes out only once the old one was asked for, when that was not possible before.
+    @Test(arguments: [SessionSummary.Mode.interactive, .fix]) func theOldTextIsAskedForBeforeAChangedOneGoes(mode: SessionSummary.Mode) async throws {
+        let screen = try await open(mode: mode)
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        await screen.line.lose(.reply)
+        await send("delete the old migrations", in: talk)
+        let sent = try #require(talk.outbox.last)
+        await screen.line.set([.withdrawals])
+        await talk.takeBack(sent.id)
+        #expect(talk.takenNotice == Self.warning)
+        // Sent while it still cannot be asked for: that it may run stays on screen.
+        await send("say hello", in: talk)
+        #expect(talk.takenNotice == Self.warning)
+        await screen.line.set([])
+        await send("list the old migrations", in: talk)
+        #expect(talk.takenNotice == nil)
+        try await goOn(screen)
+        #expect(await screen.prompts() == ["first", "say hello", "list the old migrations"])
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// Each of them can run, so each is asked for.
+    @Test(arguments: [true, false]) func twoThatMayHaveArrivedAreBothAskedFor(atOnce: Bool) async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        for text in ["one", "two"] {
+            await screen.line.lose(.reply)
+            await send(text, in: talk)
+        }
+        let sent = talk.outbox.suffix(2).map(\.id)
+        await screen.host.set(isReachable: false)
+        await talk.takeBack(sent[0])
+        talk.draft = ""
+        if atOnce { await talk.takeBack(sent[1]) } else { await screen.line.set([.withdrawals]) }
+        #expect(talk.takenNotice == (atOnce ? "2 messages you took back may have arrived and may still run. Sent again unchanged, each runs only once." : Self.warning))
+        await screen.host.set(isReachable: true)
+        try await eventually("online") { talk.link == .live && talk.machine.reach == .online }
+        if !atOnce {
+            await screen.line.set([])
+            await talk.takeBack(sent[1])
+            // That one is back, and the other one can still run.
+            #expect(talk.draft == "two" && talk.takenNotice == Self.warning)
+            await send("three", in: talk)
+        }
+        try await eventually("nothing left to warn of") { talk.takenNotice == nil }
+        try await goOn(screen)
+        #expect(await screen.prompts() == (atOnce ? ["first"] : ["first", "three"]))
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// In a queue that waits for a person, taking one back starts the others. That is for the person to do.
+    @Test func aHeldQueueDoesNotGoOnBecauseTheComputerIsBack() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
+        _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, isSigned: false)
+        await screen.line.lose(.reply)
+        await send("mine", in: talk)
+        let sent = try #require(talk.outbox.last)
+        await talk.stop()
+        try await eventually("stopped") { !talk.isWorking }
+        await screen.host.set(isReachable: false)
+        await talk.takeBack(sent.id)
+        await screen.host.set(isReachable: true)
+        try await eventually("the queue is looked at") { await screen.count("GET /sessions/\(screen.session)/queue") == 1 }
+        try await eventually("held") { talk.heldNotice == "2 messages wait here. Sending a message or taking one back can start them." }
+        #expect(await screen.count("DELETE /sessions/\(screen.session)/queue/\(sent.id)") == 0)
+        #expect(talk.takenNotice == Self.warning)
+        #expect(await screen.prompts() == ["first"])
+        await send("go on", in: talk)
+        #expect(talk.takenNotice == nil)
+        try await eventually("all but the one that was taken back") { await screen.prompts() == ["first", "of the other phone", "go on"] }
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// The text goes out again while the computer is still taking the first one back.
+    @Test func whatIsBeingAskedForIsNotSentUnderItsOldId() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        await screen.line.lose(.reply)
+        await send("delete it", in: talk)
+        let sent = try #require(talk.outbox.last)
+        await screen.host.set(isReachable: false)
+        await talk.takeBack(sent.id)
+        await screen.host.hold("/queue/\(sent.id)")
+        await screen.host.set(isReachable: true)
+        try await eventually("it is asked") { await screen.host.isHolding }
+        let sending = Task { await talk.send() }
+        try await eventually("on its way") { talk.draft.isEmpty && talk.outbox.last?.state == .sending }
+        await screen.host.letGo()
+        await sending.value
+        #expect(talk.outbox.last?.state == .queued && talk.outbox.last?.id != sent.id)
+        try await goOn(screen)
+        #expect(await screen.prompts() == ["first", "delete it"])
         await talk.close()
         await screen.app.end()
     }

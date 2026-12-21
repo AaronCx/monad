@@ -28,7 +28,7 @@ public final class ConversationModel: Identifiable {
         public var id: String { prompt.id }
     }
 
-    /// A message whose text is in the field again. Sent unchanged, it is the same message, so it cannot run twice.
+    /// A message whose text is in the field again, or was. Sent unchanged, it is the same message, so it cannot run twice.
     private struct Taken: Equatable, Codable {
         var prompt: NewPrompt
         /// As in `Outgoing`.
@@ -52,14 +52,14 @@ public final class ConversationModel: Identifiable {
     /// What the phone keeps of messages that are not in the log yet.
     private struct Kept: Codable {
         var outbox: [Outgoing]
-        var taken: Taken?
+        var taken: [Taken]
 
-        init(outbox: [Outgoing], taken: Taken?) { (self.outbox, self.taken) = (outbox, taken) }
+        init(outbox: [Outgoing], taken: [Taken]) { (self.outbox, self.taken) = (outbox, taken) }
 
         init(_ data: Data) {
             let decoder = JSONDecoder()
             // An earlier version of the app kept the list alone.
-            self = (try? decoder.decode(Self.self, from: data)) ?? Kept(outbox: (try? decoder.decode([Outgoing].self, from: data)) ?? [], taken: nil)
+            self = (try? decoder.decode(Self.self, from: data)) ?? Kept(outbox: (try? decoder.decode([Outgoing].self, from: data)) ?? [], taken: [])
         }
     }
 
@@ -101,9 +101,11 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var stopping: Task<Void, Never>?
     @ObservationIgnored private var keeping: Task<Void, Never>?
     @ObservationIgnored private var isDraftLoaded = false
-    private var taken: Taken? {
+    private var taken: [Taken] = [] {
         didSet { if taken != oldValue { keepOutbox() } }
     }
+    /// The requests to give a message back that are under way.
+    @ObservationIgnored private var asks: [String: Task<Answer, Never>] = [:]
     /// Where the newest row began that ever came. What is before it does not come with the news any more.
     @ObservationIgnored private var newest: Int64 = 0
     /// Messages that the computer is asked to give back.
@@ -174,7 +176,7 @@ public final class ConversationModel: Identifiable {
                     default: Outgoing(prompt: message.prompt, state: .unsure(Self.unsure), after: message.after)
                     }
                 } + outbox
-                taken = taken ?? sent?.taken
+                taken = (sent?.taken ?? []) + taken
                 isDraftLoaded = true
             }
         }
@@ -284,6 +286,7 @@ public final class ConversationModel: Identifiable {
         case .connected:
             link = .live
             problem = nil
+            Task { await askForTaken() }
         case .disconnected(let failure, _):
             queueChanged()
             link = .lost(Words.of(failure, machine.name))
@@ -344,14 +347,27 @@ public final class ConversationModel: Identifiable {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, canSend else { return }
         problem = nil
-        let same = taken.flatMap { $0.prompt.text.utf8.elementsEqual(text.utf8) ? $0 : nil }
-        let one = Outgoing(
-            prompt: same?.prompt ?? NewPrompt(text: text), state: .sending, after: same == nil ? summary?.lastSeq : same?.after)
+        let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
+        let one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
         outbox.append(one)
-        taken = nil
+        taken.removeAll { !$0.mayRun || $0.prompt.id == one.id }
         draft = ""
-        await deliver(one, wasUnsure: same?.mayRun == true)
+        // What was taken back must not run beside what is said instead of it.
+        for other in taken { await settle(other) }
+        guard let same, same.mayRun else { return await deliver(one, wasUnsure: false) }
+        switch await askBack(one.id, after: one.after) {
+        case .back:
+            // The computer would not take it again, so this is a new one.
+            let other = new(text)
+            outbox = outbox.map { $0.id == one.id ? other : $0 }
+            await deliver(other, wasUnsure: false)
+        case .started(let seq): startedBefore(one.id, at: seq)
+        case .absent: await deliver(one, wasUnsure: false)
+        case .unknown: await deliver(one, wasUnsure: true)
+        }
     }
+
+    private func new(_ text: String) -> Outgoing { Outgoing(prompt: NewPrompt(text: text), state: .sending, after: summary?.lastSeq) }
 
     /// The same message, with the same id: if it did arrive, it is not said twice.
     public func sendAgain(_ id: String) async {
@@ -367,9 +383,13 @@ public final class ConversationModel: Identifiable {
         await deliver(one, wasUnsure: wasUnsure)
     }
 
-    /// Said until something is sent, or until the message is in the conversation.
+    /// Said until the computer can be asked, or until the message is in the conversation.
     public var takenNotice: String? {
-        taken?.mayRun == true ? "The message you took back may have arrived and may still run. Sent again unchanged, it runs only once." : nil
+        switch taken.count(where: \.mayRun) {
+        case 0: nil
+        case 1: "The message you took back may have arrived and may still run. Sent again unchanged, it runs only once."
+        case let count: "\(count) messages you took back may have arrived and may still run. Sent again unchanged, each runs only once."
+        }
     }
 
     /// Takes a message back. Its text is in the field again, unless something else is there.
@@ -383,7 +403,7 @@ public final class ConversationModel: Identifiable {
         case .failed: if draft.isEmpty { giveBack(one, mayRun: false) }
         case .queued, .unsure:
             guard one.state == .queued || draft.isEmpty else { return }
-            switch await withdraw(id, after: one.after) {
+            switch await askBack(id, after: one.after) {
             case .back: restore(one)
             case .started(let seq):
                 // In the conversation it can be seen.
@@ -398,7 +418,41 @@ public final class ConversationModel: Identifiable {
         }
     }
 
-    /// Asks the computer to give a message back.
+    /// The computer is back, and can be asked for what was taken back without it.
+    private func askForTaken() async {
+        for one in taken where one.mayRun {
+            // In a queue that waits for a person, taking one back can start the others, and nobody does anything now.
+            if !isSigned, let queue = try? await machine.client.queue(in: session, signatures: false), queue.held,
+                queue.prompts.count > 1, queue.prompts.contains(where: { $0.id == one.prompt.id })
+            { continue }
+            // By now it can have been sent again.
+            if taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
+        }
+    }
+
+    private func settle(_ one: Taken) async {
+        let answer = await askBack(one.prompt.id, after: one.after)
+        guard let index = taken.firstIndex(where: { $0.prompt.id == one.prompt.id }) else { return }
+        switch answer {
+        case .back: taken.remove(at: index)
+        case .started(let seq) where seq <= newest:
+            taken.remove(at: index)
+            problem = "The message you took back has started already."
+        case .absent: taken[index].mayRun = false
+        // One that has just started comes with the news.
+        case .started, .unknown: break
+        }
+    }
+
+    /// Asks the computer to give a message back. Who asks while that is under way gets the same answer.
+    private func askBack(_ id: String, after: Int64?) async -> Answer {
+        if let ask = asks[id] { return await ask.value }
+        let ask = Task { await withdraw(id, after: after) }
+        asks[id] = ask
+        defer { asks[id] = nil }
+        return await ask.value
+    }
+
     private func withdraw(_ id: String, after: Int64?) async -> Answer {
         do {
             try await machine.client.withdraw(prompt: id, from: session)
@@ -458,7 +512,7 @@ public final class ConversationModel: Identifiable {
             set(mayRun ? .unsure(Self.unsure) : .failed("This message is not on \(machine.name)."), of: one.id)
             return
         }
-        taken = Taken(prompt: one.prompt, after: one.after, mayRun: mayRun)
+        taken.append(Taken(prompt: one.prompt, after: one.after, mayRun: mayRun))
         draft = one.prompt.text
         outbox.removeAll { $0.id == one.id }
     }
@@ -466,7 +520,6 @@ public final class ConversationModel: Identifiable {
     private func restore(_ one: Outgoing) {
         guard outbox.contains(where: { $0.id == one.id }) else { return }
         guard draft.isEmpty else { set(.withdrawn, of: one.id); return }
-        taken = nil
         draft = one.prompt.text
         outbox.removeAll { $0.id == one.id }
     }
@@ -485,8 +538,7 @@ public final class ConversationModel: Identifiable {
                 problem = "This message was taken back. Send it again only if you want a new turn."
             default: set(.unsure(Self.unsure), of: one.id)
             }
-            // It can be in the conversation already, when it is the same message once more, or have started long ago.
-            arrived(window.rows)
+            // The same message once more can have started long ago.
             if receipt.state == .started, wasUnsure, case .started(let seq) = await lookUp(one.id, after: one.after) {
                 startedBefore(one.id, at: seq)
             }
@@ -510,7 +562,8 @@ public final class ConversationModel: Identifiable {
         let said = Set(rows.compactMap { row in if case .prompt(_, let id) = row.content { id } else { nil } })
         if problem == Self.started, outbox.contains(where: { said.contains($0.id) }) { problem = nil }
         outbox.removeAll { said.contains($0.id) }
-        if let id = taken?.prompt.id, said.contains(id) { taken?.mayRun = false }
+        // Whoever sees it there and says the same again means it.
+        taken.removeAll { said.contains($0.prompt.id) }
     }
 
     /// Not with every letter.
@@ -525,7 +578,7 @@ public final class ConversationModel: Identifiable {
     /// At once, because leaving a conversation must not lose a message.
     private func keepOutbox() {
         guard isDraftLoaded else { return }
-        let data = outbox.isEmpty && taken == nil ? nil : try? JSONEncoder().encode(Kept(outbox: outbox, taken: taken))
+        let data = outbox.isEmpty && taken.isEmpty ? nil : try? JSONEncoder().encode(Kept(outbox: outbox, taken: taken))
         Task { [session, store = machine.store] in try? await store.save(outbox: data, for: session) }
     }
 

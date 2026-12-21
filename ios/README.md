@@ -58,6 +58,10 @@ It never sends a message or releases a hold. Sending a new message can restart e
 Outside fix mode, taking a message back can do that too. In fix mode the phone needs a signed
 send to resume a held queue. Withdrawal alone does not resume it.
 
+**Take back** asks the computer for the message first. When the computer cannot be asked, the text
+returns with a warning that the message may still run. The phone asks again before a changed text goes
+out, and also once the computer is back, unless that would start other messages that are on hold.
+
 In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Waiting in fix mode**,
 **Older queue** or **Paused queue** for synthetic examples. The first queue empties when the
 demo enters the background.
