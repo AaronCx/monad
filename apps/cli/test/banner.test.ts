@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
 import { writeRunBanner } from "../src/banner.ts";
+import { allowsColor } from "../src/terminal.ts";
 import { FakeTerminal } from "./fixtures/fake-terminal.ts";
 
 function banner(env: Record<string, string | undefined> = {}, columns?: number, interactive = true): string {
@@ -29,9 +30,14 @@ test("a noninteractive run writes nothing even with colour requested", () => {
 });
 
 test("plain terminals get the same ring of zeroes and name without any escapes", () => {
-  for (const env of [{ NO_COLOR: "1" }, { NO_COLOR: "" }, { TERM: "dumb" }]) {
+  for (const env of [{ NO_COLOR: "1" }, { NO_COLOR: "0" }, { TERM: "dumb" }]) {
     expect(banner({ ...env, COLORTERM: "truecolor" }, 27)).toBe(plain);
   }
+});
+
+test("an empty NO_COLOR asks for nothing, as no-color.org has it, in the banner and in a run", () => {
+  expect(allowsColor({ NO_COLOR: "" })).toBe(true);
+  expect(banner({ NO_COLOR: "", COLORTERM: "truecolor" })).toBe(banner({ COLORTERM: "truecolor" }));
 });
 
 test("the word moves below the ring or stands alone when width is limited", () => {

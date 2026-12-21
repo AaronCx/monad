@@ -51,7 +51,7 @@ input and output are terminals, a new interactive session opens with a ring of z
 the monad name. The name moves below the ring at 19–26 columns and stands alone at 5–18.
 Smaller windows, pipes, `run -p`, `run --prompt` and `attach` skip the banner.
 
-Set `NO_COLOR` or `TERM=dumb` for plain text. The banner uses 24-bit colour when
+Set `NO_COLOR` to anything, or `TERM=dumb`, for plain text. The banner uses 24-bit colour when
 `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour shades otherwise.
 
 Before each message in an ordinary Claude session, monad restores your chosen model and
