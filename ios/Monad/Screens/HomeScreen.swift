@@ -8,7 +8,7 @@ struct HomeScreen: View {
     @Binding var sheet: RootView.Sheet?
     @State private var isAtTop = true
     @State private var problem: String?
-    @State private var renaming: SessionItem?
+    @Binding var renaming: SessionItem?
     @State private var title = ""
     @Environment(\.horizontalSizeClass) private var width
 

@@ -13,6 +13,8 @@ struct RootView: View {
     /// The session on screen.
     @State var selection: String?
     @State var sheet: Sheet?
+    /// The session that gets another name, while the question for it is open.
+    @State private var renaming: SessionItem?
     @State private var column = NavigationSplitViewColumn.sidebar
     @State private var chosenAt = ContinuousClock.now
     @Environment(\.horizontalSizeClass) private var width
@@ -20,7 +22,7 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: $column) {
-            HomeScreen(app: app, selection: $selection, sheet: $sheet)
+            HomeScreen(app: app, selection: $selection, sheet: $sheet, renaming: $renaming)
                 .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 380)
         } detail: {
             NavigationStack {
@@ -32,7 +34,7 @@ struct RootView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .environment(\.isUnderSomething, isUnder || sheet != nil)
+        .environment(\.isUnderSomething, isUnder || sheet != nil || renaming != nil)
         .environment(\.phoneName, app.phoneName)
         .tint(Look.act)
         .onChange(of: selection, initial: true) {
