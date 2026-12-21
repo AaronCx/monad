@@ -67,10 +67,7 @@ private struct NoteAlert: ViewModifier {
 /// What an agent wrote, in a place where the app speaks: in quotes, so that nobody takes one for the other.
 struct Said: View {
     var text: String
-    var body: some View { Text(verbatim: Self.quoted(Exact.shown(text))) }
-
-    /// Quotes within it would end these.
-    static func quoted(_ text: String) -> String { "\u{201C}\(text.replacing(/[\u{201C}\u{201D}\u{201E}\u{201F}]/, with: "'"))\u{201D}" }
+    var body: some View { Text(verbatim: Exact.quoted(Exact.shown(text))) }
 }
 
 /// A question of an agent. It shows everything that an answer would allow, and one way to say yes, which works when all of it
@@ -198,7 +195,7 @@ struct PermissionCard: View {
                     Text(verbatim: Exact.forApproval(path)).font(.fact).foregroundStyle(Look.quiet)
                 }
                 place(card)
-                if let name = card.otherNameOfYes { Text(verbatim: "The agent calls this answer \(Said.quoted(Exact.forApproval(name))).").font(.footnote) }
+                if let name = card.otherNameOfYes { Text(verbatim: "The agent calls this answer \(Exact.quoted(Exact.forApproval(name))).").font(.footnote) }
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

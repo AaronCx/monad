@@ -43,6 +43,12 @@ public enum Exact {
         forApproval(text).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     }
 
+    /// In the quotes that tell it from the words of the app. Quotes within it would end these, also one with a mark on it,
+    /// which is another character.
+    public static func quoted(_ text: String) -> String {
+        "\u{201C}\(text.replacing(/[\u{201C}\u{201D}\u{201E}\u{201F}]/.matchingSemantics(.unicodeScalar), with: "'"))\u{201D}"
+    }
+
     public static func shown(_ text: String) -> String {
         var out = ""
         var line = ""

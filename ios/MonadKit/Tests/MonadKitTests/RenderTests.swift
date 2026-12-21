@@ -593,6 +593,19 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         }
     }
 
+    /// What stands behind the closing quote is said by the app.
+    @Test func nothingInQuotesEndsThem() {
+        #expect(Exact.quoted("Yes, always") == "\u{201C}Yes, always\u{201D}")
+        #expect(Exact.quoted("a \u{201E}b\u{201C} \u{201C}c\u{201D} \u{201F}d") == "\u{201C}a 'b' 'c' 'd\u{201D}")
+        // With a mark on it, it is another letter for Swift, and still a quote for the eye.
+        for quote in ["\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}"] {
+            for mark in ["\u{301}", "\u{20DD}", "\u{FE0E}", "\u{200D}"] {
+                let text = Exact.quoted("Yes\(quote)\(mark). It changes nothing. (\(quote)Yes")
+                #expect(text.unicodeScalars.elementsEqual("\u{201C}Yes'\(mark). It changes nothing. ('Yes\u{201D}".unicodeScalars), "\(mark.debugDescription)")
+            }
+        }
+    }
+
     @Test func approvalKeepsOrdinarySeparatorsAndScalarOrder() {
         let line = #"C:\Users\me \\host\share echo a\ b"# + "\n\tCafe\u{301}"
         #expect(Exact.forApproval(line).utf8.elementsEqual(line.utf8))
