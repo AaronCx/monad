@@ -37,6 +37,10 @@ public final class AppModel {
     }
     public private(set) var searchText = ""
     public private(set) var hits: [SearchItem]?
+    private var missed: Set<String> = []
+    /// The chosen computers that did not search, by name: they were not there, or their answer did not come. What is not in
+    /// `hits` can still be on one of these.
+    public var unsearched: [String] { machines.filter { missed.contains($0.id) }.map(\.name) }
     public private(set) var isLoaded = false
 
     public let environment: AppEnvironment
@@ -76,8 +80,9 @@ public final class AppModel {
         guard let store = (try? MachineStore(file: file)) ?? (try? MachineStore()) else { return nil }
         guard let machine = MachineModel(saved, store: store, environment: environment) else { return nil }
         machine.onRefusal = { [weak self, weak machine] in
-            guard let self, let machine, self.machine(machine.id) === machine else { return }
+            guard let self, let machine, self.machine(machine.id) === machine, hits != nil else { return }
             hits?.removeAll { $0.machineId == machine.id }
+            if filter == nil || filter == machine.id { missed.insert(machine.id) }
         }
         return machine
     }
@@ -224,13 +229,13 @@ public final class AppModel {
         searching?.cancel()
         searching = nil
         searchText = ""
-        hits = nil
+        (hits, missed) = (nil, [])
     }
 
     /// Looks in the titles and conversations of the computers selected when the words were typed.
     public func search(_ text: String) {
         searching?.cancel()
-        hits = nil
+        (hits, missed) = (nil, [])
         searchText = text
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard words.count > 1 else {
@@ -254,10 +259,12 @@ public final class AppModel {
                 }
             }
             guard !Task.isCancelled else { return }
-            let found = batches.filter { isCurrent($0.machine, $0.generation) }.flatMap { batch in
+            let answered = batches.filter { isCurrent($0.machine, $0.generation) }
+            let found = answered.flatMap { batch in
                 batch.matches.map { SearchItem(hit: $0, machineId: batch.machine.id, machine: batch.machine.name) }
             }
             self?.hits = found.sorted { ($0.hit.ts, $0.id) > ($1.hit.ts, $1.id) }
+            self?.missed = Set(destinations.map(\.0.id)).subtracting(answered.map(\.machine.id))
         }
     }
 }

@@ -105,6 +105,55 @@ import Testing
         await app.end()
     }
 
+    /// "Nothing found" is true only when every computer that was asked has answered.
+    @Test func aComputerThatWasNotSearchedIsNamed() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        for computer in [studio, tower] { await computer.tell("Notes", turns: [("needle", [])]) }
+        let app = try await app(with: studio, tower)
+        app.search("needle")
+        await app.searching?.value
+        #expect(app.hits?.count == 2 && app.unsearched.isEmpty)
+        // One whose pairing is refused takes its hits with it, so what is left is not all.
+        let model = try #require(app.machine(studio.id))
+        model.refusedPairing()
+        #expect(app.hits?.count == 1 && app.unsearched == ["Studio"])
+        await app.retry(model)
+
+        await tower.set(isReachable: false)
+        try await eventually("Tower is away") { app.machine(tower.id)?.reach.isOnline == false }
+        app.search("needle")
+        #expect(app.unsearched.isEmpty)
+        await app.searching?.value
+        #expect(app.hits?.map(\.machineId) == [studio.id] && app.unsearched == ["Tower"])
+        app.filter = tower.id
+        #expect(app.unsearched.isEmpty)
+        app.search("needle")
+        await app.searching?.value
+        #expect(app.hits?.isEmpty == true && app.unsearched == ["Tower"])
+        // One that is not among the chosen ones is not missed.
+        app.filter = studio.id
+        app.search("nothing like it")
+        await app.searching?.value
+        #expect(app.hits?.isEmpty == true && app.unsearched.isEmpty)
+        await app.end()
+    }
+
+    @Test func aSearchThatFailsIsNotAnEmptyOne() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.tell("Notes", turns: [("needle", [])])
+        let (app, _, between) = try await appWithSomethingBetween(studio)
+        await between.next("GET /search", .says(500, Between.refusal("internal")), .lost)
+        for _ in 0..<2 {
+            app.search("needle")
+            await app.searching?.value
+            #expect(app.hits?.isEmpty == true && app.unsearched == ["Studio"])
+        }
+        app.search("needle")
+        await app.searching?.value
+        #expect(app.hits?.count == 1 && app.unsearched.isEmpty)
+        await app.end()
+    }
+
     @Test func replacingAPairingClearsTheQueryAndDiscardsItsLateReply() async throws {
         let studio = FakeMachine(name: "Studio")
         let replacement = FakeMachine(name: "New Studio", address: "new-studio", id: studio.id)

@@ -142,7 +142,12 @@ struct HomeScreen: View {
     }
 
     @ViewBuilder private func results(_ hits: [SearchItem]) -> some View {
-        if hits.isEmpty { Text("Nothing found").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 60) }
+        // Only when all of them have answered is nothing really nothing.
+        if !app.unsearched.isEmpty {
+            ProblemLine(text: "Could not search \(app.unsearched.joined(separator: ", ")).").padding([.horizontal, .bottom], Look.Gap.large)
+        } else if hits.isEmpty {
+            Text("Nothing found").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 60)
+        }
         ForEach(hits) { item in
             Button { selection = "\(item.machineId) \(item.hit.sessionId)" } label: {
                 VStack(alignment: .leading, spacing: 3) {
