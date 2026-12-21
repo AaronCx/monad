@@ -228,6 +228,31 @@ test.each([
   },
 );
 
+test("an alias whose provider would leave out one of its options is not offered, and the reason has the names it takes", async () => {
+  const models = {
+    "openai/gateway": { store: false, provider: { data_collection: "deny" } },
+    "openai/wire": { service_tier: "flex" },
+    "openai/fine": { store: false, serviceTier: "flex" },
+    "anthropic/wire": { inference_geo: "us" },
+    "anthropic/fine": { inferenceGeo: "us" },
+  };
+  writeConfig({
+    providers: { openai: { apiKey: HOSTED_KEY, baseURL: GATEWAY }, anthropic: { apiKey: HOSTED_KEY } },
+    mixedModels: Object.fromEntries(Object.keys(models).map((id) => [id.replace("/", "-"), `native:${id}`])),
+    models: Object.fromEntries(Object.entries(models).map(([id, providerOptions]) => [id, { providerOptions }])),
+  });
+  expect(resolver.list().map(({ name }) => name)).toEqual(["openai-fine", "anthropic-fine"]);
+  const reason = (provider: string, name: string) =>
+    expect.stringMatching(new RegExp(`^the ${provider} provider leaves out 1 of its model's providerOptions: it takes only .*\\b${name}\\b`));
+  expect(resolver.unavailable()).toEqual([
+    { name: "openai-gateway", reason: reason("openai", "store") },
+    { name: "openai-wire", reason: reason("openai", "serviceTier") },
+    { name: "anthropic-wire", reason: reason("anthropic", "inferenceGeo") },
+  ]);
+  expect((await turn(await start(), { ...draft, destination: "anthropic-wire" })).status).toBe(503);
+  expect(requests).toHaveLength(0);
+});
+
 function registerProject() {
   const root = join(dir, "private-folder");
   mkdirSync(join(root, ".git"), { recursive: true });

@@ -1,7 +1,7 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createOpenAI } from "@ai-sdk/openai";
+import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenAI, type OpenAILanguageModelChatOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
@@ -37,6 +37,25 @@ const OWN_FIELDS = new Set([
   "stream", "streamoptions", "maxtokens", "maxcompletiontokens", "maxoutputtokens",
 ]);
 const isOwnField = (name: PropertyKey) => typeof name === "string" && OWN_FIELDS.has(optionName(name));
+/**
+ * The options that the SDK of a provider takes. It leaves out any other without a word, so one under its wire name
+ * (inference_geo) or for a gateway behind that provider does nothing. The type check keeps the lists whole.
+ */
+const SDK_OPTIONS = {
+  openai: {
+    logitBias: true, logprobs: true, parallelToolCalls: true, user: true, reasoningEffort: true,
+    maxCompletionTokens: true, store: true, metadata: true, prediction: true, serviceTier: true,
+    strictJsonSchema: true, textVerbosity: true, promptCacheKey: true, promptCacheOptions: true,
+    promptCacheRetention: true, safetyIdentifier: true, systemMessageMode: true, forceReasoning: true,
+  } satisfies Record<keyof OpenAILanguageModelChatOptions, true>,
+  anthropic: {
+    thread: true, sendReasoning: true, includePings: true, midConversationSystemMessages: true,
+    structuredOutputMode: true, thinking: true, disableParallelToolUse: true, cacheControl: true, metadata: true,
+    mcpServers: true, container: true, toolStreaming: true, effort: true, taskBudget: true, speed: true,
+    serviceTier: true, inferenceGeo: true, fallbacks: true, anthropicBeta: true, safeguards: true, compaction: true,
+    contextManagement: true,
+  } satisfies Record<keyof AnthropicLanguageModelOptions, true>,
+};
 const ModelEntry = z.strictObject({
   contextWindow: z.int().positive().optional(),
   maxOutputTokens: z.int().positive().optional(),
@@ -105,6 +124,31 @@ function parseJson(text: string, path: string): unknown {
   } catch {
     throw new Error(`${path} is not valid JSON`); // The parser's own message can quote a key.
   }
+}
+
+/** Says so when a provider would not send all of a model's options. It quotes no name of the file. */
+export function leftOutOptions(provider: NativeSpec["provider"], options: Record<string, unknown> = {}): string | undefined {
+  if (provider === "openai-compatible") return undefined; // Its options go into the request as they are.
+  const takes = Object.keys(SDK_OPTIONS[provider]).filter((name) => !isOwnField(name));
+  const left = Object.keys(options).filter((name) => !takes.includes(name)).length;
+  return left === 0
+    ? undefined
+    : `the ${provider} provider leaves out ${left} of its model's providerOptions: it takes only ${takes.join(", ")}`;
+}
+
+/** What the owner should know of providers.json when monadd starts: a phone's list of models gives no reason. */
+export function providersNotes(env: Env): string[] {
+  let config: ProvidersConfig;
+  try {
+    config = loadProvidersConfig(env);
+  } catch (error) {
+    return [`${(error as Error).message}. Until it is corrected no native session starts, and a phone is offered no native model.`];
+  }
+  const notes = Object.entries(config.models ?? {}).flatMap(([id, { providerOptions }]) => {
+    const provider = NativeProviderSchema.safeParse(id.split("/", 1)[0]).data;
+    return (provider && leftOutOptions(provider, providerOptions)) ?? [];
+  });
+  return [...new Set(notes)].map((note) => `${providersPath(env)}: ${note}`);
 }
 
 /**

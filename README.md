@@ -221,7 +221,9 @@ tool call goes through the same policy. The loop has four tools (`shell`, `read_
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
 per-model settings (`contextWindow`, which must match the server's context size,
 `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. A key is sent only to
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
+`anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
+`inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to
 the base URL it is configured for. monadd takes a base URL in the id only on loopback or when it is
 the one configured in `providers.json`. If a monadd from before the native loop is still running,
 `monad run --backend` stops without sending anything; run `monad daemon stop` first.

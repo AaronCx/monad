@@ -59,9 +59,11 @@ does, so a privacy or routing setting of a gateway holds here too:
 
 An OpenAI-compatible endpoint gets the options in its request body as they are. The `openai` and
 `anthropic` providers take the options their SDK knows, by its names (`store`, `inferenceGeo`), and
-leave out any other. The preview does not show the options.
+leave out any other, such as `inference_geo` or a gateway's `provider`. A model with one that would be
+left out is not offered as a mixed destination, and the reason lists the names that its provider
+takes. The preview does not show the options.
 
-Two kinds are refused. A name that Monad writes into the request itself (`model`, `messages`,
+Two more kinds are refused. A name that Monad writes into the request itself (`model`, `messages`,
 `input`, `prompt`, `system`, `instructions`, `tools`, `tool_choice`, `functions`, `function_call`,
 `stream`, `stream_options` and the token limits) is an error when the file is read, for ordinary
 sessions too. A model whose options have `models`, `fallbacks`, `context_window_fallbacks`,

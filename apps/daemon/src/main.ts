@@ -24,6 +24,7 @@ import {
   createMixedResolver,
   createNativeBackend,
   httpChecksCaller,
+  providersNotes,
   reapNativeLeftovers,
 } from "@aaroncx/backends/native";
 import { APP_DEFAULT_PORT, type DaemonInfo } from "@aaroncx/protocol";
@@ -374,6 +375,9 @@ writeDaemonInfo(door.port);
 writeFileSync(pidPath, `${process.pid}\n`, { mode: 0o600 });
 
 console.log(`monadd ${VERSION} listening on http://127.0.0.1:${port} (state: ${stateDir})`);
+for (const note of providersNotes(process.env)) {
+  console.error(`monadd: ${note}`);
+}
 // Listens at once when a device is paired already; a port that is taken is logged, and monadd goes on.
 await door.start();
 

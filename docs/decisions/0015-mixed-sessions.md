@@ -87,7 +87,8 @@ for it go along (`"provider": {"allow_fallbacks": false}`, for one). Options tha
 an earlier conversation into a call by themselves (`models`, `fallbacks`, `context_window_fallbacks`,
 `content_policy_fallbacks`, `route`, `preset`, `mcpServers`, `container`, `plugins`, `web_search_options`, `thread`,
 `previous_response_id`, `conversation`) make a model unusable as a destination, because the preview could not say so.
-Those are the names that monad knows; what another option does at a gateway is the owner's to know.
+Those are the names that monad knows; what another option does at a gateway is the owner's to know. An option that
+the SDK of `openai` or `anthropic` would leave out makes a model unusable too, so that no setting is ignored unseen.
 
 ## Limits
 

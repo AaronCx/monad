@@ -10,6 +10,7 @@ import { APICallError } from "ai";
 import { z } from "zod";
 import {
   buildNativeModel,
+  leftOutOptions,
   loadProvidersConfig,
   nativeProviderFetch,
   optionName,
@@ -125,7 +126,10 @@ function buildDestination(
   if (beyond !== undefined) {
     throw new Error(`its model's providerOptions have "${beyond}", which could bring in another model, tools or an earlier conversation`);
   }
-  const configured = config.models?.[`${spec.provider}/${spec.model}`]?.maxOutputTokens;
+  const configuredModel = config.models?.[`${spec.provider}/${spec.model}`];
+  const leftOut = leftOutOptions(spec.provider, configuredModel?.providerOptions);
+  if (leftOut !== undefined) throw new Error(leftOut);
+  const configured = configuredModel?.maxOutputTokens;
   const maxOutputTokens = configured ?? Math.min(settings.maxOutputTokens, DEFAULT_OUTPUT_TOKENS);
   return {
     info: {
