@@ -96,7 +96,7 @@ struct SettingsScreen: View {
         case .online: "Online\(machine.info.map { ", monad \($0.version)" } ?? "")"
         case .off(_, .noMonadd): "On, but monadd does not answer there"
         case .off: "Cannot be reached"
-        case .unpaired: "Does not know this phone any more"
+        case .unpaired: Words.of(.unpaired, machine.name)
         }
     }
 

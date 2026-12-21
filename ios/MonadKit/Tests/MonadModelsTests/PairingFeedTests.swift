@@ -160,6 +160,12 @@ actor Between: Transport {
         await app.end()
     }
 
+    /// Another Tailscale login on the phone gets the same answer as a pairing that was taken back, so nobody may be told that
+    /// the pairing is gone.
+    @Test func aRefusedPairingNamesTheTailscaleLogin() {
+        #expect(Words.of(.unpaired, "Studio") == "Studio refused this pairing. Check your Tailscale login.")
+    }
+
     @Test func pairingRetryResumesTheOpenConversation() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("Ordinary", turns: [("Start", [.say("Ready")])])
