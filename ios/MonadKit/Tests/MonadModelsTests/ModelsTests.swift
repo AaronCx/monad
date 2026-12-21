@@ -153,6 +153,28 @@ import Testing
         await app.becomeInactive()
     }
 
+    /// Computers of two tailnets, where the first part of the address is the same as well.
+    @Test func namesakesWithTheSameFirstLabelAreToldApart() async throws {
+        let one = FakeMachine(name: "Studio", address: "studio.tail-a", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01")
+        let two = FakeMachine(name: "Studio", address: "studio.tail-b", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02")
+        // Named by hand as the phone would name one of two.
+        let three = FakeMachine(name: "Mac (mini)", address: "attic", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a03")
+        let (four, five) = (FakeMachine(name: "Mac", address: "mini", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04"), FakeMachine(name: "Mac"))
+        let app = try await app(with: one, two, three, four, five)
+        #expect(app.machines.map(\.name) == [
+            "Studio (studio) \u{B7} 8e0f2a01", "Studio (studio) \u{B7} 8e0f2a02", "Mac (mini) \u{B7} 8e0f2a03", "Mac (mini) \u{B7} 8e0f2a04", "Mac (mac)",
+        ])
+        // The card says it too, inside what has to be seen before a yes.
+        let session = await two.tell("a")
+        await two.ask(["title": "x", "folder": "/w", "command": "ls", "choices": []], in: session)
+        try await eventually("a question") { app.questions.count == 1 }
+        let name = app.questions[0].machine
+        #expect(name == "Studio (studio) \u{B7} 8e0f2a02" && Exact.forApproval(name) == name)
+        _ = await app.remove(app.machines[0])
+        #expect(app.machines.map(\.name) == ["Studio", "Mac (mini) \u{B7} 8e0f2a03", "Mac (mini) \u{B7} 8e0f2a04", "Mac (mac)"])
+        await app.end()
+    }
+
     @Test func aPhoneThatIsLockedLosesNothing() async throws {
         let studio = FakeMachine(name: "Studio")
         let secrets = FakeSecrets()

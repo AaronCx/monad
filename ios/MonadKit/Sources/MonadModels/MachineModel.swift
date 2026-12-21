@@ -49,10 +49,13 @@ public final class MachineModel: Identifiable {
     private var ownName: String
     /// Set when another computer of this phone has the same name.
     var isNamesake = false
+    /// Set when the first part of the address is the same as well, as it can be with computers of two tailnets.
+    var isTwin = false
     @ObservationIgnored var renamed: () -> Void = {}
     @ObservationIgnored var onRefusal: () -> Void = {}
     private let host: String
-    public var name: String { isNamesake ? "\(ownName) (\(host))" : ownName }
+    public var name: String { isTwin ? "\(nameWithHost) \u{B7} \(id.suffix(8))" : nameWithHost }
+    var nameWithHost: String { isNamesake ? "\(ownName) (\(host))" : ownName }
     var plainName: String { ownName }
     /// The phone has no key for it any more, so it can only look, until it is paired again.
     public let isKeyGone: Bool

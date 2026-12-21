@@ -95,6 +95,7 @@ public final class AppModel {
             machine.renamed = { [weak self] in self?.nameApart() }
             machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1
         }
+        for machine in machines { machine.isTwin = machines.count { $0.nameWithHost == machine.nameWithHost } > 1 }
     }
 
     // MARK: The app on screen
