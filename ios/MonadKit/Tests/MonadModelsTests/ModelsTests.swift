@@ -757,10 +757,10 @@ private struct SlowKey: DeviceKey {
         _ = await machine.answer(question, yes: false, note: "use the other folder")
         #expect(app.notice == "Tidy up: \(Words.of(.noMonadd, "Studio")) Not sure whether your answer and your note arrived.")
         _ = await machine.answer(question, yes: true)
-        #expect(app.notice == "Tidy up: Fixture Not sure whether your answer arrived.")
+        #expect(app.notice == "Tidy up: Fixture. Not sure whether your answer arrived.")
         // This one is a no of the computer.
         _ = await machine.answer(question, yes: false, note: "use the other folder")
-        #expect(app.notice == "Tidy up: Fixture Your note was not sent.")
+        #expect(app.notice == "Tidy up: Fixture. Your note was not sent.")
         await app.end()
     }
 
@@ -808,6 +808,14 @@ private struct SlowKey: DeviceKey {
             "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(200, #"{"accepted":false,"by":"\#(by)"}"#))
         #expect(await machine.answer(question, yes: false) == nil)
         #expect(app.notice == Self.perhaps)
+        // A note can have gone with the first try or not at all.
+        await studio.ask(Self.card, in: question.question.sessionId)
+        try await eventually("another question") { app.questions.count == 1 }
+        let next = app.questions[0]
+        await between.next(
+            "POST /sessions/\(next.question.sessionId)/permissions/\(next.question.key)", .says(200, #"{"accepted":false,"by":"\#(by)"}"#))
+        #expect(await machine.answer(next, yes: false, note: "wait") == nil)
+        #expect(app.notice == "\(Self.perhaps) Your note may not have arrived.")
         await app.end()
     }
 
@@ -823,6 +831,19 @@ private struct SlowKey: DeviceKey {
         try await eventually("gone") { app.questions.isEmpty }
         #expect(await machine.answer(question, yes: true) == nil)
         #expect(app.notice == Self.perhaps)
+        await app.end()
+    }
+
+    /// The computer refuses the pairing in place of an answer.
+    @Test func aNoteForAComputerThatRefusesThePairing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.next(
+            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(401, Between.refusal("unauthorized")))
+        #expect(await machine.answer(question, yes: false, note: "wait") == nil)
+        #expect(machine.reach == .unpaired)
+        #expect(app.notice == "Could not confirm the answer. \(Words.of(.unpaired, "Studio")) Your note may not have arrived.")
         await app.end()
     }
 

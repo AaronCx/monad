@@ -477,10 +477,11 @@ public final class MachineModel: Identifiable {
             if note != nil { notice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
             return nil
         }
-        func unsent(_ why: String) -> String { note == nil ? why : "\(why) Your note was not sent." }
+        func unsent(_ why: String) -> String { note == nil ? why : "\(Self.sentence(why)) Your note was not sent." }
+        let noteInDoubt = note == nil ? "" : " Your note may not have arrived."
         func alreadyAnswered(by: String?) -> String {
             if by == "this" || by == DeviceName.clean(environment.phoneName) || unsure.contains(item.id) {
-                return "\(item.session): This was answered already, perhaps by your first try. Check the conversation."
+                return "\(item.session): This was answered already, perhaps by your first try. Check the conversation.\(noteInDoubt)"
             }
             let who = by.map { $0 == "computer" || $0 == "human" ? " on \(name)" : " by \($0)" } ?? ""
             return "\(item.session): this was answered already\(who), so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
@@ -488,7 +489,7 @@ public final class MachineModel: Identifiable {
         /// The question still waits, and only its computer is not there.
         func notSent() -> String {
             let why = if case .off(_, let failure) = reach { failure } else { lastFailure ?? .unreachable("") }
-            return "\(item.session): \(Words.of(why, name)) Nothing was sent.\(note == nil ? "" : " Your note was not sent either.")"
+            return "\(item.session): \(Self.sentence(Words.of(why, name))) Nothing was sent.\(note == nil ? "" : " Your note was not sent either.")"
         }
         notice = nil
         if isKeyGone {
@@ -526,8 +527,12 @@ public final class MachineModel: Identifiable {
             notice = alreadyAnswered(by: receipt.by)
             return nil
         } catch {
+            guard item.id.pairing == accessGeneration else {
+                // The pairing was refused meanwhile, which has been said.
+                if let said = notice { notice = said + noteInDoubt }
+                return nil
+            }
             // Someone may have answered meanwhile, and then the question is another one or gone.
-            guard item.id.pairing == accessGeneration else { return nil }
             if case .refused(_, "card_changed", _) = error, lastSettlement?.id == item.id {
                 notice = alreadyAnswered(by: lastSettlement?.by)
                 return nil
@@ -542,13 +547,16 @@ public final class MachineModel: Identifiable {
             var words = Words.of(error, name)
             if Self.mayHaveArrived(error) {
                 unsure.insert(item.id)
-                words += " Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
+                words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
             } else { words = unsent(words) }
             notice = "\(item.session): \(words)"
             if pending(item) { return words }
             return nil
         }
     }
+
+    /// The words of monadd itself end without a full stop.
+    private static func sentence(_ words: String) -> String { words.hasSuffix(".") || words.hasSuffix("?") ? words : "\(words)." }
 
     /// What was sent can have done its work, although no answer came or none that says so.
     private static func mayHaveArrived(_ failure: MachineFailure) -> Bool {
