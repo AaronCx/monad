@@ -161,7 +161,7 @@ export class AcpOutlet {
     if (signal.aborted) {
       return TURN_ENDED;
     }
-    const answer = this.hooks.requestPermission({ sessionId: this.sessionId, toolCall, options: OPTIONS });
+    const answer = this.hooks.requestPermission({ sessionId: this.sessionId, toolCall, options: OPTIONS }, signal);
     const outcome = (await Promise.race([answer, ended.promise]))?.outcome;
     signal.removeEventListener("abort", onAbort);
     if (signal.aborted) {

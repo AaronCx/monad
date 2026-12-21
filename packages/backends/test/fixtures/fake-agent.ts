@@ -99,6 +99,14 @@
  * and then ends the turn "cancelled"; "fake-agent:sleep=<ms>" waits that long
  * before it answers.
  *
+ * A prompt containing "fake-agent:ask " and then a JSON array asks that many permission questions at once, each
+ * entry an object: `toolCall` over the default one (an execute named Bash, its id "ask_1", "ask_2" and so on) and
+ * `options` in place of allow, always and reject. The turn ends once all are answered, each answer said as
+ * "<toolCallId>: <optionId or cancelled>". With "fake-agent:withdraw=<ms>" the agent takes all of them back after
+ * that long ($/cancel_request), as claude-agent-acp does when Claude Code aborts a tool call, and goes on;
+ * "fake-agent:exit=<ms>" ends its process that long after it asked; "fake-agent:stop-after-denial" ends the turn
+ * "cancelled" when an answer is no.
+ *
  * Config options, like claude-agent-acp 0.117.1 (session-config-options.js):
  * session/new and session/load answer with `configOptions`, a select "model"
  * (default, opus, sonnet, haiku; current "default") and a select "effort"
@@ -646,7 +654,58 @@ async function notifyUpdate(
   await cx.notify(methods.client.session.update, { sessionId, update });
 }
 
-async function runTurn(cx: AgentContext, params: PromptRequest): Promise<void> {
+interface Asked {
+  toolCall?: Record<string, unknown>;
+  options?: PermissionOption[];
+}
+
+/** "fake-agent:ask [...]" (above). */
+async function askQuestions(cx: AgentContext, sessionId: string, text: string): Promise<"end_turn" | "cancelled"> {
+  const from = text.indexOf("[", text.indexOf("fake-agent:ask "));
+  const questions = JSON.parse(text.slice(from, text.lastIndexOf("]") + 1)) as Asked[];
+  const number = (name: string) => {
+    const at = text.indexOf(`fake-agent:${name}=`);
+    return at === -1 ? undefined : Number.parseInt(text.slice(at + name.length + 12), 10);
+  };
+  const [withdrawAfter, exitAfter] = [number("withdraw"), number("exit")];
+  const withdrawn = new AbortController();
+  if (withdrawAfter !== undefined) {
+    setTimeout(() => withdrawn.abort(), withdrawAfter);
+  }
+  if (exitAfter !== undefined) {
+    setTimeout(() => process.exit(3), exitAfter);
+  }
+  const answers = await Promise.all(
+    questions.map(async ({ toolCall, options }, index) => {
+      const toolCallId = `ask_${index + 1}`;
+      const command = `echo ${index + 1}`;
+      const { outcome } = await cx
+        .request(
+          methods.client.session.requestPermission,
+          {
+            sessionId,
+            toolCall: { toolCallId, title: command, name: "Bash", kind: "execute", status: "pending", rawInput: { command }, ...toolCall },
+            options: options ?? [
+              { kind: "allow_once", name: "Yes", optionId: "allow" },
+              { kind: "allow_always", name: "Yes, and don't ask again", optionId: "always" },
+              { kind: "reject_once", name: "No", optionId: "reject" },
+            ],
+          },
+          { cancellationSignal: withdrawn.signal, stopWaitingOnCancel: true },
+        )
+        .catch(() => ({ outcome: { outcome: "withdrawn" as const } }));
+      return `${toolCallId}: ${outcome.outcome === "selected" ? outcome.optionId : outcome.outcome}`;
+    }),
+  );
+  await notifyUpdate(cx, sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: answers.join(", ") },
+  });
+  const denied = answers.some((answer) => answer.endsWith(": reject"));
+  return denied && text.includes("fake-agent:stop-after-denial") ? "cancelled" : "end_turn";
+}
+
+async function runTurn(cx: AgentContext, params: PromptRequest): Promise<"end_turn" | "cancelled"> {
   const text = promptText(params);
   const sessionId = params.sessionId;
   await notifyUpdate(cx, sessionId, {
@@ -674,8 +733,11 @@ async function runTurn(cx: AgentContext, params: PromptRequest): Promise<void> {
     status: "completed",
     rawOutput: { content: "fake file content" },
   });
+  if (text.includes("fake-agent:ask ")) {
+    return await askQuestions(cx, sessionId, text);
+  }
   if (!text.includes("perm")) {
-    return;
+    return "end_turn";
   }
   const permission = await cx.request(methods.client.session.requestPermission, {
     sessionId,
@@ -697,6 +759,7 @@ async function runTurn(cx: AgentContext, params: PromptRequest): Promise<void> {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: `permission outcome: ${outcome}` },
   });
+  return "end_turn";
 }
 
 const sessions = new Set<string>();
@@ -869,8 +932,7 @@ const app = agent({ name: "fake-agent" })
       await reportMode(ctx.client, ctx.params.sessionId, "plan");
       return { stopReason: await askToExitPlanMode(ctx.client, ctx.params.sessionId) };
     }
-    await runTurn(ctx.client, ctx.params);
-    return { stopReason: "end_turn" as const };
+    return { stopReason: await runTurn(ctx.client, ctx.params) };
   })
   .onNotification(methods.agent.session.cancel, (ctx) => {
     log({ method: "session/cancel", sessionId: ctx.params.sessionId });

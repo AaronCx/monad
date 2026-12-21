@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
 import type {
@@ -5,11 +6,13 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
-import type {
-  PermissionResolutionMeta,
-  SessionId,
-  SessionMode,
-  TrustLevel,
+import {
+  deviceLabel,
+  type PermissionResolutionMeta,
+  QUESTION_KEY_META_KEY,
+  type SessionId,
+  type SessionMode,
+  type TrustLevel,
 } from "@aaroncx/protocol";
 import {
   type ContainmentHost,
@@ -20,9 +23,60 @@ import {
   vendorOpensAsWritten,
 } from "./containment.ts";
 
+/** Who settles a question: the person at the computer, or a paired device (decision record 0014). */
+export type Answerer = { kind: "computer" } | { kind: "device"; deviceId: string; name: string };
+
+const COMPUTER: Answerer = { kind: "computer" };
+
+/** A question that waits for a person: asked on a client now, or held for one. */
+export interface OpenQuestion {
+  /** Unique across restarts, and in the log's permission_requested (QuestionKeySchema). */
+  readonly key: string;
+  readonly sessionId: SessionId;
+  /** The number and time of its permission_requested. */
+  readonly seq: number;
+  readonly askedAt: string;
+  readonly params: RequestPermissionRequest;
+}
+
+/** What became of a question. */
+export interface SettledQuestion {
+  readonly key: string;
+  readonly sessionId: SessionId;
+  /** Who answered or cancelled it; absent when the agent took it back, or ended. */
+  readonly by?: Answerer;
+  /** The option chosen; absent when it was cancelled. */
+  readonly optionId?: string;
+  /** Why no option was chosen, in words. */
+  readonly message?: string;
+}
+
+/**
+ * What an answer by key did: it settled the question; it came after another one that had; the question does not
+ * offer it as an answer for once, under one id; or no question has that key now, nor had lately.
+ */
+export type AnswerResult =
+  | { state: "accepted" | "late"; settled: SettledQuestion }
+  | { state: "not_offered" | "unknown" };
+
+/** The question as a client is asked it: its key, and a signal that aborts when somebody else settled it. */
+export interface AskedQuestion {
+  readonly key: string;
+  readonly signal: AbortSignal;
+}
+
 /** A client able to answer a permission request (an attached CLI, editor, ...). */
 export interface PermissionClient {
-  requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse>;
+  requestPermission(params: RequestPermissionRequest, question?: AskedQuestion): Promise<RequestPermissionResponse>;
+  /** A question this client was asked was settled, and not by its answer: told before `question.signal` aborts. */
+  questionSettled?(settled: SettledQuestion): void;
+}
+
+/** A request as it is logged: its question's key, and the event's number and time, which persistRequested fills in. */
+export interface LoggedRequest {
+  readonly key: string;
+  seq: number;
+  askedAt: string;
 }
 
 /**
@@ -32,7 +86,7 @@ export interface PermissionClient {
  * the policies) so auto-decisions stay visible in the transcript.
  */
 export interface PermissionPolicyHooks {
-  persistRequested(sessionId: SessionId, params: RequestPermissionRequest): void;
+  persistRequested(sessionId: SessionId, params: RequestPermissionRequest, logged?: LoggedRequest): void;
   persistResolved(
     sessionId: SessionId,
     response: RequestPermissionResponse,
@@ -48,6 +102,10 @@ export interface PermissionPolicyHooks {
     sessionId: SessionId,
     asked: ReadonlySet<PermissionClient>,
   ): PermissionClient | undefined;
+  /** A question waits for a person from now on. */
+  asked?(question: OpenQuestion): void;
+  /** An open question is settled, whoever settled it, once its resolution is on record. */
+  settled?(settled: SettledQuestion): void;
 }
 
 export interface PermissionPolicy {
@@ -55,11 +113,15 @@ export interface PermissionPolicy {
    * Routes one agent-side session/request_permission. The returned promise
    * stays open until a client answers or the session is cancelled; the
    * caller (the backend's client handler) returns it to the vendor agent.
+   * `signal` aborts when nobody waits for the answer any more, because the
+   * agent took the request back or its process ended: the question is then
+   * settled as cancelled at once.
    */
   request(
     sessionId: SessionId,
     params: RequestPermissionRequest,
     client: PermissionClient | undefined,
+    signal?: AbortSignal,
   ): Promise<RequestPermissionResponse>;
 
   /**
@@ -81,9 +143,10 @@ export interface PermissionPolicy {
 
   /**
    * Resolves every open request with a cancelled outcome (session/cancel):
-   * the held ones, and those a client is being asked right now.
+   * the held ones, and those a client is being asked right now. `by` is who
+   * cancelled: the person at the computer when absent.
    */
-  cancel(sessionId: SessionId): void;
+  cancel(sessionId: SessionId, by?: Answerer): void;
 
   /**
    * How many requests of a session are open: held, or being asked on a
@@ -91,9 +154,33 @@ export interface PermissionPolicy {
    * a policy without it counts none.
    */
   openCount?(sessionId: SessionId): number;
+
+  /**
+   * Every open question of every session, oldest first, and one by its key
+   * (decision record 0014, milestone 4). Beside the routing to clients, which
+   * they neither need nor change. Optional: a policy that never asks has none.
+   */
+  questions?(): OpenQuestion[];
+  question?(key: string): OpenQuestion | undefined;
+
+  /** What became of a question that was settled lately (SETTLED_KEPT), for an answer that comes too late. */
+  settledQuestion?(key: string): SettledQuestion | undefined;
+
+  /**
+   * Answers an open question by its key, through the one place a client's
+   * answer goes through: the first one wins, whoever gives it. Only an option
+   * for once that the request offers under one id; an answer for good
+   * (allow_always, reject_always) is a client's alone.
+   */
+  answer?(key: string, optionId: string, by: Answerer): AnswerResult;
 }
 
+/** How many settled questions are remembered, so that a late answer hears who was first. */
+const SETTLED_KEPT = 500;
+
 interface PendingPermission {
+  /** The question it asks, as everyone but the routing below knows it. */
+  question: OpenQuestion;
   /**
    * The key this request is kept under inside its session's map: the ACP
    * toolCallId when the request has one, otherwise a synthetic id minted
@@ -111,7 +198,13 @@ interface PendingPermission {
   held: boolean;
   /** Every client that was asked. None is handed the same request again. */
   asked: Set<PermissionClient>;
+  /** Aborts once it is settled: the clients that still show it drop it. */
+  over: AbortController;
   settled: boolean;
+  /** Whether everyone was told that it is settled. */
+  told: boolean;
+  /** Stops listening for the agent taking it back. */
+  forget: () => void;
   resolve: (response: RequestPermissionResponse) => void;
   reject: (error: unknown) => void;
 }
@@ -132,8 +225,12 @@ function metaFor(
   response: RequestPermissionResponse,
   message?: string,
   fallbackToolCallId?: string,
+  requestSeq?: number,
 ): PermissionResolutionMeta {
   const meta: PermissionResolutionMeta = { by };
+  if (requestSeq !== undefined && requestSeq > 0) {
+    meta.requestSeq = requestSeq;
+  }
   if (response.outcome.outcome === "selected") {
     meta.optionId = response.outcome.optionId;
   }
@@ -145,6 +242,20 @@ function metaFor(
     meta.message = message;
   }
   return meta;
+}
+
+/** A request about to be logged. Its key is the one the SessionManager gave it, or a new one. */
+function toBeLogged(params: RequestPermissionRequest): LoggedRequest {
+  const key = params._meta?.[QUESTION_KEY_META_KEY];
+  return { key: typeof key === "string" ? key : randomUUID(), seq: 0, askedAt: new Date().toISOString() };
+}
+
+/** Why a question ends without an answer once `signal` aborted: JSON-RPC's code for a request that was cancelled. */
+function whyWithdrawn(signal: AbortSignal): string {
+  const { reason } = signal;
+  return isRecord(reason) && reason.code === -32800
+    ? "the agent took the question back"
+    : "the agent stopped before anyone answered";
 }
 
 /**
@@ -162,6 +273,14 @@ function metaFor(
  * then on. A cancel settles what is on a client's screen too; whatever that
  * client says later changes nothing.
  *
+ * Each request is also a question of its own (OpenQuestion), with a key that
+ * never comes again: `answer` settles it by that key, for whoever is not a
+ * client (a paired phone), through the same `settle` as a client's answer.
+ * Whoever settles it, every client that was asked and did not is told, and its
+ * request is cancelled (AskedQuestion.signal). When the agent takes the
+ * request back or ends, nobody waits for the answer, and the question ends as
+ * cancelled by nobody.
+ *
  * A session holds MANY requests at once, keyed by toolCallId. Claude issues
  * tool calls in parallel, so two forwards can be in flight inside one turn
  * (two non-allowlisted executes in fix mode, two edits with no locations);
@@ -175,49 +294,73 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
   private readonly hooks: PermissionPolicyHooks;
   /** sessionId to (pending key to request), each map in arrival order. */
   private readonly pending = new Map<SessionId, Map<string, PendingPermission>>();
+  /** The same requests by their question's key, in arrival order. */
+  private readonly byKey = new Map<string, PendingPermission>();
+  /** The last SETTLED_KEPT questions that were settled, oldest first. */
+  private readonly settledLately = new Map<string, SettledQuestion>();
   private syntheticKeys = 0;
-  /**
-   * When true, request() does not persist permission_requested itself (the
-   * caller already did). Used by the mode-aware policy so a forwarded fix
-   * execute is logged exactly once.
-   */
-  private readonly skipPersistRequested: boolean;
 
-  constructor(hooks: PermissionPolicyHooks, options: { skipPersistRequested?: boolean } = {}) {
+  constructor(hooks: PermissionPolicyHooks) {
     this.hooks = hooks;
-    this.skipPersistRequested = options.skipPersistRequested ?? false;
   }
 
   async request(
     sessionId: SessionId,
     params: RequestPermissionRequest,
     client: PermissionClient | undefined,
+    signal?: AbortSignal,
   ): Promise<RequestPermissionResponse> {
-    if (!this.skipPersistRequested) {
-      this.hooks.persistRequested(sessionId, params);
-    }
+    const logged = toBeLogged(params);
+    this.hooks.persistRequested(sessionId, params, logged);
+    return await this.open(sessionId, params, client, logged, signal);
+  }
+
+  /**
+   * Asks about a request that is in the log already. The mode-aware policy
+   * comes in here, so a forwarded fix execute is logged exactly once.
+   */
+  open(
+    sessionId: SessionId,
+    params: RequestPermissionRequest,
+    client: PermissionClient | undefined,
+    logged: LoggedRequest,
+    signal?: AbortSignal,
+  ): Promise<RequestPermissionResponse> {
     const open = this.openFor(sessionId);
     const key = this.keyFor(params, open);
     return new Promise<RequestPermissionResponse>((resolve, reject) => {
+      const withdraw = () => this.withdraw(entry, whyWithdrawn(signal as AbortSignal));
       const entry: PendingPermission = {
+        question: { ...logged, sessionId, params },
         key,
         params,
         held: false,
         asked: new Set(),
+        over: new AbortController(),
         settled: false,
+        told: false,
+        forget: () => signal?.removeEventListener("abort", withdraw),
         resolve,
         reject,
       };
       open.set(key, entry);
-      if (client) {
-        this.ask(sessionId, entry, client);
+      this.byKey.set(entry.question.key, entry);
+      if (signal?.aborted) {
+        withdraw(); // Before anyone was asked.
         return;
       }
-      try {
-        this.hold(sessionId, entry);
-      } catch (error) {
-        this.abandon(sessionId, entry, error);
+      signal?.addEventListener("abort", withdraw, { once: true });
+      if (client) {
+        this.ask(sessionId, entry, client);
+      } else {
+        try {
+          this.hold(sessionId, entry);
+        } catch (error) {
+          this.abandon(sessionId, entry, error);
+          return;
+        }
       }
+      this.hooks.asked?.(entry.question);
     });
   }
 
@@ -252,7 +395,43 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     return open;
   }
 
-  cancel(sessionId: SessionId): void {
+  questions(): OpenQuestion[] {
+    return [...this.byKey.values()].map((entry) => entry.question);
+  }
+
+  question(key: string): OpenQuestion | undefined {
+    return this.byKey.get(key)?.question;
+  }
+
+  settledQuestion(key: string): SettledQuestion | undefined {
+    return this.settledLately.get(key);
+  }
+
+  answer(key: string, optionId: string, by: Answerer): AnswerResult {
+    const entry = this.byKey.get(key);
+    if (!entry) {
+      const settled = this.settledLately.get(key);
+      return settled ? { state: "late", settled } : { state: "unknown" };
+    }
+    const named = entry.params.options.filter((option) => option.optionId === optionId);
+    // One id for two options would leave it to the vendor which one was meant.
+    if (named.length !== 1 || (named[0]?.kind !== "allow_once" && named[0]?.kind !== "reject_once")) {
+      return { state: "not_offered" };
+    }
+    const { sessionId } = entry.question;
+    try {
+      this.settle(sessionId, entry, { outcome: { outcome: "selected", optionId } }, by);
+    } catch (error) {
+      // On record it counts, whatever became of the status after it (settle); otherwise nobody answered.
+      if (!entry.told) {
+        this.abandon(sessionId, entry, error);
+        throw error;
+      }
+    }
+    return { state: "accepted", settled: { key, sessionId, by, optionId } };
+  }
+
+  cancel(sessionId: SessionId, by: Answerer = COMPUTER): void {
     const open = this.pending.get(sessionId);
     if (!open) {
       return;
@@ -263,19 +442,20 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     // Every one is answered, whatever becomes of the log: the agent must not
     // wait for a question that nobody can answer any more.
     const entries = [...open.values()].filter((entry) => !entry.settled);
+    for (const entry of entries) {
+      // All of them before anyone hears of the first: nobody can answer the second meanwhile.
+      entry.settled = true;
+      this.drop(sessionId, entry);
+    }
     const failures: unknown[] = [];
     for (const entry of entries) {
-      entry.settled = true;
       entry.resolve(CANCELLED);
       try {
-        this.hooks.persistResolved(
-          sessionId,
-          CANCELLED,
-          metaFor("human", entry.params, CANCELLED, "cancelled", entry.held ? entry.key : undefined),
-        );
+        this.persistSettled(entry, CANCELLED, by, "cancelled");
       } catch (error) {
         failures.push(error);
       }
+      this.tell(entry, { by, message: "cancelled" });
     }
     if (failures.length > 0) {
       throw failures[0];
@@ -288,12 +468,12 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     const answered = async (): Promise<void> => {
       let response: RequestPermissionResponse;
       try {
-        response = await client.requestPermission(entry.params);
+        response = await client.requestPermission(entry.params, { key: entry.question.key, signal: entry.over.signal });
       } catch {
         this.passOn(sessionId, entry);
         return;
       }
-      this.settle(sessionId, entry, response);
+      this.settle(sessionId, entry, response, COMPUTER, client);
     };
     answered().catch((error) => this.abandon(sessionId, entry, error));
   }
@@ -306,9 +486,73 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     entry.settled = true;
     this.drop(sessionId, entry);
     entry.reject(error);
+    this.tell(entry, { message: "monad could not record the answer" });
+  }
+
+  /** The agent took the request back, or ended: nobody waits for an answer, so the question ends without one. */
+  private withdraw(entry: PendingPermission, message: string): void {
+    const { sessionId } = entry.question;
+    try {
+      this.settle(sessionId, entry, CANCELLED, undefined, undefined, message);
+    } catch (error) {
+      this.abandon(sessionId, entry, error);
+    }
+  }
+
+  /** Writes what became of a question into the log; `by` is absent when nobody answered. */
+  private persistSettled(
+    entry: PendingPermission,
+    response: RequestPermissionResponse,
+    by: Answerer | undefined,
+    message?: string,
+  ): void {
+    const { params, key, held, question } = entry;
+    const device = by?.kind === "device" ? by : undefined;
+    // A cancel at the computer keeps the shape it always had, where its tool call names one question: it settles
+    // every question of the session, so its readers never have to tell two apart.
+    const named = by?.kind === "computer" && message !== undefined && key === params.toolCall?.toolCallId;
+    const meta = metaFor(
+      device ? deviceLabel(device.name) : by ? "human" : "agent",
+      params,
+      response,
+      message,
+      held ? key : undefined,
+      named ? undefined : question.seq,
+    );
+    if (device) {
+      meta.deviceId = device.deviceId;
+    }
+    this.hooks.persistResolved(question.sessionId, response, meta);
+  }
+
+  /** Tells everyone who may still show a question that it is settled, once; `winner` is the client whose answer did it. */
+  private tell(entry: PendingPermission, news: Omit<SettledQuestion, "key" | "sessionId">, winner?: PermissionClient): void {
+    if (entry.told) {
+      return;
+    }
+    entry.told = true;
+    const { key, sessionId } = entry.question;
+    const settled: SettledQuestion = { key, sessionId, ...news };
+    this.settledLately.set(key, settled);
+    if (this.settledLately.size > SETTLED_KEPT) {
+      this.settledLately.delete(this.settledLately.keys().next().value as string);
+    }
+    for (const client of entry.asked) {
+      if (client !== winner) {
+        try {
+          client.questionSettled?.(settled);
+        } catch {
+          // One that is gone must not keep the others from hearing it.
+        }
+      }
+    }
+    entry.over.abort();
+    this.hooks.settled?.(settled);
   }
 
   private drop(sessionId: SessionId, entry: PendingPermission): void {
+    entry.forget();
+    this.byKey.delete(entry.question.key);
     const open = this.pending.get(sessionId);
     if (open?.get(entry.key) !== entry) {
       return;
@@ -377,23 +621,28 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     return `monad-pending-${this.syntheticKeys}`;
   }
 
+  /**
+   * The one place where a question is settled by an answer, a client's or one by key, or by the agent that took
+   * it back (`by` absent). The first one here wins; a cancel does the same for all of a session's at once.
+   */
   private settle(
     sessionId: SessionId,
     entry: PendingPermission,
     response: RequestPermissionResponse,
+    by: Answerer | undefined,
+    winner?: PermissionClient,
+    message?: string,
   ): void {
     if (entry.settled) {
-      return; // Another client answered first, or the session was cancelled.
+      return; // Someone answered first, or the session was cancelled.
     }
     entry.settled = true;
     this.drop(sessionId, entry);
-    this.hooks.persistResolved(
-      sessionId,
-      response,
-      metaFor("human", entry.params, response, undefined, entry.held ? entry.key : undefined),
-    );
+    this.persistSettled(entry, response, by, message);
     // It is on record now, so it counts, whatever becomes of the status.
     entry.resolve(response);
+    const optionId = response.outcome.outcome === "selected" ? response.outcome.optionId : undefined;
+    this.tell(entry, { by, optionId, message: message ?? (optionId === undefined ? "cancelled" : undefined) }, winner);
     // Back to running only once the LAST held request has been answered;
     // with others still held the session stays waiting_for_permission.
     if (entry.held && this.heldEntries(sessionId).length === 0) {
@@ -1732,19 +1981,17 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     this.hooks = options.hooks;
     this.resolveContext = options.resolveContext;
     this.beforeEditGrant = options.beforeEditGrant;
-    // The interactive fallback must not double-log permission_requested:
-    // this policy persists the request before dispatching.
-    this.interactive = new InteractivePermissionPolicy(options.hooks, {
-      skipPersistRequested: true,
-    });
+    this.interactive = new InteractivePermissionPolicy(options.hooks);
   }
 
   async request(
     sessionId: SessionId,
     params: RequestPermissionRequest,
     client: PermissionClient | undefined,
+    signal?: AbortSignal,
   ): Promise<RequestPermissionResponse> {
-    this.hooks.persistRequested(sessionId, params);
+    const logged = toBeLogged(params);
+    this.hooks.persistRequested(sessionId, params, logged);
     const context = this.resolveContext(sessionId);
     const mode = context?.mode ?? "interactive";
     const native = context?.backendKind === "native";
@@ -1753,7 +2000,7 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
       // it unconditionally. Interactive sessions included: without this, a
       // plain "run the checks" needs a human keypress, and a scripted or
       // detached session cancels the call outright.
-      return this.respond(sessionId, params, byForMode(mode), "allow_once");
+      return this.respond(sessionId, params, logged, byForMode(mode), "allow_once");
     }
     if (context && mode !== "interactive") {
       const verdict =
@@ -1774,18 +2021,19 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
           try {
             await this.beforeEditGrant(sessionId);
           } catch (error) {
-            return this.respond(sessionId, params, by, "reject_once", undefined, [
+            return this.respond(sessionId, params, logged, by, "reject_once", undefined, [
               "could not prepare the fix branch, so the edit was not granted:",
               error instanceof Error ? error.message : String(error),
             ].join(" "));
           }
         }
-        return this.respond(sessionId, params, by, "allow_once");
+        return this.respond(sessionId, params, logged, by, "allow_once");
       }
       if (verdict.kind === "reject") {
         return this.respond(
           sessionId,
           params,
+          logged,
           by,
           "reject_once",
           verdict.preferOptionIds,
@@ -1797,9 +2045,10 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     if (native && mode === "interactive" && isReadInside(params, context.cwd)) {
       // The native loop asks about every read, a vendor about none in its
       // working directory; asking the human here would tell the two apart.
-      return this.respond(sessionId, params, "policy:interactive", "allow_once");
+      return this.respond(sessionId, params, logged, "policy:interactive", "allow_once");
     }
-    return this.interactive.request(sessionId, params, client);
+    // It logged the request already, so not through request(), which would again.
+    return this.interactive.open(sessionId, params, client, logged, signal);
   }
 
   deliverPending(
@@ -1821,13 +2070,30 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     return this.interactive.openCount(sessionId);
   }
 
-  cancel(sessionId: SessionId): void {
-    this.interactive.cancel(sessionId);
+  questions(): OpenQuestion[] {
+    return this.interactive.questions();
+  }
+
+  question(key: string): OpenQuestion | undefined {
+    return this.interactive.question(key);
+  }
+
+  settledQuestion(key: string): SettledQuestion | undefined {
+    return this.interactive.settledQuestion(key);
+  }
+
+  answer(key: string, optionId: string, by: Answerer): AnswerResult {
+    return this.interactive.answer(key, optionId, by);
+  }
+
+  cancel(sessionId: SessionId, by?: Answerer): void {
+    this.interactive.cancel(sessionId, by);
   }
 
   private respond(
     sessionId: SessionId,
     params: RequestPermissionRequest,
+    logged: LoggedRequest,
     by: "policy:interactive" | "policy:review" | "policy:fix",
     want: "allow_once" | "reject_once",
     preferOptionIds?: readonly string[],
@@ -1845,6 +2111,8 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
       params,
       response,
       option ? message : message ?? "no allow_once/reject_once option was offered",
+      undefined,
+      logged.seq,
     );
     this.hooks.persistResolved(sessionId, response, meta);
     return response;

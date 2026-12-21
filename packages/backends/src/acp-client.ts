@@ -171,6 +171,8 @@ export class AcpClientBackend implements SessionBackend {
   private restoring = false;
   /** Set by the first close(); settles once the vendor process has exited. */
   private closing?: Promise<void>;
+  /** Aborts once the vendor process has exited. */
+  private readonly exited = new AbortController();
   /**
    * Mode ids the vendor offered in its last session/new or session/load
    * response (`modes.availableModes`), undefined when it offered none.
@@ -198,6 +200,10 @@ export class AcpClientBackend implements SessionBackend {
   ) {
     this.options = options;
     this.proc = proc;
+    proc.exited.then(
+      () => this.exited.abort(),
+      () => this.exited.abort(),
+    );
   }
 
   /** Spawns the vendor agent, connects, and runs initialize. */
@@ -220,7 +226,7 @@ export class AcpClientBackend implements SessionBackend {
         backend.handleUpdate(ctx.params);
       })
       .onRequest(methods.client.session.requestPermission, (ctx) =>
-        backend.handlePermission(ctx.params),
+        backend.handlePermission(ctx.params, ctx.signal),
       )
       .connect(stream);
     options.signal?.addEventListener("abort", () => backend.connection.close(), { once: true });
@@ -518,13 +524,18 @@ export class AcpClientBackend implements SessionBackend {
     }
   }
 
+  /**
+   * `signal` aborts when the vendor takes the request back (`$/cancel_request`) or its connection ends. The end of
+   * its process counts too: a program it started can hold the vendor's stdout open after it.
+   */
   private handlePermission(
     params: RequestPermissionRequest,
+    signal: AbortSignal,
   ): Promise<RequestPermissionResponse> {
-    return this.options.hooks.requestPermission({
-      ...params,
-      sessionId: this.options.monadSessionId,
-    });
+    return this.options.hooks.requestPermission(
+      { ...params, sessionId: this.options.monadSessionId },
+      AbortSignal.any([signal, this.exited.signal]),
+    );
   }
 
   private requireVendorSessionId(): string {
