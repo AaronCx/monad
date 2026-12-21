@@ -369,6 +369,20 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(!LineDiff(from: "a\r\nb\r\n", to: "a\r\nb\r\nc\r\n").changesLineEnds)
     }
 
+    /// A change that puts a hidden character where its escape was typed has two lines that must not read the same.
+    @Test func linesOnACardAreWrittenLikeCommands() {
+        func lines(_ new: String, onCard: Bool) -> [String] {
+            LineDiff(from: "x\n", to: "x\n\(new)\n").hunks[0].lines.map { $0.shown(onCard: onCard) }
+        }
+        #expect(lines("a\u{200B}b", onCard: true) == ["x", #"a\u{200B}b"#])
+        #expect(lines(#"a\u{200B}b"#, onCard: true) == ["x", #"a\u{5C}u{200B}b"#])
+        #expect(lines("b\r", onCard: true) == ["x", #"b\u{D}"#])
+        #expect(lines("", onCard: true) == ["x", " "])
+        // In a conversation nothing is allowed, and source code reads as it was typed.
+        #expect(lines(#"a\u{200B}b"#, onCard: false) == ["x", #"a\u{200B}b"#])
+        #expect(lines("", onCard: false) == ["x", " "])
+    }
+
     @Test func whatIsSaidAboutLineEnds() {
         func words(_ old: String?, _ new: String) -> String? { LineDiff(from: old, to: new).aboutLineEnds }
         #expect(words("a\nb\n", "a\r\nb\r\n") == #"Only the line ends change. 2 lines now end in a carriage return (\u{D})."#)

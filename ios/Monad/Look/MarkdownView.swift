@@ -172,7 +172,7 @@ struct DiffView: View {
             Text(verbatim: "\(line.new ?? line.old ?? 0)").foregroundStyle(Look.quiet).frame(minWidth: 26, alignment: .trailing)
             Text(verbatim: line.kind == .added ? "+" : line.kind == .removed ? "\u{2212}" : " ")
                 .foregroundStyle(line.kind == .added ? Look.done : Look.failed)
-            Text(verbatim: line.text.isEmpty ? " " : Exact.shown(line.text)).foregroundStyle(Look.ink)
+            Text(verbatim: line.shown(onCard: wraps)).foregroundStyle(Look.ink)
             Spacer(minLength: 0)
         }
         .font(.code)
