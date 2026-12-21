@@ -1,7 +1,8 @@
 import Foundation
 
 /// Text of a command or a path as it really is. A character that shows nothing, or that turns the text around it, is written
-/// out, so that what a person allows is what they read. The command line does the same.
+/// out, so that what a person allows is what they read. The command line does the same. Where something is allowed, a letter
+/// that can be taken for a Latin one is written out too.
 ///
 /// Letters of scripts that are written from the right would be drawn in another order than they are in: `cp a b` with two
 /// Hebrew names reads as `cp b a`. A line with such letters is laid out from the left, one letter after the other.
@@ -9,7 +10,32 @@ public enum Exact {
     /// Reserve the escape notation for the scalars we show. Doubling just the backslash would look like
     /// a real backslash followed by an invisible character. Other shell and path separators stay as written.
     public static func forApproval(_ text: String) -> String {
-        shown(text.replacingOccurrences(of: #"\u{"#, with: #"\u{5C}u{"#, options: .literal))
+        shown(withForeignLetters(text.replacingOccurrences(of: #"\u{"#, with: #"\u{5C}u{"#, options: .literal)))
+    }
+
+    /// Many letters of other alphabets look like Latin ones. In a word that has plain Latin letters too they are written out. A
+    /// word without any is somebody's language, and stays.
+    private static func withForeignLetters(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: isForeign) else { return text }
+        var out = String.UnicodeScalarView()
+        var word: [Unicode.Scalar] = []
+        func endWord() {
+            let isMixed = word.contains { $0.isASCII && $0.properties.isAlphabetic }
+            for scalar in word {
+                if isMixed, isForeign(scalar) { out.append(contentsOf: escape(scalar).unicodeScalars) } else { out.append(scalar) }
+            }
+            word.removeAll(keepingCapacity: true)
+        }
+        for scalar in text.unicodeScalars {
+            if isLetter(scalar) || isMarkOrDigit(scalar) {
+                word.append(scalar)
+            } else {
+                endWord()
+                out.append(scalar)
+            }
+        }
+        endWord()
+        return String(out)
     }
 
     /// Its real lines. A long one goes on below when it is drawn, and that must not look like the next one.
@@ -35,7 +61,7 @@ public enum Exact {
                 out += "\n"
             case "\t": line.unicodeScalars.append(scalar)
             // No script puts more than two on one letter. A heap of them is drawn over the lines above and below.
-            case _ where isHidden(scalar) || marks > 2: line += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            case _ where isHidden(scalar) || marks > 2: line += escape(scalar)
             default:
                 isMixed = isMixed || isFromTheRight(scalar)
                 line.unicodeScalars.append(scalar)
@@ -43,6 +69,29 @@ public enum Exact {
         }
         endLine()
         return out
+    }
+
+    private static func escape(_ scalar: Unicode.Scalar) -> String { "\\u{\(String(scalar.value, radix: 16, uppercase: true))}" }
+
+    /// Greek and Cyrillic, and Latin ones in the dress of a formula or of full width.
+    private static func isForeign(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0370...0x052F, 0x1C80...0x1C8F, 0x1F00...0x1FFF, 0x2100...0x214F, 0xA640...0xA69F, 0xFF21...0xFF3A, 0xFF41...0xFF5A, 0x1D400...0x1D7FF:
+            isLetter(scalar)
+        default: false
+        }
+    }
+
+    private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: true
+        default: false
+        }
+    }
+
+    /// These belong to the word they are in, and to no alphabet.
+    private static func isMarkOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+        [.nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber].contains(scalar.properties.generalCategory)
     }
 
     private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {

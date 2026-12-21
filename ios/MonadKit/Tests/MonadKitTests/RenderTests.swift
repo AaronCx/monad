@@ -496,6 +496,37 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(Exact.linesForApproval(text).joined(separator: "\n") == Exact.forApproval(text))
     }
 
+    /// Another script than the one that is read must not run because of one letter that looks like its own.
+    @Test func lettersThatLookLikeLatinOnesAreWrittenOut() {
+        for (text, shown) in [
+            ("npm run t\u{435}st", #"npm run t\u{435}st"#), ("curl g\u{3BF}\u{3BF}gle.com", #"curl g\u{3BF}\u{3BF}gle.com"#),
+            ("ls \u{FF42}in", #"ls \u{FF42}in"#), ("ls b\u{1D422}n", #"ls b\u{1D422}n"#), ("\u{212A}ill", #"\u{212A}ill"#),
+            // A digit or a mark does not end a word. Anything else does.
+            ("log4\u{458}", #"log4\u{458}"#), ("\u{440}2a", #"\u{440}2a"#), ("e\u{301}\u{441}ho", "e\u{301}\\u{441}ho"),
+            ("src/\u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}/m\u{430}in.ts", "src/\u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}/m\\u{430}in.ts"),
+            ("\u{43E}\u{442}\u{447}\u{435}\u{442}_v2", "\u{43E}\u{442}\u{447}\u{435}\u{442}_v2"),
+            // The typed escape still reads otherwise.
+            (#"t\u{435}st"#, #"t\u{5C}u{435}st"#),
+        ] { #expect(Exact.forApproval(text).utf8.elementsEqual(shown.utf8), "\(shown)") }
+        #expect(Exact.forApproval("npm run t\u{435}st") != Exact.forApproval("npm run test"))
+        // One script, an accent, an accent of its own, and letters that nobody takes for Latin ones.
+        for text in [
+            "rm \u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}2.txt", "\u{3B1}\u{3AF}\u{3BC}\u{3B1}", "\u{1D400}\u{1D401}", "\u{FF21}\u{FF22}", "caf\u{E9} Stra\u{DF}e \u{141}\u{F3}d\u{17A}",
+            "Cafe\u{301} \u{438}\u{306}", "\u{6771}\u{4EAC}tokyo", "5\u{B5}s",
+        ] { #expect(Exact.forApproval(text).utf8.elementsEqual(text.utf8), "\(text)") }
+        // Only where something is allowed.
+        #expect(Exact.shown("t\u{435}st") == "t\u{435}st")
+    }
+
+    @Test func aLongTextOfManyLettersTakesOnePass() {
+        for piece in ["a\u{435}", "\u{435}", "a", "a\u{435} ", "\u{301}"] {
+            let text = String(repeating: piece, count: 40_000)
+            let started = ContinuousClock.now
+            #expect(Exact.forApproval(text).unicodeScalars.count >= 40_000)
+            #expect(ContinuousClock.now - started < .seconds(5))
+        }
+    }
+
     @Test func approvalKeepsOrdinarySeparatorsAndScalarOrder() {
         let line = #"C:\Users\me \\host\share echo a\ b"# + "\n\tCafe\u{301}"
         #expect(Exact.forApproval(line).utf8.elementsEqual(line.utf8))
