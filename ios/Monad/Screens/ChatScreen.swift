@@ -46,7 +46,8 @@ struct ChatScreen: View {
         let _ = Drawn.count("ChatScreen") { Self._printChanges() }
         #endif
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            let stack = Trial.number == 3 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : nil
+            Rows(stack: stack) {
                 if !talk.isAtStart, !talk.items.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding()
                 }
@@ -83,7 +84,19 @@ struct ChatScreen: View {
         }
         // New words keep the end in sight by the anchor above. When a question takes room below, the keyboard comes or the phone
         // is folded, it is brought back once.
-        .onChange(of: Below(room: Int(room), foot: footHeight)) { if isFollowing { position.scrollTo(edge: .bottom) } }
+        .onChange(of: Below(room: Int(room), foot: footHeight)) { old, new in
+            Trial.note("below \(old) -> \(new) following \(isFollowing) short \(isShort)")
+            switch Trial.number {
+            case 1: break
+            case 2: if isFollowing, !isShort { position.scrollTo(edge: .bottom) }
+            case 4: if isFollowing { Task { position.scrollTo(edge: .bottom) } }
+            case 5: if isFollowing, let last = talk.items.last?.id { position.scrollTo(id: last, anchor: .bottom) }
+            default: if isFollowing { position.scrollTo(edge: .bottom) }
+            }
+        }
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, g in
+            Trial.note("offset \(Int(g.contentOffset.y)) content \(Int(g.contentSize.height)) container \(Int(g.containerSize.height)) insets \(Int(g.contentInsets.top))/\(Int(g.contentInsets.bottom)) visible \(Int(g.visibleRect.minY))..\(Int(g.visibleRect.maxY))")
+        }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
         .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
@@ -492,5 +505,24 @@ struct ChangesScreen: View {
             }
         }
         .padding(Look.Gap.medium).card()
+    }
+}
+
+private struct Rows<Content: View>: View {
+    var stack: AnyLayout?
+    @ViewBuilder var content: Content
+    var body: some View {
+        if let stack { stack { content } } else { LazyVStack(alignment: .leading, spacing: 0) { content } }
+    }
+}
+
+/// Only on the branch that looks for the reason why rows go away with the keyboard.
+enum Trial {
+    static let number = UserDefaults.standard.integer(forKey: "trial")
+    static func note(_ text: String) {
+        let line = "TRIAL \(number) \(String(format: "%.3f", Date().timeIntervalSince1970)) \(text)\n"
+        guard let file = fopen("/tmp/monad-trial.log", "a") else { return }
+        fputs(line, file)
+        fclose(file)
     }
 }

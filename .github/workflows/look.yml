@@ -43,13 +43,20 @@ jobs:
       - name: Build
         run: |
           set -o pipefail; make build | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
-      - name: Use
-        run: set -o pipefail; make uitest | grep -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
-      - name: Draw
+      - name: Try
+        run: |
+          set -o pipefail
+          udid=$(scripts/sim.sh "iPhone Duo")
+          xcodebuild test -project Monad.xcodeproj -scheme Monad -destination "id=$udid" -derivedDataPath build/DerivedData \
+            -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- -only-testing:MonadUITests/TrialTests -resultBundlePath build/UITests.xcresult \
+            | grep -E "error:|TRIAL|Test Case|TEST (SUCCEEDED|FAILED)"
+      - name: Measured
         if: success() || failure()
-        run: scripts/gallery.sh "$RUNNER_TEMP/gallery"
+        run: |
+          cat /tmp/monad-trial.log || true
+          xcrun xcresulttool export attachments --path build/UITests.xcresult --output-path "$RUNNER_TEMP/gallery" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: success() || failure()
         with:
           name: uitests
           path: ios/build/UITests.xcresult
