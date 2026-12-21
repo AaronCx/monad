@@ -18,7 +18,9 @@ public struct SearchItem: Identifiable, Equatable, Sendable {
     public var hit: SearchHit
     public var machineId: String
     public var machine: String
-    public var id: String { "\(machineId) \(hit.sessionId) \(hit.firstSeq)" }
+    /// Its place in the answer of the computer: the parts of one long message all have the same number.
+    public var place: Int
+    public var id: String { "\(machineId) \(hit.sessionId) \(hit.firstSeq) \(place)" }
     public var snippet: String { MarkdownDocument(hit.snippet).plain }
 }
 
@@ -261,9 +263,9 @@ public final class AppModel {
             guard !Task.isCancelled else { return }
             let answered = batches.filter { isCurrent($0.machine, $0.generation) }
             let found = answered.flatMap { batch in
-                batch.matches.map { SearchItem(hit: $0, machineId: batch.machine.id, machine: batch.machine.name) }
+                batch.matches.enumerated().map { SearchItem(hit: $1, machineId: batch.machine.id, machine: batch.machine.name, place: $0) }
             }
-            self?.hits = found.sorted { ($0.hit.ts, $0.id) > ($1.hit.ts, $1.id) }
+            self?.hits = found.sorted { ($0.hit.ts, $1.place) > ($1.hit.ts, $0.place) }
             self?.missed = Set(destinations.map(\.0.id)).subtracting(answered.map(\.machine.id))
         }
     }

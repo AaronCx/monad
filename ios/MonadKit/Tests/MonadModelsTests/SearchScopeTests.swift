@@ -154,6 +154,23 @@ import Testing
         await app.end()
     }
 
+    /// The computer cuts a long message into parts that all have its number, and can find the words in several of them.
+    @Test func partsOfOneLongMessageAreHitsOfTheirOwn() async throws {
+        let (app, _, between) = try await appWithSomethingBetween(FakeMachine(name: "Studio"))
+        func hit(_ seq: Int, _ time: String, _ snippet: String) -> String {
+            #"{"sessionId":"s","title":"Log","kind":"prompt","firstSeq":\#(seq),"lastSeq":\#(seq),"ts":"\#(time)","snippet":"\#(snippet)"}"#
+        }
+        let hits = [hit(4, "2026-12-16T10:00:00Z", "the start"), hit(4, "2026-12-16T10:00:00Z", "the end"), hit(9, "2026-12-16T11:00:00Z", "later")]
+        await between.next("GET /search", .says(200, #"{"hits":[\#(hits.joined(separator: ","))]}"#))
+        app.search("words")
+        await app.searching?.value
+        let found = try #require(app.hits)
+        #expect(Set(found.map(\.id)).count == 3)
+        // The newest first, and within one message as the computer has them.
+        #expect(found.map(\.snippet) == ["later", "the start", "the end"])
+        await app.end()
+    }
+
     @Test func replacingAPairingClearsTheQueryAndDiscardsItsLateReply() async throws {
         let studio = FakeMachine(name: "Studio")
         let replacement = FakeMachine(name: "New Studio", address: "new-studio", id: studio.id)
