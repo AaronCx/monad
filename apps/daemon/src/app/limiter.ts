@@ -55,3 +55,33 @@ export class FailureLimiter {
     }
   }
 }
+
+/** At most `limit` acts of one kind by one device within a window: a cancel takes nothing but the token. */
+export class DeviceLimiter {
+  private readonly acts = new Map<string, number[]>();
+
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs = 60_000,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Counts one act. False when the device had its number of them in this window: then it does not count. */
+  take(deviceId: string): boolean {
+    const now = this.now();
+    for (const [id, times] of this.acts) {
+      const recent = times.filter((time) => time > now - this.windowMs);
+      if (recent.length === 0) {
+        this.acts.delete(id);
+      } else {
+        this.acts.set(id, recent);
+      }
+    }
+    const mine = this.acts.get(deviceId) ?? [];
+    if (mine.length >= this.limit) {
+      return false;
+    }
+    this.acts.set(deviceId, [...mine, now]);
+    return true;
+  }
+}

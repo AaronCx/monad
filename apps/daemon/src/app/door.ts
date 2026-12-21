@@ -17,6 +17,7 @@ import { openLogStream } from "./log-stream.ts";
 import { MachineFeed } from "./machine-feed.ts";
 import { NonceBook } from "./nonces.ts";
 import { PairingBook } from "./pairing.ts";
+import { AppQuestions } from "./questions.ts";
 import { APP_ROUTES, type AppRoute, type AppServices, type StreamKind } from "./routes.ts";
 import { type AppServer, createAppServer } from "./server.ts";
 import { AppSessions } from "./sessions.ts";
@@ -85,6 +86,7 @@ export class AppDoor {
   readonly pairings: PairingBook;
   readonly sessions: AppSessions;
   readonly writing: AppWriting;
+  readonly questions: AppQuestions;
   readonly projects: Projects;
   readonly feed: MachineFeed;
   private server: AppServer | undefined;
@@ -110,7 +112,13 @@ export class AppDoor {
       nativeBackends: options.nativeBackends,
       env: options.env,
     });
-    this.feed = new MachineFeed(options.manager, this.sessions, { intervalMs: options.machineFeedIntervalMs });
+    this.questions = new AppQuestions({
+      manager: options.manager,
+      projects: this.projects,
+      devices: this.devices,
+      nonces: this.nonces,
+    });
+    this.feed = new MachineFeed(options.manager, this.sessions, this.questions, { intervalMs: options.machineFeedIntervalMs });
     this.pairings = new PairingBook({
       devices: this.devices,
       nonces: this.nonces,
@@ -278,6 +286,7 @@ export class AppDoor {
       nonces: this.nonces,
       sessions: this.sessions,
       writing: this.writing,
+      questions: this.questions,
       streamCount: (deviceId, kind) => (kind === "machine" ? this.streams : this.logStreams).count(deviceId),
       openMachineStream: (req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string) => {
         openMachineStream(req, res, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine"));

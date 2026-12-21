@@ -1,0 +1,166 @@
+import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
+import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import { QUESTION_CARD_MAX_BYTES, QuestionCardSchema } from "@aaroncx/protocol";
+import { questionCard } from "../src/app/card.ts";
+import { wellFormedText } from "../src/app/http.ts";
+
+/**
+ * The card of a question (decision record 0014, milestone 4): what an answer would allow is on it, or it says that
+ * something is not. The requests are those of claude-agent-acp 0.117.1 (tool-calls/reporters) and of monad's loop.
+ */
+
+const FOLDER = resolve("/work/app");
+const CHOICES = [
+  { optionId: "allow", name: "Yes", kind: "allow_once" as const },
+  { optionId: "always", name: "Yes, and don't ask again", kind: "allow_always" as const },
+  { optionId: "reject", name: "No", kind: "reject_once" as const },
+];
+const choices = [
+  { id: "allow", name: "Yes", kind: "allow_once" },
+  { id: "always", name: "Yes, and don't ask again", kind: "allow_always" },
+  { id: "reject", name: "No", kind: "reject_once" },
+];
+
+function card(toolCall: Record<string, unknown>, options: unknown = CHOICES) {
+  const made = questionCard({ sessionId: "s", toolCall: { toolCallId: "c", ...toolCall }, options } as RequestPermissionRequest, FOLDER);
+  expect(JSON.parse(made.text)).toEqual(made.card);
+  expect(QuestionCardSchema.safeParse(made.card).success).toBe(true);
+  expect(Buffer.byteLength(made.text)).toBeLessThanOrEqual(QUESTION_CARD_MAX_BYTES);
+  return made.card;
+}
+
+const textBlock = (text: string) => ({ type: "content", content: { type: "text", text } });
+
+describe("what a card says", () => {
+  test("a command, its reason, and whatever else it was asked with", () => {
+    const command = "bun run build && rm -rf dist\u200b # \u202e";
+    const bash = { name: "Bash", kind: "execute", title: command, content: [textBlock("Build it")] };
+    expect(card({ ...bash, rawInput: { command, description: "Build it" } })).toEqual({
+      title: command,
+      tool: "Bash",
+      kind: "execute",
+      command,
+      folder: FOLDER,
+      reason: "Build it",
+      choices,
+    });
+    const more = card({ ...bash, rawInput: { command, description: "Build it", run_in_background: true, dangerouslyDisableSandbox: true } });
+    expect(more).toMatchObject({ command, title: 'Bash {"run_in_background":true,"dangerouslyDisableSandbox":true}' });
+    // What the agent says beside its description is said too.
+    expect(card({ ...bash, content: [textBlock("Build it"), textBlock("Reason: a hook asked")], rawInput: { command, description: "Build it" } }).reason).toBe(
+      "Build it\n\nReason: a hook asked",
+    );
+    // monad's own shell says "(background)" in its title.
+    expect(card({ name: "shell", kind: "execute", title: "serve (background)", rawInput: { command: "serve", background: true } })).toMatchObject({
+      command: "serve",
+      title: 'serve (background) {"background":true}',
+    });
+  });
+
+  test("a change, from the agent's diff or from the arguments of monad's own tools, with every other argument", () => {
+    const file = resolve(FOLDER, "src/a.ts");
+    const edit = { name: "Edit", kind: "edit", title: "Edit src/a.ts", locations: [{ path: file }] };
+    const diff = { type: "diff", path: file, oldText: "a", newText: "b" };
+    const shown = { title: "Edit src/a.ts", tool: "Edit", kind: "edit", folder: FOLDER, changes: [{ path: file, old: "a", new: "b" }], paths: [file], choices };
+    expect(card({ ...edit, content: [diff], rawInput: { file_path: file, old_string: "a", new_string: "b", replace_all: false } })).toEqual(shown);
+    expect(card({ ...edit, content: [diff], rawInput: { file_path: file, old_string: "a", new_string: "b", replace_all: true } }).title).toBe(
+      'Edit src/a.ts {"replace_all":true}',
+    );
+    // An argument that says something else than the diff does is not hidden behind it.
+    expect(card({ ...edit, content: [diff], rawInput: { file_path: "/etc/hosts", old_string: "a", new_string: "c" } }).title).toBe(
+      'Edit src/a.ts {"file_path":"/etc/hosts","new_string":"c"}',
+    );
+    const created = card({ name: "Write", kind: "edit", title: "Write src/a.ts", locations: [{ path: file }], content: [{ ...diff, oldText: null }], rawInput: { file_path: file, content: "b" } });
+    expect(created.changes).toEqual([{ path: file, new: "b" }]);
+    for (const [name, rawInput, change] of [
+      ["edit_file", { path: "src/a.ts", old_string: "a", new_string: "b" }, { path: file, old: "a", new: "b" }],
+      ["write_file", { path: "src/a.ts", content: "b" }, { path: file, new: "b" }],
+    ] as const) {
+      const own = card({ name, kind: "edit", title: "Edit src/a.ts", locations: [{ path: file }], rawInput });
+      expect([own.changes, own.title, own.missing]).toEqual([[change], "Edit src/a.ts", undefined]);
+    }
+  });
+
+  test("any other call: its arguments as they are", () => {
+    const rawInput = { owner: "o\u202e", labels: ["x"], deep: { force: true } };
+    expect(card({ name: "mcp__tracker__close", kind: "other", title: "tracker: close", rawInput, content: [] })).toEqual({
+      title: "tracker: close",
+      tool: "mcp__tracker__close",
+      kind: "other",
+      command: JSON.stringify(rawInput, null, 2),
+      folder: FOLDER,
+      choices,
+    });
+    const url = "https://example.com/a";
+    const fetched = card({ name: "WebFetch", kind: "fetch", title: `Fetch ${url}`, rawInput: { url, prompt: "sum it up" }, content: [textBlock("sum it up")] });
+    expect([fetched.command, fetched.reason]).toEqual([JSON.stringify({ url, prompt: "sum it up" }, null, 2), undefined]);
+    const plan = card({ name: "ExitPlanMode", kind: "switch_mode", title: "Ready to code?", rawInput: { plan: "1. do\n2. it" }, content: [textBlock("1. do\n2. it")] });
+    expect([plan.command, plan.reason, plan.title]).toEqual(["1. do\n2. it", undefined, "Ready to code?"]);
+    // An edit that does not say what changes shows what it does say; a call without arguments has its title.
+    expect(card({ kind: "edit", title: "Modifying a file", rawInput: { path: "config.json" } })).toMatchObject({ command: '{\n  "path": "config.json"\n}' });
+    expect(card({ title: "Enter plan mode" })).toEqual({ title: "Enter plan mode", folder: FOLDER, choices });
+    expect(card({ kind: "execute", title: "x", rawInput: "ls" }).command).toBe("ls");
+  });
+
+  test("the choices with their kinds, in their order", () => {
+    const [first, second, third] = CHOICES;
+    expect(card({ title: "x" }, [third, first, second]).choices.map(({ id }) => id)).toEqual(["reject", "allow", "always"]);
+    expect(card({ title: "x" }, [{ optionId: "1", name: "a", kind: "a_later_kind" }]).choices).toEqual([{ id: "1", name: "a", kind: "a_later_kind" }]);
+  });
+});
+
+describe("what is not on it, it says", () => {
+  test.each([
+    ["a picture", { content: [{ type: "content", content: { type: "image", data: "", mimeType: "image/png" } }] }, "something that is no text (image)"],
+    ["a terminal", { content: [{ type: "terminal", terminalId: "t" }] }, "something that is no text (terminal)"],
+    ["a diff without its text", { content: [{ type: "diff", path: "a" }] }, "something that is no text (diff)"],
+    ["a tool whose names disagree", { name: "Read", _meta: { claudeCode: { toolName: "Bash" } } }, "which tool asks, because what names it disagrees"],
+    ["an empty command", { kind: "execute", rawInput: { command: " \n" } }, "what it is about"],
+    ["nothing at all", { title: " " }, "what it is about"],
+    ["half of an emoji", { kind: "execute", rawInput: { command: "echo \ud83d" } }, "half of a character, which cannot be shown"],
+  ])("%s", (_name, call, missing) => {
+    const made = card({ title: "x", ...call });
+    expect([made.missing, made.cut]).toEqual([missing, undefined]);
+  });
+
+  test("a choice that cannot be read", () => {
+    expect(card({ title: "x" }, [...CHOICES, { optionId: "z" }])).toMatchObject({ choices, missing: "1 of the choices" });
+  });
+
+  test("the text of an escape is no half character", () => {
+    expect(card({ kind: "execute", title: "x", rawInput: { command: "echo '\\ud83d'" } }).missing).toBeUndefined();
+  });
+});
+
+describe("one that is too large is cut, and says how much is gone", () => {
+  test("a long command, also of characters that take six bytes, and one that is just not too long", () => {
+    for (const unit of ["x", "\u0001", "\u{1f600}"]) {
+      const command = unit.repeat(300_000);
+      const made = card({ kind: "execute", title: "long", rawInput: { command } });
+      const kept = made.command as string;
+      expect([made.cut, command.startsWith(kept), kept.length > 10_000, wellFormedText(kept) === kept]).toEqual([true, true, true, true]);
+      const total = command.length + "long".length + "execute".length + FOLDER.length + choices.reduce((sum, { name, kind }) => sum + name.length + kind.length, 0);
+      expect(made.missing).toBe(`${command.length - kept.length} of ${total} characters`);
+      expect(made.choices).toEqual(choices);
+    }
+    const rest = Buffer.byteLength(JSON.stringify(card({ kind: "execute", title: "long", rawInput: { command: "" } }))) - ',"missing":"what it is about"'.length;
+    const fits = card({ kind: "execute", title: "long", rawInput: { command: "x".repeat(QUESTION_CARD_MAX_BYTES - rest) } });
+    expect([fits.cut, Buffer.byteLength(JSON.stringify(fits))]).toEqual([undefined, QUESTION_CARD_MAX_BYTES]);
+    expect(card({ kind: "execute", title: "long", rawInput: { command: "x".repeat(QUESTION_CARD_MAX_BYTES - rest + 1) } }).cut).toBe(true);
+  });
+
+  test("many changes, paths and choices; a choice whose id is absurd is left out rather than renamed", () => {
+    const content = Array.from({ length: 3000 }, (_, index) => ({ type: "diff", path: `/f${index}`, oldText: "o".repeat(100), newText: "n".repeat(100) }));
+    const options = [{ optionId: "i".repeat(300_000), name: "x", kind: "allow_once" }, ...CHOICES];
+    const made = card({ title: "x", kind: "edit", content, locations: content.map(({ path }) => ({ path })) }, options);
+    expect(made.changes?.[0]).toEqual({ path: "/f0", old: "o".repeat(100), new: "n".repeat(100) });
+    expect(made.choices).toEqual(choices);
+    expect(made.missing).toMatch(/^\d+ of \d+ characters; \d+ more changes; \d+ more paths; 1 choices$|^\d+ more changes; \d+ more paths; 1 choices$/);
+  });
+
+  test("the same question gives the same text", () => {
+    const params = { sessionId: "s", toolCall: { toolCallId: "c", kind: "execute", title: "long", rawInput: { command: "y".repeat(400_000) } }, options: CHOICES } as RequestPermissionRequest;
+    expect(questionCard(params, FOLDER).text).toBe(questionCard(structuredClone(params), FOLDER).text);
+  });
+});

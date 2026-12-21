@@ -18,6 +18,7 @@ import {
 } from "@aaroncx/engine";
 import {
   type AppErrorCode,
+  CANCELS_PER_MINUTE,
   type MachineBackend,
   type ModelChoice,
   type NewPrompt,
@@ -32,13 +33,14 @@ import {
   type SessionId,
   type SessionSummary,
 } from "@aaroncx/protocol";
+import { DeviceLimiter } from "./limiter.ts";
 import type { AppSessions } from "./sessions.ts";
 
 /** What an action gives: its answer, or the app API's code for why not. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; code: AppErrorCode };
 
-const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
-const no = <T>(code: AppErrorCode): Outcome<T> => ({ ok: false, code });
+export const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
+export const no = <T>(code: AppErrorCode): Outcome<T> => ({ ok: false, code });
 
 export interface AppWritingOptions {
   manager: SessionManager;
@@ -84,6 +86,7 @@ export class AppWriting {
   private readonly starting = new Map<string, Promise<Outcome<SessionSummary>>>();
   /** The listing of the registered folders under way: requests meanwhile share it, so git runs once per folder. */
   private listing: Promise<ProjectList> | undefined;
+  private readonly cancels = new DeviceLimiter(CANCELS_PER_MINUTE);
   private readonly env: Record<string, string | undefined>;
 
   constructor(private readonly options: AppWritingOptions) {
@@ -396,7 +399,10 @@ export class AppWriting {
     return this.queue(id);
   }
 
-  /** POST /app/v1/sessions/:id/cancel: ends the running turn, a question open in it included; holds the queue. */
+  /**
+   * POST /app/v1/sessions/:id/cancel: ends the running turn, a question open in it included; holds the queue. Only
+   * where the phone may write, and only so often: the route is not signed, and stopping is an act too.
+   */
   async cancel(device: DeviceRecord, id: SessionId): Promise<Outcome<SessionSummary>> {
     const record = this.options.manager.get(id);
     if (!record) {
@@ -405,8 +411,14 @@ export class AppWriting {
     if (record.status === "closed") {
       return this.summary(id); // Nothing runs there, and a cancel must not make it look open again.
     }
+    if (!this.options.projects.writable(record).writable) {
+      return no("not_writable");
+    }
+    if (!this.cancels.take(device.id)) {
+      return no("too_many_cancels");
+    }
     this.options.devices.audit("session_cancelled", { deviceId: device.id, detail: { sessionId: id } });
-    await this.options.manager.cancel(id);
+    await this.options.manager.cancel(id, { kind: "device", deviceId: device.id, name: device.name });
     return this.summary(id);
   }
 

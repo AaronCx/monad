@@ -388,7 +388,7 @@ describe("a message", () => {
     expect((await signed(phone, "POST", `/app/v1/sessions/${other}/prompt`, { id: "o1", text: "x" })).json).toEqual({ id: "o1", state: "started" });
   });
 
-  test("a session outside the registered folders is read only: no message, no close, no taking back; cancel stops it", async () => {
+  test("a session outside the registered folders is read only: no message, no close, no taking back, no cancel", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
     const elsewhere = repo(join(s.root, "elsewhere"));
@@ -398,6 +398,10 @@ describe("a message", () => {
     expect([prompt.status, prompt.json.error.code]).toEqual([403, "not_writable"]);
     expect((await phone.send("POST", `/app/v1/sessions/${record.id}/close`, { body: {} })).json.error.code).toBe("not_writable");
     expect((await phone.send("DELETE", `/app/v1/sessions/${record.id}/queue/x`)).json.error.code).toBe("not_writable");
+    s.manager.submit(record.id, { promptId: "cli", text: "work" });
+    await waitFor(() => s.backends.get(record.id)?.turns.length === 1, "the turn");
+    expect((await phone.send("POST", `/app/v1/sessions/${record.id}/cancel`, { body: {} })).json.error.code).toBe("not_writable");
+    expect([s.backends.get(record.id)?.cancels, s.store.get(record.id)?.status]).toEqual([0, "running"]);
     // Through a link to it, registered under another name: the link is its target, which is what is registered.
     symlinkSync(elsewhere, join(s.root, "link"), "junction");
     const project = s.door.projects.add(join(s.root, "link"));
@@ -409,9 +413,7 @@ describe("a message", () => {
     expect((await phone.send("POST", `/app/v1/sessions/${review.id}/prompt`, { body: { id: "x", text: "hi" } })).json.error.code).toBe(
       "not_writable",
     );
-    // Cancel stops any session's turn.
-    s.manager.submit(record.id, { promptId: "cli", text: "work" });
-    await waitFor(() => s.backends.get(record.id)?.turns.length === 1, "the turn");
+    // Registered again, its turn can be stopped from the phone.
     const cancelled = await phone.send("POST", `/app/v1/sessions/${record.id}/cancel`, { body: {} });
     expect(cancelled.status).toBe(200);
     expect(s.backends.get(record.id)?.cancels).toBe(1);

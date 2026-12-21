@@ -1,13 +1,17 @@
-import type { SessionManager } from "@aaroncx/engine";
+import { type QuestionChange, type SessionManager, settledBy } from "@aaroncx/engine";
 import {
   MACHINE_STREAM_PER_SECOND,
+  MACHINE_STREAM_QUESTION,
+  MACHINE_STREAM_QUESTION_SETTLED,
   MACHINE_STREAM_QUEUE,
   MACHINE_STREAM_SESSION,
   MACHINE_STREAM_SESSION_GONE,
+  type Question,
   type QueueNews,
   type SessionId,
   type SessionSummary,
 } from "@aaroncx/protocol";
+import type { AppQuestions } from "./questions.ts";
 import type { AppSessions } from "./sessions.ts";
 import type { MachineNews, MachineSource } from "./stream.ts";
 
@@ -39,6 +43,7 @@ export class MachineFeed implements MachineSource {
   constructor(
     private readonly manager: SessionManager,
     private readonly sessions: AppSessions,
+    private readonly asked: Pick<AppQuestions, "open" | "forDevice">,
     options: { intervalMs?: number } = {},
   ) {
     this.intervalMs = options.intervalMs ?? 1000 / MACHINE_STREAM_PER_SECOND;
@@ -50,6 +55,14 @@ export class MachineFeed implements MachineSource {
 
   queues(): QueueNews[] {
     return this.manager.queuedSessions().map((id) => this.queueNews(id));
+  }
+
+  questions(): string[] {
+    return this.asked.open();
+  }
+
+  question(key: string, deviceId: string): Question | undefined {
+    return this.asked.forDevice(key, deviceId);
   }
 
   /** What the machine stream says of a session's queue: whether it waits for a person, and the ids that wait. */
@@ -69,9 +82,19 @@ export class MachineFeed implements MachineSource {
         entry.sent = undefined;
       }
     }
-    this.stopObserving ??= this.manager.observe((change) =>
-      change.kind === "queue" ? this.queueChanged(change.sessionId) : this.changed(change.sessionId),
-    );
+    if (this.stopObserving === undefined) {
+      const stops = [
+        this.manager.observe((change) =>
+          change.kind === "queue" ? this.queueChanged(change.sessionId) : this.changed(change.sessionId),
+        ),
+        this.manager.observeQuestions((change) => this.questionChanged(change)),
+      ];
+      this.stopObserving = () => {
+        for (const stop of stops) {
+          stop();
+        }
+      };
+    }
     return () => {
       this.listeners.delete(own);
       if (this.listeners.size === 0) {
@@ -99,6 +122,19 @@ export class MachineFeed implements MachineSource {
     } catch {
       return; // The store is closing: monadd stops.
     }
+    this.toEveryone(news);
+  }
+
+  /** A question waits for a person, or was settled: every stream hears it at once. */
+  private questionChanged(change: QuestionChange): void {
+    this.toEveryone(
+      "asked" in change
+        ? { name: MACHINE_STREAM_QUESTION, key: change.asked.key }
+        : { name: MACHINE_STREAM_QUESTION_SETTLED, data: { key: change.settled.key, by: settledBy(change.settled) } },
+    );
+  }
+
+  private toEveryone(news: MachineNews): void {
     for (const listener of this.listeners) {
       try {
         listener(news);
@@ -153,12 +189,6 @@ export class MachineFeed implements MachineSource {
       news = { name: MACHINE_STREAM_SESSION, data: summary };
     }
     entry.lastSentAt = Date.now();
-    for (const listener of this.listeners) {
-      try {
-        listener(news);
-      } catch {
-        // One stream must not keep the others from hearing it.
-      }
-    }
+    this.toEveryone(news);
   }
 }

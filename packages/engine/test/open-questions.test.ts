@@ -1,9 +1,14 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { deviceLabel, PermissionResolutionMetaSchema, QUESTION_KEY_META_KEY, QuestionKeySchema } from "@aaroncx/protocol";
 import {
   type Answerer,
   type BackendHooks,
+  editedExecAllowlistInputs,
   type OpenQuestion,
   type QuestionChange,
   type SessionClient,
@@ -370,5 +375,61 @@ describe("the words that go with a denial", () => {
     await manager.cancel(id);
     await Bun.sleep(1);
     expect([prompts, manager.queue(id).held]).toEqual([["clean up"], true]);
+  });
+});
+
+describe("a database of e618a9e", () => {
+  test("opens with its question of then gone and its answers of then counted, and e618a9e still finds in it what it reads", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "monad-open-questions-"));
+    const dbPath = join(dir, "monad.db");
+    const id = Bun.randomUUIDv7();
+    try {
+      // What e618a9e wrote: requests without a key, answers without the number of theirs, a question it died with.
+      const old = new SessionStore({ dbPath });
+      const now = new Date().toISOString();
+      old.create({ id, cwd: dir, backend: "claude-acp", mode: "interactive", status: "waiting_for_permission", trust: "trusted", createdAt: now, updatedAt: now });
+      const edit = ask("edit", { toolCall: { toolCallId: "edit", title: "Edit", kind: "edit", locations: [{ path: join(dir, "package.json") }] } });
+      old.append(id, "permission_requested", edit);
+      old.append(id, "permission_resolved", { ...YES, by: "human", optionId: "yes", toolCallId: "edit" });
+      old.append(id, "permission_requested", ask("left open"));
+      const db = new Database(dbPath);
+      const schema = () => db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all();
+      const before = schema();
+      old.close();
+
+      const store = new SessionStore({ dbPath });
+      let hooks: BackendHooks | undefined;
+      const manager = new SessionManager({
+        store,
+        createBackend: (_record, given) => {
+          hooks = given;
+          return { prompt: async () => ({ stopReason: "end_turn" }), cancel: async () => {}, close: async () => {} };
+        },
+      });
+      expect([manager.recoverStates(), manager.get(id)?.status, manager.questions()]).toEqual([1, "idle", []]);
+      await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
+      const answer = (hooks as BackendHooks).requestPermission(ask("new"));
+      const question = manager.questions()[0] as OpenQuestion;
+      manager.answerQuestion(question.key, "yes", PHONE);
+      expect(await answer).toEqual(YES);
+      const events = store.replayKinds(id, ["permission_requested", "permission_resolved"]);
+      expect(events.map(({ kind, payload }) => [kind, (payload as Record<string, unknown>).requestSeq])).toEqual([
+        ["permission_requested", undefined],
+        ["permission_resolved", undefined],
+        ["permission_requested", undefined],
+        ["permission_requested", undefined],
+        ["permission_resolved", question.seq],
+      ]);
+      // An answer is joined to its request by its tool call, as before, by this version and by that one.
+      expect(editedExecAllowlistInputs(events)).toBe(true);
+      expect(events.at(-1)?.payload).toMatchObject({ ...YES, optionId: "yes", toolCallId: "new" });
+      await manager.shutdown();
+      store.close();
+      // No table and no column more than it knows.
+      expect(schema()).toEqual(before);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
   });
 });

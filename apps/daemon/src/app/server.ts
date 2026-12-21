@@ -3,10 +3,11 @@ import { cutProtocolSwitches, type DeviceRecord, singleHeader } from "@aaroncx/e
 import { type AppConfig, type AppErrorCode, NONCE_HEADER, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
-import { announcesBody, BodyError, readBody, refuseAndClose, sendError } from "./http.ts";
+import { announcesBody, BodyError, readBody, refuseAndClose, sendError, sendJson } from "./http.ts";
 import { FAILURE_LIMIT, FAILURE_WINDOW_MS, type FailureLimiter } from "./limiter.ts";
+import type { KeptReply } from "./nonces.ts";
 import { type AppRoute, type AppServices, matchRoute, readQuery } from "./routes.ts";
-import { type Signer, verifySignedRequest } from "./signature.ts";
+import { type Signer, verifySignedAnswer, verifySignedRequest } from "./signature.ts";
 
 export const APP_BODY_LIMIT_BYTES = 64 * 1024;
 export const APP_REQUEST_TIMEOUT_MS = 10_000;
@@ -195,6 +196,25 @@ export function createAppServer(options: AppServerOptions): AppServer {
         return;
       }
     }
+    let keepReply: ((reply: KeptReply) => void) | undefined;
+    if (route.auth === "device+signature-on-question") {
+      const question = device && route.questionOf?.(matched?.params ?? {}, services);
+      if (!device || question === undefined) {
+        sendError(res, "question_gone");
+        return;
+      }
+      const signed = { method: req.method ?? "", target, rawHeaders: req.rawHeaders, body };
+      const verdict = verifySignedAnswer(signed, { machineId, subjectId: device.id, publicKey: device.publicKey }, services.nonces, question);
+      if ("refused" in verdict) {
+        sendError(res, verdict.refused);
+        return;
+      }
+      if ("again" in verdict) {
+        sendJson(res, verdict.again.status, verdict.again.body);
+        return;
+      }
+      keepReply = verdict.keep;
+    }
     if (device) {
       services.devices.touch(device.id);
     }
@@ -208,7 +228,8 @@ export function createAppServer(options: AppServerOptions): AppServer {
       services,
       params: matched?.params ?? {},
       query: parsedQuery.data ?? {},
-      signed: signatureDue,
+      signed: signatureDue || keepReply !== undefined,
+      keepReply,
       refuseAuth: (code) => refuseAuth(refuse, code),
     });
   }

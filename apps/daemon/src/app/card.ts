@@ -1,0 +1,259 @@
+import { resolve } from "node:path";
+import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import { permissionToolNameTrusted } from "@aaroncx/engine";
+import { QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice } from "@aaroncx/protocol";
+import { wellFormedText } from "./http.ts";
+
+/**
+ * A question as a phone shows it (decision record 0014, milestone 4): made from the agent's request and the
+ * session's folder alone, so the same open question gives the same text every time, and an answer that names the
+ * text's SHA-256 is about exactly what was read.
+ *
+ * What an answer would allow is on the card, or the card says that something is not: `cut` for a part of a question
+ * that was too large, `missing` for what there is no place for, in words. Neither can be allowed from a phone.
+ * Every text is the agent's own, character by character: the phone makes visible what shows as nothing.
+ */
+
+type Json = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Json {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+const isBlank = (value: string): boolean => value.trim() === "";
+
+/** The arguments that a change shows, by the names Claude's file tools and monad's own give them. */
+const PATH_KEYS = ["file_path", "path", "notebook_path"];
+const OLD_KEYS = ["old_string"];
+const NEW_KEYS = ["new_string", "content", "file_text", "file_content"];
+/** What an agent says a command is for. */
+const REASON_KEYS = ["description", "command_description"];
+
+/** The diffs among the content of a tool call, and what else it holds: its texts, and what is no text. */
+function readContent(content: unknown): { changes: QuestionChange[]; texts: string[]; unshown: string[] } {
+  const changes: QuestionChange[] = [];
+  const texts: string[] = [];
+  const unshown: string[] = [];
+  for (const entry of Array.isArray(content) ? content : []) {
+    const type = isRecord(entry) ? entry.type : undefined;
+    if (isRecord(entry) && type === "diff" && typeof entry.path === "string" && typeof entry.newText === "string") {
+      changes.push({ path: entry.path, ...(typeof entry.oldText === "string" ? { old: entry.oldText } : {}), new: entry.newText });
+      continue;
+    }
+    const block = isRecord(entry) && type === "content" && isRecord(entry.content) ? entry.content : undefined;
+    if (block?.type === "text" && typeof block.text === "string") {
+      texts.push(block.text);
+    } else {
+      unshown.push(`something that is no text (${text(block?.type) ?? text(type) ?? "unknown"})`);
+    }
+  }
+  return { changes, texts, unshown };
+}
+
+/** The change that the arguments of a file tool describe, for an agent that sends no diff: monad's own loop. */
+function changeOf(args: Json, path: string | undefined): QuestionChange | undefined {
+  const named = path ?? PATH_KEYS.map((key) => text(args[key])).find((value) => value !== undefined);
+  const after = NEW_KEYS.map((key) => text(args[key])).find((value) => value !== undefined);
+  if (named === undefined || after === undefined) {
+    return undefined;
+  }
+  const before = text(args.old_string);
+  return { path: named, ...(before === undefined ? {} : { old: before }), new: after };
+}
+
+/** The arguments that are not on the card yet. */
+function notShown(args: Json, shown: { command?: string; reason?: string; changes: QuestionChange[]; path?: string }): Json {
+  const one = (keys: string[], key: string, value: unknown, values: Array<string | undefined>) =>
+    keys.includes(key) && typeof value === "string" && values.includes(value);
+  const { command, reason, changes, path } = shown;
+  return Object.fromEntries(
+    Object.entries(args).filter(
+      ([key, value]) =>
+        value !== undefined &&
+        !(key === "command" && value === command) &&
+        !one(REASON_KEYS, key, value, [reason]) &&
+        !(changes.length > 0 && one(PATH_KEYS, key, value, [...changes.map((change) => change.path), path])) &&
+        !one(OLD_KEYS, key, value, changes.map((change) => change.old)) &&
+        !one(NEW_KEYS, key, value, changes.map((change) => change.new)) &&
+        !(changes.length > 0 && key === "replace_all" && value === false),
+    ),
+  );
+}
+
+function choicesOf(options: unknown): { choices: QuestionChoice[]; unread: number } {
+  const given: unknown[] = Array.isArray(options) ? options : [];
+  const choices = given.flatMap((option): QuestionChoice[] => {
+    const { optionId, name, kind } = (isRecord(option) ? option : {}) as Partial<PermissionOption>;
+    return typeof optionId === "string" && typeof name === "string" && typeof kind === "string" ? [{ id: optionId, name, kind }] : [];
+  });
+  return { choices, unread: given.length - choices.length };
+}
+
+/** The whole card, however long. */
+function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCard {
+  const call = params.toolCall as unknown as Json;
+  const kind = text(call.kind);
+  const missing: string[] = [];
+
+  const tool = permissionToolNameTrusted(params);
+  if (tool === undefined && call.name !== undefined && call.name !== null) {
+    missing.push("which tool asks, because what names it disagrees");
+  }
+
+  const input = call.rawInput;
+  const args: Json = isRecord(input) ? input : {};
+  const { changes, texts, unshown } = readContent(call.content);
+  missing.push(...unshown);
+  const locations: unknown[] = Array.isArray(call.locations) ? call.locations : [];
+  const paths = locations.flatMap((location) => (isRecord(location) && typeof location.path === "string" ? [location.path] : []));
+  const only = paths.length === 1 ? paths[0] : undefined;
+  if (changes.length === 0 && kind === "edit") {
+    const change = changeOf(args, only);
+    if (change) {
+      changes.push(change);
+    }
+  }
+
+  let command: string | undefined;
+  let reason: string | undefined;
+  if (typeof input === "string") {
+    command = input;
+  } else if (kind === "execute" && typeof args.command === "string") {
+    command = args.command;
+    reason = REASON_KEYS.map((key) => text(args[key])).find((value) => value !== undefined && !isBlank(value));
+  }
+  // A path written from the folder is the file that the change names in full.
+  const written = PATH_KEYS.map((key) => text(args[key])).find((value) => value !== undefined && resolve(folder, value) === only);
+  let rest = notShown(args, { command, reason, changes, path: written });
+  if (command === undefined && changes.length === 0 && Object.keys(rest).length > 0) {
+    // No shell command and no change: the arguments say what it is about. A plan is read as the text it is.
+    const plan = kind === "switch_mode" ? text(args.plan) : undefined;
+    if (plan !== undefined) {
+      command = plan;
+      const { plan: _shown, ...others } = rest;
+      rest = others;
+    } else {
+      command = JSON.stringify(rest, null, 2);
+      rest = {};
+    }
+  }
+  if (input !== undefined && input !== null && typeof input !== "string" && !isRecord(input)) {
+    command ??= JSON.stringify(input);
+  }
+  // Whatever else the agent says about it, once.
+  const said = new Set([command, reason, ...Object.values(args)]);
+  const more = texts.filter((each) => !isBlank(each) && !said.has(each));
+  reason = [...(reason === undefined ? [] : [reason]), ...more].join("\n\n") || undefined;
+
+  let title = text(call.title) ?? tool ?? "";
+  if (Object.keys(rest).length > 0) {
+    // Beside a command or a change there is one more place that is always shown.
+    title = `${title === command ? (tool ?? "with") : title} ${JSON.stringify(rest)}`;
+  }
+  if (command !== undefined ? isBlank(command) : changes.length > 0 ? changes.some((change) => isBlank(change.path)) : isBlank(title)) {
+    missing.push("what it is about");
+  }
+
+  const { choices, unread } = choicesOf(params.options);
+  if (unread > 0) {
+    missing.push(`${unread} of the choices`);
+  }
+  const card: QuestionCard = {
+    title,
+    ...(tool === undefined ? {} : { tool }),
+    ...(kind === undefined ? {} : { kind }),
+    ...(command === undefined ? {} : { command }),
+    folder,
+    ...(reason === undefined ? {} : { reason }),
+    ...(changes.length === 0 ? {} : { changes }),
+    ...(paths.length === 0 ? {} : { paths }),
+    choices,
+  };
+  const all = JSON.stringify(card);
+  // JSON writes half of an emoji as an escape, which no phone can show.
+  if (HALF_CHARACTER.test(all) && !isWhole(card)) {
+    missing.push("half of a character, which cannot be shown");
+  }
+  return missing.length === 0 ? card : { ...card, missing: [...new Set(missing)].join("; ") };
+}
+
+const HALF_CHARACTER = /\\ud[89a-f][0-9a-f]{2}/;
+
+/** Whether every text of a value is well formed: a command can also just say "\\ud800". */
+function isWhole(value: unknown): boolean {
+  if (typeof value === "string") {
+    return wellFormedText(value) === value;
+  }
+  return typeof value !== "object" || value === null || Object.values(value).every(isWhole);
+}
+
+/** The first `length` characters, never with half of one at the end. */
+function head(value: string, length: number): string {
+  if (value.length <= length) {
+    return value;
+  }
+  const last = value.charCodeAt(length - 1);
+  return value.slice(0, last >= 0xd800 && last <= 0xdbff ? length - 1 : length);
+}
+
+/** A part of a card: its texts at most `length` characters each, its lists at most `entries` long. */
+function partOf(card: QuestionCard, length: number, entries: number): QuestionCard {
+  let [kept, total] = [0, 0];
+  const cut = (value: string): string => {
+    const part = head(value, length);
+    kept += part.length;
+    total += value.length;
+    return part;
+  };
+  const gone: string[] = [];
+  const some = <T>(list: T[], what: string): T[] => {
+    if (list.length > entries) {
+      gone.push(`${list.length - entries} more ${what}`);
+    }
+    return list.slice(0, entries);
+  };
+  const { title, tool, kind, command, folder, reason, changes, paths, missing } = card;
+  // An id is never cut: an answer names a choice by it.
+  const choices = card.choices.filter((choice) => choice.id.length <= length);
+  const part: QuestionCard = {
+    title: cut(title),
+    ...(tool === undefined ? {} : { tool: cut(tool) }),
+    ...(kind === undefined ? {} : { kind: cut(kind) }),
+    ...(command === undefined ? {} : { command: cut(command) }),
+    folder: cut(folder),
+    ...(reason === undefined ? {} : { reason: cut(reason) }),
+    ...(changes === undefined
+      ? {}
+      : {
+          changes: some(changes, "changes").map((change) => ({
+            path: cut(change.path),
+            ...(change.old === undefined ? {} : { old: cut(change.old) }),
+            new: cut(change.new),
+          })),
+        }),
+    ...(paths === undefined ? {} : { paths: some(paths, "paths").map(cut) }),
+    choices: some(choices, "choices").map(({ id, name, kind: how }) => ({ id, name: cut(name), kind: cut(how) })),
+    cut: true,
+  };
+  if (choices.length < card.choices.length) {
+    gone.push(`${card.choices.length - choices.length} choices`);
+  }
+  if (total > kept) {
+    gone.unshift(`${total - kept} of ${total} characters`);
+  }
+  return { ...part, missing: [...gone, ...(missing === undefined ? [] : [head(missing, length)])].join("; ") };
+}
+
+/** A question's card: what it says, and the exact text of it that a phone shows and signs. */
+export function questionCard(params: RequestPermissionRequest, folder: string): { card: QuestionCard; text: string } {
+  const whole = wholeCard(params, folder);
+  let result = { card: whole, text: JSON.stringify(whole) };
+  // Halved until it fits. The smallest step always does: 32 characters of each text, two entries of each list.
+  for (let length = QUESTION_CARD_MAX_BYTES / 2, entries = 512; Buffer.byteLength(result.text) > QUESTION_CARD_MAX_BYTES && length >= 32; length /= 2) {
+    const card = partOf(whole, length, entries);
+    result = { card, text: JSON.stringify(card) };
+    entries = Math.max(2, entries / 2);
+  }
+  return result;
+}

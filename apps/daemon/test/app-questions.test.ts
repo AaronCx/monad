@@ -1,0 +1,659 @@
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { PromptRequest, PromptResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import { type BackendHooks, type SessionBackend, type SessionClient, SessionManager, SessionStore, type SettledQuestion, writeAppConfig } from "@aaroncx/engine";
+import {
+  AnswerReceiptSchema,
+  CANCELS_PER_MINUTE,
+  type OpenPairingResponse,
+  parsePairingLink,
+  QUESTION_CARD_MAX_BYTES,
+  QUESTION_NONCES_PER_DEVICE,
+  type Question,
+  type QuestionCard,
+  QuestionListSchema,
+  QuestionSchema,
+  QuestionSettledNewsSchema,
+  sha256Hex,
+} from "@aaroncx/protocol";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { AppDoor } from "../src/app/door.ts";
+import { type PhoneEventStream, type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/test-phone.ts";
+import { waitFor } from "./helpers.ts";
+
+/**
+ * Questions from anywhere (decision record 0014, milestone 4), through the app listener in this process on a real
+ * socket, with a real SessionManager over a backend whose questions and turns the test makes: the list, the signed
+ * answer with everything that must not count as one, the machine stream, a denial with words, and a cancel.
+ */
+
+setDefaultTimeout(60_000);
+
+const LOGIN = "phone-owner@example.com";
+const HOST = "machine.example.ts.net:7443";
+const YES: RequestPermissionResponse = { outcome: { outcome: "selected", optionId: "yes" } };
+const NO: RequestPermissionResponse = { outcome: { outcome: "selected", optionId: "no" } };
+const CANCELLED: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
+
+class Backend implements SessionBackend {
+  prompts: string[] = [];
+  turns: Array<(stopReason: PromptResponse["stopReason"]) => void> = [];
+  asked = 0;
+  constructor(readonly hooks: BackendHooks) {}
+  prompt({ prompt }: PromptRequest): Promise<PromptResponse> {
+    this.prompts.push(prompt[0]?.type === "text" ? prompt[0].text : "");
+    return new Promise((resolve) => this.turns.push((stopReason) => resolve({ stopReason })));
+  }
+  async cancel(): Promise<void> {
+    this.turns.at(-1)?.("cancelled");
+  }
+  async close(): Promise<void> {}
+  /** A question as Claude asks one about a command. */
+  ask(command: string, more: Partial<RequestPermissionRequest["toolCall"]> = {}, signal?: AbortSignal): Promise<RequestPermissionResponse> {
+    this.asked += 1;
+    return this.hooks.requestPermission(
+      {
+        sessionId: "vendor",
+        toolCall: { toolCallId: `call-${this.asked}`, name: "Bash", kind: "execute", title: command, status: "pending", rawInput: { command, description: "why" }, ...more },
+        options: [
+          { optionId: "yes", name: "Yes", kind: "allow_once" },
+          { optionId: "always", name: "Yes, and don't ask again", kind: "allow_always" },
+          { optionId: "no", name: "No", kind: "reject_once" },
+          { optionId: "never", name: "No, never", kind: "reject_always" },
+        ],
+      },
+      signal,
+    );
+  }
+}
+
+let cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup();
+  }
+  cleanups = [];
+});
+
+function openDoor(home: string) {
+  const env = { ...process.env, MONAD_HOME: home };
+  const store = new SessionStore({ dbPath: join(home, "monad.db") });
+  const backends = new Map<string, Backend>();
+  const manager = new SessionManager({
+    store,
+    env,
+    idleEndMs: 0,
+    createBackend: (record, hooks) => {
+      const backend = new Backend(hooks);
+      backends.set(record.id, backend);
+      return backend;
+    },
+  });
+  const door = new AppDoor({
+    manager,
+    store,
+    env,
+    dbPath: join(home, "monad.db"),
+    configPath: join(home, "app.json"),
+    port: 0,
+    testMode: false,
+    version: "0.0.0-test",
+    keepaliveMs: 60_000,
+    machineFeedIntervalMs: 20,
+    log: () => {},
+  });
+  let closed = false;
+  const close = async () => {
+    if (!closed) {
+      closed = true;
+      await door.close();
+      await manager.shutdown();
+      store.close();
+    }
+  };
+  cleanups.push(close);
+  return { store, manager, door, backends, close };
+}
+
+/** A monadd in this process, a registered folder, a session in it, and a phone. */
+async function setup() {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-questions-")));
+  cleanups.push(() => removeDir(root));
+  const home = join(root, "home");
+  const cwd = join(root, "app");
+  mkdirSync(home);
+  mkdirSync(join(cwd, ".git"), { recursive: true });
+  writeAppConfig({ machineId: crypto.randomUUID(), address: `https://${HOST}` }, join(home, "app.json"));
+  const s = openDoor(home);
+  const project = s.door.projects.add(cwd);
+  const { id } = await s.manager.create({ cwd });
+  const backend = s.backends.get(id) as Backend;
+  const phone = await pair(s.door, "Pocket");
+  return {
+    ...s,
+    root,
+    home,
+    cwd,
+    project,
+    id,
+    backend,
+    phone,
+    resolved: (session = id) => s.store.replayKinds(session, ["permission_resolved"]).map(({ payload }) => payload as Record<string, unknown>),
+    audit: () => s.door.devices.auditLog(1000).filter(({ kind }) => kind === "question_answered" || kind === "answer_refused"),
+  };
+}
+
+async function pair(door: AppDoor, name: string): Promise<TestPhone> {
+  const opened = (await door.openPairing()).body as OpenPairingResponse;
+  const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name, keyKind: "secure-enclave", login: LOGIN, host: HOST });
+  await phone.pair(parsePairingLink(opened.link) as NonNullable<ReturnType<typeof parsePairingLink>>);
+  door.pairings.confirm(opened.id, phone.digits());
+  expect((await phone.collectToken()).json?.status).toBe("paired");
+  return phone;
+}
+
+async function questions(phone: TestPhone): Promise<Question[]> {
+  const response = await phone.send("GET", "/app/v1/permissions");
+  expect(response.status).toBe(200);
+  return QuestionListSchema.parse(response.json).questions;
+}
+
+const cardOf = (question: Question) => JSON.parse(question.card) as QuestionCard;
+const pathOf = ({ sessionId, key }: Pick<Question, "sessionId" | "key">) => `/app/v1/sessions/${sessionId}/permissions/${key}`;
+
+/** An answer as MonadKit sends it (MachineClient.answer), or with something else in it. */
+function answer(phone: TestPhone, question: Question, choiceId: string, more: Record<string, unknown> = {}, options: SendOptions = {}): Promise<PhoneResponse> {
+  const body = { cardSha256: sha256Hex(question.card), choiceId, ...more };
+  return phone.send("POST", pathOf(question), { body, nonce: question.nonce, ...options });
+}
+
+const refusal = (response: PhoneResponse) => [response.status, response.json?.error?.code];
+
+/** A window of the command line on the session: the question it shows, and what it hears. */
+function windowOn(manager: SessionManager, id: string) {
+  const told: SettledQuestion[] = [];
+  let answerHere: (response: RequestPermissionResponse) => void = () => {};
+  const client: SessionClient = {
+    onEvent() {},
+    requestPermission: () =>
+      new Promise((resolve) => {
+        answerHere = resolve;
+      }),
+    questionSettled: (settled) => void told.push(settled),
+  };
+  manager.attach(id, client);
+  return { told, answer: (response: RequestPermissionResponse) => answerHere(response), leave: () => manager.detach(id, client) };
+}
+
+async function machineStream(phone: TestPhone): Promise<PhoneEventStream & { of(name: string): any[] }> {
+  const stream = await phone.openEvents("/app/v1/stream");
+  cleanups.push(() => stream.close());
+  await waitFor(() => stream.events.some(({ name }) => name === "hello"), "the stream");
+  return Object.assign(stream, { of: (name: string) => stream.events.filter((event) => event.name === name).map(({ data }) => JSON.parse(data)) });
+}
+
+describe("the list and the machine stream", () => {
+  test("every open question, held or asked, as the phone's code reads it; a summary follows", async () => {
+    const { manager, store, id, cwd, backend, phone } = await setup();
+    const before = await machineStream(phone);
+    void backend.ask("rm -r build");
+    windowOn(manager, id);
+    void backend.ask("ls\u200b \u202e");
+    const list = await questions(phone);
+    const logged = store.replayKinds(id, ["permission_requested"]);
+    expect(list.map(({ key: _key, nonce: _nonce, card, ...rest }) => ({ ...rest, card: JSON.parse(card) }))).toEqual(
+      ["rm -r build", "ls\u200b \u202e"].map((command, index) => ({
+        sessionId: id,
+        sessionTitle: null,
+        seq: logged[index]?.seq as number,
+        askedAt: logged[index]?.ts as string,
+        card: {
+          title: command,
+          tool: "Bash",
+          kind: "execute",
+          command,
+          folder: cwd,
+          reason: "why",
+          choices: [
+            { id: "yes", name: "Yes", kind: "allow_once" },
+            { id: "always", name: "Yes, and don't ask again", kind: "allow_always" },
+            { id: "no", name: "No", kind: "reject_once" },
+            { id: "never", name: "No, never", kind: "reject_always" },
+          ],
+        },
+      })),
+    );
+    // One stream hears each as it is asked, one that opens now gets both after its hello: the same, each with a
+    // number of its own.
+    const after = await machineStream(phone);
+    await waitFor(() => before.of("question").length === 2 && after.of("question").length === 2, "the questions");
+    const nonces = new Set(list.map(({ nonce }) => nonce));
+    for (const stream of [before, after]) {
+      const heard = stream.of("question").map((each) => QuestionSchema.parse(each));
+      expect(heard.map(({ nonce: _nonce, ...rest }) => rest)).toEqual(list.map(({ nonce: _nonce, ...rest }) => rest));
+      for (const { nonce } of heard) {
+        nonces.add(nonce);
+      }
+    }
+    expect(nonces.size).toBe(6);
+    expect(after.events[0]?.name).toBe("hello");
+    await waitFor(() => before.of("session").at(-1)?.openQuestions === 2, "the summary");
+    expect(before.of("session").at(-1)).toMatchObject({ id, state: "waiting_for_permission", openQuestions: 2 });
+
+    expect((await answer(phone, list[0] as Question, "yes")).json).toEqual({ accepted: true, by: "this" });
+    await waitFor(() => before.of("session").at(-1)?.openQuestions === 1, "the summary after an answer");
+    for (const stream of [before, after]) {
+      await waitFor(() => stream.of("question-settled").length === 1, "the settled question");
+      expect(stream.of("question-settled").map((each) => QuestionSettledNewsSchema.parse(each))).toEqual([{ key: list[0]?.key as string, by: "Pocket" }]);
+    }
+    expect((await questions(phone)).map(({ key }) => key)).toEqual([list[1]?.key as string]);
+    expect((await phone.machine()).json.capabilities).toContain("questions-v1");
+  });
+
+  test("a phone that lists again and again gets new numbers for old ones; the last few work", async () => {
+    const { door, backend, phone } = await setup();
+    void backend.ask("one");
+    void backend.ask("two");
+    const lists: Question[][] = [];
+    for (let round = 0; round < 25; round += 1) {
+      lists.push(await questions(phone));
+    }
+    expect(door.nonces.size(phone.deviceId)).toBe(2 * QUESTION_NONCES_PER_DEVICE);
+    // They take no room from the numbers of other signed requests.
+    const challenge = await phone.challenge();
+    expect(door.nonces.size(phone.deviceId)).toBe(2 * QUESTION_NONCES_PER_DEVICE + 1);
+    expect(door.nonces.spend(challenge, phone.deviceId as string)).toBe(true);
+    expect(refusal(await answer(phone, lists[0]?.[0] as Question, "yes"))).toEqual([401, "nonce_refused"]);
+    expect((await answer(phone, lists[25 - QUESTION_NONCES_PER_DEVICE]?.[0] as Question, "yes")).json.accepted).toBe(true);
+  });
+
+  test("a stream that opens gets every open question, however large the cards are together, and loses none that comes meanwhile", async () => {
+    const { manager, id, backend, phone } = await setup();
+    const large = Array.from({ length: 12 }, (_, index) => `echo ${index} ${"\u0001".repeat(200_000)}`);
+    for (const command of large) {
+      void backend.ask(command);
+    }
+    const stream = await machineStream(phone);
+    void backend.ask("the last one");
+    manager.answerQuestion(manager.questions()[11]?.key as string, "no", { kind: "device", deviceId: "other", name: "Other" });
+    await waitFor(() => stream.of("question").some((each) => cardOf(each).command === "the last one"), "the last question");
+    const keys = new Set(stream.of("question").map(({ key }) => key));
+    expect(manager.questions().every(({ key }) => keys.has(key))).toBe(true);
+    expect(stream.of("question").every(({ card }) => Buffer.byteLength(card) <= QUESTION_CARD_MAX_BYTES)).toBe(true);
+    // Whatever its place in the queue, a question that is over is said to be over after it.
+    const names = stream.events.map(({ name }) => name);
+    expect(names.lastIndexOf("question-settled")).toBeGreaterThan(names.indexOf("question"));
+    expect(manager.openQuestions(id)).toBe(12);
+  });
+});
+
+describe("one question, a command line and two phones", () => {
+  const orders = [
+    ["window", "Pocket", "Tablet"],
+    ["Pocket", "window", "Tablet"],
+    ["Pocket", "Tablet", "window"],
+    ["Tablet", "Pocket", "window"],
+  ] as const;
+  test.each(orders.map((order) => [order.join(", "), order] as const))("answered in the order %s: the first wins and the others learn by whom", async (_name, order) => {
+    const { door, manager, id, backend, phone, resolved } = await setup();
+    const tablet = await pair(door, "Tablet");
+    const streams = [await machineStream(phone), await machineStream(tablet)];
+    const window = windowOn(manager, id);
+    const outcome = backend.ask("rm -r build");
+    const seen = { Pocket: (await questions(phone))[0] as Question, Tablet: (await questions(tablet))[0] as Question };
+    expect(seen.Pocket.nonce).not.toBe(seen.Tablet.nonce);
+    const receipts: Record<string, unknown> = {};
+    for (const who of order) {
+      if (who === "window") {
+        window.answer(YES);
+        await Bun.sleep(1);
+      } else {
+        const response = await answer(who === "Pocket" ? phone : tablet, seen[who], "no");
+        expect(response.status).toBe(200);
+        receipts[who] = AnswerReceiptSchema.parse(response.json);
+      }
+    }
+    const first = order[0];
+    expect(await outcome).toEqual(first === "window" ? YES : NO);
+    const by = (reader: string) => (first === "window" ? "computer" : first === reader ? "this" : first);
+    expect(receipts).toEqual({
+      Pocket: { accepted: first === "Pocket", by: by("Pocket") },
+      Tablet: { accepted: first === "Tablet", by: by("Tablet") },
+    });
+    expect(resolved()).toEqual([expect.objectContaining({ by: first === "window" ? "human" : first, requestSeq: seen.Pocket.seq, toolCallId: "call-1" })]);
+    for (const stream of streams) {
+      await waitFor(() => stream.of("question-settled").length === 1, "the news");
+      expect(stream.of("question-settled")).toEqual([{ key: seen.Pocket.key, by: first === "window" ? "computer" : first }]);
+    }
+    expect(window.told.map((settled) => settled.by)).toEqual(first === "window" ? [] : [expect.objectContaining({ kind: "device", name: first })]);
+  });
+
+  test("answered by all at the same moment, twenty times over: exactly one wins each time", async () => {
+    const { door, manager, id, backend, phone, resolved } = await setup();
+    const tablet = await pair(door, "Tablet");
+    const window = windowOn(manager, id);
+    for (let round = 0; round < 20; round += 1) {
+      const outcome = backend.ask(`echo ${round}`);
+      const [mine, theirs] = [(await questions(phone))[0] as Question, (await questions(tablet))[0] as Question];
+      const both = [answer(phone, mine, "yes"), answer(tablet, theirs, "no")];
+      if (round % 3 === 0) {
+        window.answer(CANCELLED);
+      }
+      const accepted = (await Promise.all(both)).filter(({ json }) => json.accepted);
+      const settled = resolved().at(-1);
+      expect(resolved()).toHaveLength(round + 1);
+      expect([accepted.length, await outcome]).toEqual([settled?.by === "human" ? 0 : 1, { outcome: settled?.outcome } as RequestPermissionResponse]);
+    }
+    expect(manager.questions()).toEqual([]);
+  });
+
+  test("a phone that goes away while it is asked changes nothing", async () => {
+    const { door, manager, id, backend, phone, resolved } = await setup();
+    const stream = await machineStream(phone);
+    const outcome = backend.ask("make");
+    await waitFor(() => stream.of("question").length === 1, "the question");
+    stream.close();
+    await stream.ended;
+    await waitFor(() => door.streams.count(phone.deviceId) === 0, "the stream to be gone");
+    expect([manager.openQuestions(id), resolved()]).toEqual([1, []]);
+    const window = windowOn(manager, id);
+    window.answer(YES);
+    expect(await outcome).toEqual(YES);
+  });
+});
+
+describe("what does not count as an answer", () => {
+  test("a card that is not the one that waits: one character, one that shows as nothing, the choices in another order", async () => {
+    const { backend, phone, manager, id, resolved } = await setup();
+    void backend.ask("rm -r build");
+    const { card } = (await questions(phone))[0] as Question;
+    const parsed = JSON.parse(card) as QuestionCard;
+    for (const other of [
+      card.replaceAll("build", "built"),
+      card.replaceAll("rm -r", "rm\u200b -r"),
+      JSON.stringify({ ...parsed, choices: [...parsed.choices].reverse() }),
+      `${card} `,
+      "",
+    ]) {
+      const question = (await questions(phone))[0] as Question;
+      const response = await answer(phone, question, "yes", { cardSha256: sha256Hex(other) });
+      expect(refusal(response)).toEqual([409, "card_changed"]);
+    }
+    expect([manager.openQuestions(id), resolved()]).toEqual([1, []]);
+  });
+
+  test("a signature or a number for something else: another question, session, device, machine, body; a challenge; none", async () => {
+    const s = await setup();
+    const { door, manager, backend, phone, resolved } = s;
+    const tablet = await pair(door, "Tablet");
+    const other = await manager.create({ cwd: s.cwd });
+    void backend.ask("one");
+    void backend.ask("two");
+    void (s.backends.get(other.id) as Backend).ask("three");
+    const fresh = async (from = phone) => (await questions(from)) as [Question, Question, Question];
+
+    let [one, two, three] = await fresh();
+    // The number of another question, here and in another session; each is spent by it.
+    expect(refusal(await answer(phone, one, "yes", {}, { nonce: two.nonce }))).toEqual([401, "nonce_refused"]);
+    expect(refusal(await answer(phone, two, "yes"))).toEqual([401, "nonce_refused"]);
+    expect(refusal(await answer(phone, one, "yes", {}, { nonce: three.nonce }))).toEqual([401, "nonce_refused"]);
+    // One of a challenge, which is for other requests, and one of a question for another request.
+    expect(refusal(await answer(phone, one, "yes", {}, { nonce: await phone.challenge() }))).toEqual([401, "nonce_refused"]);
+    const start = { backend: "claude-acp", mode: "interactive", projectId: s.project.id, prompt: { id: "p", text: "x" } };
+    expect(refusal(await phone.send("POST", "/app/v1/sessions", { body: start, nonce: one.nonce }))).toEqual([401, "signature_invalid"]);
+    // A signature over another question, session, machine, device or body.
+    for (const signOverrides of [
+      { target: pathOf(two) },
+      { target: pathOf({ ...one, sessionId: other.id }) },
+      { machineId: crypto.randomUUID() },
+      { subjectId: tablet.deviceId },
+      { body: "{}" },
+      { method: "PUT" },
+    ]) {
+      [one, two, three] = await fresh();
+      expect(refusal(await answer(phone, one, "yes", {}, { signOverrides }))).toEqual([401, "signature_invalid"]);
+    }
+    // Another device's number, and a signature by a key that is not this device's.
+    const theirs = await fresh(tablet);
+    [one, two, three] = await fresh();
+    expect(refusal(await answer(phone, theirs[0], "yes"))).toEqual([401, "nonce_refused"]);
+    const thief = new TestPhone({ baseUrl: phone.baseUrl.href, login: LOGIN, host: HOST });
+    Object.assign(thief, { token: phone.token, deviceId: phone.deviceId, link: phone.link });
+    expect(refusal(await answer(thief, one, "yes"))).toEqual([401, "signature_invalid"]);
+    // Without a signature, without a number, and in the path of another session or of no question.
+    [one, two, three] = await fresh();
+    expect(refusal(await phone.send("POST", pathOf(one), { body: { choiceId: "yes", cardSha256: sha256Hex(one.card) } }))).toEqual([401, "signature_invalid"]);
+    expect(refusal(await answer(phone, one, "yes", {}, { headers: { "monad-signature": null } }))).toEqual([401, "signature_invalid"]);
+    expect(refusal(await answer(phone, { ...one, sessionId: other.id, nonce: three.nonce }, "yes"))).toEqual([410, "question_gone"]);
+    expect(refusal(await answer(phone, { ...two, key: crypto.randomUUID() }, "yes"))).toEqual([410, "question_gone"]);
+    for (const key of ["x", two.key.toUpperCase(), `${two.key}%20`, ""]) {
+      expect(refusal(await answer(phone, { ...two, key }, "yes"))).toEqual([404, "not_found"]);
+    }
+    expect([manager.questions().length, resolved()]).toEqual([3, []]);
+    // And what all of these were not: the number of the question, signed by the device.
+    [one, two, three] = await fresh();
+    expect((await answer(phone, one, "yes")).json).toEqual({ accepted: true, by: "this" });
+  });
+
+  test("the same signed request again: the same answer, and nothing happens twice; after a restart it is refused", async () => {
+    const s = await setup();
+    const { manager, id, backend, phone, resolved } = s;
+    const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
+    await waitFor(() => backend.turns.length === 1, "the turn");
+    const outcome = backend.ask("rm -r build");
+    const question = (await questions(phone))[0] as Question;
+    const send = () => answer(phone, question, "no", { note: "use the trash" });
+    const replies = [...(await Promise.all([send(), send(), send()])), await send()];
+    expect(await outcome).toEqual(NO);
+    expect(replies.map(({ status, json }) => [status, json])).toEqual(Array(4).fill([200, { accepted: true, by: "this" }]));
+    expect([resolved().length, manager.queue(id).prompts.length, s.audit().map(({ kind }) => kind)]).toEqual([1, 1, ["question_answered"]]);
+    // A number is good for one request, not for the next one of the same question.
+    expect(refusal(await answer(phone, question, "yes"))).toEqual([401, "nonce_refused"]);
+    // A refusal is an answer too: it stays what it was.
+    void backend.ask("ls");
+    const other = (await questions(phone))[0] as Question;
+    for (let round = 0; round < 2; round += 1) {
+      expect(refusal(await answer(phone, other, "always"))).toEqual([403, "always_refused"]);
+    }
+    backend.turns[0]?.("end_turn");
+    await turn;
+    await waitFor(() => backend.prompts.length === 2, "the note's turn");
+    backend.turns[1]?.("end_turn");
+    await s.close();
+
+    const again = openDoor(s.home);
+    await again.door.start();
+    const back = new TestPhone({ baseUrl: `http://127.0.0.1:${again.door.port}`, login: LOGIN, host: HOST });
+    Object.assign(back, { token: phone.token, deviceId: phone.deviceId, link: phone.link, privateKey: phone.privateKey });
+    expect(await questions(back)).toEqual([]);
+    expect(refusal(await answer(back, question, "no", { note: "use the trash" }))).toEqual([410, "question_gone"]);
+    expect(refusal(await answer(back, other, "yes"))).toEqual([410, "question_gone"]);
+    expect(again.store.replayKinds(id, ["prompt"])).toHaveLength(2);
+  });
+
+  test("a device that was revoked, and a folder that was taken off the list, between the list and the answer", async () => {
+    const { door, manager, id, project, backend, phone, resolved, cwd } = await setup();
+    const tablet = await pair(door, "Tablet");
+    const outcome = backend.ask("make");
+    const [mine, theirs] = [(await questions(phone))[0] as Question, (await questions(tablet))[0] as Question];
+    door.revoke(tablet.deviceId as string, "computer");
+    expect(refusal(await answer(tablet, theirs, "yes"))).toEqual([401, "unauthorized"]);
+    expect(door.nonces.size(tablet.deviceId)).toBe(0);
+
+    door.projects.remove(project.id);
+    expect(refusal(await answer(phone, mine, "yes"))).toEqual([403, "not_writable"]);
+    // It can still be read, and answered at the computer or once the folder is back.
+    const again = (await questions(phone))[0] as Question;
+    expect([again.key, manager.openQuestions(id), resolved()]).toEqual([mine.key, 1, []]);
+    door.projects.add(cwd);
+    expect((await answer(phone, again, "yes")).json.accepted).toBe(true);
+    expect(await outcome).toEqual(YES);
+  });
+
+  test("a revocation while the body of an answer is on its way", async () => {
+    const { door, manager, id, backend, phone } = await setup();
+    void backend.ask("make");
+    const question = (await questions(phone))[0] as Question;
+    const authenticated = door.devices.stillAuthenticated.bind(door.devices);
+    door.devices.stillAuthenticated = (device) => {
+      door.devices.stillAuthenticated = authenticated;
+      door.devices.revoke(device.id, "computer"); // By another program on the same database, at the last moment.
+      return authenticated(device);
+    };
+    expect(refusal(await answer(phone, question, "yes"))).toEqual([401, "unauthorized"]);
+    expect(manager.openQuestions(id)).toBe(1);
+  });
+
+  test("for good, by its id or by a choice that calls itself one; one that is not offered; two choices of one id", async () => {
+    const { backend, phone, manager, id, resolved } = await setup();
+    void backend.ask("make");
+    const ask = async (choice: string, more: Record<string, unknown> = {}) => refusal(await answer(phone, (await questions(phone))[0] as Question, choice, more));
+    expect(await ask("always")).toEqual([403, "always_refused"]);
+    expect(await ask("never")).toEqual([403, "always_refused"]);
+    for (const choice of ["", "Yes", "YES", "yes ", "allow_once"]) {
+      expect(await ask(choice)).toEqual([400, "choice_unknown"]);
+    }
+    // Strict: nothing beside the choice, the card and a note, and words only with a no.
+    expect(await ask("yes", { kind: "allow_once" })).toEqual([400, "invalid_request"]);
+    expect(await ask("yes", { note: "and be quick" })).toEqual([400, "invalid_request"]);
+    expect(await ask("no", { note: "" })).toEqual([400, "invalid_request"]);
+    expect(await ask("yes", { cardSha256: "x" })).toEqual([400, "invalid_request"]);
+    expect([manager.openQuestions(id), resolved()]).toEqual([1, []]);
+
+    // The same id once for a yes and once for a no, and a kind this monad does not know.
+    await manager.cancel(id);
+    void backend.hooks.requestPermission({
+      sessionId: "v",
+      toolCall: { toolCallId: "t", title: "x" },
+      options: [
+        { optionId: "1", name: "Yes", kind: "allow_once" },
+        { optionId: "1", name: "No", kind: "reject_once" },
+        { optionId: "2", name: "Later", kind: "allow_later" as "allow_once" },
+      ],
+    });
+    expect(await ask("1")).toEqual([400, "choice_unknown"]);
+    expect(await ask("2")).toEqual([403, "needs_computer"]);
+    expect(manager.openQuestions(id)).toBe(1);
+  });
+
+  test("a yes to a card that was cut or lacks something; a no to it counts", async () => {
+    const { backend, phone, cwd } = await setup();
+    const cut = backend.ask(`echo ${"x".repeat(QUESTION_CARD_MAX_BYTES)}`);
+    const missing = backend.ask("look", { content: [{ type: "content", content: { type: "image", data: "", mimeType: "image/png" } }] });
+    for (const [index, outcome] of [cut, missing].entries()) {
+      const [question] = await questions(phone);
+      const card = cardOf(question as Question);
+      expect(index === 0 ? card.cut : card.missing).toBe(index === 0 ? true : "something that is no text (image)");
+      expect(card.folder).toBe(cwd);
+      expect(refusal(await answer(phone, question as Question, "yes"))).toEqual([403, "needs_computer"]);
+      const [again] = await questions(phone);
+      expect((await answer(phone, again as Question, "no")).json).toEqual({ accepted: true, by: "this" });
+      expect(await outcome).toEqual(NO);
+    }
+  });
+
+  test("nothing a refusal says names a path or what is inside", async () => {
+    const { root, backend, phone, audit, store } = await setup();
+    void backend.ask("make");
+    const question = (await questions(phone))[0] as Question;
+    const append = store.append.bind(store);
+    store.append = (() => {
+      store.append = append;
+      throw new Error(`cannot write ${root}`);
+    }) as typeof store.append;
+    const broken = await answer(phone, question, "yes");
+    expect(refusal(broken)).toEqual([500, "internal"]);
+    expect(broken.text).not.toContain(root);
+    // It was not taken for an answer, and nobody waits for one any more.
+    expect([(await questions(phone)).length, store.replayKinds(question.sessionId, ["permission_resolved"])]).toEqual([0, []]);
+    expect(audit().map(({ kind }) => kind)).toEqual(["question_answered"]);
+  });
+
+  test("an answer to one that is over hears by whom, also that nobody did", async () => {
+    const { manager, id, backend, phone } = await setup();
+    const agent = new AbortController();
+    const outcome = backend.ask("one", {}, agent.signal);
+    const taken = (await questions(phone))[0] as Question;
+    agent.abort();
+    expect(await outcome).toEqual(CANCELLED);
+    expect((await answer(phone, taken, "yes")).json).toEqual({ accepted: false, by: null });
+    void backend.ask("two");
+    const first = (await questions(phone))[0] as Question;
+    const second = (await questions(phone))[0] as Question;
+    expect((await answer(phone, first, "yes")).json).toEqual({ accepted: true, by: "this" });
+    // Its own answer counted, asked again with another number; another choice did not.
+    expect((await answer(phone, second, "yes")).json).toEqual({ accepted: true, by: "this" });
+    void backend.ask("three");
+    const [third, fourth] = [(await questions(phone))[0] as Question, (await questions(phone))[0] as Question];
+    await answer(phone, third, "yes");
+    expect((await answer(phone, fourth, "no")).json).toEqual({ accepted: false, by: "this" });
+    expect(manager.openQuestions(id)).toBe(0);
+  });
+});
+
+describe("a denial with words", () => {
+  test.each(["interactive", "fix"] as const)("goes to the session as its next message, once, in %s mode", async (mode) => {
+    const { manager, store, id, backend, phone, audit } = await setup();
+    if (mode === "fix") {
+      await manager.setMode(id, "fix");
+    }
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "clean up" }] });
+    await waitFor(() => backend.turns.length === 1, "the turn");
+    const outcome = backend.ask("rm -rf /tmp/x");
+    const question = (await questions(phone))[0] as Question;
+    const response = await answer(phone, question, "no", { note: "Use the trash.\nAlways." });
+    expect(response.json).toEqual({ accepted: true, by: "this" });
+    expect(await outcome).toEqual(NO);
+    expect(manager.queue(id).prompts).toEqual([expect.objectContaining({ text: "Use the trash.\nAlways.", deviceId: phone.deviceId, signed: true })]);
+    await answer(phone, question, "no", { note: "Use the trash.\nAlways." });
+    backend.turns[0]?.("cancelled"); // As claude-agent-acp ends a turn over some denials.
+    await waitFor(() => backend.prompts.length === 2, "the next message");
+    expect(backend.prompts).toEqual(["clean up", "Use the trash.\nAlways."]);
+    backend.turns[1]?.("end_turn");
+    await waitFor(() => manager.get(id)?.status === "idle", "the end");
+    expect(backend.prompts).toHaveLength(2);
+    const prompt = store.replayKinds(id, ["prompt"])[1]?.payload as { _meta: Record<string, unknown> };
+    expect(prompt._meta).toEqual({ "monad.sh/promptId": `note-${question.key}`, "monad.sh/device": phone.deviceId });
+    expect(audit()).toMatchObject([
+      { deviceId: phone.deviceId, detail: { sessionId: id, question: question.key, requestSeq: question.seq, choice: "no", kind: "reject_once", cardSha256: sha256Hex(question.card) } },
+    ]);
+  });
+
+  test("is refused whole when no more messages fit, so the person knows", async () => {
+    const { manager, id, backend, phone, resolved } = await setup();
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
+    await waitFor(() => backend.turns.length === 1, "the turn");
+    for (let index = 0; index < 20; index += 1) {
+      manager.submit(id, { promptId: `p${index}`, text: "x" });
+    }
+    void backend.ask("make");
+    expect(refusal(await answer(phone, (await questions(phone))[0] as Question, "no", { note: "no" }))).toEqual([409, "queue_full"]);
+    expect(resolved()).toEqual([]);
+    expect((await answer(phone, (await questions(phone))[0] as Question, "no")).json.accepted).toBe(true);
+  });
+});
+
+describe("a cancel from a phone", () => {
+  test("settles both open questions in its name, and only so many a minute", async () => {
+    const { manager, id, backend, phone, resolved } = await setup();
+    const stream = await machineStream(phone);
+    const window = windowOn(manager, id);
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
+    await waitFor(() => backend.turns.length === 1, "the turn");
+    const outcomes = [backend.ask("one"), backend.ask("two")];
+    const open = await questions(phone);
+    const cancel = () => phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} });
+    expect((await cancel()).json).toMatchObject({ state: "idle", openQuestions: 0 });
+    expect(await Promise.all(outcomes)).toEqual([CANCELLED, CANCELLED]);
+    expect(resolved().map(({ by, deviceId, message }) => [by, deviceId, message])).toEqual(Array(2).fill(["Pocket", phone.deviceId, "cancelled"]));
+    expect(window.told.map(({ key }) => key)).toEqual(open.map(({ key }) => key));
+    await waitFor(() => stream.of("question-settled").length === 2, "the news");
+    expect((await answer(phone, open[0] as Question, "yes")).json).toEqual({ accepted: false, by: "this" });
+    for (let index = 1; index < CANCELS_PER_MINUTE; index += 1) {
+      expect((await cancel()).status).toBe(200);
+    }
+    expect(refusal(await cancel())).toEqual([429, "too_many_cancels"]);
+  });
+});

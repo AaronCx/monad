@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AppErrorCode } from "@aaroncx/protocol";
+import type { AppError, AppErrorCode } from "@aaroncx/protocol";
 
 /**
  * What every answer of the app listener carries: nothing is cached, nothing is sniffed, and there is no CORS
@@ -104,9 +104,15 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
   res.end(text);
 }
 
-export function sendError(res: ServerResponse, code: AppErrorCode, headers: Record<string, string> = {}): void {
+/** A refusal's status and body. */
+export function errorBody(code: AppErrorCode): { status: number; body: AppError } {
   const { status, message } = APP_ERRORS[code];
-  sendJson(res, status, { error: { code, message } }, headers);
+  return { status, body: { error: { code, message } } };
+}
+
+export function sendError(res: ServerResponse, code: AppErrorCode, headers: Record<string, string> = {}): void {
+  const { status, body } = errorBody(code);
+  sendJson(res, status, body, headers);
 }
 
 /** How long, and for how many bytes, a refused request may go on sending before its connection is cut. */

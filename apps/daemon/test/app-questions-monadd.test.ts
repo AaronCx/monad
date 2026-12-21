@@ -1,0 +1,244 @@
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { methods } from "@agentclientprotocol/sdk";
+import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
+import { type DaemonInfo, type OpenPairingResponse, parsePairingLink, type Question, QuestionListSchema, sha256Hex } from "@aaroncx/protocol";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { type PhoneEventStream, TestPhone } from "./fixtures/test-phone.ts";
+import { bootDaemon, connectClient, initialize, type TestClient, type TestDaemon, waitFor } from "./helpers.ts";
+
+/**
+ * Questions from anywhere against a real monadd (decision record 0014, milestone 4): src/main.ts under bun with a
+ * MONAD_HOME of its own, the fake ACP agent as its vendor, a client over HTTP as the command line is one, and two
+ * phones. Who is first, who is told, a vendor that takes its question back or dies, a denial with words in a fix
+ * session, and a monadd that dies with a question open. Nothing here waits on more than one stream of a phone.
+ */
+
+setDefaultTimeout(90_000);
+
+const FAKE_AGENT = fileURLToPath(new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url));
+const LOGIN = "phone-owner@example.com";
+
+let root: string;
+let home: string;
+let folder: string;
+let vendorLog: string;
+let env: Record<string, string>;
+let daemon: TestDaemon;
+let phones: [TestPhone, TestPhone];
+let projectId: string;
+let nextId = 0;
+
+function appPort(): number | undefined {
+  try {
+    return (JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo).appPort;
+  } catch {
+    return undefined;
+  }
+}
+
+async function master(method: string, path: string, body?: unknown): Promise<any> {
+  const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return await response.json();
+}
+
+async function pair(name: string): Promise<TestPhone> {
+  const opened = (await master("POST", "/v1/app/pairing")) as OpenPairingResponse;
+  const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name, login: LOGIN });
+  await phone.pair(parsePairingLink(opened.link) as NonNullable<ReturnType<typeof parsePairingLink>>);
+  await master("POST", `/v1/app/pairing/${opened.id}/confirm`, { digits: phone.digits() });
+  expect((await phone.collectToken()).json?.status).toBe("paired");
+  return phone;
+}
+
+const vendorCalls = (): Array<{ pid: number; method: string; text?: string }> =>
+  existsSync(vendorLog) ? readFileSync(vendorLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+
+/** A session that a phone starts, whose first message is `text`. */
+async function start(phone: TestPhone, text: string, more: Record<string, unknown> = {}): Promise<string> {
+  nextId += 1;
+  const body = { projectId, backend: "claude-acp", mode: "interactive", ownCopy: false, prompt: { id: `m${nextId}`, text }, ...more };
+  const started = await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
+  expect(started.status).toBe(200);
+  return started.json.id;
+}
+
+async function questions(phone: TestPhone, sessionId: string): Promise<Question[]> {
+  return QuestionListSchema.parse((await phone.send("GET", "/app/v1/permissions")).json).questions.filter((question) => question.sessionId === sessionId);
+}
+
+async function waitForQuestions(phone: TestPhone, sessionId: string, count = 1): Promise<Question[]> {
+  let found: Question[] = [];
+  await waitFor(async () => {
+    found = await questions(phone, sessionId);
+    return found.length === count;
+  }, `${count} questions`);
+  return found;
+}
+
+const answer = (phone: TestPhone, question: Question, choiceId: string, note?: string) =>
+  phone.send("POST", `/app/v1/sessions/${question.sessionId}/permissions/${question.key}`, {
+    body: { cardSha256: sha256Hex(question.card), choiceId, ...(note === undefined ? {} : { note }) },
+    nonce: question.nonce,
+  });
+
+/** The whole log of a session, as a phone reads it. */
+async function log(phone: TestPhone, id: string): Promise<Array<{ seq: number; kind: string; payload: any }>> {
+  return (await phone.send("GET", `/app/v1/sessions/${id}/events?before=end&limit=1000`)).json.events;
+}
+
+const said = async (phone: TestPhone, id: string): Promise<string> =>
+  (await log(phone, id)).map(({ payload }) => payload?.update?.content?.text ?? "").join("\n");
+
+async function attach(id: string, name: string): Promise<TestClient> {
+  const client = connectClient(daemon, name);
+  client.holdPermissions = true;
+  await initialize(client);
+  await client.connection.agent.request(methods.agent.session.load, { sessionId: id, cwd: folder, mcpServers: [] });
+  return client;
+}
+
+const settledOn = (stream: PhoneEventStream, key: string) =>
+  stream.events.filter(({ name }) => name === "question-settled").map(({ data }) => JSON.parse(data)).filter((news) => news.key === key);
+
+beforeAll(async () => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-questions-")));
+  home = join(root, "home");
+  folder = join(root, "work", "app");
+  vendorLog = join(root, "vendor.jsonl");
+  env = { MONAD_APP_TEST: "1", MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --log=${vendorLog}` };
+  mkdirSync(folder, { recursive: true });
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=f", "-c", "user.email=f@example.invalid", ...args], { cwd: folder });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(folder, "a.txt"), "a\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "first");
+  daemon = await bootDaemon(home, env, ["--app-port", "0"]);
+  await master("POST", "/v1/app/pairing"); // Refused, and makes the machine id.
+  writeAppConfig({ machineId: readAppConfig(join(home, "app.json"))?.machineId as string, address: "https://monad-test.example.ts.net:7443" }, join(home, "app.json"));
+  phones = [await pair("Pocket"), await pair("Tablet")];
+  projectId = (await master("POST", "/v1/projects", { path: folder, name: "App" })).project.id;
+});
+
+afterAll(async () => {
+  if (daemon && daemon.proc.exitCode === null) {
+    daemon.proc.kill("SIGKILL");
+    await daemon.proc.exited;
+  }
+  for (const pid of new Set(vendorCalls().map((call) => call.pid))) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // It has exited.
+    }
+  }
+  await removeDir(root);
+});
+
+describe("a question of a real session", () => {
+  test("reaches a client and two phones and is answered once; the others hear by whom", async () => {
+    const [pocket, tablet] = phones;
+    const stream = await tablet.openEvents("/app/v1/stream");
+    const id = await start(pocket, 'fake-agent:ask [{"toolCall":{"rawInput":{"command":"rm -r build","description":"Clean"}}},{}]');
+    await waitForQuestions(pocket, id, 2);
+    const client = await attach(id, "terminal");
+    await waitFor(() => client.permissionRequests.length === 2, "the questions at the client");
+    const [first, second] = (await questions(pocket, id)) as [Question, Question];
+    expect(JSON.parse(first.card)).toMatchObject({ command: "rm -r build", reason: "Clean", folder, tool: "Bash", kind: "execute" });
+    // Both phones at once, one yes and one no.
+    const theirs = (await questions(tablet, id))[0] as Question;
+    const receipts = (await Promise.all([answer(pocket, first, "allow"), answer(tablet, theirs, "reject")])).map(({ json }) => json);
+    const winner = receipts.findIndex(({ accepted }) => accepted);
+    const name = ["Pocket", "Tablet"][winner] as string;
+    expect(receipts[winner]).toEqual({ accepted: true, by: "this" });
+    expect(receipts[1 - winner]).toEqual({ accepted: false, by: name });
+    await waitFor(() => client.settled.length === 1 && client.withdrawn.length === 1, "the client to be told");
+    expect(client.settled).toEqual([{ sessionId: id, questionKey: first.key, by: name, optionId: ["allow", "reject"][winner] as string }]);
+    expect(client.withdrawn).toEqual(["ask_1"]);
+    expect(client.permissionRequests[0]?._meta).toEqual({ "monad.sh/questionKey": first.key });
+    await waitFor(() => settledOn(stream, first.key).length === 1, "the other phone's stream");
+    expect(settledOn(stream, first.key)).toEqual([{ key: first.key, by: name }]);
+    // The second one goes on waiting, and a phone that vanishes takes nothing with it.
+    stream.close();
+    await stream.ended;
+    expect((await questions(tablet, id)).map(({ key }) => key)).toEqual([second.key]);
+    expect((await answer(pocket, (await questions(pocket, id))[0] as Question, "allow")).json.accepted).toBe(true);
+    await waitFor(async () => (await said(pocket, id)).includes("ask_2: allow"), "the turn's end");
+    expect(await said(pocket, id)).toContain(`ask_1: ${["allow", "reject"][winner]}, ask_2: allow`);
+    const events = await log(pocket, id);
+    const asked = events.filter(({ kind }) => kind === "permission_requested");
+    expect(asked.map(({ seq, payload }) => [seq, payload._meta["monad.sh/questionKey"]])).toEqual([[first.seq, first.key], [second.seq, second.key]]);
+    expect(events.filter(({ kind }) => kind === "permission_resolved").map(({ payload }) => payload)).toMatchObject([
+      { by: name, requestSeq: first.seq, toolCallId: "ask_1", deviceId: phones[winner]?.deviceId },
+      { by: "Pocket", requestSeq: second.seq, toolCallId: "ask_2", deviceId: pocket.deviceId },
+    ]);
+    client.connection.close();
+  });
+
+  test("ends at once when the vendor takes it back, and when its process is killed", async () => {
+    const [phone] = phones;
+    const taken = await start(phone, "fake-agent:withdraw=700 fake-agent:ask [{}]");
+    const [question] = await waitForQuestions(phone, taken);
+    const client = await attach(taken, "terminal");
+    await waitFor(() => client.settled.length === 1, "the client to be told");
+    expect(client.settled).toEqual([{ sessionId: taken, questionKey: question?.key as string, by: null, message: "the agent took the question back" }]);
+    expect((await answer(phone, question as Question, "allow")).json).toEqual({ accepted: false, by: null });
+    await waitFor(async () => (await said(phone, taken)).includes("ask_1: withdrawn"), "the turn to go on");
+    client.connection.close();
+
+    const before = new Set(vendorCalls().map(({ pid }) => pid));
+    const killed = await start(phone, "fake-agent:ask [{},{}]");
+    const open = await waitForQuestions(phone, killed, 2);
+    const vendor = vendorCalls().find(({ pid }) => !before.has(pid))?.pid as number;
+    process.kill(vendor, "SIGKILL");
+    await waitForQuestions(phone, killed, 0);
+    expect((await answer(phone, open[0] as Question, "allow")).json).toEqual({ accepted: false, by: null });
+    await waitFor(async () => (await phone.send("GET", `/app/v1/sessions/${killed}`)).json.state === "error", "the failed turn");
+    const resolved = (await log(phone, killed)).filter(({ kind }) => kind === "permission_resolved").map(({ payload }) => payload);
+    expect(resolved.map(({ by, outcome, message }) => [by, outcome.outcome, message])).toEqual(
+      Array(2).fill(["agent", "cancelled", "the agent stopped before anyone answered"]),
+    );
+  });
+
+  test("a no with words in a fix session: they are its next message, though the vendor ends the turn over the no", async () => {
+    const [phone] = phones;
+    const id = await start(phone, "fake-agent:stop-after-denial fake-agent:ask [{}]", { mode: "fix", ownCopy: true });
+    const [question] = await waitForQuestions(phone, id);
+    const first = await answer(phone, question as Question, "reject", "use the trash instead");
+    expect(first.json).toEqual({ accepted: true, by: "this" });
+    expect((await answer(phone, question as Question, "reject", "use the trash instead")).json).toEqual(first.json);
+    await waitFor(async () => (await said(phone, id)).includes("echo: use the trash instead"), "the vendor to get the words");
+    await waitFor(async () => (await phone.send("GET", `/app/v1/sessions/${id}`)).json.state === "idle", "the end of that turn");
+    expect(vendorCalls().filter(({ method, text }) => method === "session/prompt" && text === "use the trash instead")).toHaveLength(1);
+  });
+
+  test("a monadd that dies with a question open: it is gone after the next start, and an answer to it is refused", async () => {
+    const [phone] = phones;
+    const id = await start(phone, "fake-agent:ask [{}]");
+    const [question] = (await waitForQuestions(phone, id)) as [Question];
+    daemon.proc.kill("SIGKILL");
+    await daemon.proc.exited;
+    daemon = await bootDaemon(home, env, ["--app-port", "0"]);
+    await waitFor(() => appPort() !== undefined, "the app listener");
+    const back = new TestPhone({ baseUrl: `http://127.0.0.1:${appPort()}`, name: phone.name, login: LOGIN });
+    Object.assign(back, { token: phone.token, deviceId: phone.deviceId, link: phone.link, privateKey: phone.privateKey });
+    expect(await questions(back, id)).toEqual([]);
+    const refused = await answer(back, question, "allow");
+    expect([refused.status, refused.json.error.code]).toEqual([410, "question_gone"]);
+    expect((await back.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ state: "error", openQuestions: 0 });
+    // The next question has another key, and is answered as before.
+    await back.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: "again", text: "fake-agent:ask [{}]" } });
+    const [next] = (await waitForQuestions(back, id)) as [Question];
+    expect(next.key).not.toBe(question.key);
+    expect((await answer(back, next, "allow")).json).toEqual({ accepted: true, by: "this" });
+    await waitFor(async () => (await said(back, id)).includes("ask_1: allow"), "the turn's end");
+  });
+});
