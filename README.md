@@ -276,6 +276,20 @@ monad project list
 
 Use `monad project remove <name or id>` to withdraw write access to that folder.
 
+### Inspect a waiting message
+
+In an ordinary session, a message queued before a switch to fix mode can hold up later
+messages, even signed ones. A paired client can check `GET /app/v1/machine` for
+`queue-signatures-v1`, then call `GET /app/v1/sessions/:id/queue?signatures=true`.
+The response lists messages oldest first. Look at each message's `id` and `signatureRecorded`.
+
+In fix mode, a message with `false` cannot start at the front of the queue. Older entries
+can also have no signature on record. A `true` applies only to that send and grants no
+permission for other work. A cancellation, failed turn or restart can also leave `held` true.
+Reading the queue changes nothing. On older hosts, use the plain queue GET and leave
+signature status unknown. This [API](docs/decisions/0014-app-door.md#writing-milestone-3b)
+is available in source. The ordinary iPhone screen still needs to display it.
+
 ## Honest limitations
 
 - The local draft, hosted review and return to local have been tested with synthetic providers.

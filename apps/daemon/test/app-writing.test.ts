@@ -6,11 +6,14 @@ import path, { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
 import { type BackendHooks, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import {
+  DeviceIdSchema,
   type OpenPairingResponse,
   ProjectListSchema,
   PromptReceiptSchema,
   parsePairingLink,
+  QueueNewsSchema,
   QueueSchema,
+  QueueWithSignaturesSchema,
   SessionSummarySchema,
   sha256Hex,
 } from "@aaroncx/protocol";
@@ -489,6 +492,9 @@ describe("a waiting message, judged again as it starts", () => {
     await waitFor(() => s.store.get(id)?.status === "idle", "idle");
     const gone = await phone.send("DELETE", `/app/v1/sessions/${id}/queue/q1`);
     expect([gone.status, gone.json]).toEqual([200, { sessionId: id, held: true, prompts: [expect.objectContaining({ id: "q2" })] }]);
+    const plain = QueueSchema.parse(gone.json);
+    const detail = await phone.send("GET", `/app/v1/sessions/${id}/queue?signatures=true`);
+    expect(detail.json).toEqual({ ...plain, prompts: plain.prompts.map((message) => ({ ...message, signatureRecorded: true })) });
     await Bun.sleep(50);
     expect(backend.turns).toHaveLength(1);
     // The person, signed: the queue goes on.
@@ -508,6 +514,76 @@ describe("a waiting message, judged again as it starts", () => {
     await Bun.sleep(50);
     expect(backend.turns).toHaveLength(1);
     expect(QueueSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json)).toMatchObject({ held: true, prompts: [{ id: "u1" }] });
+  });
+
+  test("a queue read can show which send has a signature on record without changing a held queue", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, backend, target } = await busySession(s, phone, { ownCopy: true });
+    const queue = `/app/v1/sessions/${id}/queue`;
+    const first = { id: "before", text: "waiting before the mode change" };
+    const next = { id: "after", text: "waiting behind the first" };
+    expect((await phone.send("POST", target, { body: first })).json.state).toBe("queued");
+    await s.manager.setMode(id, "fix");
+    backend.turns[0]?.end();
+    await waitFor(() => s.manager.queue(id).held, "the hold");
+    const stream = await phone.openEvents("/app/v1/stream");
+    const frames = () => stream.events.filter((event) => event.name === "queue").map((event) => QueueNewsSchema.parse(JSON.parse(event.data)));
+    await waitFor(() => frames().length > 0, "the initial queue");
+    // A signed retry of the first id does not replace the message that originally waited.
+    expect((await signed(phone, "POST", target, first)).json.state).toBe("queued");
+    expect((await signed(phone, "POST", target, next)).json.state).toBe("queued");
+    const before = s.manager.queue(id);
+    expect(before).toMatchObject({ held: true, prompts: [{ promptId: first.id, signed: false }, { promptId: next.id, signed: true }] });
+    const plain = QueueSchema.parse((await phone.send("GET", queue)).json);
+    const deviceId = DeviceIdSchema.parse(phone.deviceId);
+    expect(plain).toEqual({
+      sessionId: id,
+      held: true,
+      prompts: [first, next].map((message) => ({ ...message, queuedAt: expect.any(String), deviceId })),
+    });
+    const detail = await phone.send("GET", `${queue}?signatures=true`);
+    expect(detail.status).toBe(200);
+    expect(QueueWithSignaturesSchema.parse(detail.json)).toEqual({
+      ...plain,
+      prompts: plain.prompts.map((message) => ({ ...message, signatureRecorded: message.id === next.id })),
+    });
+    // Both the initial snapshot and live updates carry only ids and times for the waiting messages.
+    await waitFor(() => {
+      const last = frames().at(-1);
+      return last?.prompts.length === 2 && last.held;
+    }, "the held queue with both messages");
+    stream.close();
+    const news = plain.prompts.map(({ id, queuedAt }) => ({ id, queuedAt }));
+    expect(frames()[0]).toEqual({ sessionId: id, held: true, prompts: news.slice(0, 1) });
+    expect(frames().at(-1)).toEqual({ sessionId: id, held: true, prompts: news });
+    expect((await phone.send("GET", queue)).json).toEqual(plain);
+    expect(s.manager.queue(id)).toEqual(before);
+    expect(backend.turns).toHaveLength(1);
+  });
+
+  test("only an explicit queue GET can request signature records", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, target } = await busySession(s, phone);
+    const queue = `/app/v1/sessions/${id}/queue`;
+    expect((await phone.send("GET", "/app/v1/machine")).json.capabilities).toContain("queue-signatures-v1");
+    expect((await phone.send("GET", `${queue}?signatures=true`)).json).toEqual({ sessionId: id, held: false, prompts: [] });
+    const missing = await phone.send("GET", `/app/v1/sessions/${crypto.randomUUID()}/queue?signatures=true`);
+    expect([missing.status, missing.json.error.code]).toEqual([404, "not_found"]);
+    expect((await phone.send("POST", target, { body: { id: "one", text: "waiting" } })).json.state).toBe("queued");
+    const denied = await phone.send("GET", `${queue}?signatures=true`, { auth: false });
+    expect([denied.status, denied.json.error.code]).toEqual([401, "unauthorized"]);
+    expect(denied.json.prompts).toBeUndefined();
+    const detail = await phone.send("GET", `${queue}?signatures=true`);
+    expect(detail.json).toMatchObject({ held: false, prompts: [{ id: "one", signatureRecorded: false }] });
+    for (const query of ["signatures", "signatures=false", "signatures=true&signatures=true", "signatures=true&other=1"]) {
+      const bad = await phone.send("GET", `${queue}?${query}`);
+      expect([bad.status, bad.json.error.code]).toEqual([400, "invalid_request"]);
+    }
+    const refused = await phone.send("DELETE", `${queue}/one?signatures=true`);
+    expect([refused.status, refused.json.error.code]).toEqual([400, "invalid_request"]);
+    expect(s.manager.queue(id)).toMatchObject({ held: false, prompts: [{ promptId: "one" }] });
   });
 
   test("a message that waits in a folder removed meanwhile does not start; once registered again, a person lets it go on", async () => {
@@ -582,6 +658,7 @@ describe("authentication of every new route", () => {
       ["POST", "/app/v1/sessions", newSession({ id: "second", text: "two" }, { projectId: project.id })],
       ["POST", `/app/v1/sessions/${id}/prompt`, { id: "m", text: "x" }],
       ["GET", `/app/v1/sessions/${id}/queue`, undefined],
+      ["GET", `/app/v1/sessions/${id}/queue?signatures=true`, undefined],
       ["DELETE", `/app/v1/sessions/${id}/queue/waits`, undefined],
       ["POST", `/app/v1/sessions/${id}/cancel`, {}],
       ["POST", `/app/v1/sessions/${id}/close`, {}],

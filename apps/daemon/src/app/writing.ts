@@ -10,6 +10,7 @@ import {
   oneLine,
   type ProjectRow,
   type Projects,
+  type QueueEntry,
   type SessionManager,
   SessionOptionError,
   type SessionStore,
@@ -25,6 +26,9 @@ import {
   type PromptReceipt,
   parseBackendId,
   type Queue,
+  type QueuedPrompt,
+  type QueueQuery,
+  type QueueWithSignatures,
   type SessionId,
   type SessionSummary,
 } from "@aaroncx/protocol";
@@ -346,17 +350,26 @@ export class AppWriting {
     return ok({ id: prompt.id, state });
   }
 
-  /** GET /app/v1/sessions/:id/queue. */
-  queue(id: SessionId): Outcome<Queue> {
+  /** GET /app/v1/sessions/:id/queue. Read the flags and messages together, oldest first. */
+  queue(id: SessionId, query: QueueQuery = {}): Outcome<Queue | QueueWithSignatures> {
     if (!this.options.manager.get(id)) {
       return no("not_found");
     }
     const { held, prompts } = this.options.manager.queue(id);
-    return ok({
-      sessionId: id,
-      held,
-      prompts: prompts.map((entry) => ({ id: entry.promptId, text: entry.text, queuedAt: entry.queuedAt, deviceId: entry.deviceId ?? null })),
+    const message = (entry: QueueEntry): QueuedPrompt => ({
+      id: entry.promptId,
+      text: entry.text,
+      queuedAt: entry.queuedAt,
+      deviceId: entry.deviceId ?? null,
     });
+    if (query.signatures === "true") {
+      return ok<QueueWithSignatures>({
+        sessionId: id,
+        held,
+        prompts: prompts.map((entry) => ({ ...message(entry), signatureRecorded: entry.signed })),
+      });
+    }
+    return ok({ sessionId: id, held, prompts: prompts.map(message) });
   }
 
   /**

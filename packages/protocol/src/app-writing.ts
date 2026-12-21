@@ -89,17 +89,26 @@ export const QueuedPromptSchema = z.strictObject({
 });
 export type QueuedPrompt = z.infer<typeof QueuedPromptSchema>;
 
-/**
- * GET /app/v1/sessions/:id/queue, and the answer of DELETE .../queue/:promptId. `held` is true when the queue
- * does not go on by itself: after a cancel, a failed turn or a restart of monadd. It goes on when a person sends a
- * message or takes one of them back.
- */
+/** Only GET can opt in to signature records. */
+export const QueueQuerySchema = z.strictObject({ signatures: z.literal("true").optional() });
+export type QueueQuery = z.infer<typeof QueueQuerySchema>;
+
+/** Plain GET .../queue and DELETE .../queue/:promptId. A held queue will not advance on its own. */
 export const QueueSchema = z.strictObject({
   sessionId: SessionIdSchema,
   held: z.boolean(),
   prompts: z.array(QueuedPromptSchema),
 });
 export type Queue = z.infer<typeof QueueSchema>;
+
+/**
+ * GET .../queue?signatures=true. The stored flag concerns only this send. Older rows without a record
+ * also read as false. Neither value explains a hold or grants permission.
+ */
+export const QueueWithSignaturesSchema = QueueSchema.extend({
+  prompts: z.array(QueuedPromptSchema.extend({ signatureRecorded: z.boolean() })),
+});
+export type QueueWithSignatures = z.infer<typeof QueueWithSignaturesSchema>;
 
 /** The machine stream's "queue": that the queue of a session changed. The texts are in GET .../queue. */
 export const QueueNewsSchema = z.strictObject({
