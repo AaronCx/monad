@@ -1,6 +1,6 @@
 # monad status
 
-Updated 2026-12-21: R1 after Unit 4; of the phone app, pairing, reading, writing and the engine of the app have
+Updated 2026-12-21: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Its general screens are being built, and questions on the phone are next. The R1
 brief and the app's brief are the plans; this file is where the work stands: what landed, the numbers, open blockers,
 and every reading of a brief that had to be chosen.
@@ -53,6 +53,21 @@ own output limit, and both limits documented; one bad alias no longer stops ordi
 an ordinary word; four rules that no test watched; the write lock at every open of a database; an unreadable
 `monadd.json`; an empty `NO_COLOR`.
 
+Two more agents reviewed those fixes. They found one more defect of bar A: a cancel, also the phone's, did not reach
+the turn of this monadd once another one had closed its session. It does now, and the session stays closed. The eleven
+lesser ones are fixed there too:
+
+- In the engine: a message and the claim of its turn go into the log in one step, so a crash between them no longer
+  leaves a message that counts as sent and never ran; a question, or a turn that ends well, no longer takes the claim
+  of another live monadd; a cancel clears a dead monadd's session also while a mode is switched; three rules that no
+  test watched.
+- In mixed turns: a failure says that the endpoint may have the text also for a broken Anthropic answer and after a
+  crash, and names a certificate that is not trusted; only a key that stays on this computer can pass for a
+  placeholder; six more options that reach beyond the preview are refused, and so is one that the provider's SDK would
+  leave out.
+- monadd's log says at its start why it refuses `providers.json`, and which options are left out. This file said that
+  the scoreboard was not on main.
+
 ### Mixed sessions: left for later
 
 | Place | What |
@@ -65,13 +80,20 @@ an ordinary word; four rules that no test watched; the write lock at every open 
 
 - No turn has gone to a real provider, a gateway or a paired iPhone: the tests use fake ones.
 - The opt-in is for the computer, not per phone, and `providers.json` is read once: a change needs a restart of monadd.
+- A `providers.json` whose `providerOptions` name what monad sets itself (`max_tokens`, `tools`) worked before
+  `fix/mixed-and-recovery` and is refused after it: no native session starts until it is corrected. The error and
+  monadd's log name the option.
+- An ordinary session still runs with an option that the SDK of `openai` or `anthropic` leaves out; only the log says
+  so. monad knows the options of gateways by name, so one that it does not know can still bring another model into a
+  mixed turn (decision record 0015).
 - The ordinary native loop still repeats a request that failed before any answer, twice, by the SDK's retries: also
   one whose connection dropped after the server had read it (decision record 0011). Mixed turns do not.
 - Two monadds on one state directory stay unsupported. When a cancelled or failed turn ends beside another monadd's on
   the same session, the queue is still held, which is the safe side, and a question of such a turn does not show in
   the session's status.
-- CI on `e618a9e`: Ubuntu and Windows are green. On macOS one test timed out after 60 s
-  (`vendor-startup-git.test.ts`), and its repeats got no runner, so that commit has no green run on macOS yet.
+- CI on main: on `e618a9e` and on `6ad40d8` (PR #43) Ubuntu and Windows are green. On macOS one test timed out after
+  60 s on the first (`vendor-startup-git.test.ts`), and its repeats got no runner; the second still waited for one when
+  this was written. The last run of PR #43, which had `e618a9e` in it, was green on all three.
 
 ## Milestone 3b: writing
 
