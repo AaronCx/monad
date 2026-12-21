@@ -1,0 +1,131 @@
+{
+  "plan": {
+    "split": "dev",
+    "tasks": 24,
+    "left_out": [
+      "mteb-leaderboard"
+    ],
+    "trials": 3,
+    "agent_timeout_cap_s": 900,
+    "max_attempts": 3,
+    "dataset": "terminal-bench/terminal-bench-2-1",
+    "dataset_version": "sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a",
+    "dataset_release": "2.0.2, revision 6",
+    "model": "qwen3.8-27b-ud-iq3-s",
+    "context_window": 49152,
+    "max_output_tokens": 10000,
+    "settings": {
+      "temperature": 1,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0,
+      "presence_penalty": 0,
+      "repeat_penalty": 1,
+      "reasoning_effort": "medium",
+      "chat_template_kwargs": {
+        "reasoning_effort": "medium"
+      }
+    },
+    "serial_requests": true,
+    "load": {
+      "start": 1.5,
+      "void": 2,
+      "cpus": 10
+    },
+    "server": {
+      "kind": "llama-server",
+      "build": "b13171-88405c1af",
+      "context_window": 49152,
+      "slots": 1,
+      "where": "a machine the server command chose"
+    },
+    "harnesses": [
+      {
+        "id": "monad-native",
+        "version": "2f0311c91279096f2737b64240a1f64a83bab4a8",
+        "code": "265336d90f3555f45296229b3254b4ca5a3f395f4d93f5a59186880904d3cbf9"
+      },
+      {
+        "id": "terminus-2",
+        "version": "2.0.0"
+      },
+      {
+        "id": "opencode",
+        "version": "1.19.6"
+      },
+      {
+        "id": "pi",
+        "version": "1.10.0"
+      },
+      {
+        "id": "mini-swe-agent",
+        "version": "2.4.6"
+      },
+      {
+        "id": "codex",
+        "version": "0.177.4"
+      }
+    ],
+    "excluded": {}
+  },
+  "machine": {
+    "processor": "Apple M4",
+    "memory_gb": 16,
+    "system": "darwin 27 arm64",
+    "docker": "Docker 29.10.1, aarch64, 10 CPUs, 7.7 GiB"
+  },
+  "tooling_commit": "37be698131aebe83dfec6b9e9cb4cfdd76792d6e",
+  "started_at": "2026-12-17T01:49:38.389Z",
+  "finished_at": "2026-12-20T06:02:30.189Z",
+  "repeats": {
+    "terminus-2 2.0.0": 9,
+    "opencode 1.19.6": 10,
+    "pi 1.10.0": 9,
+    "mini-swe-agent 2.4.6": 9,
+    "codex 0.177.4": 10,
+    "monad-native 2f0311c91279096f2737b64240a1f64a83bab4a8": 8
+  },
+  "voids": {
+    "terminus-2 2.0.0": {
+      "server": 2,
+      "load": 1
+    },
+    "opencode 1.19.6": {
+      "server": 1,
+      "load": 2
+    },
+    "codex 0.177.4": {
+      "server": 0,
+      "load": 1
+    }
+  },
+  "dropped": {},
+  "server_errors": {
+    "codex 0.177.4": {
+      "tries": 11,
+      "failed": 270,
+      "refused": 2
+    },
+    "mini-swe-agent 2.4.6": {
+      "tries": 16,
+      "failed": 0,
+      "refused": 16
+    },
+    "terminus-2 2.0.0": {
+      "tries": 4,
+      "failed": 0,
+      "refused": 488
+    },
+    "opencode 1.19.6": {
+      "tries": 2,
+      "failed": 0,
+      "refused": 4
+    },
+    "pi 1.10.0": {
+      "tries": 1,
+      "failed": 0,
+      "refused": 1
+    }
+  },
+  "repairs": []
+}
