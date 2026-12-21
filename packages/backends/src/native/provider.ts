@@ -143,6 +143,11 @@ export function configuredNativeBackends(env: Env): Array<{ id: string; model: s
   return found;
 }
 
+/** Where a provider's key goes; undefined for an openai-compatible one without an address. */
+function baseUrlOf(provider: NativeSpec["provider"], config: ProvidersConfig): string | undefined {
+  return config.providers?.[provider]?.baseURL ?? (provider === "openai-compatible" ? undefined : DEFAULT_BASE_URL[provider]);
+}
+
 /** A provider's configured keys, the one to use first: the environment wins over the file. */
 function keysOf(provider: NativeSpec["provider"], config: ProvidersConfig, env: Env): string[] {
   const keys = [env[PROVIDER_KEY_VARIABLES[provider]], config.providers?.[provider]?.apiKey];
@@ -152,6 +157,24 @@ function keysOf(provider: NativeSpec["provider"], config: ProvidersConfig, env: 
 /** Every key configured for any provider: what must never be logged or reach a tool. */
 export const configuredKeys = (config: ProvidersConfig, env: Env): string[] =>
   NATIVE_PROVIDERS.flatMap((name) => keysOf(name, config, env));
+
+/**
+ * A server on this computer that wants no key is often given an ordinary word for one ("ollama", "EMPTY",
+ * "not-needed"): letters in one case, under 16 with their separators. Anything else is a key.
+ */
+const isPlaceholder = (key: string) =>
+  key.length < 16 && !key.startsWith("sk-") && key.split(/[-_ ]/).every((word) => /^(\p{Lu}?\p{Ll}*|\p{Lu}+)$/u.test(word));
+
+/**
+ * The configured keys that no text of a mixed turn may hold. A placeholder protects nothing, and as a secret it would
+ * block or black out ordinary text; a key that goes to another machine is never taken for one, whatever it looks like.
+ */
+export const secretKeys = (config: ProvidersConfig, env: Env): string[] =>
+  NATIVE_PROVIDERS.flatMap((name) => {
+    const address = baseUrlOf(name, config);
+    const local = address === undefined || isLoopbackUrl(address);
+    return keysOf(name, config, env).filter((key) => !(local && isPlaceholder(key)));
+  });
 
 /**
  * Why monadd may not use the base URL an id names, or undefined when it may. Any client can send an id, and
@@ -193,7 +216,7 @@ export function buildNativeModel(
   const { provider } = spec;
   const path = providersPath(env);
   const compatible = provider === "openai-compatible";
-  const configured = config.providers?.[provider]?.baseURL ?? (compatible ? undefined : DEFAULT_BASE_URL[provider]);
+  const configured = baseUrlOf(provider, config);
   const baseURL = spec.baseURL ?? configured;
   const apiKey = baseURL === configured ? keysOf(provider, config, env)[0] : undefined;
   const refusal = options.idBaseUrl === "any" ? undefined : idBaseUrlRefusal(spec, env, config);

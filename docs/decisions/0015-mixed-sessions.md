@@ -40,8 +40,9 @@ models without one provider quietly getting what was meant for another?
 **What a model never gets:** earlier turns, their instructions, the names of the other models, another provider's
 key, the folder or the name of the project that labels the session, the scope's label, the session's id, and a
 model's thoughts, which are not even kept. An instruction, an excerpt or a role that holds a configured API key is
-refused, and one in an answer is blacked out before it is stored. A key that is an ordinary word of under 16 letters
-is not a secret (local servers are given "ollama" or "not-needed").
+refused, and one in an answer is blacked out before it is stored. The exception is a placeholder for a server on this
+computer ("ollama", "not-needed"): letters in one case, under 16 and without `sk-`. A key that goes to another machine
+is always a secret, whatever it looks like.
 
 A loopback address is only the first hop: a router there can pass the text to another machine. The preview says
 "loopback" or "remote", and the owner can give the alias a label for the machines behind it. monad cannot check

@@ -10,11 +10,11 @@ import { APICallError } from "ai";
 import { z } from "zod";
 import {
   buildNativeModel,
-  configuredKeys,
   loadProvidersConfig,
   nativeProviderFetch,
   optionName,
   type ProvidersConfig,
+  secretKeys,
 } from "./provider.ts";
 
 const TURN_TIMEOUT_MS = 120_000;
@@ -32,13 +32,6 @@ type Env = Record<string, string | undefined>;
 function tokenCount(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
-
-/**
- * A server that wants no key is often given an ordinary word for one ("ollama", "EMPTY", "not-needed"). It protects
- * nothing, and as a secret it would block or black out ordinary text. A word here is letters in one case, under 16
- * with its separators; anything else is a key.
- */
-const isSecret = (key: string) => key.length > 15 || !key.split(/[-_ ]/).every((word) => /^(\p{Lu}?\p{Ll}*|\p{Lu}+)$/u.test(word));
 
 const AliasSchema = z.union([
   z.string().max(512),
@@ -60,7 +53,7 @@ export function createMixedResolver(env: Env, request?: typeof fetch, timeoutMs 
       destinations = new Map();
       const aliases = z.record(z.string(), z.unknown()).safeParse(config.mixedModels ?? {});
       if (!aliases.success) destinations.set("", { reason: "mixedModels must map names to native models" });
-      const secrets = configuredKeys(config, env).filter(isSecret).map((key) => JSON.stringify(key).slice(1, -1));
+      const secrets = secretKeys(config, env).map((key) => JSON.stringify(key).slice(1, -1));
       const holdsKey = (item: unknown) => secrets.some((key) => JSON.stringify(item).includes(key));
       for (const [alias, value] of Object.entries(aliases.data ?? {})) {
         // Another alias may be available even if this one cannot be used.
@@ -115,11 +108,11 @@ function buildDestination(
   if (endpoint?.startsWith("http:") && !isLoopbackUrl(endpoint)) {
     throw new Error("its endpoint needs https or a loopback address");
   }
-  const { model, settings, ...built } = buildNativeModel(spec, config, env, {
+  const { model, settings } = buildNativeModel(spec, config, env, {
     idBaseUrl: "loopback-or-configured",
     fetch: boundedFetch(request ?? nativeProviderFetch, spec.provider !== "anthropic"),
   });
-  const secrets = built.secrets.filter(isSecret);
+  const secrets = secretKeys(config, env);
   if (model.specificationVersion !== "v4" || spec.model.includes("://") || /\p{Bidi_Control}/u.test(spec.model)) {
     throw new Error("its model's name cannot be shown safely");
   }

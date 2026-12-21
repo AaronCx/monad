@@ -503,7 +503,7 @@ test("a placeholder key that is an ordinary word blocks and hides nothing, and a
     expect(requests.at(-1)?.authorization).toBe(`Bearer ${word}`);
     expect((await turn(id, { ...draft, destination: word, text: HOSTED_KEY })).status).toBe(400);
   }
-  for (const key of ["zx17", "aBcDefGh", "pass1234", "correcthorsebatterystaple"]) {
+  for (const key of ["zx17", "aBcDefGh", "pass1234", "correcthorsebatterystaple", "sk-hgfdkjtrewq"]) {
     writeConfig({
       providers: { "openai-compatible": { baseURL: LOCAL, apiKey: key } },
       mixedModels: { local: "native:openai-compatible/local-fixture" },
@@ -511,6 +511,25 @@ test("a placeholder key that is an ordinary word blocks and hides nothing, and a
     sessions = open();
     expect((await turn(await start(), { ...draft, text: `Use ${key}.` })).body.error).toBe("mixed input contains a configured API key");
   }
+});
+
+test.each([
+  ["openai-compatible", { baseURL: GATEWAY }],
+  ["openai", {}], // The vendor's own address.
+  ["anthropic", { baseURL: GATEWAY }],
+])("a key of %s that goes to another machine is a secret also when it looks like a word", async (provider, entry) => {
+  const key = "qwzxvkjhpltrnm";
+  writeConfig({
+    providers: { [provider]: { ...entry, apiKey: key } },
+    mixedModels: { local: `native:openai-compatible/local-fixture@${LOCAL}`, [key]: `native:openai-compatible/other@${LOCAL}` },
+  });
+  sessions = open();
+  const id = await start();
+  expect((await turn(id, { ...draft, text: `Use ${key}.` })).body.error).toBe("mixed input contains a configured API key");
+  reply = () => result(`Use ${key}.`);
+  expect((await turn(id, draft)).body.text).toBe("Use [redacted].");
+  expect(resolver.unavailable()).toEqual([{ name: undefined, reason: "it holds a configured API key" }]);
+  expect(requests).toHaveLength(1);
 });
 
 test("redaction cannot expand a successful answer beyond the preview and receipt limit", async () => {

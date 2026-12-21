@@ -32,9 +32,11 @@ an address without https) stops neither the other aliases nor ordinary native se
 aliases that work. Names have 1 to 64 letters, digits, `-` and `_`, and start with a letter or a digit.
 
 A configured API key never goes along in a turn's text: an instruction, excerpt or role that holds one
-is refused, and one in an answer is replaced by `[redacted]`. A key that is an ordinary word of under
-16 letters, such as the `ollama` or `not-needed` that a local server is given, is no secret and is
-left alone.
+is refused, and one in an answer is replaced by `[redacted]`. Only a placeholder is left alone, such
+as the `ollama` or `not-needed` that a local server is given: letters in one case, under 16 and
+without `sk-`, for a provider whose address is on this computer. A password of that kind for a local
+server is not protected. For a provider on another machine every key is, a placeholder too, so leave
+out the key of a gateway that wants none.
 
 A Monad from before mixed sessions refuses a `providers.json` with `mixedModels` whole, so its native
 sessions do not start. Take the map out before you go back to one.
