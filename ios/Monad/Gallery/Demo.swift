@@ -113,6 +113,20 @@ final class Demo {
         await studio.set(
             projects: [Project(id: "atlas", name: "atlas", branch: "main", lastSessionAt: "2"), Project(id: "harbor-api", name: "harbor-api", branch: "retry-uploads", lastSessionAt: "1")],
             usage: Self.usage, limits: Self.limits)
+        if UserDefaults.standard.bool(forKey: "waitingDemo") {
+            let waiting = await studio.tell("Waiting in fix mode", mode: .fix, pinned: true)
+            sessions["waiting"] = waiting
+            await studio.setQueueSample(in: waiting, signatures: true, held: true, rows: [
+                (id: "before", text: "Draft the outline", recorded: false),
+                (id: "after", text: "Review the draft", recorded: true),
+            ])
+            let older = await tower.tell("Older queue", mode: .fix, pinned: true)
+            sessions["older"] = older
+            await tower.setQueueSample(in: older, signatures: false, held: true, rows: [(id: "legacy", text: "Check the index", recorded: false)])
+            let paused = await studio.tell("Paused queue", pinned: true)
+            sessions["paused"] = paused
+            await studio.setQueueSample(in: paused, signatures: true, held: true, rows: [(id: "signed", text: "Check the version", recorded: true)])
+        }
         await app.load()
         for machine in [studio, tower, attic] where names.contains(machine.name) {
             let key = SoftwareKey()
@@ -238,7 +252,14 @@ struct DemoScreen: View {
             .onChange(of: phase) { _, now in
                 switch now {
                 case .active: Task { await demo.app.becomeActive() }
-                case .background: Task { await demo.app.becomeInactive() }
+                case .background:
+                    Task {
+                        await demo.app.becomeInactive()
+                        // Only the queue walkthrough changes its sample while the app is away.
+                        if let session = demo.sessions["waiting"] {
+                            await demo.studio.setQueueSample(in: session, signatures: true, held: false, rows: [])
+                        }
+                    }
                 default: break
                 }
             }

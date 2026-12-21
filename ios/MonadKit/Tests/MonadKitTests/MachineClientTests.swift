@@ -39,12 +39,131 @@ final class Counter: Transport, @unchecked Sendable {
     static let nonce = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
     static let other = "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA"
     static let session = #"{"id":"s1","title":"t","project":{"id":"p","name":"app"},"backend":"claude-acp","mode":"fix","state":"a_new_state","openQuestions":0,"createdAt":"","lastActiveAt":"2026-12-16T20:00:00Z","pinned":false,"archived":false,"writable":true,"lastSeq":7,"later":"ignored"}"#
+    static let queueSession = "85634238-b5c4-48d4-be6e-dc13d6b51383"
 
     let key = SoftwareKey()
 
     private func client(_ transport: some Transport) throws -> MachineClient {
         let credentials = Credentials(machineId: Self.machine, address: "https://mac.example.ts.net:7332", deviceId: Self.device, token: "mnd_secret")
         return try #require(MachineClient(credentials, key: key, transport: transport))
+    }
+
+    private func queueResponse(_ prompts: String = "", session: String = MachineClientTests.queueSession, held: Bool = false) -> String {
+        #"{"sessionId":"\#(session)","held":\#(held),"prompts":[\#(prompts)]}"#
+    }
+
+    @Test func readsOrderedQueueWithSignatureStatusAndBoundedPreviews() async throws {
+        let prefix = String(repeating: "e\u{0301}", count: 99)
+        let response = queueResponse(#"""
+            {"id":"Second_2","text":"\#(prefix)\u202E!omitted text","queuedAt":"","deviceId":"omitted device","signatureRecorded":true},
+            {"id":"first-1","text":"literal \\u{202E}","queuedAt":"","deviceId":null,"signatureRecorded":false}
+            """#, held: true)
+        let counter = Counter((200, response))
+        let queue = try await client(counter).queue(in: Self.queueSession, signatures: true)
+        #expect(queue.held)
+        #expect(queue.prompts.map(\.id) == ["Second_2", "first-1"])
+        #expect(queue.prompts.map(\.signatureRecorded) == [true, false])
+        #expect(queue.prompts.map(\.preview) == [prefix + #"\u{202E}! [truncated]"#, #"literal \u{5C}u{202E}"#])
+        #expect(!String(reflecting: queue).contains("omitted"))
+
+        #expect(counter.requests.count == 1)
+        let request = try #require(counter.requests.first)
+        #expect(request.url?.path() == "/app/v1/sessions/\(Self.queueSession)/queue")
+        #expect(request.url?.query() == "signatures=true")
+        #expect(request.httpMethod == "GET")
+        #expect(request.httpBody == nil)
+        #expect(request.value(forHTTPHeaderField: "Monad-Nonce") == nil)
+        #expect(request.value(forHTTPHeaderField: "Monad-Signature") == nil)
+    }
+
+    @Test func legacyQueueKeepsSignatureStatusUnknown() async throws {
+        let response = queueResponse(#"""
+            {"id":"unsigned","text":"first","queuedAt":"","deviceId":null},
+            {"id":"unexpected","text":"second","queuedAt":"","deviceId":null,"signatureRecorded":true}
+            """#)
+        let counter = Counter((200, response), (200, queueResponse()))
+        let client = try client(counter)
+        let queue = try await client.queue(in: Self.queueSession, signatures: false)
+        #expect(queue.prompts.map(\.signatureRecorded) == [nil, nil])
+        let empty = try await client.queue(in: Self.queueSession, signatures: false)
+        #expect(!empty.held)
+        #expect(empty.prompts.isEmpty)
+        #expect(counter.requests.map(\.httpMethod) == ["GET", "GET"])
+        #expect(counter.requests.map { $0.url?.absoluteString } == Array(
+            repeating: "https://mac.example.ts.net:7332/app/v1/sessions/\(Self.queueSession)/queue", count: 2))
+    }
+
+    @Test func acceptsQueueAtTheDisplayAndRowLimits() async throws {
+        let text = String(repeating: "💬", count: 200)
+        let idPrefix = String(repeating: "a", count: 62)
+        let ids = (10..<30).map { "\(idPrefix)\($0)" }
+        let rows = ids.map { id in
+            #"{"id":"\#(id)","text":"\#(text)","queuedAt":"","deviceId":null,"signatureRecorded":false}"#
+        }
+        let counter = Counter((200, queueResponse(rows.joined(separator: ","))))
+        let queue = try await client(counter).queue(in: Self.queueSession, signatures: true)
+        #expect(queue.prompts.map(\.id) == ids)
+        #expect(queue.prompts.map(\.preview) == Array(repeating: text, count: 20))
+    }
+
+    @Test func rejectsMalformedQueueAndDoesNotFallBack() async throws {
+        let row = #"{"id":"valid","text":"private queue text","queuedAt":"","deviceId":null,"signatureRecorded":false}"#
+        let invalid = [
+            "not JSON",
+            "[]",
+            queueResponse(row, session: Self.machine),
+            queueResponse(row, session: Self.queueSession.uppercased()),
+            queueResponse(row).replacing(#""held":false"#, with: #""held":0"#),
+            queueResponse(row).replacing(#""prompts":["#, with: #""later":["#),
+            queueResponse(row).replacing(#""text":"private queue text","#, with: ""),
+            queueResponse(row).replacing(#""deviceId":null,"#, with: ""),
+            queueResponse(row).replacing(#""deviceId":null"#, with: #""deviceId":false"#),
+            queueResponse(row).replacing(#""queuedAt":"""#, with: #""queuedAt":null"#),
+            queueResponse(row).replacing(#","signatureRecorded":false"#, with: ""),
+            queueResponse(row).replacing(#""signatureRecorded":false"#, with: #""signatureRecorded":"false""#),
+            queueResponse(row).replacing(#""signatureRecorded":false"#, with: #""signatureRecorded":0"#),
+            queueResponse(row).replacing(#""signatureRecorded":false"#, with: #""signatureRecorded":null"#),
+            queueResponse(row).replacing(#""valid""#, with: #""""#),
+            queueResponse(row).replacing(#""valid""#, with: #""valid\n""#),
+            queueResponse(row).replacing(#""valid""#, with: #""valid.1""#),
+            queueResponse(row).replacing(#""valid""#, with: #""\u212A""#),
+            queueResponse(row).replacing("valid", with: String(repeating: "a", count: 65)),
+            queueResponse("\(row),\(row)"),
+            queueResponse((0...20).map { row.replacing("valid", with: "prompt-\($0)") }.joined(separator: ",")),
+        ]
+        for response in invalid {
+            let counter = Counter((200, response), (200, queueResponse()))
+            await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) {
+                try await client(counter).queue(in: Self.queueSession, signatures: true)
+            }
+            #expect(counter.requests.count == 1)
+            #expect(counter.requests.first?.url?.query() == "signatures=true")
+        }
+    }
+
+    @Test func queueRequiresARealSessionIdBeforeSending() async throws {
+        let counter = Counter()
+        let client = try client(counter)
+        await #expect(throws: MachineFailure.unreadable("Invalid waiting queue session.")) {
+            try await client.queue(in: "s1/queue", signatures: false)
+        }
+        #expect(counter.requests.isEmpty)
+    }
+
+    @Test func refusedQueueDoesNotExposeResponseTextOrFallBack() async throws {
+        let counter = Counter(
+            (403, #"{"error":{"code":"private queue text","message":"private queue text"}}"#),
+            (401, #"{"error":{"code":"unauthorized","message":"private queue text"}}"#)
+        )
+        let client = try client(counter)
+        await #expect(throws: MachineFailure.refused(status: 403, code: "http_403", message: HTTPURLResponse.localizedString(forStatusCode: 403))) {
+            try await client.queue(in: Self.queueSession, signatures: true)
+        }
+        #expect(counter.requests.count == 1)
+        await #expect(throws: MachineFailure.unpaired) {
+            try await client.queue(in: Self.queueSession, signatures: true)
+        }
+        #expect(counter.requests.count == 2)
     }
 
     /// Checks a request as monadd does, and gives its body.

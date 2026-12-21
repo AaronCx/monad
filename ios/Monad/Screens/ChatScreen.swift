@@ -116,6 +116,7 @@ struct ChatScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { sheet = .session } label: { StateRing(activity, context: (talk.context ?? talk.summary?.context)?.share, name: talk.session, size: 24) }
                     .accessibilityHint("Shows the session")
+                    .accessibilityIdentifier("session.details")
             }
         }
         .sheet(item: $sheet) { sheet in
@@ -324,7 +325,7 @@ struct ChatScreen: View {
                 switch one.state {
                 case .sending, .sent: Text("Sending").foregroundStyle(Look.quiet)
                 case .queued:
-                    Text("Queued. After a stop, sending or taking back a message can resume the queue.").foregroundStyle(Look.quiet)
+                    Text("Queued. See Waiting messages in Session. Sending can resume earlier work. Outside fix mode, taking a message back can too.").foregroundStyle(Look.quiet)
                     Button("Take back") { Task { await talk.takeBack(one.id) } }
                 case .withdrawn:
                     Text("Taken back. Restore when the message field is empty.").foregroundStyle(Look.quiet)
@@ -367,9 +368,14 @@ struct CommandsScreen: View {
 /// What a session is, and what can be done with it.
 struct SessionScreen: View {
     var talk: ConversationModel
-    @State private var title = ""
+    @State private var title: String
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
+
+    init(talk: ConversationModel) {
+        self.talk = talk
+        _title = State(initialValue: talk.summary?.title ?? "")
+    }
 
     var body: some View {
         let use = talk.context ?? talk.summary?.context
@@ -384,8 +390,16 @@ struct SessionScreen: View {
                         if let use, use.size > 0 { Text(verbatim: "\(use.used.formatted()) / \(use.size.formatted())").font(.fact).foregroundStyle(Look.quiet) }
                     }
                 }
+                NavigationLink {
+                    WaitingMessagesScreen(talk: talk).id(ObjectIdentifier(talk))
+                } label: {
+                    Label("Waiting messages", systemImage: "list.bullet")
+                }
+                .buttonStyle(QuietButton())
+                .accessibilityIdentifier("session.waiting")
                 VStack(alignment: .leading, spacing: 0) {
                     TextField("Name", text: $title).foregroundStyle(Look.ink).submitLabel(.done).onSubmit { act { await talk.machine.rename(talk.session, to: title) } }.padding(Look.Gap.large)
+                        .accessibilityIdentifier("session.name")
                     line
                     fact("Computer", talk.machine.name)
                     line
@@ -406,7 +420,6 @@ struct SessionScreen: View {
         }
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle("Session").navigationBarTitleDisplayMode(.inline).closeButton()
-        .onAppear { title = talk.summary?.title ?? "" }
     }
 
     private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }

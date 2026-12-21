@@ -229,6 +229,11 @@ It connects to paired computers over HTTPS inside your Tailscale network.
 | **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer and a project or **No project**. Check the model, backend and permissions before **Start**. Send or queue messages and stop the current turn. |
 | **Mixed sessions** | Choose a paired computer and tap **Start mixed session**. Check the destination and role, then enter an instruction for each turn. Review the outgoing text, approve a handoff, follow replies and reported token counts, or stop a specific turn. |
 
+In an ordinary conversation, tap the session ring, then
+**[Waiting messages](ios/README.md#waiting-messages)**. See the first message and the ones
+behind it in queue order. In fix mode, a message with no signature on record cannot start.
+Older computers may lack that information. This read-only view does not release a hold.
+
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. If a computer refuses access,
 you can still read saved ordinary messages. Check your Tailscale login and tap **Retry pairing**

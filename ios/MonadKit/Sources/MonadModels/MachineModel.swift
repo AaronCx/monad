@@ -58,6 +58,10 @@ public final class MachineModel: Identifiable {
     public let isKeyGone: Bool
     public private(set) var reach = Reach.connecting
     private(set) var accessGeneration = UUID()
+    /// A reconnect has no queue event for a queue that emptied while we were away.
+    private var machineFeedOpen = false
+    private var queueVerification: UUID?
+    var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
     private(set) var mixedGeneration = UUID()
     private var ended = false
     /// Newest first.
@@ -126,6 +130,8 @@ public final class MachineModel: Identifiable {
     }
 
     public func stop() async {
+        machineFeedOpen = false
+        queueVerification = nil
         let loop = loop
         self.loop = nil
         loop?.cancel()
@@ -166,11 +172,18 @@ public final class MachineModel: Identifiable {
             case .opened:
                 // What changes while this is read waits in the stream, so it is applied after.
                 await refresh()
+                // A refresh shared across a reconnect can already have verified this pairing.
+                // Always give the new feed a fresh read identity, even in that case.
+                if !Task.isCancelled, !ended, reach != .unpaired {
+                    if queueVerification != nil { queueVerification = UUID() }
+                    machineFeedOpen = true
+                }
             case .event(let event):
                 guard let event = try? MachineEvent(event) else { continue }
                 await take(event)
-            case .lost(let failure, _): lose(failure)
-            case .ended(let failure): lose(failure)
+            case .lost(let failure, _), .ended(let failure):
+                machineFeedOpen = false
+                lose(failure)
             }
         }
     }
@@ -179,6 +192,8 @@ public final class MachineModel: Identifiable {
         guard !ended, reach != .unpaired else { return }
         lastFailure = failure
         if failure == .unpaired {
+            machineFeedOpen = false
+            queueVerification = nil
             losing?.cancel()
             losing = nil
             accessGeneration = UUID()
@@ -223,6 +238,7 @@ public final class MachineModel: Identifiable {
     }
 
     private func read() async {
+        queueVerification = nil
         meanwhile = []
         defer { refreshing = nil }
         do {
@@ -230,6 +246,8 @@ public final class MachineModel: Identifiable {
             guard !Task.isCancelled, !ended, reach != .unpaired else { return }
             if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
             self.info = info
+            // The feed and the verified machine info suffice. The list of questions may fail separately.
+            queueVerification = UUID()
             if !info.name.isEmpty, info.name != ownName {
                 ownName = info.name
                 renamed()
@@ -289,6 +307,10 @@ public final class MachineModel: Identifiable {
 
     private func take(_ event: MachineEvent) async {
         found()
+        if case .queue(let session) = event {
+            conversations[session]?.model?.queueChanged()
+            return
+        }
         if refreshing != nil { meanwhile.append(event) }
         apply(event)
         await keep(event)
@@ -309,6 +331,7 @@ public final class MachineModel: Identifiable {
         case .session(let summary):
             put(summary)
         case .sessionGone(let id):
+            conversations[id]?.model?.queueChanged()
             sessions.removeAll { $0.id == id }
             questions.removeAll { $0.sessionId == id }
         case .question(let question):
@@ -320,7 +343,7 @@ public final class MachineModel: Identifiable {
                 lastSettlement = (identity(question), by)
             }
             questions.removeAll { $0.key == key }
-        case .other:
+        case .queue, .other:
             break
         }
     }

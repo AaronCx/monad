@@ -33,11 +33,34 @@ If a computer refuses access, its search results disappear. You can still read t
 messages saved on the phone. Check your Tailscale login, select that computer and tap
 **Retry pairing** to reconnect. A retry does not resend a failed message.
 
-A message can queue behind a running turn. **Stop** can leave that queue on hold. Sending a
-new message or taking one back can resume other queued work. Check the conversation before
-retrying an uncertain send. Ordinary permission requests still need attention on the computer.
+Check the conversation before retrying an uncertain send. Ordinary permission requests still
+need attention on the computer.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
 Their ordinary host routes are still pending.
+
+## Waiting messages
+
+In an ordinary conversation, tap the session ring at the top right, then **Waiting messages**.
+The phone reads that session’s queue from the paired computer. The first message is at the top.
+Each row shows the message ID and a preview of up to 200 Unicode scalars with hidden characters
+escaped. Long previews may be clipped on screen. Tap **Refresh** to check again.
+
+On a computer advertising `queue-signatures-v1`, **No signature recorded** means the computer
+has none on file for this send. This includes older entries without a record. In fix mode,
+such a message cannot start when it reaches the front. Later messages wait behind it.
+**Signature recorded** applies only to that send and grants no other permission. With only
+`prompt-v1`, the phone reads the older queue and shows **Signature status unavailable**.
+An unavailable queue or a failed read does not mean the queue is empty.
+
+**On hold** describes the whole queue. A stop, an error or a restart can also leave it on
+hold. The computer does not report why. This view only reads the queue while open and active.
+It never sends a message or releases a hold. Sending a new message can restart earlier work.
+Outside fix mode, taking a message back can do that too. In fix mode the phone needs a signed
+send to resume a held queue. Withdrawal alone does not resume it.
+
+In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Waiting in fix mode**,
+**Older queue** or **Paused queue** for synthetic examples. The first queue empties when the
+demo enters the background.
 
 ## Reading a permission card
 

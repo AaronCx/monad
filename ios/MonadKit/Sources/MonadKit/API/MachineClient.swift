@@ -254,6 +254,21 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         try await get("sessions/\(segment(id))")
     }
 
+    /// The messages waiting to run in this session, in the machine's queue order.
+    public func queue(in session: String, signatures: Bool) async throws(MachineFailure) -> WaitingQueue {
+        guard UUID(uuidString: session) != nil else { throw .unreadable("Invalid waiting queue session.") }
+        do {
+            let wire: JSONValue = try await get("sessions/\(segment(session))/queue", ["signatures": signatures ? "true" : nil])
+            return try WaitingQueue.read(wire, session: session, signatures: signatures)
+        } catch .refused(let status, _, _) {
+            throw .refused(status: status, code: "http_\(status)", message: HTTPURLResponse.localizedString(forStatusCode: status))
+        } catch .unreachable {
+            throw .unreachable("Could not load the waiting queue.")
+        } catch .unreadable {
+            throw .unreadable("Invalid waiting queue response.")
+        }
+    }
+
     /// The events before a number, or the newest ones without one. At least `limit` of them, if there are as many,
     /// because a page starts where a turn does.
     public func events(of session: String, before seq: Int64? = nil, limit: Int = 300) async throws(MachineFailure) -> EventPage {

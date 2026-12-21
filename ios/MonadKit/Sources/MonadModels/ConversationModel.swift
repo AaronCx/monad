@@ -67,7 +67,14 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var isEnded = false
     @ObservationIgnored private var isLoadingOlder = false
     /// How many screens show it. When the phone is folded or unfolded, the new one is there before the old one goes.
-    @ObservationIgnored private var screens = 0
+    private var screens = 0
+    private(set) var queueRevision = UUID()
+
+    func queueChanged() { queueRevision = UUID() }
+
+    var canReadQueue: Bool {
+        screens > 0 && !isEnded && link == .live && summary?.id == session && summary?.state != .closed
+    }
 
     init(session: String, machine: MachineModel, backoff: Backoff) {
         self.session = session
@@ -150,6 +157,7 @@ public final class ConversationModel: Identifiable {
     public func close() async {
         screens = max(0, screens - 1)
         guard screens == 0 else { return }
+        queueChanged()
         stopFeed()
         link = .connecting
         await stopping?.value
@@ -201,7 +209,9 @@ public final class ConversationModel: Identifiable {
         case .connected:
             link = .live
             problem = nil
-        case .disconnected(let failure, _): link = .lost(Words.of(failure, machine.name))
+        case .disconnected(let failure, _):
+            queueChanged()
+            link = .lost(Words.of(failure, machine.name))
         case .ended(let failure): link = .ended(Words.of(failure, machine.name))
         }
     }

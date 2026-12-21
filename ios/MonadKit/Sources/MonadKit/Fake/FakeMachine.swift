@@ -22,6 +22,11 @@ public actor FakeMachine: Transport {
         public var log: [LogEvent] = []
     }
 
+    private struct QueueSample {
+        let held: Bool
+        let rows: [(id: String, text: String, recorded: Bool, queuedAt: String)]
+    }
+
     public nonisolated let id: String
     public nonisolated let name: String
     public nonisolated let address: String
@@ -33,6 +38,8 @@ public actor FakeMachine: Transport {
     private var turns: [String: Task<Void, Never>] = [:]
     private var queued: [String: [NewPrompt]] = [:]
     private var heldQueues: Set<String> = []
+    private var queueSampleSignatures: Bool?
+    private var queueSamples: [String: QueueSample] = [:]
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
     private var seq: Int64 = 0
     private var clock: Int64 = 0
@@ -158,6 +165,19 @@ public actor FakeMachine: Transport {
     public func set(state: SessionSummary.State, of session: String) {
         talks[session]?.summary.state = state
         announce(session)
+    }
+
+    /// Provides a read-only queue for tests and the demo.
+    public func setQueueSample(in session: String, signatures: Bool, held: Bool, rows: [(id: String, text: String, recorded: Bool)]) {
+        let sample = QueueSample(held: held, rows: rows.map { ($0.id, $0.text, $0.recorded, tick()) })
+        queueSampleSignatures = signatures
+        queueSamples[session] = sample
+        let event = frame("queue", [
+            "sessionId": .string(session),
+            "held": .bool(held),
+            "prompts": .array(sample.rows.map { ["id": .string($0.id), "queuedAt": .string($0.queuedAt)] }),
+        ])
+        for out in watchers.values { out.yield(event) }
     }
 
     public func add(_ event: LogEvent.Kind, _ payload: JSONValue, to session: String) {
@@ -311,7 +331,11 @@ public actor FakeMachine: Transport {
         switch (method, path.first ?? "", path.count) {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
-            let capabilities: [JSONValue] = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"])
+            var capabilities: [JSONValue] = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"])
+            if let signatures = queueSampleSignatures {
+                capabilities.append("prompt-v1")
+                if signatures { capabilities.append("queue-signatures-v1") }
+            }
             return (
                 200,
                 [
@@ -367,6 +391,20 @@ public actor FakeMachine: Transport {
                 var from = max(0, known.count - limit)
                 while from > 0, known[from].kind != .prompt { from -= 1 }
                 return (200, ["events": value(Array(known[from...])), "isFirst": .bool(from == 0), "startsInTurn": false])
+            case ("GET", "queue", 3):
+                guard let signatures = queueSampleSignatures else { return nothing }
+                let fields = query(request)
+                let includeSignatures = signatures && fields == ["signatures": "true"]
+                guard fields.isEmpty || includeSignatures else { return (400, Self.refusal("invalid_request", "Unsupported queue query.")) }
+                let sample = queueSamples[id] ?? QueueSample(held: false, rows: [])
+                let prompts = sample.rows.map { row -> JSONValue in
+                    var fields: [String: JSONValue] = [
+                        "id": .string(row.id), "text": .string(row.text), "queuedAt": .string(row.queuedAt), "deviceId": .null,
+                    ]
+                    if includeSignatures { fields["signatureRecorded"] = .bool(row.recorded) }
+                    return .object(fields)
+                }
+                return (200, ["sessionId": .string(id), "held": .bool(sample.held), "prompts": .array(prompts)])
             case ("POST", "prompt", 3):
                 let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
                 if talk.summary.mode == .fix { return signed { submit(prompt, in: id) } }
