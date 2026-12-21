@@ -118,6 +118,7 @@ The app listener, and nothing else:
 | `POST /app/v1/sessions` | device+signature | Start a session (milestone 3b) |
 | `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b) |
 | `GET /app/v1/sessions/:id/queue` | device | The messages that wait for the turn to end (milestone 3b) |
+| `GET /app/v1/sessions/:id/queue?signatures=true` | device | The same queue with a signature flag per message (`queue-signatures-v1`) |
 | `DELETE /app/v1/sessions/:id/queue/:promptId` | device | Take a waiting message back (milestone 3b) |
 | `POST /app/v1/sessions/:id/cancel` | device | End the running turn (milestone 3b) |
 | `POST /app/v1/sessions/:id/close` | device | Close the session, where the phone may write (milestone 3b) |
@@ -126,8 +127,9 @@ The two pairing routes exist only while a pairing is live and are 404 otherwise.
 answers `{id, name, platform, version, capabilities, backends}`: the machine id, the name from `app.json` or the host
 name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`, `stream-v1`,
 `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b `start-v1`,
-`prompt-v1` and `projects-v1`) so that an app can ask an older monadd what it has; and since milestone 3b the
-backends it starts sessions with (section "Writing"). Nothing about accounts, paths or sessions.
+`prompt-v1` and `projects-v1`, and for queue inspection `queue-signatures-v1`) so that an app can ask an older
+monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing").
+Nothing about accounts, paths or sessions.
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
 
@@ -476,10 +478,10 @@ turn has ended well. One sent or taken back after a cancel, while the cancelled 
 too, and the queue goes on once the turn has ended. In fix mode only a signed act is the person's decision: the
 phone takes a message back without a signature, so there only a signed message lets a held queue go on.
 
-Every waiting message is judged again as it is about to start, not only when it arrived: one that was not signed
+Every waiting message is judged again as it is about to start. One with no signature on record
 never starts while the session is in fix mode (it may have waited while the session was interactive), and one in a
 folder where the phone may no longer write does not start either (`Projects.writable`, asked then). Either holds
-the queue, which the machine stream says (`held: true`), so the phone shows the messages waiting for the person,
+the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for the person,
 who takes them back (in fix mode, and then sends a signed message), or has the folder registered again and sends
 something. A revoked device's waiting messages are taken back in the step of the revocation, before it answers,
 and one that still comes up at its turn is taken back then: the machine stream says each as a change of the queue,
@@ -491,6 +493,19 @@ says every change of a queue at once, as `queue` with `{sessionId, held, prompts
 queue that has messages when a stream opens, so a phone sees a held queue there and asks for the texts; the stream
 of a log shows a message only once it starts, as its prompt. A close takes every waiting message back. The ACP path
 does not queue: a second prompt during a turn is refused as before.
+
+**Reading signature records.** A paired client that sees `queue-signatures-v1` in the machine's capabilities
+can request `GET /app/v1/sessions/:id/queue?signatures=true`. This returns the same fields, oldest first, with
+a required boolean `signatureRecorded` on each prompt (`QueueWithSignaturesSchema`). It reads `prompt_queue.signed`
+alongside that message. A signed retry of the same id does not change the original record. A false value means
+there is no signature on record, including for messages stored before the column existed. A true value applies
+only to that send. It grants no other permission and does not say that the message can start.
+
+The check runs when a message reaches the front of the queue. The flag cannot explain why a queue is
+currently held. Even a queue of signed messages can be held after a cancel. Reading never releases a queue.
+The plain GET and successful DELETE keep `QueueSchema`. The snapshot and live `queue` events keep `QueueNewsSchema`.
+A client should repeat the opted-in GET on changes and identify messages by session and prompt id. Without the
+capability, use plain GET and show signature status as unknown.
 
 **Cancel and close.** `POST .../cancel {}` ends the running turn, a question open in it included, which is settled
 as a cancel settles it, and holds the queue; it works on every session a phone reads, because it only stops, and

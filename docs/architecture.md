@@ -370,8 +370,11 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   without their paths), `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy or a plain
   chat; Claude or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message
   with an id of the phone's making, signed when the session is in fix mode at that moment), `GET` and `DELETE
-  /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` and `/close`. A phone writes
-  only where `Projects.writable` says, at the time of each write: a registered folder, a copy monadd made of one,
+  /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` and `/close`. With the
+  `queue-signatures-v1` capability, only the queue GET accepts `?signatures=true` to include each waiting
+  message's stored signature flag. The machine stream's queue events still carry only the session id,
+  hold flag, message ids and times. A phone writes only where `Projects.writable` permits it at the time
+  of each write, in a registered folder, a copy monadd made of one,
   or a chat's folder (`packages/engine/src/projects.ts`).
 - With `MONAD_APP_MIXED=1` the machine advertises `mixed-v1`. A paired phone reads
   `GET /app/v1/mixed/destinations`, `GET /app/v1/mixed?before=<id>` and

@@ -18,6 +18,8 @@ import {
   PairRequestSchema,
   PairTokenRequestSchema,
   PromptIdSchema,
+  type QueueQuery,
+  QueueQuerySchema,
   type SearchQuery,
   SearchQuerySchema,
   SessionIdSchema,
@@ -455,9 +457,10 @@ export const APP_ROUTES: readonly AppRoute[] = [
     method: "GET",
     path: "/app/v1/sessions/:id/queue",
     params: { id: "session-id" },
+    query: QueueQuerySchema,
     auth: "device",
     handle(ctx) {
-      answer(ctx, ctx.services.writing.queue(param(ctx, "id")));
+      answer(ctx, ctx.services.writing.queue(param(ctx, "id"), ctx.query as QueueQuery));
     },
   },
   {

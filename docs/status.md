@@ -17,7 +17,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 3b, writing | `app/writing` | reviewed twice, its findings fixed and checked again: see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
 | 6b, the screens | `app/screens` | being built and tested on simulators |
-| 4, 5, 7 to 10 | | not started |
+| 4 | | Queue signature records available through the ordinary session API. Phone display pending. |
+| 5, 7 to 10 | | not started |
 
 ## Milestone 3b: writing
 
@@ -179,8 +180,10 @@ New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packag
   ones: a cancel that came before the vendor had the message was lost, and gc took a copy whose commits were on no
   branch or whose changes git was told not to see. Both are fixed, each with a test that failed before; those two
   fixes have had no other reader.
-- In fix mode, an unsigned message from before holds the queue in front of signed ones, and the phone cannot see
-  which one it is, because the queue does not say what was signed (bar B, with milestone 4).
+- Milestone 4 follow-up (bar B, 2026-12-21). A paired client can now request
+  [signature records](decisions/0014-app-door.md#writing-milestone-3b) to identify a waiting message
+  that cannot start in fix mode. The ordinary phone UI still needs to show this per message and keep
+  status unknown on older hosts. Other holds, including cancellation, remain possible.
 - Never run on Windows or Linux; CI will tell. A Windows short name is tested on a fake file system only.
 - Never run with the real `claude-agent-acp`: its config options are those the research read in 0.117.1, played by
   the fake agent.
