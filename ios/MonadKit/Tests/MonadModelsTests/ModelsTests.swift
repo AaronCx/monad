@@ -811,6 +811,25 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// Nothing went out with a first try that was not confirmed, so there is no earlier one that can have arrived.
+    @Test func aSecondTryAfterOneThatWasNotConfirmed() async throws {
+        struct Cancelled: Error {}
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, _) = try await appWithSomethingBetween(studio) { handle in
+            SlowKey(key: try SoftwareKey(rawRepresentation: handle)) { throw Cancelled() }
+        }
+        let question = try await asks(studio, app)
+        for _ in 0..<2 {
+            _ = await machine.answer(question, yes: true)
+            #expect(app.notice == "Tidy up: \(Words.of(.unsigned(""), "Studio"))")
+        }
+        await studio.answerAtTheComputer(question.question.key, yes: false)
+        try await eventually("settled") { app.questions.isEmpty }
+        _ = await machine.answer(question, yes: true)
+        #expect(app.notice == "Tidy up: this was answered already on Studio, so your yes did not count.")
+        await app.end()
+    }
+
     /// Someone at the computer said no, and the news of it is still on its way, so the card can be answered here.
     @Test func aYesThatComesTooLate() async throws {
         let studio = FakeMachine(name: "Studio")
@@ -829,7 +848,7 @@ private struct SlowKey: DeviceKey {
     private static let perhaps = "Tidy up: This was answered already, perhaps by your first try. Check the conversation."
 
     /// The computer took the first yes, and the phone never heard of it. The second one must not say that it did not count.
-    @Test(arguments: ["this", "computer", "Duo"]) func aSecondYesAfterALostReply(by: String) async throws {
+    @Test(arguments: ["this", "Duo"]) func aSecondYesAfterALostReply(by: String) async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         let question = try await asks(studio, app)
@@ -846,13 +865,13 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
-    /// The computer names this phone, though this run of the app knows nothing of a first try.
-    @Test(arguments: ["this", "Duo"]) func anAnswerThatThisPhoneGaveBefore(by: String) async throws {
+    /// The computer says that it was this phone, though this run of the app knows nothing of a first try.
+    @Test func anAnswerThatThisPhoneGaveBefore() async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         let question = try await asks(studio, app)
         await between.next(
-            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(200, #"{"accepted":false,"by":"\#(by)"}"#))
+            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(200, #"{"accepted":false,"by":"this"}"#))
         #expect(await machine.answer(question, yes: false) == nil)
         #expect(app.notice == Self.perhaps)
         // A note can have gone with the first try or not at all.
@@ -860,9 +879,59 @@ private struct SlowKey: DeviceKey {
         try await eventually("another question") { app.questions.count == 1 }
         let next = app.questions[0]
         await between.next(
-            "POST /sessions/\(next.question.sessionId)/permissions/\(next.question.key)", .says(200, #"{"accepted":false,"by":"\#(by)"}"#))
+            "POST /sessions/\(next.question.sessionId)/permissions/\(next.question.key)", .says(200, #"{"accepted":false,"by":"this"}"#))
         #expect(await machine.answer(next, yes: false, note: "wait") == nil)
         #expect(app.notice == "\(Self.perhaps) Your note may not have arrived.")
+        await app.end()
+    }
+
+    /// iOS calls every phone "iPhone" unless an app may know its name, so the one that was faster can have the name of this one.
+    @Test(arguments: [true, false]) func anotherPhoneOfTheSameNameWasFaster(news: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        if news {
+            let key = SoftwareKey()
+            let other = try #require(MachineClient(await studio.device(named: "Duo", key: key), key: key, transport: FakeNetwork([studio])))
+            let no = try #require(question.card?.reject)
+            _ = try await other.answer(question.question, with: no)
+            try await eventually("settled") { app.questions.isEmpty }
+        } else {
+            await between.next(
+                "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(200, #"{"accepted":false,"by":"Duo"}"#))
+        }
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == "Tidy up: this was answered already by Duo, so your yes did not count.")
+        await app.end()
+    }
+
+    /// The first yes met only Tailscale, and then somebody else was faster. The phone knows who, and not how far its first yes came.
+    @Test(arguments: [("computer", "on Studio"), ("Tablet", "by Tablet")]) func aSecondYesAfterSomebodyElse(by: String, words: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.next(
+            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(502, Between.html),
+            .says(200, #"{"accepted":false,"by":"\#(by)"}"#))
+        _ = await machine.answer(question, yes: true)
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == "Tidy up: this was answered already \(words). Your first try may not have counted. Check the conversation.")
+        await app.end()
+    }
+
+    /// The first yes is still on its way back when the same question is answered once more on another screen. The news of the
+    /// answer names a phone, and that is this one.
+    @Test func aSecondYesWhileTheFirstIsUnderWay() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, _) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await studio.hold("/permissions/\(question.question.key)")
+        let first = Task { await machine.answer(question, yes: true) }
+        try await eventually("the news of it") { await studio.isHolding && app.questions.isEmpty }
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == Self.perhaps)
+        await studio.letGo()
+        _ = await first.value
         await app.end()
     }
 

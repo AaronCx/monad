@@ -437,8 +437,8 @@ public final class MachineModel: Identifiable {
 
     @ObservationIgnored private var lastSettlement: (id: QuestionItem.ID, by: String?)?
     @ObservationIgnored private var outstandingAnswers = 0
-    /// What was answered from here without a clear reply. The computer can have taken it.
-    @ObservationIgnored private var unsure: Set<QuestionItem.ID> = []
+    /// What was answered from here, unless it is known that the answer did not arrive. The computer can have taken it.
+    @ObservationIgnored private var tried: Set<QuestionItem.ID> = []
 
     private func identity(_ question: Question) -> QuestionItem.ID {
         QuestionItem.ID(question, pairing: accessGeneration, computer: name)
@@ -477,16 +477,20 @@ public final class MachineModel: Identifiable {
             if note != nil { notice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
             return nil
         }
-        let isRetry = unsure.contains(item.id)
+        let isRetry = tried.contains(item.id)
         func unsent(_ why: String) -> String { note == nil ? why : "\(Self.sentence(why)) Your note was not sent." }
         /// Whoever reads that nothing was sent would not look whether the earlier try was taken.
         let notThisTry = "This try\(note == nil ? " was" : " and its note were") not sent, but an earlier one may have arrived. Check the conversation."
         let noteInDoubt = note == nil ? "" : " Your note may not have arrived."
         func alreadyAnswered(by: String?) -> String {
-            if by == "this" || by == DeviceName.clean(environment.phoneName) || isRetry {
+            // Another phone can have the same name, so the name of this one means something only when it did try.
+            if by == "this" || isRetry && (by == nil || by == DeviceName.clean(environment.phoneName)) {
                 return "\(item.session): This was answered already, perhaps by your first try. Check the conversation.\(noteInDoubt)"
             }
             let who = by.map { $0 == "computer" || $0 == "human" ? " on \(name)" : " by \($0)" } ?? ""
+            if isRetry {
+                return "\(item.session): this was answered already\(who). Your first try may not have counted. Check the conversation.\(noteInDoubt)"
+            }
             return "\(item.session): this was answered already\(who), so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
         }
         /// The question still waits, and only its computer is not there.
@@ -519,6 +523,7 @@ public final class MachineModel: Identifiable {
             notice = unsent("This question has to be answered on \(name).")
             return notice
         }
+        tried.insert(item.id)
         outstandingAnswers += 1
         defer { if item.id.pairing == accessGeneration { outstandingAnswers -= 1 } }
         do {
@@ -531,6 +536,7 @@ public final class MachineModel: Identifiable {
             notice = alreadyAnswered(by: receipt.by)
             return nil
         } catch {
+            if !isRetry, !Self.mayHaveArrived(error) { tried.remove(item.id) }
             guard item.id.pairing == accessGeneration else {
                 // The pairing was refused meanwhile, which has been said.
                 if let said = notice { notice = said + noteInDoubt }
@@ -550,7 +556,6 @@ public final class MachineModel: Identifiable {
             guard item.id.pairing == accessGeneration else { return nil }
             var words = Words.of(error, name)
             if Self.mayHaveArrived(error) {
-                unsure.insert(item.id)
                 words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
             } else if isRetry, case .unsigned = error {
                 words = "Not confirmed. \(notThisTry)"
