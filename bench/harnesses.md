@@ -129,7 +129,12 @@ full, the run ends. It stops any command after 30 seconds. Both are how it ships
 
 **codex.** Speaks only the Responses API. It gets its own provider entry, because the built-in `openai`
 one tries a WebSocket several times before it falls back. Analytics, feedback and the update check are off. It has no
-setting for the output limit; the proxy adds it.
+setting for the output limit; the proxy adds it. **Known fault, to be mended before the next run with codex:** it does not
+know that the model takes only text. When the model calls its `view_image` tool, codex sends a picture, the
+server answers 500 to that request and to every later one, because the picture stays in the conversation, and
+codex gives up. This ended 7 of its 72 trials in the run of 2026-12-16. codex has a setting for it
+(`features.view_image = false`), which has not been tried here yet. A tool call that is cut at the output limit
+does the same: its broken arguments stay in the conversation. That is codex with this server, and is left alone.
 
 ## Who may have to be left out
 
