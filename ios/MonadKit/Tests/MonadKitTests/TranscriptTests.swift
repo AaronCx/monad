@@ -258,6 +258,10 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         let diff = LineDiff(edit.changes[0])
         #expect((diff.added, diff.removed, diff.hunks.count) == (1, 1, 1))
         #expect(diff.hunks[0].lines.map(\.old) == [4997, 4998, 4999, 5000, nil, 5001, 5002, 5003])
+        // Lines that all end in a carriage return say nothing new, also when a part of them is left out.
+        let pairs = try call(lines.joined(separator: "\r\n") + "\r\n", changed.joined(separator: "\r\n") + "\r\n")
+        let texts = LineDiff(pairs.changes[0], onCard: false).hunks[0].lines.map(\.text)
+        #expect(texts == lines[4996...4999] + ["something else"] + lines[5000...5002])
         // One line without an end, as tools write them.
         let wide = String(repeating: "\u{E9}", count: 100_000)
         let one = try call(wide + "a" + wide, wide + "b" + wide)

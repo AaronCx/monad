@@ -264,11 +264,10 @@ extension FileChange {
         var rest = end
         lines = 0
         while rest > 0, end - rest < 2000 {
-            if a[a.count - rest] == 0x0A {
-                lines += 1
-                if lines > 3 { break }
-            }
+            if a[a.count - rest] == 0x0A { lines += 1 }
             rest -= 1
+            // With its line feed. Without it, the last line would seem to end otherwise than the others.
+            if lines > 3 { break }
         }
         while rest > 0, rest < end, a[a.count - rest] & 0xC0 == 0x80 { rest += 1 }
         var short = self
