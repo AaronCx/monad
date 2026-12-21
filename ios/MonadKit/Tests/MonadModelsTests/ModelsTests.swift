@@ -673,6 +673,119 @@ import Testing
     }
 }
 
+/// Something happens while the person confirms.
+private struct SlowKey: DeviceKey {
+    let key: SoftwareKey
+    let meanwhile: @MainActor @Sendable () async throws -> Void
+    var publicKey: Data { key.publicKey }
+    var kind: String { key.kind }
+
+    func signature(for data: Data, reason: String) async throws -> Data {
+        try await meanwhile()
+        return try await key.signature(for: data, reason: reason)
+    }
+}
+
+/// Answers that do not count, and what the person is told then.
+@MainActor @Suite struct AnswerTests {
+    private static let card: JSONValue = [
+        "title": "x", "folder": "/w", "command": "ls", "choices": [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]],
+    ]
+
+    private func asks(_ studio: FakeMachine, _ app: AppModel) async throws -> QuestionItem {
+        await studio.ask(Self.card, in: studio.tell("Tidy up"))
+        try await eventually("a question") { app.questions.count == 1 }
+        return app.questions[0]
+    }
+
+    private func isOff(_ machine: MachineModel) -> Bool { if case .off = machine.reach { true } else { false } }
+
+    /// The note took its time, and the computer went meanwhile. Nobody answered, and the question still waits.
+    @Test func withoutAConnectionNothingIsSentAndItSaysSo() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        let (machine, question) = (app.machines[0], try await asks(studio, app))
+        await studio.set(isReachable: false)
+        try await eventually("off") { isOff(machine) }
+        #expect(await machine.answer(question, yes: false, note: "use the other folder") == nil)
+        #expect(app.notice == "Tidy up: \(Words.of(.unreachable(""), "Studio")) Nothing was sent. Your note was not sent either.")
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == "Tidy up: \(Words.of(.unreachable(""), "Studio")) Nothing was sent.")
+        #expect(await studio.requests.allSatisfy { !$0.contains("/permissions/") })
+        // It is there again, and so is the question, which can be answered now.
+        await studio.set(isReachable: true)
+        try await eventually("online") { machine.reach == .online && app.questions == [question] }
+        #expect(await machine.answer(question, yes: false, note: "use the other folder") == nil)
+        #expect(app.notice == nil)
+        #expect(await studio.open().isEmpty)
+        await app.end()
+    }
+
+    @Test func aConnectionThatGoesWhileThePersonConfirms() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Tidy up")
+        @MainActor final class Selection { weak var machine: MachineModel? }
+        let selection = Selection()
+        var services = environment([studio])
+        services.key = { handle in
+            SlowKey(key: try SoftwareKey(rawRepresentation: handle)) {
+                await studio.set(isReachable: false)
+                try await eventually("off") { if case .off = selection.machine?.reach { true } else { false } }
+            }
+        }
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        await app.becomeActive()
+        selection.machine = app.machines[0]
+        await studio.ask(Self.card, in: session)
+        try await eventually("a question") { app.questions.count == 1 }
+        #expect(await app.machines[0].answer(app.questions[0], yes: true) == nil)
+        #expect(app.notice == "Tidy up: \(Words.of(.unreachable(""), "Studio")) Nothing was sent.")
+        #expect(await studio.requests.allSatisfy { !$0.contains("/permissions/") })
+        #expect(await studio.open().count == 1)
+        await app.end()
+    }
+
+    /// It went out, and nobody knows how far.
+    @Test func anAnswerWithoutAReplyIsNotSure() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        let path = "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)"
+        await between.next(path, .says(502, Between.html), .says(500, Between.refusal("internal")), .says(403, Between.refusal("not_writable")))
+        _ = await machine.answer(question, yes: false, note: "use the other folder")
+        #expect(app.notice == "Tidy up: \(Words.of(.noMonadd, "Studio")) Not sure whether your answer and your note arrived.")
+        _ = await machine.answer(question, yes: true)
+        #expect(app.notice == "Tidy up: Fixture Not sure whether your answer arrived.")
+        // This one is a no of the computer.
+        _ = await machine.answer(question, yes: false, note: "use the other folder")
+        #expect(app.notice == "Tidy up: Fixture Your note was not sent.")
+        await app.end()
+    }
+
+    /// A note is kept nowhere, so none of these ways may lose it without a word.
+    @Test func aNoteIsNeverLostWithoutAWord() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        let first = try await asks(studio, app)
+        await studio.answerAtTheComputer(first.question.key, yes: true)
+        try await eventually("settled") { app.questions.isEmpty }
+        _ = await machine.answer(first, yes: false, note: "wait")
+        #expect(app.notice == "Tidy up: this was answered already on Studio, so your no and your note did not count.")
+        let second = try await asks(studio, app)
+        machine.refusedPairing()
+        #expect(app.notice == nil)
+        // Without a note there is nothing to lose, and the screen says already that the pairing was refused.
+        _ = await machine.answer(second, yes: false)
+        #expect(app.notice == nil)
+        _ = await machine.answer(second, yes: false, note: "wait")
+        #expect(app.notice == "Tidy up: The pairing with Studio changed, so your note was not sent.")
+        await app.end()
+    }
+}
+
 @MainActor @Suite struct NewSessionTests {
     @Test func fromAnIdeaToASession() async throws {
         let studio = FakeMachine(name: "Studio") { _ in [.say("On it.")] }

@@ -392,10 +392,12 @@ public final class MachineModel: Identifiable {
     public private(set) var notice: String?
     public func forgetNotice() { notice = nil }
 
-    private func pending(_ item: QuestionItem) -> Bool {
-        !ended && reach.isHopeful && item.machineId == id && item.machine == name
-            && questions.contains { $0.key == item.question.key && identity($0) == item.id }
+    /// The question is as it was on screen, as far as this phone knows, also when its computer is out of reach.
+    private func isOpen(_ item: QuestionItem) -> Bool {
+        !ended && item.machineId == id && item.machine == name && questions.contains { $0.key == item.question.key && identity($0) == item.id }
     }
+
+    private func pending(_ item: QuestionItem) -> Bool { reach.isHopeful && isOpen(item) }
 
     private func settle(_ item: QuestionItem) {
         guard pending(item) else { return }
@@ -404,25 +406,38 @@ public final class MachineModel: Identifiable {
     }
 
     /// Says yes or no to what is on the card. Nil when it went through, or when nothing of the question is left and `notice`
-    /// says why.
+    /// says why. A note is kept nowhere, so whoever wrote one is told when it did not go out.
     public func answer(_ item: QuestionItem, yes: Bool, note: String? = nil) async -> String? {
-        guard item.id.pairing == accessGeneration else { return nil }
+        guard item.id.pairing == accessGeneration else {
+            if note != nil { notice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
+            return nil
+        }
+        func unsent(_ why: String) -> String { note == nil ? why : "\(why) Your note was not sent." }
         func alreadyAnswered(by: String?) -> String {
             let who = by.map { $0 == "computer" || $0 == "human" ? " on \(name)" : " by \($0)" } ?? ""
-            return "\(item.session): this was answered already\(who), so your \(yes ? "yes" : "no") did not count."
+            return "\(item.session): this was answered already\(who), so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
+        }
+        /// The question still waits, and only its computer is not there.
+        func notSent() -> String {
+            let why = if case .off(_, let failure) = reach { failure } else { lastFailure ?? .unreachable("") }
+            return "\(item.session): \(Words.of(why, name)) Nothing was sent.\(note == nil ? "" : " Your note was not sent either.")"
         }
         notice = nil
         if isKeyGone {
-            notice = "This phone has no key for \(name) any more. Pair it again."
+            notice = unsent("This phone has no key for \(name) any more. Pair it again.")
             return notice
         }
-        guard pending(item) else {
+        guard isOpen(item) else {
             notice = lastSettlement?.id == item.id ? alreadyAnswered(by: lastSettlement?.by)
-                : "\(item.session): this changed or was answered already on \(name). Check the current question."
+                : unsent("\(item.session): this changed or was answered already on \(name). Check the current question.")
+            return nil
+        }
+        guard reach.isHopeful else {
+            notice = notSent()
             return nil
         }
         guard let choice = yes ? item.card?.allowOnce : item.card?.reject else {
-            notice = "This question has to be answered on \(name)."
+            notice = unsent("This question has to be answered on \(name).")
             return notice
         }
         outstandingAnswers += 1
@@ -443,12 +458,27 @@ public final class MachineModel: Identifiable {
                 notice = alreadyAnswered(by: lastSettlement?.by)
                 return nil
             }
+            // Refused by this phone while the question is as it was: the connection went while the person confirmed.
+            if case .refused(0, "card_changed", _) = error, isOpen(item) {
+                notice = notSent()
+                return pending(item) ? notice : nil
+            }
             if case .refused = error { await refresh() }
             guard item.id.pairing == accessGeneration else { return nil }
-            let words = Words.of(error, name)
+            let words = Self.mayHaveArrived(error)
+                ? "\(Words.of(error, name)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived." : unsent(Words.of(error, name))
             notice = "\(item.session): \(words)"
             if pending(item) { return words }
             return nil
+        }
+    }
+
+    /// What was sent can have done its work, although no answer came or none that says so.
+    private static func mayHaveArrived(_ failure: MachineFailure) -> Bool {
+        switch failure {
+        case .unreachable, .unreadable: true
+        case .refused(let status, _, _): status >= 500
+        case .unpaired, .unsigned: false
         }
     }
 
