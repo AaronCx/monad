@@ -65,6 +65,7 @@ struct ChatScreen: View {
             .padding(.horizontal, Look.Gap.large).padding(.top, Look.Gap.medium)
             .frame(maxWidth: .infinity)
         }
+        .accessibilityIdentifier("conversation")
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
         // While someone reads further up, nothing moves under their eyes.
@@ -257,6 +258,7 @@ struct ChatScreen: View {
         let hasText = !talk.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: Look.Gap.small) {
             TextField("Message", text: $talk.draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
+                .accessibilityIdentifier("Message")
                 .lineLimit(1...6).foregroundStyle(Look.ink).focused($isWriting)
             if !talk.canSend {
                 Text(talk.machine.isKeyGone ? "This phone has no key any more. Pair it again to write here." : "\(talk.machine.name) has not said yet what this session is, so nothing can be sent.")

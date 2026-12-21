@@ -1,0 +1,250 @@
+import XCTest
+
+/// Always use the in-memory signed demo. These checks neither pair nor contact a computer.
+@MainActor
+final class PhoneIntegrationTests: XCTestCase {
+    private let app = XCUIApplication()
+    private let upload = "Retry uploads that time out"
+
+    override func setUp() async throws { continueAfterFailure = false }
+
+    private func start(_ more: [String] = []) {
+        app.launchArguments = ["-demo", "YES", "-quick", "YES"] + more
+        app.launch()
+        XCTAssert(app.staticTexts[upload].waitForExistence(timeout: 20))
+    }
+
+    private func text(_ part: String, in scope: XCUIElement? = nil) -> XCUIElement {
+        (scope ?? app).staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    /// The Duo keyboard can cover the middle of the app. Start each drag inside the front scroll view.
+    private func reveal(
+        _ element: XCUIElement, earlier: Bool = false, preview: Bool = false,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let surface = preview ? app.scrollViews["mixed.preview"].firstMatch
+            : app.descendants(matching: .any).matching(identifier: "mixed.form").firstMatch
+        XCTAssert(surface.waitForExistence(timeout: 10), file: file, line: line)
+        let bar = app.navigationBars[preview ? "Review outgoing message" : "Mixed session"].firstMatch
+        let keyboard = app.keyboards.firstMatch
+        for drag in 0...8 {
+            if drag == 8 {
+                XCTAssert(element.wait(for: \.isHittable, toEqual: true, timeout: 5), file: file, line: line)
+            }
+            let screen = app.frame
+            let bounds = surface.frame.intersection(screen)
+            let top = max(bounds.minY, bar.exists ? bar.frame.maxY : screen.minY)
+            // The suggestions above the keys are outside XCUI's keyboard frame.
+            let bottom = min(bounds.maxY, keyboard.exists ? keyboard.frame.minY - 48 : screen.maxY)
+            guard !bounds.isEmpty, bottom > top + 60 else {
+                return XCTFail("No room to scroll between \(top) and \(bottom)", file: file, line: line)
+            }
+            let target = element.exists ? element.frame : CGRect.null
+            if !target.isEmpty, target.minY >= top, target.maxY <= bottom, element.isHittable { return }
+            guard drag < 8 else {
+                return XCTFail("Target \(target) outside scroll area \(top)...\(bottom)", file: file, line: line)
+            }
+            let upThePage = target.isEmpty ? earlier : target.midY < (top + bottom) / 2
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            func point(_ fraction: CGFloat) -> XCUICoordinate {
+                origin.withOffset(CGVector(dx: bounds.midX - screen.minX, dy: top + (bottom - top) * fraction - screen.minY))
+            }
+            let from = point(upThePage ? 0.2 : 0.8)
+            let to = point(upThePage ? 0.8 : 0.2)
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+    }
+
+    private func press(_ button: XCUIElement) {
+        XCTAssert(button.waitForExistence(timeout: 10))
+        XCTAssert(button.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        button.tap()
+    }
+
+    private func open(_ title: String) {
+        let row = app.buttons.containing(.staticText, identifier: title).firstMatch
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssert(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        press(row)
+        XCTAssert(app.scrollViews["conversation"].waitForExistence(timeout: 10))
+    }
+
+    func testStopKeepsTheDraftAndClosesTheQuestion() {
+        start()
+        open(upload)
+        XCTAssert(app.buttons["Deny"].waitForExistence(timeout: 10))
+        let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+        field.tap()
+        field.typeText("Keep this draft")
+        XCTAssert(app.buttons["Send"].isEnabled)
+        press(app.buttons["Stop"])
+        XCTAssert(text("You stopped it.").waitForExistence(timeout: 15))
+        XCTAssert(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "Keep this draft")
+        XCTAssertFalse(app.buttons["Allow once"].exists || app.buttons["strip"].exists)
+        XCTAssertFalse(text("All 14 tests pass").exists)
+    }
+
+    func testStopWithoutTheComposer() {
+        start(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"])
+        open(upload)
+        press(app.buttons["Stop"])
+        XCTAssert(text("You stopped it.").waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["strip"].exists || app.buttons["Allow once"].exists)
+    }
+
+    func testDenyWithANoteCanBeCancelledFirst() {
+        start()
+        open(upload)
+        let deny = app.buttons["Deny"].firstMatch
+        for cancel in [true, false] {
+            XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            deny.press(forDuration: 0.8)
+            press(app.buttons["Deny with a note"].firstMatch)
+            let alert = app.alerts.firstMatch
+            let field = alert.textFields.firstMatch
+            XCTAssert(field.waitForExistence(timeout: 10))
+            XCTAssertNotEqual(field.value as? String, "Discard this")
+            field.tap()
+            field.typeText(cancel ? "Discard this" : "Run a smaller test")
+            press(alert.buttons[cancel ? "Cancel" : "Deny"])
+            XCTAssert(alert.waitForNonExistence(timeout: 10))
+            if cancel { XCTAssert(deny.waitForExistence(timeout: 10)) }
+        }
+        XCTAssert(text("Denied by you").waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Allow once"].exists)
+    }
+
+    func testAnIncompleteCommandCanOnlyBeDenied() {
+        start(["-asks", "more"])
+        open("Tidy the release notes")
+        if app.buttons["strip"].exists { app.buttons["strip"].tap() }
+        XCTAssert(text("41 more lines").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Allow once"].exists || app.buttons["Read on"].exists)
+        press(app.buttons["Deny"].firstMatch)
+        XCTAssert(app.buttons["Deny"].firstMatch.waitForNonExistence(timeout: 10))
+    }
+
+    func testFolderIsPartOfTheApproval() {
+        start(["-asks", "folder"])
+        open("Clean up old builds")
+        let next = app.buttons["Read on"].firstMatch
+        XCTAssert(next.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Allow once"].exists)
+        let allow = app.buttons["Allow once"].firstMatch
+        for _ in 0..<15 where !allow.exists {
+            press(next)
+            _ = allow.waitForExistence(timeout: 0.5)
+        }
+        XCTAssert(allow.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssert(allow.isHittable)
+        XCTAssert(text("last-folder").exists)
+        press(app.buttons["Deny"].firstMatch)
+        XCTAssert(allow.waitForNonExistence(timeout: 10))
+    }
+
+    private func startMixed() {
+        start()
+        press(app.buttons["Mixed sessions"].firstMatch)
+        press(app.buttons["mixed.machine.3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01"])
+        press(app.buttons["Start mixed session"])
+        XCTAssert(app.navigationBars["Mixed session"].waitForExistence(timeout: 10))
+    }
+
+    private func choose(_ picker: String, _ option: String) {
+        let button = app.buttons["mixed.\(picker)"].firstMatch
+        // When a lazily loaded destination is absent, it follows the reply just read.
+        reveal(button)
+        press(button)
+        press(app.buttons[option].firstMatch)
+    }
+
+    private func type(_ value: String, into identifier: String, replacing old: String = "") {
+        let field = app.descendants(matching: .any).matching(identifier: "mixed.\(identifier)").firstMatch
+        reveal(field)
+        field.tap()
+        if !old.isEmpty {
+            XCTAssertEqual(field.value as? String, old)
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+        }
+        field.typeText(value)
+        XCTAssertEqual(field.value as? String, value)
+    }
+
+    private func preview(_ instruction: String, hosted: Bool = false, sharing: Bool = false) {
+        let review = app.buttons["Review outgoing message"].firstMatch
+        reveal(review)
+        press(review)
+        let sheet = app.scrollViews["mixed.preview"].firstMatch
+        XCTAssert(sheet.waitForExistence(timeout: 10))
+        XCTAssert(text(hosted ? "demo-hosted" : "demo-local", in: sheet).exists)
+        XCTAssert(text(hosted ? "First hop: remote" : "First hop: loopback", in: sheet).exists)
+        XCTAssert(text(instruction, in: sheet).exists)
+        XCTAssertEqual(text("Selected context", in: sheet).exists, sharing)
+        XCTAssertEqual(text("Selected answer 3", in: sheet).exists, sharing)
+        XCTAssertEqual(text("Move one test record", in: sheet).exists, sharing)
+        if hosted { XCTAssertFalse(text("Draft a plan", in: sheet).exists) }
+        XCTAssertFalse(text("Add a rollback check", in: sheet).exists)
+    }
+
+    private func confirm() {
+        let button = app.buttons["Confirm and send"].firstMatch
+        reveal(button, preview: true)
+        press(button)
+        XCTAssert(button.waitForNonExistence(timeout: 10))
+    }
+
+    func testOneDraftToAReviewerAndBackToLocal() {
+        startMixed()
+        choose("destination", "synthetic-local · demo-local")
+        type("drafter", into: "role")
+        type("Draft a plan", into: "instruction")
+        preview("Draft a plan")
+        confirm()
+        reveal(text("Synthetic local draft"), earlier: true)
+        XCTAssert(text("Synthetic local draft").waitForExistence(timeout: 10))
+
+        choose("destination", "synthetic-hosted · demo-hosted")
+        type("reviewer", into: "role", replacing: "drafter")
+        type("Review the plan", into: "instruction")
+        choose("context", "Answer 3 · synthetic-local")
+        preview("Review the plan", hosted: true, sharing: true)
+        confirm()
+        reveal(text("Add a rollback check"), earlier: true)
+        XCTAssert(text("Add a rollback check").waitForExistence(timeout: 10))
+
+        choose("destination", "synthetic-local · demo-local")
+        type("verifier", into: "role", replacing: "reviewer")
+        type("Verify the rollback", into: "instruction")
+        preview("Verify the rollback")
+        confirm()
+        reveal(text("Verify the old path"), earlier: true)
+        XCTAssert(text("Verify the old path").waitForExistence(timeout: 10))
+    }
+
+    func testReviewExpiresOnBackgroundAndStopTargetsTheActiveTurn() {
+        startMixed()
+        choose("destination", "synthetic-hosted · demo-hosted")
+        type("reviewer", into: "role")
+        let instruction = "Wait for synthetic cancellation."
+        type(instruction, into: "instruction")
+        preview(instruction, hosted: true)
+        app.leaveDemo()
+        app.activate()
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssert(app.navigationBars["Mixed session"].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons["Confirm and send"].firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["mixed.stop"].exists)
+        preview(instruction, hosted: true)
+        confirm()
+        let stop = app.buttons["mixed.stop"].firstMatch
+        reveal(stop, earlier: true)
+        XCTAssertEqual(stop.label, "Stop turn 2")
+        press(stop)
+        XCTAssert(stop.waitForNonExistence(timeout: 10))
+        reveal(text("Turn cancelled"))
+        XCTAssert(text("Turn cancelled").waitForExistence(timeout: 10))
+        XCTAssert(stop.waitForNonExistence(timeout: 10))
+    }
+}

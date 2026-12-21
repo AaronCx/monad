@@ -147,6 +147,14 @@ final class Demo {
         await settle { self.app.questions.contains { $0.question.sessionId == self.sessions["clean"] } }
     }
 
+    func askInLongFolder() async {
+        let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]
+        let folder = "~/code/" + String(repeating: "sample-folder/", count: 48) + "last-folder"
+        await studio.ask(
+            ["title": "pwd", "kind": "execute", "command": "pwd", "folder": .string(folder), "choices": choices],
+            in: sessions["clean"]!)
+    }
+
     /// A question to change a file, and a little later the same question with a second change to the same file.
     func askAndChange(after wait: Duration) async {
         let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]
@@ -216,6 +224,8 @@ struct DemoScreen: View {
                 await demo.start()
                 switch UserDefaults.standard.string(forKey: "asks") {
                 case "long": await demo.askLong()
+                case "folder": await demo.askInLongFolder()
+                case "more": await demo.askMore()
                 case "changes": Task { await demo.askAndChange(after: .seconds(8)) }
                 default: break
                 }

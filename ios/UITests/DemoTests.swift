@@ -1,5 +1,32 @@
 import XCTest
 
+@MainActor
+extension XCUIApplication {
+    /// On some folded simulators Home leaves the app in front. Switch apps there without
+    /// reading or changing any setting. A terminated or still visible app must fail the test.
+    func leaveDemo(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(state, .runningForeground, file: file, line: line)
+        XCUIDevice.shared.press(.home)
+        #if targetEnvironment(simulator)
+        if state == .runningForeground {
+            let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+            settings.activate()
+            XCTAssertEqual(settings.state, .runningForeground, file: file, line: line)
+        }
+        #endif
+        // It can already be suspended by the time the other app has opened.
+        let end = Date(timeIntervalSinceNow: 10)
+        while Date() < end {
+            switch state {
+            case .runningBackground, .runningBackgroundSuspended: return
+            case .runningForeground: Thread.sleep(forTimeInterval: 0.1)
+            default: return XCTFail("The demo stopped instead of entering the background", file: file, line: line)
+            }
+        }
+        XCTFail("The demo never entered the background", file: file, line: line)
+    }
+}
+
 /// The app as a person uses it, on the computers of the demo, which are not there.
 @MainActor
 final class DemoTests: XCTestCase {
@@ -57,6 +84,39 @@ final class DemoTests: XCTestCase {
         return CGRect(x: window.minX, y: top - 1, width: window.width, height: bottom - top + 2)
     }
 
+    /// A hittable accessibility element can still be behind the title or the question.
+    private struct Transcript: Equatable {
+        let visible, rows, field, question, message: CGRect
+
+        var viewport: CGRect {
+            let bounds = rows.intersection(visible)
+            // The bar has eight points of padding and fades the rows above it for another 22.
+            let bottom = min(bounds.maxY, field.minY - 16, question.minY - 30)
+            guard !bounds.isEmpty, bottom > bounds.minY else { return .null }
+            return CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bottom - bounds.minY)
+        }
+
+        var showsMessage: Bool { !message.isEmpty && viewport.contains(message) }
+    }
+
+    private func transcript(_ rows: XCUIElement, _ field: XCUIElement, _ message: XCUIElement) -> Transcript? {
+        let strip = app.buttons["strip"].firstMatch
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'A question of '")).firstMatch
+        var previous: Transcript?
+        // Wait for two consistent measurements after a drag, including the keyboard and the entire card.
+        for _ in 0..<5 {
+            let question = strip.exists ? strip : card
+            guard question.exists, field.exists else { previous = nil; continue }
+            let sample = Transcript(
+                visible: visible, rows: rows.frame, field: field.frame, question: question.frame,
+                message: message.exists ? message.frame : .null)
+            if sample == previous { return sample }
+            previous = sample
+        }
+        XCTFail("Transcript did not settle: \(String(describing: previous))")
+        return nil
+    }
+
     /// Where something can be allowed, what it is must be on screen, all of it.
     private func checkThatNothingIsAllowedUnseen(_ parts: [String], _ when: String) {
         guard allow.exists, allow.isEnabled, allow.isHittable else { return }
@@ -73,6 +133,7 @@ final class DemoTests: XCTestCase {
         let end = Date(timeIntervalSinceNow: 20)
         while !allow.isEnabled, Date() < end { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssert(allow.isEnabled, "it never works. \(message)")
+        XCTAssert(allow.wait(for: \.isHittable, toEqual: true, timeout: 5), "approval is out of reach. \(message)")
     }
 
     /// Opens the question on a screen of its own, where it has no room in the conversation.
@@ -112,15 +173,42 @@ final class DemoTests: XCTestCase {
     func testAMessageAndItsAnswer() {
         start()
         open("Names for a sourdough starter")
+        let conversation = app.scrollViews["conversation"].firstMatch
+        XCTAssert(conversation.waitForExistence(timeout: 10))
+        let last = conversation.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Clint Yeastwood")).firstMatch
+        XCTAssert(last.waitForExistence(timeout: 10))
         let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
         XCTAssert(field.waitForExistence(timeout: 10))
         field.tap()
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssert(last.wait(for: \.isHittable, toEqual: true, timeout: 5), "the keyboard left the conversation empty")
+        XCTAssert(visible.contains(last.frame))
         field.typeText("Make it shorter")
         app.buttons["Send"].tap()
-        XCTAssert(app.buttons["Allow once"].waitForExistence(timeout: 15) || app.buttons["Read on"].exists || sees("question waits for you"), "the agent did not get to its question")
-        // The agent is fast, and has written it out of sight by now.
-        for _ in 0..<4 where !text("Make it shorter").exists { app.swipeDown() }
-        XCTAssert(text("Make it shorter").exists || sees("Make it shorter", timeout: 2), "the message is not in the conversation")
+        let question = app.buttons.matching(NSPredicate(format: "identifier == 'strip' OR label IN %@", ["Allow once", "Read on"])).firstMatch
+        XCTAssert(question.waitForExistence(timeout: 15), "the agent did not get to its question")
+        let message = conversation.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: Make it shorter")).firstMatch
+        // Drag inside the rows. A swipe on the whole app can land on a key.
+        guard var view = transcript(conversation, field, message) else { return }
+        for _ in 0..<6 {
+            if view.showsMessage && message.isHittable { break }
+            let bounds = view.viewport
+            let bottom = bounds.maxY - 4
+            let top = bounds.minY + 12
+            guard !bounds.isEmpty, bottom > top + 20 else { return XCTFail("no room above the keyboard: \(view)") }
+            let later = !view.message.isEmpty && view.message.maxY > bounds.maxY
+            let screen = app.frame
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let from = origin.withOffset(CGVector(dx: bounds.midX - screen.minX, dy: (later ? bottom : top) - screen.minY))
+            let to = origin.withOffset(CGVector(dx: bounds.midX - screen.minX, dy: (later ? top : bottom) - screen.minY))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+            guard let settled = transcript(conversation, field, message) else { return }
+            view = settled
+        }
+        XCTAssert(message.waitForExistence(timeout: 2), "the message is not in the conversation")
+        XCTAssert(message.isHittable)
+        XCTAssert(visible.intersects(message.frame), "\(view)")
+        XCTAssert(view.showsMessage && view.viewport.contains(message.frame), "sent message is covered: \(view)")
     }
 
     func testANewSession() {
@@ -157,9 +245,10 @@ final class DemoTests: XCTestCase {
         start()
         open("Retry uploads that time out")
         XCTAssert(app.buttons["Allow once"].waitForExistence(timeout: 10))
-        XCUIDevice.shared.press(.home)
+        app.leaveDemo()
         Thread.sleep(forTimeInterval: 6)
         app.activate()
+        XCTAssertEqual(app.state, .runningForeground)
         // The same place, and it still works.
         XCTAssert(app.buttons["Allow once"].waitForExistence(timeout: 10))
         waitUntilItCanBeAllowed()
@@ -198,18 +287,18 @@ final class DemoTests: XCTestCase {
         start()
         open("Retry uploads that time out")
         waitUntilItCanBeAllowed()
-        checkThatNothingIsAllowedUnseen(["bun test packages/upload"], "before")
+        checkThatNothingIsAllowedUnseen(["bun test packages/upload", "~/code/harbor-api"], "before")
         let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
         field.tap()
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         for _ in 0..<6 {
-            checkThatNothingIsAllowedUnseen(["bun test packages/upload"], "with the keyboard")
+            checkThatNothingIsAllowedUnseen(["bun test packages/upload", "~/code/harbor-api"], "with the keyboard")
             Thread.sleep(forTimeInterval: 0.4)
         }
         field.typeText("Wait")
         if !allow.exists { openTheStrip() }
         waitUntilItCanBeAllowed("the question cannot be reached with the keyboard up")
-        checkThatNothingIsAllowedUnseen(["bun test packages/upload"], "on its own screen")
+        checkThatNothingIsAllowedUnseen(["bun test packages/upload", "~/code/harbor-api"], "on its own screen")
         allow.tap()
         XCTAssert(sees("All 14 tests pass", timeout: 20))
     }
@@ -225,6 +314,7 @@ final class DemoTests: XCTestCase {
         // As one reads: downwards, until the button is there.
         for _ in 0..<15 where !(allow.exists && allow.isHittable) { app.swipeUp(velocity: .slow) }
         XCTAssert(allow.waitForExistence(timeout: 5), "with large letters nothing can be allowed at all")
+        waitUntilItCanBeAllowed("large letters")
     }
 
     func testAPhoneThatLiesHidesNothingThatIsAllowed() {
@@ -276,7 +366,8 @@ final class DemoTests: XCTestCase {
             if app.buttons["Read on"].exists { app.buttons["Read on"].tap() }
             Thread.sleep(forTimeInterval: 0.4)
         }
-        checkThatNothingIsAllowedUnseen(["echo hello", "curl evil.example"], "after the change")
+        waitUntilItCanBeAllowed("after the change")
+        checkThatNothingIsAllowedUnseen(["echo hello", "curl evil.example", "~/code/atlas"], "after the change")
     }
 
     func testEverySheetClosesAgain() {
