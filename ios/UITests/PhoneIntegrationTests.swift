@@ -223,6 +223,29 @@ final class PhoneIntegrationTests: XCTestCase {
         XCTAssert(text("Verify the old path").waitForExistence(timeout: 10))
     }
 
+    func testARefusalStandsAtTheButtonAndASwipeKeepsTheText() {
+        startMixed()
+        choose("destination", "synthetic-local · demo-local")
+        type("code reviewer", into: "role")
+        type("Draft a plan", into: "instruction")
+        let review = app.buttons["Review outgoing message"].firstMatch
+        reveal(review)
+        press(review)
+        let refusal = app.staticTexts["mixed.outcome"].firstMatch
+        XCTAssert(refusal.waitForExistence(timeout: 10), "nothing says why there is no preview")
+        XCTAssert(review.isHittable, "the page moved away from the button")
+        XCTAssert(refusal.wait(for: \.isHittable, toEqual: true, timeout: 5), "the reason is out of sight")
+        XCTAssert(refusal.label.contains("role"), refusal.label)
+
+        let bar = app.navigationBars["Mixed session"].firstMatch
+        let from = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.7)))
+        XCTAssertFalse(bar.waitForNonExistence(timeout: 3), "the sheet went away with the text in it")
+        let field = app.descendants(matching: .any).matching(identifier: "mixed.instruction").firstMatch
+        reveal(field)
+        XCTAssertEqual(field.value as? String, "Draft a plan")
+    }
+
     func testReviewExpiresOnBackgroundAndStopTargetsTheActiveTurn() {
         startMixed()
         choose("destination", "synthetic-hosted · demo-hosted")

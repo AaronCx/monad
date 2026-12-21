@@ -158,10 +158,15 @@ struct MixedSession: View {
                 Text("Only the role, instruction and selected context go to the model.").font(.caption)
                 Button("Review outgoing message") { prepare() }
                     .disabled(!canReview)
+                // Also here, where the button is: the first section is far above it.
+                if let message { Text(message).accessibilityIdentifier("mixed.outcome") }
+                if busy { ProgressView() }
             }
         }
         .accessibilityIdentifier("mixed.form")
         .disabled(busy)
+        // Pulled down too far, the sheet would take the text along.
+        .interactiveDismissDisabled(!instruction.isEmpty || !excerpt.isEmpty)
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Mixed session")
         .onChange(of: scenePhase) {
