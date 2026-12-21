@@ -2,7 +2,7 @@
 
 This development build targets iPhone on iOS 27.1 or later. It connects to a paired computer's
 `monadd` app API over Tailscale. See [the pairing design](../docs/decisions/0014-app-door.md).
-The project retains the settings, scripts and icon from the read-only October app (PR #33).
+The project's settings and upload script come from the read-only October app (PR #33).
 
 These instructions describe the source tree. Physical pairing, live providers and distribution
 still need separate verification. For a local preview without a computer or account, use the
@@ -130,7 +130,8 @@ make uitest    # runs the synthetic app UI suite on the simulator
 ```
 
 Launch the Debug simulator app with `-demo YES` to use in-memory computers. Start at step 2
-of the [mixed text walkthrough](#try-a-mixed-text-session) and choose **Studio**. It offers
+of the [mixed text walkthrough](#try-a-mixed-text-session) and choose **Studio**. Leave **Project**
+at **No project**: the demo has none for mixed sessions. It offers
 `synthetic-local` and `synthetic-hosted` without pairing, account access or provider calls.
 The instruction `Wait for synthetic cancellation.` keeps a demo
 turn open until you stop it. `-gallery export` renders the screen gallery.

@@ -538,7 +538,7 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
 
 Phase 1 of monad Link, written in October and never merged, brought onto today's main: sessions have
 titles, know which repositories they worked in, and can be searched. Decision record 0012 has the rules.
-It is the first part of what a phone app needs; there is no route for the search yet.
+It is the first part of what a phone app needs. Its route, `GET /app/v1/search`, came with reading.
 
 - The 14 commits of `feat/link-1-index` as they were, plus the store's part of three later fixes to the order of
   search results (hits per session, what was said before tool calls, any word when no row has all).

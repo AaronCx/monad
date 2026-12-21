@@ -49,7 +49,7 @@ sessions work without the Claude adapter.
 
 Run `monad run` in your project, or choose a [native backend](#the-native-loop). When both
 input and output are terminals, a new interactive session opens with a ring of zeroes and
-the monad name. The name moves below the ring at 19–26 columns and stands alone at 5–18.
+the monad name. The name moves below the ring at 19 to 26 columns and stands alone at 5 to 18.
 Smaller windows, pipes, `run -p`, `run --prompt` and `attach` skip the banner.
 
 Set `NO_COLOR` or `TERM=dumb` for plain text. The banner uses 24-bit colour when

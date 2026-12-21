@@ -659,7 +659,7 @@ could not work as written:
   it starts, or while the port is taken (monadd then only logs it and tries again), another program,
   another user's included, can hold it and collect a phone's token, and later use it on loopback against
   the real door. A machine key that the phone learns at pairing and that signs monadd's answers would
-  close this; it is planned before the phone's client is built (docs/status.md).
+  close this. It is still open, and comes before a build of the phone's app is given out (docs/status.md).
 - **Test mode's refusal follows HOME.** The default state directory is judged by the home directory, and
   Bun's `os.homedir()` and `os.userInfo().homedir` both follow `HOME` (measured on 1.3.10). A monadd started
   with `HOME` elsewhere, `MONAD_HOME` at the real `~/.monad` and `MONAD_APP_TEST=1` is not refused. Setting
