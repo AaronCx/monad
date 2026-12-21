@@ -120,7 +120,8 @@ public final class PairingModel {
             do throws(MachineFailure) {
                 name = try await client.machine().name
             } catch {
-                if error.isFinal { throw error }
+                // The computer has this phone by now, and gives its token only once. Only a refusal of the phone undoes that.
+                if error.isFinal, !Self.leavesTheCode(error) { throw error }
                 name = pending.attempt.link.address.host()?.split(separator: ".").first.map(String.init) ?? "Computer"
             }
             guard current(pending) else { return }
@@ -186,6 +187,15 @@ public final class PairingModel {
         return true
     }
 
+    /// monadd says these before it looks at the pairing, when a request came by a wrong way. The code stays good, and another
+    /// one would get the same answer until the cause is gone.
+    private static func leavesTheCode(_ failure: MachineFailure) -> Bool {
+        switch failure {
+        case .refused(_, "login_refused", _), .refused(_, "host_refused", _): true
+        default: false
+        }
+    }
+
     private func fail(_ error: any Error) {
         // monadd has the routes of a pairing only while one is open, so this is its answer to a code that has run out.
         if case MachineFailure.refused(404, "not_found", _) = error {
@@ -203,7 +213,7 @@ public final class PairingModel {
             case is AppModel.NoKeychain: "The Keychain of this phone did not answer. Unlock the phone and try again."
             default: "This phone could not make a key. A passcode and Face ID or Touch ID have to be set up."
             }
-        guard let failure = error as? MachineFailure, failure.isFinal else {
+        guard let failure = error as? MachineFailure, failure.isFinal, !Self.leavesTheCode(failure) else {
             problem = words
             return
         }

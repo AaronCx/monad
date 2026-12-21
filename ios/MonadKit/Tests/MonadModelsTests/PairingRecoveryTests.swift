@@ -146,12 +146,44 @@ private actor LostPairingReply: Transport {
         phone.transport = { between }
         let pairing = PairingModel(AppModel(phone))
         let code = await studio.openPairing()
-        await between.next("POST /pair", .says(403, Between.refusal("login_refused")))
+        await between.next("POST /pair", .says(400, Between.refusal("invalid_request")))
         for _ in 0..<12 { await pairing.take(code) }
         #expect(await between.count("POST /pair") == 1)
         #expect(pairing.step == .scan)
-        #expect(pairing.problem?.hasPrefix("Tailscale on this phone is signed in as someone else") == true)
-        #expect(pairing.problem?.hasSuffix(Self.newCode) == true)
+        #expect(pairing.problem == "studio.example.ts.net said no. \(Self.newCode)")
+    }
+
+    /// monadd says these before it looks at the code, so another code would not help, and this one is still good.
+    @Test(arguments: [(403, "login_refused"), (421, "host_refused")], ["POST /pair", "POST /pair/token", "GET /machine"])
+    func aRefusalThatIsNotAboutTheCode(refusal: (status: Int, code: String), request: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let between = Between(studio)
+        var phone = environment([studio])
+        phone.transport = { between }
+        let app = AppModel(phone)
+        let pairing = PairingModel(app)
+        let code = await studio.openPairing()
+        await between.next(request, .says(refusal.status, Between.refusal(refusal.code)))
+        let words = Words.of(.refused(status: refusal.status, code: refusal.code, message: ""), "studio.example.ts.net")
+        for _ in 0..<12 { await pairing.take(code) }
+        if request == "POST /pair" {
+            #expect(pairing.step == .asking && pairing.problem == words)
+            #expect(await between.count("POST /pair") == 1)
+            // Also after "Start over", which must not lead back to a code that is ignored.
+            pairing.again()
+            await pairing.take(code)
+        }
+        try await confirm(pairing, on: studio)
+        await pairing.typed()
+        if request == "POST /pair/token" {
+            guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
+            #expect(pairing.problem == words)
+            await pairing.typed()
+        }
+        // The computer gives its token only once. When only its name could not be asked for, the phone keeps what it has.
+        #expect(pairing.step == .done(machine: request == "GET /machine" ? "studio" : "Studio"))
+        #expect(app.machines.count == 1)
+        await app.end()
     }
 
     /// Five minutes have passed, or somebody ended it on the computer: monadd does not know the way of a pairing any more.
