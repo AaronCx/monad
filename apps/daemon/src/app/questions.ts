@@ -1,4 +1,5 @@
-import { type DeviceRecord, type DeviceStore, type Projects, type SessionManager, type SettledQuestion, settledBy } from "@aaroncx/engine";
+import { randomUUID } from "node:crypto";
+import { type AnswerResult, type DeviceRecord, type DeviceStore, type Projects, type SessionManager, type SettledQuestion, settledBy } from "@aaroncx/engine";
 import {
   type Answer,
   type AnswerReceipt,
@@ -116,20 +117,27 @@ export class AppQuestions {
       return refuse("queue_full"); // Before the denial, so that the person can say it without words, or later.
     }
 
-    // The note is a message of this device with an id of its own, made from the question's, so it never goes twice.
-    const promptId = `note-${key}`;
     // On record before it counts: an answer that no audit has is not given.
     devices.audit("question_answered", {
       deviceId: device.id,
       detail: { sessionId, question: key, requestSeq: question.seq, choice: choice.id, kind: choice.kind, cardSha256: answer.cardSha256 },
     });
-    const result = manager.answerQuestion(key, choice.id, { kind: "device", deviceId: device.id, name: device.name });
+    let result: AnswerResult;
+    try {
+      result = manager.answerQuestion(key, choice.id, { kind: "device", deviceId: device.id, name: device.name });
+    } catch (error) {
+      refuse("internal"); // Its log could not be written: nobody answered, and the agent hears an error.
+      throw error;
+    }
     if (result.state !== "accepted") {
       return result.state === "late" ? late(result.settled) : refuse(result.state === "unknown" ? "question_gone" : "choice_unknown");
     }
     if (note !== undefined) {
+      // A message of this device with an id of its own, that nobody can have used before. It goes once, because the
+      // question is settled once, and the same request again never gets here.
+      const promptId = `note-${randomUUID()}`;
       const { state } = manager.submit(sessionId, { promptId, text: note, deviceId: device.id, signed: true, withDenial: true });
-      devices.audit("prompt_sent", { deviceId: device.id, detail: { sessionId, promptId, state } });
+      devices.audit("prompt_sent", { deviceId: device.id, detail: { sessionId, promptId, state, question: key } });
     }
     return ok<AnswerReceipt>({ accepted: true, by: "this" });
   }

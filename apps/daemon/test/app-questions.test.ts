@@ -568,7 +568,7 @@ describe("what does not count as an answer", () => {
     expect(broken.text).not.toContain(root);
     // It was not taken for an answer, and nobody waits for one any more.
     expect([(await questions(phone)).length, store.replayKinds(question.sessionId, ["permission_resolved"])]).toEqual([0, []]);
-    expect(audit().map(({ kind }) => kind)).toEqual(["question_answered"]);
+    expect(audit().map(({ kind, detail }) => [kind, detail?.why])).toEqual([["question_answered", undefined], ["answer_refused", "internal"]]);
   });
 
   test("an answer to one that is over hears by whom, also that nobody did", async () => {
@@ -615,7 +615,7 @@ describe("a denial with words", () => {
     await waitFor(() => manager.get(id)?.status === "idle", "the end");
     expect(backend.prompts).toHaveLength(2);
     const prompt = store.replayKinds(id, ["prompt"])[1]?.payload as { _meta: Record<string, unknown> };
-    expect(prompt._meta).toEqual({ "monad.sh/promptId": `note-${question.key}`, "monad.sh/device": phone.deviceId });
+    expect(prompt._meta).toEqual({ "monad.sh/promptId": expect.stringMatching(/^note-[0-9a-f-]{36}$/), "monad.sh/device": phone.deviceId });
     expect(audit()).toMatchObject([
       { deviceId: phone.deviceId, detail: { sessionId: id, question: question.key, requestSeq: question.seq, choice: "no", kind: "reject_once", cardSha256: sha256Hex(question.card) } },
     ]);

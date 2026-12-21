@@ -175,7 +175,7 @@ function settledWords({ by, optionId, message }: QuestionSettledNotification, pa
   if (chosen && who) {
     return `answered ${who}: ${displayLine(chosen.name)}`;
   }
-  return who ? `cancelled ${who}` : `no longer asked: ${displayLine(message ?? "nobody answered")}`;
+  return by === "computer" ? "cancelled on this computer" : who ? `cancelled ${who}` : `no longer asked: ${displayLine(message ?? "nobody answered")}`;
 }
 
 /**

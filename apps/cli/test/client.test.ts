@@ -134,6 +134,11 @@ describe("a question that somebody else settles", () => {
       session.settled({ sessionId: "s", questionKey: "c", by: "Pocket", message: "cancelled" });
       expect(await cancelled).toEqual(CANCELLED);
       expect(lines.at(-1)).toBe("cancelled by Pocket");
+      const stopped = session.ask(question("d"));
+      await Bun.sleep(5);
+      session.settled({ sessionId: "s", questionKey: "d", by: "computer", message: "cancelled" });
+      expect(await stopped).toEqual(CANCELLED);
+      expect(lines.at(-1)).toBe("cancelled on this computer");
     } finally {
       restore();
     }
