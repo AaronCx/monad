@@ -226,6 +226,96 @@ actor Line {
         await stream.stop()
     }
 
+    /// Five minutes are more than the computer gives a phone for one piece. The next stream would begin with the same one, so there is none,
+    /// and whoever reads the items has to get it in another way.
+    @Test func aPieceThatTakesFiveMinutesIs() async throws {
+        let (_, seen) = await stream(after: "6")
+        try await opens(1)
+        // An event that was large and came in time leaves nothing behind.
+        for part in [StreamPart.progress, .event(Data("id: 7\ndata: a\n\n".utf8))] {
+            try await say(part)
+            try await pass(.seconds(40))
+        }
+        for _ in 0..<14 {
+            try await say(.progress)
+            try await pass(.seconds(20))
+        }
+        // The last of it came 19 seconds ago, so nobody could call it silent.
+        try await say(.progress)
+        try await pass(.seconds(19))
+        #expect(await line.opened.count == 1)
+        clock.advance(by: .seconds(1))
+        try await eventually("the end") { await seen.isOver }
+        #expect(await seen.items == [.opened, .event(ServerSentEvent(id: "7", data: "a")), .slow])
+        #expect(await line.opened == ["6"])
+    }
+
+    /// The end of one piece and the beginning of the next can come together. Each has its own five minutes.
+    @Test func eachPieceHasItsOwnFiveMinutes() async throws {
+        let (stream, seen) = await stream(after: "6")
+        try await opens(1)
+        for number in 7...9 {
+            for _ in 0..<7 {
+                try await say(.progress)
+                try await pass(.seconds(40))
+            }
+            try await say(.event(Data("id: \(number)\ndata: a\n\n".utf8)), .progress)
+        }
+        try await eventually("three events") { await seen.items == [.opened] + (7...9).map { .event(ServerSentEvent(id: "\($0)", data: "a")) } }
+        await stream.stop()
+    }
+
+    /// Neither the time of a piece nor the reason for an end goes over to the next connection.
+    @Test func eachConnectionBeginsAnew() async throws {
+        let (stream, seen) = await stream(after: "6")
+        try await opens(1)
+        for _ in 0..<7 {
+            try await say(.progress)
+            try await pass(.seconds(40))
+        }
+        try await pass(.seconds(5))
+        try await eventually("a loss") { await seen.items == [.opened, Self.silent] }
+        try await eventually("a pause") { clock.sleeping > 0 }
+        clock.advance(by: .milliseconds(500))
+        try await opens(2)
+        for _ in 0..<2 {
+            try await say(.progress)
+            try await pass(.seconds(40))
+        }
+        await line.hangUp()
+        try await eventually("another loss") { await seen.items == [.opened, Self.silent, .opened, .lost(.unreachable("The connection was closed."), retryIn: .seconds(1))] }
+        await stream.stop()
+    }
+
+    /// It stopped in the middle, and nobody knows whether it was slow.
+    @Test func aPieceThatStopsIsSilentAndNotSlow() async throws {
+        let (stream, seen) = await stream(after: "6")
+        try await opens(1)
+        for _ in 0..<7 {
+            try await say(.progress)
+            try await pass(.seconds(35))
+        }
+        try await say(.progress)
+        try await pass(.seconds(45))
+        try await eventually("a loss") { await seen.items == [.opened, Self.silent] }
+        await stream.stop()
+    }
+
+    /// What a stream without numbers says at its start is everything, so another one is as good as any other way.
+    @Test func aSlowStreamWithoutNumbersIsOpenedAgain() async throws {
+        let (stream, seen) = await stream()
+        try await opens(1)
+        for _ in 0..<15 {
+            try await say(.progress)
+            try await pass(.seconds(20))
+        }
+        try await eventually("a loss") { await seen.items == [.opened, .lost(.unreachable("The connection is too slow."), retryIn: .milliseconds(500))] }
+        try await eventually("a pause") { clock.sleeping > 0 }
+        clock.advance(by: .milliseconds(500))
+        try await opens(2)
+        await stream.stop()
+    }
+
     /// The phone's own doubt after a change of network is over with whatever comes, also with a part of an event.
     @Test func aPartOfAnEventEndsTheDoubt() async throws {
         let (stream, seen) = await stream()
@@ -372,7 +462,7 @@ actor Line {
 
     /// The phone read so slowly that the line gave up. All that was taken in stays, and the next one goes on behind it.
     @Test func aStreamThatRanAwayGoesOnFromTheLastNumber() async throws {
-        let (stream, seen) = await stream(after: "5")
+        let (_, seen) = await stream(after: "5")
         try await opens(1)
         try await say(.event(Data("id: 6\ndata: a\n\n".utf8)), .progress)
         await line.hangUp(URLError(.dataLengthExceedsMaximum))
@@ -381,6 +471,19 @@ actor Line {
         clock.advance(by: .milliseconds(500))
         try await opens(2)
         #expect(await line.opened == ["5", "6"])
+        // This one brings nothing before it runs away too, and so would all the others.
+        try await say(.progress)
+        await line.hangUp(URLError(.dataLengthExceedsMaximum))
+        try await eventually("the end") { await seen.isOver }
+        #expect(await seen.items == [.opened, .event(ServerSentEvent(id: "6", data: "a")), Self.closed, .opened, .slow])
+        #expect(await line.opened.count == 2)
+    }
+
+    @Test func oneWithoutNumbersThatRanAwayIsOpenedAgain() async throws {
+        let (stream, seen) = await stream()
+        try await opens(1)
+        await line.hangUp(URLError(.dataLengthExceedsMaximum))
+        try await eventually("a loss") { await seen.items == [.opened, Self.closed] }
         await stream.stop()
     }
 

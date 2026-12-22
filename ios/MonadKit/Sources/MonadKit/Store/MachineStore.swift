@@ -447,7 +447,7 @@ public actor MachineStore {
 
     private static func builder(for page: EventPage) -> TranscriptBuilder {
         TranscriptBuilder(
-            after: (page.events.first.map { $0.firstSeq ?? $0.seq } ?? 1) - 1,
+            after: (page.start ?? 1) - 1,
             isInTurn: page.startsInTurn ?? (!page.isFirst && page.events.first?.kind != .prompt))
     }
 

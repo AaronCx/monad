@@ -241,6 +241,9 @@ public final class MachineModel: Identifiable {
             case .event(let event):
                 guard let event = try? MachineEvent(event) else { continue }
                 await take(event)
+            // This one has no numbers: what it says at its start is everything, so it is opened again like any that broke.
+            case .slow:
+                break
             case .lost(let failure, _), .ended(let failure):
                 streamClosed()
                 lose(failure)

@@ -41,9 +41,11 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
 
     private var stream: ReconnectingStream<C>?
     private var loop: Task<Void, Never>?
-    /// Before the next try for the first page. The stream, which has pauses of its own, begins after that page.
+    /// Before the next try for a page. The stream, which has pauses of its own, begins after the pages.
     private var pause: Task<Void, any Error>?
     private var failures = 0
+    /// How often somebody said that there is a reason to try again now.
+    private var calls = 0
     private var flushing: Task<Void, Never>?
     private var waiting: [LogEvent] = []
     private var last: Task<Void, Never>?
@@ -96,7 +98,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
 
     /// The network changed or the app is on screen again.
     public func retryNow() async {
-        failures = 0
+        (failures, calls) = (0, calls + 1)
         pause?.cancel()
         await stream?.retryNow()
     }
@@ -134,16 +136,51 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             startsAnew = false
             if starts > 0 { try? await clock.sleep(for: backoff.delay(afterFailures: starts - 1)) }
             starts += 1
-            guard let cursor = await firstRows(), !isStopped else { return }
-            let stream = ReconnectingStream(after: String(cursor), clock: clock, backoff: backoff) { [source, session] lastId in
-                try await source.openEvents(of: session, after: lastId.flatMap { Int64($0) } ?? cursor)
+            var next = await firstRows()
+            // How often a stream was too slow for something that is not in the log either.
+            var stalls = 0
+            while let cursor = next, !isStopped, !startsAnew {
+                next = await follow(from: cursor) ? await catchUp() : nil
+                guard next == cursor else {
+                    stalls = 0
+                    continue
+                }
+                await rest(backoff.delay(afterFailures: stalls))
+                stalls += 1
             }
-            self.stream = stream
-            await stream.start()
-            await read(stream)
-            // It can have ended for another reason than the stream.
-            await stream.stop()
         } while startsAnew && !isStopped
+    }
+
+    /// Takes in what happens, until there is no stream any more. True when that was too slow for what comes next.
+    private func follow(from cursor: Int64) async -> Bool {
+        let stream = ReconnectingStream(after: String(cursor), clock: clock, backoff: backoff) { [source, session] lastId in
+            try await source.openEvents(of: session, after: lastId.flatMap { Int64($0) } ?? cursor)
+        }
+        self.stream = stream
+        await stream.start()
+        let isTooSlow = await read(stream)
+        // It can have ended for another reason than the stream.
+        await stream.stop()
+        return isTooSlow
+    }
+
+    /// Reads what a stream was too slow for: from the end of the log back to what the phone has. Nothing is taken in before all of
+    /// it is there, because a copy with a hole would never get what is missing. Gives where to go on, or nil when it is over or begins anew.
+    private func catchUp() async -> Int64? {
+        guard let cursor = try? await store.place(of: session)?.cursor else {
+            await beginAnew()
+            return nil
+        }
+        var missed: [LogEvent] = []
+        var before: Int64?
+        repeat {
+            guard let page = await page(before: before), !startsAnew else { return nil }
+            missed = page.events + missed
+            before = page.isFirst ? nil : page.start
+        } while before.map { $0 > cursor } ?? false
+        waiting += missed.filter { $0.seq > cursor }
+        await flush()
+        return max(cursor, missed.last?.seq ?? cursor)
     }
 
     private func beginAnew() async {
@@ -152,7 +189,8 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         await stream?.stop()
     }
 
-    private func read(_ stream: ReconnectingStream<C>) async {
+    /// True when the stream ended because it is too slow.
+    private func read(_ stream: ReconnectingStream<C>) async -> Bool {
         for await item in stream.items {
             if isStopped || startsAnew { break }
             switch item {
@@ -165,11 +203,15 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             case .lost(let failure, let wait):
                 await flush()
                 out.yield(.disconnected(failure, retryIn: wait))
+            case .slow:
+                await flush()
+                return true
             case .ended(let failure):
                 await flush()
                 out.yield(.ended(failure))
             }
         }
+        return false
     }
 
     /// What is on the phone, or else the newest page. Gives where to go on, or nil when it was stopped.
@@ -181,16 +223,25 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             await tellState()
             return place.cursor
         }
+        guard let page = await page(before: nil) else { return nil }
+        // One change. Whatever someone else does meanwhile comes with the next events.
+        seen = await store.changeCount + 1
+        out.yield(.reset(await store.begin(session, with: page)))
+        await tellState()
+        return page.events.last?.seq ?? 0
+    }
+
+    /// One page, however often it has to be asked for. Nil when it was stopped, or when there is no use in asking.
+    private func page(before seq: Int64?) async -> EventPage? {
         failures = 0
         while !Task.isCancelled {
-            do {
-                let page = try await source.events(of: session, before: nil, limit: 300)
+            let calls = calls
+            do throws(MachineFailure) {
+                let page = try await source.events(of: session, before: seq, limit: 300)
                 if isStopped { return nil }
-                // One change. Whatever someone else does meanwhile comes with the next events.
-                seen = await store.changeCount + 1
-                out.yield(.reset(await store.begin(session, with: page)))
-                await tellState()
-                return page.events.last?.seq ?? 0
+                // The one before it would be the same page again.
+                if let seq, !page.isFirst, page.start ?? seq >= seq { throw .unreadable("a page that goes no further back") }
+                return page
             } catch {
                 // Who stopped it meanwhile found no pause to end.
                 if isStopped { return nil }
@@ -199,16 +250,28 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
                     out.yield(.ended(failure))
                     return nil
                 }
-                let wait = backoff.delay(afterFailures: failures)
-                failures += 1
-                out.yield(.disconnected(failure, retryIn: wait))
-                let sleep = Task { [clock] in try await clock.sleep(for: wait) }
-                pause = sleep
-                _ = await sleep.result
-                pause = nil
+                let wait = backoff.pause(after: failure, failures: failures)
+                if failure == .locked {
+                    // As in a stream: it says nothing about the computer, and whoever unlocked the phone meanwhile does not say so again.
+                    if calls != self.calls { continue }
+                } else {
+                    failures += 1
+                    out.yield(.disconnected(failure, retryIn: wait))
+                }
+                await rest(wait)
             }
         }
         return nil
+    }
+
+    /// Until the time is over, or somebody has a reason not to wait.
+    private func rest(_ time: Duration) async {
+        // Whoever stopped it before this found no pause to end.
+        if isStopped { return }
+        let sleep = Task { [clock] in try await clock.sleep(for: time) }
+        pause = sleep
+        _ = await sleep.result
+        pause = nil
     }
 
     private func take(_ event: ServerSentEvent) {

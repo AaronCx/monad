@@ -58,6 +58,9 @@ public enum StreamItem: Equatable, Sendable {
     case event(ServerSentEvent)
     /// The connection is gone, and there will be another try.
     case lost(MachineFailure, retryIn: Duration)
+    /// The line is too slow for what comes next, and another stream would begin with the same. So there will be none, and what is missing
+    /// has to be read in another way. Only a stream that goes by numbers says this.
+    case slow
     /// There will be none.
     case ended(MachineFailure)
 }
@@ -81,16 +84,33 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
     private var lastId: String?
     private var failures = 0
     private var loop: Task<Void, Never>?
-    private var reading: Task<MachineFailure, Never>?
+    private var reading: Task<End, Never>?
     private var pause: Task<Void, any Error>?
     private var watch: Task<Void, Never>?
     private var lastSign: C.Instant
+    /// Since when an event comes that is not whole yet.
+    private var pieceBegan: C.Instant?
     /// `silence`, or less when there is a reason to doubt the connection.
     private var patience: Duration
-    private var wentSilent = false
+    /// Why the phone itself ended the connection.
+    private var cut: Cut?
     /// How often somebody said that there is a reason to try again now.
     private var calls = 0
     private var isStopped = false
+
+    /// How long one event may take. The computer waits a little longer for a phone that takes nothing.
+    private static var longestPiece: Duration { .seconds(300) }
+
+    private enum Cut { case silent, slow }
+
+    /// How one connection ended.
+    private enum End {
+        case failed(MachineFailure)
+        /// One event took too long.
+        case slow
+        /// More waited to be read than the line keeps.
+        case ranAway
+    }
 
     public init(after lastId: String?, clock: C, backoff: Backoff = Backoff(), silence: Duration = .seconds(45), open: @escaping Open) {
         self.lastId = lastId
@@ -129,9 +149,21 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
 
     private func run() async {
         while !Task.isCancelled {
-            let calls = calls
-            let failure = await readOnce()
+            let (calls, start) = (calls, lastId)
+            let end = await readOnce()
             if Task.isCancelled { break }
+            let failure: MachineFailure
+            switch end {
+            // The next one would begin with the same event, and be too slow for it again.
+            case .slow where lastId != nil, .ranAway where lastId != nil && lastId == start:
+                out.yield(.slow)
+                out.finish()
+                return
+            case .slow: failure = .unreachable("The connection is too slow.")
+            // It has nothing to do with the computer, and the next one begins behind what this one brought.
+            case .ranAway: failure = Self.closed
+            case .failed(let why): failure = why
+            }
             if failure.isFinal {
                 out.yield(.ended(failure))
                 break
@@ -154,24 +186,31 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
     }
 
     /// One connection, from its start to its end. Gives why it ended.
-    private func readOnce() async -> MachineFailure {
-        (lastSign, patience, wentSilent) = (clock.now, silence, false)
+    private func readOnce() async -> End {
+        (lastSign, patience, pieceBegan, cut) = (clock.now, silence, nil, nil)
         let read = Task { await self.read() }
         reading = read
         watchOver(read)
-        let failure = await read.value
+        let end = await read.value
         watch?.cancel()
         reading = nil
-        return wentSilent && !failure.isFinal ? .unreachable("The connection went silent.") : failure
+        if case .failed(let failure) = end, failure.isFinal { return end }
+        return switch cut {
+        case .silent: .failed(.unreachable("The connection went silent."))
+        case .slow: .slow
+        case nil: end
+        }
     }
 
-    private func watchOver(_ read: Task<MachineFailure, Never>) {
+    private func watchOver(_ read: Task<End, Never>) {
         watch?.cancel()
         watch = Task { [clock] in
             while !Task.isCancelled {
-                let due = self.lastSign.advanced(by: self.patience)
+                let silent = self.lastSign.advanced(by: self.patience)
+                let slow = self.pieceBegan?.advanced(by: Self.longestPiece)
+                let due = min(silent, slow ?? silent)
                 if due <= clock.now {
-                    self.wentSilent = true
+                    self.cut = due == slow ? .slow : .silent
                     read.cancel()
                     return
                 }
@@ -180,15 +219,17 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
         }
     }
 
-    private func read() async -> MachineFailure {
+    private func read() async -> End {
         do {
             var parser = SSEParser()
             for try await part in try await open(lastId) {
                 (lastSign, patience) = (clock.now, silence)
                 switch part {
-                case .sent, .progress: break
+                case .sent: break
                 case .proven: out.yield(.opened)
+                case .progress: pieceBegan = pieceBegan ?? clock.now
                 case .event(let text):
+                    pieceBegan = nil
                     for event in try parser.feed(text) {
                         // Only what arrives whole counts as a connection that works.
                         failures = 0
@@ -197,16 +238,15 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
                     }
                 }
             }
-            return Self.closed
+            return .failed(Self.closed)
         } catch let failure as MachineFailure {
-            return failure
+            return .failed(failure)
         } catch SSEParser.Failure.tooLong {
-            return .unreadable("An event is too long.")
+            return .failed(.unreadable("An event is too long."))
         } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
-            // More waited to be read than the line keeps. It has nothing to do with the computer, and it goes on from the last number.
-            return Self.closed
+            return .ranAway
         } catch {
-            return .unreachable(error.localizedDescription)
+            return .failed(.unreachable(error.localizedDescription))
         }
     }
 
