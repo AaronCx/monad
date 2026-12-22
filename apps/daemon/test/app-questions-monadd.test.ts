@@ -287,10 +287,10 @@ describe("a question of a real session", () => {
 
   test("of a background task ends when a switch of mode opens the agent again, and the session waits for nobody", async () => {
     const [phone] = phones;
-    const id = await start(phone, "fake-agent:do-not-wait fake-agent:ask [{}]");
+    const id = await start(phone, "fake-agent:ask-later=300 fake-agent:ask [{}]");
     const [question] = (await waitForQuestions(phone, id)) as [Question];
     const summary = async () => (await phone.send("GET", `/app/v1/sessions/${id}`)).json;
-    await waitFor(async () => (await log(phone, id)).some(({ kind }) => kind === "turn_ended"), "the turn's end");
+    expect((await log(phone, id)).map(({ kind }) => kind).slice(-2)).toEqual(["turn_ended", "permission_requested"]);
     expect(await summary()).toMatchObject({ state: "waiting_for_permission", openQuestions: 1 });
     await master("POST", `/v1/sessions/${id}/mode`, { mode: "review" });
     expect(await summary()).toMatchObject({ state: "idle", openQuestions: 0 });

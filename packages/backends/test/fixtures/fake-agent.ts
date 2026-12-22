@@ -108,7 +108,7 @@
  * "fake-agent:exit=<ms>" ends its process that long after it asked, and with "fake-agent:leave-child" a process that it
  * started, named in a message ("child <pid>"), holds its stdout for ten seconds more; "fake-agent:stop-after-denial" ends the turn
  * "cancelled" when an answer is no; "fake-agent:do-not-wait" ends the turn at once, as when a background task of Claude's
- * asks, and says the answers later.
+ * asks, and says the answers later; "fake-agent:ask-later=<ms>" does the same and asks only after that long, between turns.
  *
  * Config options, like claude-agent-acp 0.117.1 (session-config-options.js):
  * session/new and session/load answer with `configOptions`, a select "model"
@@ -672,7 +672,7 @@ async function askQuestions(cx: AgentContext, sessionId: string, text: string): 
     const at = text.indexOf(`fake-agent:${name}=`);
     return at === -1 ? undefined : Number.parseInt(text.slice(at + name.length + 12), 10);
   };
-  const [withdrawAfter, exitAfter] = [number("withdraw"), number("exit")];
+  const [withdrawAfter, exitAfter, askAfter] = [number("withdraw"), number("exit"), number("ask-later")];
   const withdrawn = new AbortController();
   if (withdrawAfter !== undefined) {
     setTimeout(() => withdrawn.abort(), withdrawAfter);
@@ -697,6 +697,9 @@ async function askQuestions(cx: AgentContext, sessionId: string, text: string): 
     questions.map(async ({ toolCall, options, request }, index) => {
       const toolCallId = `ask_${index + 1}`;
       const command = `echo ${index + 1}`;
+      if (askAfter !== undefined) {
+        await Bun.sleep(askAfter);
+      }
       const { outcome } = await cx
         .request(
           methods.client.session.requestPermission,
@@ -723,7 +726,7 @@ async function askQuestions(cx: AgentContext, sessionId: string, text: string): 
     });
     return each;
   });
-  if (text.includes("fake-agent:do-not-wait")) {
+  if (askAfter !== undefined || text.includes("fake-agent:do-not-wait")) {
     said.catch(() => {}); // Its connection can end first.
     return "end_turn";
   }
