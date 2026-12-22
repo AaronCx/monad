@@ -23,6 +23,7 @@ import {
   gcWorktrees,
   installWorktreeDeps,
   MONAD_BUN_BIN_ENV,
+  readFileAtRef,
   removeWorktree,
   repoKey,
   resolveBaseSha,
@@ -215,6 +216,16 @@ test("a clone made with --filter=blob:none: a copy and its state need no fetch, 
   expect(git(repoRoot, "rev-list", "--objects", "--missing=print", headSha)).toContain(`?${feature}`);
   const review = await createWorktree({ repoRoot, sha: headSha, sessionId: "sess-partial-review", trust: "untrusted", env });
   expect(readFileSync(join(review.path, "feature.txt"), "utf8")).toContain("pr change");
+});
+
+test("a switch to fix in such a clone reads the package.json of its base, also where git has to fetch that", async () => {
+  git(originDir, "config", "uploadpack.allowFilter", "true");
+  git(originDir, "config", "uploadpack.allowAnySHA1InWant", "true");
+  const repoRoot = join(scratch, "partial-fix");
+  execFileSync("git", ["clone", "-q", "--no-checkout", "--filter=blob:none", pathToFileURL(originDir).href, repoRoot]);
+  const manifest = git(originDir, "rev-parse", `${baseSha}:package.json`);
+  expect(git(repoRoot, "rev-list", "--objects", "--missing=print", baseSha)).toContain(`?${manifest}`);
+  expect(await readFileAtRef(repoRoot, baseSha, "package.json", AbortSignal.timeout(60_000))).toContain("wt-fixture");
 });
 
 describe("bunCommand", () => {

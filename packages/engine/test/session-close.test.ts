@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
@@ -604,7 +605,7 @@ describe("a session that is opened again after its close gave up on a start", ()
 
 /** A trusted session with a base takes the commands of a fix from the package.json there, which git gives. */
 describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs", () => {
-  async function slowGit() {
+  async function slowGit(hanging: "config" | "show" = "config") {
     const dir = newDir();
     const git = (...args: string[]) => {
       const { stdout, exitCode } = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir });
@@ -620,25 +621,36 @@ describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs",
     mkdirSync(bin);
     const real = Bun.which("git");
     // It ends with its folder, so none of it outlives the test.
-    writeFileSync(join(bin, "git"), `#!/bin/sh\ntouch "${dir}/asked"\nwhile [ -e "${dir}/asked" ] && [ ! -e "${dir}/go" ]; do sleep 0.02; done\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ncase " $* " in *" ${hanging} "*)\n  echo $$ > "${dir}/asked"\n  while [ -e "${dir}/asked" ] && [ ! -e "${dir}/go" ]; do sleep 0.02; done;;\nesac\nexec "${real}" "$@"\n`, { mode: 0o755 });
     const path = process.env.PATH;
     process.env.PATH = `${bin}:${path}`;
     closers.push(() => {
       process.env.PATH = path;
       writeFileSync(join(dir, "go"), "");
     });
-    return { dir, base, asked: () => existsSync(join(dir, "asked")), go: () => writeFileSync(join(dir, "go"), "") };
+    const pid = () => (existsSync(join(dir, "asked")) ? Number(readFileSync(join(dir, "asked"), "utf8")) : 0);
+    const hangs = () => {
+      try {
+        return pid() > 0 && process.kill(pid(), 0);
+      } catch {
+        return false;
+      }
+    };
+    return { dir, base, asked: () => pid() > 0, hangs, go: () => writeFileSync(join(dir, "go"), "") };
   }
 
-  test("does nothing to the session that is opened after the close", async () => {
-    const { dir, base, asked, go } = await slowGit();
+  test.each(["config", "show"] as const)("does nothing to the session that is opened after the close (git %s)", async (hanging) => {
+    const { dir, base, asked, hangs, go } = await slowGit(hanging);
     const monad = open(dir);
     const { manager, seen, store } = monad;
     const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
     const switched = manager.setMode(id, "fix").catch((error: unknown) => error);
     await until(asked, "git");
+    const from = Date.now();
     await manager.close(id);
-    expect(await switched).toMatchObject({ code: "session_closed" }); // It does not wait for git.
+    expect(await switched).toMatchObject({ code: "session_closed" }); // It does not wait for git, which is ended.
+    await until(() => !hangs(), "the end of that git");
+    expect(Date.now() - from).toBeLessThan(5000); // Not at the ten seconds that git has for its config anyway.
     void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "write it" }] }).catch(() => {});
     await until(() => seen.messages === 1, "the new vendor");
     go();
@@ -646,17 +658,29 @@ describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs",
     expect([store.get(id)?.mode, store.get(id)?.execAllowlist, manager.openQuestions(id)]).toEqual(["interactive", undefined, 1]);
   });
 
-  test("ends at its limit with nothing changed, and works once git answers", async () => {
-    const { dir, base, go } = await slowGit();
+  // No kill ends a git that waits for a network drive that is gone.
+  test.each([true, false])("ends at its limit with nothing changed, and works once git answers (a kill ends that git: %p)", async (ends) => {
+    const { dir, base, asked, hangs, go } = await slowGit();
     const monad = open(dir);
     const { manager, store } = monad;
     const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
-    const real = AbortSignal.timeout;
-    const limits = spyOn(AbortSignal, "timeout").mockImplementation(() => real.call(AbortSignal, 50));
+    // The ten seconds are over once git hangs.
+    const limits = spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const limit = new AbortController();
+      until(asked, "git").then(() => limit.abort());
+      return limit.signal;
+    });
     closers.push(() => limits.mockRestore());
+    const kills = ends ? undefined : spyOn(ChildProcess.prototype, "kill").mockImplementation(() => true);
+    closers.push(() => kills?.mockRestore());
+    const from = Date.now();
     expect(await manager.setMode(id, "fix").catch((error: Error) => error.message)).toContain("git did not answer within 10 seconds");
     expect(limits.mock.calls).toEqual([[10_000]]);
     limits.mockRestore();
+    kills?.mockRestore();
+    ends && (await until(() => !hangs(), "the end of that git"));
+    expect(Date.now() - from).toBeLessThan(5000);
+    expect(hangs()).toBe(!ends);
     expect(store.get(id)).toMatchObject({ mode: "interactive" });
     expect(store.get(id)?.execAllowlist).toBeUndefined(); // An empty list would hold for good.
     go();
