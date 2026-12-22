@@ -31,7 +31,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are built on the computer's side (PR #75): see below. The app's side is not in the source tree |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
-| Folders for the phone's sessions | `app/folders` | built on the computer's side, with `app/harness-options` in it, and not merged: see below. The app's picker is not in the source tree yet |
+| Folders for the phone's sessions | `app/folders` | built on the computer's side, with `app/harness-options` and `fix/refusal-keeps-connection` in it, and not merged: see below. The app's picker is not in the source tree yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -104,9 +104,9 @@ join decided:
   the git that reads the config, which could have outlived monadd otherwise. A git that was ended is no answer: the session
   does not start without the settings that it was asked for. No answer about the version is kept, so the next start asks
   again.
-- **One rule for the list of models: only a session of a trusted folder names a model for others.** Another one teaches
-  the efforts of models that are on the list, and one in a picked folder not even that. Before, a picked folder's offer
-  counted while there was no list, and now it makes none.
+- **One rule for the list of models: only a session of a trusted folder names a model for others.** Another one taught
+  the efforts of models that are on the list, and one in a picked folder not even that. Since the next join only a
+  session's own copy teaches them. Before, a picked folder's offer counted while there was no list, and now it makes none.
 - **A message whose model is refused waits for a signed one wherever messages are signed,** so also in a picked folder that
   is no repository: `waits` is `"message"` there. One function decides it for the event, its sentence and the choice. An app
   reads `signsMessages` beside it, not the mode.
@@ -167,6 +167,39 @@ Limits of it:
   long.
 - A list of the registered folders that is being read is shared too, as before this branch. A folder that is taken off the
   list meanwhile can be in that one answer. A start there is refused.
+
+### Joined again: one opening of a session, and a refusal behind its body
+
+`app/harness-options` at `3c02d79` and `fix/refusal-keeps-connection` at `572e2cb`, with `main` up to PR #77 in both, were
+merged into `app/folders` on 2026-12-22. What the join decided:
+
+- **What waits in a turn for this branch's reasons belongs to one opening of a session too** ("What the fourth reader
+  found", below): the second look at the folder, the end of an agent that stands in another one, a message that goes back
+  to the queue, and the queue that goes on after a revoked phone's message. A message of a closed session is not judged in
+  the one that is opened after it, and does not come back there. The close waits for such an agent to end, so `closed`
+  is still the last word.
+- **One mechanism ends a git.** The switch to fix had a wait of its own, which ended after ten seconds or at a close and
+  left that git running. It is now a git like the others of this branch: killed at both. The wait ends then also where no
+  kill ends a git, and it may still fetch a `package.json` that a clone made with `--filter` misses.
+- **Only a session's own copy of a registered folder teaches the efforts of a model,** the stricter of the two rules.
+- A refusal of a known phone's request goes out behind its body and leaves the connection, also for a level of an area, a
+  start in a picked folder and another model. The rule is in one place, before the route is looked at.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 455 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e` | 3,705 pass, 17 skip, 1 fail (194 files): a test of the checks that waits for `tsc` took longer than its 5 seconds beside other work. It passed in the run before, and its file five times in a row after. Only documents changed since |
+| the random rounds, now with a gate that holds messages and takes them back, and with steps that come in the middle of another | 500 in the test, and 6,000 others once |
+| 24 mutations of the places where a rule of one side meets a new place of the other | 22 caught. The other two took out checks that nothing could reach, and they are gone |
+
+Limits of it:
+
+- Not run: `make test` in `ios/` (nothing in `ios/` changed), Linux, Windows, the app, two real monadds.
+- A `git --version` that no kill ends holds the start of a session that is not trusted until its close, as before.
+- The second look asks for the folder and the device, not for a signature. A message that a phone sent unsigned to an
+  interactive session in a registered folder still goes out when somebody at the computer switches to fix mode while its
+  agent is started again. That was tried once; by the code it was so before the join.
 
 ## The project's instructions in the phone's sessions
 

@@ -614,12 +614,14 @@ answers the summary too.
 closed it, the end of a turn that runs here can still stand behind `closed`.) From its first use to its close a session
 is one `LiveSession` in monadd, and when it is opened again it is another one with the same id. The close marks the old
 one as over in the step that forgets it, and whatever waited meanwhile asks for that mark before it goes on, not for
-the id: a start, a turn, a cancel, a switch of the mode, a call of the vendor, a question that monad still puts
-together, a run of the checks, a review. So nothing that is left of a closed session touches the log, the status, the
-mode, the questions, the queue or the allowed checks of the one that came after it. A switch of the mode that had not
-ended when the session was closed fails, and the session has the mode from before it. A switch to fix that waits for
-the scripts of the pull request's base, from git, gives up after 10 seconds and changes nothing. A start of a phone
-that is answered `session_closed` closes nothing any more, because the computer can have opened the session again.
+the id: a start, a turn, a message that is judged again once its vendor has started ("The queue", above), a cancel, a
+switch of the mode, a call of the vendor, a question that monad still puts together, a run of the checks, a review. So
+nothing that is left of a closed session touches the log, the status, the mode, the questions, the queue or the allowed
+checks of the one that came after it. A switch of the mode that had not ended when the session was closed fails, and
+the session has the mode from before it. A switch to fix waits for git, which gives the scripts of the pull request's
+base. Past 10 seconds, and at once when the session is closed, that git is killed, the switch fails and nothing has
+changed. The wait ends then also where no kill ends a git, as on a network drive that is gone. A start of a phone that
+is answered `session_closed` closes nothing any more, because the computer can have opened the session again.
 
 **Model and effort.** Kept on the record (`sessions.model`, `sessions.effort`) and set again at every start and wake
 of the backend, before any prompt. For Claude, through the vendor's own config options: `session/set_config_option`
@@ -641,9 +643,9 @@ registered folder, which the app asks for unless told otherwise. It is not trust
 person's own project, and monad knows it by what it wrote down when it made the copy (`writing.origin`). An agent works in
 that copy, so it only teaches the efforts of a model, never a name, a model or that one has no effort. Where the project's
 settings leave out an effort, a chat's start with that one is refused until a chat has asked the vendor. A session in a
-picked folder is never a copy: what it is offered is only in its own list. A start in
-a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native
-session runs the model of its id and has no effort; a start that names another is refused.
+picked folder is never a copy: what it is offered is only in its own list. A start in a registered folder is not refused
+by the list: the vendor's start there checks the model and the effort. A native session runs the model of its id and has
+no effort; a start that names another is refused.
 
 **Another model or effort in a session** (capability `options-v1`). `GET .../options` answers
 `{"models":[...],"model"?,"effort"?}`: what the session can have, in the shape of the machine's `models`, and what its
@@ -2271,7 +2273,9 @@ solve" there.
   `app-writing-monadd.test.ts` (a real monadd and the fake agent: the idle end and the wake, a crash in a turn with a
   queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
   phone's field names). A close while the vendor starts or is opened again: `packages/engine/test/session-close.test.ts`,
-  `app-writing-monadd.test.ts`, and with the pinned Claude Code `packages/backends/test/vendor-close.test.ts`.
+  `session-openings.test.ts` (500 random rounds of one session that is closed and opened again, with a gate that holds
+  messages and takes them back), `app-writing-monadd.test.ts`, and with the pinned Claude Code
+  `packages/backends/test/vendor-close.test.ts`.
 - `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
   and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too; what a
@@ -2323,11 +2327,13 @@ solve" there.
   folder and another disk, what a level shows, what cannot be picked, the id that a folder keeps, which sessions a pick
   opens, the last picks, one look for a list), `apps/daemon/test/app-folders.test.ts` (through the listener in process:
   nothing before an area is named, two dozen names that are not there for the list nor for a start, a start in a folder
-  that becomes a link meanwhile, a folder that changes while the agent starts for a later message, an area taken away and named again, a session moved to fix mode, signed messages in a
-  folder that is no repository, 5,200 folders; and with a real monadd, the fake agent and a fake model server: no checks
-  tool, and what monad's own loop asks there), `packages/protocol/test/app-writing.test.ts` (the shapes, and
-  `packages/protocol/src/folder-examples.json` for the app's tests), `apps/cli/test/project.test.ts` (`--area` against a
-  real monadd and one that is older, the list, both kinds of removal).
+  that becomes a link meanwhile, a folder that changes while the agent starts for a later message, a start that
+  outlasts the close of its session, a refusal that leaves the connection to the next request, an area taken away and
+  named again, a session moved to fix mode, signed messages in a folder that is no repository, 5,200 folders; and with
+  a real monadd, the fake agent and a fake model server: no checks tool, and what monad's own loop asks there),
+  `packages/protocol/test/app-writing.test.ts` (the shapes, and `packages/protocol/src/folder-examples.json` for the
+  app's tests), `apps/cli/test/project.test.ts` (`--area` against a real monadd and one that is older, the list, both
+  kinds of removal).
 
 ## Revisit when
 

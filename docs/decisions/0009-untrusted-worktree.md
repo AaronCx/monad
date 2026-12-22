@@ -775,7 +775,11 @@ without them (packages/backends/test/vendor-git-env.test.ts).
   `remote-no_protocol`. A clone made with `--filter=blob:none` keeps its status and its copies, also a sparse
   one; where a file of the copied commit is missing the copy fails. Each of these gits has a time limit
   too, because git waits for good on a pipe in the place of a file (record 0014, "Its own copy"). A git
-  that may fetch, as for a review, has none: it takes as long as the network does.
+  that may fetch, as for a review, has none: it takes as long as the network does. One of these has one: the
+  `git show` that reads the `package.json` of a base for the commands of a fix. A person waits for that
+  switch, so it has ten seconds, a fetch included, and a close of the session ends it too. A git that was
+  ended is no answer here either: no list is frozen, and the switch can be asked for again
+  (packages/engine/test/session-close.test.ts, worktree.test.ts).
 - In an untrusted session without a pull request the repository's own config can be a stranger's: an
   unpacked archive brings one, which a clone never does. So there the vendor, and the shell of monad's own
   loop, get more from vendorGitEnv (`strangersConfig`). git signs and checks signatures with the program that
