@@ -170,6 +170,18 @@ private final class Pairing: Sendable {
         #expect(pairing.studio.requests.count == 5)
     }
 
+    /// The code belongs to the login that took it. The two questions have a code of their own for that: one ends the pairing on the phone,
+    /// and the other one keeps it.
+    @Test func anotherLoginIsToldApart() async throws {
+        let pairing = try Pairing()
+        #expect(await pairing.line().pair(name: "Phone", keyKind: "software").answer == .requested(random: pairing.random))
+        pairing.studio.sender.requestKey = Base64URL.encode(pairing.studio.key.publicKey)
+        pairing.studio.sender.hasOtherLogin = true
+        #expect(await pairing.line().pair(name: "Phone", keyKind: "software").answer == .refused(code: "pairing_used"))
+        let item = try #require(pairing.item.with(random: pairing.random, door: pairing.studio.door.id))
+        #expect(await pairing.line(item).token(nil).answer == .refused(code: "login_refused"))
+    }
+
     // MARK: What came
 
     private static let answers: [(String, PairingAnswer)] = [

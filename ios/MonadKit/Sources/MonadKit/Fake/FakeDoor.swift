@@ -5,7 +5,8 @@ import Foundation
 /// The computer's half of one request and its answer, for the demo and for tests: who may come in, and what goes out (decision record
 /// 0014, "Proof on both sides"). What an answer says is up to whoever has the routes.
 ///
-/// It has no limits of time, of connections or of failures, and no look at the Host. Nothing on the phone hangs on those.
+/// It has no limits of time, of connections or of failures, and no look at the Host, and it takes a software key, as monadd does in
+/// its tests. Nothing on the phone hangs on those.
 struct FakeDoor: Sendable, KeptFromLogs {
     /// What the computer knows of a device or a pairing.
     struct Sender: Sendable, KeptFromLogs {
@@ -35,7 +36,6 @@ struct FakeDoor: Sendable, KeptFromLogs {
         var approval: Approval? {
             fields.approvalNonce == ProofForm.noApproval ? nil : Approval(nonce: fields.approvalNonce, signature: fields.approvalSignature)
         }
-        fileprivate var hasItsBody: Bool { SHA256.hex(sentBody) == fields.bodySha256 }
         /// Nil when it was not sealed for this request. No body is no seal.
         fileprivate var body: Data? { sentBody.isEmpty ? Data() : exchange.open(sentBody, of: fields.request) }
     }
@@ -73,7 +73,7 @@ struct FakeDoor: Sendable, KeptFromLogs {
                 method: method, target: String(decoding: url.utf8.dropFirst(address.utf8.count), as: UTF8.self), address: address, machineId: machineId,
                 deviceId: value(.device), door: value(.door), time: value(.time), number: value(.number)),
             oneOffKey: value(.oneOffKey), bodySha256: value(.bodySha256))
-        if ![ProofHeader.approvalNonce, .approvalSignature].map(value).joined().isEmpty {
+        if [ProofHeader.approvalNonce, .approvalSignature].contains(where: { request.value(forHTTPHeaderField: $0.rawValue) != nil }) {
             (fields.approvalNonce, fields.approvalSignature) = (value(.approvalNonce), value(.approvalSignature))
             // The hyphens are for headers that are not there. Sent in them, the signed text would be the same.
             if fields.approvalNonce == ProofForm.noApproval { return nil }
@@ -82,7 +82,8 @@ struct FakeDoor: Sendable, KeptFromLogs {
         return Asked(fields, proof: value(.proof), sentBody: request.httpBody ?? Data(), at: computer)
     }
 
-    /// In monadd's order. Whoever has not shown who he is gets an answer that nobody signed, and so does a body that is not the one of
+    /// In monadd's order, up to the routes: that there is none, that this sender may not ask it, and what it says itself come behind all
+    /// of this. Whoever has not shown who he is gets an answer that nobody signed, and so does a body that is too much, or not the one of
     /// its headers. `now` is the computer's clock in milliseconds, and `sender` who has an id.
     mutating func admit(_ request: URLRequest, now: Int64, _ sender: (String) -> Sender?) -> Admission {
         guard let asked = read(request) else { return unsigned(401, "unauthorized") }
@@ -91,29 +92,64 @@ struct FakeDoor: Sendable, KeptFromLogs {
         guard let sender, let key = sender.requestKey, asked.fields.isProven(by: key, proof: asked.proof) else { return unsigned(401, "unauthorized") }
         if ![id, ProofForm.noDoor].contains(asked.fields.request.door) { return refused(asked, "door_changed") }
         if let refusal = turnedAway(asked, sender, now: now) { return refused(asked, refusal) }
-        guard asked.hasItsBody else { return unsigned(401, "unauthorized") }
+        if let refusal = bodyRefused(asked) { return refusal }
         guard let body = asked.body else { return refused(asked, "seal_refused") }
         return .admitted(asked, body: body)
     }
 
-    /// The key that signed it is in its body, so that is opened first here, and the secret in it says who sent it.
+    /// The key that signed it is in its body, so that is opened first here, and the secret in it says who sent it. That the pairing was
+    /// taken with other keys, or has its device, monadd says before it looks at the number. Here that is up to the routes too.
     private mutating func admitPairing(_ asked: Asked, now: Int64, _ sender: Sender?) -> Admission {
-        struct Body: Decodable { var secret: String?; var requestKey: String? }
-        guard let secret = sender?.secret else { return unsigned(403, "pairing_invalid") }
-        guard asked.hasItsBody else { return unsigned(401, "unauthorized") }
-        guard let sender, let opened = asked.body, let body = try? JSONDecoder().decode(Body.self, from: opened), body.secret == secret
+        struct Body: Decodable { var secret: String? }
+        guard let sender, let secret = sender.secret else { return unsigned(403, "pairing_invalid") }
+        if let refusal = bodyRefused(asked) { return refusal }
+        guard let opened = asked.body, let body = try? JSONDecoder().decode(Body.self, from: opened), body.secret == secret
         else { return unsigned(403, "pairing_invalid") }
-        guard let key = body.requestKey, ProofForm.isPublicKey(key) else { return refused(asked, "invalid_request") }
+        guard let key = requestKey(in: opened, of: asked.id) else { return refused(asked, "invalid_request") }
         guard asked.fields.isProven(by: key, proof: asked.proof) else { return unsigned(401, "unauthorized") }
-        if let refusal = turnedAway(asked, sender, now: now) { return refused(asked, refusal) }
+        if let refusal = turnedAway(asked, sender, now: now, otherLogin: "pairing_used") { return refused(asked, refusal) }
         return .admitted(asked, body: opened)
     }
 
+    /// Nil when the body is not the one of the contract: these seven texts and nothing more, each of its form, for this pairing, and four
+    /// keys that are four. Of a name only the length counts here.
+    private func requestKey(in body: Data, of pairingId: String) -> String? {
+        guard let fields = try? JSONDecoder().decode([String: String].self, from: body), fields.count == 7, fields["secret"] != nil,
+            fields["pairingId"] == pairingId, let name = fields["name"], (1...40).contains(name.unicodeScalars.count),
+            ["secure-enclave", "software"].contains(fields["keyKind"]), let commit = fields["commit"], ProofForm.isSHA256(commit),
+            let approvalKey = fields["approvalKey"], let requestKey = fields["requestKey"], [approvalKey, requestKey].allSatisfy(ProofForm.isPublicKey),
+            Set([approvalKey, requestKey, computer.signKey, computer.agreeKey]).count == 4
+        else { return nil }
+        return requestKey
+    }
+
     /// The number counts from here on, also when the login is refused.
-    private mutating func turnedAway(_ asked: Asked, _ sender: Sender, now: Int64) -> String? {
+    private mutating func turnedAway(_ asked: Asked, _ sender: Sender, now: Int64, otherLogin: String = "login_refused") -> String? {
         let request = asked.fields.request
         return sender.refusal ?? numbers[asked.id, default: .init()].take(time: request.time, number: request.number, now: now)?.rawValue
-            ?? (sender.hasOtherLogin ? "login_refused" : nil)
+            ?? (sender.hasOtherLogin ? otherLogin : nil)
+    }
+
+    /// Nobody signs these: anybody can put bytes of his own behind headers that are right.
+    private func bodyRefused(_ asked: Asked) -> Admission? {
+        let request = asked.fields.request
+        if request.method == "GET", !asked.sentBody.isEmpty { return unsigned(400, "invalid_request") }
+        if asked.sentBody.count > Self.largestBody(request) + SealKeys.tagLength { return unsigned(413, "body_too_large") }
+        return SHA256.hex(asked.sentBody) == asked.fields.bodySha256 ? nil : unsigned(401, "unauthorized")
+    }
+
+    /// In bytes, before the seal, as monadd's routes have it. The phone has a table of its own, and this one never asks it: a fault there
+    /// would be right here too.
+    private static func largestBody(_ request: RequestFields) -> Int {
+        let larger = [
+            "POST /app/v1/sessions": 2_097_152, "POST /app/v1/sessions/:id/prompt": 2_097_152, "POST /app/v1/sessions/:id/permissions/:key": 2_097_152,
+            "POST /app/v1/mixed/:id/preview": 300_000,
+        ]
+        let asked = "\(request.method) \(request.target)".split(separator: "/")
+        return larger.first { route, _ in
+            let parts = route.split(separator: "/")
+            return parts.count == asked.count && zip(parts, asked).allSatisfy { $0 == $1 || $0.hasPrefix(":") }
+        }?.value ?? 65_536
     }
 
     // MARK: What goes out
@@ -149,6 +185,7 @@ struct FakeDoor: Sendable, KeptFromLogs {
     private func refused(_ asked: Asked, _ code: String) -> Admission {
         let status = [
             "door_changed": 409, "request_repeated": 409, "too_many_requests": 429, "login_refused": 403, "seal_refused": 400, "invalid_request": 400,
+            "pairing_used": 409,
         ]
         let (data, head) = refuse(asked, status[code] ?? (code.hasPrefix("pairing_") ? 410 : 401), code)
         return .refused(data, head)
