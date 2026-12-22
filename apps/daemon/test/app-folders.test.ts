@@ -77,10 +77,10 @@ async function setup(host: FolderHost = {}) {
   const dbPath = join(home, "monad.db");
   const store = new SessionStore({ dbPath });
   /**
-   * `wait` holds every agent's start until it resolves, when set. With `answers` a turn ends at once, otherwise never.
-   * `died` is the last agent that is gone.
+   * `wait` holds every agent's start until it resolves, when set, and `leaving` its end. With `answers` a turn ends at
+   * once, otherwise never. `died` is the last agent that is gone.
    */
-  const gate: { wait?: Promise<void>; answers?: boolean; died?: number } = {};
+  const gate: { wait?: Promise<void>; leaving?: Promise<void>; answers?: boolean; died?: number } = {};
   /** What the agents got, each with its number. */
   const got: Array<[agent: number, text: string]> = [];
   let agents = 0;
@@ -104,7 +104,7 @@ async function setup(host: FolderHost = {}) {
           return gate.answers ? { stopReason: "end_turn" } : await new Promise(() => {});
         },
         cancel: async () => {},
-        close: async () => {},
+        close: async () => await gate.leaving,
       };
     },
   });
@@ -472,7 +472,7 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     }
   });
 
-  test("a folder that changes while an agent starts for a later message gets none, and the message waits", async () => {
+  test("a session that a phone may write to no more once an agent started for a later message gets none, and the message waits", async () => {
     const s = await setup();
     s.gate.answers = true;
     const { id: areaId } = await s.projects.addArea(s.work);
@@ -489,25 +489,28 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
         renameSync(`${s.app}-moved`, s.app);
       },
     };
-    for (const [path, { away, back }] of [[["github", "app"], exchanged], [["github", "app"], offTheList], [["notes"], offTheList]] as const) {
+    // At the computer, while the last agent ends: until the next one starts no agent has to take the mode.
+    const moved = { away: (id: string) => s.manager.setMode(id, "review"), back: (id: string) => s.manager.setMode(id, "interactive") };
+    for (const [path, { away, back }] of [[["github", "app"], exchanged], [["github", "app"], offTheList], [["notes"], offTheList], [["notes"], moved]] as const) {
       const { id, signsMessages } = await s.started({ folder: { areaId, path } });
       await ended(id);
       const agent = s.got.at(-1)?.[0] as number;
       s.gate.died = agent;
       let release = () => {};
-      s.gate.wait = new Promise((resolve) => {
+      s.gate[away === moved.away ? "leaving" : "wait"] = new Promise((resolve) => {
         release = resolve;
       });
       expect((await s.say(id, "read everything", signsMessages)).json.state).toBe("started");
-      away();
+      await away(id);
       release();
       await ended(id);
       expect([s.got.at(-1), await s.summary(id)]).toMatchObject([[agent, "Look at the build"], { writable: false, state: "error" }]);
       const queue = async () => (await s.phone.send("GET", `/app/v1/sessions/${id}/queue`)).json;
       expect(await queue()).toMatchObject({ held: true, prompts: [{ text: "read everything" }] });
+      expect(s.store.replayKinds(id, ["error"]).at(-1)?.payload).toMatchObject({ message: expect.stringContaining("its mode was changed at the computer") });
 
       // The agent that started meanwhile stands in what was there then, so another one gets it.
-      await back();
+      await back(id);
       expect((await s.say(id, "go on", signsMessages)).json.state).toBe("queued");
       await waitFor(() => s.got.at(-1)?.[1] === "go on", "both messages");
       expect(s.got.slice(-2)).toEqual([[agent + 2, "read everything"], [agent + 2, "go on"]]);

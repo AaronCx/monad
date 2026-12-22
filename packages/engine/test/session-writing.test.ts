@@ -512,6 +512,9 @@ describe("a waiting message, judged again as it starts", () => {
     expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say kept" }]);
   });
 
+  const NOT_SENT =
+    "When the agent had started, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.";
+
   // The vendor's process stands in the folder as it was when it started, so the look before that start is too old.
   test.each(["starts", "is opened again"])("a message whose folder changes while the vendor %s for it waits, and the next goes to a new process", async (how) => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"), { laterStartMs: 50 });
@@ -544,7 +547,7 @@ describe("a waiting message, judged again as it starts", () => {
     expect(backends.map(({ closed, turns }) => [closed, turns.length])).toEqual([[true, 0], [true, 0]]);
     expect(store.replay(id).at(-1)).toMatchObject({
       kind: "error",
-      payload: { message: "While the agent started, the folder changed or was taken off the list, so the message was not sent. It waits: once the folder is back, send a message, and both are sent." },
+      payload: { message: `${NOT_SENT} It waits: once a phone may write here again, send a message, and both are sent.` },
     });
     expect([manager.queue(id).held, manager.queue(id).prompts.map(({ promptId }) => promptId)]).toEqual([true, ["p1", "p2"]]);
     expect(manager.submit(id, message("p1"))).toEqual({ state: "queued" });
@@ -558,6 +561,27 @@ describe("a waiting message, judged again as it starts", () => {
       backends[2]?.turns[turn]?.end();
     }
     expect(backends).toHaveLength(3);
+  });
+
+  test.each(["cancel", "close"] as const)("a %s while the vendor of a changed folder ends drops the message, and the log does not say that it waits", async (act) => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"), { laterStartMs: 20 });
+    let gone = () => {};
+    manager.gateQueue(() => {
+      (backends[1] as Backend).closing = new Promise((resolve) => {
+        gone = resolve;
+      });
+      return "hold";
+    });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    Object.assign(backends[0] as Backend, { ended: true });
+    manager.submit(id, message("p1"));
+    await until(() => backends[1]?.closing !== undefined, "the end of the second vendor");
+    const acted = manager[act](id);
+    gone();
+    await acted;
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT }]);
+    expect([manager.queue(id), backends[1]?.turns]).toEqual([{ held: false, prompts: [] }, []]);
   });
 
   test("a message whose device is revoked while the vendor starts for it is not sent, and a prompt of the computer's is not judged", async () => {

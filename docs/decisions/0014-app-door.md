@@ -555,8 +555,11 @@ reports (`held: true`). A client can show the messages waiting for the person, w
 are signed, then sends a signed one), or has the folder registered again and sends something. The folder is looked at
 once more where the vendor had to start for a phone's message, after the idle end say, or was opened again for it,
 because that process stands in the folder as it was then. Where the phone may not write there any more the message is
-not sent: that process ends, an error event says why, and the message goes back to the front of the queue, which is
-held. A revoked device's waiting messages are taken back in the step of the revocation, before it answers, and one that
+not sent: that process ends, an error event says so, and the message goes back to the front of the queue, which is
+held. The event names every reason that there can be, because the gate gives none: the folder, the list, the mode, which
+somebody at the computer can change while the vendor ends or starts, and a look that failed. Who cancels or closes the
+session while that process ends drops the message with its turn, and the event then does not say that it waits. A
+revoked device's waiting messages are taken back in the step of the revocation, before it answers, and one that
 still comes up at its turn is taken back then: the machine stream says each as a change of the queue, and a repeat of
 its id answers `withdrawn`.
 

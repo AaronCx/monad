@@ -115,10 +115,15 @@ export class ProjectRulesError extends Error {
   }
 }
 
-/** A phone's message whose folder is not one that the phone may write in any more, once the vendor for it has started. */
-class FolderChangedError extends Error {
+/**
+ * A phone's message that the daemon's gate holds once the vendor for it has started. Every reason of the gate's is in it,
+ * since the gate names none. That the message waits is said only where it does (SessionManager.putBack).
+ */
+class NotWritableError extends Error {
   constructor() {
-    super("While the agent started, the folder changed or was taken off the list, so the message was not sent. It waits: once the folder is back, send a message, and both are sent.");
+    super(
+      "When the agent had started, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.",
+    );
   }
 }
 
@@ -1425,7 +1430,7 @@ export class SessionManager {
       const verdict = isOver ? "withdraw" : message && backend !== before ? this.judge(this.mustGet(id), message) : "start";
       if (verdict === "hold") {
         await this.dropBackend(id); // The next message needs one that starts in the folder as it is then.
-        throw new FolderChangedError();
+        throw new NotWritableError();
       }
       const response: PromptResponse =
         verdict === "withdraw" ? { stopReason: "cancelled" } : await backend.prompt(forVendor(params));
@@ -1442,15 +1447,16 @@ export class SessionManager {
         throw error;
       }
       if (
-        (error instanceof SessionOptionError || error instanceof FolderChangedError) &&
+        (error instanceof SessionOptionError || error instanceof NotWritableError) &&
         message !== undefined &&
         !session.cancelled &&
         this.live.get(id) === session &&
         !this.closing.has(id) &&
         !this.takenOver(id)
       ) {
-        if (error instanceof FolderChangedError) {
-          this.putBack(id, message, { message: error.message }, true);
+        if (error instanceof NotWritableError) {
+          const waits = "It waits: once a phone may write here again, send a message, and both are sent.";
+          this.putBack(id, message, { message: `${error.message} ${waits}` }, true);
         } else {
           ended = this.waitForOption(id, session, message, runsOn, error) ? "ok" : "failed";
         }
