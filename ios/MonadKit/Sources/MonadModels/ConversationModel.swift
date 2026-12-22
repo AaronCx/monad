@@ -195,7 +195,9 @@ public final class ConversationModel: Identifiable {
     func resumeFeed(isRenewal: Bool = false) async {
         guard screens > 0, !isEnded, loop == nil else { return }
         await stopping?.value
-        if machine.reach != .unpaired { await machine.find(session) }
+        // What is known is enough to begin with, and is asked for again once the feed is connected. A computer that sleeps
+        // does not answer for a long time, and what the phone has of the conversation would not be shown until then.
+        if machine.reach != .unpaired, summary == nil { await machine.find(session) }
         // The session lookup can itself be the first request the computer refuses.
         if machine.reach == .unpaired {
             // The saved conversation remains readable. Do not create a feed or probe the computer.
@@ -269,8 +271,11 @@ public final class ConversationModel: Identifiable {
     func networkChanged() async {
         guard machine.reach != .unpaired else { return }
         await feed?.retryNow()
-        await renewFeed()
-        await machine.find(session)
+        // Not waited for: after this one the other computers are asked, and one that sleeps does not answer for a long time.
+        Task {
+            await renewFeed()
+            await machine.find(session)
+        }
     }
 
     private static let unsure = "Not sure whether it arrived."
@@ -313,6 +318,7 @@ public final class ConversationModel: Identifiable {
         case .connected:
             link = .live
             problem = nil
+            Task { await machine.find(session) }
             Task {
                 await askForTaken()
                 await checkQueued()

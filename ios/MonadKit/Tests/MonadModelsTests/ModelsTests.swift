@@ -494,6 +494,27 @@ import Testing
         await other.end()
     }
 
+    /// The phone has a copy, and an archived session is asked for again. A computer that sleeps does not answer that.
+    @Test func aCopyIsThereAlsoWhenTheComputerSaysNothing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("rows") { talk.link == .live && talk.items.count == 2 }
+        #expect(await app.machines[0].mark(session, archived: true) == nil)
+        await talk.close()
+        await studio.hold("/sessions/\(session)")
+        let opening = Task { await talk.open() }
+        try await eventually("open") { talk.link == .live && talk.canSend }
+        #expect(talk.items.count == 2)
+        try await eventually("it is asked for again") { await studio.isHolding }
+        await studio.letGo()
+        await opening.value
+        await talk.close()
+        await app.end()
+    }
+
     /// A session that is on no page of the list, as from a search: what it is has to be known first.
     @Test func aSessionFromFarBack() async throws {
         let studio = FakeMachine(name: "Studio")
@@ -874,13 +895,34 @@ private struct SlowKey: DeviceKey {
         #expect(talk.isWorking)
         await talk.close()
         await talk.open()
-        #expect(talk.summary?.state == .idle && talk.canSend)
+        try await eventually("how it is now") { talk.summary?.state == .idle && talk.canSend }
         // Back on the list, it is one like the others.
         #expect(await other.machines[0].mark(session, archived: false) == nil)
         try await eventually("on the list") { app.sessions.map(\.summary.id) == [session] }
         await talk.close()
         await app.end()
         await other.end()
+    }
+
+    /// The conversation on screen is one of a computer that sleeps, and its session is on no list. The others are asked all the
+    /// same, and at once. `isKnown`: the computer has said before what the session is.
+    @Test(arguments: [true, false]) func aComputerThatSleepsDoesNotHoldTheOthers(isKnown: Bool) async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let app = try await app(with: studio, tower)
+        let session = isKnown ? await studio.tell("a") : "elsewhere"
+        if isKnown { #expect(await app.machines[0].mark(session, archived: true) == nil) }
+        await studio.hold("/sessions/\(session)")
+        let talk = app.machines[0].conversation(session)
+        let opening = Task { await talk.open() }
+        try await eventually("it is asked for") { await studio.isHolding }
+        await app.becomeInactive()
+        await tower.ask(Self.card, in: tower.tell("Move the build"))
+        let coming = Task { await app.becomeActive() }
+        try await eventually("the question of the other one") { app.questions.count == 1 }
+        await studio.letGo()
+        _ = await (opening.value, coming.value)
+        await talk.close()
+        await app.end()
     }
 
     /// A computer that is asleep does not refuse, it says nothing at all, and what it said the last time is no answer.
