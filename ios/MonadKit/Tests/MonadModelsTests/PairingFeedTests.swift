@@ -201,8 +201,8 @@ actor Between: Transport {
         #expect(Words.of(.unpaired, "Studio") == "Studio refused this pairing. Check your Tailscale login.")
     }
 
-    /// monadd refuses the login only when Tailscale names nobody for the phone, as with one that has a tag. Another person than
-    /// at pairing gets the answer above.
+    /// With a token monadd refuses the login only when Tailscale names nobody for the phone, as with one that has a tag. Another person
+    /// than at pairing gets the answer above.
     @Test func aRefusedLoginIsNotSomebodyElse() {
         #expect(
             Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio")

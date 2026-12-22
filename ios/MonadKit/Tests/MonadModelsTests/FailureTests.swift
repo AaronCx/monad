@@ -6,7 +6,7 @@ import Testing
 
 /// What a person sees of the ways to fail.
 @MainActor @Suite struct FailureTests {
-    /// Nothing makes these yet. They are what is left to say when an answer has to show that it comes from the computer.
+    /// They are what is left to say when an answer has to show that it comes from the computer.
     @Test(arguments: [
         (MachineFailure.notThrough, "That did not get through. It was too large, or the connection is too slow."),
         (

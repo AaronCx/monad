@@ -64,9 +64,10 @@ public enum Words {
         case .removed: "\(machine) removed this phone. You can still read what is saved here."
         case .locked: "Nothing was sent, because this phone is locked. Unlock it and try again."
         case .keyGone: "This phone has lost its key for \(machine). Pair it again."
-        // Another login than at pairing gets this answer too, and then nothing is lost.
+        // With a token another login than at pairing gets this answer too, and then nothing is lost.
         case .unpaired: "\(machine) refused this pairing. Check your Tailscale login."
-        // Tailscale named nobody, as for a phone with a tag. Somebody else than at pairing is `unpaired`.
+        // Tailscale named nobody, as for a phone with a tag. With a token that is all it can be, because somebody else than at pairing is
+        // `unpaired`. With a proof somebody else gets this code too, and these words do not say so yet.
         case .refused(_, "login_refused", _):
             "Tailscale does not tell \(machine) who uses this phone. Sign in to Tailscale on this phone with your own account."
         case .refused(_, "too_many_failures", _): "\(machine) had too many wrong tries. Wait a minute."
