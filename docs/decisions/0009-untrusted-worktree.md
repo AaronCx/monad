@@ -754,6 +754,11 @@ its command line. git gets ten seconds to read the config (two for the look at a
 folder), and past them it is stopped and nothing starts: MEASURED, a repository with a named pipe
 for its `config`, its `HEAD`, a file that the config includes or the target of a `.git` file, which
 an unpacked archive can bring, kept git waiting for good, and a phone's start without an answer.
+`git --version` has the same ten seconds, since a drive on the `PATH` can be gone. No answer refuses
+the work and is not kept, so the next session asks again. The close of a session, or a shutdown of
+monadd, does not wait for either: it ends the start at once, and the git that reads the config with it,
+which would outlive monadd otherwise. No settings come of a git that was ended, so no agent starts
+without them (packages/backends/test/vendor-git-env.test.ts).
 
 - monad's own git (fetching, `worktree add` and remove, the fix branch, the checks' diffs and
   blob reads) carries SAFE_GIT_ARGS on its command line and safeGitEnv in its environment in
@@ -882,7 +887,7 @@ A pull request may not decide what the checks see, nor what they keep quiet abou
   human; on 2.34.1 a bare repository the pull request committed was used, and its textconv ran,
   at the git level (the vendor asked before each such command). RULE
   packages/checks/src/git/run.ts, requireUntrustedGit: the git the work will run is asked
-  `git --version` once per PATH, and the version is read from its `git version` line only. Below
+  `git --version` once per PATH until it answers, and the version is read from its `git version` line only. Below
   2.38 an untrusted review stops before it fetches anything (runReviewPlaybook), `monad checks
   --untrusted` stops before any other git (apps/cli/src/checks.ts), every tool of an untrusted
   session's checks mount refuses (packages/checks/src/mcp.ts), and an untrusted session's vendor

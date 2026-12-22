@@ -129,23 +129,30 @@ function commandOff(key: string): GitSetting[] {
 }
 
 /**
- * How long git may take to read its config. It takes milliseconds, but a
+ * How long git may take to say its version or to read its config. It takes
+ * milliseconds, but the PATH can lead to a network drive that is gone, and a
  * repository that came as an archive can hold a pipe where git looks for a
- * file, and git then waits for good.
+ * file: git then waits for good.
  */
-const CONFIG_TIMEOUT_MS = 10_000;
+const ANSWER_TIMEOUT_MS = 10_000;
+
+/** What ends one git that only answers: its time, or `signal`. */
+interface GitWait {
+  timeout: number;
+  signal?: AbortSignal;
+}
 
 /**
  * What one `git config` prints in `cwd`, split at its NUL bytes.
  *
- * Rejects when git cannot say what is configured, because a command git runs
- * next might still run one of them. Nothing matching (exit code 1) and no git at
- * all are answers.
+ * Rejects when git cannot say what is configured, or is ended before it has,
+ * because a command git runs next might still run one of them. Nothing matching
+ * (exit code 1) and no git at all are answers.
  */
 async function readConfig(
   cwd: string,
   env: Record<string, string | undefined>,
-  timeout: number,
+  wait: GitWait,
   ...query: string[]
 ): Promise<string[]> {
   const options = {
@@ -153,7 +160,7 @@ async function readConfig(
     env: env as NodeJS.ProcessEnv,
     windowsHide: true,
     maxBuffer: 16 * 1024 * 1024,
-    timeout,
+    ...wait,
     killSignal: "SIGKILL",
   } as const;
   return await new Promise((resolve, reject) => {
@@ -171,9 +178,9 @@ async function readConfig(
 async function configuredCommandsOff(
   cwd: string,
   env: Record<string, string | undefined>,
-  timeout: number,
+  wait: GitWait,
 ): Promise<GitSetting[]> {
-  const keys = await readConfig(cwd, env, timeout, "--name-only", "--get-regexp", "^(hook|filter|diff|merge)\\.");
+  const keys = await readConfig(cwd, env, wait, "--name-only", "--get-regexp", "^(hook|filter|diff|merge)\\.");
   // A Map, since two keys of one name turn off the same thing.
   return [...new Map(keys.flatMap(commandOff))];
 }
@@ -190,7 +197,7 @@ async function configuredCommandsOff(
 async function strangersConfigOff(
   cwd: string,
   env: Record<string, string | undefined>,
-  timeout: number,
+  wait: GitWait,
 ): Promise<GitSetting[]> {
   const settings = new Map([
     ["maintenance.auto", "false"],
@@ -199,7 +206,7 @@ async function strangersConfigOff(
     ["gpg.ssh.program", "ssh-keygen"],
     ["gpg.ssh.defaultkeycommand", ""],
   ]);
-  const found = await readConfig(cwd, env, timeout, "--show-scope", "--get-regexp", "^gpg\\.");
+  const found = await readConfig(cwd, env, wait, "--show-scope", "--get-regexp", "^gpg\\.");
   // By turns where an entry is from, and the key with its value on the next line.
   for (let index = 1; index < found.length; index += 2) {
     const [, given = "", value] = /^([^\n]*)\n(.*)$/s.exec(found[index] as string) ?? [];
@@ -223,7 +230,8 @@ async function strangersConfigOff(
  * `keepFilters` leaves filter drivers on, for a checkout that needs them (Git
  * LFS is one). `strangersConfig` says that the config of the repository itself
  * can be a stranger's (strangersConfigOff); it needs git 2.26. `timeoutMs` is how
- * long git may take to read its config.
+ * long each git may take to read its config. Past it, and once `signal` is
+ * aborted, that git is killed and this rejects.
  *
  * It is what the config says now, read for `cwd`: a command the user configures
  * later, or one that an includeIf brings in for another branch or directory, is
@@ -237,14 +245,16 @@ export async function safeGitEnv(
   {
     keepFilters = false,
     strangersConfig = false,
-    timeoutMs = CONFIG_TIMEOUT_MS,
-  }: { keepFilters?: boolean; strangersConfig?: boolean; timeoutMs?: number } = {},
+    timeoutMs = ANSWER_TIMEOUT_MS,
+    signal,
+  }: { keepFilters?: boolean; strangersConfig?: boolean; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<Record<string, string>> {
-  const off = await configuredCommandsOff(cwd, env, timeoutMs);
+  const wait = { timeout: timeoutMs, signal };
+  const off = await configuredCommandsOff(cwd, env, wait);
   const settings = [
     ...SAFE_GIT_CONFIG,
     ...(keepFilters ? off.filter(([key]) => !key.startsWith("filter.")) : off),
-    ...(strangersConfig ? await strangersConfigOff(cwd, env, timeoutMs) : []),
+    ...(strangersConfig ? await strangersConfigOff(cwd, env, wait) : []),
   ];
   const first = Number.parseInt(env.GIT_CONFIG_COUNT ?? "", 10) || 0;
   const added: Record<string, string> = { GIT_CONFIG_COUNT: String(first + settings.length) };
@@ -274,9 +284,14 @@ export function parseGitVersion(output: string): string | undefined {
 
 /**
  * The version of the git that `env` finds first on its PATH ("2.39.5"), read
- * once per PATH value. Undefined when no git answers, or none says its version.
+ * once per PATH value. Undefined when no git answers within `timeoutMs`, or none
+ * says its version. One that gave no answer is asked anew the next time: the
+ * drive that it is on may be there again.
  */
-export function gitVersion(env: Record<string, string | undefined> = process.env): Promise<string | undefined> {
+export function gitVersion(
+  env: Record<string, string | undefined> = process.env,
+  timeoutMs = ANSWER_TIMEOUT_MS,
+): Promise<string | undefined> {
   if (versionSet) {
     return versionSet;
   }
@@ -284,8 +299,12 @@ export function gitVersion(env: Record<string, string | undefined> = process.env
   const path = JSON.stringify(Object.entries(env).filter(([name]) => name.toUpperCase() === "PATH"));
   let read = versionReads.get(path);
   if (!read) {
+    const options = { env: env as NodeJS.ProcessEnv, windowsHide: true, timeout: timeoutMs, killSignal: "SIGKILL" } as const;
     read = new Promise((resolve) => {
-      execFile("git", ["--version"], { env: env as NodeJS.ProcessEnv, windowsHide: true }, (error, stdout) => {
+      execFile("git", ["--version"], options, (error, stdout) => {
+        if (error) {
+          versionReads.delete(path);
+        }
         resolve(error ? undefined : parseGitVersion(String(stdout)));
       });
     });

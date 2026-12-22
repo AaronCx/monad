@@ -292,10 +292,22 @@ describe("an old git first on the vendor's PATH alone", () => {
     }
   });
 
-  // It has no time limit of its own: a dead network drive on the PATH can hold it.
-  test.each(["Claude Code", "monad's own loop"])("and one that hangs does not hold the close of a session of %s, and nothing starts after it", async (whose) => {
+  // A dead network drive on the PATH can hold it, and so can a pipe in an unpacked archive. Its time is not up here.
+  const starts = ["Claude Code", "monad's own loop"].flatMap((whose) => ["--version", "config", "--show-scope"].map((held) => [whose, held]));
+  test.each(starts)("and one that hangs does not hold the close of a session of %s, and nothing starts after it: %s", async (whose, held) => {
     setGitVersion(undefined);
     const [log, hold] = [join(repo.root, "held-git-calls.jsonl"), join(repo.root, "go")];
+    const running = () =>
+      readFileSync(`${hold}.pids`, "utf8")
+        .trim()
+        .split("\n")
+        .filter((pid) => {
+          try {
+            return process.kill(Number(pid), 0);
+          } catch {
+            return false;
+          }
+        });
     const env = {
       ...process.env,
       HOME: repo.root,
@@ -306,6 +318,7 @@ describe("an old git first on the vendor's PATH alone", () => {
       FAKE_GIT_REAL: Bun.which("git") ?? "git",
       FAKE_GIT_VERSION: "2.45.0",
       FAKE_GIT_HOLD: hold,
+      FAKE_GIT_HOLDS: held,
     };
     const claude = whose === "Claude Code";
     const createBackend = claude
@@ -316,15 +329,20 @@ describe("an old git first on the vendor's PATH alone", () => {
     try {
       const { id } = manager.createRecord({ cwd: repo.main, trust: "untrusted", ...(claude ? {} : { backend: BACKEND }) });
       const created = manager.activate(id).catch((error: unknown) => error);
-      for (let waited = 0; !existsSync(log) && waited < 20_000; waited += 20) {
+      for (let waited = 0; !existsSync(`${hold}.pids`) && waited < 20_000; waited += 20) {
         await Bun.sleep(20);
       }
       await manager.close(id);
       // It did not give up on the start: the start had ended.
       expect(said.mock.calls).toEqual([]);
       expect(await created).toMatchObject({ code: "session_closed" });
+      // The one that says its version says it for every session. No other one outlives the start.
+      for (let waited = 0; held !== "--version" && running().length > 0 && waited < 5000; waited += 20) {
+        await Bun.sleep(20);
+      }
+      expect(running()).toHaveLength(held === "--version" ? 1 : 0);
       writeFileSync(hold, "");
-      // The answer is every session's, and this start has not spoiled it.
+      // And this start has not spoiled the answer.
       expect(await vendorGitEnv("untrusted", repo.main, env)).toHaveProperty("GIT_CONFIG_COUNT");
       expect([existsSync(join(repo.main, "fake-agent-git.json")), manager.activeBackends()]).toEqual([false, []]);
     } finally {

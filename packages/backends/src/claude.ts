@@ -782,9 +782,12 @@ export function defaultChildEnv(
  * works, and runs what it names for the remote. A session of a pull request can
  * need the objects, and the clone is the user's own there.
  *
- * It asks git three times, and git can hang, on a dead network drive say. The
- * start's `signal` ends the wait and not that git: it only reads, and what it
- * says of its version is for every session.
+ * It asks git up to four times, and git can hang, on a dead network drive or on
+ * a pipe in the repository say. Each has ten seconds. The start's `signal` ends
+ * the wait at once, and the git that reads the config with it, so that none
+ * outlives monadd. The one that says its version goes on until it has, or its
+ * time is up: that is for every session. No settings come of a git that was
+ * ended, so no session starts without them.
  */
 export async function vendorGitEnv(
   trust: TrustLevel,
@@ -800,13 +803,14 @@ export async function vendorGitEnv(
   const aborted = new Promise<never>((_, reject) => {
     signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
-  return await Promise.race([readGitEnv(cwd, env, strangersConfig), aborted]);
+  return await Promise.race([readGitEnv(cwd, env, strangersConfig, signal), aborted]);
 }
 
 async function readGitEnv(
   cwd: string,
   env: Record<string, string | undefined>,
   strangersConfig: boolean,
+  signal: AbortSignal | undefined,
 ): Promise<Record<string, string>> {
   const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
   const gitEnv = { ...env, PATH: paths.join(delimiter) };
@@ -816,7 +820,7 @@ async function readGitEnv(
   // restored after a restart gets its first edit.
   await requireUntrustedGit(gitEnv);
   await requireUntrustedGit();
-  return { ...(await safeGitEnv(cwd, gitEnv, { strangersConfig })), ...(strangersConfig ? NO_LAZY_FETCH : {}) };
+  return { ...(await safeGitEnv(cwd, gitEnv, { strangersConfig, signal })), ...(strangersConfig ? NO_LAZY_FETCH : {}) };
 }
 
 function errorMessage(error: unknown): string {
