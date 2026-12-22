@@ -27,6 +27,31 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 5 | | not started: model changes, usage and file changes need host support |
 | 7 to 10 | | not started |
 
+## A Bun that one request cannot hang (2026-12-22)
+
+Branch `fix/bun-that-hangs`, from `3674415`. Bun 1.3.10, which monad was built with until now, goes round for ever in its
+own HTTP server when a read ends at the CR of a chunk's size line. Some 70 bytes to either listener of monadd stopped it
+for good, with a whole core taken, without a token or a proof. Bun 1.3.11 fixed that. Decision record 0014, "Facts this
+rests on", has the measurements and the reasons.
+
+What a user of monad will notice:
+
+- `monadd` does not start on a Bun older than 1.3.14 and says so in one sentence; through `monad` that is in `monadd.log`.
+  This goes by the Bun inside a compiled monadd. A monadd that was built before keeps the fault until it is built again.
+- `bun run build` and the scripts for Linux refuse an older Bun. The first `bun` on `PATH` is the one that builds.
+- `monad exec` and `monad checks` still run on an older one, and so does the bench.
+- The tests that start a monadd need 1.3.14 too: `PATH="/path/to/bun-1.3.14:$PATH" bun test`.
+
+Measured on the development Mac (macOS, arm64) with the releases of Bun themselves. 21 requests, each cut in another way,
+against a small server of `node:http`: 1.3.10 hangs at 8 of them, and 1.3.11, 1.3.12, 1.3.13, 1.3.14, 1.4.5 and 1.5.0 at
+none. A monadd of `main` compiled with 1.3.10 answered nothing more after such a request; this one, compiled with 1.3.14,
+answers on both listeners. The new test fails on 1.3.10 without the refusal, on each listener, and passes on 1.3.14.
+
+`bun run lint` and `bun run typecheck` pass. All 54 test files of the daemon and the command line but `e2e` pass on 1.3.14,
+one at a time: 960 tests, and 1 skipped. On 1.3.10 the bench's own tests pass (269), and the bundle that `bench/build.ts`
+makes a build's number of is the same, byte for byte, as before the change. Not run: the live acceptance, anything on
+Linux or Windows, and more of monad on Bun 1.4 or 1.5 than five test files of the daemon on 1.5.0, which pass.
+
 ## Claude asks before it acts (2026-12-22)
 
 Branch `fix/claude-asks-first`, from `21c6401`. Measured before it: in an interactive and a fix session Claude Code ran
@@ -3173,8 +3198,8 @@ None.
 - Zed: open the agent panel with `monad` configured as an agent server and send one prompt.
 - **Acceptance on the physical Windows PC.** The brief keeps this human: CI runs the daemon on
   Windows with a fake agent only. Prerequisites: Git for Windows 2.38 or later (with Git Bash;
-  untrusted work refuses an older git); Node 22 or later on PATH; Bun 1.3.10 or a later 1.3
-  (older ones lack the build flags); `gh` logged in (`gh auth login`); Claude Code logged in once
+  untrusted work refuses an older git); Node 22 or later on PATH; Bun 1.3.14 or a later 1.3
+  (the build and `monadd` refuse an older one, decision record 0014); `gh` logged in (`gh auth login`); Claude Code logged in once
   (run `claude`, then `/login`); Developer Mode on (Settings, System, For developers), since some
   tests create symbolic links; port 7331 free; and a local clone of a repository you can read
   that has an open pull request. If Claude Code says it cannot find Git Bash, set
