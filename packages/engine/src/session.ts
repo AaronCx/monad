@@ -1410,7 +1410,8 @@ export class SessionManager {
     options?: TurnOptions,
   ): Promise<PromptResponse> {
     let ended: "ok" | "stopped" | "failed" = "failed";
-    const [record, before, message] = [this.mustGet(id), session.backend, options?.message];
+    const before = session.backend;
+    const message = options?.message;
     try {
       let backend = await this.ensureBackend(session, runsOn);
       if (backend.needsReopenFor?.(this.mustGet(id).mode)) {
@@ -1421,7 +1422,7 @@ export class SessionManager {
       // A cancel while the backend started found nothing to cancel there: the message must not go out after it, nor
       // after a close, which another monadd can have made too.
       const isOver = session.cancelled || this.store.get(id)?.status === "closed";
-      const verdict = isOver ? "withdraw" : message && backend !== before ? this.judge(record, message) : "start";
+      const verdict = isOver ? "withdraw" : message && backend !== before ? this.judge(this.mustGet(id), message) : "start";
       if (verdict === "hold") {
         await this.dropBackend(id); // The next message needs one that starts in the folder as it is then.
         throw new FolderChangedError();
