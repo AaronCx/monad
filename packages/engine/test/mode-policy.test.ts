@@ -665,12 +665,54 @@ describe("ModeAwarePermissionPolicy", () => {
     expect([policy.openCount(SESSION_ID), checks.allowed]).toEqual([0, []]);
   });
 
-  test("review and fix: a run of the checks is allowed as before, whatever it starts", async () => {
-    for (const mode of ["review", "fix"] as const) {
+  const trustedFix: PolicySessionContext = {
+    mode: "fix",
+    cwd: "/repo",
+    trust: "trusted",
+    execAllowlist: ["bun run test", "bun test"],
+    execAllowlistInputsEdited: false,
+  };
+
+  test("fix: a run of the checks goes on by itself where the agent's shell may start each of its commands", async () => {
+    const commands = ["bun run test\n    test: touch a", "bun test"];
+    const checks = consent(async () => commands);
+    const { policy, requested, resolved } = makeModePolicy(trustedFix, undefined, checks);
+    expect((await policy.request(SESSION_ID, runChecks(), NEVER_ASKED)).outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
+    // And only these, as they are now.
+    expect([resolved[0]?.meta.by, checks.allowed]).toEqual(["policy:fix", commands]);
+    expect(requested[0]?._meta?.[COMMANDS_META_KEY]).toBeUndefined();
+  });
+
+  test("fix: any other command in it, or an edit of what they run, makes it a question", async () => {
+    const own = ["bun run test\n    test: touch a"];
+    // The agent can have written each of these into .monad.yml.
+    const others = ["touch b", "bun leave.ts test", "bunx biome check a.ts", "bun --cwd=sub run test", '"bun run test"', "bun run test > a"];
+    const cases: Array<[PolicySessionContext, string[]]> = [
+      ...others.map((other): [PolicySessionContext, string[]] => [trustedFix, [...own, other]]),
+      [{ ...trustedFix, execAllowlistInputsEdited: true }, own],
+      [{ ...trustedFix, execAllowlistInputsEdited: undefined }, own],
+      [{ ...trustedFix, execAllowlist: undefined }, own],
+      [{ ...trustedFix, trust: undefined }, own],
+    ];
+    for (const [context, commands] of cases) {
+      for (const answer of ["reject", "allow-once"]) {
+        const checks = consent(async () => commands);
+        const { policy, requested, resolved } = makeModePolicy(context, undefined, checks);
+        const human = humanAnswering(answer);
+        await policy.request(SESSION_ID, runChecks(), human.client);
+        expect([human.asked, resolved[0]?.meta.by]).toEqual([1, "human"]);
+        expect(requested[0]?._meta?.[COMMANDS_META_KEY]).toBe(`in /repo:\n${commands.join("\n")}`);
+        expect(checks.allowed).toEqual(answer === "reject" ? [] : commands);
+      }
+    }
+  });
+
+  test("review, and a fix of an untrusted pull request: a run of the checks is allowed as before", async () => {
+    for (const context of [{ mode: "review", cwd: "/tmp" }, { ...trustedFix, trust: "untrusted" }] as const) {
       const checks = consent(async () => ["bun test"]);
-      const { policy, resolved } = makeModePolicy({ mode, cwd: "/tmp" }, undefined, checks);
+      const { policy, resolved } = makeModePolicy(context, undefined, checks);
       expect((await policy.request(SESSION_ID, runChecks(), NEVER_ASKED)).outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
-      expect([resolved[0]?.meta.by, checks.asked]).toEqual([`policy:${mode}`, []]);
+      expect([resolved[0]?.meta.by, checks.asked]).toEqual([`policy:${context.mode}`, []]);
     }
   });
 

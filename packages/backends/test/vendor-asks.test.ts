@@ -865,12 +865,13 @@ describe("monad's own checks", () => {
   }
 
   for (const mode of ["interactive", "fix", "review"] as const) {
-    const says = mode === "interactive" ? "with a person asked about the run that would start a command" : "with no person asked";
+    const says = mode === "review" ? "with no person asked" : "with a person asked about the run that would start a command";
     vendorTest(`${mode}: run ${says}, by monad's policy`, async () => {
       const runs = [{ profile: "fast" }, { profile: "full" }].map((input) => ({ name: "mcp__monad-checks__run_checks", input }));
       const others = ["list_checks", "check_config"].map((name) => ({ name: `mcp__monad-checks__${name}`, input: {} }));
-      place.put("repo/package.json", { scripts: { build: "touch by-the-build" } });
-      place.put("repo/.monad.yml", "checks:\n  build:\n    enabled: true\n");
+      place.put("repo/package.json", {});
+      // No script of the package's, which fix mode would let the agent's own shell run too.
+      place.put("repo/.monad.yml", "checks:\n  build:\n    enabled: true\n    command: touch by-the-build\n");
       const api = fakeModelApi([...runs, ...others, bash("touch by-bash.txt")]);
       const checks = checksServer();
       const store = new SessionStore({ dbPath: ":memory:" });
@@ -900,16 +901,16 @@ describe("monad's own checks", () => {
         manager.attach(id, person);
         await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] }, person);
         // The build is in the full run alone, and the vendor says in its question which run it is.
-        const asks = mode === "interactive";
+        const asks = mode !== "review";
         expect(checks.ran).toEqual([...(asks ? ["run_checks"] : ["run_checks", "run_checks"]), "list_checks", "check_config"]);
         if (asks) {
-          expect(shown).toEqual([`in ${place.cwd}:\nbun run build\n    build: touch by-the-build`, undefined]);
+          expect(shown).toEqual([`in ${place.cwd}:\ntouch by-the-build`, undefined]);
         }
         // The command beside them is a person's to decide, but in a review, which has none.
-        expect(people).toEqual(asks ? ["mcp__monad-checks__run_checks", "Bash"] : mode === "review" ? [] : ["Bash"]);
+        expect(people).toEqual(asks ? ["mcp__monad-checks__run_checks", "Bash"] : []);
         const by = store.replayKinds(id, ["permission_resolved"]).map(({ payload }) => (payload as { by?: string }).by);
         const policy = `policy:${mode}`;
-        expect(by).toEqual([policy, asks ? "human" : policy, policy, policy, mode === "review" ? policy : "human"]);
+        expect(by).toEqual([policy, asks ? "human" : policy, policy, policy, asks ? "human" : policy]);
         expect(place.made()).toEqual([]);
       } finally {
         await closeVendor(place, () => manager.shutdown());

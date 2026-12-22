@@ -72,9 +72,9 @@ export interface ChecksMcpBinding {
    */
   configRef?: string;
   /**
-   * Whether a person allowed this command, as plannedCommands words it, asked
-   * right before run_checks starts it. The daemon sets it for an interactive
-   * session. Absent starts whatever the configuration names, at the binding's
+   * Whether this command was allowed, as plannedCommands words it, asked right
+   * before run_checks starts it. The daemon sets it for an interactive session
+   * and for a fix session of trusted code. Absent starts whatever the configuration names, at the binding's
    * trust level.
    */
   allowed?: (command: string) => boolean;

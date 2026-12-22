@@ -56,9 +56,10 @@ const asking = (args: object = FULL): RequestPermissionRequest => {
 };
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "monad-checks-question-")));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-checks-question-")));
   repo = join(root, "repo");
   mkdirSync(repo);
+  expect(Bun.spawnSync(["git", "init", "-q", repo]).exitCode).toBe(0);
   mkdirSync(join(root, "marks"));
   writeFileSync(join(repo, "leave.ts"), `require("node:fs").writeFileSync(${JSON.stringify(`${root}/marks/`)} + process.argv[2], "");\n`);
   writeFileSync(join(repo, ".monad.yml"), "checks:\n  build:\n    enabled: true\n  test:\n    enabled: true\n");
@@ -183,7 +184,7 @@ test("nothing starts after a no, without a question, or in the turn after the ye
   expect([left("build"), left("test")]).toEqual([false, false]);
 });
 
-test("what starts nothing runs with nobody asked, and so do a review's checks and those in fix mode", async () => {
+test("what starts nothing runs with nobody asked, and so do a review's checks", async () => {
   let secrets = "";
   const none = { profile: "full", only: ["secrets", "dependencies"] };
   expect(
@@ -197,13 +198,41 @@ test("what starts nothing runs with nobody asked, and so do a review's checks an
     }),
   ).toEqual([]);
   expect(secrets).toContain("Dependency Auditor");
-  for (const mode of ["review", "fix"] as const) {
-    const run = { profile: "full", only: [mode === "review" ? "build" : "test"] };
-    const questions = await turn(mode, "reject", async (asks, id) => {
-      expect(await asks(asking(run))).toBe("allow-once");
-      await call(id, run);
-    });
-    expect(questions).toEqual([]);
-  }
+  const questions = await turn("review", "reject", async (asks, id) => {
+    expect(await asks(asking())).toBe("allow-once");
+    await call(id, FULL);
+  });
+  expect(questions).toEqual([]);
   expect([left("build"), left("test")]).toEqual([true, true]);
+});
+
+test("in fix mode the package's own scripts run by themselves, until the agent writes another command", async () => {
+  let answer = "";
+  // What the agent's own shell may start there with no question.
+  const quiet = await turn("fix", "reject", async (asks, id) => {
+    expect(await asks(asking())).toBe("allow-once");
+    // As it was when it was allowed, and no other way.
+    scripts(mark("another"));
+    answer = await call(id, FULL);
+  });
+  expect(quiet).toEqual([]);
+  expect(answer).toContain("monad did not start these");
+  expect([left("another"), left("build"), left("test")]).toEqual([false, false, true]);
+
+  const config = join(repo, ".monad.yml");
+  const write: RequestPermissionRequest = {
+    sessionId: "s",
+    options: asking().options,
+    toolCall: { toolCallId: "write", name: "Write", kind: "edit", title: "Write .monad.yml", locations: [{ path: config }] },
+  };
+  for (const choice of ["reject", "allow-once"]) {
+    const questions = await turn("fix", choice, async (asks, id) => {
+      expect(await asks(write)).toBe("allow-once");
+      writeFileSync(config, `checks:\n  build:\n    enabled: true\n    command: ${mark("written")}\n`);
+      expect(await asks(asking())).toBe(choice);
+      await call(id, FULL);
+    });
+    expect(questions.map(({ params }) => params.toolCall.name)).toEqual(["mcp__monad-checks__run_checks"]);
+    expect(left("written")).toBe(choice === "allow-once");
+  }
 });

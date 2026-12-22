@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
 import type {
   PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
+import { readSmallFile } from "@aaroncx/checks";
 import {
   COMMANDS_META_KEY,
   deviceLabel,
@@ -1381,7 +1382,7 @@ export function execAllowlistFromManifest(manifest: string | undefined): string[
 export function fixExecAllowlist(worktree: string): string[] {
   let manifest: string | undefined;
   try {
-    manifest = readFileSync(join(worktree, "package.json"), "utf8");
+    manifest = readSmallFile(join(worktree, "package.json"));
   } catch {
     manifest = undefined;
   }
@@ -1990,7 +1991,7 @@ export interface ModeAwarePolicyOptions {
    * Failures reject the edit rather than editing a detached worktree.
    */
   beforeEditGrant?: (sessionId: SessionId) => Promise<void>;
-  /** For run_checks in an interactive session. Without it a person is asked about that tool as about any other. */
+  /** For run_checks where checksNeedLeave. Without it a person is asked about that tool as about any other. */
   checks?: ChecksConsent;
 }
 
@@ -1998,8 +1999,17 @@ export interface ModeAwarePolicyOptions {
 export interface ChecksConsent {
   /** The commands that run_checks with these arguments would start now, as a person is shown them. */
   plan(sessionId: SessionId, args: Record<string, unknown> | undefined): Promise<string[]>;
-  /** A person allowed these, once each. No other command of the tool may start in an interactive session. */
+  /** These were allowed, once each. No other command of the tool may start where checksNeedLeave. */
   allow(sessionId: SessionId, commands: readonly string[]): void;
+}
+
+/**
+ * Whether each command that run_checks starts in a session needs a yes of its own (decision record 0007): what
+ * .monad.yml and package.json name there, the agent may just have written. A review, and a fix of an untrusted pull
+ * request, start only what decision record 0009 leaves of the rules at the pull request's base.
+ */
+export function checksNeedLeave({ mode, trust }: { mode: SessionMode; trust?: TrustLevel }): boolean {
+  return mode === "interactive" || (mode === "fix" && trust !== "untrusted");
 }
 
 /**
@@ -2007,7 +2017,8 @@ export interface ChecksConsent {
  * interactive forwards to the attached human (M1 behavior), and so does a
  * run of monad's own checks that would start a command there; review decides
  * everything itself; fix decides reads, edits and, in a trusted session,
- * allowlisted executes, and forwards the rest to the human. Every decision
+ * allowlisted executes, a run of the checks that starts nothing else too, and
+ * forwards the rest to the human. Every decision
  * lands in the log as permission_resolved with by: policy:review /
  * policy:fix / human.
  */
@@ -2036,8 +2047,8 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
   ): Promise<RequestPermissionResponse> {
     if (permissionToolNameTrusted(params) === RUN_CHECKS_TOOL) {
       const context = this.resolveContext(sessionId);
-      if (context?.mode === "interactive" && isOwnChecksTool(params, context)) {
-        return await this.askAboutChecks(sessionId, params, context.cwd, client, signal);
+      if (context && checksNeedLeave(context) && isOwnChecksTool(params, context)) {
+        return await this.askAboutChecks(sessionId, params, context, client, signal);
       }
     }
     const logged = toBeLogged(params);
@@ -2046,8 +2057,7 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     const mode = context?.mode ?? "interactive";
     const native = context?.backendKind === "native";
     if (isOwnChecksTool(params, context)) {
-      // Monad's own tools: these start nothing, or run in a review or in fix
-      // mode, whose rules for the checks are decision record 0009's.
+      // Monad's own tools: these start nothing, or need no leave (checksNeedLeave).
       return this.respond(sessionId, params, logged, byForMode(mode), "allow_once");
     }
     if (context && mode !== "interactive") {
@@ -2100,19 +2110,20 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
   }
 
   /**
-   * run_checks in an interactive session. It runs what .monad.yml or package.json names, which the agent may just have
-   * written, so a run that would start anything is a question like that for any other command: it says which commands
-   * and where, it can be allowed for once only, and nothing else starts afterwards (ChecksConsent). A run that starts
-   * nothing goes on without one.
+   * run_checks where checksNeedLeave. A run that would start anything is a question like that for any other command: it
+   * says which commands and where, it can be allowed for once only, and nothing else starts afterwards (ChecksConsent).
+   * A run that starts nothing goes on without one, and so does one in fix mode whose every command the fix policy
+   * allows the agent's own shell.
    */
   private async askAboutChecks(
     sessionId: SessionId,
     params: RequestPermissionRequest,
-    cwd: string,
+    context: PolicySessionContext,
     client: PermissionClient | undefined,
     signal?: AbortSignal,
   ): Promise<RequestPermissionResponse> {
     const { rawInput } = params.toolCall;
+    const by = byForMode(context.mode);
     const preparing = { sessionId, cancelled: false };
     this.preparing.add(preparing);
     let commands: string[] | undefined;
@@ -2125,8 +2136,8 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
       this.preparing.delete(preparing);
     }
     let asked = params;
-    if (commands === undefined || commands.length > 0) {
-      const text = `in ${cwd}:\n${commands?.join("\n") ?? "monad cannot tell which commands"}`;
+    if (!commands?.every((command) => isAllowedInFix(command, context))) {
+      const text = `in ${context.cwd}:\n${commands?.join("\n") ?? "monad cannot tell which commands"}`;
       asked = {
         ...params,
         options: params.options.filter(({ kind }) => kind === "allow_once" || kind === "reject_once"),
@@ -2137,12 +2148,13 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     const logged = toBeLogged(asked);
     this.hooks.persistRequested(sessionId, asked, logged);
     if (preparing.cancelled) {
-      const meta = metaFor("policy:interactive", asked, CANCELLED, "cancelled", undefined, logged.seq);
+      const meta = metaFor(by, asked, CANCELLED, "cancelled", undefined, logged.seq);
       this.hooks.persistResolved(sessionId, CANCELLED, meta);
       return CANCELLED;
     }
     if (asked === params) {
-      return this.respond(sessionId, params, logged, "policy:interactive", "allow_once");
+      this.checks?.allow(sessionId, commands ?? []);
+      return this.respond(sessionId, params, logged, by, "allow_once");
     }
     const response = await this.interactive.open(sessionId, asked, client, logged, signal);
     const { outcome } = response;
@@ -2221,6 +2233,12 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     this.hooks.persistResolved(sessionId, response, meta);
     return response;
   }
+}
+
+/** Whether the fix policy would allow a command that the checks start, as plannedCommands words it, in the agent's shell. */
+function isAllowedInFix(command: string, { mode, trust, execAllowlist = [], execAllowlistInputsEdited = true }: PolicySessionContext): boolean {
+  const [line = ""] = command.split("\n", 1);
+  return mode === "fix" && trust === "trusted" && !execAllowlistInputsEdited && matchesAllowlist(line, execAllowlist);
 }
 
 /** Whether the call is one of monad's own checks tools, for the kind of backend that the session has. */

@@ -37,6 +37,7 @@ import {
 import {
   type Answerer,
   type AnswerResult,
+  checksNeedLeave,
   editedExecAllowlistInputs,
   execAllowlistFromManifest,
   fixExecAllowlist,
@@ -495,7 +496,7 @@ export class SessionManager {
   private readonly env: Record<string, string | undefined>;
   private readonly containment: ContainmentHost | undefined;
   /**
-   * The commands of monad-checks that a person allowed in an interactive session, as they were shown. Each may start
+   * The commands of monad-checks that were allowed where checksNeedLeave, as a person is shown them. Each may start
    * once, and none after the turn that asked (finishTurn).
    */
   private readonly checksAllowed = new Map<SessionId, string[]>();
@@ -602,12 +603,11 @@ export class SessionManager {
   }
 
   /**
-   * Whether a command of a session's monad-checks may start: in an interactive session only one that a person was
-   * shown and allowed (decision record 0007), which this uses up. Undefined in a review and in fix mode, whose rules
-   * allow the tool as it is.
+   * Whether a command of a session's monad-checks may start: where checksNeedLeave, only one that was allowed as it is
+   * now (decision record 0007), which this uses up. Undefined elsewhere, where the tool runs as it is.
    */
   checksAllowance(id: SessionId): ((command: string) => boolean) | undefined {
-    if (this.mustGet(id).mode !== "interactive") {
+    if (!checksNeedLeave(this.mustGet(id))) {
       return undefined;
     }
     return (command) => {
