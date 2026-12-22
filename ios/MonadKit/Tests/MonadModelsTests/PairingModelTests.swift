@@ -196,6 +196,37 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// The first pairing waits for a tap, and a question about another computer stands over it. A button of the first one there would look
+    /// like an answer to that.
+    @Test(arguments: [("Confirm", PairingWords.of(.notConfirmed, in: .confirming(isLate: false), "")), ("Try again", "Tailscale account")])
+    func theQuestionHasNoButtonOfTheFirstPairing(tap: String, words: String) async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let finger = Finger()
+        let app = try await phone(with: studio, tower) { $0.key = { AskingKey(key: try SoftwareKey(rawRepresentation: $0), finger: finger) } }
+        let key = SoftwareKey()
+        try await app.add(tower.device(named: "Duo", key: key), name: "Tower", key: key)
+        let pairing = app.pairing
+        finger.isAway = true
+        pairing.take(await studio.openPairing())
+        let four = try await theFour(of: studio, for: pairing)
+        if tap == "Try again" { await studio.refuse("POST /pair/token", 403, "login_refused") }
+        pairing.enter(four)
+        try await eventually("held") { pairing.isHeld }
+        #expect(pairing.tap == tap && pairing.problem?.contains(words) == true)
+        pairing.readAnother()
+        pairing.take(await tower.openPairing())
+        try await eventually("the question") { pairing.isAsked }
+        #expect(pairing.tap == nil && pairing.problem == nil && !pairing.isLooking)
+        pairing.replace(false)
+        pairing.keepThisOne()
+        #expect(pairing.state == .confirming(isLate: false) && pairing.tap == tap && pairing.problem?.contains(words) == true)
+        finger.isAway = false
+        pairing.tryAgain()
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        #expect(await tower.requests.allSatisfy { !$0.contains("pair") })
+        await app.end()
+    }
+
     /// One failure of the Keychain, and then a new computer: the others stay.
     @Test func pairingKeepsTheOthers() async throws {
         let machines = ["Studio", "Tower", "Attic"].map { FakeMachine(name: $0) }

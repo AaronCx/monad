@@ -70,8 +70,11 @@ public final class PairingModel {
         return trouble.map { PairingWords.of($0, in: state, host) }
     }
 
-    /// What a tap on "go on" is, where nothing goes on without one.
-    public var tap: String? { isHeld ? trouble == .notConfirmed ? "Confirm" : "Try again" : nil }
+    /// What a tap on "go on" is, where nothing goes on without one. The question about another computer has answers of its own.
+    public var tap: String? {
+        if case .replace = state { return nil }
+        return isHeld ? trouble == .notConfirmed ? "Confirm" : "Try again" : nil
+    }
 
     /// The name of the computer that was added. It says it soon after the pairing, and until then there is only its address.
     public var newName: String {
