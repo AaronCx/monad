@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import MonadKit
@@ -90,6 +91,73 @@ import Testing
         await screen.follow(in: "s", using: client, clock: clock) { page, _ in screen = page }
         #expect(responses.requests.last?.url?.query() == "after=9")
         #expect(screen.events.map(\.seq) == [9, 14])
+    }
+
+    /// monadd counts the requests of a phone by the minute, whatever they are for. Another failure has the short pause again.
+    @Test func waitsAMinuteWhenThereWereTooMany() async throws {
+        let many = (429, #"{"error":{"code":"too_many_requests","message":"x"}}"#)
+        let responses = Counter(many, many, (0, ""), (200, Self.finished))
+        let client = try client(responses)
+        let clock = ManualClock()
+        let read = Task { await MixedTranscript().follow(in: "s", using: client, clock: clock) { _, _ in } }
+        defer { read.cancel() }
+        for count in 1...2 {
+            try await eventually("refusal \(count)") { @Sendable in responses.requests.count == count && clock.sleeping == 1 }
+            clock.advance(by: .seconds(59))
+            try await Task.sleep(for: .milliseconds(10))
+            #expect(responses.requests.count == count)
+            clock.advance(by: .seconds(1))
+        }
+        try await eventually("a broken line") { @Sendable in responses.requests.count == 3 && clock.sleeping == 1 }
+        clock.advance(by: .seconds(2))
+        try await eventually("the page") { @Sendable in responses.requests.count == 4 }
+        await read.value
+    }
+
+    /// Nothing can be asked for before somebody unlocks the phone, and the screen begins anew then. So nothing is left behind that waits.
+    @Test func aLockedPhoneStopsTheReader() async throws {
+        let responses = Counter((200, Self.running), (200, Self.finished))
+        let known = responses.credentials
+        let key = LockedKey(try SoftwareRequestKey(handle: try #require(known.proof).requestKey))
+        let client = try #require(MachineClient(known, key: SoftwareKey(), requestKey: key, transport: responses))
+        let clock = ManualClock()
+        var (screen, failures): (MixedTranscript, [MachineFailure]) = (MixedTranscript(), [])
+        let read = Task {
+            await screen.follow(in: "s", using: client, clock: clock) { page, failure in
+                screen = page
+                if let failure { failures.append(failure) }
+            }
+        }
+        defer { read.cancel() }
+        try await eventually("the first read") { @Sendable in clock.sleeping == 1 }
+        key.isLocked.withLock { $0 = true }
+        clock.advance(by: .seconds(1))
+        try await eventually("it is over") { @Sendable in key.tries == 2 && clock.sleeping == 0 }
+        // Whoever still waits here ends with the test, and has told it nothing.
+        try await Task.sleep(for: .milliseconds(10))
+        #expect(clock.sleeping == 0)
+        read.cancel()
+        await read.value
+        #expect(failures == [.locked] && responses.requests.count == 1)
+        key.isLocked.withLock { $0 = false }
+        await screen.follow(in: "s", using: client, clock: clock) { page, _ in screen = page }
+        #expect(screen.events.map(\.seq) == [9, 14])
+    }
+
+    private final class LockedKey: RequestKey {
+        let key: SoftwareRequestKey
+        let isLocked = Mutex(false)
+        private let count = Mutex(0)
+        var tries: Int { count.withLock { $0 } }
+        var handle: Data { key.handle }
+        var publicKey: Data { key.publicKey }
+
+        init(_ key: SoftwareRequestKey) { self.key = key }
+        func signature(for data: Data) throws(KeyMiss) -> Data {
+            count.withLock { $0 += 1 }
+            if isLocked.withLock({ $0 }) { throw .locked }
+            return try key.signature(for: data)
+        }
     }
 
     @Test func unpairedAndForeignPagesStopTheReader() async throws {

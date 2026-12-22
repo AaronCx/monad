@@ -28,6 +28,7 @@ import Testing
         (.refused(status: 404, code: "http_404", message: "x"), "Connection lost. Reconnecting\u{2026}"),
         (.refused(status: 404, code: "not_found", message: "x"), "Session unavailable."),
         (.unreadable("x"), "Could not read this transcript. Refresh to try again."),
+        (.locked, "This phone is locked. The transcript goes on when it is unlocked."),
         (
             .refused(status: 403, code: "login_refused", message: "x"),
             "Tailscale does not tell Studio who uses this phone. Sign in to Tailscale on this phone with your own account."

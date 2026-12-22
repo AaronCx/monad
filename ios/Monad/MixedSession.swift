@@ -184,6 +184,8 @@ struct MixedSession: View {
                 reviewGeneration = UUID()
             }
         }
+        // It can come after the page is on screen, and what was asked for before that got nowhere.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in revision = UUID() }
         .task(id: readID) {
             guard let readID else { return }
             current = false

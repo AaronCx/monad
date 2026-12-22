@@ -84,6 +84,7 @@ public enum Words {
     public static func ofReading(_ failure: MachineFailure, _ machine: String) -> String {
         switch failure {
         case .unreadable: "Could not read this transcript. Refresh to try again."
+        case .locked: "This phone is locked. The transcript goes on when it is unlocked."
         // It goes on by itself, but not before somebody signs in.
         case .refused(_, "login_refused", _): of(failure, machine)
         default: failure.isFinal ? "Session unavailable." : "Connection lost. Reconnecting\u{2026}"
