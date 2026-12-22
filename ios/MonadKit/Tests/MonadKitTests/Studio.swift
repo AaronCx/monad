@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Synchronization
 import Testing
@@ -62,9 +63,7 @@ final class Studio: Transport, @unchecked Sendable {
     /// Those that came in, opened.
     var opened: [(asked: FakeDoor.Asked, body: Data)] { lock.withLock { admitted } }
 
-    var known: KnownComputer {
-        KnownComputer(address: Self.address, machineId: door.machineId, signKey: door.computer.signKey, agreeKey: door.computer.agreeKey)
-    }
+    var known: KnownComputer { door.known }
     var identity: ProofIdentity { ProofIdentity(known, .device(Self.device), requestKey: key) }
     var line: ProvenLine { ProvenLine(identity: identity, transport: self, clock: time.phone) }
 
@@ -189,5 +188,45 @@ extension Studio {
                 return try await turn(studio, request)
             }
         }
+    }
+}
+
+extension FakeDoor {
+    var known: KnownComputer { KnownComputer(address: address, machineId: machineId, signKey: computer.signKey, agreeKey: computer.agreeKey) }
+}
+
+/// A request made by hand, with what is wrong with it.
+struct Made {
+    var method = "POST"
+    var target = "/app/v1/search"
+    var body = "{}"
+    /// The id that it names.
+    var sender: String
+    var door: String
+    var now: Int64
+    var number = ProofForm.random(16)
+    var approval: Approval?
+    var isSealed = true
+    var hasItsBody = true
+    var key: SoftwareRequestKey
+
+    func request(to known: KnownComputer) throws -> URLRequest {
+        let fields = RequestFields(
+            method: method, target: target, address: known.address, machineId: known.machineId, deviceId: sender, door: door, time: String(now), number: number)
+        let sealed = try #require(SealedRequest(fields, body: Data(body.utf8), to: known, oneOff: .init()))
+        let sent = isSealed ? sealed.sentBody : Data(count: 18)
+        let proven = RequestProofFields(
+            request: fields, oneOffKey: sealed.oneOffKey, approvalNonce: approval?.nonce ?? ProofForm.noApproval,
+            approvalSignature: approval?.signature ?? ProofForm.noApproval, bodySha256: SHA256.hex(sent))
+        var request = URLRequest(url: URL(string: known.address + target)!)
+        request.httpMethod = method
+        request.httpBody = hasItsBody ? sent : sent + [0]
+        var values = try [
+            ProofHeader.device: fields.deviceId, .door: fields.door, .time: fields.time, .number: number, .oneOffKey: sealed.oneOffKey,
+            .bodySha256: proven.bodySha256, .proof: Base64URL.encode(key.signature(for: Data(#require(proven.text).utf8))),
+        ]
+        if let approval { (values[.approvalNonce], values[.approvalSignature]) = (approval.nonce, approval.signature) }
+        for (header, value) in values { request.setValue(value, forHTTPHeaderField: header.rawValue) }
+        return request
     }
 }

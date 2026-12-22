@@ -16,8 +16,19 @@ struct FakeDoor: Sendable, KeptFromLogs {
         var secret: String?
         /// Why it is over, by monadd's code: `device_revoked`, `pairing_expired` or `pairing_failed`.
         var refusal: String?
+        /// The phone that took the pairing.
+        var taken: Taken?
         /// Somebody else is logged in to Tailscale than when it was paired.
         var hasOtherLogin = false
+    }
+
+    /// What a pairing was taken with. It is used for whoever comes with anything else.
+    struct Taken: Hashable, Sendable, KeptFromLogs {
+        let approvalKey: String
+        let requestKey: String
+        let commit: String
+        /// Its device is made, so it is used for everybody.
+        var isPaired = false
     }
 
     /// A request of the right form, and what its answers need.
@@ -98,29 +109,30 @@ struct FakeDoor: Sendable, KeptFromLogs {
     }
 
     /// The key that signed it is in its body, so that is opened first here, and the secret in it says who sent it. That the pairing was
-    /// taken with other keys, or has its device, monadd says before it looks at the number. Here that is up to the routes too.
+    /// taken with other keys, or has its device, is said before the number counts: whoever saw the code could use up all of them.
     private mutating func admitPairing(_ asked: Asked, now: Int64, _ sender: Sender?) -> Admission {
         struct Body: Decodable { var secret: String? }
         guard let sender, let secret = sender.secret else { return unsigned(403, "pairing_invalid") }
         if let refusal = bodyRefused(asked) { return refusal }
         guard let opened = asked.body, let body = try? JSONDecoder().decode(Body.self, from: opened), body.secret == secret
         else { return unsigned(403, "pairing_invalid") }
-        guard let key = requestKey(in: opened, of: asked.id) else { return refused(asked, "invalid_request") }
-        guard asked.fields.isProven(by: key, proof: asked.proof) else { return unsigned(401, "unauthorized") }
+        guard let phone = phone(in: opened, of: asked.id) else { return refused(asked, "invalid_request") }
+        guard asked.fields.isProven(by: phone.requestKey, proof: asked.proof) else { return unsigned(401, "unauthorized") }
+        if sender.refusal == nil, let taken = sender.taken, taken != phone { return refused(asked, "pairing_used") }
         if let refusal = turnedAway(asked, sender, now: now, otherLogin: "pairing_used") { return refused(asked, refusal) }
         return .admitted(asked, body: opened)
     }
 
     /// Nil when the body is not the one of the contract: these seven texts and nothing more, each of its form, for this pairing, and four
     /// keys that are four. Of a name only the length counts here.
-    private func requestKey(in body: Data, of pairingId: String) -> String? {
+    private func phone(in body: Data, of pairingId: String) -> Taken? {
         guard let fields = try? JSONDecoder().decode([String: String].self, from: body), fields.count == 7, fields["secret"] != nil,
             fields["pairingId"] == pairingId, let name = fields["name"], (1...40).contains(name.unicodeScalars.count),
             ["secure-enclave", "software"].contains(fields["keyKind"]), let commit = fields["commit"], ProofForm.isSHA256(commit),
             let approvalKey = fields["approvalKey"], let requestKey = fields["requestKey"], [approvalKey, requestKey].allSatisfy(ProofForm.isPublicKey),
             Set([approvalKey, requestKey, computer.signKey, computer.agreeKey]).count == 4
         else { return nil }
-        return requestKey
+        return Taken(approvalKey: approvalKey, requestKey: requestKey, commit: commit)
     }
 
     /// The number counts from here on, also when the login is refused.

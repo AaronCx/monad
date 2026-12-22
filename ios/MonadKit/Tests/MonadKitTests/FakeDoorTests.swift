@@ -102,41 +102,9 @@ import Testing
         #expect(try door(example).read(elsewhere) == nil)
     }
 
-    /// Made by hand, with what is wrong with it.
-    private struct Made {
-        var method = "POST"
-        var target = "/app/v1/search"
-        var body = "{}"
-        var door: String
-        var now = FakeDoorTests.morning
-        var number = ProofForm.random(16)
-        var isSealed = true
-        var hasItsBody = true
-        var key: SoftwareRequestKey
-
-        func request(to door: FakeDoor) throws -> URLRequest {
-            let known = KnownComputer(address: door.address, machineId: door.machineId, signKey: door.computer.signKey, agreeKey: door.computer.agreeKey)
-            let fields = RequestFields(
-                method: method, target: target, address: known.address, machineId: known.machineId, deviceId: FakeDoorTests.phone, door: self.door,
-                time: String(now), number: number)
-            let sealed = try #require(SealedRequest(fields, body: Data(body.utf8), to: known, oneOff: .init()))
-            let sent = isSealed ? sealed.sentBody : Data(count: 18)
-            let proven = RequestProofFields(request: fields, oneOffKey: sealed.oneOffKey, bodySha256: SHA256.hex(sent))
-            var request = URLRequest(url: URL(string: known.address + target)!)
-            request.httpMethod = method
-            request.httpBody = hasItsBody ? sent : sent + [0]
-            let values = try [
-                ProofHeader.device: fields.deviceId, .door: fields.door, .time: fields.time, .number: number, .oneOffKey: sealed.oneOffKey,
-                .bodySha256: proven.bodySha256, .proof: Base64URL.encode(key.signature(for: Data(#require(proven.text).utf8))),
-            ]
-            for (header, value) in values { request.setValue(value, forHTTPHeaderField: header.rawValue) }
-            return request
-        }
-    }
-
     /// Whether it comes in, and who refuses it with which status.
     private func outcome(_ made: Made, at door: inout FakeDoor, _ sender: FakeDoor.Sender?) throws -> String {
-        switch try door.admit(made.request(to: door), now: Self.morning, { $0 == Self.phone ? sender : nil }) {
+        switch try door.admit(made.request(to: door.known), now: Self.morning, { $0 == Self.phone ? sender : nil }) {
         case .admitted(_, let body):
             #expect(body == Data(made.body.utf8))
             return "admitted"
@@ -156,7 +124,7 @@ import Testing
             door: String, now: Int64 = Self.morning, isSealed: Bool = true, hasItsBody: Bool = true, by other: SoftwareRequestKey? = nil,
             number: String = ProofForm.random(16)
         ) -> Made {
-            Made(door: door, now: now, number: number, isSealed: isSealed, hasItsBody: hasItsBody, key: other ?? key)
+            Made(sender: Self.phone, door: door, now: now, number: number, isSealed: isSealed, hasItsBody: hasItsBody, key: other ?? key)
         }
         var sender = FakeDoor.Sender(requestKey: Base64URL.encode(key.publicKey), refusal: "device_revoked", hasOtherLogin: true)
         let (old, late, used) = (door.id, Self.morning - 60_001, ProofForm.random(16))
@@ -196,7 +164,7 @@ import Testing
         var sender = FakeDoor.Sender(requestKey: Base64URL.encode(key.publicKey))
         func outcome(_ method: String, _ target: String, _ count: Int, hasItsBody: Bool = true) throws -> String {
             let body = String(repeating: "a", count: count)
-            return try self.outcome(Made(method: method, target: target, body: body, door: door.id, hasItsBody: hasItsBody, key: key), at: &door, sender)
+            return try self.outcome(Made(method: method, target: target, body: body, sender: Self.phone, door: door.id, now: Self.morning, hasItsBody: hasItsBody, key: key), at: &door, sender)
         }
         for (method, target, limit) in limits {
             #expect(try outcome(method, target, limit) == "admitted", "\(method) \(target)")
@@ -225,7 +193,7 @@ import Testing
     @Test func aNewPairingShowsTheSecretBeforeItsKey() throws {
         let (key, secret) = (SoftwareRequestKey(), ProofForm.random(32))
         var door = FakeDoor(ProofComputer(), address: Self.address, machineId: Self.machine)
-        let whole = Made(target: "/app/v1/pair", body: Self.pairing(secret, key), door: "-", key: key)
+        let whole = Made(target: "/app/v1/pair", body: Self.pairing(secret, key), sender: Self.phone, door: "-", now: Self.morning, key: key)
         var sender = FakeDoor.Sender(secret: secret)
         func outcome(_ sender: FakeDoor.Sender?, _ change: (inout Made) -> Void = { _ in }) throws -> String {
             var made = whole
@@ -258,7 +226,8 @@ import Testing
         let machineKeys = [door.computer.signKey, door.computer.agreeKey]
         func outcome(_ body: String, _ number: String, by other: SoftwareRequestKey? = nil) throws -> String {
             try self.outcome(
-                Made(target: "/app/v1/pair", body: body, door: "-", number: number, key: other ?? key), at: &door, FakeDoor.Sender(secret: secret))
+                Made(target: "/app/v1/pair", body: body, sender: Self.phone, door: "-", now: Self.morning, number: number, key: other ?? key), at: &door,
+                FakeDoor.Sender(secret: secret))
         }
         var wrong: [(String, (inout [String: String]) -> Void)] = [
             ("another pairing", { $0["pairingId"] = Self.machine }), ("one key twice", { $0["approvalKey"] = $0["requestKey"] }),
@@ -276,6 +245,40 @@ import Testing
         }
         #expect(try outcome(#"{"secret":"\#(secret)","name":7}"#, ProofForm.random(16)) == "signed 400")
         #expect(try outcome(#"{"secret":7}"#, ProofForm.random(16)) == "unsigned 403" && outcome("[]", ProofForm.random(16)) == "unsigned 403")
+    }
+
+    /// Whoever saw the code could use up the numbers of the phone that took it. So this is said before the number counts, and after the end.
+    @Test func aCodeThatIsUsedTakesNoNumber() throws {
+        let (key, secret, approvalKey) = (SoftwareRequestKey(), ProofForm.random(32), Base64URL.encode(SoftwareKey().publicKey))
+        var door = FakeDoor(ProofComputer(), address: Self.address, machineId: Self.machine)
+        let taken = FakeDoor.Taken(approvalKey: approvalKey, requestKey: Base64URL.encode(key.publicKey), commit: SHA256.hex(Data()))
+        var sender = FakeDoor.Sender(requestKey: taken.requestKey, secret: secret, taken: taken)
+        func code(_ number: String, by other: SoftwareRequestKey? = nil, _ change: (inout [String: String]) -> Void = { _ in }) throws -> String {
+            let key = other ?? key
+            let body = Self.pairing(secret, key) {
+                $0["approvalKey"] = approvalKey
+                change(&$0)
+            }
+            let made = Made(target: "/app/v1/pair", body: body, sender: Self.phone, door: "-", now: Self.morning, number: number, key: key)
+            switch try door.admit(made.request(to: door.known), now: Self.morning, { _ in sender }) {
+            case .admitted: return "admitted"
+            // The words are sealed, and the status says enough: 403 and 401 are of nobody.
+            case .refused(_, let head): return "\(head.statusCode)"
+            }
+        }
+        let number = ProofForm.random(16)
+        #expect(try code(number, by: SoftwareRequestKey()) == "409")
+        #expect(try code(number) { $0["approvalKey"] = Base64URL.encode(SoftwareKey().publicKey) } == "409")
+        #expect(try code(number) { $0["commit"] = SHA256.hex(Data([1])) } == "409")
+        #expect(try code(number) == "admitted", "none of them took its number")
+        // With its device made it is used for everybody, for the phone itself too.
+        sender.taken?.isPaired = true
+        let another = ProofForm.random(16)
+        #expect(try code(another) == "409")
+        sender.taken?.isPaired = false
+        #expect(try code(another) == "admitted")
+        sender.refusal = "pairing_failed"
+        #expect(try code(ProofForm.random(16), by: SoftwareRequestKey()) == "410")
     }
 
     // MARK: Answers
