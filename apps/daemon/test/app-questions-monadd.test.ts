@@ -210,6 +210,21 @@ describe("a question of a real session", () => {
     expect([asked[0], asked.at(-1)]).toEqual([["monad.sh/unread", "monad.sh/questionKey"], ["monad.sh/questionKey"]]);
   });
 
+  test("whose arguments are 20,000 levels deep is read and answered, on the list and the stream, beside the others", async () => {
+    const [phone, tablet] = phones;
+    const deep = `{"a":${"[".repeat(20_000)}1${"]".repeat(20_000)}}`;
+    const id = await start(phone, `fake-agent:ask [{"toolCall":{"kind":"other","name":"mcp__x__y","rawInput":${deep}}},{}]`);
+    const [first, second] = (await waitForQuestions(phone, id, 2)) as [Question, Question];
+    expect([JSON.parse(first.card).command === deep, JSON.parse(second.card).command]).toEqual([true, "echo 2"]);
+    const stream = await tablet.openEvents("/app/v1/stream");
+    await waitFor(() => stream.events.filter(({ name }) => name === "question").length === 2, "both on the stream");
+    stream.close();
+    await stream.ended;
+    expect((await answer(phone, first, "allow")).json).toEqual({ accepted: true, by: "this" });
+    expect((await answer(phone, second, "reject")).json).toEqual({ accepted: true, by: "this" });
+    await waitFor(async () => (await said(phone, id)).includes("ask_1: allow, ask_2: reject"), "the turn's end");
+  });
+
   test("ends at once when the vendor takes it back, and when its process is killed", async () => {
     const [phone] = phones;
     const taken = await start(phone, "fake-agent:withdraw-at-file fake-agent:ask [{}]");
