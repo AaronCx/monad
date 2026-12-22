@@ -54,6 +54,13 @@ import Testing
         }
     }
 
+    /// The computer keeps the old entry beside the new one, and both have the same name. One that has other keys now has taken off all of
+    /// before by itself.
+    @Test func whatIsLeftOfTheOldPairingIsSaid() {
+        #expect(PairingWords.takesItsPlace.contains("keeps the old entry") && PairingWords.takesItsPlace.contains("\"monad device revoke\""))
+        #expect(!Self.stranger.contains("revoke") && !Self.stranger.contains("takes the place"))
+    }
+
     private static let stranger = "\(PairingWords.otherKeys("Studio")) \(PairingWords.mayBeChanged("Studio", host))"
 
     @Test func otherKeysAreNoOrdinaryQuestion() {

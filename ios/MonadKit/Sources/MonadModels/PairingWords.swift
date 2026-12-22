@@ -61,7 +61,8 @@ public enum PairingWords {
 
     public static func paired(_ name: String) -> String { "This phone is already paired with \(name)." }
     public static let takesItsPlace =
-        "A new pairing takes the place of the old one when it is done. Mixed sessions of the old pairing cannot be opened with the new one."
+        "A new pairing takes the place of the old one when it is done. Mixed sessions of the old pairing cannot be opened with the new one. "
+        + "The computer's own list keeps the old entry. Take it off there afterwards with \"monad device revoke\"."
 
     /// The code names a computer that is paired, and has other keys. That is so when the computer lost the file with its keys, and when
     /// somebody changed the link. The phone cannot tell the two apart, and the person can.
