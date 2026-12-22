@@ -117,8 +117,8 @@ public struct PairingFlow: Sendable {
         case revealing
         /// The six digits for the computer, and a field for its four. Nothing is asked while they are there.
         case comparing(digits: String, triesLeft: Int)
-        /// The four fitted. Held, it waits for the person to confirm.
-        case confirming
+        /// The four fitted. Held, it waits for the person to confirm. It is late as in `finishing`, after an approval that went out.
+        case confirming(isLate: Bool)
         case approving
         case storingApproval
         /// The approval went out. Late, the person can also look at the computer or read another code.
@@ -275,7 +275,11 @@ public struct PairingFlow: Sendable {
         guard item.approvalWentOut else { return end(.over) }
         // The computer can have this phone, and only its answer be lost.
         isLate = true
-        if case .finishing = current { current = .finishing(isLate: true) }
+        switch current {
+        case .confirming: current = .confirming(isLate: true)
+        case .finishing: current = .finishing(isLate: true)
+        default: break
+        }
         return []
     }
 
@@ -398,7 +402,7 @@ public struct PairingFlow: Sendable {
             return compare(digits, with: next)
         case .approvalOut(let next, let approval):
             guard isDone else {
-                current = .confirming
+                current = .confirming(isLate: false)
                 return hold(.ask, .keychain)
             }
             item = next
@@ -521,6 +525,8 @@ public struct PairingFlow: Sendable {
     /// Without the approval, whatever went out before: its number is good once. While the digits are shown nobody calls this.
     private mutating func ask() -> [Effect] {
         guard let item else { return [] }
+        // Whoever tapped has nothing to confirm before the computer gives a number again, and it can have this phone already.
+        if item.approvalWentOut { current = .finishing(isLate: isLate) }
         if item.random == nil { return [.askPair(item, number: wait(for: .answer(.pair)))] }
         return [.askToken(item, nil, number: wait(for: .answer(.token)))]
     }
@@ -616,7 +622,7 @@ public struct PairingFlow: Sendable {
     /// Only with what the phone computed itself. No answer can take its place.
     private mutating func compare(_ digits: String, with item: PairingItem) -> [Effect] {
         if digits == item.doneDigits {
-            (current, trouble) = (.confirming, nil)
+            (current, trouble) = (.confirming(isLate: false), nil)
             return ask()
         }
         return item.entries < PairingItem.mostEntries ? show(item, .wrongDigits) : end(.threeEntries)
@@ -633,7 +639,7 @@ public struct PairingFlow: Sendable {
             let next = item.withApprovalOut()
             return [.writeItem(next, number: wait(for: .approvalOut(next, approval)))]
         case .notConfirmed:
-            current = .confirming
+            current = .confirming(isLate: isLate)
             return hold(.ask, .notConfirmed)
         case .keyGone: return end(.keyGone)
         }

@@ -476,7 +476,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
     case .asking: .asking
     case .revealing: .revealing
     case .comparing: .comparing(digits: phone.item?.digits ?? "", triesLeft: 3)
-    case .confirming: .confirming
+    case .confirming: .confirming(isLate: false)
     case .approving: .approving
     case .finishing, .asksAgain: .finishing(isLate: false)
     case .late: .finishing(isLate: true)
@@ -504,7 +504,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         let item = try #require(phone.item)
         #expect(try phone.flow.state == .comparing(digits: #require(item.digits), triesLeft: 3) && phone.news() == [])
         phone.send(.entered(try #require(item.doneDigits)))
-        #expect(phone.flow.state == .confirming && phone.news() == ["entry 1", "ask token"])
+        #expect(phone.flow.state == .confirming(isLate: false) && phone.news() == ["entry 1", "ask token"])
         let nonce = phone.dice.text(32)
         phone.answer(.confirmed(nonce: nonce))
         guard case .approve(_, nonce, _) = phone.open else { Issue.record("\(phone.flow.state)"); return }
@@ -703,7 +703,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
             }
             if fitsAt < 4 {
                 phone.send(.entered(try #require(phone.item?.doneDigits)))
-                #expect(phone.flow.state == .confirming && phone.flow.trouble == nil && phone.news() == ["entry \(fitsAt)", "ask token"])
+                #expect(phone.flow.state == .confirming(isLate: false) && phone.flow.trouble == nil && phone.news() == ["entry \(fitsAt)", "ask token"])
             } else {
                 #expect(phone.flow.state == .scan && phone.flow.notice == .ended(.threeEntries) && phone.news() == ["entry 3", "mark", "delete"])
             }
@@ -728,7 +728,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
     @Test func waitingAfterTheFourIsAskedAgainWithAPause() throws {
         var phone = try Phone.at(.confirming)
         phone.answer(.waiting)
-        #expect(phone.flow.state == .confirming && !phone.flow.isHeld && phone.flow.trouble == nil && phone.news() == ["pause 2"])
+        #expect(phone.flow.state == .confirming(isLate: false) && !phone.flow.isHeld && phone.flow.trouble == nil && phone.news() == ["pause 2"])
         phone.pause()
         #expect(phone.news() == ["ask token"])
     }
@@ -737,11 +737,11 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
     @Test func whoDoesNotConfirmIsAskedAfterATap() throws {
         var phone = try Phone.at(.approving)
         phone.finger(.notConfirmed)
-        #expect(phone.flow.state == .confirming && phone.flow.isHeld && phone.flow.trouble == .notConfirmed && phone.news() == [] && phone.open == nil)
+        #expect(phone.flow.state == .confirming(isLate: false) && phone.flow.isHeld && phone.flow.trouble == .notConfirmed && phone.news() == [] && phone.open == nil)
         phone.send(.returned)
         #expect(phone.news() == [] && phone.item?.approvalWentOut == false)
         phone.send(.tryAgain)
-        #expect(phone.flow.state == .confirming && !phone.flow.isHeld && phone.news() == ["ask token"])
+        #expect(phone.flow.state == .confirming(isLate: false) && !phone.flow.isHeld && phone.news() == ["ask token"])
         try phone.goOn(from: .confirming)
         #expect(phone.flow.state == .approving)
         phone.finger(.keyGone)
@@ -752,7 +752,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         var phone = try Phone.at(.approving)
         phone.shelf.isClosed = true
         phone.finger()
-        #expect(phone.flow.state == .confirming && phone.flow.isHeld && phone.flow.trouble == .keychain && phone.news() == ["fails:", "approval"])
+        #expect(phone.flow.state == .confirming(isLate: false) && phone.flow.isHeld && phone.flow.trouble == .keychain && phone.news() == ["fails:", "approval"])
         phone.shelf.isClosed = false
         phone.send(.tryAgain)
         #expect(phone.news() == ["ask token"] && phone.approvals.isEmpty)
@@ -790,7 +790,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
                 try phone.goOn(from: .confirming)
                 #expect(phone.flow.state == .approving && phone.news() == ["finger"])
                 phone.finger(.notConfirmed)
-                #expect(phone.flow.state == .confirming && phone.flow.isHeld)
+                #expect(phone.flow.state == .confirming(isLate: true) && phone.flow.isHeld)
                 phone.send(.tryAgain)
                 try phone.goOn(from: .confirming)
                 phone.finger()
@@ -799,6 +799,37 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
                 phone.answer(.paired(deviceId: phone.dice.id()))
                 #expect(phone.flow.state == .done(name: "studio"))
             }
+        }
+    }
+
+    /// The computer can have this phone since the first approval, and its door closes with the pairing. Then nothing is there to be
+    /// confirmed, and whoever does not hear that it is late waits for ever.
+    @Test func afterAnApprovalItSaysThatItIsLateWhateverThePersonDoes() throws {
+        for isTapped in [true, false] {
+            var phone = try Phone.at(.asksAgain)
+            try phone.goOn(from: .confirming)
+            phone.finger(.notConfirmed)
+            #expect(phone.flow.state == .confirming(isLate: false) && phone.flow.isHeld && phone.flow.trouble == .notConfirmed)
+            if isTapped {
+                phone.send(.tryAgain)
+                #expect(phone.flow.state == .finishing(isLate: false) && !phone.flow.isHeld)
+                while phone.now < morning + 600_000 {
+                    phone.answer(.noMonadd)
+                    phone.pause()
+                    #expect(phone.flow.state == .finishing(isLate: phone.now >= morning + 300_000))
+                }
+            } else {
+                for (time, isLate) in [(299_999, false), (300_000, true), (600_000, true)] as [(Int64, Bool)] {
+                    phone.now = morning + time
+                    phone.send(.timeWentBy)
+                    #expect(phone.flow.state == .confirming(isLate: isLate) && phone.flow.isHeld && phone.item?.approvalWentOut == true)
+                }
+                phone.send(.tryAgain)
+                #expect(phone.flow.state == .finishing(isLate: true) && !phone.flow.isHeld)
+            }
+            // The number that the computer gives now is a new thing to confirm.
+            try phone.goOn(from: .confirming)
+            #expect(phone.flow.state == .approving)
         }
     }
 
@@ -1201,7 +1232,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         var phone = try Phone.at(.comparing)
         for _ in 0..<2 { phone.send(.entered(phone.wrongDigits)) }
         phone.send(.entered(try #require(phone.item?.doneDigits)))
-        #expect(phone.flow.state == .confirming)
+        #expect(phone.flow.state == .confirming(isLate: false))
         _ = phone.news()
         phone.start()
         #expect(phone.flow.state == .scan && phone.flow.notice == .ended(.threeEntries) && phone.news() == ["read", "mark", "delete"])
