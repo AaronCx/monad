@@ -124,6 +124,15 @@ export const ProofAddressSchema = z.string().refine(
   { error: "expected https://<host>:<port>, with a port other than 443, 8443 and 10000" },
 );
 
+/**
+ * The address outside test mode, in app.json and in a link: its host ends in ".ts.net", with something before that dot.
+ * Only Tailscale gives such names out, and a phone reaches one on these ports only inside a tailnet that it is in. So
+ * whoever changes a link needs a computer there, and not just any server. Only a Debug build of the app takes others.
+ */
+export const TailnetAddressSchema = ProofAddressSchema.refine((text) => /\.ts\.net:[0-9]+$/.test(text), {
+  error: "expected a host that ends in .ts.net",
+});
+
 /** Letters, digits and "-._~", and every other byte as "%" and two capital hex digits: what no HTTP library rewrites. */
 const TARGET_CHARACTER = "(?:[A-Za-z0-9._~-]|%(?!2[DE]|3[0-9]|4[1-9A-F]|5[0-9AF]|6[1-9A-F]|7[0-9AE])[0-9A-F]{2})";
 /** One or more segments, none of them empty, "." or "..", and then maybe "?" and a query that is not empty. */

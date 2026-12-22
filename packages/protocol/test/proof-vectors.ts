@@ -468,6 +468,17 @@ const WRONG_ADDRESSES: [string, string][] = [
   ["https://xn--a.ts.net:7443", "no label begins with xn--: parsers do not agree on them"],
 ];
 
+/** Outside test mode a host is one of Tailscale's names. A test for "ts.net" alone lets others through. */
+const RIGHT_TAILNET_ADDRESSES = [ADDRESS, "https://studio.example.ts.net:7443"];
+const WRONG_TAILNET_ADDRESSES: [string, string][] = [
+  ["https://monad-test.example:7443", "a host ends in .ts.net: only a Debug build takes others, for test mode"],
+  ["https://studio.example.ts.net.example:7443", "a host ends in .ts.net"],
+  ["https://studio.example-ts.net:7443", "a host ends in .ts.net, its first dot included"],
+  ["https://ts.net:7443", "something is before .ts.net"],
+  ["https://studio.example.ts.net:443", "it is an address: 443, 8443 and 10000 are Funnel's"],
+  ["https://studio.example.ts.net:7443\n", "it is an address: nothing is behind the port"],
+];
+
 const RIGHT_IDS = [
   MACHINE,
   DEVICE,
@@ -972,7 +983,7 @@ export function proofVectors(sign: Signer) {
   ].map((c) => ({ ...c, fits: answerDoorFits(c.asked, c.answered, c.code) }));
 
   return {
-    note: "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'done': four digits, and not the ones of this pairing. In 'digits', 'digits' are the six that the phone shows and 'done' the four that the computer shows after them, made of the same parts; from a wrong one of 'wrongDigits' neither can be made. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Two wrong examples begin with a byte order mark (U+FEFF): read this file with something that keeps it, as JSONDecoder does and JSONSerialization does not. Signatures are randomized, so a client verifies them and does not compare.",
+    note: "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'done': four digits, and not the ones of this pairing. In 'digits', 'digits' are the six that the phone shows and 'done' the four that the computer shows after them, made of the same parts; from a wrong one of 'wrongDigits' neither can be made. 'tailnetAddresses' are the addresses that a link may have outside test mode; a link with another one reads all the same, and only a Debug build of the app takes it. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Two wrong examples begin with a byte order mark (U+FEFF): read this file with something that keeps it, as JSONDecoder does and JSONSerialization does not. Signatures are randomized, so a client verifies them and does not compare.",
     testKeys: {
       note: "The private keys were made for these examples, from the words 'monad test key: ' and a label, and are used nowhere else. Never use one for anything but a test. Private: the 32 bytes of the scalar; public: X9.63 uncompressed. The one-off private keys below are made the same way.",
       ...KEYS,
@@ -1007,6 +1018,7 @@ export function proofVectors(sign: Signer) {
     },
     targets: spelled(RIGHT_TARGETS, WRONG_TARGETS),
     addresses: spelled(RIGHT_ADDRESSES, WRONG_ADDRESSES),
+    tailnetAddresses: spelled(RIGHT_TAILNET_ADDRESSES, WRONG_TAILNET_ADDRESSES),
     ids: spelled(RIGHT_IDS, WRONG_IDS),
     requests,
     wrongRequests,

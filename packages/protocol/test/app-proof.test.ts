@@ -72,6 +72,7 @@ import {
   streamProofEvent,
   streamProofText,
   streamSealer,
+  TailnetAddressSchema,
   TARGET_MAX_BYTES,
   TIME_HEADER,
   timeFits,
@@ -224,6 +225,7 @@ describe("what has one spelling", () => {
   test.each([
     ["targets", vectors.targets, RequestTargetSchema],
     ["addresses", vectors.addresses, ProofAddressSchema],
+    ["tailnetAddresses", vectors.tailnetAddresses, TailnetAddressSchema],
     ["ids", vectors.ids, ProofIdSchema],
   ] as const)("%s", (_name, { right, wrong }, schema) => {
     for (const value of right) {
@@ -768,6 +770,13 @@ describe("the pairing link", () => {
   test.each(vectors.addresses.wrong.map(({ value, reason }) => [value, reason]))("refuses the address %j: %s", (address) => {
     const { link, address: right } = vectors.links[0] as (typeof vectors.links)[number];
     expect(parseProofPairingLink(link.replace(right, () => address))).toBeUndefined();
+  });
+
+  test("reads the same with an address of test mode, which no phone takes outside it", () => {
+    const { name: _, link: __, ...fields } = vectors.links[0] as (typeof vectors.links)[number];
+    const made = { ...fields, address: "https://monad-test.example:7443" };
+    expect(parseProofPairingLink(proofPairingLink(made))).toEqual(made);
+    expect([fields, made].map(({ address }) => TailnetAddressSchema.safeParse(address).success)).toEqual([true, false]);
   });
 
   test("takes every id of its form, and no other", () => {
