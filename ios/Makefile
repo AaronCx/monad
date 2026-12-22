@@ -25,11 +25,11 @@ uitest: generate
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- \
 	  -resultBundlePath build/UITests.xcresult $(UI)
 
-# As it goes to the store, where neither the key that tests use nor the computer's side of the proof may exist. The other name shows
+# As it goes to the store, where neither the keys that tests use nor the computer's side of the proof may exist. The other name shows
 # that the look is at the right place.
 release: generate
 	xcodebuild -project Monad.xcodeproj -scheme Monad -configuration Release -destination 'generic/platform=iOS Simulator' \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) CODE_SIGNING_ALLOWED=NO build
 	strings - build/DerivedData/Build/Products/Release-iphonesimulator/Monad.app/Monad > build/strings.txt
 	grep -q SecureEnclaveKey build/strings.txt
-	! grep -E 'SoftwareKey|ProofComputer' build/strings.txt
+	! grep -E 'Software(Request)?Key|ProofComputer' build/strings.txt
