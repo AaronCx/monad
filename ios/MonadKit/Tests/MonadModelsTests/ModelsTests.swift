@@ -1262,6 +1262,20 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// A newer computer can ask in a way that this version does not know. Somebody has to look there.
+    @Test func aQuestionThatCannotBeReadIsSaid() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        #expect(app.nothingWaits == "Nothing waits for you." && app.unreadableQuestions == nil)
+        await between.next("GET /permissions", .says(200, #"{"questions":[{"key":"k","card":7}]}"#))
+        await machine.refresh()
+        let words = "Studio asks something that this version of the app cannot read. Look at the computer."
+        #expect(app.nothingWaits == words && app.unreadableQuestions == words)
+        await machine.refresh()
+        #expect(app.nothingWaits == "Nothing waits for you." && app.unreadableQuestions == nil)
+        await app.end()
+    }
+
     /// monadd tells changes of a session twice a second at most. Archived before the next time, only that is told.
     @Test func aTurnThatEndsJustBeforeItsSessionIsArchivedIsOver() async throws {
         let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x"), .say("done")] }

@@ -232,8 +232,17 @@ public final class AppModel {
         var why: [String] = []
         if !away.isEmpty { why.append("\(names(away)) cannot be reached") }
         if !silent.isEmpty { why.append("\(names(silent)) \(silent.count == 1 ? "has" : "have") not answered yet") }
-        if why.isEmpty { return "Nothing waits for you." }
-        return "\(why.joined(separator: ", and ")), so a question can still wait there."
+        let rest = why.isEmpty ? nil : "\(why.joined(separator: ", and ")), so a question can still wait there."
+        let words = [unreadableQuestions, rest].compactMap(\.self)
+        return words.isEmpty ? "Nothing waits for you." : words.joined(separator: " ")
+    }
+
+    /// Somebody has to look at the computer for these.
+    public var unreadableQuestions: String? {
+        let asking = machines.filter { $0.unreadableQuestions > 0 }.map(\.name)
+        if asking.isEmpty { return nil }
+        let names = asking.formatted(.list(type: .and).locale(Locale(identifier: "en")))
+        return "\(names) \(asking.count == 1 ? "asks" : "ask") something that this version of the app cannot read. Look at the computer."
     }
 
     /// Why an answer did not count, of any computer. A notice that nobody has read yet does not hide the one of another.

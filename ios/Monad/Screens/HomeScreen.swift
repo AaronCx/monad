@@ -52,6 +52,7 @@ struct HomeScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let problem = problem ?? app.notice ?? app.problem { ProblemLine(text: problem).padding([.horizontal, .bottom], Look.Gap.large) }
+                if let unread = app.unreadableQuestions { ProblemLine(text: unread).padding([.horizontal, .bottom], Look.Gap.large) }
                 if app.machines.count > 1 { filters }
                 ForEach(app.machines.filter { app.filter == nil || $0.id == app.filter }) { machine in
                     if app.machines.count == 1 || app.filter != nil {
