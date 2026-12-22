@@ -127,6 +127,34 @@ rules, and record 0011 what it means for monad's own loop.
 - A monad from before this cannot attach to a session that has the new event.
 - Nothing of this has run on Linux or on Windows yet.
 
+### Together with "Claude asks before it acts"
+
+`fix/claude-asks-first`, the next part, was merged into `app/harness-options` on 2026-12-22. What the join decided:
+
+- A session whose model or effort was changed asks before it acts as before, in the same vendor process and in one that
+  starts again on the other model. The pinned Claude Code makes the same calls on three models in a test, against rules
+  and a hook of the user's that allow everything.
+- A model chosen while the mode is being switched is kept at once. Whether it sends a message that waits is decided when
+  the switch has ended, because the mode can still go back.
+- A switch of the mode no longer fails because the vendor process had died before it.
+- A message for which the vendor is opened again, because `CLAUDE.md` became a link, runs on the model that held as it
+  started.
+- A phone's start that is wrong in more than one way hears of its mode first, then of its model or effort, then of a
+  command that monad does not send, then of its folder.
+- The question for the sign-in state starts no hook, plugin, MCP server or key helper of the user's or a folder's.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 447 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages` and `apps` but `e2e`, Bun 1.3.10 | 3,439 pass, 17 skip, 0 fail (189 files) |
+| every test file that either side or the join changed, and the others of `packages/backends`, Bun 1.3.14 | 1,296 pass, 3 skip, 0 fail (63 files) |
+| 7 mutations of what the join added, and of the settings that the new test with the real program stands on | all caught in the end; for one, the model of a vendor that is opened again, and for the review, the test was made harder first |
+
+Found beside it, and as it was before the join: after `/model` typed to Claude the next message, sent at once, runs on the
+typed model although another one was chosen for the session, and a typed `/effort` holds although monad shows another. A
+review on Haiku runs on Sonnet, by Claude Code's own rule for its plan mode. Record 0014 has all three.
+
 ## Claude asks before it acts (2026-12-22)
 
 Branch `fix/claude-asks-first`, from `21c6401`. Measured before it: in an interactive and a fix session Claude Code ran
