@@ -33,10 +33,10 @@ If a computer refuses access, its search results disappear. You can still read t
 messages saved on the phone. Check your Tailscale login, select that computer and tap
 **Retry pairing** to reconnect. A retry does not resend a failed message.
 
-Check the conversation before retrying an uncertain send. Ordinary permission requests still
-need attention on the computer.
+Check the conversation before retrying an uncertain send.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
-Their ordinary host routes are still pending.
+The host has the routes for permission questions, but the app has not answered one on a real
+computer yet. The routes for the others are still pending.
 
 ## Waiting messages
 
@@ -115,7 +115,7 @@ text of a change does not end with one, the change can be a part of a longer lin
 it does not show the rest. Where only the new text ends without one, the next line of the file moves up to the
 end of the last one here, and the card says that too.
 
-Answer ordinary requests on the computer until the host supports phone answers.
+Until the app has been tried with a real computer, answer its permission questions there.
 
 ## Try a mixed text session
 

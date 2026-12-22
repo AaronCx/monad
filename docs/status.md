@@ -32,7 +32,7 @@ before and every paired phone: a phone lists the open ones, reads each as a card
 over exactly that card. The first answer counts, wherever it comes from, and the others are told whose it was. A
 denial can carry words, which are the session's next message. Decision record 0014, section "Questions", has the
 design as built, the signed fields, who is named how, and the departures. The phone's screen for it comes with the
-others (PR #54); nothing under `ios/` changed here.
+others (PR #54); nothing under `ios/` changed for this milestone.
 
 ### Gates
 
@@ -896,7 +896,7 @@ phone, Markdown, diffs and colours; and, as a second part, what each screen know
 the screens, the Keychain, the camera and the lock. `ios/README.md` says what is where, and which rules it
 keeps. It was seen on a simulator with the computers of its demo, and not on a phone yet.
 
-- Tested with `swift test` on a Mac, without a simulator: 136 tests. The stream is cut at every byte. A
+- Tested with `swift test` on a Mac, without a simulator: 398 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
   and 500 made-up sessions give the same rows by four random ways each: live, in pages, and with the app
   ended between. The signatures are checked with the vectors that monadd is tested with, and the rows
@@ -909,11 +909,18 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
   UI tests (`make uitest`, and the workflow "Look") look for it with the keyboard up, with very large letters,
   on a phone that lies, with a long command, and when the card changes while it is open. Lines of a change that
   stay as they are can be left out of the card, which then says how many.
-- The host supports pairing, ordinary session reading and writing, and the opt-in
-  [mixed workflow](mixed-sessions.md#paired-app). The remaining screens for milestones 4 and 5
-  use demo fixtures. Simulator coverage does not establish live host or provider compatibility.
-- It speaks the routes of decision record 0014 and those of milestones 4 and 5, which do not exist in monadd
-  yet. When it was built monadd had none past the pairing, so nothing here had talked to a real monadd.
+- Two texts that differ must not look the same on a card. Two readers who wrote none of it looked for such pairs and
+  for changes that a card does not tell. Characters drawn alike are now written out, every blank is a dot, and a card says
+  when a change can be a part of a longer line or when the next line of the file joins its last one. `ios/README.md`
+  names what can still be alike. The computer does not widen a change to whole lines yet; until it does, the card can
+  only say that something may be missing.
+- A conversation could open empty, or lose its last lines, when the keyboard came up: the screen went to the end in
+  the same moment as the system did, so the room below counted twice. Measured on iOS 27.1 and 27.2, and a test holds it.
+- The host supports pairing, ordinary session reading and writing, permission questions, and the opt-in
+  [mixed workflow](mixed-sessions.md#paired-app). The screens for milestone 5 use demo fixtures.
+  Simulator coverage does not establish live host or provider compatibility.
+- It speaks the routes of decision record 0014 and those of milestone 5, which do not exist in monadd yet.
+  Nothing here has talked to a real monadd: next is a question that a phone and a computer answer together.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.
 
 ## Titles and search (after Unit 4, branch `app/titles-search`)
