@@ -573,6 +573,8 @@ private actor BadLine: Transport {
         await screen.host.set(isReachable: true)
         try await eventually("online") { talk.link == .live && talk.machine.reach == .online }
         if !atOnce {
+            // The first one is asked for as soon as the computer is back. That has to fail before the line is good again.
+            try await eventually("it was asked for in vain") { await screen.line.lost > 0 }
             await screen.line.set([])
             await talk.takeBack(sent[1])
             // That one is back, and the other one can still run.
