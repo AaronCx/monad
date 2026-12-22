@@ -1288,3 +1288,503 @@ extension Phone {
         for end in ends + ["endedBefore", "keychain"] { #expect(happened[end, default: 0] > 0, "never \(end)") }
     }
 }
+
+// MARK: - With a computer, and the real bytes
+
+/// A request as it goes over the wire. Every value is in a header, but for the body.
+private struct Wire {
+    var target: String
+    var device: String
+    var door: String
+    var time: String
+    var number: String
+    var key = ""
+    var nonce = ProofForm.noApproval
+    var signature = ProofForm.noApproval
+    var proof = ""
+    var body = Data()
+
+    /// The address and the machine's id are in no header: each side has its own.
+    func fields(_ address: String, _ machineId: String) -> RequestFields {
+        RequestFields(method: "POST", target: target, address: address, machineId: machineId, deviceId: device, door: door, time: time, number: number)
+    }
+
+    func proofFields(_ address: String, _ machineId: String) -> RequestProofFields {
+        RequestProofFields(request: fields(address, machineId), oneOffKey: key, approvalNonce: nonce, approvalSignature: signature, bodySha256: SHA256.hex(body))
+    }
+}
+
+private struct SignedReply {
+    var status: Int
+    var door: String
+    var number: String
+    var proof: String
+    var body: Data
+
+    func fields(_ wire: Wire) -> AnswerFields {
+        AnswerFields(deviceId: wire.device, door: door, number: wire.number, answerNumber: number, status: status)
+    }
+}
+
+private enum Reply {
+    case unsigned(Int)
+    case signed(SignedReply)
+}
+
+private struct PairBody: Codable { var pairingId, secret, name, approvalKey, requestKey, keyKind, commit: String }
+private struct TokenBody: Codable { var pairingId, reveal: String }
+
+/// The same text gives the same bytes: the approval is over them.
+private func json(_ value: some Encodable) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    return try encoder.encode(value)
+}
+
+private func signed(_ text: String?, by handle: Data) throws -> String {
+    try Base64URL.encode(P256.Signing.PrivateKey(rawRepresentation: handle).signature(for: Data(#require(text).utf8)).rawRepresentation)
+}
+
+extension Phone {
+    private static func isRight(_ reply: SignedReply, to wire: Wire, _ link: ProofLink, _ sealed: SealedRequest) -> [String: JSONValue]? {
+        let fields = reply.fields(wire)
+        guard fields.isProven(by: link.signKey, proof: reply.proof, sentBody: reply.body), let body = sealed.exchange.open(reply.body, of: fields),
+            let values = try? JSONDecoder().decode([String: JSONValue].self, from: body),
+            AnswerFields.isDoorRight(asked: wire.door, answered: reply.door, errorCode: values["error"]?["code"]?.string)
+        else { return nil }
+        return values
+    }
+
+    /// Asks as the phone will: signed and sealed, and once more for another door. Nothing comes back when `isLost`.
+    fileprivate mutating func ask(isLost: Bool = false, _ computer: (Wire) throws -> Reply) throws {
+        var (door, isSecond) = (item?.door, false)
+        while true {
+            guard let (wire, link, sealed) = try request(door) else { Issue.record("nothing was asked"); return }
+            let reply = try computer(wire)
+            if isLost { return answer(.nothing) }
+            guard case .signed(let signed) = reply else {
+                guard case .unsigned(let status) = reply else { return }
+                return answer([502, 503, 504].contains(status) ? .noMonadd : [408, 413].contains(status) ? .notThrough : .stranger(status: status), door: door)
+            }
+            guard let values = Self.isRight(signed, to: wire, link, sealed) else { return answer(.stranger(status: signed.status), door: door) }
+            door = signed.door
+            switch (values["error"]?["code"]?.string, values["status"]?.string) {
+            case ("door_changed"?, _):
+                if isSecond { return answer(.noMonadd, door: door) }
+                isSecond = true
+            case (let code?, _): return answer(.refused(code: code), door: door)
+            case (_, "requested"): return answer(.requested(random: values["random"]?.string ?? ""), door: door)
+            case (_, "waiting"): return answer(.waiting, door: door)
+            case (_, "confirmed"): return answer(.confirmed(nonce: values["nonce"]?.string ?? ""), door: door)
+            case (_, "paired"): return answer(.paired(deviceId: values["deviceId"]?.string ?? ""), door: door)
+            default: return answer(.unreadable, door: door)
+            }
+        }
+    }
+
+    private mutating func request(_ door: String?) throws -> (Wire, ProofLink, SealedRequest)? {
+        let item: PairingItem
+        var wire: Wire
+        let body: Data
+        switch open {
+        case .askPair(let asked, _):
+            item = asked
+            wire = Wire(target: "/app/v1/pair", device: item.link.pairingId, door: ProofForm.noDoor, time: String(now), number: dice.text(16))
+            body = try json(
+                PairBody(
+                    pairingId: item.link.pairingId, secret: item.link.secret, name: "Duo", approvalKey: item.keys.approval.publicKey,
+                    requestKey: item.keys.request.publicKey, keyKind: "software", commit: #require(item.commit)))
+        case .askToken(let asked, let approval, _):
+            item = asked
+            wire = Wire(target: "/app/v1/pair/token", device: item.link.pairingId, door: door ?? "", time: String(now), number: dice.text(16))
+            if let approval { (wire.nonce, wire.signature) = (approval.nonce, approval.signature) }
+            body = try json(TokenBody(pairingId: item.link.pairingId, reveal: item.keys.reveal))
+        default: return nil
+        }
+        let sealed = try #require(SealedRequest(wire.fields(item.link.address, item.link.machineId), body: body, agreeKey: item.link.agreeKey))
+        (wire.key, wire.body) = (sealed.oneOffKey, sealed.sentBody)
+        wire.proof = try signed(wire.proofFields(item.link.address, item.link.machineId).text, by: item.keys.request.handle)
+        return (wire, item.link, sealed)
+    }
+
+    /// The person holds a finger there. What is signed is the body before it is sealed.
+    fileprivate mutating func confirm() throws {
+        guard case .approve(let item, let nonce, _) = open else { Issue.record("no finger was asked for"); return }
+        let link = item.link
+        let body = try json(TokenBody(pairingId: link.pairingId, reveal: item.keys.reveal))
+        let fields = SignedRequestFields(
+            method: "POST", target: "/app/v1/pair/token", machineId: link.machineId, subjectId: link.pairingId, nonce: nonce, body: body)
+        finger(.signed(try signed(fields.text, by: item.keys.approval.handle)))
+    }
+}
+
+/// monadd's half of a pairing, as small as it can be, with the real bytes and in the order of the decision record. It has one pairing.
+private struct Computer {
+    struct Taken: Equatable { var approvalKey, requestKey, commit: String }
+    struct Device: Equatable { var id, approvalKey, requestKey: String }
+
+    var dice: Dice
+    let keys: ProofComputer
+    let address: String
+    let machineId: String
+    let pairingId: String
+    let secret: String
+    let random: String
+    let openedAt: Int64
+    var door: String
+    var taken: Taken?
+    var reveal: String?
+    var isTyped = false
+    var wrong = 0
+    var nonces: Set<String> = []
+    var devices: [Device] = []
+    var numbers = RequestNumbers()
+
+    init(seed: UInt64, address: String = MonadKitTests.address, openedAt: Int64 = morning - 20_000) throws {
+        var dice = Dice(state: seed)
+        keys = try ProofComputer(signKey: dice.bytes(32), agreeKey: dice.bytes(32))
+        (machineId, pairingId, secret, random, door) = (dice.id(), dice.id(), dice.text(32), dice.text(32), dice.text(16))
+        (self.address, self.openedAt, self.dice) = (address, openedAt, dice)
+    }
+
+    /// As it stands when somebody has changed the link: the same pairing with other keys, at another address.
+    init(asIf other: Computer, seed: UInt64, address: String) throws {
+        var dice = Dice(state: seed)
+        keys = try ProofComputer(signKey: dice.bytes(32), agreeKey: dice.bytes(32))
+        (machineId, pairingId, secret, openedAt) = (other.machineId, other.pairingId, other.secret, other.openedAt)
+        (random, door) = (dice.text(32), dice.text(16))
+        (self.address, self.dice) = (address, dice)
+    }
+
+    func link() throws -> String { try #require(keys.link(address: address, pairingId: pairingId, secret: secret, machineId: machineId)) }
+
+    var parts: PairingParts? {
+        guard let taken, let reveal else { return nil }
+        return PairingParts(
+            secret: secret, approvalKey: taken.approvalKey, requestKey: taken.requestKey, signKey: keys.signKey, agreeKey: keys.agreeKey, reveal: reveal,
+            random: random)
+    }
+
+    /// The person types the six digits. When they fit, the terminal shows the four.
+    mutating func type(_ digits: String) -> String? {
+        guard let parts, wrong < 3, !isTyped else { return nil }
+        guard parts.digits == digits else { wrong += 1; return nil }
+        isTyped = true
+        return parts.doneDigits
+    }
+
+    /// `monadd` was started again, and somebody else is paired there: the door opens, and does not know the pairing.
+    mutating func newDoor() { (door, numbers) = (dice.text(16), RequestNumbers()) }
+
+    mutating func answer(_ wire: Wire, now: Int64) throws -> Reply {
+        guard let exchange = keys.exchange(wire.key) else { return .unsigned(401) }
+        func plain<T: Decodable>(_ type: T.Type) -> T? {
+            exchange.open(wire.body, of: wire.fields(address, machineId)).flatMap { try? JSONDecoder().decode(type, from: $0) }
+        }
+        let proven = wire.proofFields(address, machineId)
+        if wire.target == "/app/v1/pair" {
+            guard wire.device == pairingId, let body = plain(PairBody.self), body.secret == secret else { return .unsigned(403) }
+            let theirs = Taken(approvalKey: body.approvalKey, requestKey: body.requestKey, commit: body.commit)
+            guard body.pairingId == pairingId, Set([body.approvalKey, body.requestKey, keys.signKey, keys.agreeKey]).count == 4 else {
+                return try refuse("invalid_request", 400, wire, exchange)
+            }
+            guard proven.isProven(by: body.requestKey, proof: wire.proof) else { return .unsigned(401) }
+            if let end = end(now) { return try refuse(end, 410, wire, exchange) }
+            guard taken == nil || taken == theirs, devices.isEmpty else { return try refuse("pairing_used", 409, wire, exchange) }
+            if let refused = numbers.take(time: wire.time, number: wire.number, now: now) { return try refuse(refused.rawValue, 409, wire, exchange) }
+            taken = theirs
+            return try say(["status": "requested", "random": random], 200, wire, exchange)
+        }
+        guard wire.target == "/app/v1/pair/token", wire.device == pairingId, let taken, proven.isProven(by: taken.requestKey, proof: wire.proof) else {
+            return .unsigned(401)
+        }
+        guard wire.door == door else { return try refuse("door_changed", 409, wire, exchange) }
+        if devices.isEmpty, let end = end(now) { return try refuse(end, 410, wire, exchange) }
+        if let refused = numbers.take(time: wire.time, number: wire.number, now: now) { return try refuse(refused.rawValue, 409, wire, exchange) }
+        guard let body = plain(TokenBody.self) else { return try refuse("seal_refused", 400, wire, exchange) }
+        if let device = devices.first { return try say(["status": "paired", "deviceId": device.id], 200, wire, exchange) }
+        guard body.pairingId == pairingId, PairingParts.commit(to: body.reveal) == taken.commit else { return try refuse("invalid_request", 400, wire, exchange) }
+        reveal = body.reveal
+        guard wire.nonce != ProofForm.noApproval else {
+            guard isTyped else { return try say(["status": "waiting"], 200, wire, exchange) }
+            let nonce = dice.text(32)
+            nonces.insert(nonce)
+            return try say(["status": "confirmed", "nonce": nonce], 200, wire, exchange)
+        }
+        let approved = SignedRequestFields(
+            method: "POST", target: wire.target, machineId: machineId, subjectId: pairingId, nonce: wire.nonce,
+            body: try #require(exchange.open(wire.body, of: wire.fields(address, machineId))))
+        guard ProofSignature.fits(wire.signature, of: approved.text, by: taken.approvalKey) else { return try refuse("signature_invalid", 401, wire, exchange) }
+        guard isTyped, nonces.remove(wire.nonce) != nil else { return try refuse("nonce_refused", 401, wire, exchange) }
+        let device = Device(id: dice.id(), approvalKey: taken.approvalKey, requestKey: taken.requestKey)
+        devices.append(device)
+        return try say(["status": "paired", "deviceId": device.id], 200, wire, exchange)
+    }
+
+    private func end(_ now: Int64) -> String? { wrong >= 3 ? "pairing_failed" : now - openedAt >= 300_000 ? "pairing_expired" : nil }
+
+    private mutating func refuse(_ code: String, _ status: Int, _ wire: Wire, _ exchange: SealExchange) throws -> Reply {
+        try say(["error": ["code": code, "message": "No."]], status, wire, exchange)
+    }
+
+    /// Whatever it is, signed and sealed.
+    mutating func say(_ body: some Encodable, _ status: Int, _ wire: Wire, _ exchange: SealExchange) throws -> Reply {
+        let fields = AnswerFields(deviceId: wire.device, door: door, number: wire.number, answerNumber: dice.text(16), status: status)
+        let (sent, proof) = try #require(keys.answer(fields, body: json(body), to: exchange))
+        return .signed(SignedReply(status: status, door: door, number: fields.answerNumber, proof: proof, body: sent))
+    }
+}
+
+/// A person who does what the screens say, between the phone and the terminal.
+private struct Person {
+    /// What the terminal shows.
+    var four: String?
+    var typed = 0
+    var taps = 0
+
+    /// False when there is nothing to do any more.
+    mutating func act(_ phone: inout Phone, _ computer: inout Computer, _ code: String) -> Bool {
+        switch phone.flow.state {
+        case .opening: phone.send(.returned)
+        case .scan where phone.item != nil: phone.send(.returned)
+        case .scan:
+            // Scans it, and again when the phone could not keep it.
+            guard phone.flow.notice != .endedBefore else { return false }
+            phone.now += 3_000
+            phone.send(.read(code))
+        case .replace: phone.send(.mayReplace(true))
+        case .comparing(let digits, _):
+            if let four {
+                phone.send(.entered(four))
+            } else if typed == 3 {
+                phone.send(.computerShowsNoCode)
+            } else {
+                typed += 1
+                four = computer.type(digits)
+            }
+        case .done where phone.item != nil: phone.send(.returned)
+        case .done: return false
+        default:
+            guard phone.flow.isHeld, taps < 20 else { Issue.record("nothing goes on: \(phone.flow.state), \(phone.log.suffix(8))"); return false }
+            taps += 1
+            phone.send(.tryAgain)
+        }
+        return true
+    }
+}
+
+/// Runs a pairing until nobody has anything to do. `line` carries each question.
+@discardableResult private func run(
+    _ phone: inout Phone, _ computer: inout Computer, _ code: String, _ line: (inout Phone, inout Computer) throws -> Void
+) throws -> Person {
+    var person = Person()
+    for _ in 0..<400 {
+        if phone.isAsking {
+            try line(&phone, &computer)
+        } else if case .approve = phone.open {
+            try phone.confirm()
+        } else if case .pause = phone.open {
+            phone.pause()
+        } else {
+            guard person.act(&phone, &computer, code) else { return person }
+        }
+    }
+    Issue.record("it never ends: \(phone.flow.state), \(phone.log.suffix(12))")
+    return person
+}
+
+@Suite struct PairingWithAComputerTests {
+    private func expectOneDevice(_ phone: Phone, _ computer: Computer, _ code: String, _ what: Comment) throws {
+        let device = try #require(computer.devices.first, what)
+        let record = try #require(phone.records.last, what)
+        #expect(computer.devices.count == 1 && Set(phone.records).count == 1, what)
+        #expect(record.deviceId == device.id && record.address == computer.address && record.machineId == computer.machineId, what)
+        #expect(record.signKey == computer.keys.signKey && record.agreeKey == computer.keys.agreeKey && record.door == computer.door, what)
+        #expect(try P256.Signing.PrivateKey(rawRepresentation: record.requestKey).publicKey.x963Representation == Base64URL.decode(device.requestKey), what)
+        #expect(try P256.Signing.PrivateKey(rawRepresentation: record.approvalKey).publicKey.x963Representation == Base64URL.decode(device.approvalKey), what)
+        #expect(phone.item == nil && phone.ended.has(code), what)
+    }
+
+    private func ask(_ phone: inout Phone, _ computer: inout Computer, isLost: Bool = false) throws {
+        let now = phone.now
+        try phone.ask(isLost: isLost) { try computer.answer($0, now: now) }
+    }
+
+    @Test func aPhoneIsPairedThroughTheRealBytes() throws {
+        var (phone, computer) = (Phone(seed: 1), try Computer(seed: 2))
+        let code = try computer.link()
+        phone.start()
+        try run(&phone, &computer, code) { try ask(&$0, &$1) }
+        try expectOneDevice(phone, computer, code, "the good way")
+        #expect(phone.flow.state == .done(name: "studio") && phone.approvals.count == 1)
+        #expect(
+            phone.log == [
+                "read", "keys", "item", "ask pair", "random", "ask token", "entry 1", "ask token", "finger", "approval", "ask with approval", "record", "mark",
+                "delete",
+            ])
+    }
+
+    /// The good way, and the app ends after each of its effects, whatever came of that. A new one goes on from the Keychain.
+    @Test func endedAfterEveryEffect() throws {
+        var effects = 0
+        var last = Phone(seed: 0)
+        repeat {
+            effects += 1
+            var (phone, computer) = (Phone(seed: UInt64(effects)), try Computer(seed: 2))
+            phone.endsAfter = effects
+            let code = try computer.link()
+            phone.start()
+            // When a question was the last thing, the computer has it, and its answer meets nobody.
+            try run(&phone, &computer, code) { try ask(&$0, &$1) }
+            try expectOneDevice(phone, computer, code, "ended after \(effects): \(phone.log)")
+            #expect(phone.log.filter { $0 == "ask with approval" }.count <= 2 && phone.now < morning + 60_000)
+            last = phone
+        } while last.effects > effects
+        #expect(effects > 14, "it ended too early to say anything")
+    }
+
+    /// The same for each answer that is lost on its way, and for each time that the Keychain does not write or delete.
+    @Test(arguments: [false, true]) func oneDeviceWhateverIsLost(_ isKeychain: Bool) throws {
+        for number in 1...(isKeychain ? 7 : 5) {
+            var (phone, computer) = (Phone(seed: UInt64(number)), try Computer(seed: 2))
+            if isKeychain { phone.failsAt = number }
+            let code = try computer.link()
+            phone.start()
+            var asked = 0
+            try run(&phone, &computer, code) { phone, computer in
+                asked += 1
+                try ask(&phone, &computer, isLost: !isKeychain && asked == number)
+            }
+            try expectOneDevice(phone, computer, code, "\(number) lost: \(phone.log)")
+            #expect(isKeychain ? phone.log.contains("fails:") : asked > number || number == 5)
+        }
+    }
+
+    /// The door is another one after each question, answers get lost, the app ends, and the Keychain fails now and then. Whatever of
+    /// it, the phone has the device that the computer has, or nothing was paired.
+    @Test func bothSidesAgreeInTheEnd() throws {
+        var paired = 0
+        for seed in 1...60 as ClosedRange<UInt64> {
+            var (phone, computer, dice) = (Phone(seed: seed), try Computer(seed: seed + 100), Dice(state: seed + 200))
+            let code = try computer.link()
+            phone.start()
+            try run(&phone, &computer, code) { phone, computer in
+                if dice.chance(30) { computer.newDoor() }
+                if dice.chance(10) { phone.endsAfter = phone.effects + 1 }
+                if dice.chance(10) { phone.failsAt = phone.writes + 1 }
+                if dice.chance(5) { phone.now += 60_000 }
+                try ask(&phone, &computer, isLost: dice.chance(30))
+            }
+            if computer.devices.isEmpty {
+                #expect(phone.records.isEmpty && phone.item == nil && phone.ended.has(code), "seed \(seed): \(phone.log)")
+            } else {
+                paired += 1
+                #expect(Set(phone.records.map(\.deviceId)) == [computer.devices[0].id] && computer.devices.count == 1, "seed \(seed): \(phone.log)")
+            }
+        }
+        #expect(paired > 30)
+    }
+
+    // MARK: Somebody changed the link
+
+    /// What he changed, and so what he can do. At any address but the computer's own he passes on what comes, as far as he can.
+    private enum Change: CaseIterable {
+        case address, machine, pairing, secret, signKey, agreeKey, bothKeys
+    }
+
+    /// Stands where the changed link leads.
+    private struct Between {
+        let change: Change
+        var dice: Dice
+        /// With his own keys, and otherwise like the computer. He knows the phone's digits as soon as it can show them.
+        var his: Computer
+        /// His own phone, with which he wants to be paired.
+        var item: PairingItem
+        var link: String
+
+        init(_ change: Change, _ computer: Computer, seed: UInt64) throws {
+            self.change = change
+            dice = Dice(state: seed)
+            let elsewhere = "https://studi0.example.ts.net:7332"
+            his = try Computer(asIf: computer, seed: seed + 1, address: elsewhere)
+            item = try #require(PairingItem(computer.link(), readAt: morning, keys: dice.keys()))
+            // Each value of the link, his or the computer's.
+            func values(_ link: String) -> [String: String] {
+                let parts = link.dropFirst(ProofLink.prefix.count).split(separator: "&")
+                return Dictionary(uniqueKeysWithValues: parts.map { (String($0.prefix(2)), String($0.dropFirst(2))) })
+            }
+            let (right, hisOwn) = try (values(computer.link()), values(his.link()))
+            let changed: [String: String] =
+                switch change {
+                case .address: ["u=": elsewhere]
+                case .machine: ["m=": dice.id()]
+                case .pairing: ["p=": dice.id()]
+                case .secret: ["s=": dice.text(32)]
+                case .signKey: hisOwn.filter { $0.key == "k=" }
+                case .agreeKey: hisOwn.filter { $0.key == "a=" }
+                case .bothKeys: hisOwn
+                }
+            link = ProofLink.prefix + ProofLink.names.map { $0 + (changed[$0] ?? right[$0]!) }.joined(separator: "&")
+            #expect(try ProofLink(link) != nil && link != computer.link())
+        }
+
+        mutating func answer(_ wire: Wire, _ computer: inout Computer, now: Int64) throws -> Reply {
+            guard change == .bothKeys else {
+                let reply = try computer.answer(wire, now: now)
+                guard change == .signKey, case .signed(var signed) = reply else { return reply }
+                // The computer answers to its own address. He cannot read it, and puts his name under it.
+                let text = try #require(signed.fields(wire).proofText(sentBody: signed.body))
+                signed.proof = try #require(his.keys.sign(text))
+                return .signed(signed)
+            }
+            // For himself he asks the computer, as a phone of his own.
+            var me = Phone(seed: dice.next())
+            me.now = now
+            (me.item, me.open) = (item, item.random == nil ? .askPair(item, number: 0) : .askToken(item, nil, number: 0))
+            var heard: [String: JSONValue] = [:]
+            try me.ask { heard = try Self.words(of: computer.answer($0, now: now), to: $0, &computer); return .unsigned(500) }
+            if item.random == nil, let random = heard["random"]?.string { item = item.with(random: random, door: computer.door) ?? item }
+
+            // To the phone he is what he wants. Most of the time that is a computer whose person typed the right digits.
+            let reply = try his.answer(wire, now: now)
+            if let digits = his.parts?.digits, dice.chance(70) { _ = his.type(digits) }
+            guard dice.chance(40), let exchange = his.keys.exchange(wire.key) else { return reply }
+            let sayings: [[String: String]] = [
+                ["status": "paired", "deviceId": dice.id()], ["status": "waiting"], ["status": "confirmed", "nonce": dice.text(32)],
+                ["status": "requested", "random": dice.text(32)], ["status": "done"],
+            ]
+            return dice.chance(20) ? .unsigned(502) : try his.say(sayings.randomElement(using: &dice)!, 200, wire, exchange)
+        }
+
+        /// What the computer said to him. He made the request, so he can open it. Here the computer opens it for him.
+        private static func words(of reply: Reply, to wire: Wire, _ computer: inout Computer) throws -> [String: JSONValue] {
+            guard case .signed(let signed) = reply, let body = computer.keys.exchange(wire.key)?.open(signed.body, of: signed.fields(wire)) else { return [:] }
+            return try JSONDecoder().decode([String: JSONValue].self, from: body)
+        }
+    }
+
+    /// The computer shows its four digits only when the six fitted, and over a changed link they do not. So a person who does what
+    /// the screens say finds nothing to type, whatever the other one answers and whenever the app ends.
+    @Test(arguments: Change.allCases) private func overAChangedLinkNobodyIsPaired(_ change: Change) throws {
+        var places: Set<String> = []
+        for seed in 1...30 as ClosedRange<UInt64> {
+            var (phone, computer) = (Phone(seed: seed), try Computer(seed: seed + 100))
+            var between = try Between(change, computer, seed: seed + 200)
+            // In every other run the app is ended too, each time after another effect.
+            if seed.isMultiple(of: 2) { phone.endsAfter = Int(seed) / 2 }
+            phone.start()
+            let person = try run(&phone, &computer, between.link) { phone, computer in
+                let now = phone.now
+                try phone.ask { try between.answer($0, &computer, now: now) }
+            }
+            #expect(person.four == nil && phone.records.isEmpty && computer.devices.isEmpty, "seed \(seed): \(phone.log)")
+            // No finger was asked for, and the code is over for good.
+            #expect(!phone.log.contains("finger") && phone.approvals.isEmpty && phone.item == nil && phone.ended.has(between.link))
+            #expect(phone.flow.state == .scan && phone.flow.notice == .endedBefore)
+            if person.typed > 0 { places.insert("digits") }
+            if between.item.random != nil { places.insert("his own phone") }
+        }
+        // He got as far as this, or the test shows nothing.
+        #expect(places == (change == .bothKeys ? ["digits", "his own phone"] : change == .signKey ? ["digits"] : []))
+    }
+}
