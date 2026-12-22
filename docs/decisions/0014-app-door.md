@@ -789,7 +789,8 @@ folder for a registered one. The audit's line of a start has `picked`.
 **Which sessions a pick opens: its own.** `Projects.writable` asks the session's origin row, never a list of folders. A
 session that a phone started while the folder was registered, or that the computer started there, has no such row, so it
 stays shut when somebody picks the folder later. A picked session is writable while its folder is registered or can still
-be picked. The area taken away shuts it at once; named again, which gives it its id back, it opens it. It is never writable
+be picked, and is still a repository if it was one: another folder in its place can hold anything, and there an unsigned
+message would read it. The area taken away shuts it at once; named again, which gives it its id back, it opens it. It is never writable
 in another mode than `interactive` nor when trusted: a session that somebody at the computer moved to fix mode is the
 computer's.
 

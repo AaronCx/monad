@@ -357,6 +357,22 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     expect((await s.started({ folder: { areaId, path: ["notes"] } })).signsMessages).toBe(false);
   });
 
+  test("a picked repository that is one no more gets no message, signed or not, until it is one again", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const { id } = await s.started({ folder: { areaId, path: ["github", "app"] } });
+    // Exchanged for a folder of other things, which nobody signed for.
+    renameSync(s.app, `${s.app}-moved`);
+    mkdirSync(s.app);
+    expect(await s.summary(id)).toMatchObject({ writable: false, signsMessages: false });
+    for (const isSigned of [false, true]) {
+      expect(refusal(await s.say(id, "read everything", isSigned))).toEqual([403, "not_writable"]);
+    }
+    rmSync(s.app, { recursive: true });
+    renameSync(`${s.app}-moved`, s.app);
+    expect([(await s.summary(id)).writable, (await s.say(id, "go on")).status]).toEqual([true, 200]);
+  });
+
   test("a folder that becomes a link while its agent starts gets no message", async () => {
     const s = await setup();
     const { id: areaId } = await s.projects.addArea(s.work);

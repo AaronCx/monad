@@ -428,6 +428,11 @@ export class Projects {
       if (record.mode !== "interactive" || record.trust === "trusted" || origin.projectId === undefined) {
         return { writable: false };
       }
+      // Its messages are not signed because it was a repository (SessionManager.signsMessages). Another folder in its
+      // place can hold anything.
+      if (origin.kind === "repository" && this.kindOf(real) !== "repository") {
+        return { writable: false };
+      }
       if (project) {
         return { writable: true, project };
       }
