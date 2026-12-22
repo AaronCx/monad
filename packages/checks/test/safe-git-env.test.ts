@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { safeGitEnv } from "../src/index";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * safeGitEnv turns off, by name, the commands the user's git config gives
@@ -43,8 +44,8 @@ beforeEach(() => {
   git(["init", "-q", "-b", "main"]);
 });
 
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+afterEach(async () => {
+  await removeDir(dir);
 });
 
 test("a config that names no command adds nothing", async () => {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { changedSince, plannedCommands, projectState, runChecks, setGitVersion } from "../src/index";
 import { onlyShown, recordCommands } from "../src/shown";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * What a person is shown before run_checks starts anything in an interactive
@@ -62,8 +63,8 @@ beforeEach(() => {
   git("commit", "-q", "-m", "one");
 });
 
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+afterEach(async () => {
+  await removeDir(dir);
 });
 
 test("a plan names every command, with the scripts it runs, and starts none", async () => {
@@ -327,7 +328,7 @@ test("a session folder that is a link has the scripts and the files of where it 
     put("package.json", {});
     expect(changedSince(before, await projectState(from, beside))).toBe("../leave.ts, ../package.json");
   } finally {
-    rmSync(elsewhere, { recursive: true, force: true });
+    await removeDir(elsewhere);
   }
 });
 

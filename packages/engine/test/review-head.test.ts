@@ -6,7 +6,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +14,7 @@ import type { ReviewPrInput } from "@aaroncx/protocol";
 import { runReviewPlaybook } from "../src/playbooks/review.ts";
 import { SessionManager } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * Trust is resolved for the pull request gh describes, while the playbook
@@ -91,8 +91,8 @@ beforeAll(() => {
   git(root, "clone", "-q", fork, repoRoot);
 });
 
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+afterAll(async () => {
+  await removeDir(root);
 });
 
 function upstreamPr(headSha: string): ReviewPrInput {
