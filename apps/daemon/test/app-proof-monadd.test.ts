@@ -713,7 +713,9 @@ test("nothing in monadd, or in what it is built with, takes a client from node:h
     names.startsWith("{") ? names.slice(1, -1).split(",").map((name) => name.trim().split(" as ")[0] as string) : [names],
   );
   expect(taken).toContain("createServer");
-  // The last two are how the ACP SDK's server tells an HTTP/2 request.
-  expect(taken.filter((name) => !["createServer", "Http2ServerRequest", "constants"].includes(name))).toEqual([]);
+  // Beside createServer all that is a server's: the request listener that the MCP SDK takes from @hono/node-server looks
+  // up the words of a status and asks whether an answer is node's own, and the last two are how it tells HTTP/2.
+  const servers = ["createServer", "STATUS_CODES", "ServerResponse", "Http2ServerRequest", "constants"];
+  expect(taken.filter((name) => !servers.includes(name))).toEqual([]);
   expect(code.match(new RegExp(`(?:require|import)\\(\\s*${http}`, "g"))).toBeNull();
 });

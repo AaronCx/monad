@@ -21,7 +21,8 @@ function put(name: string, text: string | object): void {
 
 function git(...args: string[]): void {
   const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"];
-  const { exitCode, stderr } = Bun.spawnSync(["git", ...identity, ...args], { cwd: dir });
+  // After a commit git tidies up in the background. A file that it deletes while a test removes .git fails that removal.
+  const { exitCode, stderr } = Bun.spawnSync(["git", ...identity, "-c", "maintenance.auto=false", ...args], { cwd: dir });
   expect({ args, exitCode, stderr: exitCode === 0 ? "" : stderr.toString() }).toEqual({ args, exitCode: 0, stderr: "" });
 }
 
