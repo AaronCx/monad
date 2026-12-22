@@ -10,19 +10,20 @@ asking a model anything. They run in three places, all from the same functions:
   command of the repository (`build`, `test`, `lint`, `typecheck`, or the audit of `dependencies`) is a
   question to a person first. It shows the exact commands and their folder, and a yes is for one run.
   What a script stands for is shown under `bun run <name>`, `npm run <name>` and `yarn run <name>` alone,
-  with a plain name and no `.npmrc`, `bunfig.toml`, `.yarnrc.yml` or file like them that can put something
-  else in its place. Under every other command with a runner in it, such as one of pnpm, it says that
-  monad cannot tell which script that is. monad works the commands out from its own configuration. Right
-  before the first one starts it compares every file that git does not ignore with the question's moment,
-  by size, times and inode: when one has changed, nothing runs, and the result names it. Then call
-  `run_checks` again. And it looks again before each command: one that is not as it was shown does not
-  run, also when any `package.json`, `.npmrc` or file like them that git lists has changed in any way.
-  Where these are more than 2,000 or together larger than 16 MiB, no command of a runner starts, and the
-  result says that. Checks that only read run with no question. In fix mode so do the package's own
-  `lint`, `typecheck`, `test` and `build` scripts, until the session edits a `package.json` or a lockfile;
-  the tools that monad runs where there is no script (`bunx biome`, `bunx tsc`, `bun audit`) ask at every
-  run. A review, and a fix session of an untrusted pull request, ask nobody about their checks: decision
-  record 0009 says what those may run.
+  with a plain name and no `.npmrc`, `bunfig.toml`, `.yarnrc.yml` or file like them, and no shim of a
+  version manager, that can put something else in its place. Under every other command with a runner in
+  it, such as one of pnpm, it says that monad cannot tell which script that is. monad works the commands
+  out from its own configuration. Right before the first one starts it compares every file that git lists
+  and does not ignore with the question's moment, by size, times and inode: when one has changed, nothing
+  runs, and the result names it. Then call `run_checks` again. Without git, and in a git repository inside
+  this one, monad sees no such change, and the question says so under each command. And it looks again
+  before each command: one that is not as it was shown does not run, also when any `package.json`,
+  `.npmrc` or file like them that git lists has changed in any way. Where these are more than 2,000 or
+  together larger than 16 MiB, no command of a runner starts, and the result says that. Checks that only
+  read run with no question. In fix mode so do the package's own `lint`, `typecheck`, `test` and `build`
+  scripts, until the session edits a `package.json` or a lockfile; the tools that monad runs where there
+  is no script (`bunx biome`, `bunx tsc`, `bun audit`) ask at every run. A review, and a fix session of an
+  untrusted pull request, ask nobody about their checks: decision record 0009 says what those may run.
 
 ## monad checks
 

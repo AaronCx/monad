@@ -41,11 +41,13 @@ What a user of monad will notice:
   with piped input cancels every question, says on stderr what did not run, and exits with 4. `monad attach` does too.
   `monad attach <id> --mode fix -p` exits with 1 when its prompt failed.
 - An interactive session asks before monad's own checks start a command of the repository, and shows the commands. Fix
-  mode asks too, unless each command is a `lint`, `typecheck`, `test` or `build` script that the session left alone.
-  A yes is void when any file that git does not ignore changed since the question. What a script stands for is shown
-  for a plain `bun run`, `npm run` or `yarn run`, not with pnpm, and not beside a `.npmrc`, a `bunfig.toml` or a file
-  like them.
-- A key counts from 0.7 seconds after a question appeared. A second switch of the mode is refused while one runs.
+  mode asks too, unless each command is a `lint`, `typecheck`, `test` or `build` script that the session left alone. A
+  yes is void when a file that git lists and does not ignore changed since the question; without git, and in a
+  repository inside this one, a change is not seen, and the question says so. What a script stands for is shown for a
+  plain `bun run`, `npm run` or `yarn run`, not with pnpm, not through a version manager's shims, and not beside a
+  `.npmrc`, a `bunfig.toml` or a file like them.
+- A key counts from 0.7 seconds after a question appeared, and monad says when one came too soon. A second switch of the
+  mode is refused while one runs.
 - Messages that act without a question are refused in every Claude session: `/plugin`, `/marketplace`,
   `/remote-control`, `/mcp`, `/config`, `/settings`, `/output-style`, `/autocompact` and more, also where they would only
   show something, and the prompts of MCP servers. An `@` with a path attaches no file any more, in the folder neither.
@@ -92,6 +94,12 @@ before the model after `/compact`; a slow pipe lost the end of a long answer or 
 stood in a question unseen. Left open: such a link made in the middle of a turn, where the vendor may compact by itself;
 what git ignores, such as the programs in `node_modules/.bin`, after a yes to the checks.
 
+That reader tried the fixes again, and a few more points are closed: a version manager's shim could put a program of the
+project in the place of the runner whose script the card showed; a session folder that is a link had the scripts of the
+wrong package.json; the card said only under some commands that without git a yes covers no change; a key that was
+dropped looked like an answer; a no-break space passed for a space in a question; and a command that no longer started
+because an earlier one of its run had written a package.json was said to be one that nobody allowed.
+
 Open, for the owner: whether a person may let a project's own Claude Code configuration in, once for each folder, and
 whether monad's own lint, type check and audit commands may run in fix mode with no question.
 
@@ -112,6 +120,10 @@ the 10 that this round changed on 1.3.14. The other one, `app-reading`, failed o
 off, and comes back by number", at its 30 seconds' wait for the rest of the log, and passed all 12 runs of the whole file
 after that; the reason is not known. It is the wait at which another test of the file failed once before (Milestone 3b).
 The live acceptance was not run, and nothing was run on Windows.
+
+After the few more points, in the same way: lint and typecheck pass, all 118 test files of the checks, the engine and the
+command line, with three of the daemon's that run checks, pass on bun 1.3.10, and the 6 that these points changed on
+1.3.14. Neither the live acceptance nor anything on Windows was run.
 
 ## Milestone 4: questions from anywhere
 
