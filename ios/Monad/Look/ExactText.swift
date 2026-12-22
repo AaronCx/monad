@@ -3,20 +3,22 @@ import SwiftUI
 
 /// A text that is allowed or denied, or a line of one, so that two different ones never look the same: every blank is a dot and
 /// every tab an arrow, also where a row ends, and what can be taken for something else is written out. The layout adds nothing
-/// to it, no hyphen either. Words of the app can stand before and after it.
+/// to it, no hyphen either. Words of the app can stand before and after it, and before it some that are only heard.
 struct ExactText: View {
     var text: String
     var before = ""
     var after = ""
+    var heard = ""
     /// How many signs for blanks and tabs there are in all lines that are drawn with this one.
     var signs: Int
     /// For how many letters fit in a row.
     @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 13
 
-    init(_ text: String, before: String = "", after: String = "", of signs: Int? = nil) {
+    init(_ text: String, before: String = "", after: String = "", heard: String = "", of signs: Int? = nil) {
         self.text = text
         self.before = before
         self.after = after
+        self.heard = heard
         self.signs = signs ?? Self.signs(in: [text])
     }
 
@@ -27,7 +29,7 @@ struct ExactText: View {
         Text(text.isEmpty && before.isEmpty ? AttributedString(" ") : drawing)
             // No language: in any other a long word gets hyphens, and nobody could tell them from those of the text.
             .typesettingLanguage(Locale.Language(identifier: "zxx"))
-            .accessibilityLabel(Text(verbatim: before + Exact.item(text) + after))
+            .accessibilityLabel(Text(verbatim: heard + before + Exact.item(text) + after))
             .speechAlwaysIncludesPunctuation()
     }
 
@@ -57,17 +59,19 @@ struct ExactText: View {
 struct ExactLines: View {
     var lines: [String]
     var font = Font.callout.monospaced()
+    /// Before the first one, for those who hear it.
+    var heard = ""
 
     var body: some View {
         if lines.count == 1 {
-            ExactText(lines[0]).font(font)
+            ExactText(lines[0], heard: heard).font(font)
         } else {
             let signs = ExactText.signs(in: lines)
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                     HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
                         Text(verbatim: "\(index + 1)").font(.code).foregroundStyle(Look.quiet).frame(minWidth: 26, alignment: .trailing)
-                        ExactText(line, of: signs).font(font)
+                        ExactText(line, heard: index == 0 ? heard : "", of: signs).font(font)
                     }
                 }
             }

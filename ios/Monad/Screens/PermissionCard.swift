@@ -67,7 +67,12 @@ private struct NoteAlert: ViewModifier {
 /// What an agent wrote, in a place where the app speaks: in quotes, so that nobody takes one for the other.
 struct Said: View {
     var text: String
-    var body: some View { Text(verbatim: Exact.quoted(Exact.shown(text))) }
+    /// A word of the app before it, for those who hear it.
+    var heard = ""
+    var body: some View {
+        let words = Exact.quoted(Exact.shown(text))
+        Text(verbatim: words).accessibilityLabel(Text(verbatim: heard + words))
+    }
 }
 
 /// A question of an agent. It shows everything that an answer would allow, and one way to say yes, which works when all of it
@@ -120,7 +125,7 @@ struct PermissionCard: View {
         #endif
         VStack(alignment: .leading, spacing: Look.Gap.medium) {
             if let card = item.card {
-                head(card.heading, card.reason)
+                head(card.heading)
                 subject(card)
                 if !card.isWhole { notWhole(card) }
                 ButtonPair {
@@ -130,7 +135,7 @@ struct PermissionCard: View {
                 .disabled(isBusy || !isSettled || area.isNull)
                 if card.reject == nil, card.allowOnce == nil { Text("It can be answered on \(machine).").font(.footnote).foregroundStyle(Look.quiet) }
             } else {
-                head("A question for you", nil)
+                head("A question for you")
                 Text("This version of the app cannot read it. Answer it on \(machine).").font(.footnote).foregroundStyle(Look.ink)
             }
         }
@@ -161,14 +166,10 @@ struct PermissionCard: View {
         }
     }
 
-    private func head(_ title: String, _ reason: String?) -> some View {
+    private func head(_ title: String) -> some View {
         HStack(alignment: .top, spacing: Look.Gap.medium) {
             StateRing(.waiting, size: type.isAccessibilitySize ? 20 : 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).foregroundStyle(Look.ink)
-                if let reason, !reason.isEmpty { Said(text: reason).font(.subheadline).foregroundStyle(Look.quiet) }
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            Text(title).font(.headline).foregroundStyle(Look.ink).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if isBusy { ProgressView() } else if let waited { Text(waited).font(.fact).foregroundStyle(Look.waitsText) }
         }
@@ -297,11 +298,12 @@ private struct CardSubject: View, Equatable {
             // The computer adds to it what stands nowhere else: where a link leads, arguments, whose tool it is. Nothing tells
             // that from the words of the agent, so all of it is exact.
             if card.command == nil, card.changes == nil {
-                ExactLines(lines: Exact.lines(card.title))
+                ExactLines(lines: Exact.lines(card.title), heard: "Title: ").marked()
                 if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
             } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
-                ExactText(card.title, before: "\u{201C}", after: "\u{201D}").font(.fact).foregroundStyle(Look.quiet)
+                ExactText(card.title, before: "\u{201C}", after: "\u{201D}", heard: "Title: ").font(.fact).foregroundStyle(Look.quiet).marked()
             }
+            if let reason = card.reason, !reason.isEmpty { Said(text: reason, heard: "The agent says: ").font(.subheadline).foregroundStyle(Look.quiet).marked() }
             // By place and not by path: one file can be changed in several places.
             ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
                 ExactText(change.path, before: "File: ").font(.fact.weight(.semibold))
@@ -341,6 +343,14 @@ private struct CardSubject: View, Equatable {
             if let tool = card.tool { ExactText(tool, before: "Tool: \u{201C}", after: "\u{201D}") }
         }
         .font(.fact).foregroundStyle(Look.quiet)
+    }
+}
+
+extension View {
+    /// Text that the agent can have written, beside lines of the app: with a bar along all of its rows. No text can draw that or
+    /// leave it, so what looks like the end of the quotes, or like a line of the app, is still a part of it.
+    fileprivate func marked() -> some View {
+        padding(.leading, Look.Gap.medium).overlay(alignment: .leading) { Capsule().fill(Look.quiet).frame(width: 3) }
     }
 }
 
