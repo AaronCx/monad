@@ -618,13 +618,14 @@ the file anew, so one that the owner has changed there since holds from then on 
   adapter would carry it over to the next model. Measured against the pinned Claude Code with a model server of the
   test's own: the next request names the new model and no effort of the old one. The loop's next model gets the whole
   conversation, because each turn is built from the log (record 0011).
-- *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts: Claude Code
-  does not take the value of the option. That message never reached the vendor, so a phone's message is not lost. An error event says the vendor's reason and what to do, with
-  `"refused":"model"` or `"effort"`, and in the same transaction the message goes back to the front of the queue, which is
-  held. Choosing another model sends it, and for a refused effort another effort or any model does; in fix mode a signed message is needed too, since the change is not signed, and
-  the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`, of which the vendor
-  got the second. Until it starts again a repeat of the message answers `queued`, and it can be taken back. When
-  somebody chose another model while the vendor was still starting, the message goes on by itself.
+- *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts: Claude
+  Code does not take the value of the option. That message never reached the vendor, so a phone's message is not lost.
+  An error event says the vendor's reason and what to do, with `"refused":"model"` or `"effort"`, and in the same
+  transaction the message goes back to the front of the queue, which is held. Choosing another model sends it, and for
+  a refused effort another effort does too; in fix mode a signed message is needed too, since the change is
+  not signed, and the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`,
+  of which the vendor got the second. Until it starts again a repeat of the message answers `queued`, and it can be
+  taken back. When somebody chose another model while the vendor was still starting, the message goes on by itself.
 - *A model that a server refuses.* Claude Code can take a model that its server then refuses, because the plan does not
   have it, say, and a model server of monad's own loop has no options at all. There the turn fails with what Claude Code
   or the server says, and nothing waits: the message is in the conversation that the next model gets (measured with the
@@ -1986,11 +1987,13 @@ solve" there.
   phone's field names).
 - `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
-  and its message, in fix mode and after a cancel too), `packages/backends/test/session-model.test.ts` (what the vendor
-  gets, an effort given back, a list that changed), `vendor-harness.test.ts` (the pinned Claude Code on another model),
-  `native/model-change.test.ts` (the whole conversation for the next model of the loop, its key, its background commands),
+  and its message, in fix mode, after a cancel and beside a second monadd too), `packages/backends/test/session-model.test.ts`
+  (what the vendor gets, an effort given back, a list that changed, a vendor that died), `vendor-harness.test.ts` (the
+  pinned Claude Code on another model, and in a folder whose settings leave models out), `native/model-change.test.ts` (the
+  whole conversation for the next model of the loop, its key, an address that changed, its background commands),
   `apps/daemon/test/app-options.test.ts` (both routes: what is offered, every refusal, two phones, the limit, the log and
-  the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart).
+  the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart,
+  a model that loses its efforts, and a folder with fewer models than the others).
 - Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with
   a terminal and two phones, who is told, a vendor that takes a question back, ends or is stopped, a cancel, a close, the
   words of a denial, a log of e618a9e and back), `packages/backends/test/withdrawn-questions.test.ts` (the same with the

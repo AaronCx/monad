@@ -179,7 +179,7 @@ The phone's writing (decision record 0014, "Writing") keeps tables of its own in
 own handle (`packages/engine/src/writing-tables.ts`): the registered folders (`projects`), the folders monadd made
 for a session (`session_origins`), every message id a phone sent with the hash of its text (`app_prompts`, written
 in the transaction of the prompt's append or of the queue's insert), the queue (`prompt_queue`), the starts
-(`app_starts`) and what a backend offers (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
+(`app_starts`) and what a backend offers, in all and in each session (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
 `runner_pid` (the process that set the session running or waiting) of `sessions`. A monad that predates them reads
 past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
 private SQLite locks in `session-runners/` under the daemon's state directory, even with `--db`.
@@ -449,7 +449,7 @@ where the vendor or a person changed them, through ACP's `session/set_config_opt
 the start. `SessionManager.setOptions` changes them for the next prompt, a waiting message's included, with one
 `options_changed` event. A phone's message that finds its model refused goes back to the front of the queue, which waits
 for another choice. A vendor process without a turn for 30
-minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message. At start, monadd makes the
+minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message, and so is one that ended by itself. At start, monadd makes the
 sessions a stopped monadd left running idle, with one error event each, never one another live monadd runs. A session's own copy of a folder is a git
 worktree on a branch `monad/<name>-<id>`, made with monad's own git; `monad gc` removes one only when it holds no
 work, and keeps its branch.

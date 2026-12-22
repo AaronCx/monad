@@ -1296,7 +1296,7 @@ export class SessionManager {
   private putBack(id: SessionId, session: LiveSession, message: SubmittedPrompt, refused: RunOptions, error: SessionOptionError): boolean {
     const record = this.mustGet(id);
     const goesOn = this.decides(record, false) && !isDeepStrictEqual(runOptions(record), refused);
-    // A model that has no effort leaves none to choose. Naming a model, the same one too, always helps.
+    // A model that has no effort leaves none to choose. There any model helps, the same one named again too.
     const other = error.option === "effort" ? "another effort or a model" : "another model";
     const next = this.decides(record, false)
       ? `The message waits: choose ${other}, and it is sent.`

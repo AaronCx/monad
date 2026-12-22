@@ -57,15 +57,17 @@ Measured on the development Mac, one test file at a time, beside other work.
   backend and refuses the rest. The modes and option names of the vendor moved out of the ACP client into the row.
 - The question for the sign-in state, `auth/status` of the pinned adapter, in a process of its own.
 - `GET /app/v1/machine` with `harness`, `hint`, `version` and the state `not_installed`, under the capability `harness-v1`;
-  monad's own loop is in the list without a model too, and its model server on this computer is looked at.
+  monad's own loop is in the list without a model too, and its model server on this computer is looked at. A model that
+  `providers.json` names and that cannot run is in it with the reason.
 - `GET /v1/harness` on the master listener and `monad harness`, with the paths and addresses that a phone does not get.
-- `packages/protocol/src/machine-examples.json`: whole answers for the tests of both sides.
+- `packages/protocol/src/machine-examples.json`: whole answers for the tests of both sides. No test of the app reads them
+  yet.
 
 ### What a user of monad will notice
 
 - `monad harness`, and that it prints the command that signs Claude Code in when nobody is signed in.
 - While a phone is paired and asks, monadd starts Claude Code for about a second, at most every five minutes, or every 30
-  seconds while something is wrong. It asks no model.
+  seconds while it is not signed in, not there or does not start. It asks no model, and leaves no program behind.
 
 ### Limits that remain
 
@@ -98,6 +100,7 @@ rules, and record 0011 what it means for monad's own loop.
   the audit, and the refusal `too_many_changes`.
 - `SessionManager.setOptions` and the event `options_changed`. A turn keeps the model with which it began. A message that
   waits runs with what holds as it starts.
+- What a session can change to is what its own vendor said, because a repository's Claude settings can leave models out.
 - A phone's message whose model the vendor refuses goes back to the front of the queue, with an error that says so, and is
   sent once another model is chosen.
 - Claude Code gets an effort back that monad set, when the session has none any more. The pinned adapter would carry it over
@@ -108,6 +111,10 @@ rules, and record 0011 what it means for monad's own loop.
 
 - The pinned Claude Code changed its model against a fake server on this computer only. No model of a vendor was asked, and
   whether a plan has a model shows only when a message runs.
+- A model that Claude Code offers nowhere any more stays in the list for a new session until the next chat starts. Until
+  then a start or a message with it is refused with its reason.
+- Where the owner puts another address for a provider in `providers.json`, a session of the loop sends its whole
+  conversation there from the next change of its model or restart of monadd on. Nothing warns of it (record 0011).
 - The efforts of a model are known only after it ran here once, so a phone cannot offer them before.
 - After a refused model, a restart of monadd or a cancel, choosing another one does not send the message that waits: a new
   message does, as for every held queue. In fix mode that is always so.
