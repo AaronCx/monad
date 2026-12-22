@@ -776,7 +776,8 @@ and can still pick, the newest first, from the sessions themselves) and, for eac
 null outside every area. `POST /app/v1/folders` with a place answers the folders right below it, repositories first, then
 by name: `{"folders":[{"name","repository","projectId"}],"more"}`, at most 5,000 (`FOLDER_LEVEL_MAX`), with the id of those
 that are registered. Names only, never a path, a file or a count of files. It is not signed, as reading is not. Reading
-5,200 folders took 20 to 140 ms on the development Mac.
+5,200 folders took 20 to 140 ms on the development Mac. Requests for a level that is being read share it, so one with very
+many folders is in monadd's memory once.
 
 **A start** names `folder` in the place of `projectId`; both, or the area itself, is `invalid_request`. The signature covers
 the body and so the place. A registered folder named by its place is that project, with all that it may. Any other is a

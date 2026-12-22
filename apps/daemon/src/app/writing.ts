@@ -116,6 +116,8 @@ export class AppWriting {
   private readonly starting = new Map<string, Promise<Outcome<SessionSummary>>>();
   /** The listing of the registered folders under way: requests meanwhile share it, so git runs once per folder. */
   private listing: Promise<ProjectList> | undefined;
+  /** The same for each level of an area that is being read, by its place: one can hold very many folders. */
+  private readonly levels = new Map<string, Promise<FolderLevel | undefined>>();
   private readonly cancels = new DeviceLimiter(CANCELS_PER_MINUTE);
   private readonly changes = new DeviceLimiter(OPTION_CHANGES_PER_MINUTE);
   private readonly env: Record<string, string | undefined>;
@@ -181,7 +183,13 @@ export class AppWriting {
 
   /** POST /app/v1/folders. Why there is nothing to see is not said: that a hidden folder is there, for one. */
   async folders(ref: FolderRef): Promise<Outcome<FolderLevel>> {
-    const level = await this.options.projects.level(ref, FOLDER_LEVEL_MAX);
+    const place = JSON.stringify([ref.areaId, ref.path]);
+    let reading = this.levels.get(place);
+    if (reading === undefined) {
+      reading = this.options.projects.level(ref, FOLDER_LEVEL_MAX).finally(() => this.levels.delete(place));
+      this.levels.set(place, reading);
+    }
+    const level = await reading;
     return level ? ok(level) : no("project_unavailable");
   }
 

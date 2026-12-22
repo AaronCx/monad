@@ -414,6 +414,25 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     expect([(await again()).json.id, promptsOf(s.store, sessionId)]).toEqual([sessionId, 1]);
   });
 
+  test("a level that is asked for many times at once is read once, and anew the next time", async () => {
+    const looks: string[] = [];
+    const s = await setup({
+      lstat: (at) => {
+        looks.push(at);
+        return lstatSync(at);
+      },
+    });
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const [github, notes] = [{ areaId, path: ["github"] }, { areaId, path: ["notes"] }];
+    looks.length = 0;
+    const answers = await Promise.all([notes, ...Array.from({ length: 30 }, () => github)].map((ref) => s.door.writing.folders(ref)));
+    expect(answers[0]).toEqual({ ok: true, value: { folders: [], more: false } });
+    expect(answers.slice(1).map((answer) => answer.ok && answer.value.folders.map(({ name }) => name))).toEqual(Array.from({ length: 30 }, () => ["app", "monad"]));
+    expect(looks.filter((at) => at === s.app)).toHaveLength(1);
+    mkdirSync(join(s.work, "github", "later"));
+    expect((await s.level(areaId, "github")).json.folders).toHaveLength(3);
+  });
+
   test("a level with more folders than a phone gets says so", async () => {
     const s = await setup();
     const { id: areaId } = await s.projects.addArea(s.work);
