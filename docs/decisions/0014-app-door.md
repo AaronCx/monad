@@ -491,8 +491,8 @@ address. `mode` is `interactive`, or `fix` together with `ownCopy` in a register
 `mode_refused`. A model or effort that the backend is known not to offer is refused next, before anything is made
 (`model_unavailable`, `effort_unavailable`); for a chat with Claude that is known by what it said it offers. What it
 never said, and what is chosen in a registered or a picked folder, whose settings decide too, is checked with the same
-codes when its vendor starts (below). A first message that monad does not send (`command_refused`, "A message" below) comes after
-these and before the folder is looked at. The start is safe to repeat: `app_starts`
+codes when its vendor starts (below). A first message that monad does not send (`command_refused`, "A message" below)
+comes after these and before the folder is looked at. The start is safe to repeat: `app_starts`
 keeps, by device and first message id, the session it made and the SHA-256 of the body; the same body again gives
 that session (and sends its first message, which never runs twice), another body under the same id is
 `prompt_id_reused`, and a start that failed gives its refusal again. Ten at once wait for the first.
@@ -548,16 +548,17 @@ too, and the queue goes on once the turn has ended. Where messages are signed, i
 is no repository, only a signed act is the person's decision: the phone takes a message back without a signature, so
 there only a signed message lets a held queue go on.
 
-Every waiting message is judged again as it is about to start. One with no signature on record
-never starts where messages are signed (it may have waited while the session was interactive), and one in a
-folder where the phone may no longer write does not start either (`Projects.writable`, asked then). Either holds
-the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for the person,
-who takes them back (and, where messages are signed, then sends a signed one), or has the folder registered again and
-sends something. The folder is looked at once more where the vendor had to start for a phone's message, after the idle end say,
-or was opened again for it, because that process stands in the folder as it was then. Where the phone may not write there any more the message is not sent: that process ends, an error event says why, and the
-message goes back to the front of the queue, which is held. A revoked device's waiting messages are taken back in the step of the revocation, before it answers,
-and one that still comes up at its turn is taken back then: the machine stream says each as a change of the queue,
-and a repeat of its id answers `withdrawn`.
+Every waiting message is judged again as it is about to start. One with no signature on record never starts where
+messages are signed (it may have waited while the session was interactive), and one in a folder where the phone may no
+longer write does not start either (`Projects.writable`, asked then). Either holds the queue, which the machine stream
+reports (`held: true`). A client can show the messages waiting for the person, who takes them back (and, where messages
+are signed, then sends a signed one), or has the folder registered again and sends something. The folder is looked at
+once more where the vendor had to start for a phone's message, after the idle end say, or was opened again for it,
+because that process stands in the folder as it was then. Where the phone may not write there any more the message is
+not sent: that process ends, an error event says why, and the message goes back to the front of the queue, which is
+held. A revoked device's waiting messages are taken back in the step of the revocation, before it answers, and one that
+still comes up at its turn is taken back then: the machine stream says each as a change of the queue, and a repeat of
+its id answers `withdrawn`.
 
 `GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
@@ -2045,10 +2046,10 @@ solve" there.
 - **Two folders with names that look alike.** The app writes out signs that do not show. A letter of another alphabet that
   looks like a Latin one stays what it is. The start's approval names the folder with the one above it.
 - **A folder that is exchanged at the right moment.** Between monadd's last look and the start of the agent's process a
-  program of the same user can put another one in its place, and a process has started there. The message is not sent when
-  the other one is still there as monadd looks again, which it does after every start of the agent, for the first message
-  and for a later one ("The queue"). When the first one is back by then, the message goes to that process:
-  no agent says which folder it is in. The same holds for a registered folder.
+  program of the same user can put another one in its place, and a process has started there. The message is not sent
+  when the other one is still there as monadd looks again, which it does after every start of the agent, for the first
+  message and for a later one ("The queue"). When the first one is back by then, the message goes to that process: no
+  agent says which folder it is in. The same holds for a registered folder.
 - **A folder whose content is in iCloud only** can hold monadd up while the system fetches it (not tried).
 - **A paired phone reads everything** (milestone 3a): every session whole, what was said, every command with its output,
   the files the agent read, also of sessions outside the folders a phone may write to. That is D4's line, and why the

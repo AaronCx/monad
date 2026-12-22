@@ -366,8 +366,9 @@ in, not installed or not answering, with a sentence about what to do. The app do
 monad needs to know of a program before it offers it.
 
 The computer also lets a paired phone change the model or effort of a session that is there, from its next
-message on. The program and the provider stay as they were, and Claude asks before it acts on every model. A message whose model Claude Code no longer
-offers waits until you choose another one. When the model's server refuses it instead, the turn fails: choose
+message on. The program and the provider stay as they were, and Claude asks before it acts on every model. A message
+whose model Claude Code no longer offers waits until you choose another one. Where messages need your fingerprint,
+send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too. The app's screen for this has run
 on demo data only.
 

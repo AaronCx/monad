@@ -430,8 +430,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   harness or the provider. With the `queue-signatures-v1` capability, only the queue GET accepts
   `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events still
   carry only the session id, hold flag, message ids and times. A phone writes only where `Projects.writable` permits it
-  at the time of each write, in a registered folder, a copy monadd made of one, a chat's folder, or the folder that a
-  phone picked for this session (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not
+  at the time of each write, and once more when a vendor was started for its message, in a registered folder, a copy
+  monadd made of one, a chat's folder, or the folder that a phone picked for this session
+  (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not
   trusted, asks before every command and change, and has no copy, no fix mode, no project's instructions and no checks
   tool (decision record 0014, "Folders of an area"). A cancel too, and ten a minute for one device;
 - the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of

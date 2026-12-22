@@ -4,7 +4,8 @@ Updated 2026-12-22: R1 after Unit 5; of the phone app, pairing, reading, writing
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
 every open question and answer it. Phone and computer now prove themselves to each other, on the computer's side: the
 app cannot pair with this monadd before it does its part. monadd says which programs can do the work and how each
-stands, which the app does not show yet, and lets a phone change the model or effort of a session. In an interactive
+stands, which the app does not show yet, and lets a phone change the model or effort of a session. A phone may start a
+session in any folder of an area that the computer named; the app has no picker for it yet. In an interactive
 and a fix session Claude Code asks monad before every command, change of a file and foreign tool. The phone's
 general screens, the one for questions among them, are in this source tree, and were used on simulators. The R1 brief
 and the app's brief are the plans; this file is where the work stands: what landed, the numbers, open blockers, and
@@ -23,13 +24,14 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 3a, reading | `app/sessions` | merged (PR #53): see below |
 | 3b, writing | `app/writing` | merged (PR #55): see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
-| 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below |
+| 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below. The UI tests wait for the demo since PR #73 |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a phone and a computer have not answered a question together yet |
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract (PR #68) and the computer's side (PR #71) are merged: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are built on the computer's side (PR #75): see below. The app's side is not in the source tree |
-| Folders for the phone's sessions | `app/folders` | built on the computer's side and not merged: see below. The app's picker is not in the source tree yet |
+| A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
+| Folders for the phone's sessions | `app/folders` | built on the computer's side, with `app/harness-options` in it, and not merged: see below. The app's picker is not in the source tree yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -52,7 +54,7 @@ Measured on the development Mac, one test file at a time, beside other work.
 | 40 mutations of the guards (a link followed, the folders on the way not looked at, a pick that is trusted, a pick that opens fix mode, the checks tool, the last look before the first message, and so on) | 39 caught. The other one took out a check that a second one made too, and it is gone |
 
 `e2e` is left out because it runs on a real login. After the full run only one line of a test changed, and that file ran
-again.
+again. These are the numbers from before the join below: monadd's tests do not run on 1.3.10 any more.
 
 Two readers who had not written it went over the branch. What they found is settled in the commits from `bddbb09` on: a
 repository whose config is a pipe held a start up for good, a `git log` that somebody allowed ran the program that a
@@ -92,6 +94,44 @@ things.
 - An older monadd on the same database shows no area and no picked folder, and lets no phone write there. That was tried
   once with the code of `8540444` and has no test.
 
+### Together with "The choice of the harness" and Bun 1.3.14
+
+`app/harness-options` at `f1310b1`, with `main` up to PR #76 in it, was merged into `app/folders` on 2026-12-22. What the
+join decided:
+
+- **A git before a session that is not trusted has a time limit and heeds a close.** Each has ten seconds and is then
+  killed, `git --version` too, which had no limit on either side. A close or a shutdown ends the start at once and kills
+  the git that reads the config, which could have outlived monadd otherwise. A git that was ended is no answer: the session
+  does not start without the settings that it was asked for. No answer about the version is kept, so the next start asks
+  again.
+- **One rule for the list of models: only a session of a trusted folder names a model for others.** Another one teaches
+  the efforts of models that are on the list, and one in a picked folder not even that. Before, a picked folder's offer
+  counted while there was no list, and now it makes none.
+- **A message whose model is refused waits for a signed one wherever messages are signed,** so also in a picked folder that
+  is no repository: `waits` is `"message"` there. One function decides it for the event, its sentence and the choice. An app
+  reads `signsMessages` beside it, not the mode.
+- **The folder is looked at again whenever the agent was started for a phone's message,** not only at the start of the
+  session. After the idle end an agent could start in another folder that somebody had put there meanwhile, and the message
+  went to it. Now that agent is ended, and the message waits at the front of the held queue with an error that says so.
+- A start in a picked folder that somebody closes answers `session_closed`, its repeat too. The agent, the model and the
+  effort are refused in the order of any other start, before the folder is looked at.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 454 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, on Bun 1.3.14 | 3,647 pass, 17 skip, 0 fail (193 files) |
+| `make test` in `ios/` | 455 tests pass, 231 and 224 in its two parts |
+| 29 mutations of what the join added or brought together | all caught in the end. Two were not at first: a plain end in place of the last kill, and a queue that seems free while the message is put back. The tests were made harder and catch them |
+
+Limits of it:
+
+- A `git --version` that hangs is asked for every session, so a close does not end it. At the end of monadd it can stay for
+  as long as it hangs.
+- When the first folder is back in its place by the time that monadd looks again, the message goes to the agent that
+  started in the other one (record 0014, "What this does not protect against").
+- Not run: Linux, Windows, a real Claude Code in a picked folder beside a close, the app.
+
 ## The project's instructions in the phone's sessions
 
 Built 2026-12-22 on `app/folders`, from `8540444`. A phone is to start a session in any folder that the person picks,
@@ -108,7 +148,7 @@ Measured on the development Mac, one test file at a time, beside other work.
 | `bun run typecheck` | ok, 6 of 6 packages |
 | every test file of `packages/*` and `apps/*` but `e2e`, on Bun 1.3.10 | 3,473 pass, 17 skip, 0 fail (189 files) |
 | the 8 test files that changed, on Bun 1.3.14 | 213 pass, 2 skip, 0 fail |
-| `make test` in `ios/` | 224 tests pass |
+| `make test` in `ios/` | 455 tests pass, 231 and 224 in its two parts |
 | 9 mutations of the guards (a copy without the folder's own rules, rules only where trusted, a folder off the list forgotten, a protocol that an alias can name, and so on) | all caught |
 
 `e2e` is left out because it runs on a real login.
@@ -328,8 +368,8 @@ Left as they were:
 - A key is known by how the keys of some vendors begin. Another vendor's, a very short one, or a password without a
   prefix is still taken for a model's name, if the model can run.
 - A session that the computer starts with such a name has it in its summary, which a phone reads.
-- A git that hangs stays until it ends by itself, and each start of a session that is not trusted waits for the same
-  answer until its own close.
+- A git that hangs stayed until it ended by itself. Since the join with `app/folders` it has ten seconds ("Folders of an
+  area", above).
 - Not checked: Windows, two real monadds, the app.
 
 ## A Bun that one request cannot hang (2026-12-22)
