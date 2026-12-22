@@ -485,6 +485,8 @@ export class SessionManager {
   private readonly dropping = new Set<Promise<void>>();
   /** Set when shutdown begins; from then on no backend starts. */
   private shuttingDown = false;
+  /** Sessions whose mode is being switched: a second switch would take the first one's mode for the one from before. */
+  private readonly switching = new Set<SessionId>();
   /** Sessions whose close has begun: a message is refused from that moment, not only once the vendor has exited. */
   private readonly closing = new Set<SessionId>();
   private readonly shutdownStartWaitMs: number;
@@ -829,9 +831,27 @@ export class SessionManager {
    * next prompt starts a backend that sets that mode or fails. When something
    * else stopped or replaced it while the switch ran, the switch still fails,
    * and adds no reason of its own to the log.
+   *
+   * One at a time: a second switch while one runs is refused.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
     this.mustGet(id);
+    if (this.switching.has(id)) {
+      throw new Error(`cannot switch session ${id} to ${mode} while another switch of its mode is running: try again when that one has ended`);
+    }
+    this.switching.add(id);
+    try {
+      return await this.switchMode(id, mode);
+    } finally {
+      this.switching.delete(id);
+    }
+  }
+
+  private async switchMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
+    if (mode === "fix") {
+      // Before the backend is looked for: a message can start one meanwhile, in the mode from before.
+      await this.freezeExecAllowlist(id);
+    }
     const session = this.live.get(id);
     // A backend still starting read the record before this switch, so wait
     // for it and switch it too rather than let it finish in the old mode.
@@ -849,9 +869,6 @@ export class SessionManager {
       this.changed({ sessionId: id, kind: "mode" });
     };
     try {
-      if (mode === "fix") {
-        await this.freezeExecAllowlist(id);
-      }
       const { mode: before } = this.mustGet(id);
       store(mode);
       if (backend) {

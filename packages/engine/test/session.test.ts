@@ -514,6 +514,58 @@ describe("a vendor mode the session does not allow", () => {
     }
   });
 
+  test("a second switch of the mode is refused while one runs, and when that one fails the mode is the one from before", async () => {
+    const held = deferred<string | undefined>();
+    class HeldBackend extends ModalBackend {
+      override async setSessionMode(mode: string): Promise<string | undefined> {
+        this.modesSet.push(mode);
+        return await held.promise;
+      }
+    }
+    let backend: HeldBackend | undefined;
+    const manager = new SessionManager({
+      store: openStore(),
+      createBackend: (_record, hooks) => {
+        backend = new HeldBackend(hooks);
+        return backend;
+      },
+    });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const fix = manager.setMode(id, "fix").catch((error: Error) => error.message);
+    while (backend?.modesSet.length === 0) {
+      await Bun.sleep(1);
+    }
+    const second = await manager.setMode(id, "review").catch((error: Error) => error.message);
+    held.reject(new Error("vendor refused"));
+    expect(second).toBe(`cannot switch session ${id} to review while another switch of its mode is running: try again when that one has ended`);
+    expect([await fix, manager.get(id)?.mode, backend?.modesSet]).toEqual(["vendor refused", "interactive", ["fix"]]);
+    // It holds up no later one.
+    expect((await manager.setMode(id, "review")).mode).toBe("review");
+  });
+
+  test("a message in the moment of a switch to fix finds no session that is in fix mode while its vendor is not", async () => {
+    const opened: Array<{ mode: string; backend: ModalBackend }> = [];
+    const manager = new SessionManager({
+      store: openStore(),
+      createBackend: ({ mode }, hooks) => {
+        const backend = new ModalBackend(hooks);
+        opened.push({ mode, backend });
+        return backend;
+      },
+    });
+    const { id } = manager.createRecord({ cwd: "/tmp/repo", mode: "review", trust: "trusted" });
+    const switched = manager.setMode(id, "fix");
+    const turn = manager.prompt(id, makePrompt(id));
+    await switched;
+    expect(opened.map(({ mode, backend }) => backend.modesSet.at(-1) ?? mode)).toEqual(["fix"]);
+    expect(manager.get(id)?.mode).toBe("fix");
+    while (opened[0]?.backend.pendingTurns.length === 0) {
+      await Bun.sleep(1);
+    }
+    opened[0]?.backend.pendingTurns[0]?.resolve({ stopReason: "end_turn" });
+    await turn;
+  });
+
   test("a stop while a mode switch and monad's own set_mode both run is logged once, by whichever stopped the backend", async () => {
     // Verify finding R4-2: a review session's vendor left plan mode during a
     // turn, and while monad's set_mode to put it back was in flight, the
