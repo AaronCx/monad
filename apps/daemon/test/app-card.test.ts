@@ -219,6 +219,13 @@ describe("where the files of a call lead, which its paths do not say", () => {
     }
   });
 
+  test("a notebook, whose edit has neither a diff nor a place, is looked up by its argument", () => {
+    const notebook = (path: string) => at({ name: "NotebookEdit", kind: "other", title: "NotebookEdit", rawInput: { notebook_path: path, new_source: "1" } });
+    const asked = join("docs", "n.ipynb");
+    expect(notebook(join(folder, asked))).toEqual({ title: `NotebookEdit (${asked} -> ${join(root, "home", "n.ipynb")})`, missing: undefined });
+    expect(notebook("n.ipynb").missing).toBe("where n.ipynb leads");
+  });
+
   test("monad's own loop says it itself, and its title is not said twice", () => {
     const path = join(folder, "docs", "a.md");
     const title = `Write ${join("docs", "a.md")} -> ${join(root, "home", "a.md")}`;
@@ -246,9 +253,10 @@ describe("where the files of a call lead, which its paths do not say", () => {
     // Eleven parts each, of ten thousand.
     const paths = Array.from({ length: 1000 }, (_, index) => resolve(`/a/b/c/d/e/f/g/h/i/${index}`));
     expect([drop(paths.slice(0, 900)), drop(paths)]).toEqual([undefined, "where 91 of its files lead"]);
+    // Longer than any path can be: looking it up part by part would take seconds.
     const started = performance.now();
-    expect(drop([`${folder}/${"a/".repeat(50_000)}b`])).toStartWith("where ");
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(drop([`${folder}/${`${"a".repeat(1000)}/`.repeat(9000)}b`])).toContain("where ");
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
 

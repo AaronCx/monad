@@ -262,12 +262,15 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
   } else if (input === undefined ? !toldByDiff : bare && is("read", "search", "fetch")) {
     missing.push("what it was called with");
   }
-  const files = [...changes.map(({ path }) => path), ...paths].filter((path) => !isBlank(path));
+  const alters = is("edit", "delete", "move");
+  // An edit without a change here, as of a notebook, names its file in its arguments alone.
+  const named = alters && changes.length === 0 ? PATH_KEYS.map((key) => text(args[key]) ?? "") : [];
+  const files = [...changes.map(({ path }) => path), ...paths, ...named].filter((path) => !isBlank(path));
   const places = whereFilesLead(files, tool, folder);
   const { led, unknown } = places;
   // To a read, and to a search, whose place can be a pattern, it is only said where monad can tell.
   const changed = new Set(changes.map(({ path }) => path));
-  const unsure = is("edit", "delete", "move") ? unknown : unknown.filter((path) => changed.has(path));
+  const unsure = alters ? unknown : unknown.filter((path) => changed.has(path));
   if (unsure.length > 0) {
     missing.push(unsure.length === 1 ? `where ${unsure[0]} leads` : `where ${unsure.length} of its files lead`);
   }
