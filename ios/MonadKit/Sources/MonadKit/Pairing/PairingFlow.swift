@@ -510,7 +510,8 @@ public struct PairingFlow: Sendable {
             return []
         }
         leave()
-        current = .storing
+        // What it says is about the code before.
+        (current, notice) = (.storing, nil)
         return isMarkMissing ? [.writeEnded(ended, number: wait(for: .markBefore(new)))] : [.writeItem(new, number: wait(for: .item(new)))]
     }
 

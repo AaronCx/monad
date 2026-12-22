@@ -1095,6 +1095,22 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         #expect(phone.flow.state == state(place, phone) && phone.item == item && phone.news() == ["keys"])
     }
 
+    /// The one that is under way ends while the person thinks about the other. What is said about it is not about the new one.
+    @Test func theNoticeOfTheOldCodeGoesWithTheNewOne() throws {
+        for isYes in [true, false] {
+            var phone = try Phone.at(.comparing)
+            phone.now = morning + 250_000
+            let other = try link(&phone.dice)
+            phone.paired = [try #require(ProofLink(other)).machineId: "Studio"]
+            phone.send(.read(other))
+            phone.now = morning + 300_000
+            phone.send(.timeWentBy)
+            #expect(phone.flow.state == .replace(name: "Studio") && phone.flow.notice == .ended(.over) && phone.news() == ["keys", "mark", "delete"])
+            phone.send(.mayReplace(isYes))
+            #expect(phone.flow.state == (isYes ? .asking : .scan) && phone.flow.notice == (isYes ? nil : .ended(.over)))
+        }
+    }
+
     /// Without the mark the new one is not begun either.
     @Test func whenTheMarkCannotBeWrittenNothingNewIsBegun() throws {
         var phone = try Phone.at(.comparing)
