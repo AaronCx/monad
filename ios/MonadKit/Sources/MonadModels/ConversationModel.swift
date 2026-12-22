@@ -530,12 +530,17 @@ public final class ConversationModel: Identifiable {
         }
     }
 
-    /// Asks the computer to give a message back. Who asks while that is under way gets the same answer.
+    /// Asks the computer to give a message back. Who asks while that is under way gets the same answer. When there was none, that
+    /// says only how the line was when the other one asked.
     private func askBack(_ id: String, after: Int64?) async -> Answer {
-        if let ask = asks[id] { return await ask.value }
+        if let other = asks[id] {
+            let answer = await other.value
+            guard case .unknown = answer else { return answer }
+            if let next = asks[id], next != other { return await next.value }
+        }
         let ask = Task { await withdraw(id, after: after) }
         asks[id] = ask
-        defer { asks[id] = nil }
+        defer { if asks[id] == ask { asks[id] = nil } }
         return await ask.value
     }
 

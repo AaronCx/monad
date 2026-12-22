@@ -18,13 +18,27 @@ private actor BadLine: Transport {
 
     init(_ host: FakeMachine) { self.host = host }
 
+    /// Withdrawals that are on their way. Nil while none is kept there.
+    private var kept: [CheckedContinuation<Void, Never>]?
+
     func lose(_ loss: Loss) { self.loss = loss }
+    func keepWithdrawals() { kept = [] }
+    var isKeepingOne: Bool { kept?.isEmpty == false }
+    func loseWhatIsKept() {
+        let lost = kept ?? []
+        kept = nil
+        lost.forEach { $0.resume() }
+    }
     func set(_ gaps: Set<Gap>) async {
         self.gaps = gaps
         if gaps.contains(.news) { await host.hangUp() }
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if kept != nil, request.httpMethod == "DELETE" {
+            await withCheckedContinuation { kept?.append($0) }
+            throw URLError(.networkConnectionLost)
+        }
         if gaps.contains(.withdrawals) && request.httpMethod == "DELETE" || gaps.contains(.pages) && request.url?.path().hasSuffix("/events") == true {
             lost += 1
             throw URLError(.networkConnectionLost)
@@ -639,6 +653,35 @@ private actor BadLine: Transport {
         #expect(talk.takenNotice == nil)
         try await goOn(screen)
         #expect(await screen.prompts() == ["first", "say hello", "list the old migrations"])
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// The app was asking for it already when the person sent, and that request is lost. By then the line can be back.
+    @Test func whoAsksWhileARequestGetsLostAsksAgain() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await send("first", in: talk)
+        await screen.line.lose(.reply)
+        await send("delete the old migrations", in: talk)
+        await screen.line.set([.withdrawals])
+        await talk.takeBack(try #require(talk.outbox.last).id)
+        #expect(talk.takenNotice == Self.warning)
+        await screen.line.set([.news])
+        try await eventually("no news") { if case .lost = talk.link { true } else { false } }
+        await screen.line.keepWithdrawals()
+        await screen.line.set([])
+        await talk.networkChanged()
+        try await eventually("asked for") { await screen.line.isKeepingOne }
+        let sending = Task { await send("list the old migrations", in: talk) }
+        try await eventually("it waits for the answer") { talk.outbox.last?.prompt.text == "list the old migrations" }
+        await screen.line.loseWhatIsKept()
+        await sending.value
+        #expect(talk.takenNotice == nil)
+        try await goOn(screen)
+        #expect(await screen.prompts() == ["first", "list the old migrations"])
         await talk.close()
         await screen.app.end()
     }
