@@ -40,6 +40,8 @@ struct MixedSession: View {
     @State private var busy: Place?
     @State private var message: String?
     @State private var outcome: String?
+    private enum Field { case role, instruction, excerpt }
+    @FocusState private var field: Field?
 
     private var readID: UUID? { scenePhase == .active && busy == nil && review == nil ? revision : nil }
     private var events: [LogEvent] { transcript.events }
@@ -133,10 +135,12 @@ struct MixedSession: View {
                     }
                 }
                 TextField("Role (for example, reviewer)", text: $role)
+                    .focused($field, equals: .role)
                     .accessibilityIdentifier("mixed.role")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 TextField("Instruction", text: $instruction, axis: .vertical)
+                    .focused($field, equals: .instruction)
                     .accessibilityIdentifier("mixed.instruction")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -152,6 +156,7 @@ struct MixedSession: View {
                 .accessibilityIdentifier("mixed.context")
                 if sharing == .excerpt {
                     TextField("Exact text to share", text: $excerpt, axis: .vertical)
+                        .focused($field, equals: .excerpt)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
@@ -366,6 +371,8 @@ struct MixedSession: View {
         }
         let turn = MixedTurn(destination: destination, role: role, text: instruction, context: context)
         let generation = reviewGeneration
+        // The form is locked meanwhile. A keyboard that only that closes comes back after it, over the button and what it says then.
+        field = nil
         run(.compose) {
             do throws(MachineFailure) {
                 let preview = try await client.previewMixedTurn(turn, in: id)
