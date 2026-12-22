@@ -621,6 +621,34 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("Nothing was paired."), "nothing says what to do now")
     }
 
+    /// They are the computer's for one code, and it shows others for the next one.
+    func testTheTypedDigitsGoWithTheirCode() {
+        addAComputer()
+        press("demo.show")
+        let shown = element("pair.six")
+        XCTAssert(shown.waitForExistence(timeout: 15), "no digits")
+        let (six, link) = (shown.label, element("demo.link").label)
+        let (field, go) = (element("pair.four"), app.buttons["Continue"].firstMatch)
+        for _ in 0..<6 where !field.isHittable { app.swipeDown(velocity: .slow) }
+        XCTAssertFalse(go.isEnabled, "nothing was typed yet")
+        field.tap()
+        field.typeText("1234")
+        XCTAssert(go.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+
+        press("demo.pair")
+        XCTAssert(comes("demo.link", unlike: link), "it is the same code")
+        press("demo.show")
+        XCTAssert(comes("pair.six", unlike: six), "the digits are those of the code before")
+        for _ in 0..<6 where !field.isHittable { app.swipeDown(velocity: .slow) }
+        XCTAssertEqual((field.value as? String ?? "").filter(\.isNumber), "", "what was typed for the code before is still there")
+        XCTAssertFalse(go.isEnabled, "it can be sent for the new code")
+    }
+
+    /// The digits are away between two codes, so an element is looked for and none is asked.
+    private func comes(_ id: String, unlike label: String) -> Bool {
+        app.descendants(matching: .any).matching(identifier: id).matching(NSPredicate(format: "label != %@", label)).firstMatch.waitForExistence(timeout: 15)
+    }
+
     func testEverySheetClosesAgain() {
         start()
         for name in ["Usage", "Settings", "New session"] {
