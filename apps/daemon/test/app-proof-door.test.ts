@@ -575,7 +575,12 @@ describe("the endings", () => {
     cleanups.push(() => never.resolve());
     const answer = phone.deliver(request, { hold: { at: request.headBytes, until: never.promise } }).catch((error: Error) => error.message);
     await phone.machine(); // Behind the head of the request before, which is at monadd by now.
-    daemon.proc.kill("SIGTERM");
+    if (process.platform === "win32") {
+      // There a signal ends monadd at once, and only this stops it in order (shutdown.test.ts).
+      await control(daemon, "/v1/shutdown", "POST");
+    } else {
+      daemon.proc.kill("SIGTERM");
+    }
     expect(await answer).toContain("no answer");
     await stream.ended;
     expect(await daemon.proc.exited).toBe(0);
