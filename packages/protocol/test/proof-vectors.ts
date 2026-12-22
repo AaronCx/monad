@@ -407,9 +407,17 @@ const WRONG_TARGETS: [string, string][] = [
   ["/a?b=c+d", "a plus is %2B and a space %20: a form reads + as a space"],
   ["/a?b=c:d", "every other character is escaped"],
   ["/a?b=c;d", "every other character is escaped: some proxies drop a query with a semicolon"],
+  ["/a?b='x'", "every other character is escaped: encodeURIComponent and .urlQueryAllowed leave this one"],
+  ["/a?b=(x)*!", "every other character is escaped: encodeURIComponent and .urlQueryAllowed leave these"],
+  ["/a?b=$x,y", "every other character is escaped: .urlQueryAllowed leaves these"],
+  ["/a?b=x@y", "every other character is escaped: .urlQueryAllowed leaves this one"],
   ["/a?b=[1]", "every other character is escaped: URLSession sends it escaped"],
   ['/a?b="<>\\^`{|}', "every other character is escaped: URLSession sends it escaped"],
   ["/a#b", "every other character is escaped"],
+  ["/a:b", "every other character is escaped, in a path too"],
+  ["/a@b", "every other character is escaped, in a path too: .urlPathAllowed leaves this one"],
+  ["/a+b", "every other character is escaped, in a path too: .urlPathAllowed leaves this one"],
+  ["/a=b&c", "& and = stand for themselves in a query only: .urlPathAllowed leaves them"],
   ["/a b", "every other character is escaped"],
   ["/a\n", "nothing is behind it"],
   ["/\u00fc", "a target is ASCII"],
@@ -429,6 +437,7 @@ const RIGHT_ADDRESSES = [
 const WRONG_ADDRESSES: [string, string][] = [
   ["http://a.ts.net:7443", "an address is https"],
   ["http://127.0.0.1:7332", "an address is https and names a host, in test mode too"],
+  ["HTTPS://a.ts.net:7443", "an address is in lower case, https too"],
   ["https://a.ts.net", "an address names its port"],
   ["https://a.ts.net:", "an address names its port"],
   ["https://a.ts.net:0", "a port is 1 to 65535"],
@@ -574,6 +583,7 @@ export function proofVectors(sign: Signer) {
   const approved = requestOf("signed by the approval key too");
   const wrongRequests: Wrong[] = [
     badForm("a method in lower case", { method: "post" }, "a method is 1 to 16 capital letters"),
+    badForm("a method of 17 letters", { method: "A".repeat(17) }, "a method is 1 to 16 capital letters"),
     badProof("another method", { method: "PATCH" }, "the method is signed"),
     badForm("a target without its slash", { target: right.target.slice(1) }, "a target begins with a slash"),
     badForm("a target with a line break", { target: "/app/v1/device\nGET" }, "a target is of the form in 'targets'"),
@@ -605,6 +615,7 @@ export function proofVectors(sign: Signer) {
     badForm("a door of 15 bytes", { door: counting(0xa0, 15) }, "a door is 16 bytes"),
     badProof("another door", { door: OTHER_DOOR }, "the door is signed"),
     badForm("a time in seconds", { time: TIME.slice(0, 10) }, "a time has 13 digits"),
+    badForm("a time of 14 digits", { time: `${TIME}0` }, "a time has 13 digits"),
     badForm("a time that begins with a zero", { time: `0${TIME.slice(1)}` }, "a time has 13 digits, the first of them not 0"),
     badProof("a millisecond later", { time: "1798000000001" }, "the time is signed"),
     badForm("a number of 32 bytes", { number: counting(0x00, 32) }, "a number is 16 bytes"),
@@ -612,6 +623,11 @@ export function proofVectors(sign: Signer) {
       "a number written another way",
       { number: `${NUMBER.slice(0, -1)}x` },
       "the last character has bits behind the 16 bytes: a decoder that ignores them would take two spellings for one number",
+    ),
+    badForm(
+      "a number with + and /",
+      { number: Buffer.from(bytes(counting(0xf0, 16))).toString("base64").slice(0, 22) },
+      "base64url has - and _ in their place: this would be another spelling of one number",
     ),
     badProof("another number", { number: OTHER_NUMBER }, "the number is signed"),
     badForm("a compressed one-off key", { oneOffKey: compressed(right.oneOffKey).toString("base64url") }, "the one-off key is 65 bytes that begin with 4"),
@@ -726,6 +742,7 @@ export function proofVectors(sign: Signer) {
       ["no name", first.slice(first.indexOf("data")), "the first event is proof"],
       ["an id", `id: 1\n${first}`, "it has two lines, event and data"],
       ["a comment before it", `: keepalive\n\n${first}`, "nothing comes before it"],
+      ["a byte order mark before it", `\ufeff${first}`, "it is these bytes and no others: some ways to make a string of bytes drop the mark"],
       ["a retry behind it", first.replace("}\n\n", "}\nretry: 1\n\n"), "it has two lines, event and data"],
       ["CR LF", first.replaceAll("\n", "\r\n"), "a line ends with one line feed"],
       ["no space behind the colon", first.replace("data: ", "data:"), "it is these bytes and no others"],
@@ -755,6 +772,12 @@ export function proofVectors(sign: Signer) {
     },
     { name: "one of another stream of the same request", sent: [foreign(STREAM_EVENTS[0] as string)], opens: 0, reason: "the stream's own number is in the keys" },
     { name: "a changed byte", sent: [`data: ${flipped(sent[0].slice(6, -2), 3)}\n\n`], opens: 0, reason: "the tag covers every byte" },
+    {
+      name: "a byte order mark before one",
+      sent: [sent[0], `\ufeff${sent[1]}`],
+      opens: 1,
+      reason: "a sealed event has these bytes and no others: some ways to make a string of bytes drop the mark",
+    },
     { name: "an id in clear", sent: [`id: 1\n${sent[0]}`], opens: 0, reason: "a sealed event is one data line and an empty line" },
     { name: "an id in clear behind it", sent: [sent[0].replace("\n\n", "\nid: 9\n\n")], opens: 0, reason: "a sealed event is one data line and an empty line" },
     ...(
@@ -833,6 +856,7 @@ export function proofVectors(sign: Signer) {
   const wrongLinks = (
     [
       ["the link of before", link.replace("://v2?", "://v1?"), "a link with the machine's keys is v2"],
+      ["its beginning in capitals", link.replace("monad-pair", "MONAD-PAIR"), "a link has one spelling"],
       ["an address without TLS", link.replace("https://", "http://"), "an address is https"],
       ["an address on a port of Funnel", link.replace(":7443", ":8443"), "443, 8443 and 10000 are Funnel's"],
       ["an address without a port", link.replace(":7443", ""), "an address names its port"],
@@ -846,6 +870,7 @@ export function proofVectors(sign: Signer) {
       ["without the agree key", link.replace(`&a=${a}`, ""), "each of the six fields is there"],
       ["a field twice", `${link}&u=https://other.tail0000ab.example.ts.net:7443`, "each field is there once"],
       ["another order", link.replace(`k=${k}&a=${a}`, `a=${a}&k=${k}`), "the order is u, p, s, m, k, a"],
+      ["a space before it", ` ${link}`, "nothing comes before a link or behind it; what a person pastes is trimmed first"],
       ["a line break behind it", `${link}\n`, "nothing comes before a link or behind it; what a person pastes is trimmed first"],
     ] as const
   ).map(([name, text, reason]) => ({ name, link: text, reason }));
@@ -938,7 +963,7 @@ export function proofVectors(sign: Signer) {
   ].map((c) => ({ ...c, fits: answerDoorFits(c.asked, c.answered, c.code) }));
 
   return {
-    note: "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Signatures are randomized, so a client verifies them and does not compare.",
+    note: "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Two wrong examples begin with a byte order mark (U+FEFF): read this file with something that keeps it, as JSONDecoder does and JSONSerialization does not. Signatures are randomized, so a client verifies them and does not compare.",
     testKeys: {
       note: "The private keys were made for these examples, from the words 'monad test key: ' and a label, and are used nowhere else. Never use one for anything but a test. Private: the 32 bytes of the scalar; public: X9.63 uncompressed. The one-off private keys below are made the same way.",
       ...KEYS,

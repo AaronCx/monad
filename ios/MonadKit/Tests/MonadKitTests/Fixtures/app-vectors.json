@@ -345,7 +345,7 @@
     ]
   },
   "proof": {
-    "note": "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Signatures are randomized, so a client verifies them and does not compare.",
+    "note": "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Two wrong examples begin with a byte order mark (U+FEFF): read this file with something that keeps it, as JSONDecoder does and JSONSerialization does not. Signatures are randomized, so a client verifies them and does not compare.",
     "testKeys": {
       "note": "The private keys were made for these examples, from the words 'monad test key: ' and a label, and are used nowhere else. Never use one for anything but a test. Private: the 32 bytes of the scalar; public: X9.63 uncompressed. The one-off private keys below are made the same way.",
       "approval": {
@@ -493,6 +493,22 @@
           "reason": "every other character is escaped: some proxies drop a query with a semicolon"
         },
         {
+          "value": "/a?b='x'",
+          "reason": "every other character is escaped: encodeURIComponent and .urlQueryAllowed leave this one"
+        },
+        {
+          "value": "/a?b=(x)*!",
+          "reason": "every other character is escaped: encodeURIComponent and .urlQueryAllowed leave these"
+        },
+        {
+          "value": "/a?b=$x,y",
+          "reason": "every other character is escaped: .urlQueryAllowed leaves these"
+        },
+        {
+          "value": "/a?b=x@y",
+          "reason": "every other character is escaped: .urlQueryAllowed leaves this one"
+        },
+        {
           "value": "/a?b=[1]",
           "reason": "every other character is escaped: URLSession sends it escaped"
         },
@@ -503,6 +519,22 @@
         {
           "value": "/a#b",
           "reason": "every other character is escaped"
+        },
+        {
+          "value": "/a:b",
+          "reason": "every other character is escaped, in a path too"
+        },
+        {
+          "value": "/a@b",
+          "reason": "every other character is escaped, in a path too: .urlPathAllowed leaves this one"
+        },
+        {
+          "value": "/a+b",
+          "reason": "every other character is escaped, in a path too: .urlPathAllowed leaves this one"
+        },
+        {
+          "value": "/a=b&c",
+          "reason": "& and = stand for themselves in a query only: .urlPathAllowed leaves them"
         },
         {
           "value": "/a b",
@@ -540,6 +572,10 @@
         {
           "value": "http://127.0.0.1:7332",
           "reason": "an address is https and names a host, in test mode too"
+        },
+        {
+          "value": "HTTPS://a.ts.net:7443",
+          "reason": "an address is in lower case, https too"
         },
         {
           "value": "https://a.ts.net",
@@ -879,6 +915,15 @@
         "reason": "a method is 1 to 16 capital letters"
       },
       {
+        "name": "a method of 17 letters",
+        "of": "with a body",
+        "change": {
+          "method": "AAAAAAAAAAAAAAAAA"
+        },
+        "refusedBy": "form",
+        "reason": "a method is 1 to 16 capital letters"
+      },
+      {
         "name": "another method",
         "of": "with a body",
         "change": {
@@ -1050,6 +1095,15 @@
         "reason": "a time has 13 digits"
       },
       {
+        "name": "a time of 14 digits",
+        "of": "with a body",
+        "change": {
+          "time": "17980000000000"
+        },
+        "refusedBy": "form",
+        "reason": "a time has 13 digits"
+      },
+      {
         "name": "a time that begins with a zero",
         "of": "with a body",
         "change": {
@@ -1084,6 +1138,15 @@
         },
         "refusedBy": "form",
         "reason": "the last character has bits behind the 16 bytes: a decoder that ignores them would take two spellings for one number"
+      },
+      {
+        "name": "a number with + and /",
+        "of": "with a body",
+        "change": {
+          "number": "8PHy8/T19vf4+fr7/P3+/w"
+        },
+        "refusedBy": "form",
+        "reason": "base64url has - and _ in their place: this would be another spelling of one number"
       },
       {
         "name": "another number",
@@ -2450,6 +2513,11 @@
         "reason": "nothing comes before it"
       },
       {
+        "name": "a byte order mark before it",
+        "event": "\ufeffevent: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "it is these bytes and no others: some ways to make a string of bytes drop the mark"
+      },
+      {
         "name": "a retry behind it",
         "event": "event: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\nretry: 1\n\n",
         "reason": "it has two lines, event and data"
@@ -2575,6 +2643,15 @@
         "reason": "the tag covers every byte"
       },
       {
+        "name": "a byte order mark before one",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "\ufeffdata: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+        ],
+        "opens": 1,
+        "reason": "a sealed event has these bytes and no others: some ways to make a string of bytes drop the mark"
+      },
+      {
         "name": "an id in clear",
         "sent": [
           "id: 1\ndata: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n"
@@ -2691,6 +2768,11 @@
         "reason": "a link with the machine's keys is v2"
       },
       {
+        "name": "its beginning in capitals",
+        "link": "MONAD-PAIR://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "a link has one spelling"
+      },
+      {
         "name": "an address without TLS",
         "link": "monad-pair://v2?u=http://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
         "reason": "an address is https"
@@ -2754,6 +2836,11 @@
         "name": "another order",
         "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc",
         "reason": "the order is u, p, s, m, k, a"
+      },
+      {
+        "name": "a space before it",
+        "link": " monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "nothing comes before a link or behind it; what a person pastes is trimmed first"
       },
       {
         "name": "a line break behind it",
