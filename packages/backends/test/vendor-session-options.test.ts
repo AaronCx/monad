@@ -286,7 +286,7 @@ describe("what counts of the user's and the project's configuration (decision re
         const session = { mode, trust, pr, fromPhone: index > 0, copiedFrom };
         const instructions = what.includes("instructions");
         expect(vendorMayLoadProjectInstructions(session)).toBe(instructions);
-        const rules = what.includes("project's rules") ? ["Read(project)", ...(copiedFrom ? ["Read(mine)"] : [])] : [];
+        const rules = what.includes("project's rules") ? ["Read(project)", ...(copiedFrom ? ["Read(not committed)", "Read(mine)"] : [])] : [];
         expect(refusingRules(session, cwd, { HOME: home, USERPROFILE: home }).deny).toEqual(what === "user's rules" ? ["Read(user)"] : rules);
         const own = what.includes("servers") ? OWN_FOLDER_META : instructions ? INSTRUCTED_META : USER_TIER_ONLY_META;
         const meta = mode === "review" ? REVIEW_META : own;
@@ -470,13 +470,13 @@ describe("the project's own rules", () => {
     }
   });
 
-  test("those that git does not carry into a copy count there too", async () => {
+  test("those of the registered folder count in a copy too, where git may not have carried them", async () => {
     const [cwd, original] = [tempDir("monad-vendor-options-"), tempDir("monad-vendor-options-")];
     put(cwd, "settings.json", JSON.stringify({ permissions: { deny: ["Read(/a)"] } }));
-    put(original, "settings.json", JSON.stringify({ permissions: { deny: ["Read(changed since)"] } }));
+    put(original, "settings.json", JSON.stringify({ permissions: { deny: ["Read(not committed)"] } }));
     put(original, "settings.local.json", JSON.stringify({ permissions: { deny: ["Read(b)"], ask: ["Bash(c)"] } }));
     const copy = { mode: "interactive", trust: "untrusted", fromPhone: true } as const;
-    expect(await open(cwd, copy, original)).toEqual({ deny: ["Read(/a)", "Read(b)", ...DENIES], ask: ["Bash(c)"] });
+    expect(await open(cwd, copy, original)).toEqual({ deny: ["Read(/a)", "Read(not committed)", "Read(b)", ...DENIES], ask: ["Bash(c)"] });
   });
 
   test("no session starts when they cannot be read", async () => {
@@ -489,9 +489,11 @@ describe("the project's own rules", () => {
       await expect(open(cwd, { mode: "interactive", trust: "trusted" })).rejects.toThrow(refused(cwd, file));
       await expect(open(cwd, { mode: "interactive", trust: "untrusted", fromPhone: true })).rejects.toBeInstanceOf(ProjectRulesError);
     }
-    const [cwd, original] = [tempDir("monad-vendor-options-"), tempDir("monad-vendor-options-")];
-    put(original, "settings.local.json", unreadable);
-    await expect(open(cwd, { mode: "fix", trust: "untrusted", fromPhone: true }, original)).rejects.toThrow(refused(original, "settings.local.json"));
+    for (const file of ["settings.json", "settings.local.json"]) {
+      const [cwd, original] = [tempDir("monad-vendor-options-"), tempDir("monad-vendor-options-")];
+      put(original, file, unreadable);
+      await expect(open(cwd, { mode: "fix", trust: "untrusted", fromPhone: true }, original)).rejects.toThrow(refused(original, file));
+    }
   });
 
   // Reading it would not end.

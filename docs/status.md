@@ -112,7 +112,7 @@ Measured on the development Mac, one test file at a time, beside other work.
 - The project's `CLAUDE.md` and rules reach the model in fix sessions, in the phone's sessions in a registered folder and
   in monadd's copies of one. Not in a review, a session of a pull request, or any other folder.
 - The project's deny and ask rules hold in every session that a phone started, those of the registered folder's
-  `settings.local.json` in its copies too. The user's own MCP servers stay out of them, as before.
+  two settings files in its copies too, committed or not. The user's own MCP servers stay out of them, as before.
 - The code `project_rules_unreadable` for a phone, and the app's list of the refusals that stay with a message id has it.
 
 ### What a user of monad will notice

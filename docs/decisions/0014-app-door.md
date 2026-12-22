@@ -511,7 +511,7 @@ said `not_writable`, "A phone can read this session but not write to it", to som
 at the folder's current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are
 checked out as git stores them) and with no install. It has what is committed, the project's `CLAUDE.md` and rules
 among it, and they count there as in the folder (record 0007, "What a project brings"). Of what is not committed monad
-reads one file, the folder's `.claude/settings.local.json`, for its deny and ask rules. `monad gc` removes such a copy of a closed session only when
+reads the folder's two settings files in `.claude`, for their deny and ask rules. `monad gc` removes such a copy of a closed session only when
 git sees no uncommitted or untracked work in it and no file the repository ignores (which `git worktree remove`
 without force would delete), it has no commits that no branch or tag has (those made on a detached HEAD would go with it), and no file is
 marked as not to be looked at (skip-worktree, assume-unchanged), with `git worktree remove` without force, and keeps its branch; a review's worktree

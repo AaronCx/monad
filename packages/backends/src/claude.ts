@@ -337,15 +337,13 @@ function userRules(env: Record<string, string | undefined>): RefusingRules {
 
 /**
  * The deny and ask rules of the project's two settings files, in the session's
- * folder. For a copy also those of the registered folder's
- * `settings.local.json`, which git does not carry into it.
+ * folder. For a copy also those of the registered folder: git carries neither
+ * file into it where they are not committed.
  */
 function projectRules(cwd: string, copiedFrom?: string): RefusingRules {
-  const files = [
-    join(cwd, ".claude", "settings.json"),
-    join(cwd, ".claude", "settings.local.json"),
-    ...(copiedFrom === undefined ? [] : [join(copiedFrom, ".claude", "settings.local.json")]),
-  ].map((path) => rulesIn(path, "session"));
+  const files = [cwd, ...(copiedFrom === undefined ? [] : [copiedFrom])]
+    .flatMap((folder) => [join(folder, ".claude", "settings.json"), join(folder, ".claude", "settings.local.json")])
+    .map((path) => rulesIn(path, "session"));
   return { deny: files.flatMap(({ deny }) => deny), ask: files.flatMap(({ ask }) => ask) };
 }
 

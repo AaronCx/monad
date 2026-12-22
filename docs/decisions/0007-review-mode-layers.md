@@ -458,9 +458,9 @@ always). Two things of the project's still count:
 - The deny and ask rules of its `.claude/settings.json` and `.claude/settings.local.json`, in every
   trusted session and every one that a phone started, but a review and one of a pull request. They only
   refuse, so they need no trust. monad reads them (`refusingRules`) and sends
-  them in `managedSettings.permissions`, since they would be lost with the rest of the file. Git does not
-  carry `settings.local.json` into a copy, so for a copy monad reads the registered folder's as well. A
-  file that cannot be read stops the session, and the message names it and nothing in it; a phone gets
+  them in `managedSettings.permissions`, since they would be lost with the rest of the file. Git
+  carries only what is committed into a copy, and many people leave `.claude` out of it, so for a copy
+  monad reads the registered folder's two files as well. A file that cannot be read stops the session, and the message names it and nothing in it; a phone gets
   `project_rules_unreadable`, without the path. Not a pull request's rules, which could keep a file from
   its reviewer.
 
@@ -482,8 +482,8 @@ What it costs:
 - monad sets no limit on how long a `CLAUDE.md` is.
 - In fix mode the agent changes files of its copy with no question, `CLAUDE.md` and `.claude/settings.json`
   among them. What it writes into the first counts from the next compaction or start on, and a rule that it
-  takes out of the second is gone from the next start on. The rules in the registered folder's
-  `settings.local.json` are out of its reach.
+  takes out of the second is gone from the next start on, unless the registered folder's own file has it
+  too.
 - An MCP server that the user added for this one folder is missing too. That is what `claude mcp add` does
   without a scope, and it writes the server into the user's `~/.claude.json` under the folder's name.
   MEASURED: only those of the scope `user` start. `claude mcp add --scope user` adds one for monad.
