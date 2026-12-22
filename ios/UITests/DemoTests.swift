@@ -418,8 +418,8 @@ final class DemoTests: XCTestCase {
         start(["-asks", "odd"])
         open("Warm the tile cache")
         readToTheEnd([
-            "setup.sh", "The old text is not known. If this file exists, all of it is replaced.", "echo cleaning \\\\u{D}", "rm -rf build",
-            "config/tiles.txt", "16 lines above are not shown", "tile twenty", "17 lines below are not shown",
+            "File: setup.sh", "The old text is not known. If this file exists, all of it is replaced.", "echo cleaning \\\\u{D}", "rm -rf build",
+            "File: config/tiles.txt", "16 lines above are not shown", "tile twenty", "17 lines below are not shown",
             "The agent calls this answer \u{201C}Yes, and do not ask again in this folder\u{201D}.",
         ], "a change")
         app.buttons["Deny"].firstMatch.tap()
@@ -429,7 +429,7 @@ final class DemoTests: XCTestCase {
     func testEachLineOfACommandIsReadAsOne() {
         start(["-asks", "odd"])
         open("Clean up old builds")
-        readToTheEnd(["npm run t\\u{435}st # it does not touch your files and never runs", "rm -rf ~/work", "~/code/harbor-api"], "two lines")
+        readToTheEnd(["npm run t\\u{435}st # it does not touch your files and never runs", "rm -rf ~/work", "Folder: ~/code/harbor-api"], "two lines")
         app.buttons["Deny"].firstMatch.tap()
         XCTAssert(sees("Denied by you"))
     }

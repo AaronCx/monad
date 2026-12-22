@@ -85,6 +85,9 @@ below: `~/ build` is two folders, `~/build` is one, and a blank after a backslas
 A dot or an arrow of the text itself is written out. A long word goes on below without a hyphen,
 so a hyphen is always one of the text.
 
+A path, a folder, a tool or a name has a word of the app before it, and a line break in one is
+written out, `\u{A}`: none of them can pass for a line of the card. Several paths have numbers.
+
 A carriage return is written out, `\u{D}`, on every line that has one: after a backslash in a script it
 makes the next line a command of its own. In a command of several lines each has a number, and a
 long line goes on without one. Where lines of a change are not shown, the card says how many.

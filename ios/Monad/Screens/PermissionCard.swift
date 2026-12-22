@@ -185,14 +185,18 @@ struct PermissionCard: View {
                 }
                 // By place and not by path: one file can be changed in several places.
                 ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
-                    ExactText(change.path).font(.fact.weight(.semibold))
+                    ExactText(change.path, before: "File: ").font(.fact.weight(.semibold))
                     let diff = LineDiff(change)
                     if let words = diff.aboutOldText { Text(words).font(.footnote) }
                     DiffView(diff: diff, wraps: true)
                 }
-                // Where else it reaches.
-                ForEach(Array((card.paths ?? []).filter { path in !(card.changes ?? []).contains { $0.path.utf8.elementsEqual(path.utf8) } }.enumerated()), id: \.offset) { _, path in
-                    ExactText(path).font(.fact).foregroundStyle(Look.quiet)
+                let others = (card.paths ?? []).filter { path in !(card.changes ?? []).contains { $0.path.utf8.elementsEqual(path.utf8) } }
+                if !others.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Also reaches:").font(.footnote)
+                        ExactLines(lines: others, font: .fact)
+                    }
+                    .foregroundStyle(Look.quiet)
                 }
                 place(card)
                 if let name = card.otherNameOfYes {
@@ -258,14 +262,18 @@ struct PermissionCard: View {
         withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(y: target) }
     }
 
-    /// Which computer, and where on it. Never cut: it is a part of what is allowed.
+    /// Which computer, where on it, and with what. Never cut: it is a part of what is allowed. What the agent sent has a word of
+    /// the app before it: a folder can be named like a sentence of this card.
     private func place(_ card: QuestionCard) -> some View {
         // Its name is not from the agent, and a Mac has a curly apostrophe in it.
         let computer = Label(Exact.shown(machine), systemImage: "desktopcomputer")
-        let folder = ExactText(card.folder, after: card.tool.map { "  (\(Exact.item($0)))" } ?? "")
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: Look.Gap.medium) { computer; folder }
-            VStack(alignment: .leading, spacing: 2) { computer; folder.fixedSize(horizontal: false, vertical: true) }
+        let folder = ExactText(card.folder, before: "Folder: ")
+        return VStack(alignment: .leading, spacing: 2) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Look.Gap.medium) { computer; folder }
+                VStack(alignment: .leading, spacing: 2) { computer; folder.fixedSize(horizontal: false, vertical: true) }
+            }
+            if let tool = card.tool { ExactText(tool, before: "Tool: \u{201C}", after: "\u{201D}") }
         }
         .font(.fact).foregroundStyle(Look.quiet)
     }
