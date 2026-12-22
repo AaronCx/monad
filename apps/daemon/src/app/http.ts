@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { COMMAND_REFUSED } from "@aaroncx/engine";
 import type { AppError, AppErrorCode } from "@aaroncx/protocol";
 
 /**
@@ -30,6 +31,7 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   queue_full: { status: 409, message: "Too many messages wait for this session already." },
   prompt_id_reused: { status: 409, message: "This message id was already used for another text." },
   not_queued: { status: 409, message: "This message does not wait any more." },
+  command_refused: { status: 400, message: COMMAND_REFUSED },
   project_unavailable: { status: 404, message: "That folder is not registered on this computer, or not usable now." },
   backend_unavailable: { status: 400, message: "This computer does not offer that agent." },
   model_unavailable: { status: 400, message: "That model is not offered here." },

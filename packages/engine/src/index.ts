@@ -19,5 +19,6 @@ export * from "./session.ts";
 export * from "./store.ts";
 export * from "./summary.ts";
 export * from "./transport/index.ts";
+export * from "./vendor-commands.ts";
 export * from "./worktree.ts";
 export * from "./writing-tables.ts";

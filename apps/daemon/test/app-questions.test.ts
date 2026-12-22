@@ -902,6 +902,15 @@ describe("a denial with words", () => {
     expect(resolved()).toEqual([]);
     expect((await answer(phone, (await questions(phone))[0] as Question, "no")).json.accepted).toBe(true);
   });
+
+  test("is refused whole when its words are a command that monad does not send", async () => {
+    const { manager, id, backend, phone, resolved } = await setup();
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
+    await waitFor(() => backend.turns.length === 1, "the turn");
+    void backend.ask("make");
+    expect(refusal(await answer(phone, (await questions(phone))[0] as Question, "no", { note: "/mcp enable all" }))).toEqual([400, "command_refused"]);
+    expect([resolved(), manager.queue(id).prompts]).toEqual([[], []]);
+  });
 });
 
 describe("a close from a phone", () => {

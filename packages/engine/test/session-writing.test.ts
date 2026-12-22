@@ -499,6 +499,53 @@ describe("a waiting message, judged again as it starts", () => {
     expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say kept" }]);
   });
 
+  test("a command that acts without a question neither starts nor waits, whoever sends it, and changes nothing", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    const codeOf = (run: () => unknown) => {
+      try {
+        run();
+      } catch (error) {
+        return error instanceof SessionWriteError ? [error.code, error.message] : error;
+      }
+      return "taken";
+    };
+    const refused = ["command_refused", "This command works only in Claude's own terminal."];
+    expect(codeOf(() => manager.submit(record.id, message("idle", "/plugin install x")))).toEqual(refused);
+    await expect(manager.prompt(record.id, { sessionId: record.id, prompt: [{ type: "text", text: " /config a=b" }] })).rejects.toMatchObject({
+      message: refused[1],
+      code: -32602,
+    });
+    expect(store.replayKinds(record.id, ["prompt", "error", "turn_ended"])).toEqual([]);
+    manager.submit(record.id, message("running"));
+    expect(codeOf(() => manager.submit(record.id, message("waiting", "/remote-control")))).toEqual(refused);
+    expect(codeOf(() => manager.submit(record.id, { ...message("words", "/mcp enable all"), withDenial: true }))).toEqual(refused);
+    manager.submit(record.id, message("next"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    backend.turns[0]?.end();
+    await until(() => backend.turns.length === 2, "the next");
+    expect(promptsOf(store, record.id).map(({ id }) => id)).toEqual(["running", "next"]);
+  });
+
+  test("one that waited since before monad refused it is taken back, which the log says, and the next goes on", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("running"));
+    store.writing.enqueue(record.id, message("old", "/plugin"));
+    manager.submit(record.id, message("next"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    backend.turns[0]?.end();
+    await until(() => backend.turns.length === 2, "the next");
+    expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say next" }]);
+    expect(manager.queue(record.id)).toEqual({ held: false, prompts: [] });
+    expect(manager.submit(record.id, message("old", "/plugin"))).toEqual({ state: "withdrawn" });
+    expect(store.replayKinds(record.id, ["error"]).map(({ payload }) => payload)).toEqual([
+      { message: "A waiting message was not sent. This command works only in Claude's own terminal." },
+    ]);
+  });
+
   test("a revoked device's waiting messages are taken back at once, and the queue says so", async () => {
     const { manager, backends, changes } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/repo" });

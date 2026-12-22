@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import type { ContentBlock, RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { git } from "../../../engine/test/fixtures/hostile-repo.ts";
 import { AcpClientBackend, resolveClaudeAgentBin, vendorSessionMeta, type VendorSessionTraits } from "../../src/index.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./real-vendor.ts";
@@ -111,6 +111,8 @@ export interface Turn {
   offered: Set<string>;
   /** The vendor's id of the session, to load it again. */
   sessionId: string;
+  /** The commands the adapter says a message can begin with. */
+  commands: string[];
 }
 
 export async function vendorTurn(
@@ -119,6 +121,8 @@ export async function vendorTurn(
   turn: {
     calls?: ToolCall[];
     prompt?: string;
+    /** Several messages, each sent once the one before has ended, in place of `prompt`. */
+    prompts?: Array<string | ContentBlock[]>;
     /** "never" leaves a question open until the vendor takes it back. */
     answer?: "yes" | "no" | "never";
     lateMs?: number;
@@ -136,6 +140,7 @@ export async function vendorTurn(
   const meta = vendorSessionMeta(session) as { claudeCode: { options: { settings: Record<string, unknown> } } };
   turn.without?.(meta.claudeCode.options.settings, meta.claudeCode.options);
   const asked: Asked[] = [];
+  let commands: string[] = [];
   let sessionId = turn.load;
   const backend = await AcpClientBackend.start({
     command: [process.execPath, resolveClaudeAgentBin()],
@@ -145,7 +150,11 @@ export async function vendorTurn(
     stderr: "ignore",
     env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor, ...turn.env },
     hooks: {
-      onUpdate() {},
+      onUpdate({ update }) {
+        if (update.sessionUpdate === "available_commands_update") {
+          commands = update.availableCommands.map(({ name }) => name);
+        }
+      },
       onError() {},
       setAgentSessionId(id) {
         sessionId = id;
@@ -171,7 +180,9 @@ export async function vendorTurn(
   try {
     await (turn.load === undefined ? backend.newSession() : backend.loadSession(turn.load));
     await backend.setSessionMode(session.mode);
-    await backend.prompt({ sessionId: "vendor-turn", prompt: [{ type: "text", text: turn.prompt ?? "go" }] });
+    for (const prompt of turn.prompts ?? [turn.prompt ?? "go"]) {
+      await backend.prompt({ sessionId: "vendor-turn", prompt: typeof prompt === "string" ? [{ type: "text", text: prompt }] : prompt });
+    }
     while (turn.until?.() === false) {
       await Bun.sleep(50);
     }
@@ -179,5 +190,5 @@ export async function vendorTurn(
     await closeVendor(place, () => backend.close());
     api.stop();
   }
-  return { asked, results: api.results, offered: api.offered, sessionId: sessionId as string };
+  return { asked, results: api.results, offered: api.offered, sessionId: sessionId as string, commands };
 }

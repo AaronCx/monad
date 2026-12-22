@@ -208,6 +208,19 @@ describe("monadd over the HTTP transport", () => {
   );
 
   test(
+    "a command that acts without a question is refused with the reason, and the agent does not get it",
+    async () => {
+      const before = clientA.updates.length;
+      const prompt = [{ type: "text" as const, text: "/plugin install x" }];
+      await expect(clientA.connection.agent.request(methods.agent.session.prompt, { sessionId, prompt })).rejects.toThrow(
+        "This command works only in Claude's own terminal.",
+      );
+      expect(clientA.updates).toHaveLength(before);
+    },
+    30_000,
+  );
+
+  test(
     "control API serves sessions and status behind the bearer token",
     async () => {
       const unauthorized = await fetch(`http://127.0.0.1:${port}/v1/sessions`);

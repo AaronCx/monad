@@ -264,6 +264,12 @@ describe("starting a session", () => {
     expect((await start(phone, refused)).json.error.code).toBe("model_unavailable");
     expect(s.manager.list().map((record) => record.status)).toEqual(["closed"]);
     expect(s.store.replayKinds(s.manager.list()[0]?.id as string, ["prompt"])).toEqual([]);
+    // A command that acts by itself, before a folder is made for it; to another agent it is a text like any other.
+    const command = await start(phone, newSession({ id: "command", text: "/plugin" }, { projectId: project.id, ownCopy: true }));
+    expect([command.status, command.json.error]).toEqual([400, { code: "command_refused", message: "This command works only in Claude's own terminal." }]);
+    expect(s.manager.list()).toHaveLength(1);
+    expect(git(project.path, "worktree", "list").split("\n")).toHaveLength(1);
+    expect((await start(phone, newSession({ id: "text", text: "/plugin" }, { backend: "native:openai-compatible/qwen" }))).status).toBe(200);
     // A text over 256 KB.
     const long = await start(phone, newSession({ id: "long", text: "x".repeat(256 * 1024 + 1) }));
     expect(long.json.error.code).toBe("invalid_request");

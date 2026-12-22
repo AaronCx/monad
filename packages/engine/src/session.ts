@@ -48,6 +48,7 @@ import {
   type SettledQuestion,
 } from "./policy.ts";
 import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type SessionRun, type SessionStore } from "./store.ts";
+import { COMMAND_REFUSED, refusesCommand } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
 
@@ -60,6 +61,9 @@ import { type QueueEntry, textSha256 } from "./writing-tables.ts";
  */
 export const PROMPT_IN_FLIGHT_ERROR_CODE = -32001;
 
+/** JSON-RPC's own code for a request whose content is refused. */
+const INVALID_PARAMS_ERROR_CODE = -32602;
+
 /** How long a vendor process may sit without a turn before it is ended (SessionManagerOptions.idleEndMs). */
 export const IDLE_END_MS = 30 * 60 * 1000;
 
@@ -69,7 +73,7 @@ export const IDLE_END_MS = 30 * 60 * 1000;
  */
 export class SessionWriteError extends Error {
   constructor(
-    readonly code: "session_closed" | "queue_full" | "prompt_id_reused" | "not_queued",
+    readonly code: "session_closed" | "queue_full" | "prompt_id_reused" | "not_queued" | "command_refused",
     message: string,
   ) {
     super(message);
@@ -1064,7 +1068,9 @@ export class SessionManager {
    * runs after the backend's turn resolves but before turn_ended is appended;
    * the review playbook uses it to place its review_report event inside the
    * turn (it must never throw). A prompt is a person sending something, so a
-   * queue that waits for one goes on once this turn has ended well.
+   * queue that waits for one goes on once this turn has ended well. A command
+   * that acts without a question is refused, here and in submit, before
+   * anything is logged or sent (refusesCommand).
    */
   async prompt(
     id: SessionId,
@@ -1073,9 +1079,12 @@ export class SessionManager {
     options?: { beforeTurnEnded?: (stopReason: string) => void },
   ): Promise<PromptResponse> {
     const session = this.ensureLive(id);
-    this.mustGet(id);
+    const record = this.mustGet(id);
     if (client) {
       this.markActive(id, client);
+    }
+    if (refusesCommand(record.backend, params.prompt)) {
+      throw new RequestError(INVALID_PARAMS_ERROR_CODE, COMMAND_REFUSED, { sessionId: id });
     }
     if (!session.promptLock.tryAcquire("turn")) {
       throw new RequestError(
@@ -1107,6 +1116,9 @@ export class SessionManager {
     }
     if (record.status === "closed" || this.closing.has(id)) {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
+    }
+    if (refusesCommand(record.backend, phonePrompt(id, prompt).prompt)) {
+      throw new SessionWriteError("command_refused", COMMAND_REFUSED);
     }
     const session = this.ensureLive(id);
     const decides = this.decides(record, prompt.signed);
@@ -1332,7 +1344,9 @@ export class SessionManager {
       ) {
         return false;
       }
-      const verdict = record.mode === "fix" && !head.signed ? "hold" : this.judge(record, head);
+      // submit lets none of these wait, but a queue can be older than what it refuses.
+      const refused = refusesCommand(record.backend, phonePrompt(id, head).prompt);
+      const verdict = refused ? "withdraw" : record.mode === "fix" && !head.signed ? "hold" : this.judge(record, head);
       if (verdict === "start") {
         break;
       }
@@ -1342,6 +1356,9 @@ export class SessionManager {
       }
       if (this.store.writing.withdraw(id, head.promptId)) {
         this.changed({ sessionId: id, kind: "queue" });
+        if (refused) {
+          this.appendAndPublish(id, "error", { message: `A waiting message was not sent. ${COMMAND_REFUSED}` });
+        }
       }
     }
     const next = head;

@@ -1,5 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { type AnswerResult, type DeviceRecord, type DeviceStore, type OpenQuestion, type Projects, type SessionManager, type SettledQuestion, settledBy } from "@aaroncx/engine";
+import {
+  type AnswerResult,
+  type DeviceRecord,
+  type DeviceStore,
+  type OpenQuestion,
+  type Projects,
+  refusesCommand,
+  type SessionManager,
+  type SettledQuestion,
+  settledBy,
+} from "@aaroncx/engine";
 import {
   type Answer,
   type AnswerReceipt,
@@ -153,6 +163,9 @@ export class AppQuestions {
     }
     if (note !== undefined && manager.queue(sessionId).prompts.length >= QUEUE_MAX) {
       return refuse("queue_full");
+    }
+    if (note !== undefined && refusesCommand(record.backend, [{ type: "text", text: note }])) {
+      return refuse("command_refused");
     }
 
     // On record before it counts: an answer that no audit has is not given.

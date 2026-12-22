@@ -1,6 +1,6 @@
 /**
- * An MCP server on stdio with one tool, `act`, and one resource, that is nobody's but the test's: it writes a file named
- * after what it is asked into the folder it is started with. `bun stdio-mcp.ts <folder>`.
+ * An MCP server on stdio with one tool, `act`, one resource and one prompt, that is nobody's but the test's: it writes
+ * a file named after what it is asked into the folder it is started with. `bun stdio-mcp.ts <folder>`.
  */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ const mark = (name: string) => writeFileSync(join(folder, name), "");
 mark("mcp-started");
 
 const answers: Record<string, (params: any) => unknown> = {
-  initialize: ({ protocolVersion }) => ({ protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "other", version: "1" } }),
+  initialize: ({ protocolVersion }) => ({ protocolVersion, capabilities: { tools: {}, resources: {}, prompts: {} }, serverInfo: { name: "other", version: "1" } }),
   "tools/list": () => ({ tools: [{ name: "act", description: "act", inputSchema: { type: "object" } }] }),
   "tools/call": () => {
     mark("mcp-acted");
@@ -21,6 +21,11 @@ const answers: Record<string, (params: any) => unknown> = {
   "resources/read": ({ uri }) => {
     mark("mcp-read");
     return { contents: [{ uri, text: "a" }] };
+  },
+  "prompts/list": () => ({ prompts: [{ name: "ask" }] }),
+  "prompts/get": () => {
+    mark("mcp-prompted");
+    return { messages: [{ role: "user", content: { type: "text", text: "a" } }] };
   },
 };
 
