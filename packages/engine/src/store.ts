@@ -251,8 +251,6 @@ export interface LoggedEvent {
   ts: string;
   kind: string;
   payload?: unknown;
-  /** The payload's JSON as stored, for a size without serializing it again. */
-  size: number;
 }
 
 /** Events per query of a reader that goes through a whole log. */
@@ -269,7 +267,7 @@ function rowToLogged(row: EventRow): LoggedEvent {
   } catch {
     payload = undefined;
   }
-  return { seq: row.seq, sessionId: row.session_id, ts: row.ts, kind: row.kind, payload, size: row.payload.length };
+  return { seq: row.seq, sessionId: row.session_id, ts: row.ts, kind: row.kind, payload };
 }
 
 function rowToSummary(row: {

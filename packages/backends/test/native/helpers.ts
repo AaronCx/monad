@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Secrets } from "../../src/native/output.ts";
 import type { ToolContext } from "../../src/native/tools/index.ts";
 import { ProcessTable, shellEnvironment } from "../../src/native/tools/shell.ts";
+import { removeDir } from "../fixtures/remove-dir.ts";
 
 export const WINDOWS = process.platform === "win32";
 export const SECRET = "sk-test-0123456789abcdef";
@@ -43,7 +44,7 @@ export function makeSession(overrides: Partial<ToolContext> = {}): Session {
 export async function cleanUp(): Promise<void> {
   for (const { root, procs } of made.splice(0)) {
     await procs.close("kill");
-    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeDir(root);
   }
 }
 

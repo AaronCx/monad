@@ -651,6 +651,29 @@ export function proofVectors(sign: Signer) {
     badProof("somebody else's one-off key", { oneOffKey: KEYS.other.publicKey }, "the one-off key is signed, or the answer would be sealed to somebody else"),
     wrong(approved.name, "form")("an approval without its nonce", { approvalNonce: "-" }, "Monad-Nonce and Monad-Signature come together"),
     wrong(approved.name, "form")("an approval without its signature", { approvalSignature: "-" }, "Monad-Nonce and Monad-Signature come together"),
+    ...[31, 33].map((count) =>
+      wrong(approved.name, "form")(`an approval's nonce of ${count} bytes`, { approvalNonce: counting(0x60, count) }, "an approval's nonce is 32 bytes"),
+    ),
+    wrong(approved.name, "form")(
+      "an approval's nonce with a line feed behind it",
+      { approvalNonce: `${APPROVAL_NONCE}\n` },
+      "nothing is behind it: a decoder that skips a line feed would take two spellings for one nonce",
+    ),
+    wrong(approved.name, "form")(
+      "an approval's signature of 63 bytes",
+      { approvalSignature: toBase64Url(bytes(approved.approvalSignature).subarray(0, 63)) },
+      "a signature is 64 bytes: r, then s",
+    ),
+    wrong(approved.name, "form")(
+      "an approval's signature in DER",
+      { approvalSignature: derOf(approved.approvalSignature) },
+      "a signature is 64 bytes: r, then s",
+    ),
+    wrong(approved.name, "form")(
+      "an approval's signature with a line feed behind it",
+      { approvalSignature: `${approved.approvalSignature}\n` },
+      "nothing is behind it: a decoder that skips a line feed would take two spellings for one signature",
+    ),
     wrong(approved.name, "proof")("another nonce of the approval", { approvalNonce: SECRET }, "the approval's nonce is signed"),
     wrong(approved.name, "proof")(
       "another signature of the approval",
@@ -724,6 +747,10 @@ export function proofVectors(sign: Signer) {
     badAnswerForm("a status that is none", { status: 99 }, "a status is 200 to 299 or 400 to 599"),
     badAnswerForm("a status above them all", { status: 600 }, "a status is 200 to 299 or 400 to 599"),
     badAnswerForm("a redirect", { status: 307 }, "monadd redirects nobody"),
+    badAnswerForm("the last status before 200", { status: 199 }, "a status is 200 to 299 or 400 to 599"),
+    badAnswerForm("the first status behind 299", { status: 300 }, "monadd redirects nobody"),
+    badAnswerForm("a redirect for good", { status: 308 }, "monadd redirects nobody"),
+    badAnswerForm("the last status before 400", { status: 399 }, "a status is 200 to 299 or 400 to 599"),
     badAnswer("another status", { status: 201 }, "the status is signed"),
     badAnswer("another body", { sentBody: flipped(answer.sentBody, 0) }, "the body is signed, as it was sent"),
     badAnswer("a body that is not sealed", { sentBody: toBase64Url(utf8(answer.body)) }, "the body is signed as it was sent, so sealed"),
@@ -811,6 +838,20 @@ export function proofVectors(sign: Signer) {
     })),
     { name: "one line feed behind it", sent: [sent[0].slice(0, -1)], opens: 0, reason: "an event ends with an empty line" },
     { name: "no space behind the colon", sent: [sent[0].replace("data: ", "data:")], opens: 0, reason: "a sealed event has these bytes and no others" },
+    // As long as "data: ", so that what is sealed stands where it belongs: only a look at these six bytes refuses them.
+    ...(
+      [
+        ["an id", "id: 1\n"],
+        ["a comment", ": abcd"],
+        ["a capital letter", "Data: "],
+        ["a tab for the space", "data:\t"],
+      ] as const
+    ).map(([name, six]) => ({
+      name: `${name} in its first six bytes`,
+      sent: [sent[0], `${six}${sent[1].slice(six.length)}`, sent[2]],
+      opens: 1,
+      reason: "a sealed event begins with 'data: ' to the byte: what is sealed behind these six is right and in its place",
+    })),
     { name: "padding", sent: [sent[0], sent[1].replace("\n\n", "=\n\n")], opens: 1, reason: "base64url has no padding here" },
     { name: "a right seal of nothing", sent: [`data: ${sealedAt(streamMiddle, "")}\n\n`], opens: 0, reason: "an event holds something" },
     { name: "a line break of two bytes", sent: [sent[0].replaceAll("\n", "\r\n")], opens: 0, reason: "a line ends with one line feed" },

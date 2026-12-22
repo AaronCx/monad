@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { COMMAND_REFUSED } from "@aaroncx/engine";
-import type { AppError, AppErrorCode } from "@aaroncx/protocol";
+import { type AppError, type AppErrorCode, PROOF_ERRORS } from "@aaroncx/protocol";
 
 /**
  * What every answer of the app listener carries: nothing is cached, nothing is sniffed, and there is no CORS
@@ -49,6 +49,7 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   mixed_unavailable: { status: 503, message: "The mixed destination is unavailable." },
   mixed_provider_failed: { status: 502, message: "The mixed destination failed." },
   mixed_preview_limit: { status: 429, message: "Too many mixed turns or previews are open. Wait before trying again." },
+  ...PROOF_ERRORS,
   internal: { status: 500, message: "Something went wrong on the computer." },
 };
 
@@ -91,19 +92,32 @@ export function wireJson(value: unknown): string {
   return HALF_ESCAPE.test(text) ? JSON.stringify(wellFormed(value)) : text;
 }
 
+/**
+ * Ends an answer. When the other side is gone, Bun's end() does nothing and says so nowhere, and once the request's body
+ * was read its socket says nothing either (measured on 1.3.10 and 1.3.14). Destroying the response gives the "close" that
+ * whoever waits for the end of this answer needs (Reply.onSent).
+ */
+function endAnswer(res: ServerResponse, body?: string | Uint8Array): void {
+  res.end(body);
+  if (!res.writableEnded) {
+    res.destroy();
+  }
+}
+
 /** Writes a JSON answer once; a response that was answered or cut already is left alone. */
 export function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   if (res.headersSent || res.writableEnded || res.destroyed) {
     return;
   }
-  const text = wireJson(body);
+  // Bun sends a body behind the answer to a HEAD too (measured), where the next answer of the connection has to begin.
+  const text = res.req.method === "HEAD" ? "" : wireJson(body);
   res.writeHead(status, {
     ...APP_HEADERS,
     "content-type": "application/json; charset=utf-8",
     "content-length": String(Buffer.byteLength(text)),
     ...headers,
   });
-  res.end(text);
+  endAnswer(res, text);
 }
 
 /** A refusal's status and body. */
@@ -118,14 +132,13 @@ export function sendError(res: ServerResponse, code: AppErrorCode, headers: Reco
 }
 
 /** How long, and for how many bytes, a refused request may go on sending before its connection is cut. */
-const LINGER_MS = 500;
-const LINGER_BYTES = 256 * 1024;
+export const LINGER_MS = 500;
+export const LINGER_BYTES = 256 * 1024;
 
 /**
- * Refuses and drops the connection: for a body that is too large or too slow, for any refusal before a body
- * was read, and for a request in flight from a device that was just revoked. What still comes is thrown away
- * for a moment first: a connection that is cut with unread bytes in it is reset, and then the other side can
- * lose the answer.
+ * Refuses and drops the connection: for a body that is too large or too slow, and for a refusal before a body was read
+ * whose sender has proven nothing. What still comes is thrown away for a moment first: a connection that is cut with
+ * unread bytes in it is reset, and then the other side can lose the answer.
  */
 export function refuseAndClose(
   req: IncomingMessage,
@@ -134,6 +147,11 @@ export function refuseAndClose(
   headers: Record<string, string> = {},
 ): void {
   sendError(res, code, { ...headers, connection: "close" });
+  cutSoon(req);
+}
+
+/** Drops the connection of a request that was answered, a moment later. */
+function cutSoon(req: IncomingMessage): void {
   const { socket } = req;
   // Bun 1.3.10 keeps the connection of a request whose body nobody read when only the request is destroyed
   // (measured); destroying the socket ends it either way.
@@ -154,9 +172,159 @@ export function refuseAndClose(
   req.resume();
 }
 
+/** An answer whose bytes are made already, with every header but those of APP_HEADERS. */
+export interface MadeAnswer {
+  status: number;
+  headers: Record<string, string>;
+  body: Uint8Array;
+}
+
+/** So much of an answer is left for its end (endWhenTaken). */
+const LAST_PIECE_BYTES = 1024;
+
+/**
+ * No more goes to a connection in one write, and the next one only when it took that (a stream: when it has room again).
+ * Windows takes a write of any size whole while its buffer has room for the first byte (measured: 32 MiB for a peer that
+ * reads nothing). Nothing says then that the phone does not read, and the kernel keeps all of it, also when the
+ * connection is closed.
+ */
+export const PIECE_BYTES = 64 * 1024;
+
+/**
+ * How long an answer may wait for a phone that takes nothing of it. A stream waits as long for one while a large event is
+ * on its way (STALLED_SIGNS_LARGE of stream.ts), and for the same reason.
+ */
+export const ANSWER_STALLED_MS = 5 * 60_000 + 15_000;
+
+/** How long a phone may still read what monadd sent it before it was revoked. */
+export const LAST_READ_MS = 5_000;
+
+/** `stalledMs` is for tests. */
+export function sendMade(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { status, headers, body }: MadeAnswer,
+  stalledMs = ANSWER_STALLED_MS,
+): void {
+  res.writeHead(status, { ...APP_HEADERS, ...headers });
+  endWhenTaken(req, res, body, stalledMs);
+}
+
+/**
+ * Hands the rest of an answer to its connection, a piece at a time, and ends it once all was taken. Bun calls an answer
+ * finished as soon as it is ended, also when the phone has read nothing of 20 MiB, and then nothing says any more that it
+ * waits (measured on 1.3.10 and 1.3.14): one that nobody reads would stay for ever. The last piece goes out with the
+ * end, so that no phone has the answer whole before that. Its next request on the connection would come too early, and
+ * Bun drops the connection then.
+ */
+export function endWhenTaken(req: IncomingMessage, res: ServerResponse, bytes?: Uint8Array, stalledMs = ANSWER_STALLED_MS): void {
+  let rest = bytes;
+  let left = Number.POSITIVE_INFINITY;
+  let since = 0;
+  let writing = false;
+  const look = (): void => {
+    // Bun says "drain" inside res.write too.
+    if (writing) {
+      return;
+    }
+    writing = true;
+    while (rest && rest.length > LAST_PIECE_BYTES && res.writableLength === 0 && !res.destroyed) {
+      const piece = rest.subarray(0, Math.min(PIECE_BYTES, rest.length - LAST_PIECE_BYTES));
+      rest = rest.subarray(piece.length);
+      res.write(piece);
+    }
+    writing = false;
+    if (res.writableLength > 0 && !res.destroyed) {
+      const now = res.writableLength + (rest?.length ?? 0);
+      if (now !== left) {
+        left = now;
+        since = performance.now();
+      } else if (performance.now() - since > stalledMs) {
+        dropAnswer(req, res);
+      }
+      return;
+    }
+    clearInterval(timer);
+    res.off("drain", look);
+    if (!res.destroyed) {
+      endAnswer(res, rest);
+    }
+  };
+  // The timer too: when a phone leaves after its request's body was read, Bun says so nowhere (endAnswer).
+  const timer = setInterval(look, 50);
+  timer.unref?.();
+  res.on("drain", look);
+  look();
+}
+
+/** Ends an answer in its middle, and its connection with it. */
+export function dropAnswer(req: IncomingMessage, res: ServerResponse): void {
+  const { socket } = req;
+  res.destroy();
+  socket?.destroy();
+}
+
+/** refuseAndClose with an answer that is made already. */
+export function sendMadeAndClose(req: IncomingMessage, res: ServerResponse, answer: MadeAnswer): void {
+  sendMade(req, res, { ...answer, headers: { ...answer.headers, connection: "close" } });
+  cutSoon(req);
+}
+
+/** How long the body of a request may take whose proof fits. 2 MiB in the ten seconds of any other need 1.7 Mbit/s. */
+export const PROVEN_BODY_TIMEOUT_MS = 30_000;
+
+/**
+ * Refuses a request of a known phone while its body may still come. The answer goes out at once; what comes after it is
+ * read and thrown away until the body is over, or was more than `limit` bytes, or `timeoutMs` passed; only then the
+ * connection is dropped, and `over` runs. An iPhone loses the answer when that happens while it still sends.
+ *
+ * res.end comes last, although nothing follows the answer: once it was called, Bun reads no more of a body and says that
+ * it is over (measured on 1.3.10 and 1.3.14), so the connection would be dropped under a phone that sends.
+ */
+export function refuseAndDrain(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { status, headers, body }: MadeAnswer,
+  { limit, timeoutMs }: { limit: number; timeoutMs: number },
+  over: () => void,
+): void {
+  const { socket } = req;
+  let left = limit;
+  let dropped = false;
+  const drop = (): void => {
+    if (dropped) {
+      return;
+    }
+    dropped = true;
+    clearTimeout(timer);
+    res.end();
+    socket.destroy();
+    over();
+  };
+  const timer = setTimeout(drop, timeoutMs);
+  req.on("data", (chunk: Buffer) => {
+    left -= chunk.length;
+    if (left < 0) {
+      drop();
+    }
+  });
+  req.once("end", drop);
+  // A phone that goes away meanwhile: Bun reports it on the socket, and as an error of the request.
+  req.on("error", drop);
+  socket.once("close", drop);
+  res.writeHead(status, { ...APP_HEADERS, ...headers, connection: "close" });
+  res.write(body);
+}
+
 /** True when the request announces a body: a length above zero, or chunks. */
 export function announcesBody(req: IncomingMessage): boolean {
   return req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? "0") !== 0;
+}
+
+/** How far the reading of a body got, and how to end it as if its sender had gone: for who refuses it in its middle. */
+export interface BodyReading {
+  size: number;
+  stop: () => void;
 }
 
 export class BodyError extends Error {
@@ -170,7 +338,12 @@ export class BodyError extends Error {
  * limit is refused before a byte is read. Bun's node:http does not time out a request on its own (measured on
  * 1.3.10: headersTimeout and requestTimeout are not applied), so a slow body is ended here.
  */
-export function readBody(req: IncomingMessage, limit: number, timeoutMs: number): Promise<Buffer> {
+export function readBody(
+  req: IncomingMessage,
+  limit: number,
+  timeoutMs: number,
+  reading: BodyReading = { size: 0, stop: () => {} },
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers["content-length"]);
     if (Number.isFinite(declared) && declared > limit) {
@@ -178,7 +351,6 @@ export function readBody(req: IncomingMessage, limit: number, timeoutMs: number)
       return;
     }
     const chunks: Buffer[] = [];
-    let size = 0;
     let done = false;
     const finish = (error?: BodyError): void => {
       if (done) {
@@ -189,14 +361,17 @@ export function readBody(req: IncomingMessage, limit: number, timeoutMs: number)
       req.off("data", onData);
       req.socket?.off("close", onClose);
       if (error) {
+        // The request, whose listeners hold them, can live on while the rest of its body is thrown away.
+        chunks.length = 0;
         reject(error);
       } else {
         resolve(Buffer.concat(chunks));
       }
     };
+    reading.stop = () => finish(new BodyError("aborted"));
     const onData = (chunk: Buffer): void => {
-      size += chunk.length;
-      if (size > limit) {
+      reading.size += chunk.length;
+      if (reading.size > limit) {
         finish(new BodyError("body_too_large"));
         return;
       }

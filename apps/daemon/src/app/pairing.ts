@@ -1,19 +1,25 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { type DeviceStore, mintDeviceToken, timingSafeStringEqual } from "@aaroncx/engine";
+import { type AppKeys, type DeviceStore, timingSafeStringEqual } from "@aaroncx/engine";
 import {
   type AppErrorCode,
   fromBase64Url,
   type KeyKind,
+  type PairingDigitsFields,
   type PairingState,
   type PairingStatus,
-  type PairTokenResponse,
-  pairingDigits,
+  pairingCommit,
+  type ProofPairTokenRequest,
+  type ProofPairTokenResponse,
+  proofPairingDigits,
+  proofPairingDoneDigits,
   toBase64Url,
 } from "@aaroncx/protocol";
 import type { NonceBook } from "./nonces.ts";
-import type { Signer } from "./signature.ts";
+import { type SignedRequest, signedRequestRefusal } from "./signature.ts";
 
 export const PAIRING_LIFE_MS = 5 * 60_000;
+/** How much longer monadd knows a pairing that ended without a device, so that its phone hears of the end, signed. */
+export const PAIRING_KEPT_MS = 60_000;
 /** The fifth wrong secret burns the pairing. */
 export const WRONG_SECRETS_ALLOWED = 5;
 /** The third wrong entry of the digits burns the pairing. */
@@ -22,21 +28,30 @@ export const WRONG_DIGITS_ALLOWED = 3;
 interface Phone {
   name: string;
   keyKind: KeyKind;
-  publicKey: string;
+  approvalKey: string;
+  requestKey: string;
+  /** The hash of `reveal`, which the phone sent before it saw `random`. */
+  commit: string;
   login: string | undefined;
+  /** monadd's own random number for the digits. The phone gets this one each time it asks, and never another. */
+  random: string;
+  /** The phone's, once it came and `commit` was made of it. No digits can be checked before that. */
+  reveal?: string;
 }
 
 interface Pairing {
   id: string;
   secret: Uint8Array;
+  /** The machine's keys that the code shows. */
+  keys: Pick<AppKeys, "signKey" | "agreeKey" | "fingerprint">;
   expiresAt: number;
   state: PairingState;
+  /** When it ended without a device. */
+  endedAt?: number;
   wrongSecrets: number;
   wrongDigits: number;
   phone?: Phone;
   deviceId?: string;
-  /** The token went out a second time: the repeat that the decision record allows once. */
-  reissued: boolean;
   reason?: string;
   /** How often each refusal that anyone with the code can repeat at will was made. */
   refusals: Map<string, number>;
@@ -49,10 +64,13 @@ export interface OpenedPairing {
   expiresAt: string;
 }
 
-export type PairOutcome = { ok: true; nonce: string } | { ok: false; code: AppErrorCode; failedAuth: boolean };
-export type CollectOutcome = { ok: true; body: PairTokenResponse } | { ok: false; code: AppErrorCode };
+/** The body of POST /app/v1/pair, but for its secret, which was looked at before. */
+export type TakingPhone = Pick<Phone, "name" | "keyKind" | "approvalKey" | "requestKey" | "commit">;
+
+export type PairOutcome = { ok: true; random: string } | { ok: false; code: AppErrorCode };
+export type CollectOutcome = { ok: true; body: ProofPairTokenResponse } | { ok: false; code: AppErrorCode };
 export type ConfirmOutcome =
-  | { ok: true; status: PairingStatus }
+  | { ok: true; status: PairingStatus; done: string }
   | { ok: false; httpStatus: number; code: string; error: string; status?: PairingStatus };
 
 export interface PairingBookDeps {
@@ -61,20 +79,19 @@ export interface PairingBookDeps {
   /** MONAD_APP_TEST=1: a software key is accepted. */
   testMode: boolean;
   now?: () => number;
-  /** A pairing began or ended: the listener may have to start or stop. */
+  /** A pairing began or ended, or is forgotten: the listener may have to start or stop. */
   onChange?: () => void;
-  /** A device's token was replaced by the repeat: whatever the old one opened must end. */
-  onTokenReplaced?: (deviceId: string) => void;
 }
 
 const LIVE: readonly PairingState[] = ["open", "requested", "confirmed"];
 
 /**
- * The one pairing there can be, in memory only (decision record 0014). It lives five minutes. The first phone
- * that sends the right secret takes it; a second one, with the right secret too, learns only that it is used.
- * The person types on the computer the six digits the phone shows, computed from the secret and the phone's
- * key, so a phone that took the code first has other digits. The token then goes once to a request signed by
- * that key, and the phone can ask once more within the pairing's life if the answer was lost.
+ * The one pairing there can be, in memory only (decision record 0014, "Proof on both sides"). It lives five minutes.
+ * The first phone that sends the right secret takes it; another one, with the right secret too, learns only that it is
+ * used. The person types on the computer the six digits that the phone shows, and then on the phone the four that the
+ * computer shows. Both are made of the secret, of the keys on both sides and of a random number from each, so whoever
+ * took the code first, or changed the link, has others. The device is made by a request that the approval key signed
+ * after the six fitted. From then on its row answers for the pairing, also when monadd was started again.
  */
 export class PairingBook {
   private current: Pairing | undefined;
@@ -85,45 +102,57 @@ export class PairingBook {
     this.now = deps.now ?? Date.now;
   }
 
-  /** Opens a pairing; while one is open, nothing changes and its status comes back instead. */
-  open(): { opened: OpenedPairing } | { busy: PairingStatus } {
-    const live = this.live();
-    if (live && LIVE.includes(live.state)) {
-      return { busy: this.statusOf(live) };
-    }
-    if (this.current) {
-      this.deps.nonces.forget(this.current.id);
+  /** Opens a pairing under the machine's keys; while one is open, nothing changes and its status comes back instead. */
+  open(keys: Pairing["keys"]): { opened: OpenedPairing } | { busy: PairingStatus } {
+    this.expire();
+    if (this.current && LIVE.includes(this.current.state)) {
+      return { busy: this.statusOf(this.current) };
     }
     const secret = new Uint8Array(randomBytes(32));
     const pairing: Pairing = {
       id: randomUUID(),
       secret,
+      keys,
       expiresAt: this.now() + PAIRING_LIFE_MS,
       state: "open",
       wrongSecrets: 0,
       wrongDigits: 0,
-      reissued: false,
       refusals: new Map(),
     };
     this.current = pairing;
     this.deps.devices.audit("pairing_opened", { detail: { pairingId: pairing.id } });
-    this.schedule(pairing);
+    this.lookAgainAt(pairing.expiresAt);
     this.deps.onChange?.();
     return { opened: { id: pairing.id, secret: toBase64Url(secret), expiresAt: new Date(pairing.expiresAt).toISOString() } };
   }
 
-  /**
-   * The pairing whose two routes exist now: not ended, and within its five minutes. A paired one stays live
-   * for the rest of them, for the one repeat of the token, while the device it made is still paired.
-   */
-  live(): Pairing | undefined {
+  /** Whether the door has to be open for a pairing: for one that can still pair, and a minute longer for its refusal. */
+  needsDoor(): boolean {
     this.expire();
     const pairing = this.current;
-    if (!pairing || this.now() >= pairing.expiresAt) {
-      return undefined;
+    return pairing !== undefined && (LIVE.includes(pairing.state) || this.justEnded(pairing));
+  }
+
+  /**
+   * Whether POST /app/v1/pair with this id is answered at all. Also for a pairing that made its device, until its five
+   * minutes are over: that phone, or another one, hears that the code is used.
+   */
+  knows(id: string): boolean {
+    return this.find(id) !== undefined;
+  }
+
+  /** Who may ask for the pairing: the phone that took it. Undefined for an id that nobody knows, or that nobody took. */
+  phoneOf(id: string): { requestKey: string; login: string | undefined } | undefined {
+    return this.find(id)?.phone;
+  }
+
+  /** Why a pairing is over for the phone that asks, or undefined while it is not. */
+  refusal(id: string): "pairing_expired" | "pairing_failed" | undefined {
+    const pairing = this.find(id);
+    if (pairing?.state === "expired") {
+      return "pairing_expired";
     }
-    const repeatable = pairing.state === "paired" && this.deps.devices.isActive(pairing.deviceId as string);
-    return LIVE.includes(pairing.state) || repeatable ? pairing : undefined;
+    return !pairing || pairing.endedAt !== undefined ? "pairing_failed" : undefined;
   }
 
   status(id: string): PairingStatus | undefined {
@@ -131,49 +160,69 @@ export class PairingBook {
     return this.current?.id === id ? this.statusOf(this.current) : undefined;
   }
 
-  /** POST /app/v1/pair. `login` is the Tailscale login of the request. */
-  request(
-    body: { pairingId: string; secret: string; name: string; publicKey: string; keyKind: KeyKind },
-    login: string | undefined,
-  ): PairOutcome {
-    const pairing = this.live();
-    if (!pairing || body.pairingId !== pairing.id) {
-      // Someone guessing ids; it does not count against a pairing whose id they do not even know.
-      return { ok: false, code: "pairing_invalid", failedAuth: true };
+  /**
+   * Whether this is the pairing's secret, as it was in a seal that opened. A wrong one counts against the pairing only
+   * until a phone took it: after that the right one gets nobody else in, so there is nothing left to burn.
+   */
+  secretFits(id: string, secret: unknown): boolean {
+    const pairing = this.find(id);
+    const sent = typeof secret === "string" ? fromBase64Url(secret) : undefined;
+    if (!pairing) {
+      return false;
     }
-    const secret = fromBase64Url(body.secret) ?? new Uint8Array(0);
-    if (secret.length !== pairing.secret.length || !timingSafeEqual(secret, pairing.secret)) {
-      if (pairing.state === "paired") {
-        // Its device exists: there is nothing left to burn, and the pairing did not fail. A guess is refused as
-        // for a pairing that is not live, and only the listener's failure limit counts it.
-        return { ok: false, code: "pairing_invalid", failedAuth: true };
-      }
+    if (sent?.length === pairing.secret.length && timingSafeEqual(sent, pairing.secret)) {
+      return true;
+    }
+    if (pairing.state === "open") {
       pairing.wrongSecrets += 1;
       const left = WRONG_SECRETS_ALLOWED - pairing.wrongSecrets;
       this.deps.devices.audit("pairing_failed", { detail: { pairingId: pairing.id, reason: "wrong secret", left } });
       if (left <= 0) {
-        this.fail(pairing, "a wrong secret was sent five times");
+        this.end(pairing, "failed", "a wrong secret was sent five times");
       }
-      return { ok: false, code: "pairing_invalid", failedAuth: true };
     }
-    if (body.keyKind === "software" && !this.deps.testMode) {
+    return false;
+  }
+
+  /**
+   * POST /app/v1/pair, once its secret, its shape and its proof fit. `count` remembers the request's time and number. It
+   * is asked only for the keys that hold the pairing or take it: whoever saw the code could otherwise use up the numbers
+   * with keys of his own.
+   */
+  request(
+    id: string,
+    { name, keyKind, approvalKey, requestKey, commit }: TakingPhone,
+    login: string | undefined,
+    count: () => AppErrorCode | undefined,
+  ): PairOutcome {
+    const over = this.refusal(id);
+    const pairing = this.find(id);
+    if (over || !pairing) {
+      return { ok: false, code: over ?? "pairing_failed" };
+    }
+    if (keyKind === "software" && !this.deps.testMode) {
       this.auditRepeatable(pairing, "software key");
-      return { ok: false, code: "software_key_refused", failedAuth: false };
+      return { ok: false, code: "software_key_refused" };
     }
-    if (pairing.phone) {
-      // The phone that took it, asking again because an answer was lost: a fresh nonce and nothing else.
-      if (pairing.phone.publicKey === body.publicKey && pairing.phone.login === login) {
-        return { ok: true, nonce: this.deps.nonces.issue(pairing.id) };
-      }
+    const { phone } = pairing;
+    const same = phone?.approvalKey === approvalKey && phone.requestKey === requestKey && phone.commit === commit;
+    if (pairing.state === "paired" || (phone && !same)) {
       this.auditRepeatable(pairing, "already used");
-      return { ok: false, code: "pairing_used", failedAuth: false };
+      return { ok: false, code: "pairing_used" };
     }
-    pairing.phone = { name: body.name, keyKind: body.keyKind, publicKey: body.publicKey, login };
+    const counted = count();
+    if (counted) {
+      return { ok: false, code: counted };
+    }
+    if (phone) {
+      // The phone that took it, asking again because an answer was lost.
+      return phone.login === login ? { ok: true, random: phone.random } : { ok: false, code: "pairing_used" };
+    }
+    const random = toBase64Url(randomBytes(32));
+    pairing.phone = { name, keyKind, approvalKey, requestKey, commit, login, random };
     pairing.state = "requested";
-    this.deps.devices.audit("pairing_requested", {
-      detail: { pairingId: pairing.id, name: body.name, keyKind: body.keyKind },
-    });
-    return { ok: true, nonce: this.deps.nonces.issue(pairing.id) };
+    this.deps.devices.audit("pairing_requested", { detail: { pairingId: pairing.id, name, keyKind } });
+    return { ok: true, random };
   }
 
   /** POST /v1/app/pairing/:id/confirm, on the master listener only: the digits the person typed. */
@@ -190,13 +239,27 @@ export class PairingBook {
     if (pairing.state !== "requested" || !pairing.phone) {
       return { ok: false, httpStatus: 409, code: "not_waiting", error: `this pairing is ${pairing.state}`, status: status() };
     }
-    const expected = pairingDigits(pairing.secret, fromBase64Url(pairing.phone.publicKey) as Uint8Array);
-    if (!timingSafeStringEqual(expected, digits)) {
+    const { name, approvalKey, requestKey, reveal, random } = pairing.phone;
+    if (reveal === undefined) {
+      const error = "The phone is not ready yet. Open monad on it.";
+      return { ok: false, httpStatus: 409, code: "phone_not_ready", error, status: status() };
+    }
+    const { signKey, agreeKey } = pairing.keys;
+    const fields: PairingDigitsFields = {
+      secret: toBase64Url(pairing.secret),
+      approvalKey,
+      requestKey,
+      signKey,
+      agreeKey,
+      reveal,
+      random,
+    };
+    if (!timingSafeStringEqual(proofPairingDigits(fields), digits)) {
       pairing.wrongDigits += 1;
       const left = WRONG_DIGITS_ALLOWED - pairing.wrongDigits;
       this.deps.devices.audit("pairing_failed", { detail: { pairingId: pairing.id, reason: "wrong digits", left } });
       if (left <= 0) {
-        this.fail(pairing, "the digits were wrong three times");
+        this.end(pairing, "failed", "the digits were wrong three times");
       }
       return {
         ok: false,
@@ -207,52 +270,42 @@ export class PairingBook {
       };
     }
     pairing.state = "confirmed";
-    this.deps.devices.audit("pairing_confirmed", { detail: { pairingId: pairing.id, name: pairing.phone.name } });
-    return { ok: true, status: status() };
+    this.deps.devices.audit("pairing_confirmed", { detail: { pairingId: pairing.id, name } });
+    return { ok: true, status: status(), done: proofPairingDoneDigits(fields) };
   }
 
-  /** Who must have signed POST /app/v1/pair/token: the key that took the pairing. */
-  signer(machineId: string): Signer | undefined {
-    const pairing = this.live();
-    return pairing?.phone && { machineId, subjectId: pairing.id, publicKey: pairing.phone.publicKey };
-  }
-
-  /** POST /app/v1/pair/token, after its signature held. */
-  collect(pairingId: string, login: string | undefined): CollectOutcome {
-    const pairing = this.live();
-    if (!pairing?.phone || pairing.id !== pairingId) {
-      return { ok: false, code: "pairing_invalid" };
+  /**
+   * POST /app/v1/pair/token from the phone that `id` stands for. `approval` is the request as the approval key signs it,
+   * when it carries that signature. A request without one never makes a device, and nor does one before the six digits:
+   * nobody has a nonce of this pairing by then.
+   */
+  collect(id: string, { pairingId, reveal }: ProofPairTokenRequest, machineId: string, approval?: SignedRequest): CollectOutcome {
+    const device = this.deps.devices.byRequestId(id);
+    const pairing = this.find(id);
+    const phone = pairing?.phone;
+    if (pairingId !== id || (!device && phone?.commit !== pairingCommit(reveal))) {
+      return { ok: false, code: "invalid_request" };
     }
-    if (pairing.phone.login !== login) {
-      return { ok: false, code: "unauthorized" };
+    if (device) {
+      return { ok: true, body: { status: "paired", deviceId: device.id } };
     }
-    if (pairing.state === "requested") {
-      return { ok: true, body: { status: "waiting", nonce: this.deps.nonces.issue(pairing.id) } };
+    const over = this.refusal(id);
+    if (over || !pairing || !phone) {
+      return { ok: false, code: over ?? "pairing_failed" };
     }
-    if (pairing.state === "confirmed") {
-      const deviceId = Bun.randomUUIDv7();
-      const { token, tokenHash } = mintDeviceToken(deviceId);
-      const { name, keyKind, publicKey } = pairing.phone;
-      this.deps.devices.add({ id: deviceId, name, keyKind, publicKey, login, tokenHash });
-      pairing.deviceId = deviceId;
-      pairing.state = "paired";
-      this.deps.devices.audit("token_issued", { deviceId, detail: { pairingId: pairing.id, name, keyKind } });
-      this.deps.onChange?.();
-      return { ok: true, body: { status: "paired", deviceId, token } };
+    phone.reveal = reveal;
+    if (approval) {
+      const signer = { machineId, subjectId: id, publicKey: phone.approvalKey };
+      const refused = signedRequestRefusal(approval, signer, this.deps.nonces);
+      if (refused || pairing.state !== "confirmed") {
+        return { ok: false, code: refused ?? "nonce_refused" };
+      }
+      return { ok: true, body: { status: "paired", deviceId: this.makeDevice(pairing, phone) } };
     }
-    // paired: the one repeat. A new token replaces the first, so no token is ever kept to be handed out again.
-    const deviceId = pairing.deviceId as string;
-    if (pairing.reissued) {
-      return { ok: false, code: "pairing_used" };
-    }
-    const { token, tokenHash } = mintDeviceToken(deviceId);
-    if (!this.deps.devices.replaceToken(deviceId, tokenHash)) {
-      return { ok: false, code: "pairing_used" };
-    }
-    pairing.reissued = true;
-    this.deps.onTokenReplaced?.(deviceId);
-    this.deps.devices.audit("token_issued", { deviceId, detail: { pairingId: pairing.id, repeat: true } });
-    return { ok: true, body: { status: "paired", deviceId, token } };
+    return {
+      ok: true,
+      body: pairing.state === "confirmed" ? { status: "confirmed", nonce: this.deps.nonces.issue(id) } : { status: "waiting" },
+    };
   }
 
   /** DELETE /v1/app/pairing/:id, or a pairing that cannot be reached. A paired one is a device: revoke that. */
@@ -268,10 +321,49 @@ export class PairingBook {
     return this.statusOf(pairing);
   }
 
-  /** Stops the expiry timer; monadd is shutting down. */
+  /** Stops the timer; monadd is shutting down. */
   close(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+  }
+
+  /** The pairing with this id, while the app listener still answers for it. */
+  private find(id: string): Pairing | undefined {
+    this.expire();
+    const pairing = this.current;
+    if (pairing?.id !== id) {
+      return undefined;
+    }
+    const answers =
+      pairing.state === "paired"
+        ? this.now() < pairing.expiresAt && this.deps.devices.isActive(pairing.deviceId as string)
+        : LIVE.includes(pairing.state) || this.justEnded(pairing);
+    return answers ? pairing : undefined;
+  }
+
+  private justEnded({ endedAt }: Pairing): boolean {
+    return endedAt !== undefined && this.now() < endedAt + PAIRING_KEPT_MS;
+  }
+
+  private makeDevice(pairing: Pairing, { name, keyKind, approvalKey, requestKey, login }: Phone): string {
+    const deviceId = Bun.randomUUIDv7();
+    this.deps.devices.add({
+      id: deviceId,
+      name,
+      keyKind,
+      publicKey: approvalKey,
+      requestKey,
+      machineKeys: pairing.keys.fingerprint,
+      pairingId: pairing.id,
+      login,
+    });
+    pairing.deviceId = deviceId;
+    pairing.state = "paired";
+    this.close();
+    this.deps.nonces.forget(pairing.id);
+    this.deps.devices.audit("device_paired", { deviceId, detail: { pairingId: pairing.id, name, keyKind } });
+    this.deps.onChange?.();
+    return deviceId;
   }
 
   private statusOf(pairing: Pairing): PairingStatus {
@@ -299,41 +391,33 @@ export class PairingBook {
     }
   }
 
-  private fail(pairing: Pairing, reason: string): void {
-    this.end(pairing, "failed", reason);
-  }
-
   private end(pairing: Pairing, state: "failed" | "expired" | "cancelled", reason: string): void {
     pairing.state = state;
     pairing.reason = reason;
+    pairing.endedAt = Math.min(this.now(), pairing.expiresAt);
     this.deps.nonces.forget(pairing.id);
     this.deps.devices.audit("pairing_failed", { detail: { pairingId: pairing.id, reason, final: true } });
-    clearTimeout(this.timer);
-    this.timer = undefined;
+    this.lookAgainAt(pairing.endedAt + PAIRING_KEPT_MS);
     this.deps.onChange?.();
   }
 
   private expire(): void {
     const pairing = this.current;
-    if (pairing && this.now() >= pairing.expiresAt) {
-      if (LIVE.includes(pairing.state)) {
-        this.end(pairing, "expired", "the five minutes ran out");
-      } else if (pairing.state === "paired") {
-        this.deps.nonces.forget(pairing.id);
-      }
+    if (pairing && LIVE.includes(pairing.state) && this.now() >= pairing.expiresAt) {
+      this.end(pairing, "expired", "the five minutes ran out");
     }
   }
 
-  private schedule(pairing: Pairing): void {
-    clearTimeout(this.timer);
-    // At the end of its life a pairing ends by itself, and the listener may close with it.
+  /** At the end of its life a pairing ends by itself, and a minute after its end the listener may close with it. */
+  private lookAgainAt(time: number): void {
+    this.close();
     this.timer = setTimeout(
       () => {
         this.timer = undefined;
         this.expire();
         this.deps.onChange?.();
       },
-      Math.max(0, pairing.expiresAt - this.now()) + 10,
+      Math.max(0, time - this.now()) + 10,
     );
     this.timer.unref?.();
   }

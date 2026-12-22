@@ -406,9 +406,11 @@ export class AppWriting {
 
   /**
    * POST /app/v1/sessions/:id/cancel: ends the running turn, a question open in it included; holds the queue. Only
-   * where the phone may write, and only so often: the route is not signed, and stopping is an act too.
+   * where the phone may write, and only so often: the route needs no approval, and stopping is an act too. With
+   * `promptSeq` it ends the turn of that prompt and nothing else, so a request that comes again after that turn, when
+   * another one runs or none, changes nothing.
    */
-  async cancel(device: DeviceRecord, id: SessionId): Promise<Outcome<SessionSummary>> {
+  async cancel(device: DeviceRecord, id: SessionId, promptSeq?: number): Promise<Outcome<SessionSummary>> {
     const record = this.options.manager.get(id);
     if (!record) {
       return no("not_found");
@@ -421,10 +423,16 @@ export class AppWriting {
     if (!this.options.projects.writable(open).writable) {
       return no("not_writable");
     }
+    if (promptSeq !== undefined && promptSeq !== this.options.manager.turnPrompt(id)) {
+      return this.summary(id);
+    }
     if (!this.cancels.take(device.id)) {
       return no("too_many_cancels");
     }
-    this.options.devices.audit("session_cancelled", { deviceId: device.id, detail: { sessionId: id } });
+    this.options.devices.audit("session_cancelled", {
+      deviceId: device.id,
+      detail: { sessionId: id, ...(promptSeq === undefined ? {} : { promptSeq }) },
+    });
     await this.options.manager.cancel(id, { kind: "device", deviceId: device.id, name: device.name });
     return this.summary(id);
   }

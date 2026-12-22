@@ -8,16 +8,10 @@ import {
   cleanDisplayName,
   DaemonInfoSchema,
   DeviceNameSchema,
-  formatDeviceToken,
   fromBase64Url,
   isP256PublicKey,
   NONCE_HEADER,
   P256PublicKeySchema,
-  PairRequestSchema,
-  pairingDigits,
-  pairingLink,
-  parseDeviceToken,
-  parsePairingLink,
   SIGNATURE_HEADER,
   sha256Hex,
   signableFields,
@@ -40,14 +34,13 @@ interface SignatureCase {
   valid: boolean;
 }
 
+/** The file also has the "digits" and "tokens" of the pairing before the proof: only the app's code still reads them. */
 const vectors = JSON.parse(readFileSync(new URL("../src/app-vectors.json", import.meta.url), "utf8")) as {
   headers: { nonce: string; signature: string };
   signatureEncoding: string;
   publicKey: string;
   signatures: SignatureCase[];
-  digits: Array<{ secret: string; publicKey: string; digits: string }>;
   publicKeys: { valid: string[]; invalid: Array<{ name: string; value: string }> };
-  tokens: { valid: Array<{ token: string; deviceId: string }>; invalid: string[] };
   names: { valid: Array<{ raw: string; name: string }>; invalid: string[] };
 };
 
@@ -128,24 +121,6 @@ describe("the signed text (app-vectors.json)", () => {
   });
 });
 
-describe("the six digits (app-vectors.json)", () => {
-  test.each(vectors.digits.map((c) => [c.digits, c] as const))("%s", (_digits, c) => {
-    const digits = pairingDigits(fromBase64Url(c.secret) as Uint8Array, fromBase64Url(c.publicKey) as Uint8Array);
-    expect(digits).toBe(c.digits);
-    expect(digits).toMatch(/^\d{6}$/);
-  });
-
-  test("a vector with a leading zero keeps it", () => {
-    expect(vectors.digits.some((c) => c.digits.startsWith("0"))).toBe(true);
-  });
-
-  test("another key gives other digits for the same secret", () => {
-    const [first, second] = vectors.digits;
-    expect(first?.secret).toBe(second?.secret as string);
-    expect(first?.digits).not.toBe(second?.digits as string);
-  });
-});
-
 describe("public keys", () => {
   test.each(vectors.publicKeys.valid)("accepts %s", (key) => {
     expect(isP256PublicKey(fromBase64Url(key) as Uint8Array)).toBe(true);
@@ -154,25 +129,6 @@ describe("public keys", () => {
 
   test.each(vectors.publicKeys.invalid.map((c) => [c.name, c.value] as const))("refuses %s", (_name, value) => {
     expect(P256PublicKeySchema.safeParse(value).success).toBe(false);
-  });
-});
-
-describe("device tokens", () => {
-  test.each(vectors.tokens.valid.map((c) => [c.token, c.deviceId] as const))("reads %s", (token, deviceId) => {
-    expect(parseDeviceToken(token)).toEqual({ deviceId });
-  });
-
-  test.each(vectors.tokens.invalid)("refuses %s", (token) => {
-    expect(parseDeviceToken(token)).toBeUndefined();
-  });
-
-  test("formats what it reads, and only from 32 bytes and a v7 id", () => {
-    const deviceId = Bun.randomUUIDv7();
-    const token = formatDeviceToken(deviceId, new Uint8Array(32).fill(7));
-    expect(token).toStartWith(`mnd_${deviceId}_`);
-    expect(parseDeviceToken(token)).toEqual({ deviceId });
-    expect(() => formatDeviceToken(deviceId, new Uint8Array(31))).toThrow();
-    expect(() => formatDeviceToken(crypto.randomUUID(), new Uint8Array(32))).toThrow();
   });
 });
 
@@ -248,56 +204,11 @@ describe("the public address", () => {
     // An id that app.json takes but no signed request can carry would fail every signature, pairing included.
     expect(AppConfigSchema.safeParse({ machineId }).success).toBe(false);
     expect(AppConfigSchema.safeParse({ machineId: machineId.toLowerCase() }).success).toBe(true);
-    const link = { address: "https://m.example:7443", pairingId: crypto.randomUUID(), secret: toBase64Url(new Uint8Array(32)) };
-    expect(parsePairingLink(pairingLink({ ...link, machineId }))).toBeUndefined();
   });
 
   test("monadd.json may name the app port", () => {
     const info = { port: 7331, pid: 1, startedAt: new Date().toISOString() };
     expect(DaemonInfoSchema.parse({ ...info, appPort: 7332 }).appPort).toBe(7332);
     expect(DaemonInfoSchema.parse(info).appPort).toBeUndefined();
-  });
-});
-
-describe("the pairing link", () => {
-  const link = {
-    address: "https://machine.example.ts.net:7443",
-    pairingId: crypto.randomUUID(),
-    secret: toBase64Url(new Uint8Array(32).fill(1)),
-    machineId: crypto.randomUUID(),
-  };
-
-  test("round trips", () => {
-    const text = pairingLink(link);
-    expect(text).toStartWith("monad-pair://v1?");
-    expect(parsePairingLink(text)).toEqual(link);
-  });
-
-  test("refuses a link with a field missing or wrong", () => {
-    expect(parsePairingLink(pairingLink({ ...link, address: "http://machine.example.ts.net:7443" }))).toBeUndefined();
-    expect(parsePairingLink(pairingLink({ ...link, secret: "short" }))).toBeUndefined();
-    expect(parsePairingLink(pairingLink(link).replace("monad-pair://v1?", "monad-pair://v2?"))).toBeUndefined();
-    expect(parsePairingLink(pairingLink(link).replace(/&m=[^&]+/, ""))).toBeUndefined();
-  });
-});
-
-describe("POST /app/v1/pair", () => {
-  const body = {
-    pairingId: crypto.randomUUID(),
-    secret: toBase64Url(new Uint8Array(32).fill(2)),
-    name: "  Test phone ",
-    publicKey: vectors.publicKey,
-    keyKind: "secure-enclave",
-  };
-
-  test("accepts a well formed request and cleans the name", () => {
-    expect(PairRequestSchema.parse(body).name).toBe("Test phone");
-  });
-
-  test("refuses unknown fields, unknown key kinds and bad keys", () => {
-    expect(PairRequestSchema.safeParse({ ...body, admin: true }).success).toBe(false);
-    expect(PairRequestSchema.safeParse({ ...body, keyKind: "hardware" }).success).toBe(false);
-    expect(PairRequestSchema.safeParse({ ...body, publicKey: vectors.publicKeys.invalid[0]?.value }).success).toBe(false);
-    expect(PairRequestSchema.safeParse({ ...body, secret: toBase64Url(new Uint8Array(16)) }).success).toBe(false);
   });
 });

@@ -14,10 +14,18 @@ const OPTIONS: PermissionOption[] = [
 
 export const TURN_ENDED = "The turn ended before this call ran.";
 
-/** Where a folder is, to see whether it is still the same: its real path, and what it is on the disk where that has none. */
-function placeOf(folder: string): string {
-  const { dev, ino } = statSync(folder, { bigint: true, throwIfNoEntry: false }) ?? {};
-  return `${resolvePhysicalPath(folder)} ${dev}:${ino}`;
+/**
+ * Where a folder is, to see whether it is still the same: its real path, and what it is on the disk where that has none.
+ * Undefined where monad knows neither, because two unknown places are not one and the same.
+ */
+function placeOf(folder: string): string | undefined {
+  const real = resolvePhysicalPath(folder);
+  try {
+    const stat = statSync(folder, { bigint: true, throwIfNoEntry: false });
+    return real === undefined && stat === undefined ? undefined : `${real} ${stat?.dev}:${stat?.ino}`;
+  } catch {
+    return undefined; // It throws for a loop of links, and below a folder that is closed to monad.
+  }
 }
 
 /** A finished call as it was logged. The history is built from this, so it always equals a rebuild. */
@@ -139,6 +147,10 @@ export class AcpOutlet {
       return this.reject(toolCallId, view.refuse, input, view.title);
     }
     const folder = placeOf(ctx.cwd);
+    if (folder === undefined) {
+      const text = "monad cannot tell where this session's folder is, so the call did not run.";
+      return this.reject(toolCallId, text, input, view.title);
+    }
     const title = this.secrets.scrub(view.title);
     const shown = { toolCallId, title, rawInput: input, ...(view.locations && { locations: view.locations }) };
     this.send({ sessionUpdate: "tool_call_update", ...shown });

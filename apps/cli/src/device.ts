@@ -17,10 +17,11 @@ export function deviceUsage(): string {
     "Usage: monad device <command>",
     "",
     "  pair [--name <text>]        pair a phone: it scans a code (or takes the link), then you type",
-    "                              here the six digits it shows. --name sets the name the phone",
-    "                              shows for this computer (kept in app.json)",
+    "                              here the six digits it shows, and on the phone the four that",
+    "                              come then. --name sets the name the phone shows for this",
+    "                              computer (kept in app.json)",
     "  list                        the paired phones",
-    "  revoke <name or id>         a phone's key stops working, and its connections end at once",
+    "  revoke <name or id>         a phone's key stops working, and its connections end within seconds",
     "  expose [--yes] [--app-port N]",
     "                              publish monad's door for phones in your Tailscale network,",
     "                              with tailscale serve on port 7443 (asks first)",
@@ -120,7 +121,7 @@ export async function revokeDevice(control: PairingControl, terminal: Terminal, 
     return 1;
   }
   terminal.write(
-    `Revoked ${displayText(revoked.device.name)} (${revoked.device.id}): its key no longer works, and its connections ended.\n`,
+    `Revoked ${displayText(revoked.device.name)} (${revoked.device.id}): its key no longer works, and its connections end within seconds.\n`,
   );
   terminal.write("If the phone is lost, remove it from your Tailscale network too: that shuts it out of every machine at once.\n");
   return 0;

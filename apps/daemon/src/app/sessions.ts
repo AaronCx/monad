@@ -154,7 +154,7 @@ export class AppSessions {
   }
 
   /**
-   * GET /app/v1/search: sessions whose title has every word first, then what was said, at most three hits from
+   * POST /app/v1/search: sessions whose title has every word first, then what was said, at most three hits from
    * one session (decision record 0012), each with its session's title.
    */
   search(q: string, limit: number | undefined): AppSearchHit[] {

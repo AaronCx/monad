@@ -334,6 +334,8 @@ interface LiveSession {
   subscribers: Set<SessionClient>;
   lastActive?: SessionClient;
   promptLock: PromptLock;
+  /** The number in the log of the prompt whose turn runs here, or ran last. */
+  promptSeq?: number;
   /**
    * How many times restoreVendorMode has set the mode again on `backend`
    * since the current turn began, and whether it has stopped that backend.
@@ -1289,14 +1291,15 @@ export class SessionManager {
   /**
    * The part of a turn that cannot wait: the prompt goes into the log (`append`) and the session is running, both
    * before this returns and in one transaction, for which `append` takes the claim: a crash between the two would
-   * leave a message that counts as sent in an idle session, and nothing would say so. A failure there is in the log
+   * leave a message that counts as sent in an idle session, and nothing would say so. `append` gives the prompt as it
+   * is in the log. A failure there is in the log
    * as before (an error event, the session idle) and is thrown here, at once. The caller holds the prompt lock; the
    * turn gives it back when it ends.
    */
   private startTurn(
     id: SessionId,
     session: LiveSession,
-    append: (claim: () => void) => void,
+    append: (claim: () => void) => EventRecord,
     params: PromptRequest,
     options?: { beforeTurnEnded?: (stopReason: string) => void },
   ): Promise<PromptResponse> {
@@ -1307,7 +1310,7 @@ export class SessionManager {
       session.actedAfterCancel = false;
       session.wordsWithDenials = undefined;
       clearTimeout(session.idleTimer);
-      append(() => this.store.setStatus(id, "running", this.pid));
+      session.promptSeq = append(() => this.store.setStatus(id, "running", this.pid)).seq;
       this.changed({ sessionId: id, kind: "status" });
     } catch (error) {
       try {
@@ -1436,11 +1439,12 @@ export class SessionManager {
         id,
         session,
         (claim) => {
-          this.appendAndPublish(id, "prompt", params, () => {
+          const event = this.appendAndPublish(id, "prompt", params, () => {
             claim();
             this.store.writing.dequeue(id, next.promptId);
           });
           this.changed({ sessionId: id, kind: "queue" });
+          return event;
         },
         params,
       ).catch(() => {
@@ -1487,6 +1491,18 @@ export class SessionManager {
   /** Whether this process runs a turn of the session, whatever its row says by now. */
   inTurn(id: SessionId): boolean {
     return this.live.get(id)?.promptLock.inTurn === true;
+  }
+
+  /**
+   * The number in the log of the prompt whose turn runs, undefined while none does. For a turn of another monadd, also
+   * one that is gone, it is the last prompt of the log.
+   */
+  turnPrompt(id: SessionId): number | undefined {
+    if (this.inTurn(id)) {
+      return this.live.get(id)?.promptSeq;
+    }
+    const status = this.store.get(id)?.status;
+    return status === "running" || status === "waiting_for_permission" ? this.store.lastEventOfKind(id, "prompt")?.seq : undefined;
   }
 
   /**

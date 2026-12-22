@@ -1,4 +1,5 @@
 import {
+  ANSWER_MAX_BYTES,
   MIXED_BACKEND,
   MIXED_ROUTE_UNAVAILABLE,
   MIXED_SESSION_PAGE_SIZE,
@@ -19,6 +20,7 @@ import {
   type SessionRecord,
 } from "@aaroncx/protocol";
 import { z } from "zod";
+import { fitEvent } from "./pages.ts";
 import type { Projects } from "./projects.ts";
 import type { LoggedEvent, SessionStore } from "./store.ts";
 import { textSha256 } from "./writing-tables.ts";
@@ -262,17 +264,21 @@ export class MixedSessions {
     const { session, events: page } = this.snapshot(id, device, () => after === undefined
       ? this.store.eventsBefore(id, before, EVENT_PAGE + 1)
       : this.store.eventsAfter(id, after, Number.MAX_SAFE_INTEGER, EVENT_PAGE + 1));
-    const events = page.slice(0, EVENT_PAGE);
-    const cursor = page.length > EVENT_PAGE ? events.at(-1)?.seq : undefined;
+    // The phone takes no larger answer: the page ends before the event with which it would be one.
+    const room = ANSWER_MAX_BYTES - Buffer.byteLength(JSON.stringify({ session, events: [], nextAfter: Number.MAX_SAFE_INTEGER }));
+    let held = 0;
+    const events: LoggedEvent[] = [];
+    for (const row of page.slice(0, EVENT_PAGE)) {
+      const { event, bytes } = fitEvent(row.kind === "session_created" ? { ...row, payload: { id } } : row, room);
+      held += bytes;
+      if (held > room) break;
+      events.push(event);
+    }
+    const cursor = page.length > events.length ? events.at(-1)?.seq : undefined;
     if (after === undefined) events.reverse();
     return {
       session,
-      events: events.map(({ size: _size, ...event }) => {
-        if (event.kind === "session_created") {
-          return { ...event, payload: { id } };
-        }
-        return event;
-      }),
+      events,
       before: after === undefined ? cursor : undefined,
       nextAfter: after === undefined ? undefined : cursor,
     };
@@ -478,7 +484,7 @@ export class MixedSessions {
     this.invalidateGrants(id);
     const completedMeta = { [MIXED_TURN_META_KEY]: { ...attribution, shareTurn, promptSeq: started.seq } };
     const abort = new AbortController();
-    // Another daemon can revoke a device or replace its token without notifying this process.
+    // Another daemon can revoke a device without notifying this process.
     const checkPairing = () => {
       if (!caller || abort.signal.aborted) return;
       try {

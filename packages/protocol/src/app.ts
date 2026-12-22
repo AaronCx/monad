@@ -4,24 +4,21 @@ import { MachineBackendSchema } from "./app-writing.ts";
 
 /**
  * The app API: what a paired phone speaks to monadd's second listener, and the routes on the master listener
- * that manage it (decision record 0014). The signature format and the six digits live here, with the test
- * vectors in app-vectors.json beside this file, so that the phone's own code is tested against the same bytes.
+ * that manage it (decision record 0014). The text that the phone's approval key signs is here, and the proof and the
+ * seal that carry every request are in app-proof.ts. Both have their test vectors in app-vectors.json beside this file,
+ * so that the phone's own code is tested against the same bytes.
  */
 
 /** First line of every signed text. A new format gets a new name, never a change of this one. */
 export const APP_SIGNATURE_DOMAIN = "monad-app-v1";
-/** What the six digits are computed under. */
-export const PAIR_DIGITS_DOMAIN = "monad-pair-v1";
 export const NONCE_HEADER = "monad-nonce";
 export const SIGNATURE_HEADER = "monad-signature";
 /** Set by `tailscale serve`, which removes any copy the client sent. A filter, never the proof. */
 export const TAILSCALE_LOGIN_HEADER = "tailscale-user-login";
 export const TAILSCALE_FUNNEL_HEADER = "tailscale-funnel-request";
-export const DEVICE_TOKEN_PREFIX = "mnd_";
 export const APP_DEFAULT_PORT = 7332;
 /** The ports Tailscale Funnel can publish. The public address never uses one, so Funnel cannot carry it. */
 export const FUNNEL_PORTS = [443, 8443, 10000] as const;
-export const PAIRING_LINK_PREFIX = "monad-pair://v1?";
 /** Phone-facing routes of this version: what GET /app/v1/machine says it can do. */
 export const APP_CAPABILITIES = [
   "pair-v1",
@@ -86,6 +83,15 @@ export const APP_ERROR_CODES = [
   "mixed_unavailable",
   "mixed_provider_failed",
   "mixed_preview_limit",
+  // Proof on both sides; their statuses and sentences are PROOF_ERRORS.
+  "door_changed",
+  "clock_differs",
+  "request_repeated",
+  "too_many_requests",
+  "device_revoked",
+  "seal_refused",
+  "pairing_expired",
+  "pairing_failed",
   "internal",
 ] as const;
 export const AppErrorCodeSchema = z.enum(APP_ERROR_CODES);
@@ -246,50 +252,6 @@ export const DEVICE_NAME_MAX = 40;
 export const DeviceNameSchema = displayNameSchema(DEVICE_NAME_MAX);
 export const MachineNameSchema = displayNameSchema(64);
 
-// ---------------------------------------------------------------- tokens
-
-const UUID_V7 = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
-const DEVICE_TOKEN = new RegExp(`^${DEVICE_TOKEN_PREFIX}(${UUID_V7})_([A-Za-z0-9_-]{43})$`);
-
-/** "mnd_" + device id + "_" + 32 random bytes as base64url. Only its SHA-256 is ever stored. */
-export function formatDeviceToken(deviceId: string, secret: Uint8Array): string {
-  const token = `${DEVICE_TOKEN_PREFIX}${deviceId}_${toBase64Url(secret)}`;
-  if (secret.length !== 32 || parseDeviceToken(token) === undefined) {
-    throw new Error("a device token needs a v7 device id and 32 bytes");
-  }
-  return token;
-}
-
-/** The device a token names, or undefined when it is not shaped like one. Says nothing about validity. */
-export function parseDeviceToken(token: string): { deviceId: string } | undefined {
-  const match = DEVICE_TOKEN.exec(token);
-  if (!match || fromBase64Url(match[2] as string) === undefined) {
-    return undefined;
-  }
-  return { deviceId: match[1] as string };
-}
-
-// ---------------------------------------------------------------- the six digits
-
-/**
- * The digits the phone shows and the person types on the computer: the first 8 hex digits of
- * SHA-256("monad-pair-v1" 0x00 secret 0x00 publicKey), as a number, modulo 1,000,000, padded to six. secret
- * is the pairing's 32 bytes, publicKey the phone's 65 X9.63 bytes. Someone who took the code first has
- * another key, so other digits; finding a key with the same digits needs the secret, which they have, and a
- * million tries, which the person's single typing does not give them.
- */
-export function pairingDigits(secret: Uint8Array, publicKey: Uint8Array): string {
-  const zero = new Uint8Array([0]);
-  const hash = createHash("sha256")
-    .update(PAIR_DIGITS_DOMAIN)
-    .update(zero)
-    .update(secret)
-    .update(zero)
-    .update(publicKey)
-    .digest("hex");
-  return String(Number.parseInt(hash.slice(0, 8), 16) % 1_000_000).padStart(6, "0");
-}
-
 // ---------------------------------------------------------------- signed requests
 
 /** What a signature covers. `target` is the request's path with its query, exactly as sent. */
@@ -342,26 +304,28 @@ export function appSignedText(fields: SignedRequestFields): string {
   ].join("\n");
 }
 
-// ---------------------------------------------------------------- app.json and the pairing link
+// ---------------------------------------------------------------- app.json
+
+/** One label of a host. An "xn--" label is refused: URL parsers decode it, and do not agree on which are right. */
+const LABEL = "(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+/** The last label begins with a letter, or a parser takes the host for an IPv4 address and writes it another way. */
+const HOST = `(?:${LABEL}\\.)*(?=[a-z])${LABEL}`;
+const ADDRESS = new RegExp(`^https://(${HOST}):([1-9][0-9]{0,4})$`);
 
 /**
- * The public address: an https origin with an explicit port that Funnel cannot use, written exactly as the
- * URL parser prints it (lowercase host, no path, no trailing slash). Its host and port are the only Host the
- * app listener accepts.
+ * The public address: https, a host name in lower case and a port that Funnel cannot use, and nothing behind
+ * them. Its host and port are the only Host the app listener accepts. Every request of a phone signs it as text
+ * (app-proof.ts), so each address has one spelling, and it is the one that a URL parser prints.
  */
 export const AppAddressSchema = z.string().refine(
-  (raw) => {
-    try {
-      const url = new URL(raw);
-      return (
-        url.protocol === "https:" &&
-        url.origin === raw &&
-        url.port !== "" &&
-        !(FUNNEL_PORTS as readonly number[]).includes(Number(url.port))
-      );
-    } catch {
-      return false;
-    }
+  (text) => {
+    const [, host = "", port = ""] = ADDRESS.exec(text) ?? [];
+    return (
+      host !== "" &&
+      host.length <= 253 &&
+      Number(port) <= 65_535 &&
+      !(FUNNEL_PORTS as readonly number[]).includes(Number(port))
+    );
   },
   { error: "expected https://<host>:<port>, with a port other than 443, 8443 and 10000" },
 );
@@ -375,59 +339,7 @@ export const AppConfigSchema = z.strictObject({
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
 
-export interface PairingLink {
-  address: string;
-  pairingId: string;
-  secret: string;
-  machineId: string;
-}
-
-/** What the code shows and the link holds: monad-pair://v1?u=<address>&p=<pairing id>&s=<secret>&m=<machine id>. */
-export function pairingLink(link: PairingLink): string {
-  const query = new URLSearchParams({ u: link.address, p: link.pairingId, s: link.secret, m: link.machineId });
-  return `${PAIRING_LINK_PREFIX}${query}`;
-}
-
-export function parsePairingLink(text: string): PairingLink | undefined {
-  if (!text.startsWith(PAIRING_LINK_PREFIX)) {
-    return undefined;
-  }
-  const query = new URLSearchParams(text.slice(PAIRING_LINK_PREFIX.length));
-  const link = { address: query.get("u"), pairingId: query.get("p"), secret: query.get("s"), machineId: query.get("m") };
-  const valid =
-    AppAddressSchema.safeParse(link.address).success &&
-    PairingIdSchema.safeParse(link.pairingId).success &&
-    Base64Url32Schema.safeParse(link.secret).success &&
-    MachineIdSchema.safeParse(link.machineId).success;
-  return valid ? (link as PairingLink) : undefined;
-}
-
 // ---------------------------------------------------------------- the phone's routes
-
-/** Body of POST /app/v1/pair. */
-export const PairRequestSchema = z.strictObject({
-  pairingId: PairingIdSchema,
-  secret: Base64Url32Schema,
-  name: DeviceNameSchema,
-  publicKey: P256PublicKeySchema,
-  keyKind: KeyKindSchema,
-});
-export type PairRequest = z.input<typeof PairRequestSchema>;
-
-/** Answer of POST /app/v1/pair: the nonce for the first POST /app/v1/pair/token. The digits are not in it. */
-export const PairResponseSchema = z.object({ status: z.literal("requested"), nonce: NonceSchema });
-export type PairResponse = z.infer<typeof PairResponseSchema>;
-
-/** Body of POST /app/v1/pair/token, signed with the pairing id as the subject. */
-export const PairTokenRequestSchema = z.strictObject({ pairingId: PairingIdSchema });
-export type PairTokenRequest = z.infer<typeof PairTokenRequestSchema>;
-
-/** Before the person typed the digits: "waiting" and the nonce for the next try. Then the token, once. */
-export const PairTokenResponseSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("waiting"), nonce: NonceSchema }),
-  z.object({ status: z.literal("paired"), deviceId: DeviceIdSchema, token: z.string() }),
-]);
-export type PairTokenResponse = z.infer<typeof PairTokenResponseSchema>;
 
 /** Answer of POST /app/v1/challenge. */
 export const ChallengeResponseSchema = z.object({ nonce: NonceSchema, expiresInMs: z.int().positive() });
@@ -455,7 +367,7 @@ export type StreamHello = z.infer<typeof StreamHelloSchema>;
 export const PairingStateSchema = z.enum(["open", "requested", "confirmed", "paired", "failed", "expired", "cancelled"]);
 export type PairingState = z.infer<typeof PairingStateSchema>;
 
-/** Answer of POST /v1/app/pairing: what the code and the link need. The digits are never in it. */
+/** Answer of POST /v1/app/pairing: what the code and the link need. No digits are in it. */
 export const OpenPairingResponseSchema = z.object({
   id: PairingIdSchema,
   secret: Base64Url32Schema,
@@ -468,7 +380,7 @@ export const OpenPairingResponseSchema = z.object({
 });
 export type OpenPairingResponse = z.infer<typeof OpenPairingResponseSchema>;
 
-/** Answer of GET /v1/app/pairing/:id and of a confirmation. */
+/** Answer of GET /v1/app/pairing/:id. */
 export const PairingStatusSchema = z.object({
   id: PairingIdSchema,
   state: PairingStateSchema,
@@ -486,6 +398,10 @@ export type PairingStatus = z.infer<typeof PairingStatusSchema>;
 /** Body of POST /v1/app/pairing/:id/confirm: the digits the person typed. */
 export const ConfirmPairingRequestSchema = z.strictObject({ digits: z.string().regex(/^\d{6}$/) });
 export type ConfirmPairingRequest = z.infer<typeof ConfirmPairingRequestSchema>;
+
+/** Its answer, once they fit: `done` is the four digits that the person then types on the phone. No other answer has them. */
+export const ConfirmPairingResponseSchema = PairingStatusSchema.extend({ done: z.string().regex(/^[0-9]{4}$/) });
+export type ConfirmPairingResponse = z.infer<typeof ConfirmPairingResponseSchema>;
 
 export const DeviceSummarySchema = z.object({
   id: DeviceIdSchema,

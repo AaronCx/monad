@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
 import { readAppConfig, SessionStore, writeAppConfig } from "@aaroncx/engine";
-import { type AppEvent, type DaemonInfo, type OpenPairingResponse, parsePairingLink, SessionPageSchema } from "@aaroncx/protocol";
+import { type AppEvent, type DaemonInfo, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionPageSchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { appEvent } from "../src/app/log-stream.ts";
-import { type PhoneEventStream, TestPhone } from "./fixtures/test-phone.ts";
+import { type PhoneEventStream, TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, connectClient, control, initialize, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
@@ -39,9 +39,7 @@ function appPort(): number | undefined {
 /** The same phone at the port of the monadd that runs now, once its app listener is up. */
 async function phoneNow(): Promise<TestPhone> {
   await waitFor(() => appPort() !== undefined, "the app listener of the new monadd");
-  const next = new TestPhone({ baseUrl: `http://127.0.0.1:${appPort()}`, name: phone.name, login: LOGIN });
-  Object.assign(next, { token: phone.token, deviceId: phone.deviceId, link: phone.link });
-  return next;
+  return phone.at(`http://127.0.0.1:${appPort()}`);
 }
 
 async function stopDaemon(): Promise<void> {
@@ -60,15 +58,15 @@ beforeAll(async () => {
   writeAppConfig({ machineId: config?.machineId as string, address: ADDRESS }, join(home, "app.json"));
   const opened = (await (await pairing()).json()) as OpenPairingResponse;
   phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name: "Phone", login: LOGIN });
-  const link = parsePairingLink(opened.link);
-  expect((await phone.pair(link as NonNullable<typeof link>)).status).toBe(200);
+  expect((await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink)).status).toBe(200);
+  expect((await phone.collect()).json).toEqual({ status: "waiting" });
   const confirmed = await fetch(`http://127.0.0.1:${daemon.port}/v1/app/pairing/${opened.id}/confirm`, {
     method: "POST",
     headers,
     body: JSON.stringify({ digits: phone.digits() }),
   });
   expect(confirmed.status).toBe(200);
-  expect((await phone.collectToken()).json?.status).toBe("paired");
+  expect((await phone.collect()).json?.status).toBe("paired");
 }, 60_000);
 
 afterAll(async () => {
@@ -104,7 +102,8 @@ async function readOnce(from: TestPhone, id: string, got: AppEvent[], last: numb
   }
   expect(stream.status).toBe(200);
   if (cutAt !== undefined) {
-    await Promise.race([stream.ended, Bun.sleep(400)]);
+    // It comes: the log is much longer than all the cuts together.
+    await stream.ended;
   } else {
     await waitFor(() => {
       const seen: AppEvent[] = [];

@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
-import { type OpenPairingResponse, parsePairingLink, type Question, sha256Hex } from "@aaroncx/protocol";
+import { type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, type Question, sha256Hex } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
-import { TestPhone } from "../../daemon/test/fixtures/test-phone.ts";
+import { TestPhone } from "../../daemon/test/fixtures/proof-phone.ts";
 import { bootDaemon, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
 
 /**
@@ -99,9 +99,10 @@ beforeAll(async () => {
   writeAppConfig({ machineId: readAppConfig(join(home, "app.json"))?.machineId as string, address: "https://monad-test.example.ts.net:7443" }, join(home, "app.json"));
   const opened = (await master("/v1/app/pairing")) as OpenPairingResponse;
   phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name: "Pocket" });
-  await phone.pair(parsePairingLink(opened.link) as NonNullable<ReturnType<typeof parsePairingLink>>);
+  await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink);
+  expect((await phone.collect()).json).toEqual({ status: "waiting" });
   await master(`/v1/app/pairing/${opened.id}/confirm`, { digits: phone.digits() });
-  await phone.collectToken();
+  expect((await phone.collect()).json.status).toBe("paired");
   const folder = join(root, "app");
   mkdirSync(join(folder, ".git"), { recursive: true });
   projectId = (await master("/v1/projects", { path: folder })).project.id;

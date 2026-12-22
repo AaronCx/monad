@@ -2,9 +2,10 @@
 
 Updated 2026-12-22: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
-every open question and answer it. The phone's general screens, the one for questions among them, are in this source
-tree, and were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands:
-what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
+every open question and answer it. Phone and computer now prove themselves to each other, on the computer's side: the
+app cannot pair with this monadd before it does its part. The phone's general screens, the one for questions among
+them, are in this source tree, and were used on simulators. The R1 brief and the app's brief are the plans; this file
+is where the work stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
 
 # The phone app
@@ -22,6 +23,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a phone and a computer have not answered a question together yet |
+| Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract is merged (PR #68). The computer's side is built on `app/proof-daemon` and not merged yet: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
 | 5 | | not started: model changes, usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -124,6 +126,78 @@ The live acceptance was not run, and nothing was run on Windows.
 After the few more points, in the same way: lint and typecheck pass, all 118 test files of the checks, the engine and the
 command line, with three of the daemon's that run checks, pass on bun 1.3.10, and the 6 that these points changed on
 1.3.14. Neither the live acceptance nor anything on Windows was run.
+
+## Proof on both sides: the computer's side
+
+Built 2026-12-22 on `app/proof-daemon`. Whoever held the app port while monadd's door was down got a phone's token, its
+messages and its searches, and could answer in monadd's place. Now every request is signed by a key of the phone, every
+answer and stream by a key of the computer, and what both say is sealed. There is no token any more, and no time in
+which both ways work. Decision record 0014, section "Proof on both sides", has the design, who may do what, what it
+does not solve, and what Bun does that made some of it harder. The milestones below tell of the token as it was then.
+
+### Gates
+
+Measured on the development Mac, one test file at a time, beside other work.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 419 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/protocol`, `packages/engine`, `apps/cli` and `apps/daemon`, and the native loop's of `packages/backends`, Bun 1.3.10 | 2,348 pass, 12 skip, 0 fail (119 files) |
+| every test file of `packages/protocol` and `apps/daemon`, and `device-pair` of `apps/cli`, Bun 1.3.14 | 1,078 pass, 1 skip, 0 fail (38 files) |
+
+### What landed
+
+- The engine: `app-keys.json` with the computer's two keys (`app-keys.ts`); a device's row with two public keys, the
+  computer's keys that it knows and its pairing (`devices.ts`); pages of a log of 32 MiB at most (`pages.ts`);
+  `app.json` takes only an address that the proof can sign, and `monad device expose` puts another one right.
+- The door (`apps/daemon/src/app/`): the claim of a request, the memory of its number and the seal of its body
+  (`proof.ts`); every answer, signed and sealed, through one object (`reply.ts`); streams whose first event is the
+  proof and whose events are sealed one by one (`stream.ts`); the pairing with a number from each side and two codes
+  (`pairing.ts`); twelve checks in one order (`server.ts`). A refusal of a known phone lets its body finish, and a
+  phone that is revoked hears it.
+- `GET /app/v1/search` is a `POST`. A phone's cancel can name the turn that it means.
+- The command line: the link has the computer's keys, so its code is larger; `monad device pair` shows four digits for
+  the phone once the six fitted, and says what to do on the phone when a pairing ends without one; `expose` refuses a
+  name that no phone takes before it publishes anything.
+- A native session whose folder monad cannot place refuses a call instead of ending the turn with an error.
+- Gone: the token and its hash, the link of version 1 and its digits, the search as a `GET`, and the test phone that
+  spoke them.
+
+### How it was verified
+
+- By the tests that decision record 0014 names ("The rules that tests hold"): with a phone that makes every check of the
+  contract, and with somebody in between, against a real monadd. All in test mode or over loopback, with software keys.
+- Two agents that did not write the parts read and attacked them before the listener used them, and two more the whole,
+  as the listener uses it now. They found no way in; what they found beside that is settled in the code or its tests. In
+  the whole that was: a revoked phone that did not read kept its connections, a `HEAD` got a signed answer without a
+  body, `monad device pair` showed the link of an older monadd, and ended when monadd did not answer once while the
+  pairing went on, a phone that asked before its device was made could hear that the pairing failed, and some rules had
+  no test. One more read all of it after that: a revoked phone still kept the connections whose answer the system's
+  buffers had taken, and that a phone may take an answer slowly had no test.
+
+### What a user of monad will notice
+
+- The code of `monad device pair` is larger: 69 columns and 35 lines, or 65 and 33 in a narrower window. In a smaller
+  one the link alone is printed.
+- After the six digits of the phone come four of the computer, to be typed on the phone.
+- An address in `app.json` that does not end in `.ts.net` is refused; `monad device expose` sets a right one.
+- A phone that was paired with a token is taken off the list when monadd starts, with a line in the audit.
+- `$MONAD_HOME/app-keys.json` appears with the first pairing. Without it every phone has to pair again.
+- The monadd that runs during an update goes on as it was. `monad device pair` does not show its code, which no phone
+  takes, and says to run `monad daemon stop` first; the next command starts the new one.
+
+### Limits that remain
+
+- The app in `ios/` does not speak the proof, so it has not been paired with this monadd, neither on a simulator nor on
+  a phone. Nothing went through the real `tailscale serve`.
+- On Windows the daemon's tests ran on Bun 1.3.14 only. Windows takes a large answer whole although nobody reads it, so
+  answers go out in pieces (decision record 0014 has the numbers).
+- `app-vectors.json` still has the "digits" and "tokens" of before, because the app's Swift tests read them. They go
+  with the app's change.
+- The key file is made with a hard link; a state directory on a file system without them was not tried.
+- What part 2 of the agreement with the app's side has (whole lines on a card, what a question came before, the hold and
+  release of a queue, the harness and permission modes) is a pull request of its own.
 
 ## Milestone 4: questions from anywhere
 
@@ -297,7 +371,7 @@ nobody answered it, no longer that it was cancelled here. Nothing else, until th
   it, and not what monad could not read.
 - Where a file is, is looked up for the changes and places of a call, not for a path inside a command or among the
   arguments of an MCP tool. Between a yes and the write of Claude's tool nobody looks again.
-- Never run on Windows or Linux; CI will tell.
+- On Windows and Linux only CI has run it (PR #64, green on both).
 - A phone that is not on the network hears of nothing: notifications are milestones 6 and 9.
 - A card has no field for arguments, so those of an MCP tool are its `command`, as JSON, and those beside a command are
   in its `title`. A `Write` over an existing file shows the new text only, as the agent sends it.
@@ -682,13 +756,13 @@ is open for milestone 10, whose bar is a conversation of 20,000 rows.
 
 ## Milestone 2: the door and the keys
 
-Built 2026-12-16 and reviewed the same day by two agents that did not write it; merged as PR #51. monadd has
-a second listener for phones, on loopback,
-with six routes of its own and nothing of the master listener; a phone pairs with a QR code and six
-digits the person types on the computer, gets a token of its own, and signs with a key of its own
-what changes the computer. `monad device` pairs, lists, revokes and publishes the door with
-`tailscale serve`. Decision record 0014 has the design as built, its departures from the brief's
-contract, and what it does not protect against.
+Built 2026-12-16 and reviewed the same day by two agents that did not write it; merged as PR #51. The token, the
+link and the digits of this milestone were replaced on 2026-12-22 ("Proof on both sides", above); this section
+tells how it was then. monadd has a second listener for phones, on loopback, with six routes of its own and nothing of
+the master listener; a phone pairs with a QR code and six digits the person types on the computer, gets a token of its
+own, and signs with a key of its own what changes the computer. `monad device` pairs, lists, revokes and publishes the
+door with `tailscale serve`. Decision record 0014 has the design as built, its departures from the brief's contract,
+and what it does not protect against.
 
 ### Gates
 
@@ -788,8 +862,8 @@ The contract's departures are in decision record 0014, each with its reason. In 
 New: `packages/protocol/test/app.test.ts`, `packages/engine/test/devices.test.ts`, `app-config.test.ts`,
 `master-guard.test.ts`, `apps/daemon/test/app-units.test.ts`, `app-pairing.test.ts`, `app-server.test.ts`,
 `app-door.test.ts`, `apps/cli/test/qr.test.ts`, `device-expose.test.ts`, `device-pair.test.ts`. Decision
-record 0014 says what each covers. The test phone (`apps/daemon/test/fixtures/test-phone.ts`) and the fake
-tailscale (`apps/cli/test/fixtures/fake-tailscale.ts`) are for later milestones too.
+record 0014 says what each covers. The fake tailscale (`apps/cli/test/fixtures/fake-tailscale.ts`) is for later
+milestones too; the test phone was replaced by `apps/daemon/test/fixtures/proof-phone.ts`.
 
 ### The review
 
@@ -823,7 +897,7 @@ acted on, and every fix came with a test that failed before it.
 
 | Milestone | Finding |
 |---|---|
-| Still open, was 3a; before 6b ships a build | The phone does not authenticate monadd: whatever holds the app port while monadd's door is down (stopped, starting, or the port taken) gets a phone's token. Decided on 2026-12-21, on both sides: record 0014, "Proof on both sides". Every request, answer and stream is signed and sealed, by keys that both sides get at the pairing, and there is no token any more. Built are its bytes and their examples (`packages/protocol/src/app-proof.ts`), not yet monadd's side or the phone's; no phone is paired before both are. |
+| Was 3a; done on the computer's side, 2026-12-22 | The phone does not authenticate monadd: whatever holds the app port while monadd's door is down (stopped, starting, or the port taken) gets a phone's token. There is no token any more, and both sides prove themselves ("Proof on both sides", above). The app's side is open, and no phone is paired before it is there. |
 | 3a, done | The route table matched exact paths only. It now has typed path parameters, PATCH, query schemas and a cap per kind of stream, with tests for `%2F`, `..` and empty segments (`app-units.test.ts`, `app-reading.test.ts`). |
 | 6b, with `monad daemon install` | `monad device expose` for a monadd started with another `--app-port` forwards to 7332, because `monadd.json` names `appPort` only while the door listens, which it never does before the first pairing. `expose --app-port N` is the way meanwhile. |
 | 6b, with the simulator's harness | The refusal of test mode in the default state directory follows `HOME`: Bun's `os.userInfo().homedir` follows it too (measured), so the reviewer's fix does not work under Bun. Needs the user database (`getent`, `dscl`) or another rule. Decision record 0014 says so. |

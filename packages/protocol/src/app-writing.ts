@@ -75,8 +75,15 @@ export type PromptState = z.infer<typeof PromptStateSchema>;
 export const PromptReceiptSchema = z.strictObject({ id: PromptIdSchema, state: PromptStateSchema });
 export type PromptReceipt = z.infer<typeof PromptReceiptSchema>;
 
-/** The body of POST /app/v1/sessions/:id/cancel and /close: nothing, as an empty object. */
+/** The body of POST /app/v1/sessions/:id/close: nothing, as an empty object. */
 export const EmptyBodySchema = z.strictObject({});
+
+/**
+ * The body of POST /app/v1/sessions/:id/cancel. `promptSeq` is the number in the log of the prompt whose turn is meant:
+ * then no other turn ends, and the request is safe to repeat. Without it whatever runs ends.
+ */
+export const CancelTurnSchema = z.strictObject({ promptSeq: z.int().positive().optional() });
+export type CancelTurn = z.infer<typeof CancelTurnSchema>;
 
 // ---------------------------------------------------------------- the queue
 

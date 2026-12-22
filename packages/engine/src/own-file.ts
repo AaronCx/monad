@@ -1,4 +1,5 @@
-import { chmodSync, fstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, closeSync, fstatSync, fsyncSync, linkSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isPathInside } from "./containment.ts";
 
@@ -10,8 +11,8 @@ const warnedOutsideProfile = new Set<string>();
  * writable by its group or by others. What is judged is the open file `fd`, not the path, so a swap after
  * the check changes nothing. win32 has no mode bits: there the user profile is the boundary, and a file
  * outside it gets a warning naming `who`, once per path and process. Returns the mode, for a caller with a
- * stricter rule of its own (providers.json also refuses a key that others can read). `fstat` and `platform`
- * are injectable for tests.
+ * stricter rule of its own (providers.json and app-keys.json also refuse a key that others can read). `fstat`
+ * and `platform` are injectable for tests.
  */
 export function checkOwnFile(
   fd: number,
@@ -50,5 +51,34 @@ export function replaceOwnFile(path: string, text: string): void {
   } catch (error) {
     rmSync(temporary, { force: true });
     throw error;
+  }
+}
+
+/**
+ * Makes a file of monad's state, 0600, and never touches one that is there: false then, also when another process made
+ * it at the same moment. The whole text is on the disk before the file gets its name, so a reader finds all of it or no
+ * file, and a power cut leaves no half of it. The directory must exist.
+ */
+export function createOwnFile(path: string, text: string): boolean {
+  // Not named after the process, as two containers with one state directory can both be process 7.
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    const fd = openSync(temporary, "wx", 0o600);
+    try {
+      writeFileSync(fd, text);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    // Unlike a rename, a second name is refused where there is a file or a link already.
+    linkSync(temporary, path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      return false;
+    }
+    throw error;
+  } finally {
+    rmSync(temporary, { force: true });
   }
 }

@@ -13,6 +13,7 @@ import {
   settledBy,
 } from "@aaroncx/engine";
 import {
+  ANSWER_MAX_BYTES,
   type Answer,
   type AnswerReceipt,
   type AppErrorCode,
@@ -26,8 +27,11 @@ import { DeviceLimiter } from "./limiter.ts";
 import type { NonceBook } from "./nonces.ts";
 import { no, type Outcome, ok } from "./writing.ts";
 
-/** Rows of one device within a minute about answers that were refused before they were read: a token alone can send those. */
+/** Rows of one device within a minute about answers that were refused before they were read: those need no signature of the approval key that holds. */
 const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
+
+/** As long as every number that NonceBook gives, for the size of a question that has none yet. */
+const NONCE_LENGTH = 43;
 
 export interface AppQuestionsOptions {
   manager: SessionManager;
@@ -66,9 +70,9 @@ export class AppQuestions {
     return made;
   }
 
-  /** An open question as a device gets it, with a number of its own for it; undefined once it is settled. */
-  forDevice(key: string, deviceId: string): Question | undefined {
-    const { manager, nonces } = this.options;
+  /** An open question as every device gets it, but for its number; undefined once it is settled. */
+  private shown(key: string): Omit<Question, "nonce"> | undefined {
+    const { manager } = this.options;
     const question = manager.question(key);
     const record = question && manager.get(question.sessionId);
     if (!question || !record) {
@@ -81,13 +85,35 @@ export class AppQuestions {
       seq: question.seq,
       askedAt: question.askedAt,
       card: this.cardOf(question, record.cwd).text,
-      nonce: nonces.issue(deviceId, key),
     };
   }
 
-  /** GET /app/v1/permissions. */
+  /** An open question as a device gets it, with a number of its own for it; undefined once it is settled. */
+  forDevice(key: string, deviceId: string): Question | undefined {
+    const shown = this.shown(key);
+    return shown && { ...shown, nonce: this.options.nonces.issue(deviceId, key) };
+  }
+
+  /**
+   * GET /app/v1/permissions: as many as an answer can hold, from the oldest on, and only they get a number. It does
+   * not say that there are more: the machine stream sends every open question when it opens, one by one.
+   */
   list(deviceId: string): QuestionList {
-    return { questions: this.open().flatMap((key) => this.forDevice(key, deviceId) ?? []) };
+    const questions: Question[] = [];
+    let room = ANSWER_MAX_BYTES - Buffer.byteLength(JSON.stringify({ questions }));
+    for (const key of this.open()) {
+      const shown = this.shown(key);
+      if (!shown) {
+        continue;
+      }
+      // With the comma behind it.
+      room -= Buffer.byteLength(JSON.stringify({ ...shown, nonce: "-".repeat(NONCE_LENGTH) })) + 1;
+      if (room < 0) {
+        break;
+      }
+      questions.push({ ...shown, nonce: this.options.nonces.issue(deviceId, key) });
+    }
+    return { questions };
   }
 
   /** Whether an answer to this question can still say something: it waits, or was settled lately. */

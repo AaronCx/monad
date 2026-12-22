@@ -159,7 +159,7 @@ found in the checkout or in `$MONAD_HOME/vendor` and never through the working d
 Decision records 0005, 0007 and 0009.
 
 A native session has no second process to contain: its tools run inside monadd. So its file tools
-refuse monad's state directory (the token, `providers.json`, the database) and device files in
+refuse monad's state directory (the token, the keys for phones, `providers.json`, the database) and device files in
 every mode, before any question; its shell gets a short list of variables and no credential, and
 in an untrusted session the same git settings as an untrusted vendor; and it loads nothing from
 the worktree, at any trust level. Every call it makes goes through the session's policy, and in a
@@ -364,47 +364,59 @@ Replay reads the status and its events in one SQLite snapshot.
 
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
-listener is never published. The app listener runs only while a pairing is open or a device is paired,
-and has twenty standard routes under `/app/v1` (pair, collect the token, a nonce, the machine, the machine
-stream, remove itself, since milestone 3a the sessions, their marks, a session's log in pages or as a
-stream, and the search, since milestone 3b the registered folders, a start, a message, the queue, cancel and
-close, and since milestone 4 the open questions and the answer to one); nothing of the master listener exists on it, and everything else is 404. A request to
-switch protocols (Upgrade) or for a tunnel (CONNECT) is cut on both listeners. Every other request
-meets the same filters first (Host exactly the saved address, no browser headers, no Funnel, a Tailscale
-login), then the device token, then a signature where the route declares one. A phone holds a token of
-its own, of which monad keeps only the SHA-256 (`DeviceStore`, tables `app_devices` and `app_audit` in
-monad's database), and a P-256 key that signs what changes the computer. `$MONAD_HOME/app.json` holds the
-machine id and the public address. The master listener gained the `/v1/app` routes that open and confirm
-a pairing and list and revoke devices, and a check of its own before the token: Host must be `127.0.0.1`,
-`localhost` or `[::1]` with its port, and a request with `Origin` or `Sec-Fetch-Site` is refused. Pairing,
-the token, the signed text, `MONAD_APP_TEST=1` (the test mode, refused in the default state directory) and
-what this does not protect against are in decision record 0014.
+listener is never published. The app listener runs only while a pairing is open, a minute longer when one ended without
+a device, and while a device is paired, and has twenty standard routes under `/app/v1` (the two requests of a pairing,
+a nonce, the machine, the machine stream, remove itself, since milestone 3a the sessions, their marks, a session's log
+in pages or as a stream, and the search, since milestone 3b the registered folders, a start, a message, the queue,
+cancel and close, and since milestone 4 the open questions and the answer to one); nothing of the master listener
+exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
+(Upgrade) or for a tunnel (CONNECT) is cut on both listeners.
+
+Phone and computer prove themselves to each other, and there is no token. A phone makes two P-256 keys for each pairing:
+a request key, which signs every request, and an approval key behind the fingerprint, which besides signs what changes
+the computer. monadd has two of its own, made at the first pairing: one signs every answer, the other makes, with a
+one-off key of the phone, the AES keys that seal the bodies of both. The phone knows them from the pairing's link. So a
+program that holds the app port while monadd is down can read nothing, use nothing again and answer nothing. Every
+request goes one way through `server.ts`: the filters (Host exactly the saved address, no browser headers, no Funnel, a
+Tailscale login), the seven headers and whose they are, the proof over them, and then, with answers that are signed and
+sealed from here on, the door, a revocation, the clock, the number that makes a request good once, the login, the body
+and its seal, and only then the route, its query, the approval key's signature where the route declares one, and the
+handler. A handler answers through one object (`Reply` in `reply.ts`), which seals and signs.
+
+`DeviceStore` (tables `app_devices` and `app_audit` in monad's database) keeps the public keys of each phone and none of
+its secrets. `$MONAD_HOME/app.json` holds the machine id and the public address, `$MONAD_HOME/app-keys.json` (0600) the
+machine's two private keys: without that file every phone has to pair again, and it does not belong in a backup. The
+master listener gained the `/v1/app` routes that open and confirm a pairing and list and revoke devices, and a check of
+its own before the token: Host must be `127.0.0.1`, `localhost` or `[::1]` with its port, and a request with `Origin`
+or `Sec-Fetch-Site` is refused. Pairing, the texts that are signed and sealed, `MONAD_APP_TEST=1` (the test mode,
+refused in the default state directory) and what this does not protect against are in decision record 0014. The app in
+`ios/` does not speak the proof yet and cannot pair with this monadd before it does.
 
 Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine>.<tailnet>.ts.net:7443`:
 
-- `POST /app/v1/pair` and `POST /app/v1/pair/token` (the second signed by the phone's key), only while a
-  pairing is live;
-- `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`, with the
-  device token;
-- with the device token too, what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=`
-  (summaries, newest activity first, at most 100 a page), `GET /app/v1/sessions/<id>` (one summary),
-  `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
-  `archived`), `GET /app/v1/sessions/<id>/events?before=<seq|end>&limit=` (a page, the words of a message
-  joined, starting where a turn does), `GET /app/v1/sessions/<id>/events?after=<seq>` (every event after it,
-  then live, one `event: live` between the two, as `text/event-stream`), `GET /app/v1/search?q=&limit=`. The
-  machine stream says `hello`, then a `session` for each session that is not archived and whenever one
-  changes, `session-gone`, since milestone 3b a `queue` whenever the queue of a session changes, and since
-  milestone 4 a `question` for every one that waits and as each is asked, and `question-settled` with who did;
-- what a phone writes (milestone 3b), with the device token: `GET /app/v1/projects` (the registered folders,
-  without their paths), `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy or a plain
-  chat; Claude or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message
-  with an id of the phone's making, signed when the session is in fix mode at that moment), `GET` and `DELETE
-  /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` and `/close`. With the
-  `queue-signatures-v1` capability, only the queue GET accepts `?signatures=true` to include each waiting
-  message's stored signature flag. The machine stream's queue events still carry only the session id,
-  hold flag, message ids and times. A phone writes only where `Projects.writable` permits it at the time
-  of each write, in a registered folder, a copy monadd made of one,
-  or a chat's folder (`packages/engine/src/projects.ts`). A cancel too, and ten a minute for one device;
+- `POST /app/v1/pair` (the secret of the pairing, the phone's two public keys, the hash of a random number) and
+  `POST /app/v1/pair/token` (that number; the answer is `waiting`, `confirmed` with a nonce once the person typed the
+  phone's six digits on the computer, and `paired` once the approval key signed);
+- `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`;
+- what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=` (summaries, newest activity first,
+  at most 100 a page), `GET /app/v1/sessions/<id>` (one summary), `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
+  `archived`), `GET /app/v1/sessions/<id>/events?before=<seq|end>&limit=` (a page, the words of a message joined,
+  starting where a turn does), `GET /app/v1/sessions/<id>/events?after=<seq>` (every event after it, then live, one
+  `event: live` between the two, as `text/event-stream`), `POST /app/v1/search` (`q`, `limit`). A page, a list and one
+  event hold at most 32 MiB, which is what a phone reads. The machine stream says `hello`, then a `session` for each
+  session that is not archived and whenever one changes, `session-gone`, since milestone 3b a `queue` whenever the
+  queue of a session changes, and since milestone 4 a `question` for every one that waits and as each is asked, and
+  `question-settled` with who did;
+- what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths),
+  `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy or a plain chat; Claude or a native
+  backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the phone's
+  making, signed when the session is in fix mode at that moment), `GET` and
+  `DELETE /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` (`{}`, or `promptSeq` for
+  that turn and no other) and `/close`. With the `queue-signatures-v1` capability, only the queue GET accepts
+  `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events still
+  carry only the session id, hold flag, message ids and times. A phone writes only where `Projects.writable` permits it
+  at the time of each write, in a registered folder, a copy monadd made of one, or a chat's folder
+  (`packages/engine/src/projects.ts`). A cancel too, and ten a minute for one device;
 - the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a
@@ -427,13 +439,13 @@ than 1 MiB waits is cut off and comes back by number. The streams follow session
 `SessionManager.watch`, which is never a client: never asked a question, never handed a held one. Decision
 record 0014 has the rules, "Reading".
 
-The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE
-/v1/app/pairing/<id>`, `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`), `GET /v1/app/devices`,
-`DELETE /v1/app/devices/<id>`, and since milestone 3b `GET` and `POST /v1/projects` and `DELETE
-/v1/projects/<id>` (`apps/daemon/src/project-control.ts`), which only the computer calls. The schemas of both are
-in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, with the test vectors for the phone in `app-vectors.json`.
-How both sides are to prove themselves, which replaces the token, is decided and not built. Its bytes are in
-`app-proof.ts`, its examples under `proof` in `app-vectors.json`, and record 0014 has the rules, "Proof on both sides".
+The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE /v1/app/pairing/<id>`,
+`POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`; when they fit, the answer has the four digits that the person
+types on the phone), `GET /v1/app/devices`, `DELETE /v1/app/devices/<id>`, and since milestone 3b `GET` and
+`POST /v1/projects` and `DELETE /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), which only the computer calls.
+The schemas of both are in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, the
+bytes of the proof and of the seal in `app-proof.ts`, with test vectors for the phone in `app-vectors.json`. Record 0014
+has the rules, "Proof on both sides".
 
 The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
 message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
@@ -452,23 +464,25 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
 
 - `monad device expose [--yes] [--app-port N]` (`expose.ts`, `tailscale.ts`) finds `tailscale`
   (`MONAD_TAILSCALE_BIN`, PATH, the macOS app's binary, `%ProgramFiles%\Tailscale\tailscale.exe`), reads
-  the machine's DNS name from `tailscale status --json`, refuses when Tailscale is not running, when the
-  tailnet gives no HTTPS certificates (and says where to switch them on), when Funnel is on for port 7443
-  or the port serves something else (`tailscale serve status --json`). It says that the certificate puts the
-  machine's name in the public certificate logs for good and that only devices of the same tailnet can
-  connect, asks, prints and runs `tailscale serve --bg --https=7443 http://127.0.0.1:<app port>` (7443 is
-  a port Funnel cannot use), writes the address into `app.json`, and fetches it once, because the first
+  the machine's DNS name from `tailscale status --json`, refuses when Tailscale is not running, when that name does not
+  end in `.ts.net`, which is all that a phone takes, when the tailnet gives no HTTPS certificates (and says where to
+  switch them on), when Funnel is on for port 7443 or the port serves something else (`tailscale serve status --json`).
+  It says that the certificate puts the machine's name in the public certificate logs for good and that only devices of
+  the same tailnet can connect, asks, prints and runs `tailscale serve --bg --https=7443 http://127.0.0.1:<app port>`
+  (7443 is a port Funnel cannot use), writes the address into `app.json`, and fetches it once, because the first
   connection waits for the certificate. The app port is `--app-port`, else the one in `monadd.json`, else
   7332. `monad device unexpose` runs `tailscale serve --https=7443 off` when the port forwards to
   127.0.0.1, leaves any other serve alone, and removes the address.
 - `monad device pair [--name <text>]` (`pair.ts`) needs a terminal on stdin and stdout. It opens a
   pairing, draws the link as a QR code (`qr.ts`, byte mode, level L or M; `qr-terminal.ts`, half blocks,
-  black on white from the fixed part of the 256-colour palette, about 61 columns for a typical link, a
+  black on white from the fixed part of the 256-colour palette, 69 columns and 35 lines for a typical link, a
   narrower quiet zone or the link alone in a narrower window), prints the link under it and the minutes
   left, and reads the pairing's state every second. When a phone has asked it shows the phone's name and
-  asks for the six digits the phone shows; it never shows digits itself. Ctrl-C cancels the pairing. Exit
-  0 when paired, 1 when the pairing failed, 130 when it was cancelled. `--name` sets the name the phone
-  shows for this computer, in `app.json`.
+  asks for the six digits the phone shows, which it never shows itself. Digits that come before the phone is ready cost
+  no try. Once they fit it shows four others, for the person to type on the phone, and leaves them there until the
+  phone is paired or the pairing ends. When it ends without a device it says what to do on the phone. Ctrl-C cancels
+  the pairing. Exit 0 when paired, 1 when the pairing failed, 130 when it was cancelled. `--name` sets the name the
+  phone shows for this computer, in `app.json`.
 - `monad device list` and `monad device revoke <name or id>`; a name two phones share is asked about,
   or refused without a terminal.
 - `monad project add <folder> [--name <text>]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
@@ -546,8 +560,8 @@ monad runs on macOS, Linux and Windows. Where the OSes differ:
   pid still alive gets a short grace to exit; after that it is never signalled, because the
   pid may have been reused by an unrelated process, and nothing is removed. Discovery files
   are only removed while they still name the stopped pid.
-- **File permissions.** The token, `monadd.json` and `monadd.pid` are written with mode 0600,
-  and the state directory, its `logs/`, the database's directory and the per-repository
+- **File permissions.** The token, the keys for phones (`app-keys.json`), `monadd.json` and `monadd.pid` are written with
+  mode 0600, and the state directory, its `logs/`, the database's directory and the per-repository
   directories under `worktrees/` are created 0700. Those modes mean something on POSIX only. On Windows a mode can only set
   the read-only attribute, so monad relies on the ACL the files inherit from the per-user
   profile directory (`%USERPROFILE%\.monad` by default), which admits the user, SYSTEM and

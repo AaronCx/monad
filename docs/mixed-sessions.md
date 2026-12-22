@@ -236,7 +236,7 @@ The app retries reads only. Stop targets the specific running turn. The host aud
 signed starts, submissions and stops by device, session and applicable prompt number.
 It keeps the text in the transcript and out of the device audit.
 
-Revocation or token replacement invalidates outstanding approvals. The daemon checks
+Revocation invalidates outstanding approvals. The daemon checks
 authorization again before dispatch and before accepting a reply. A request that already
 reached a provider may still run there. If the computer refuses the pairing, the app hides
 the session. Check the original Tailscale login and retry that pairing before removing it.
