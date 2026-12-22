@@ -452,9 +452,9 @@ Measured on the development Mac, beside other work.
 
 - Not tried: a real iPhone, a real key in the Secure Enclave while the phone is locked, the camera with this code, and a
   real `tailscale serve` in between.
-- When the only paired phone is revoked, monadd closes its door. That phone then reads that the computer cannot be reached,
-  or that monadd does not answer there, and not that it was removed. It hears of it when the door opens for the next
-  pairing.
+- When the only paired phone is revoked, monadd closes its door. That phone hears that it was removed only when it asks
+  something at that moment, as it can with the app open. Otherwise it reads that the computer cannot be reached, or that
+  monadd does not answer there, and hears of the removal when the door opens for the next pairing.
 - Nothing in CI runs the app's code against a real monadd. Each side is tested with the shared examples and with a stand-in
   for the other.
 - The fixes of the last two readings had no other reader.

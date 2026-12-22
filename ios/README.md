@@ -63,8 +63,9 @@ it is there. If you scan another code then, take that entry off with `monad devi
 
 After a removal and with a lost key only a new pairing helps. In the other cases the phone keeps the pairing and
 tries again. Where it cannot know whether something that you sent arrived, it says that. When you revoke the only
-phone that is paired, `monadd` stops listening for phones. That phone then says that the computer cannot be
-reached, or that `monadd` does not answer there, and not that it was removed.
+phone that is paired, `monadd` stops listening for phones. That phone hears that it was removed only when it asks
+something at that moment, as it can with the app open. Otherwise it says that the computer cannot be reached, or
+that `monadd` does not answer there.
 
 ## Ordinary coding sessions
 
