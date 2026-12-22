@@ -69,6 +69,46 @@ private actor StartTransport: Transport {
     }
 }
 
+/// Answers the starts one after the other with these, and then as the computer does.
+private actor Replies: Transport {
+    enum Reply: Sendable { case lost, refused(Int, String) }
+
+    private let host: FakeMachine
+    private var replies: [Reply]
+
+    init(_ host: FakeMachine, _ replies: Reply...) { (self.host, self.replies) = (host, replies) }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard request.httpMethod == "POST", request.url?.path() == "/app/v1/sessions", !replies.isEmpty else { return try await host.send(request) }
+        switch replies.removeFirst() {
+        case .lost:
+            _ = try await host.send(request)
+            throw URLError(.networkConnectionLost)
+        case .refused(let status, let code):
+            let body = Data(#"{"error":{"code":"\#(code)","message":"The computer said why"}}"#.utf8)
+            return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
+    }
+
+    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await host.open(request) }
+}
+
+/// A person who can cancel Face ID.
+@MainActor private final class Finger { var isAway = false }
+
+private struct AskingKey: DeviceKey {
+    struct Cancelled: Error {}
+    let key: SoftwareKey
+    let finger: Finger
+    var publicKey: Data { key.publicKey }
+    var kind: String { key.kind }
+
+    func signature(for data: Data, reason: String) async throws -> Data {
+        if await finger.isAway { throw Cancelled() }
+        return try await key.signature(for: data, reason: reason)
+    }
+}
+
 @MainActor @Suite struct OrdinaryStartTests {
     enum Edit: CaseIterable, Sendable { case copy, mode, model, backend, project, effort, prompt }
 
@@ -164,6 +204,97 @@ private actor StartTransport: Transport {
         #expect(retry.prompt.id != attempts[0].start.prompt.id)
         retry.prompt.id = attempts[0].start.prompt.id
         #expect(retry == attempts[0].start)
+        await app.end()
+    }
+
+    private static let unsure = "It may have started all the same. Check the list of sessions."
+    private static let earlier = "An earlier try may have started a session. Check the list of sessions."
+
+    /// Ready to start a session on Studio, which answers with these first.
+    private func ready(_ studio: FakeMachine, _ replies: Replies, _ finger: Finger = Finger()) async throws -> (app: AppModel, new: NewSessionModel) {
+        await studio.set(projects: [Project(id: "atlas", name: "atlas")])
+        var phone = environment([studio])
+        phone.transport = { replies }
+        phone.key = { AskingKey(key: try SoftwareKey(rawRepresentation: $0), finger: finger) }
+        let app = AppModel(phone)
+        await app.load()
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        await app.machines[0].refresh()
+        let new = NewSessionModel(app)
+        await new.load()
+        new.text = "Remove the old migrations"
+        new.isFix = true
+        return (app, new)
+    }
+
+    /// It runs there, and only the reply was lost. Whoever reads that nothing was sent would start a second one.
+    @Test(arguments: [false, true]) func aStartThatMayHaveWorkedIsNotForgotten(isEdited: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let finger = Finger()
+        let (app, new) = try await ready(studio, Replies(studio, .lost), finger)
+        #expect(await new.start() == nil)
+        #expect(await studio.requests.count { $0 == "POST /sessions" } == 1)
+        #expect(new.problem == "Studio cannot be reached. Is it awake, and is Tailscale on here and there? \(Self.unsure)")
+        if isEdited {
+            new.text = "Remove all old migrations"
+            #expect(new.problem?.hasSuffix(Self.unsure) == true)
+        }
+        finger.isAway = true
+        #expect(await new.start() == nil)
+        #expect(new.problem == "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions.")
+        finger.isAway = false
+        #expect(await new.start() != nil && new.problem == nil)
+        await app.end()
+    }
+
+    @Test func aStartThatWasNotConfirmedWasNotSent() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let finger = Finger()
+        let (app, new) = try await ready(studio, Replies(studio), finger)
+        finger.isAway = true
+        #expect(await new.start() == nil)
+        #expect(new.problem == "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again.")
+        await app.end()
+    }
+
+    /// What the computer says about one start says nothing about an earlier one.
+    @Test func aRefusalOfAnotherStartDoesNotSettleTheFirst() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, new) = try await ready(studio, Replies(studio, .lost, .refused(502, "start_failed"), .refused(429, "busy")))
+        #expect(await new.start() == nil)
+        new.text = "Remove all old migrations"
+        for _ in 0..<2 {
+            #expect(await new.start() == nil)
+            #expect(new.problem == "The computer said why. \(Self.earlier)")
+        }
+        await app.end()
+    }
+
+    /// The computer records some refusals, and then it did not start. After any other fault there nobody knows.
+    @Test func theSameStartCanBeSettledByARecordedRefusal() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, new) = try await ready(studio, Replies(studio, .refused(500, "internal"), .refused(502, "start_failed"), .refused(400, "invalid_request")))
+        #expect(await new.start() == nil)
+        #expect(new.problem == "The computer said why. \(Self.unsure)")
+        for _ in 0..<2 {
+            #expect(await new.start() == nil)
+            #expect(new.problem == "The computer said why")
+        }
+        await app.end()
+    }
+
+    /// On another computer it would be a second one too.
+    @Test func anotherComputerDoesNotHideThatOneMayHaveStarted() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let transport = StartTransport([studio, tower])
+        let app = try await pairedApp([studio, tower], transport: transport)
+        let new = NewSessionModel(app, machine: app.machine(studio.id))
+        await new.load()
+        new.text = "Try this"
+        #expect(await new.start() == nil)
+        new.machine = app.machine(tower.id)
+        #expect(new.problem == Self.earlier)
         await app.end()
     }
 

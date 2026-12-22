@@ -567,7 +567,7 @@ public final class MachineModel: Identifiable {
     }
 
     /// The words of monadd itself end without a full stop.
-    private static func sentence(_ words: String) -> String { words.hasSuffix(".") || words.hasSuffix("?") ? words : "\(words)." }
+    static func sentence(_ words: String) -> String { words.hasSuffix(".") || words.hasSuffix("?") ? words : "\(words)." }
 
     /// What was sent can have done its work, although no answer came or none that says so.
     private static func mayHaveArrived(_ failure: MachineFailure) -> Bool {

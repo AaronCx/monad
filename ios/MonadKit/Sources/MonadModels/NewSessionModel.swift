@@ -28,7 +28,7 @@ public final class NewSessionModel {
             isFix = false
             inItsOwnCopy = true
             loading = UUID()
-            problem = nil
+            problem = unsure.isEmpty ? nil : Self.earlier
             let change = loading
             Task {
                 guard loading == change else { return }
@@ -56,6 +56,9 @@ public final class NewSessionModel {
     private let app: AppModel
     /// Only an identical request on the same pairing can reuse an id after a lost reply.
     private var attempt: (computer: ObjectIdentifier, request: NewSession)?
+    /// The ids of those that may have started a session, although no answer said so. What is written now can be another one.
+    private var unsure: Set<String> = []
+    private static let earlier = "An earlier try may have started a session. Check the list of sessions."
 
     public init(_ app: AppModel, machine: MachineModel? = nil) {
         self.app = app
@@ -118,16 +121,35 @@ public final class NewSessionModel {
         }
         attempt = (ObjectIdentifier(machine), new)
         switch await machine.start(new) {
-        case .success(let summary): return SessionItem(summary: summary, machineId: machine.id, machine: machine.name, isReachable: true)
+        case .success(let summary):
+            unsure.remove(new.prompt.id)
+            return SessionItem(summary: summary, machineId: machine.id, machine: machine.name, isReachable: true)
         case .failure(let failure):
-            if case .refused(_, let code, _) = failure,
+            let isRecorded = if case .refused(_, let code, _) = failure {
                 ["start_failed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)
-            {
+            } else { false }
+            let isUnsure = switch failure {
+            case .unreachable, .unreadable, .refused(500..., _, _): !isRecorded
+            case .refused, .unpaired, .unsigned: false
+            }
+            if isRecorded {
                 // The computer records these refusals against this id. A deliberate new Start can try again.
                 attempt = nil
+                unsure.remove(new.prompt.id)
             }
-            problem = Words.of(failure, machine.name)
+            if isUnsure { unsure.insert(new.prompt.id) }
+            problem = words(for: failure, machine.name, isUnsure: isUnsure)
             return nil
         }
+    }
+
+    /// Whoever reads only that this try failed would start a second session beside one that runs.
+    private func words(for failure: MachineFailure, _ computer: String, isUnsure: Bool) -> String {
+        let words = Words.of(failure, computer)
+        if unsure.isEmpty { return words }
+        if case .unsigned = failure {
+            return "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions."
+        }
+        return "\(MachineModel.sentence(words)) \(isUnsure ? "It may have started all the same. Check the list of sessions." : Self.earlier)"
     }
 }
