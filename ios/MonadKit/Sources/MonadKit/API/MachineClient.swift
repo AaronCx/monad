@@ -133,8 +133,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// Set for a message, a start and a removal, which can go on without the phone. What the computer says of it counts also
     /// when the pairing was refused meanwhile, because it answers this very one.
     private var readsReceipt = false
-    /// Called right before a signed request itself goes out. The one for its number was sent before, and starts nothing.
-    private var onSending: (@MainActor @Sendable () -> Void)?
+    /// Called with true right before a signed request itself goes out, and with false when the computer turned it away over its
+    /// number and it needs another one. The request for a number starts nothing, whatever becomes of it.
+    private var onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)?
 
     /// Without the token.
     public var description: String { "MachineClient(\(machineId))" }
@@ -277,9 +278,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     // MARK: Writing
 
-    /// Without a call of `onSending` nothing can have started, whatever went wrong.
+    /// Unless the last call of `onSending` was with true, nothing can have started, whatever went wrong.
     public func start(
-        _ session: NewSession, onSending: (@MainActor @Sendable () -> Void)? = nil
+        _ session: NewSession, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> SessionSummary {
         var scoped = self
         scoped.readsReceipt = true
@@ -287,11 +288,15 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return try await scoped.signed("POST", "sessions", session, reason: "Start a session")
     }
 
-    /// `isSigned` for a session in fix mode, where a message alone can change files.
-    public func send(_ prompt: NewPrompt, to session: String, isSigned: Bool) async throws(MachineFailure) -> PromptReceipt {
+    /// `isSigned` for a session in fix mode, where a message alone can change files. `onSending` is for that one, as with a start:
+    /// without a signature it goes out at once.
+    public func send(
+        _ prompt: NewPrompt, to session: String, isSigned: Bool, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+    ) async throws(MachineFailure) -> PromptReceipt {
         let path = "sessions/\(segment(session))/prompt"
         var scoped = self
         scoped.readsReceipt = true
+        scoped.onSending = onSending
         return isSigned
             ? try await scoped.signed("POST", path, prompt, reason: "Send to a session that changes files by itself")
             : try await scoped.plain("POST", path, prompt)
@@ -326,10 +331,10 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     }
 
     /// Answers a question with one of the choices of its card. "Always" is for the computer, so it is refused here already.
-    /// `machine` is its name, for the person who confirms.
+    /// `machine` is its name, for the person who confirms. `onSending` as with a start.
     public func answer(
         _ question: Question, with choice: QuestionCard.Choice, note: String? = nil, machine: String? = nil,
-        ifPending: (@MainActor @Sendable () -> Bool)? = nil
+        ifPending: (@MainActor @Sendable () -> Bool)? = nil, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> AnswerReceipt {
         guard choice.kind == .allowOnce || choice.kind == .rejectOnce else {
             throw .refused(status: 0, code: "always_refused", message: "Only the computer can allow or deny something for good.")
@@ -342,6 +347,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let answer = Answer(choiceId: choice.id, cardSha256: SHA256.hex(Data(question.card.utf8)), note: isYes ? nil : note)
         var scoped = self
         scoped.stillPending = ifPending
+        scoped.onSending = onSending
         return try await scoped.signed(
             "POST", "sessions/\(segment(question.sessionId))/permissions/\(segment(question.key))", answer, nonce: question.nonce,
             reason: Self.reason(isYes, card, machine))
@@ -525,7 +531,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         if let known, used.use(known) {
             do {
                 return try await signedData(method, path, body, with: known, reason: reason)
-            } catch .refused(_, MachineFailure.signatureInvalid, _) {}
+            } catch .refused(_, MachineFailure.signatureInvalid, _) {
+                await onSending?(false)
+            }
         }
         let challenge: Challenge = try await plain("POST", "challenge", nil as Empty?)
         return try await signedData(method, path, body, with: challenge.nonce, reason: reason)
@@ -546,7 +554,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             throw .notConfirmed(error.localizedDescription)
         }
         request.setValue(nonce, forHTTPHeaderField: "Monad-Nonce")
-        await onSending?()
+        await onSending?(true)
         return try await reply(to: request)
     }
 

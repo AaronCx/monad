@@ -53,8 +53,7 @@ import Testing
     @Test(arguments: doubts) func anAnswerThatTheComputerRefusedLateIsUnsure(status: Int, body: String) async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
-        let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]
-        await studio.ask(["title": "x", "folder": "/w", "choices": choices], in: studio.tell("Tidy up"))
+        await studio.ask(["title": "x", "folder": "/w", "choices": Self.choices], in: studio.tell("Tidy up"))
         try await eventually("a question") { app.questions.count == 1 }
         let item = app.questions[0]
         await between.next("POST /sessions/\(item.question.sessionId)/permissions/\(item.question.key)", .says(status, body))
@@ -74,6 +73,86 @@ import Testing
         #expect(new.problem?.hasSuffix("The session may have started all the same. Check the list of sessions.") == true, "\(new.problem ?? "")")
         // The same one once more is the same session there.
         #expect(await new.start() != nil && new.problem == nil)
+        await app.end()
+    }
+
+    /// What the request for a number can get. Whatever it is, the message or the answer that it was for is still here.
+    private nonisolated static let noNumber: [Between.Reply] = doubts.map { .says($0.0, $0.1) } + [.lost]
+
+    /// In fix mode a message is signed over a number of the computer. Without one it never left this phone.
+    @Test(arguments: noNumber) func aMessageThatGotNoNumberWasNotSent(reply: Between.Reply) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", mode: .fix)
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        let path = "POST /sessions/\(session)/prompt"
+        await between.next("POST /challenge", reply)
+        talk.draft = "delete it"
+        await talk.send()
+        let sent = try #require(talk.outbox.first)
+        guard case .failed = sent.state else { Issue.record("\(sent.state)"); return }
+        #expect(await between.count(path) == 0)
+        // With a number it goes out, and the computer breaks over it. After that no try without a number takes the doubt away.
+        await between.next(path, .says(500, Between.refusal("internal")))
+        await talk.sendAgain(sent.id)
+        #expect(await between.count(path) == 1)
+        #expect(talk.outbox.first?.state == .unsure("Not sure whether it arrived. Fixture"))
+        await between.next("POST /challenge", reply)
+        await talk.sendAgain(sent.id)
+        #expect(await between.count(path) == 1)
+        guard case .unsure = talk.outbox.first?.state else { Issue.record("\(String(describing: talk.outbox.first))"); return }
+        await talk.close()
+        await app.end()
+    }
+
+    private nonisolated static let choices: JSONValue = [
+        ["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"],
+    ]
+
+    /// The number of the question was too old, so the computer turned the answer away. For a new one it is asked in vain.
+    @Test(arguments: noNumber) func anAnswerThatGotNoNewNumberWasNotSent(reply: Between.Reply) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        await studio.ask(["title": "x", "folder": "/w", "choices": Self.choices], in: studio.tell("Tidy up"))
+        try await eventually("a question") { app.questions.count == 1 }
+        let item = app.questions[0]
+        let path = "POST /sessions/\(item.question.sessionId)/permissions/\(item.question.key)"
+        await between.next(path, .says(401, Between.refusal("signature_invalid")))
+        await between.next("POST /challenge", reply)
+        _ = await machine.answer(item, yes: false, note: "use the other folder")
+        #expect(await between.count(path) == 1)
+        #expect(await between.count("POST /challenge") == 1)
+        #expect(app.notice?.hasSuffix("Your note was not sent.") == true && app.notice?.contains("Not sure") == false, "\(app.notice ?? "")")
+        // So the next one is the first.
+        await studio.agentTakesBack(item.question.key)
+        try await eventually("taken back") { app.questions.isEmpty }
+        _ = await machine.answer(item, yes: false, note: "use the other folder")
+        #expect(app.notice == "Tidy up: the agent took this question back or stopped, so your no and your note did not count.")
+        await app.end()
+    }
+
+    /// The second one, with the new number, did go out.
+    @Test func anAnswerThatWentOutWithANewNumberIsUnsure() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        await studio.ask(["title": "x", "folder": "/w", "choices": Self.choices], in: studio.tell("Tidy up"))
+        try await eventually("a question") { app.questions.count == 1 }
+        let item = app.questions[0]
+        let path = "POST /sessions/\(item.question.sessionId)/permissions/\(item.question.key)"
+        await between.next(path, .says(401, Between.refusal("signature_invalid")), .says(404, Between.html))
+        _ = await machine.answer(item, yes: false, note: "use the other folder")
+        #expect(await between.count(path) == 2)
+        #expect(app.notice?.hasSuffix("Not sure whether your answer and your note arrived.") == true, "\(app.notice ?? "")")
+        // Its number is used up, and for the next one there is none. The one before may still count.
+        await between.next("POST /challenge", .says(404, Between.html))
+        _ = await machine.answer(item, yes: false, note: "use the other folder")
+        #expect(await between.count(path) == 2)
+        await studio.agentTakesBack(item.question.key)
+        try await eventually("taken back") { app.questions.isEmpty }
+        _ = await machine.answer(item, yes: false)
+        #expect(app.notice == "Tidy up: the agent took this question back or stopped, so none of your answers counted.")
         await app.end()
     }
 

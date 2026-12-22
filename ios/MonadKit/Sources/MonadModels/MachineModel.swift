@@ -664,17 +664,20 @@ public final class MachineModel: Identifiable {
         tried.insert(item.id)
         outstandingAnswers += 1
         defer { if item.id.pairing == accessGeneration { outstandingAnswers -= 1 } }
+        /// What fails while a number is asked for says nothing of the answer, which is still here then.
+        var isSent = false
         do {
-            let receipt = try await client.answer(item.question, with: choice, note: note, machine: name) { [weak self] in
-                self?.pending(item) == true
-            }
+            let receipt = try await client.answer(
+                item.question, with: choice, note: note, machine: name, ifPending: { [weak self] in self?.pending(item) == true },
+                onSending: { isSent = $0 })
             guard item.id.pairing == accessGeneration else { return nil }
             settle(item, by: receipt.by)
             if receipt.accepted { return nil }
             notice = settled(by: receipt.by)
             return nil
         } catch {
-            if !isRetry, !error.mayHaveRun { tried.remove(item.id) }
+            let isUnsure = error.mayHaveRun && isSent
+            if !isRetry, !isUnsure { tried.remove(item.id) }
             guard item.id.pairing == accessGeneration else {
                 addNote()
                 return nil
@@ -695,7 +698,7 @@ public final class MachineModel: Identifiable {
                 return nil
             }
             var words = Words.of(error, name)
-            if error.mayHaveRun {
+            if isUnsure {
                 words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
             } else if isRetry, case .notConfirmed = error {
                 words = "Not confirmed. \(notThisTry)"
@@ -768,7 +771,7 @@ public final class MachineModel: Identifiable {
 
     /// The session, or why not. `onSending` is called when the start itself goes out.
     public func start(
-        _ new: NewSession, onSending: @escaping @MainActor @Sendable () -> Void
+        _ new: NewSession, onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
     ) async -> Result<SessionSummary, MachineFailure> {
         do {
             let summary = try await client.start(new, onSending: onSending)

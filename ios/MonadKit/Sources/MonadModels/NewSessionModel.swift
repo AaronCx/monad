@@ -123,7 +123,7 @@ public final class NewSessionModel {
         }
         attempt = (ObjectIdentifier(machine), new)
         isSent = false
-        switch await machine.start(new, onSending: { self.isSent = true }) {
+        switch await machine.start(new, onSending: { self.isSent = $0 }) {
         case .success(let summary):
             unsure.remove(new.prompt.id)
             return machine.item(summary)

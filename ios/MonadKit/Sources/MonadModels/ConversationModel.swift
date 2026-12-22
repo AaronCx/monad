@@ -621,8 +621,12 @@ public final class ConversationModel: Identifiable {
 
     /// `wasUnsure`: an earlier try can have arrived, whatever becomes of this one.
     private func deliver(_ one: Outgoing, wasUnsure: Bool) async {
+        let isSigned = isSigned
+        /// One that is signed needs a number first. What fails while that is asked for says nothing of the message, which is still
+        /// here then.
+        var isSent = !isSigned
         do {
-            let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned)
+            let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned, onSending: { isSent = $0 })
             // It can be in the log already.
             guard receipt.id == one.id else { set(.unsure(Self.unsure), of: one.id); return }
             switch receipt.state {
@@ -642,7 +646,7 @@ public final class ConversationModel: Identifiable {
             }
         } catch {
             let why = Words.of(error, machine.name)
-            let isUnsure = error.mayHaveRun || wasUnsure
+            let isUnsure = error.mayHaveRun && isSent || wasUnsure
             if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
