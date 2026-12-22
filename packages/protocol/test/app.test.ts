@@ -34,7 +34,6 @@ interface SignatureCase {
   valid: boolean;
 }
 
-/** The file also has the "digits" and "tokens" of the pairing before the proof: only the app's code still reads them. */
 const vectors = JSON.parse(readFileSync(new URL("../src/app-vectors.json", import.meta.url), "utf8")) as {
   headers: { nonce: string; signature: string };
   signatureEncoding: string;

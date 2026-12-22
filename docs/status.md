@@ -453,8 +453,6 @@ Measured on the development Mac, one test file at a time, beside other work.
   a phone. Nothing went through the real `tailscale serve`.
 - On Windows the daemon's tests ran on Bun 1.3.14 only. Windows takes a large answer whole although nobody reads it, so
   answers go out in pieces (decision record 0014 has the numbers).
-- `app-vectors.json` still has the "digits" and "tokens" of before, because the app's Swift tests read them. They go
-  with the app's change.
 - The key file is made with a hard link; a state directory on a file system without them was not tried.
 - What part 2 of the agreement with the app's side has (whole lines on a card, what a question came before, the hold and
   release of a queue, permission modes) is a pull request of its own. The harness is above.
