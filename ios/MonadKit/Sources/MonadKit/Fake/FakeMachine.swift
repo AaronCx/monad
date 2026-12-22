@@ -460,6 +460,10 @@ public actor FakeMachine: Transport {
                 guard talk.summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
                 return withdraw(path[3], from: id, releasesHold: talk.summary.mode != .fix)
             case ("POST", "cancel", 3):
+                // In a closed one a turn can still run.
+                guard talk.summary.writable || talk.summary.state == .closed else {
+                    return (403, Self.refusal("not_writable", "A phone can read this session but not write to it."))
+                }
                 cancel(id)
                 return (200, [:])
             case ("POST", "close", 3):
@@ -495,6 +499,10 @@ public actor FakeMachine: Transport {
                     guard let question = questions.first(where: { $0.key == path[3] && $0.sessionId == id }) else {
                         guard let last = settled[path[3]] else { return (410, Self.refusal("question_gone", "This question does not wait for an answer any more.")) }
                         return (200, ["accepted": false, "by": last.device == device ? "this" : last.by.map(JSONValue.string) ?? .null])
+                    }
+                    guard talk.summary.writable else {
+                        return talk.summary.state == .closed ? (409, Self.refusal("session_closed", "This session is closed."))
+                            : (403, Self.refusal("not_writable", "A phone can read this session but not write to it."))
                     }
                     guard body["cardSha256"]?.string == SHA256.hex(Data(question.card.utf8)), let card = try? question.readCard(),
                         let choice = card.choices.first(where: { $0.id == body["choiceId"]?.string })

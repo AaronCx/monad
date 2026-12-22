@@ -86,6 +86,8 @@ struct PermissionCard: View {
     /// Above this height what is asked scrolls. Nil where the whole card does: two things that scroll, one in the other, can
     /// leave the button and the text with no place where both are seen.
     var tallest: CGFloat? = 180
+    /// The computer takes no answer from a phone in this session.
+    var isReadOnly = false
     /// All questions that are shown, this one included. When one of them goes, the others move to where it was.
     var among: [QuestionItem.ID]
     /// Brings the card to the top, where it is in something that scrolls.
@@ -128,12 +130,13 @@ struct PermissionCard: View {
                 head(card.heading)
                 subject(card)
                 if let why = card.whyNotWhole { notWhole(why, card.missing) }
+                let (yes, no) = isReadOnly ? (nil, nil) : (card.allowOnce, card.reject)
                 ButtonPair {
-                    if card.reject != nil { deny }
-                    if card.allowOnce != nil { allow }
+                    if no != nil { deny }
+                    if yes != nil { allow }
                 }
                 .disabled(isBusy || !isSettled || area.isNull)
-                if card.reject == nil, card.allowOnce == nil { Text("It can be answered on \(machine).").font(.footnote).foregroundStyle(Look.quiet) }
+                if no == nil, yes == nil { Text("It can be answered on \(machine).").font(.footnote).foregroundStyle(Look.quiet) }
             } else {
                 head("A question for you")
                 Text("This version of the app cannot read it. Answer it on \(machine).").font(.footnote).foregroundStyle(Look.ink)
@@ -381,6 +384,8 @@ struct QuestionList: View {
     var notice: String?
     /// What it says when there is no question.
     var nothing = "Nothing waits for you."
+    /// The session of this one is known, and a phone may only read it.
+    var isReadOnly: (QuestionItem) -> Bool = { _ in false }
     /// When nothing is left here to answer or to read.
     var whenDone: () -> Void = {}
     var answer: (_ item: QuestionItem, _ yes: Bool, _ note: String?) async -> Void
@@ -426,7 +431,7 @@ struct QuestionList: View {
                         }
                         .padding(.horizontal, Look.Gap.hair)
                         PermissionCard(
-                            item: item, waited: Ago.text(item.question.askedAt, now: now), tallest: nil, among: items.map(\.id),
+                            item: item, waited: Ago.text(item.question.askedAt, now: now), tallest: nil, isReadOnly: isReadOnly(item), among: items.map(\.id),
                             show: { withAnimation { position.scrollTo(id: item.id, anchor: .top) } }, note: { noting = item }
                         ) { yes in await answer(item, yes, nil) }
                     }

@@ -1121,6 +1121,33 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// The computer refuses both, so nobody is offered them. In a session that was closed a turn can still run, and be stopped.
+    @Test func whereAPhoneMayOnlyReadNothingIsAnsweredOrStopped() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        let question = try await asks(studio, app)
+        let session = question.question.sessionId
+        let (machine, talk) = (app.machines[0], app.machines[0].conversation(session))
+        await studio.set(isWritable: false, of: session)
+        try await eventually("read only") { talk.summary?.writable == false }
+        for yes in [true, false] {
+            // Each time the one on the list: after a refusal it has a new number.
+            _ = await machine.answer(try #require(app.questions.first), yes: yes)
+            #expect(app.notice?.contains("A phone can read this session but not write to it.") == true)
+        }
+        await talk.stop()
+        #expect(talk.problem == "A phone can read this session but not write to it.")
+        #expect(await studio.open().count == 1)
+        await studio.set(state: .closed, of: session)
+        try await eventually("closed") { talk.summary?.state == .closed }
+        _ = await machine.answer(try #require(app.questions.first), yes: true)
+        #expect(app.notice?.contains("This session is closed.") == true)
+        #expect(await studio.open().count == 1)
+        await talk.stop()
+        #expect(await studio.open().isEmpty)
+        await app.end()
+    }
+
     private static let perhaps = "Tidy up: This was answered already, perhaps by your first try. Check the conversation."
     private static let gone = "Tidy up: this question does not wait any more. Your first try may have counted. Check the conversation."
 

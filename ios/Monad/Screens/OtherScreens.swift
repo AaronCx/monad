@@ -9,7 +9,8 @@ struct NeedsYouScreen: View {
     var body: some View {
         QuestionList(
             items: app.questions, now: app.environment.now(), open: { open("\($0.machineId) \($0.question.sessionId)") },
-            notice: app.notice, nothing: app.nothingWaits
+            notice: app.notice, nothing: app.nothingWaits,
+            isReadOnly: { app.machine($0.machineId)?.summary(of: $0.question.sessionId)?.writable == false }
         ) { item, yes, note in
             _ = await app.machine(item.machineId)?.answer(item, yes: yes, note: note)
         }

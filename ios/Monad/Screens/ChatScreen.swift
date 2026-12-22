@@ -123,7 +123,7 @@ struct ChatScreen: View {
                 case .changes: ChangesScreen(changes: ChangesModel(talk))
                 case .session: SessionScreen(talk: talk)
                 case .questions:
-                    QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice, whenDone: { self.sheet = nil }) { item, yes, note in
+                    QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice, isReadOnly: { _ in isReadOnly }, whenDone: { self.sheet = nil }) { item, yes, note in
                         _ = await talk.machine.answer(item, yes: yes, note: note)
                     }
                     .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
@@ -214,10 +214,12 @@ struct ChatScreen: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
             if let item = talk.questions.first, room > 0 { question(item) }
-            if talk.summary?.writable == false {
+            if isReadOnly {
                 HStack {
                     Text("This session can only be read here.").font(.footnote).foregroundStyle(Look.quiet)
-                    if talk.isWorking { stop }
+                    // Another program can close a session while a turn runs in it, and that can be stopped from here. Its state is
+                    // closed then, so only a question tells of the turn.
+                    if talk.summary?.state == .closed, !talk.questions.isEmpty { stop }
                 }
                 .padding(.vertical, Look.Gap.small)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
@@ -234,7 +236,9 @@ struct ChatScreen: View {
     }
 
     /// With very large letters, or on a phone that lies, the question needs the place. A no can have a note.
-    private var hasComposer: Bool { talk.summary?.writable == false || talk.questions.isEmpty || isWriting || !type.isAccessibilitySize && height != .compact }
+    private var hasComposer: Bool { isReadOnly || talk.questions.isEmpty || isWriting || !type.isAccessibilitySize && height != .compact }
+
+    private var isReadOnly: Bool { talk.summary?.writable == false }
 
     private var stop: some View {
         round("stop.fill", "Stop", on: Look.ink, Look.page) { await talk.stop() }.disabled(isJustSent)
@@ -246,7 +250,10 @@ struct ChatScreen: View {
         Capped(height: max(60, room - linesHeight - (hasComposer || talk.isWorking ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: Look.Gap.small) {
-                    PermissionCard(item: item, among: talk.questions.map(\.id), note: { noting = item }) { yes in _ = await talk.machine.answer(item, yes: yes) }.id(item.id)
+                    PermissionCard(item: item, isReadOnly: isReadOnly, among: talk.questions.map(\.id), note: { noting = item }) { yes in
+                        _ = await talk.machine.answer(item, yes: yes)
+                    }
+                    .id(item.id)
                     if talk.questions.count > 1 { Text("\(talk.questions.count - 1) more after this one").font(.caption).foregroundStyle(Look.quiet) }
                 }
                 QuestionStrip(count: talk.questions.count) {
