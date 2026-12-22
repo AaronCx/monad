@@ -20,6 +20,12 @@ public struct ProofIdentity: Sendable {
     init(_ computer: KnownComputer, _ subject: Subject, requestKey: any RequestKey) {
         (self.computer, self.subject, self.requestKey) = (computer, subject, requestKey)
     }
+
+    /// `requestKey` is the one of the record, opened.
+    public init(_ record: PairingRecord, requestKey: any RequestKey) {
+        let computer = KnownComputer(address: record.address, machineId: record.machineId, signKey: record.signKey, agreeKey: record.agreeKey)
+        self.init(computer, .device(record.deviceId), requestKey: requestKey)
+    }
 }
 
 /// Which opening of the computer's door the phone knows. All requests to one computer share one of these, also those that run at the
