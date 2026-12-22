@@ -178,38 +178,8 @@ struct PermissionCard: View {
 
     private func subject(_ card: QuestionCard) -> some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: Look.Gap.small) {
-                if let command = card.command { ExactLines(lines: Exact.lines(command)) }
-                if card.command == nil, card.changes == nil {
-                    ExactLines(lines: Exact.lines(card.title))
-                    if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
-                } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
-                    Said(text: card.title).font(.fact).foregroundStyle(Look.quiet)
-                }
-                // By place and not by path: one file can be changed in several places.
-                ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
-                    ExactText(change.path, before: "File: ").font(.fact.weight(.semibold))
-                    let diff = LineDiff(change)
-                    if let words = diff.aboutOldText { Text(words).font(.footnote) }
-                    DiffView(diff: diff, wraps: true)
-                }
-                let others = (card.paths ?? []).filter { path in !(card.changes ?? []).contains { $0.path.utf8.elementsEqual(path.utf8) } }
-                if !others.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Also reaches:").font(.footnote)
-                        ExactLines(lines: others, font: .fact)
-                    }
-                    .foregroundStyle(Look.quiet)
-                }
-                place(card)
-                if let name = card.otherNameOfYes {
-                    ExactText(name, before: "The agent calls this answer \u{201C}", after: "\u{201D}.").font(.fact)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(Look.ink).padding(Look.Gap.medium)
-            .anchorPreference(key: SubjectBounds.self, value: .bounds) { $0 }
+            CardSubject(item: item, card: card).equatable()
+                .anchorPreference(key: SubjectBounds.self, value: .bounds) { $0 }
         }
         .scrollPosition($position)
         .scrollBounceBehavior(.basedOnSize)
@@ -265,22 +235,6 @@ struct PermissionCard: View {
         withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(y: target) }
     }
 
-    /// Which computer, where on it, and with what. Never cut: it is a part of what is allowed. What the agent sent has a word of
-    /// the app before it: a folder can be named like a sentence of this card.
-    private func place(_ card: QuestionCard) -> some View {
-        // Its name is not from the agent, and a Mac has a curly apostrophe in it.
-        let computer = Label(Exact.shown(machine), systemImage: "desktopcomputer")
-        let folder = ExactText(card.folder, before: "Folder: ")
-        return VStack(alignment: .leading, spacing: 2) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Look.Gap.medium) { computer; folder }
-                VStack(alignment: .leading, spacing: 2) { computer; folder.fixedSize(horizontal: false, vertical: true) }
-            }
-            if let tool = card.tool { ExactText(tool, before: "Tool: \u{201C}", after: "\u{201D}") }
-        }
-        .font(.fact).foregroundStyle(Look.quiet)
-    }
-
     private func notWhole(_ card: QuestionCard) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
@@ -322,6 +276,69 @@ struct PermissionCard: View {
         .buttonStyle(MainButton(isQuiet: !isRead)).disabled(isRead && !isReady)
         .accessibilityLabel(isRead ? "Allow once" : "Read on")
         .id(isRead)
+    }
+}
+
+/// All that an answer would allow, and nothing else of the card. What is on screen of it is measured at each step of scrolling, and
+/// a long change takes a moment to draw, so it is drawn anew only for another question. The id has the bytes of the card and the
+/// name of the computer: for Swift two texts are the same when they look it.
+private struct CardSubject: View, Equatable {
+    var item: QuestionItem
+    var card: QuestionCard
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.item.id == b.item.id }
+
+    var body: some View {
+        #if DEBUG
+        let _ = Drawn.count("CardSubject")
+        #endif
+        VStack(alignment: .leading, spacing: Look.Gap.small) {
+            if let command = card.command { ExactLines(lines: Exact.lines(command)) }
+            if card.command == nil, card.changes == nil {
+                ExactLines(lines: Exact.lines(card.title))
+                if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
+            } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
+                Said(text: card.title).font(.fact).foregroundStyle(Look.quiet)
+            }
+            // By place and not by path: one file can be changed in several places.
+            ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
+                ExactText(change.path, before: "File: ").font(.fact.weight(.semibold))
+                let diff = LineDiff(change)
+                if let words = diff.aboutOldText { Text(words).font(.footnote) }
+                DiffView(diff: diff, wraps: true)
+            }
+            let others = (card.paths ?? []).filter { path in !(card.changes ?? []).contains { $0.path.utf8.elementsEqual(path.utf8) } }
+            if !others.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Also reaches:").font(.footnote)
+                    ExactLines(lines: others, font: .fact)
+                }
+                .foregroundStyle(Look.quiet)
+            }
+            place(card)
+            if let name = card.otherNameOfYes {
+                ExactText(name, before: "The agent calls this answer \u{201C}", after: "\u{201D}.").font(.fact)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(Look.ink).padding(Look.Gap.medium)
+    }
+
+    /// Which computer, where on it, and with what. Never cut: it is a part of what is allowed. What the agent sent has a word of
+    /// the app before it: a folder can be named like a sentence of this card.
+    private func place(_ card: QuestionCard) -> some View {
+        // Its name is not from the agent, and a Mac has a curly apostrophe in it.
+        let computer = Label(Exact.shown(item.machine), systemImage: "desktopcomputer")
+        let folder = ExactText(card.folder, before: "Folder: ")
+        return VStack(alignment: .leading, spacing: 2) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Look.Gap.medium) { computer; folder }
+                VStack(alignment: .leading, spacing: 2) { computer; folder.fixedSize(horizontal: false, vertical: true) }
+            }
+            if let tool = card.tool { ExactText(tool, before: "Tool: \u{201C}", after: "\u{201D}") }
+        }
+        .font(.fact).foregroundStyle(Look.quiet)
     }
 }
 

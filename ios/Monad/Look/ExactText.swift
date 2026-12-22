@@ -8,13 +8,16 @@ struct ExactText: View {
     var text: String
     var before = ""
     var after = ""
+    /// How many lines there are with this one.
+    var count = 1
     /// For how many letters fit in a row.
     @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 13
 
-    init(_ text: String, before: String = "", after: String = "") {
+    init(_ text: String, before: String = "", after: String = "", of count: Int = 1) {
         self.text = text
         self.before = before
         self.after = after
+        self.count = count
     }
 
     var body: some View {
@@ -27,22 +30,24 @@ struct ExactText: View {
     }
 
     private var drawing: AttributedString {
-        // The narrowest card has room for so many.
-        let count = max(3, Int(260 / size))
+        // The narrowest card has room for so many letters.
+        let room = max(3, Int(260 / size))
+        // Each change of colour costs more time than the words around it. With thousands of them a card would take seconds to
+        // appear, so in a very long text the signs have the colour of the text.
+        let quiet = count > 200 ? AttributeContainer() : AttributeContainer().foregroundColor(Look.quiet)
+        // A row can end after each sign, as it can after a blank.
+        let blank = AttributedString("\u{B7}\u{200B}", attributes: quiet)
+        let tab = AttributedString("\u{2192}\u{200B}", attributes: quiet)
         var drawing = AttributedString(before)
         for piece in Exact.pieces(text) {
             switch piece {
-            case .text(let word): drawing += AttributedString(Exact.breakable(word, after: count))
-            case .blank: drawing += Self.blank
-            case .tab: drawing += Self.tab
+            case .text(let word): drawing += AttributedString(Exact.breakable(word, after: room))
+            case .blank: drawing += blank
+            case .tab: drawing += tab
             }
         }
         return drawing + AttributedString(after)
     }
-
-    /// A row can end after each of them, as it can after a blank.
-    private static let blank = AttributedString("\u{B7}\u{200B}", attributes: AttributeContainer().foregroundColor(Look.quiet))
-    private static let tab = AttributedString("\u{2192}\u{200B}", attributes: AttributeContainer().foregroundColor(Look.quiet))
 }
 
 /// The lines of a command, or paths. Several have numbers, and a long one goes on below beside its number: only what begins at
@@ -59,7 +64,7 @@ struct ExactLines: View {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                     HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
                         Text(verbatim: "\(index + 1)").font(.code).foregroundStyle(Look.quiet).frame(minWidth: 26, alignment: .trailing)
-                        ExactText(line).font(font)
+                        ExactText(line, of: lines.count).font(font)
                     }
                 }
             }
