@@ -421,10 +421,16 @@ public final class ConversationModel: Identifiable {
     /// The computer is back, and can be asked for what was taken back without it.
     private func askForTaken() async {
         for one in taken where one.mayRun {
-            // In a queue that waits for a person, taking one back can start the others, and nobody does anything now.
-            if !isSigned, let queue = try? await machine.client.queue(in: session, signatures: false), queue.held,
-                queue.prompts.count > 1, queue.prompts.contains(where: { $0.id == one.prompt.id })
-            { continue }
+            // In a queue that waits for a person, taking one back can start the others, and nobody does anything now. In fix mode
+            // it starts none. The computer says which it is, and without its answer nothing is done.
+            do {
+                if try await machine.client.session(session).mode != .fix {
+                    let queue = try await machine.client.queue(in: session, signatures: false)
+                    if queue.held, queue.prompts.count > 1, queue.prompts.contains(where: { $0.id == one.prompt.id }) { continue }
+                }
+            } catch .refused(404, _, _) {
+                // An older computer cannot say what waits.
+            } catch { continue }
             // By now it can have been sent again.
             if taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
         }

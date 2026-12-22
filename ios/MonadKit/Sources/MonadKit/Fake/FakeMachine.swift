@@ -176,6 +176,12 @@ public actor FakeMachine: Transport {
         announce(session)
     }
 
+    /// As someone changes it at the computer.
+    public func set(mode: SessionSummary.Mode, of session: String) {
+        talks[session]?.summary.mode = mode
+        announce(session)
+    }
+
     /// An older computer offers fewer: "prompt-v1" alone, or none of them.
     public func set(queueCapabilities: [String]) { self.queueCapabilities = queueCapabilities }
 

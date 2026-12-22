@@ -8,11 +8,13 @@ import Testing
 private actor BadLine: Transport {
     enum Loss { case message, reply, refusal }
     /// What does not get through for as long as the gap is there.
-    enum Gap { case news, pages, withdrawals }
+    enum Gap { case news, pages, withdrawals, queue, session }
 
     let host: FakeMachine
     private var loss: Loss?
     private var gaps: Set<Gap> = []
+    /// How often something fell into a gap for good.
+    private(set) var lost = 0
 
     init(_ host: FakeMachine) { self.host = host }
 
@@ -24,6 +26,11 @@ private actor BadLine: Transport {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if gaps.contains(.withdrawals) && request.httpMethod == "DELETE" || gaps.contains(.pages) && request.url?.path().hasSuffix("/events") == true {
+            throw URLError(.networkConnectionLost)
+        }
+        let parts = request.url?.pathComponents.suffix(2) ?? []
+        if request.httpMethod == "GET", gaps.contains(.queue) && parts.last == "queue" || gaps.contains(.session) && parts.first == "sessions" {
+            lost += 1
             throw URLError(.networkConnectionLost)
         }
         guard let loss, request.url?.path().hasSuffix("/prompt") == true else { return try await host.send(request) }
@@ -599,6 +606,93 @@ private actor BadLine: Transport {
         await send("go on", in: talk)
         #expect(talk.takenNotice == nil)
         try await eventually("all but the one that was taken back") { await screen.prompts() == ["first", "of the other phone", "go on"] }
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// "first" was stopped, one of another phone waits behind it for a person, and then "mine", which was taken back while the
+    /// computer was out of reach.
+    private func holdBoth(_ screen: Screen) async throws -> String {
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
+        _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, isSigned: talk.isSigned)
+        await screen.line.lose(.reply)
+        await send("mine", in: talk)
+        let sent = try #require(talk.outbox.last).id
+        await talk.stop()
+        try await eventually("stopped") { !talk.isWorking }
+        await screen.host.set(isReachable: false)
+        await talk.takeBack(sent)
+        #expect(talk.takenNotice == Self.warning)
+        return sent
+    }
+
+    /// Without an answer nobody knows whether taking one back would start the others, so it waits for the next connection.
+    @Test(arguments: [BadLine.Gap.queue, .session]) private func whatWasStoppedStaysSoWhenTheComputerDoesNotSayWhatWaits(gap: BadLine.Gap) async throws {
+        let screen = try await open()
+        let sent = try await holdBoth(screen)
+        await screen.line.set([gap])
+        await screen.host.set(isReachable: true)
+        try await eventually("it was asked in vain") { await screen.line.lost == 1 }
+        await screen.line.set([])
+        await screen.host.hangUp()
+        try await eventually("the queue is looked at") { await screen.count("GET /sessions/\(screen.session)/queue") == 1 }
+        #expect(await screen.count("DELETE /sessions/\(screen.session)/queue/\(sent)") == 0)
+        #expect(await screen.prompts() == ["first"] && screen.talk.takenNotice == Self.warning)
+        await screen.talk.close()
+        await screen.app.end()
+    }
+
+    /// The phone still takes it for a session in fix mode, where taking one back starts nothing.
+    @Test func whatWasStoppedStaysSoWhenTheModeWasChangedOnTheComputer() async throws {
+        let screen = try await open(mode: .fix)
+        let talk = screen.talk
+        let sent = try await holdBoth(screen)
+        await screen.host.set(mode: .interactive, of: screen.session)
+        await screen.host.hold("/sessions")
+        await screen.host.set(isReachable: true)
+        try await eventually("the queue is looked at") { await screen.count("GET /sessions/\(screen.session)/queue") == 1 }
+        #expect(talk.isSigned)
+        await screen.host.letGo()
+        try await eventually("the new mode") { !talk.isSigned && talk.machine.reach == .online }
+        #expect(await screen.count("DELETE /sessions/\(screen.session)/queue/\(sent)") == 0)
+        #expect(await screen.prompts() == ["first"] && talk.takenNotice == Self.warning)
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// There it starts nothing. Left in the queue, it would run when somebody sends the next one.
+    @Test func inFixModeAMessageOfAHeldQueueIsStillTakenBack() async throws {
+        let screen = try await open(mode: .fix)
+        let talk = screen.talk
+        let sent = try await holdBoth(screen)
+        await screen.host.set(isReachable: true)
+        try await eventually("nothing left to warn of") { talk.takenNotice == nil }
+        #expect(await screen.count("DELETE /sessions/\(screen.session)/queue/\(sent)") == 1)
+        #expect(await screen.prompts() == ["first"])
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// An older computer has no list of what waits, and still takes one back.
+    @Test func aComputerWithoutAListOfTheQueueIsAskedAllTheSame() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await screen.host.set(queueCapabilities: [])
+        await talk.open()
+        await send("first", in: talk)
+        await screen.line.lose(.reply)
+        await send("mine", in: talk)
+        await screen.host.set(isReachable: false)
+        await talk.takeBack(try #require(talk.outbox.last).id)
+        #expect(talk.takenNotice == Self.warning)
+        await screen.host.set(isReachable: true)
+        try await eventually("nothing left to warn of") { talk.takenNotice == nil }
+        try await goOn(screen)
+        #expect(await screen.prompts() == ["first"])
         await talk.close()
         await screen.app.end()
     }
