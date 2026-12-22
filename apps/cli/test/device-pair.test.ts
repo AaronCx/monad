@@ -350,13 +350,42 @@ describe("monad device pair's endings", () => {
     expect(out).toContain("The digits were wrong three times: this code is used up.");
   });
 
-  test("a pairing that failed, and a phone that never collects its key", async () => {
+  test("digits before the phone is ready: it says so, asks again, and counts no try", async () => {
+    const notReady: ControlAnswer<{ status: PairingStatus }> = {
+      ok: false,
+      status: 409,
+      code: "phone_not_ready",
+      error: "The phone is not ready yet. Open monad on it.",
+      pairing: requested,
+    };
+    const confirmed: PairingStatus = { ...requested, state: "confirmed" };
+    const control = scripted(
+      [requested, { ...confirmed, state: "paired", deviceId: "01937c00-0000-7000-8000-000000000001" }],
+      // Once more than there are tries.
+      [notReady, notReady, notReady, notReady, { ok: true, status: confirmed }],
+    );
+    const { code, out } = await runScripted(control, ["111111", "111111", "111111", "111111", "123456"]);
+    expect(code).toBe(PAIRED);
+    expect(out.split("\nThe phone is not ready yet. Open monad on it.\n").length - 1).toBe(4);
+    expect(out.split("Type the six digits your phone shows: ").length - 1).toBe(5);
+    expect(out).not.toMatch(/tr(y|ies) left/);
+  });
+
+  test("after the digits the phone finishes with a fingerprint or a face", async () => {
+    const confirmed: PairingStatus = { ...requested, state: "confirmed" };
+    const control = scripted([requested, confirmed, { ...confirmed, state: "paired" }], [{ ok: true, status: confirmed }]);
+    const { code, out } = await runScripted(control, ["123456"]);
+    expect(code).toBe(PAIRED);
+    expect(out).toContain('Confirmed. Now finish on "Pocket" with your fingerprint or your face.');
+  });
+
+  test("a pairing that failed, and a phone that never finishes", async () => {
     const failed = await runScripted(scripted([{ ...base, state: "failed", reason: "a wrong secret was sent five times" }]));
     expect(failed.out).toContain("The pairing failed: a wrong secret was sent five times.");
     const confirmed: PairingStatus = { ...requested, state: "confirmed" };
     const control = scripted([requested, confirmed, { ...confirmed, state: "expired" }], [{ ok: true, status: confirmed }]);
     const late = await runScripted(control, ["123456"]);
     expect(late.code).toBe(PAIR_FAILED);
-    expect(late.out).toContain("The phone did not collect its key before the code ran out.");
+    expect(late.out).toContain("The phone did not finish before the code ran out.");
   });
 });

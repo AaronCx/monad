@@ -251,6 +251,11 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       if (confirmed.ok) {
         break;
       }
+      if (confirmed.code === "phone_not_ready") {
+        // monadd cannot check digits yet, so none of the three tries is gone.
+        say("The phone is not ready yet. Open monad on it.");
+        continue;
+      }
       const left = confirmed.pairing?.digitsLeft ?? 0;
       if (confirmed.code === "wrong_digits" && left > 0) {
         say(`Those are not the digits your phone shows. ${left} ${left === 1 ? "try" : "tries"} left.`);
@@ -266,8 +271,8 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       return PAIR_FAILED;
     }
 
-    // ---------------------------------------------------------------- the phone collects its token
-    say(`Confirmed. Waiting for ${quoted(asked.phone.name)} to collect its key.`);
+    // ---------------------------------------------------------------- the phone finishes
+    say(`Confirmed. Now finish on ${quoted(asked.phone.name)} with your fingerprint or your face.`);
     const collected = await watch(opened.id, (s) => s.state !== "confirmed");
     if (collected === undefined) {
       return await cancel();
@@ -278,7 +283,7 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
     if (collected.state !== "paired") {
       say(
         collected.state === "expired"
-          ? "The phone did not collect its key before the code ran out. Run monad device pair for a new one."
+          ? "The phone did not finish before the code ran out. Run monad device pair for a new one."
           : endedText(collected),
       );
       return PAIR_FAILED;
