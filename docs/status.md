@@ -20,7 +20,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
 | 6b, the screens | `feat/ios-screens` | in work (PR #54), built and tested on simulators |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
-| 4, questions from anywhere | `app/questions` | done on the computer's side, reviewed twice, its findings fixed: see below. Its screen comes with 6b, and so does showing which waiting messages have a signature on record (PR #61) |
+| 4, questions from anywhere | `app/questions` | done on the computer's side, reviewed twice and checked again, its findings fixed: see below. Its screen comes with 6b, and so does showing which waiting messages have a signature on record (PR #61) |
 | 5, 7 to 10 | | not started |
 
 ## Milestone 4: questions from anywhere
@@ -48,6 +48,9 @@ Measured on the development Mac (bun 1.3.10, and 1.3.14 as on CI), one test file
 | after the review's fixes: `bun run lint`, `turbo run typecheck --concurrency=1 --force` | ok, 345 files; ok, 6 of 6 packages |
 | after the review's fixes, all 120 test files of the daemon, the protocol, the engine, the backends and the command line, one at a time, on both | all pass: `open-questions` 29, `withdrawn-questions` 3, `app-card` 25, `app-questions` 31, `app-questions-monadd` 7, `app-questions` (protocol) 3, `question-elsewhere` 3, `app-units` 30, `app-server` 45, `app-writing` 19, `client` 13 (1 skip, as before), `native-run` 11, the backends' `native/acp` 21 and `acp-client` 39; `held-questions` 15 and `policy` 17, still unchanged. `e2e` skips, as before |
 | after the review's fixes, 11 mutations of what they added | all caught |
+| with main and the recheck's fixes in: `bun run lint`, `turbo run typecheck --concurrency=1 --force` | ok, 407 files; ok, 6 of 6 packages, and `bench/` |
+| with main and the recheck's fixes in, all 123 test files of the daemon, the protocol, the engine, the backends and the command line, one at a time, on both | all pass: `open-questions` 33, `withdrawn-questions` 3, `app-card` 37, `app-card-tools` 4, `app-questions` 35, `app-questions-monadd` 8, `app-questions` (protocol) 3, `question-elsewhere` 3, `app-units` 30, `app-server` 46, `app-writing` 20, `client` 13 (1 skip, as before), `native-run` 11, `native-integration` 21, `session-writing` 56, `mixed` 88 (daemon) and 48 (command line); `held-questions` 15 and `policy` 17, still unchanged. `e2e` skips, as before |
+| 15 mutations of what the merge and those fixes added | 14 caught at first; the other one, words that outlive their turn, has a test since |
 | the whole suite in one run | not run here, by the rule for this Mac: CI runs it |
 
 ### What landed
@@ -120,6 +123,31 @@ taken.
 19 kinds of calls of Claude's went through the pinned adapter's code that makes its requests, the SDK and the card:
 nothing of any is left out, and none is only for the computer.
 
+A third agent checked the fixes. It found one of bar A closed in part and three of bar B. Each has a test that failed
+before its fix:
+
+| Finding | Bar | What became of it |
+|---|---|---|
+| A call without its arguments could still be allowed by its title, when it had no kind or one that is none of execute, edit, delete and move; a plan without its text too | A | Fixed (`18923a6`): the card says what is missing, for every kind and for none. A call that says it has no arguments is whole. `app-card-tools.test.ts` takes every tool of the pinned adapter, through the adapter's own code, and of the native loop through the card, so no ordinary question is lost and a change of the pin comes past it |
+| Of two denials with words in one turn, the first one's words were held when the second one's were taken back | B | Fixed (`c619682`): the words of every denial of the turn count |
+| A monadd that stops logged its open questions as cancelled by the person at the computer | B | Fixed (`f249286`): nobody's, `agent` in the log. `native-integration.test.ts` pinned the old name and expects the new one |
+| An answer that failed because the audit could not be written got another answer when it was sent again | B | Fixed (`802c7df`), for whatever fails once the number is spent: noting when the device was seen comes before the audit and had the same gap |
+
+### Together with main
+
+Main's mixed sessions and recovery fixes (`8b7ab26`) went in after the reviews. Three places merged without a conflict
+and were wrong together:
+
+- A phone's cancel needs a session that the phone may write to since this milestone, and a closed one never is. So it no
+  longer reached a turn that runs here in a session that another monadd on the same state directory closed, which main
+  had just made it do. For such a turn the folder decides now, as before the close. An answer to its question is
+  refused (`session_closed`), and the cancel ends it in the phone's name.
+- `architecture.md` still counted eighteen routes; there are twenty, and seven more with the opt-in.
+- Record 0014 gave the body of 2 MiB to a start and a message only; an answer has it too.
+
+The seven routes of mixed sessions and the two of the questions share one table and one book of numbers: a question's
+number signs none of the mixed routes, and theirs answers no question (`app-questions.test.ts`).
+
 ### Review findings left for later
 
 - A limit on how often a device lists its questions: milestone 5, with the limits of the routes that come there. A list
@@ -135,12 +163,16 @@ nothing of any is left out, and none is only for the computer.
 ### What a user of monad will notice
 
 A question on screen can go away by itself, with who answered it. A question whose agent is gone no longer waits.
-`monad ls` shows no session as waiting for one. Nothing else, until the phone has its screen.
+`monad ls` shows no session as waiting for one. The transcript says of a question that was open when monadd stopped that
+nobody answered it, no longer that it was cancelled here. Nothing else, until the phone has its screen.
 
 ### Limits that remain
 
-- Never run with the real `claude-agent-acp`: the shapes of its requests are read from 0.117.1's source, and the cards of
-  its tools are tested with requests written after it.
+- Never run with a real Claude: the cards of its tools are tested with requests that the code of `claude-agent-acp`
+  0.117.1 makes in the test.
+- An agent other than Claude's that leaves out a tool's arguments in its question, because an earlier update had them,
+  can be allowed at the computer only: monad does not look them up. The same goes for a change of mode that names no
+  tool and has no plan.
 - Never run on Windows or Linux; CI will tell.
 - A phone that is not on the network hears of nothing: notifications are milestones 6 and 9.
 - A card has no field for arguments, so those of an MCP tool are its `command`, as JSON, and those beside a command are
@@ -148,6 +180,8 @@ A question on screen can go away by itself, with who answered it. A question who
 - Settled questions are remembered for late answers in memory, the last 500; a later answer to an older one is
   refused as gone.
 - An editor that ignores `$/cancel_request` goes on showing a question that is over; its answer changes nothing.
+- With two monadds on one state directory, which stays unsupported: a question asked between turns, in a session that
+  the other one closed, is not reached by a cancel and takes no answer from a phone. It can be answered at the computer.
 
 ## Mixed sessions, and the fixes of 2026-12-20 and 21
 

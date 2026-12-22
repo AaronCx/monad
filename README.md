@@ -281,8 +281,9 @@ monad project list
 Use `monad project remove <name or id>` to withdraw write access to that folder.
 
 A phone answers questions only in sessions it may write to, once, and never for good: "always" stays at
-the computer, and so does a yes to a question too large to show whole. When a phone answers one that a
-`monad` window still shows, the window drops it and says who answered.
+the computer, and so does a yes to a question that is too large to show whole or that leaves out what it
+is about. When a phone answers one that a `monad` window still shows, the window drops it and says who
+answered.
 
 ### Inspect a waiting message
 
