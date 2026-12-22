@@ -199,7 +199,9 @@ export class AppWriting {
       this.levels.set(place, reading);
     }
     const level = await reading;
-    return level ? ok(level) : no("project_unavailable");
+    // The area can be off the list since the reading began, also for a request that came after that and shares it.
+    const held = this.options.projects.look().areas.some(({ id }) => id === ref.areaId);
+    return level && held ? ok(level) : no("project_unavailable");
   }
 
   /**

@@ -554,6 +554,29 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     expect((await s.level(areaId, "github")).json.folders).toHaveLength(3);
   });
 
+  test("an area that is taken off the list while a level of it is read shows nothing more, to nobody who waits for it", async () => {
+    let meanwhile = (_: string) => {};
+    const s = await setup({
+      lstat: (at) => {
+        meanwhile(at);
+        return lstatSync(at);
+      },
+    });
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const github = { areaId, path: ["github"] };
+    let after: ReturnType<typeof s.door.writing.folders> | undefined;
+    meanwhile = (at) => {
+      if (at === s.app) {
+        meanwhile = () => {};
+        s.projects.remove(areaId);
+        after = s.door.writing.folders(github);
+      }
+    };
+    const before = s.door.writing.folders(github);
+    const gone = { ok: false, code: "project_unavailable" };
+    expect([await before, await after]).toMatchObject([gone, gone]);
+  });
+
   test("a level with more folders than a phone gets says so", async () => {
     const s = await setup();
     const { id: areaId } = await s.projects.addArea(s.work);
