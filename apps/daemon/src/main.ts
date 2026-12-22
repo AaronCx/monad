@@ -20,10 +20,10 @@ import {
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { createBackendFactory, createClaudeBackend } from "@aaroncx/backends";
 import {
-  configuredNativeBackends,
   createMixedResolver,
   createNativeBackend,
   httpChecksCaller,
+  nativeSetup,
   providersNotes,
   reapNativeLeftovers,
 } from "@aaroncx/backends/native";
@@ -241,7 +241,7 @@ const door = new AppDoor({
       revoke: (id: string) => mixed?.sessions.revokeDevice(id),
     },
   }),
-  nativeBackends: () => configuredNativeBackends(process.env),
+  nativeBackends: () => nativeSetup(process.env).models,
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,

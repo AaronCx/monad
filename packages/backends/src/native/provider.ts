@@ -1,4 +1,5 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions } from "@ai-sdk/openai";
@@ -151,20 +152,29 @@ export function providersNotes(env: Env): string[] {
   return [...new Set(notes)].map((note) => `${providersPath(env)}: ${note}`);
 }
 
+/** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
+export interface NativeSetup {
+  models: Array<{ id: string; model: string }>;
+  /** The base URL of the openai-compatible models, where that server is on this computer. */
+  localServer?: string;
+  /** Why providers.json cannot be used. It says where the file is, and quotes nothing of it. */
+  problem?: string;
+}
+
 /**
  * The native backends a phone may start a session with (decision record 0014): each model that providers.json
  * names whose provider it configures (openai-compatible with a base URL, the others with a key here or in the
  * environment), by an id without a base URL, so the requests go where the file says. A phone never names an
  * address. Unreadable or missing file: none.
  */
-export function configuredNativeBackends(env: Env): Array<{ id: string; model: string }> {
+export function nativeSetup(env: Env): NativeSetup {
   let config: ProvidersConfig;
   try {
     config = loadProvidersConfig(env);
-  } catch {
-    return [];
+  } catch (error) {
+    return { models: [], problem: (error as Error).message };
   }
-  const found: Array<{ id: string; model: string }> = [];
+  const found: NativeSetup["models"] = [];
   for (const key of Object.keys(config.models ?? {})) {
     const slash = key.indexOf("/");
     const provider = NativeProviderSchema.safeParse(key.slice(0, slash)).data;
@@ -184,7 +194,41 @@ export function configuredNativeBackends(env: Env): Array<{ id: string; model: s
       found.push({ id, model: spec.model });
     }
   }
-  return found;
+  const server = config.providers?.["openai-compatible"]?.baseURL;
+  return { models: found, ...(server !== undefined && isLoopbackUrl(server) ? { localServer: server } : {}) };
+}
+
+/** A server on this computer takes or refuses a connection at once; Windows tries for 2 s before it says so. */
+const CONNECT_LIMIT_MS = 5000;
+
+/**
+ * Whether a program listens at a base URL on this computer. It connects and sends nothing: no key and no question for
+ * a model, and no proxy of the environment comes between, as with a request.
+ */
+export async function isListening(baseURL: string): Promise<boolean> {
+  const { hostname, port, protocol } = new URL(baseURL);
+  // A server can be on one of the two addresses of localhost alone.
+  const hosts = hostname === "localhost" ? ["127.0.0.1", "::1"] : [hostname.replace(/^\[|\]$/g, "")];
+  const tries = hosts.map(
+    (host) =>
+      new Promise<void>((resolve, reject) => {
+        const socket = connect({ host, port: Number(port) || (protocol === "https:" ? 443 : 80) });
+        const limit = setTimeout(() => socket.destroy(new Error("no answer")), CONNECT_LIMIT_MS);
+        socket.once("connect", () => {
+          resolve();
+          socket.destroy();
+        });
+        socket.once("error", reject);
+        socket.once("close", () => {
+          clearTimeout(limit);
+          reject(new Error("closed"));
+        });
+      }),
+  );
+  return await Promise.any(tries).then(
+    () => true,
+    () => false,
+  );
 }
 
 /** Where a provider's key goes; undefined for an openai-compatible one without an address. */

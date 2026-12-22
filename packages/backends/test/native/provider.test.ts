@@ -6,10 +6,11 @@ import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
 import {
   buildNativeModel,
-  configuredNativeBackends,
   idBaseUrlRefusal,
+  isListening,
   loadProvidersConfig,
   type NativeSpec,
+  nativeSetup,
   providerErrorText,
   type ProvidersConfig,
 } from "../../src/native/provider.ts";
@@ -54,9 +55,11 @@ describe("the native backends a phone may start (decision record 0014)", () => {
         "no-slash": {},
       },
     });
-    expect(configuredNativeBackends(env)).toEqual([{ id: "native:openai-compatible/qwen", model: "qwen" }]);
+    const models = [{ id: "native:openai-compatible/qwen", model: "qwen" }];
+    const localServer = "http://127.0.0.1:8080/v1";
+    expect(nativeSetup(env)).toEqual({ models, localServer });
     // A key in the environment configures its provider.
-    expect(configuredNativeBackends({ ...env, ANTHROPIC_API_KEY: "sk-test" }).map(({ id }) => id)).toEqual([
+    expect(nativeSetup({ ...env, ANTHROPIC_API_KEY: "sk-test" }).models.map(({ id }) => id)).toEqual([
       "native:openai-compatible/qwen",
       "native:anthropic/claude-x",
     ]);
@@ -67,13 +70,55 @@ describe("the native backends a phone may start (decision record 0014)", () => {
         models: { "openai-compatible/qwen": {} },
         mixedModels,
       });
-      expect(configuredNativeBackends(env)).toEqual([{ id: "native:openai-compatible/qwen", model: "qwen" }]);
+      expect(nativeSetup(env)).toEqual({ models, localServer });
     }
-    // None without the file, and none with one that cannot be read.
+    // None without the file, and none with one that cannot be read, which says why.
     write("{");
-    expect(configuredNativeBackends(env)).toEqual([]);
+    expect(nativeSetup(env)).toEqual({ models: [], problem: `${file()} is not valid JSON` });
+    write({ providers: { openai: { apikey: SECRET } } });
+    const { models: none, problem } = nativeSetup(env);
+    expect([none, problem]).toEqual([[], expect.stringContaining("providers.openai (unrecognized_keys)")]);
+    expect(problem).not.toContain(SECRET);
     rmSync(file());
-    expect(configuredNativeBackends(env)).toEqual([]);
+    expect(nativeSetup(env)).toEqual({ models: [] });
+  });
+
+  test("a server on another computer is not one that monad looks for", () => {
+    for (const baseURL of ["https://models.example/v1", "http://192.0.2.1:8080/v1"]) {
+      write({ providers: { "openai-compatible": { baseURL } }, models: { "openai-compatible/qwen": {} } });
+      expect(nativeSetup(env)).toEqual({ models: [{ id: "native:openai-compatible/qwen", model: "qwen" }] });
+    }
+  });
+
+  test("whether the server on this computer listens, without a word to it or to a proxy", async () => {
+    const met: string[] = [];
+    const listen = (name: string) =>
+      Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { open: () => void met.push(name), data: (_, data) => void met.push(`${name}: ${data}`) },
+      });
+    const server = listen("server");
+    const proxy = listen("proxy");
+    try {
+      const at = (host: string) => `http://${host}:${server.port}/v1`;
+      // Asked in a process of its own, since Bun reads the proxy once. localhost can mean ::1 first, where nothing listens.
+      const module = JSON.stringify(new URL("../../src/native/provider.ts", import.meta.url).href);
+      const code = `import { isListening } from ${module}; for (const url of process.argv.slice(1)) console.log(await isListening(url));`;
+      const HTTP_PROXY = `http://127.0.0.1:${proxy.port}`;
+      const child = Bun.spawn([process.execPath, "-e", code, at("127.0.0.1"), at("localhost"), at("[::1]")], {
+        env: { ...process.env, HTTP_PROXY, http_proxy: HTTP_PROXY, NO_PROXY: "", no_proxy: "" },
+        stdout: "pipe",
+      });
+      expect((await new Response(child.stdout).text()).trim().split(/\s+/)).toEqual(["true", "true", "false"]);
+      server.stop(true);
+      expect(await isListening(at("127.0.0.1"))).toBe(false);
+      expect(await isListening(at("localhost"))).toBe(false);
+      expect(met).toEqual(["server", "server"]);
+    } finally {
+      server.stop(true);
+      proxy.stop(true);
+    }
   });
 });
 
