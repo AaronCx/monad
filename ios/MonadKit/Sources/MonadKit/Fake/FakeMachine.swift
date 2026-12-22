@@ -287,7 +287,7 @@ public actor FakeMachine: Transport {
         }
         let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
         let key = UUID()
-        // As monadd does. Without a sign of life the phone takes a quiet stream for a dead one after 40 seconds, and opens it anew.
+        // As monadd does. Without a sign of life the phone takes a quiet stream for a dead one after 45 seconds, and opens it anew.
         let alive = Task { [keepalive] in
             while (try? await Task.sleep(for: keepalive)) != nil { out.yield(Data(": keepalive\n\n".utf8)) }
         }

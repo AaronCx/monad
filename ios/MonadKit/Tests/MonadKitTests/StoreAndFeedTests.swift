@@ -306,7 +306,7 @@ private actor Machine: SessionSource {
     }
 
     /// Gives a part of what there is, in pieces, and breaks; or all of it, and stays.
-    func openEvents(of _: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+    func openEvents(of _: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
         connections += 1
         let data = frames(after: seq)
         let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
@@ -323,7 +323,7 @@ private actor Machine: SessionSource {
             }
             open = out
         }
-        return stream
+        return .unproven(stream)
     }
 
     func add(_ event: LogEvent) {
@@ -425,11 +425,11 @@ private actor Machine: SessionSource {
                 try? await Task.sleep(for: .milliseconds(2))
                 return EventPage(events: [asks(1, "go")], isFirst: true)
             }
-            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
                 open += 1
                 let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
                 out.onTermination = { _ in Task { await self.close() } }
-                return stream
+                return .unproven(stream)
             }
             private func close() { open -= 1 }
         }
@@ -463,11 +463,11 @@ private actor Machine: SessionSource {
                 let page = #"{"isFirst":true,"events":[{"seq":1,"ts":"","kind":"prompt","payload":{"prompt":[{"type":"text","text":"half \ud83d!"}]}},{"seq":2,"kind":7},{"seq":3,"ts":"","kind":"new","payload":\#(deep)},{"kind":"lost"}]}"#
                 do { return try JSONText.read(EventPage.self, from: Data(page.utf8)) } catch { throw .unreadable("\(error)") }
             }
-            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
                 let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
                 let ask = #"{"seq":4,"ts":"","kind":"permission_requested","payload":{"toolCall":{"toolCallId":"t","title":"cut \ud83d"},"options":[]}}"#
                 out.yield(Data("id: 4\ndata: \(ask)\n\nid: 5\ndata: {\n\nid: 6\ndata: \(#"{"seq":6,"ts":"","kind":"prompt","payload":{}}"#)\n\n".utf8))
-                return stream
+                return .unproven(stream)
             }
         }
         let store = try MachineStore()
@@ -515,11 +515,11 @@ private actor Machine: SessionSource {
                 try? await Task.sleep(for: .milliseconds(3))
                 return EventPage(events: (100...110).map { asks($0, "go") }, isFirst: false)
             }
-            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
                 open += 1
                 let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
                 out.onTermination = { _ in Task { await self.close() } }
-                return stream
+                return .unproven(stream)
             }
             private func close() { open -= 1 }
         }
@@ -574,7 +574,7 @@ private actor Machine: SessionSource {
             if isSilent { try? await Task.sleep(for: .seconds(300)) }
             throw .unreachable("")
         }
-        func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> { throw .unreachable("") }
+        func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> { throw .unreachable("") }
     }
 
     /// Of a conversation that is not on the phone, so it begins with its first page.
@@ -630,7 +630,7 @@ private actor Machine: SessionSource {
     @Test func saysWhenASessionIsGone() async throws {
         struct Gone: SessionSource {
             func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage { throw .refused(status: 404, code: "not_found", message: "") }
-            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> { throw .unpaired }
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> { throw .unpaired }
         }
         let feed = SessionFeed(session: "s", source: Gone(), store: try MachineStore(), clock: ContinuousClock())
         let seen = Collector(feed.news)

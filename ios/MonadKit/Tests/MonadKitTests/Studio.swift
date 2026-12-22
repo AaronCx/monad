@@ -109,13 +109,18 @@ final class Studio: Transport, @unchecked Sendable {
     final class Sending: Sendable {
         let first: Data
         private let sealer: Mutex<StreamSealer>
+        private let left = Mutex(false)
         private let out: AsyncThrowingStream<Data, any Error>.Continuation
 
         init(_ first: Data, _ sealer: StreamSealer, _ out: AsyncThrowingStream<Data, any Error>.Continuation) {
             self.first = first
             self.sealer = Mutex(sealer)
             self.out = out
+            out.onTermination = { [weak self] _ in self?.left.withLock { $0 = true } }
         }
+
+        /// Nobody reads it any more, so the connection is closed.
+        var isOver: Bool { left.withLock { $0 } }
 
         /// The next event as it goes over the wire. It has its place from now on.
         func sealed(_ text: String) throws -> Data {

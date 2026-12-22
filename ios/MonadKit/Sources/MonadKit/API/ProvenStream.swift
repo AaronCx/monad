@@ -1,17 +1,5 @@
 import Foundation
 
-/// What one connection of a stream says of itself, in the order in which it comes.
-public enum StreamPart: Equatable, Sendable {
-    /// A request goes out for it. That happens twice when the first one is refused in a way that says to ask again.
-    case sent
-    /// The computer that this phone knows is the one that sends it. Nothing before this says so, not the headers either.
-    case proven
-    /// The whole text of one event, up to its empty line.
-    case event(Data)
-    /// More has come of an event that is not whole yet.
-    case progress
-}
-
 /// The body of one stream. It gives what the computer sealed into its place, and ends with the first thing that is something else.
 ///
 /// It opens the events itself, so a large one keeps nobody else waiting. It takes from the line only when somebody asks for more, and

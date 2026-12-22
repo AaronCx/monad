@@ -471,11 +471,11 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     // MARK: Streams
 
     /// Opens an event stream for a ReconnectingStream. `lastId` is where the last one got to.
-    public func openEvents(of session: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+    public func openEvents(of session: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
         try await open("sessions/\(segment(session))/events", ["after": String(seq)])
     }
 
-    public func openMachineStream() async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+    public func openMachineStream() async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
         try await open("stream")
     }
 
@@ -559,7 +559,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return try await reply(to: request)
     }
 
-    private func open(_ path: String, _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+    private func open(_ path: String, _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
         try await checkPairing()
         var request = request("GET", path, query)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -584,7 +584,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         }
         try await checkPairing()
         guard head.mimeType == "text/event-stream" else { throw .unreadable("not an event stream") }
-        return body
+        return .unproven(body)
     }
 
     private func reply(to request: URLRequest) async throws(MachineFailure) -> Data {

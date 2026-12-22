@@ -3,7 +3,7 @@ import Foundation
 /// Where a feed gets a session from. MachineClient is one; tests have another.
 public protocol SessionSource: Sendable {
     func events(of session: String, before seq: Int64?, limit: Int) async throws(MachineFailure) -> EventPage
-    func openEvents(of session: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error>
+    func openEvents(of session: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error>
 }
 
 extension MachineClient: SessionSource {}

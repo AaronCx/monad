@@ -5,26 +5,51 @@ import Testing
 
 /// A machine whose connections a test makes, feeds and breaks.
 actor Line {
-    typealias Body = AsyncThrowingStream<Data, any Error>
+    typealias Body = AsyncThrowingStream<StreamPart, any Error>
     private(set) var opened: [String?] = []
     private var refusals: [MachineFailure] = []
     private var current: Body.Continuation?
+    /// How much was said on this connection, and how often its reader asked for more.
+    private var (said, asked) = (0, 0)
+    /// What a connection begins with. The computer shows at once who it is, unless a test wants to see the time before that.
+    private var beginning: [StreamPart] = [.sent, .proven]
+    /// While it is so, nobody gets through.
+    private var isHeld = false
 
     func refuse(with failures: MachineFailure...) { refusals += failures }
+    func begin(with parts: StreamPart...) { beginning = parts }
+    func hold(_ holds: Bool) { isHeld = holds }
 
-    func open(_ lastId: String?) throws -> Body {
+    func open(_ lastId: String?) async throws -> Body {
         opened.append(lastId)
+        // For as long as a test can take, and not longer.
+        for _ in 0..<5000 where isHeld { try await Task.sleep(for: .milliseconds(1)) }
         if !refusals.isEmpty { throw refusals.removeFirst() }
         let (stream, continuation) = Body.makeStream()
         current = continuation
-        return stream
+        (said, asked) = (0, 0)
+        beginning.forEach(say)
+        return Body {
+            await self.ask()
+            var reader = stream.makeAsyncIterator()
+            return try await reader.next()
+        }
     }
 
-    func send(_ text: String) { current?.yield(Data(text.utf8)) }
+    private func ask() { asked += 1 }
+    /// Whoever asks for the next part is done with all those before it.
+    var isHeard: Bool { asked > said }
+
+    func say(_ part: StreamPart) {
+        said += 1
+        current?.yield(part)
+    }
+    func send(_ text: String) { say(.event(Data(text.utf8))) }
     func hangUp(_ error: (any Error)? = nil) { current?.finish(throwing: error) }
 }
 
-@Suite struct ReconnectingStreamTests {
+/// A stream has no end of its own. The limit is for the day when one stays open that no test expects.
+@Suite(.timeLimit(.minutes(1))) struct ReconnectingStreamTests {
     let clock = ManualClock()
     let line = Line()
 
@@ -40,6 +65,27 @@ actor Line {
     private func opens(_ count: Int) async throws {
         try await eventually("\(count) connections") { await line.opened.count == count }
     }
+
+    /// Said and heard, at the time that it is now.
+    private func say(_ parts: StreamPart...) async throws {
+        for part in parts { await line.say(part) }
+        try await eventually("heard") { await line.isHeard }
+    }
+
+    /// Lets time go by. Whoever watches it has looked at it after that.
+    private func pass(_ time: Duration) async throws {
+        try await eventually("somebody who waits") { clock.sleeping > 0 }
+        clock.advance(by: time)
+        try await eventually("somebody who waits again") { clock.sleeping > 0 }
+    }
+
+    /// A try is over and no other one will come by itself: whoever waits now does not wait for a sign of life.
+    private func restsForLong() async throws {
+        try await eventually("a long pause") { clock.longestSleep > .seconds(100 * 86_400) }
+    }
+
+    private static let silent = StreamItem.lost(.unreachable("The connection went silent."), retryIn: .milliseconds(500))
+    private static let closed = StreamItem.lost(.unreachable("The connection was closed."), retryIn: .milliseconds(500))
 
     @Test func goesOnFromTheLastNumber() async throws {
         let (stream, seen) = await stream(after: "5")
@@ -89,7 +135,7 @@ actor Line {
         }
         #expect(await line.opened.count == 1)
         try await eventually("the watch") { clock.sleeping > 0 }
-        clock.advance(by: .seconds(41))
+        clock.advance(by: .seconds(46))
         try await eventually("a loss") { await seen.items.last == .lost(.unreachable("The connection went silent."), retryIn: .milliseconds(500)) }
         await stream.stop()
     }
@@ -128,6 +174,213 @@ actor Line {
         clock.advance(by: .seconds(30))
         try await Task.sleep(for: .milliseconds(10))
         #expect(await line.opened.count == 2)
+        await stream.stop()
+    }
+
+    // MARK: What the time is counted from
+
+    /// The request went out, and that is all. A second one goes out when the first came to a door that was closed, and has its own time.
+    @Test func fortyFiveSecondsUntilTheFirstEvent() async throws {
+        await line.begin(with: .sent)
+        let (stream, seen) = await stream()
+        try await opens(1)
+        try await eventually("sent") { await line.isHeard }
+        try await pass(.seconds(40))
+        try await say(.sent)
+        try await pass(.seconds(44))
+        #expect(await line.opened.count == 1)
+        #expect(await seen.items == [])
+        try await pass(.seconds(1))
+        try await eventually("a loss") { await seen.items == [Self.silent] }
+        await stream.stop()
+    }
+
+    /// From the first event on it is the computer, and it has all the time again after each sign of life.
+    @Test func eachSignOfLifeCounts() async throws {
+        await line.begin(with: .sent)
+        let (stream, seen) = await stream()
+        try await opens(1)
+        try await eventually("sent") { await line.isHeard }
+        for part in [StreamPart.proven, .event(Data(": keepalive\n\n".utf8)), .progress, .event(Data("data: x\n\n".utf8))] {
+            try await pass(.seconds(44))
+            try await say(part)
+        }
+        try await pass(.seconds(44))
+        #expect(await line.opened.count == 1)
+        #expect(await seen.items == [.opened, .event(ServerSentEvent(data: "x"))])
+        try await pass(.seconds(1))
+        try await eventually("a loss") { await seen.items.last == Self.silent }
+        await stream.stop()
+    }
+
+    /// An event of the computer can be large and the line slow. What comes of it shows that both are there.
+    @Test func aPieceThatTakesTwoMinutesIsNotCut() async throws {
+        let (stream, seen) = await stream(after: "6")
+        try await opens(1)
+        for _ in 0..<12 {
+            try await say(.progress)
+            try await pass(.seconds(10))
+        }
+        try await say(.event(Data("id: 7\ndata: large\n\n".utf8)))
+        try await eventually("the event") { await seen.items == [.opened, .event(ServerSentEvent(id: "7", data: "large"))] }
+        await stream.stop()
+    }
+
+    /// The phone's own doubt after a change of network is over with whatever comes, also with a part of an event.
+    @Test func aPartOfAnEventEndsTheDoubt() async throws {
+        let (stream, seen) = await stream()
+        try await opens(1)
+        try await eventually("a connection") { await line.isHeard }
+        await stream.retryNow()
+        try await pass(.seconds(19))
+        try await say(.progress)
+        try await pass(.seconds(44))
+        #expect(await seen.items == [.opened])
+        await stream.retryNow()
+        try await eventually("a loss") { await seen.items == [.opened, Self.silent] }
+        await stream.stop()
+    }
+
+    // MARK: Behind a door
+
+    /// A stream of a `Studio`, with all that is between it and the bytes.
+    private func proven(_ studio: Studio, after id: String) async -> (ReconnectingStream<ManualClock>, Collector<StreamItem>) {
+        var backoff = Backoff()
+        backoff.random = { 1 }
+        let courier = Courier(line: studio.line, door: Door(studio.door.id))
+        let stream = ReconnectingStream(after: id, clock: clock, backoff: backoff) { courier.open("/app/v1/sessions/s/events?after=\($0 ?? "")") }
+        let collector = Collector(stream.items)
+        await stream.start()
+        return (stream, collector)
+    }
+
+    /// The computer has only so many streams for one phone. One that nobody reads would keep its place.
+    @Test(arguments: [false, true]) func aConnectionEndsWithItsReader(isProven: Bool) async throws {
+        let studio = Studio()
+        studio.beginsStreams = isProven
+        let (stream, seen) = await proven(studio, after: "7")
+        try await eventually("a stream") { studio.streams.count == 1 }
+        if isProven { try await eventually("a connection") { await seen.items == [.opened] } }
+        #expect(!studio.streams[0].isOver)
+        // Dead for the phone, though nobody told it so.
+        try await pass(.seconds(45))
+        try await eventually("a loss") { await seen.items.last == Self.silent }
+        try await eventually("closed") { studio.streams[0].isOver }
+        clock.advance(by: .milliseconds(500))
+        try await eventually("another stream") { studio.streams.count == 2 }
+        await stream.stop()
+        try await eventually("closed") { studio.streams[1].isOver }
+    }
+
+    /// Whoever is in between can send the headers of a stream, and any bytes behind them.
+    @Test func headersAreNoSignOfLife() async throws {
+        let studio = Studio()
+        studio.beginsStreams = false
+        let (stream, seen) = await proven(studio, after: "7")
+        try await eventually("the headers") { studio.streams.count == 1 }
+        let sending = try #require(studio.streams.first)
+        try await pass(.seconds(30))
+        sending.send(sending.first.dropLast())
+        try await Task.sleep(for: .milliseconds(20))
+        try await pass(.seconds(14))
+        #expect(await seen.items == [])
+        try await pass(.seconds(1))
+        try await eventually("a loss") { await seen.items == [Self.silent] }
+        await stream.stop()
+    }
+
+    /// Nothing of a changed stream has an effect, least of all the number from which the next one goes on.
+    @Test(arguments: ["id: 99\n", "\u{FEFF}", "id: 99\ndata: {}\n\n", ": keepalive\n\n"]) func whatDoesNotOpenEndsItAndMovesNoNumber(bytes: String) async throws {
+        let studio = Studio()
+        let (stream, seen) = await proven(studio, after: "7")
+        try await eventually("a stream") { studio.streams.count == 1 }
+        try studio.streams[0].say("id: 8\ndata: a\n\n")
+        studio.streams[0].send(Data(bytes.utf8) + (try studio.streams[0].sealed("id: 9\ndata: b\n\n")))
+        let one = StreamItem.event(ServerSentEvent(id: "8", data: "a"))
+        try await eventually("a loss") { await seen.items == [.opened, one, Self.closed] }
+        try await eventually("a pause") { clock.sleeping > 0 }
+        clock.advance(by: .milliseconds(500))
+        try await eventually("another stream") { studio.streams.count == 2 }
+        #expect(studio.requests.map { $0.url?.query() } == ["after=7", "after=8"])
+        // The new one is read from its own beginning, whatever the last one left.
+        try studio.streams[1].say("\u{FEFF}id: 9\ndata: b\n\n")
+        try await eventually("what was missing") { await seen.items == [.opened, one, Self.closed, .opened, .event(ServerSentEvent(id: "9", data: "b"))] }
+        await stream.stop()
+    }
+
+    // MARK: When there is no use in another try, or not yet
+
+    /// Nothing can be signed, so nothing goes out and nothing is told: that the phone is locked says nothing about the computer.
+    @Test func aLockedPhoneDoesNotTryAgainAndAgain() async throws {
+        await line.refuse(with: .locked, .locked)
+        let (stream, seen) = await stream()
+        try await opens(1)
+        try await restsForLong()
+        for _ in 0..<5 { try await pass(.seconds(3600)) }
+        #expect(await line.opened.count == 1)
+        // Unlocked for a moment that was too short, and then for good.
+        await stream.retryNow()
+        try await opens(2)
+        try await restsForLong()
+        try await pass(.seconds(3600))
+        #expect(await line.opened.count == 2)
+        #expect(await seen.items == [])
+        await stream.retryNow()
+        try await opens(3)
+        try await eventually("a connection") { await seen.items == [.opened] }
+        await stream.stop()
+    }
+
+    /// The word that it is unlocked can come while a try is under way that still finds it locked. Nobody says it a second time.
+    @Test func unlockingWhileItTriesIsNotMissed() async throws {
+        await line.refuse(with: .locked)
+        await line.hold(true)
+        let (stream, seen) = await stream()
+        try await opens(1)
+        await stream.retryNow()
+        await line.hold(false)
+        try await opens(2)
+        try await eventually("a connection") { await seen.items == [.opened] }
+        await stream.stop()
+    }
+
+    @Test func leavingALockedPhoneEndsIt() async throws {
+        await line.refuse(with: .locked)
+        let (stream, seen) = await stream()
+        try await restsForLong()
+        await stream.stop()
+        try await eventually("the end") { await seen.isOver }
+        #expect(await line.opened.count == 1)
+        #expect(clock.sleeping == 0)
+    }
+
+    /// monadd counts the requests of a phone by the minute.
+    @Test func waitsAMinuteWhenThereWereTooMany() async throws {
+        let many = MachineFailure.refused(status: 429, code: "too_many_requests", message: "")
+        await line.refuse(with: many, many, .unreachable(""))
+        let (stream, seen) = await stream()
+        for count in 1...2 {
+            try await eventually("loss \(count)") { await seen.items.count == count }
+            try await pass(.seconds(59))
+            #expect(await line.opened.count == count)
+            clock.advance(by: .seconds(1))
+            try await opens(count + 1)
+        }
+        try await eventually("a loss") { await seen.items == [.lost(many, retryIn: .seconds(60)), .lost(many, retryIn: .seconds(60)), .lost(.unreachable(""), retryIn: .seconds(2))] }
+        await stream.stop()
+    }
+
+    /// The phone read so slowly that the line gave up. All that was taken in stays, and the next one goes on behind it.
+    @Test func aStreamThatRanAwayGoesOnFromTheLastNumber() async throws {
+        let (stream, seen) = await stream(after: "5")
+        try await opens(1)
+        try await say(.event(Data("id: 6\ndata: a\n\n".utf8)), .progress)
+        await line.hangUp(URLError(.dataLengthExceedsMaximum))
+        try await eventually("a loss") { await seen.items.last == Self.closed }
+        try await eventually("a pause") { clock.sleeping > 0 }
+        clock.advance(by: .milliseconds(500))
+        try await opens(2)
+        #expect(await line.opened == ["5", "6"])
         await stream.stop()
     }
 
@@ -176,7 +429,8 @@ actor Line {
         let key = SoftwareKey()
         let client = try #require(MachineClient(await studio.device(named: "Phone", key: key), key: key, transport: studio))
         var chunks: [String] = []
-        for try await chunk in try await client.openMachineStream() {
+        for try await part in try await client.openMachineStream() {
+            guard case .event(let chunk) = part else { continue }
             chunks.append(String(decoding: chunk, as: UTF8.self))
             if chunks.count == 3 { break }
         }
