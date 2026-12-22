@@ -35,10 +35,13 @@ struct MixedSession: View {
     @State private var excerpt = ""
     @State private var review: Review?
     @State private var reviewGeneration = UUID()
-    @State private var busy = false
+    /// Where something was pressed, and what came of it is said there. Said further up, it would push the button off the page.
+    private enum Place { case session, compose }
+    @State private var busy: Place?
     @State private var message: String?
+    @State private var outcome: String?
 
-    private var readID: UUID? { scenePhase == .active && !busy && review == nil ? revision : nil }
+    private var readID: UUID? { scenePhase == .active && busy == nil && review == nil ? revision : nil }
     private var events: [LogEvent] { transcript.events }
     private var status: MixedEventPage.Session? { transcript.session }
 
@@ -92,11 +95,11 @@ struct MixedSession: View {
                 if let readNotice { Text(readNotice) }
                 if transcript.catchingUp { ProgressView("Catching up") }
                 if let message { Text(message) }
-                if busy { ProgressView() }
+                if busy == .session { ProgressView() }
             }
             Section("Transcript") {
                 if transcript.before != nil {
-                    Button("Load earlier events") { run { await loadEarlier() } }
+                    Button("Load earlier events") { run(.session) { await loadEarlier() } }
                 }
                 ForEach(transcript.rows) { row in
                     if let turn = row.turn {
@@ -158,13 +161,12 @@ struct MixedSession: View {
                 Text("Only the role, instruction and selected context go to the model.").font(.caption)
                 Button("Review outgoing message") { prepare() }
                     .disabled(!canReview)
-                // Also here, where the button is: the first section is far above it.
-                if let message { Text(message).accessibilityIdentifier("mixed.outcome") }
-                if busy { ProgressView() }
+                if let outcome { Text(outcome).accessibilityIdentifier("mixed.outcome") }
+                if busy == .compose { ProgressView() }
             }
         }
         .accessibilityIdentifier("mixed.form")
-        .disabled(busy)
+        .disabled(busy != nil)
         // Pulled down too far, the sheet would take the text along.
         .interactiveDismissDisabled(!instruction.isEmpty || !excerpt.isEmpty)
         .scrollDismissesKeyboard(.immediately)
@@ -295,15 +297,15 @@ struct MixedSession: View {
         }
     }
 
-    private func run(_ operation: @escaping @MainActor () async -> Void) {
-        guard !busy else { return }
-        busy = true
-        message = nil
+    private func run(_ place: Place, _ operation: @escaping @MainActor () async -> Void) {
+        guard busy == nil else { return }
+        busy = place
+        (message, outcome) = (nil, nil)
         Task {
             defer {
                 current = false
                 revision = UUID()
-                busy = false
+                busy = nil
             }
             await operation()
         }
@@ -319,7 +321,7 @@ struct MixedSession: View {
             {
                 clearRecipient()
                 destination = ""
-                message = "The destination changed. Choose the destination and context again."
+                outcome = "The destination changed. Choose the destination and context again."
             }
             destinations = list
             if !destinations.contains(where: { $0.name == destination }) { destination = "" }
@@ -363,38 +365,38 @@ struct MixedSession: View {
         }
         let turn = MixedTurn(destination: destination, role: role, text: instruction, context: context)
         let generation = reviewGeneration
-        run {
+        run(.compose) {
             do throws(MachineFailure) {
                 let preview = try await client.previewMixedTurn(turn, in: id)
                 guard generation == reviewGeneration else { return }
                 guard preview.matches(destination: route, selectedAnswer: selectedAnswer) else {
                     destination = ""
-                    message = "The destination or answer changed. Check the transcript and choose a destination again."
+                    outcome = "The destination or answer changed. Check the transcript and choose a destination again."
                     return
                 }
                 review = Review(preview: preview, expires: ContinuousClock.now.advanced(by: .milliseconds(preview.expiresInMs)))
             } catch MachineFailure.unpaired {
                 onUnpaired()
             } catch MachineFailure.refused(_, "project_unavailable", _) {
-                message = "The project is unavailable. Check its registration on the computer."
+                outcome = "The project is unavailable. Check its registration on the computer."
             } catch MachineFailure.unsigned {
-                message = "Preview was not signed."
+                outcome = "Preview was not signed."
             } catch {
-                message = error.mixedTurnRefusalGuidance
+                outcome = error.mixedTurnRefusalGuidance
                     ?? "Could not prepare the preview. Use a configured destination and a role of up to 64 letters, digits, underscores, or hyphens, starting with a letter or digit."
             }
         }
     }
 
     private func send(_ item: Review) {
-        guard review?.id == item.id, !busy, scenePhase == .active, !covered else { return }
+        guard review?.id == item.id, busy == nil, scenePhase == .active, !covered else { return }
         let generation = reviewGeneration
         review = nil
         guard ContinuousClock.now < item.expires else {
-            message = "The preview expired. Review the outgoing message again."
+            outcome = "The preview expired. Review the outgoing message again."
             return
         }
-        run {
+        run(.compose) {
             current = false
             do throws(MachineFailure) {
                 let receipt = try await client.confirmMixedTurn(item.preview) {
@@ -404,22 +406,22 @@ struct MixedSession: View {
                 sharing = .none
                 excerpt = ""
                 awaitingPrompt = receipt.promptSeq
-                message = "Sent turn \(receipt.promptSeq)."
+                outcome = "Sent turn \(receipt.promptSeq)."
             } catch MachineFailure.unpaired {
                 onUnpaired()
             } catch MachineFailure.refused(_, "project_unavailable", _) {
-                message = "The project changed or is unavailable. Check its registration and review again."
+                outcome = "The project changed or is unavailable. Check its registration and review again."
             } catch MachineFailure.unsigned {
-                message = "Turn was not signed. Review it again to send."
+                outcome = "Turn was not signed. Review it again to send."
             } catch {
-                message = error.mixedTurnRefusalGuidance
+                outcome = error.mixedTurnRefusalGuidance
                     ?? "Send could not be verified. Check the transcript before deciding whether to compose another turn."
             }
         }
     }
 
     private func stop(_ prompt: Int64) {
-        run {
+        run(.session) {
             let notice: String
             do {
                 try await client.cancelMixedTurn(promptSeq: prompt, in: id)
