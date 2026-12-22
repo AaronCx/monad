@@ -169,4 +169,18 @@ actor Line {
         try await Task.sleep(for: .milliseconds(20))
         #expect(await line.opened.count == 1)
     }
+
+    /// A quiet stream of the demo's computer is not a dead one: it says so from time to time, as monadd does.
+    @Test(.timeLimit(.minutes(1))) func theFakeComputerShowsThatItIsAlive() async throws {
+        let studio = FakeMachine(name: "Studio", keepalive: .milliseconds(20))
+        let key = SoftwareKey()
+        let client = try #require(MachineClient(await studio.device(named: "Phone", key: key), key: key, transport: studio))
+        var chunks: [String] = []
+        for try await chunk in try await client.openMachineStream() {
+            chunks.append(String(decoding: chunk, as: UTF8.self))
+            if chunks.count == 3 { break }
+        }
+        #expect(chunks[0].contains("event: hello"))
+        #expect(chunks[1...] == [": keepalive\n\n", ": keepalive\n\n"])
+    }
 }

@@ -9,7 +9,7 @@ public struct Backoff: Sendable {
 
     public init() {}
 
-    func delay(afterFailures count: Int) -> Duration {
+    public func delay(afterFailures count: Int) -> Duration {
         let full = min(first * (1 << min(count, 10)), longest)
         return full * (0.5 + 0.5 * random())
     }

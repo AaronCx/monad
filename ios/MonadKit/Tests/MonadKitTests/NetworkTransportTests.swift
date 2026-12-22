@@ -59,6 +59,25 @@ private func send(_ text: String, _ connection: NWConnection) {
 }
 
 @Suite struct NetworkTransportTests {
+    @Test func cancellationPreservesOnlyACompletePairingRefusal() async throws {
+        let refusal = Data(#"{"error":{"code":"unauthorized","message":"Fixture"}}"#.utf8)
+        let other = Data(#"{"error":{"code":"signature_invalid","message":"Fixture"}}"#.utf8)
+        func cancelled(_ data: Data, _ status: Int, length: Int? = nil) async throws -> Data {
+            let url = URL(string: "https://example.invalid/")!
+            let head = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                headerFields: ["Content-Length": String(length ?? data.count)])!
+            return try await Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try NetworkTransport.finish(data, from: head).0
+            }.value
+        }
+        #expect(try await cancelled(refusal, 401) == refusal)
+        await #expect(throws: CancellationError.self) { try await cancelled(refusal, 200) }
+        await #expect(throws: CancellationError.self) { try await cancelled(other, 401) }
+        await #expect(throws: CancellationError.self) { try await cancelled(refusal, 401, length: refusal.count + 1) }
+        await #expect(throws: CancellationError.self) { try await cancelled(refusal.dropLast(), 401) }
+    }
+
     @Test(.timeLimit(.minutes(1))) func aStreamArrivesAsItIsWrittenAndEndsWithItsReader() async throws {
         let server = try Server { _, connection in
             send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: one\n\n", connection)

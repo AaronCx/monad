@@ -39,12 +39,131 @@ final class Counter: Transport, @unchecked Sendable {
     static let nonce = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
     static let other = "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA"
     static let session = #"{"id":"s1","title":"t","project":{"id":"p","name":"app"},"backend":"claude-acp","mode":"fix","state":"a_new_state","openQuestions":0,"createdAt":"","lastActiveAt":"2026-12-16T20:00:00Z","pinned":false,"archived":false,"writable":true,"lastSeq":7,"later":"ignored"}"#
+    static let queueSession = "85634238-b5c4-48d4-be6e-dc13d6b51383"
 
     let key = SoftwareKey()
 
     private func client(_ transport: some Transport) throws -> MachineClient {
         let credentials = Credentials(machineId: Self.machine, address: "https://mac.example.ts.net:7332", deviceId: Self.device, token: "mnd_secret")
         return try #require(MachineClient(credentials, key: key, transport: transport))
+    }
+
+    private func queueResponse(_ prompts: String = "", session: String = MachineClientTests.queueSession, held: Bool = false) -> String {
+        #"{"sessionId":"\#(session)","held":\#(held),"prompts":[\#(prompts)]}"#
+    }
+
+    @Test func readsOrderedQueueWithSignatureStatusAndBoundedPreviews() async throws {
+        let prefix = String(repeating: "e\u{0301}", count: 99)
+        let response = queueResponse(#"""
+            {"id":"Second_2","text":"\#(prefix)\u202E!omitted text","queuedAt":"","deviceId":"omitted device","signatureRecorded":true},
+            {"id":"first-1","text":"Don\#("\u{2019}")t stop \#("\u{2014}") caf\#("e\u{301}")","queuedAt":"","deviceId":null,"signatureRecorded":false}
+            """#, held: true)
+        let counter = Counter((200, response))
+        let queue = try await client(counter).queue(in: Self.queueSession, signatures: true)
+        #expect(queue.held)
+        #expect(queue.prompts.map(\.id) == ["Second_2", "first-1"])
+        #expect(queue.prompts.map(\.signatureRecorded) == [true, false])
+        #expect(queue.prompts.map(\.preview) == [prefix + #"\u{202E}! [truncated]"#, "Don\u{2019}t stop \u{2014} cafe\u{301}"])
+        #expect(!String(reflecting: queue).contains("omitted"))
+
+        #expect(counter.requests.count == 1)
+        let request = try #require(counter.requests.first)
+        #expect(request.url?.path() == "/app/v1/sessions/\(Self.queueSession)/queue")
+        #expect(request.url?.query() == "signatures=true")
+        #expect(request.httpMethod == "GET")
+        #expect(request.httpBody == nil)
+        #expect(request.value(forHTTPHeaderField: "Monad-Nonce") == nil)
+        #expect(request.value(forHTTPHeaderField: "Monad-Signature") == nil)
+    }
+
+    @Test func legacyQueueKeepsSignatureStatusUnknown() async throws {
+        let response = queueResponse(#"""
+            {"id":"unsigned","text":"first","queuedAt":"","deviceId":null},
+            {"id":"unexpected","text":"second","queuedAt":"","deviceId":null,"signatureRecorded":true}
+            """#)
+        let counter = Counter((200, response), (200, queueResponse()))
+        let client = try client(counter)
+        let queue = try await client.queue(in: Self.queueSession, signatures: false)
+        #expect(queue.prompts.map(\.signatureRecorded) == [nil, nil])
+        let empty = try await client.queue(in: Self.queueSession, signatures: false)
+        #expect(!empty.held)
+        #expect(empty.prompts.isEmpty)
+        #expect(counter.requests.map(\.httpMethod) == ["GET", "GET"])
+        #expect(counter.requests.map { $0.url?.absoluteString } == Array(
+            repeating: "https://mac.example.ts.net:7332/app/v1/sessions/\(Self.queueSession)/queue", count: 2))
+    }
+
+    @Test func acceptsQueueAtTheDisplayAndRowLimits() async throws {
+        let text = String(repeating: "💬", count: 200)
+        let idPrefix = String(repeating: "a", count: 62)
+        let ids = (10..<30).map { "\(idPrefix)\($0)" }
+        let rows = ids.map { id in
+            #"{"id":"\#(id)","text":"\#(text)","queuedAt":"","deviceId":null,"signatureRecorded":false}"#
+        }
+        let counter = Counter((200, queueResponse(rows.joined(separator: ","))))
+        let queue = try await client(counter).queue(in: Self.queueSession, signatures: true)
+        #expect(queue.prompts.map(\.id) == ids)
+        #expect(queue.prompts.map(\.preview) == Array(repeating: text, count: 20))
+    }
+
+    @Test func rejectsMalformedQueueAndDoesNotFallBack() async throws {
+        let row = #"{"id":"valid","text":"private queue text","queuedAt":"","deviceId":null,"signatureRecorded":false}"#
+        let invalid = [
+            "not JSON",
+            "[]",
+            queueResponse(row, session: Self.machine),
+            queueResponse(row, session: Self.queueSession.uppercased()),
+            queueResponse(row).replacing(#""held":false"#, with: #""held":0"#),
+            queueResponse(row).replacing(#""prompts":["#, with: #""later":["#),
+            queueResponse(row).replacing(#""text":"private queue text","#, with: ""),
+            queueResponse(row).replacing(#""deviceId":null,"#, with: ""),
+            queueResponse(row).replacing(#""deviceId":null"#, with: #""deviceId":false"#),
+            queueResponse(row).replacing(#""queuedAt":"""#, with: #""queuedAt":null"#),
+            queueResponse(row).replacing(#","signatureRecorded":false"#, with: ""),
+            queueResponse(row).replacing(#""signatureRecorded":false"#, with: #""signatureRecorded":"false""#),
+            queueResponse(row).replacing(#""signatureRecorded":false"#, with: #""signatureRecorded":0"#),
+            queueResponse(row).replacing(#""signatureRecorded":false"#, with: #""signatureRecorded":null"#),
+            queueResponse(row).replacing(#""valid""#, with: #""""#),
+            queueResponse(row).replacing(#""valid""#, with: #""valid\n""#),
+            queueResponse(row).replacing(#""valid""#, with: #""valid.1""#),
+            queueResponse(row).replacing(#""valid""#, with: #""\u212A""#),
+            queueResponse(row).replacing("valid", with: String(repeating: "a", count: 65)),
+            queueResponse("\(row),\(row)"),
+            queueResponse((0...20).map { row.replacing("valid", with: "prompt-\($0)") }.joined(separator: ",")),
+        ]
+        for response in invalid {
+            let counter = Counter((200, response), (200, queueResponse()))
+            await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) {
+                try await client(counter).queue(in: Self.queueSession, signatures: true)
+            }
+            #expect(counter.requests.count == 1)
+            #expect(counter.requests.first?.url?.query() == "signatures=true")
+        }
+    }
+
+    @Test func queueRequiresARealSessionIdBeforeSending() async throws {
+        let counter = Counter()
+        let client = try client(counter)
+        await #expect(throws: MachineFailure.unreadable("Invalid waiting queue session.")) {
+            try await client.queue(in: "s1/queue", signatures: false)
+        }
+        #expect(counter.requests.isEmpty)
+    }
+
+    @Test func refusedQueueDoesNotExposeResponseTextOrFallBack() async throws {
+        let counter = Counter(
+            (403, #"{"error":{"code":"private queue text","message":"private queue text"}}"#),
+            (401, #"{"error":{"code":"unauthorized","message":"private queue text"}}"#)
+        )
+        let client = try client(counter)
+        await #expect(throws: MachineFailure.refused(status: 403, code: "http_403", message: HTTPURLResponse.localizedString(forStatusCode: 403))) {
+            try await client.queue(in: Self.queueSession, signatures: true)
+        }
+        #expect(counter.requests.count == 1)
+        await #expect(throws: MachineFailure.unpaired) {
+            try await client.queue(in: Self.queueSession, signatures: true)
+        }
+        #expect(counter.requests.count == 2)
     }
 
     /// Checks a request as monadd does, and gives its body.
@@ -259,8 +378,10 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(!preview.matches(destination: destination, selectedAnswer: "Cafe\u{0301}"))
         #expect(!preview.matches(destination: destination, selectedAnswer: "Different answer"))
         #expect(!preview.matches(destination: destination, selectedAnswer: nil))
+        #expect(destination.matches(destination))
         for changed in destinations.dropFirst() {
             #expect(!preview.matches(destination: changed, selectedAnswer: "Caf\u{00e9}"))
+            #expect(!destination.matches(changed))
         }
     }
 
@@ -294,6 +415,8 @@ final class Counter: Transport, @unchecked Sendable {
             (#""expiresInMs":"#, #""extra":true,"expiresInMs":"#),
             (#""role":"#, #""selectedContext":"hidden","role":"#),
             (#""role":"#, #""roleChanged":"draft","role":"#),
+            (#""instruction":"Draft""#, #""instruction":"Draft","instruct\u0069on":"Hidden""#),
+            (#""model":"small""#, #""model":"small","model":"other""#),
             (#""Draft""#, #""Changed""#),
             (#""local""#, #""remote""#),
             (#""Draft""#, #""\ud800""#),
@@ -397,6 +520,30 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(body["model"]?.string == "opus")
     }
 
+    @Test func approvalDisplayKeepsTheOriginalCardAndChoice() async throws {
+        let counter = Counter((200, #"{"accepted":true}"#), (200, #"{"accepted":true}"#))
+        let phone = try client(counter)
+        let cases = [
+            (#"\u200B"#, "\u{200B}", #"\u{200B}"#, Self.nonce),
+            (#"\\u{200B}"#, #"\u{200B}"#, #"\u{5C}u{200B}"#, Self.other),
+        ]
+        for (encoded, original, displayed, nonce) in cases {
+            let raw = #"{"title":"Test","kind":"execute","command":"echo a\#(encoded)b","folder":"/work/a\#(encoded)b","choices":[{"id":"y","name":"Yes","kind":"allow_once"}]}"#
+            let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: raw, nonce: nonce)
+            let card = try question.readCard()
+            #expect(card.folder.utf8.elementsEqual("/work/a\(original)b".utf8))
+            #expect(Exact.forApproval(card.folder) == "/work/a\(displayed)b")
+            #expect(MachineClient.reason(true, card, nil) == "Allow once: \u{201C}echo a\(displayed)b\u{201D}")
+            let choice = try #require(card.allowOnce)
+            #expect(try await phone.answer(question, with: choice).accepted)
+            let request = try #require(counter.requests.last)
+            let body = try verified(request, nonce: nonce)
+            #expect(body["choiceId"] == "y")
+            #expect(body["cardSha256"]?.string == SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined())
+        }
+        #expect(counter.requests.count == 2)
+    }
+
     @Test func anAnswerIsForTheCardThatWasRead() async throws {
         let card = #"{"title":"rm -r build","command":"rm -r build","folder":"/work/repo","choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"a","name":"Always","kind":"allow_always"},{"id":"n","name":"No","kind":"reject_once"}]}"#
         let question = Question(key: "q 1", sessionId: "s1", seq: 12, askedAt: "", card: card, nonce: Self.nonce)
@@ -435,10 +582,39 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try verified(counter.requests[1], nonce: Self.other)["note"] == nil)
     }
 
+    @Test func anUnrepresentableChangeOffsetStillLetsThePersonDeny() throws {
+        for skipped in [Int.max, Int.max / 2] {
+            let card = try QuestionCard(
+                reading: #"{"title":"Edit","folder":"/w","changes":[{"path":"a","old":"a","new":"b","skipped":\#(skipped)}],"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
+            #expect(card.allowOnce == nil)
+            #expect(card.reject?.id == "n")
+            let change = try #require(card.changes?.first)
+            let hunk = try #require(LineDiff(change).hunks.first)
+            #expect(hunk.lines.compactMap(\.old) == [1])
+            #expect(hunk.lines.compactMap(\.new) == [1])
+            #expect(hunk.id > 0)
+        }
+    }
+
     /// What was not shown cannot be allowed. It can be denied.
     @Test(arguments: [
         #""arguments":{"force":true},"#, #""missing":"2 of 3 files","#, #""cut":true,"#, #""reason":"half \ud83d","#,
         #""changes":[{"path":"a","new":"b","mode":"755"}],"#,
+        #""kind":"unfamiliar","command":"echo example","#,
+        #""kind":"execute","#, #""kind":"edit","#,
+        #""kind":"execute","changes":[{"path":"a","new":"b"}],"#,
+        #""kind":"delete","#, #""kind":"move","paths":["a"],"#, #""kind":"think","command":" ","#, #""kind":"switch_mode","cut":true,"#,
+        #""kind":"edit","command":" ","changes":[{"path":"a","new":"b"}],"#,
+        #""command":"echo example","changes":[],"#,
+        #""kind":"edit","changes":[{"path":"a","old":"b","new":"b"}],"#,
+        #""command":"echo example","changes":[{"path":"a","old":"b","new":"c"},{"path":"a","old":"","new":""}],"#,
+        #""command":"echo example","changes":[{"path":"a","new":"b"},{"path":" ","new":"c"}],"#,
+        #""command":"echo example","paths":["a"," "],"#,
+        #""kind":null,"#, #""command":null,"#, #""changes":null,"#, #""paths":null,"#,
+        // That a change is whole lines of its file is said with true, or not at all.
+        #""changes":[{"path":"a","old":"b","new":"c","whole":false}],"#, #""changes":[{"path":"a","old":"b","new":"c","whole":null}],"#,
+        #""changes":[{"path":"a","old":"b","new":"c","whole":"true"}],"#, #""changes":[{"path":"a","old":"b","new":"c","whole":1}],"#,
+        #""changes":[{"path":"a","new":"c"},{"path":"b","new":"c","whole":{"yes":true}}],"#, #""whole":true,"#,
     ]) func aCardThatIsNotWholeCannotBeAllowed(more: String) async throws {
         let choices = #""choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#
         let whole = try QuestionCard(reading: #"{"title":"x","folder":"/w","# + choices)
@@ -452,12 +628,57 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(counter.requests.isEmpty)
     }
 
+    @Test(arguments: [
+        "",
+        #""kind":"fetch","#, #""kind":"think","#, #""kind":"switch_mode","command":"1. Read. 2. Change.","#,
+        #""kind":"execute","command":"echo example","paths":["a"],"#,
+        // The computer writes the arguments of a call where a command would be.
+        #""kind":"edit","command":"{\"path\":\"a\"}","#, #""kind":"delete","command":"{\"path\":\"a\"}","#, #""kind":"move","changes":[{"path":"a","new":"b"}],"#,
+        #""kind":"edit","changes":[{"path":"a","old":null,"new":""},{"path":"b","old":"before","new":"after"}],"#,
+        #""command":"echo example","changes":[{"path":"a","new":"b"}],"#,
+        #""changes":[{"path":"a","old":"b","new":"c","whole":true},{"path":"b","new":"c","whole":true}],"#,
+    ]) func aCompleteActionCanBeAllowed(more: String) throws {
+        let card = try QuestionCard(
+            reading: #"{"title":"Example","folder":"/w",\#(more)"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
+        #expect(card.allowOnce?.id == "y")
+        #expect(card.reject?.id == "n")
+    }
+
+    @Test func aCardWithAnUnfamiliarChoiceCanOnlyBeDenied() async throws {
+        let question = Question(
+            key: "q", sessionId: "s", seq: 1, askedAt: "",
+            card: #"{"title":"Example","folder":"/w","choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"},{"id":"u","name":"New","kind":"unfamiliar"}]}"#,
+            nonce: Self.nonce)
+        let card = try question.readCard()
+        #expect(card.allowOnce == nil)
+        #expect(card.reject?.id == "n")
+        let yes = try #require(card.choices.first { $0.kind == .allowOnce })
+        let counter = Counter()
+        await #expect(throws: MachineFailure.self) { try await client(counter).answer(question, with: yes) }
+        #expect(counter.requests.isEmpty)
+    }
+
     /// With one id for both, a no would be a yes.
     @Test func choicesThatCannotBeToldApartAreNone() throws {
         let card = try QuestionCard(
             reading: #"{"title":"x","folder":"/w","choices":[{"id":"1","name":"Yes","kind":"allow_once"},{"id":"1","name":"No","kind":"reject_once"}]}"#)
         #expect(card.allowOnce == nil)
         #expect(card.reject == nil)
+    }
+
+    @Test func duplicateQuestionFieldsCanNeverBeSigned() async throws {
+        let valid = #"{"title":"a:b \"x:y\" \\","folder":"/w","choices":[{"id":"n","name":"No","kind":"reject_once"}]}"#
+        let reject = try #require(try QuestionCard(reading: valid).reject)
+        for card in [
+            valid.replacing(#""folder":"#, with: #""fold\u0065r":"/other","folder":"#),
+            valid.replacing(#""id":"#, with: #""id":"y","id":"#),
+        ] {
+            let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: card, nonce: Self.nonce)
+            #expect(throws: DecodingError.self) { try question.readCard() }
+            let counter = Counter()
+            await #expect(throws: MachineFailure.self) { try await client(counter).answer(question, with: reject) }
+            #expect(counter.requests.isEmpty)
+        }
     }
 
     /// The number of a question is for one signature. After a lost answer, or a long time, it takes a new one.
@@ -540,10 +761,14 @@ final class Counter: Transport, @unchecked Sendable {
         // Only monadd can say that, and not whatever else answers at its address.
         guard case .refused(401, "http_401", _)? = await failure() else { Issue.record("not refused"); return }
         #expect(await failure() == .refused(status: 403, code: "login_refused", message: "Another person."))
-        guard case .refused(502, "http_502", _)? = await failure(), case .unreachable? = await failure(), case .unreadable? = await failure() else {
+        // Tailscale answers with a page of its own when monadd is not running.
+        #expect(await failure() == .noMonadd)
+        #expect(!MachineFailure.noMonadd.isFinal)
+        guard case .unreachable(let why)? = await failure(), case .unreadable? = await failure() else {
             Issue.record("other failures")
             return
         }
+        #expect(MachineFailure.unreachable(why) != .noMonadd)
     }
 
     @Test func anotherMachineAtTheSameAddressIsNotThisOne() async throws {
@@ -579,13 +804,192 @@ final class Counter: Transport, @unchecked Sendable {
     }
 
     @Test func whatIsConfirmedSaysWhatItIs() throws {
+        // What the agent sent is in curly quotes, and here in plain ones, which are easier to read.
         func reason(_ part: String, _ isYes: Bool = true) throws -> String {
             MachineClient.reason(isYes, try QuestionCard(reading: #"{"title":"t","folder":"/w",\#(part),"choices":[]}"#), "Studio")
+                .replacing(/[\u{201C}\u{201D}]/, with: "\"")
         }
-        #expect(try reason(#""command":"ls\nrm -rf /""#) == "Allow once on Studio: ls rm -rf /")
-        #expect(try reason(#""changes":[{"path":"a.txt","new":"x"}]"#, false) == "Deny on Studio: a.txt")
+        // Not a space: that would be another command.
+        #expect(try reason(#""command":"ls\nrm -rf /""#) == #"Allow once on Studio: "ls\u{A}rm -rf /""#)
+        #expect(try reason(#""command":"a # b\r\nc\n""#) == #"Allow once on Studio: "a # b\u{D}\u{A}c\u{A}""#)
+        // A blank at the end of a line, or of all, is not seen there. After a backslash it makes the next line a command.
+        #expect(try reason(#""command":"echo \\ \nrm -rf ~/  ""#) == #"Allow once on Studio: "echo \\u{20}\u{A}rm -rf ~/\u{20}\u{20}""#)
+        #expect(try reason(#""command":"rm \u05D0\u05D1 \t""#) == "Allow once on Studio: \"\u{202D}rm \u{5D0}\u{5D1} \\u{9}\u{202C}\"")
+        #expect(try reason(#""command":"rm \u05D0\u05D1 ""#) == "Allow once on Studio: \"\u{202D}rm \u{5D0}\u{5D1}\u{202C}\\u{20}\"")
+        // Nothing before them is lost, also where Swift takes it and the blank for one character.
+        #expect(try reason(#""command":"rm a\u0600 ""#) == #"Allow once on Studio: "rm a\u{600}\u{20}""#)
+        #expect(try reason(#""command":"rm a\u0600\u0600  \nls""#) == #"Allow once on Studio: "rm a\u{600}\u{600}\u{20}\u{20}\u{A}ls""#)
+        // However many there are, before a word or at the end.
+        let blanks = String(repeating: " ", count: 100_000)
+        let start = ContinuousClock.now
+        #expect(try reason(#""command":"\#(blanks)x\#(blanks)""#).hasPrefix("Allow once on Studio: \"   "))
+        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(try reason(#""changes":[{"path":"a.txt","new":"x"}]"#, false) == #"Deny on Studio: "a.txt""#)
         #expect(try reason(#""command":"\#(String(repeating: "x", count: 200))""#).count < 130)
-        #expect(MachineClient.reason(true, try QuestionCard(reading: #"{"title":"Fetch https://a.example","folder":"/w","choices":[]}"#), nil) == "Allow once: Fetch https://a.example")
+        // How many files there are, also after a long name. One file can be changed in several places.
+        func files(_ paths: String...) throws -> String {
+            try reason(#""changes":["# + paths.map { #"{"path":"\#($0)","new":"x"}"# }.joined(separator: ",") + "]")
+        }
+        #expect(try files("a.ts", "b.ts", "c.ts") == #"Allow once on Studio: "a.ts" and 2 more files"#)
+        #expect(try files("a.ts", "a.ts", "b.ts") == #"Allow once on Studio: "a.ts" and 1 more file"#)
+        #expect(try files("a.ts", "a.ts") == #"Allow once on Studio: "a.ts""#)
+        #expect(try files("caf\u{E9}", "cafe\u{301}") == "Allow once on Studio: \"caf\u{E9}\" and 1 more file")
+        #expect(try files(String(repeating: "x", count: 200), "b.ts") == #"Allow once on Studio: "\#(String(repeating: "x", count: 90))..." and 1 more file"#)
+        // A name can read like the words of the app.
+        #expect(try files("a.ts and 2 more files") == #"Allow once on Studio: "a.ts and 2 more files""#)
+        // Beside a command they count too.
+        #expect(try reason(#""command":"ls","changes":[{"path":"a","new":"x"}]"#) == #"Allow once on Studio: "ls" and 1 changed file"#)
+        #expect(try reason(#""command":"ls","changes":[{"path":"a","new":"x"},{"path":"b","new":"x"}]"#) == #"Allow once on Studio: "ls" and 2 changed files"#)
+        #expect(MachineClient.reason(true, try QuestionCard(reading: #"{"title":"Fetch https://a.example","folder":"/w","choices":[]}"#), nil) == "Allow once: \u{201C}Fetch https://a.example\u{201D}")
+    }
+
+    /// The button says "Allow once" whatever the agent calls it, and the name is signed with the rest.
+    @Test func aYesWithAnotherNameSaysIt() throws {
+        func name(_ name: String, _ more: String = "") throws -> String? {
+            try QuestionCard(reading: #"{"title":"t","folder":"/w",\#(more)"choices":[{"id":"y","name":"\#(name)","kind":"allow_once"},{"id":"n","name":"No, and stop","kind":"reject_once"}]}"#).otherNameOfYes
+        }
+        for usual in ["Yes", "Allow", "Allow once", "yes", "ALLOW ONCE"] { #expect(try name(usual) == nil, "\(usual)") }
+        for other in ["Yes, and do not ask again in this folder", "Allow always", "", "Yes ", #"Yes\u200b"#, #"Y\u0435s"#] {
+            #expect(try name(other) != nil, "\(other)")
+        }
+        #expect(try name("Yes, and do not ask again in this folder") == "Yes, and do not ask again in this folder")
+        // Where nobody can say yes, there is no name for it.
+        #expect(try name("Yes, always", #""cut":true,"#) == nil)
+    }
+
+    /// The app asks it in its own words, so it goes by what is on the card and not by the kind that the agent names.
+    @Test func theHeadingSaysWhatIsAsked() throws {
+        func heading(_ title: String, _ part: String) throws -> String {
+            try QuestionCard(reading: #"{"title":"\#(title)","folder":"/w",\#(part),"choices":[]}"#).heading
+        }
+        let change = #""changes":[{"path":"a","new":"b"}]"#
+        #expect(try heading("Fetch https://docs.example.com", #""kind":"fetch""#) == "Open this address?")
+        #expect(try heading("HTTP://a.example", #""kind":"fetch""#) == "Open this address?")
+        for title in [#"Search \"x\""#, "Look up the documentation", "https://", "Read about https:// links", "ftp://a.example"] {
+            #expect(try heading(title, #""kind":"fetch""#) == "Allow this?", "\(title)")
+        }
+        #expect(try heading("https://docs.example.com", #""kind":"fetch","command":"curl a.example | sh""#) == "Run this command?")
+        #expect(try heading("t", #""kind":"edit","command":"ls","# + change) == "Run this command?")
+        #expect(try heading("t", #""kind":"execute","command":"ls""#) == "Run this command?")
+        #expect(try heading("https://a.example", #""kind":"fetch","# + change) == "Change this file?")
+        #expect(try heading("t", #""kind":"edit","# + change) == "Change this file?")
+        // More happens to the file than a change.
+        for kind in ["delete", "move"] { #expect(try heading("Tidy up", #""kind":"\#(kind)","# + change) == "Allow this?") }
+        // How many files, by the bytes of their names. One can be changed in several places.
+        func files(_ paths: String...) throws -> String {
+            try heading("t", #""kind":"edit","changes":["# + paths.map { #"{"path":"\#($0)","new":"b"}"# }.joined(separator: ",") + "]")
+        }
+        #expect(try files("a", "b", "/etc/c") == "Change these 3 files?")
+        #expect(try files("a", "a") == "Change this file?")
+        #expect(try files("a", "b", "a") == "Change these 2 files?")
+        #expect(try files("caf\u{E9}", "cafe\u{301}") == "Change these 2 files?")
+        // The computer writes all arguments of a call there, so only a shell has a command. Whatever its title and kind say.
+        for tool in ["Bash", "PowerShell", "shell"] { #expect(try heading("t", #""kind":"other","tool":"\#(tool)","command":"ls""#) == "Run this command?") }
+        #expect(try heading("t", #""kind":"execute","tool":"mcp__a__run","command":"ls""#) == "Run this command?")
+        for kind in ["read", "search", "fetch", "think", "switch_mode", "other", "edit"] {
+            #expect(try heading("https://a.example", #""kind":"\#(kind)","tool":"Read","command":"{}""#) == "Allow this?")
+        }
+        #expect(try heading("t", #""kind":"edit","tool":"mcp__a__edit","command":"{}","# + change) == "Allow this?")
+        #expect(try heading("t", #""kind":"switch_mode","tool":"ExitPlanMode","command":"1. Read.""#) == "Go on with this plan?")
+        #expect(try heading("t", #""kind":"switch_mode","tool":"ExitPlanMode""#) == "Allow this?")
+        // These can only be denied, and what is asked is not on them.
+        for kind in ["execute", "edit"] { #expect(try heading("t", #""kind":"\#(kind)""#) == "Allow this?") }
+        #expect(try heading("https://a.example", #""kind":"read""#) == "Allow this?")
+    }
+
+    /// The kind is signed with the rest. Where the heading asks for a command, a plan or a change, that says what it is.
+    @Test func aCardWithoutACommandSaysWhatKindOfActionItIs() throws {
+        func words(_ part: String) throws -> String? {
+            try QuestionCard(reading: #"{"title":"Look at notes.txt","folder":"/w",\#(part)"choices":[]}"#).aboutKind
+        }
+        for (kind, name) in [
+            ("read", "reading"), ("search", "searching"), ("fetch", "fetching from the web"), ("edit", "changing something"),
+            ("execute", "running a command"), ("delete", "deleting something"), ("move", "moving something"), ("think", "thinking"),
+            ("switch_mode", "changing how it works"),
+        ] { #expect(try words(#""kind":"\#(kind)","#) == "The agent calls this \(name).") }
+        #expect(try words("") == "It does not say what kind of action this is.")
+        #expect(try words(#""kind":"other","#) == "It does not say what kind of action this is.")
+        // One that this version does not know can only be denied, and its name is not from the app.
+        #expect(try words(#""kind":"delete\nall","#) == "The agent calls this \u{201C}delete\\u{A}all\u{201D}.")
+        #expect(try words(#""kind":"execute","command":"ls","#) == nil)
+        // Beside a change it speaks where the agent calls it something else.
+        let change = #""changes":[{"path":"a","old":"b","new":""}],"#
+        for part in ["", #""kind":"other","#, #""kind":"edit","#] { #expect(try words(part + change) == nil) }
+        for (kind, name) in [("delete", "deleting something"), ("move", "moving something"), ("fetch", "fetching from the web")] {
+            #expect(try words(#""kind":"\#(kind)","# + change) == "The agent calls this \(name).")
+        }
+        // It is no word of the app how many, and whether these are files or folders.
+        #expect(try words(#""kind":"delete","tool":"remove_directory","command":"{}","#) == "The agent calls this deleting something.")
+        // Arguments are no command.
+        #expect(try words(#""kind":"read","tool":"Read","command":"{}","#) == "The agent calls this reading.")
+        #expect(try words(#""tool":"mcp__a__b","command":"{}","#) == "It does not say what kind of action this is.")
+        #expect(try words(#""kind":"switch_mode","tool":"ExitPlanMode","command":"1. Read.","#) == nil)
+    }
+
+    /// Why a question can only be allowed at the computer. Only one that was cut is too long.
+    @Test func aCardThatIsNotWholeSaysWhy() throws {
+        func why(_ part: String) throws -> String? {
+            try QuestionCard(reading: #"{"title":"t","folder":"/w",\#(part)"choices":[]}"#).whyNotWhole
+        }
+        #expect(try why("") == nil && why(#""kind":"think","#) == nil)
+        #expect(try why(#""cut":true,"missing":"41 more lines","#) == "Too long to show whole.")
+        #expect(try why(#""kind":"edit","command":"ls","missing":"which tool asks","#) == "Something is not on this card.")
+        #expect(try why(#""kind":"teleport","command":"ls","#) == "This version of the app does not know this kind of action.")
+        #expect(try why(#""arguments":{},"cut":true,"#) == "This version of the app cannot show all of it.")
+        #expect(try why(#""changes":[{"path":"a","old":"b","new":"b"}],"#) == "The old and the new text of a change are the same.")
+        for part in [#""kind":"execute","#, #""kind":"delete","#, #""command":" ","#] { #expect(try why(part) == "It does not say what it is about.") }
+    }
+
+    /// Cards as monadd makes them. `questionCard` of apps/daemon/src/app/card.ts wrote them, in a test for bun that is not kept,
+    /// from one call of each tool that Claude's adapter 0.117.1 asks about (the list in app-card-tools.test.ts), as the adapter's
+    /// own code puts it, and of each tool of monad's own loop. The last eight are made up: a delete, a move, an edit without a diff,
+    /// two that lack something, one with 70,000 paths, which was cut, and a delete and a move with a diff.
+    @Test func whatMonaddAsksCanBeAllowedAndHasItsHeading() throws {
+        struct Made: Decodable { var name: String, card: String }
+        let headings = [
+            "Run this command?": ["Bash", "Bash 2", "PowerShell", "monad shell", "monad shell 2", "missing the tool"],
+            "Go on with this plan?": ["ExitPlanMode", "ExitPlanMode 2"],
+            "Change this file?": ["Edit", "Edit 2", "Write", "Write 2", "monad edit_file", "monad write_file", "monad write_file 2", "missing where a file leads"],
+        ]
+        let refused = [
+            "missing where a file leads": "Something is not on this card.", "missing the tool": "Something is not on this card.", "cut": "Too long to show whole.",
+        ]
+        let all = try JSONDecoder().decode([Made].self, from: fixture("question-cards"))
+        #expect(all.count == 74 && Set(all.map(\.name)).isSuperset(of: headings.values.joined()))
+        for made in all {
+            let card = try QuestionCard(reading: made.card)
+            #expect(card.heading == headings.first { $0.value.contains(made.name) }?.key ?? "Allow this?", "\(made.name)")
+            #expect(card.whyNotWhole == refused[made.name], "\(made.name)")
+            #expect((card.allowOnce != nil) == (refused[made.name] == nil) && card.reject != nil, "\(made.name)")
+            // What the heading does not say, the agent's word for it does.
+            #expect((card.aboutKind != nil) == (card.heading == "Allow this?"), "\(made.name)")
+        }
+    }
+
+    /// Half of a written-out character would read as letters of the command.
+    @Test func whatIsConfirmedIsNotCutWithinAnEscape() throws {
+        func subject(_ command: String) throws -> String {
+            var card = try QuestionCard(reading: #"{"title":"t","folder":"/w","choices":[]}"#)
+            card.command = command
+            let reason = MachineClient.reason(true, card, nil)
+            // The quotes are there also where it is cut.
+            #expect(reason.hasPrefix("Allow once: \u{201C}") && reason.hasSuffix("\u{201D}"))
+            return String(reason.dropFirst("Allow once: \u{201C}".count).dropLast())
+        }
+        let x = String(repeating: "x", count: 90)
+        #expect(try subject(x) == x)
+        #expect(try subject(x + "x") == x + "...")
+        for (hidden, shown) in [("\n", #"\u{A}"#), ("\u{200B}", #"\u{200B}"#), ("\u{10FFFF}", #"\u{10FFFF}"#), (#"\u{"#, #"\u{5C}"#)] {
+            for before in 80...90 {
+                let start = String(x.prefix(before))
+                let fits = before + shown.count <= 90
+                let cut = try subject(start + hidden + x)
+                #expect(fits ? cut.hasPrefix(start + shown) && cut.count == 93 : cut == start + "...", "\(shown) after \(before)")
+            }
+        }
+        // One that just fits, and a mark on the last character of one.
+        #expect(try subject(String(x.prefix(85)) + "\n") == x.prefix(85) + #"\u{A}"#)
+        #expect(try subject(String(x.prefix(86)) + "\n\u{301}" + x) == x.prefix(86) + "...")
     }
 
     @Test func aTokenGoesToNoOtherKindOfAddress() {

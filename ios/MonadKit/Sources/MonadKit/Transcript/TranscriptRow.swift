@@ -12,7 +12,10 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     public var id: Int64 { position }
 
     public enum Content: Codable, Hashable, Sendable {
+        /// What a person said. Only monadd writes these.
         case prompt(text: String, id: String?)
+        /// What the agent says that it was told. A person said it or not.
+        case quoted(text: String)
         case agent(text: String, messageId: String?)
         case thought(text: String, messageId: String?)
         case tool(ToolCall)
@@ -27,7 +30,7 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     /// What finds it again when a later event is about it.
     var key: String? { call?.id }
 
-    var call: ToolCall? {
+    public var call: ToolCall? {
         if case .tool(let call) = content { call } else { nil }
     }
 
@@ -61,6 +64,8 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         public var outcome: Outcome?
         /// As monadd writes it: "human", "policy:review", or a device.
         public var by: String?
+        /// The device that it came from. Nil at the computer, for a rule, and in the log of an older monadd.
+        public var deviceId: String?
         /// The ids of the choices that say yes. Nil when two choices have the same id, so that an answer says nothing.
         var allowing: [String]? = []
         /// Nobody cancelled it: its turn ended, and an answer can still come.
@@ -81,6 +86,7 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         /// Nil when it was cancelled.
         var choice: String?
         var by: String?
+        var deviceId: String?
     }
 
     public var id: String
@@ -127,7 +133,7 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
 
     /// The question that was asked last. When there is only an answer, nobody knows what it meant.
     public var permission: Permission? {
-        permissions.last ?? answers.last.map { Permission(title: title, command: command, outcome: .unclear, by: $0.by) }
+        permissions.last ?? answers.last.map { Permission(title: title, command: command, outcome: .unclear, by: $0.by, deviceId: $0.deviceId) }
     }
 
     public var isAsking: Bool { permissions.contains { $0.outcome == nil } }
@@ -156,6 +162,7 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         if meant.isEmpty { answers.append(answer) }
         for index in meant {
             permissions[index].by = answer.by
+            permissions[index].deviceId = answer.deviceId
             permissions[index].isAssumed = false
             permissions[index].outcome =
                 if let choice = answer.choice {
@@ -264,11 +271,10 @@ extension FileChange {
         var rest = end
         lines = 0
         while rest > 0, end - rest < 2000 {
-            if a[a.count - rest] == 0x0A {
-                lines += 1
-                if lines > 3 { break }
-            }
+            if a[a.count - rest] == 0x0A { lines += 1 }
             rest -= 1
+            // With its line feed. Without it, the last line would seem to end otherwise than the others.
+            if lines > 3 { break }
         }
         while rest > 0, rest < end, a[a.count - rest] & 0xC0 == 0x80 { rest += 1 }
         var short = self

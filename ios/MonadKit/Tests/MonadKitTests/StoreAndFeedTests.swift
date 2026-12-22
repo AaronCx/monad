@@ -31,6 +31,19 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         }
     }
 
+    /// Only a message of a person begins a turn, so the end of this one also ends what ran before the agent said that.
+    @Test func whatAnAgentSaysItWasToldBeginsNoTurn() async throws {
+        let file = temporaryFile()
+        var store: MachineStore? = try MachineStore(file: file)
+        let events = [asks(1, "go"), calls(2, "t", ["status": "in_progress"]), claims(3, "go on"), LogEvent(seq: 4, kind: .turnEnded, payload: ["stopReason": "end_turn"])]
+        await store?.begin("s", with: EventPage(events: Array(events[..<3]), isFirst: true))
+        store = nil
+        let again = try MachineStore(file: file)
+        try await again.apply(Array(events[3...]), to: "s")
+        #expect(try await again.rows(of: "s") == build(events))
+        #expect(try await again.rows(of: "s")[1].call?.status == ToolCall.stopped)
+    }
+
     @Test func whatWasNotSavedIsNotCountedAsThere() async throws {
         let file = temporaryFile()
         var store: MachineStore? = try MachineStore(file: file)
@@ -92,16 +105,22 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(try await store.rows(of: "b") == [])
         // Nothing can be added to what is not there.
         await #expect(throws: MachineStore.Missing()) { try await store.apply([says(2, "x")], to: "b") }
+        // What was not sent is nowhere else.
         try await store.save(draft: "unsent", for: "c")
+        try await store.save(outbox: Data("[]".utf8), for: "c")
         try await store.forget(session: "c")
-        #expect(try await store.draft(for: "c") == "")
+        #expect(try await store.sessions().map(\.id) == ["a"])
+        #expect(try await store.draft(for: "c") == "unsent")
+        #expect(try await store.outbox(for: "c") == Data("[]".utf8))
     }
 
     @Test func whatIsForgottenIsInNoFile() async throws {
         let file = temporaryFile()
         let store = try MachineStore(file: file)
         await store.begin("s", with: EventPage(events: [asks(1, "pineapple")], isFirst: true))
-        try await store.save(draft: "pineapple", for: "s")
+        var named = summary("s")
+        named.title = "pineapple"
+        try await store.save([named])
         func isThere() throws -> Bool {
             let folder = file.deletingLastPathComponent()
             return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains {

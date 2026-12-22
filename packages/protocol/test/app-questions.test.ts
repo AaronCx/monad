@@ -56,7 +56,8 @@ describe("the shapes of milestone 4, as the phone reads and sends them", () => {
     }
     expect(Object.keys(swiftFields("Answer")).sort()).toEqual(Object.keys(AnswerSchema.shape).sort());
     // The fields of a change that a card may have (QuestionCard.isKnown).
-    expect(SHAPES).toContain(`only: [${Object.keys(QuestionChangeSchema.shape).map((key) => `"${key}"`).join(", ")}]`);
+    // The phone knows "whole" before monadd sends it. With it in the schema it goes from here.
+    expect(SHAPES).toContain(`only: [${[...Object.keys(QuestionChangeSchema.shape), "whole"].map((key) => `"${key}"`).join(", ")}]`);
     expect(SHAPES).toContain(`case "${MACHINE_STREAM_QUESTION}": self = .question(`);
     expect(SHAPES).toContain(`case "${MACHINE_STREAM_QUESTION_SETTLED}":`);
     expect(SHAPES).toContain("struct Settled: Decodable { var key: String; var by: String? }");

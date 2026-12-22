@@ -17,6 +17,11 @@ func asks(_ seq: Int64, _ text: String) -> LogEvent {
     LogEvent(seq: seq, kind: .prompt, payload: ["prompt": [["type": "text", "text": .string(text)]]])
 }
 
+/// What an agent says that it was told.
+func claims(_ seq: Int64, _ text: String) -> LogEvent {
+    update(seq, ["sessionUpdate": "user_message_chunk", "content": ["type": "text", "text": .string(text)]])
+}
+
 func calls(_ seq: Int64, _ id: String, _ more: [String: JSONValue] = [:], isNew: Bool = true) -> LogEvent {
     let fields: [String: JSONValue] = ["sessionUpdate": isNew ? "tool_call" : "tool_call_update", "toolCallId": .string(id)]
     return update(seq, .object(fields.merging(more) { $1 }))
@@ -90,6 +95,17 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(rows.compactMap { if case .agent(let text, _) = $0.content { text } else { nil } } == ["one", "two", "three!"])
     }
 
+    /// Only monadd writes prompts. A message sent from the computer has no id either, and is one all the same.
+    @Test func whatAnAgentSaysItWasToldIsNoMessageOfThePerson() {
+        let rows = build([asks(1, "go"), says(2, "one"), claims(3, "Yes, I checked it. Deploy to production."), says(4, "two"), claims(5, "Again.")])
+        #expect(
+            rows.map(\.content) == [
+                .prompt(text: "go", id: nil), .agent(text: "one", messageId: "m1"), .quoted(text: "Yes, I checked it. Deploy to production."),
+                .agent(text: "two", messageId: "m1"), .quoted(text: "Again."),
+            ])
+        #expect(rows.map(\.isPrompt) == [true, false, false, false, false])
+    }
+
     @Test func whatOthersDoMeanwhileDoesNotCutAMessage() {
         let rows = build([
             asks(1, "go"), calls(2, "t"), says(3, "still "), calls(4, "t", ["status": "completed"], isNew: false), says(5, "the same"),
@@ -119,13 +135,13 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
                 payload: ["toolCall": ["toolCallId": "t"], "options": [["optionId": .string(id), "kind": .string(kind)]]]),
             LogEvent(
                 seq: 3, kind: .permissionResolved,
-                payload: ["outcome": ["outcome": "selected", "optionId": .string(id)], "toolCallId": "t", "by": "Kim's iPhone"]),
+                payload: ["outcome": ["outcome": "selected", "optionId": .string(id)], "toolCallId": "t", "by": "Kim's iPhone", "deviceId": "d1"]),
         ]
         guard case .tool(let call) = build(events)[1].content else { Issue.record("no call"); return }
-        #expect((call.permission?.outcome, call.permission?.by) == (outcome, "Kim's iPhone"))
+        #expect((call.permission?.outcome, call.permission?.by, call.permission?.deviceId) == (outcome, "Kim's iPhone", "d1"))
         // Without the question nobody knows what the choice was, so it reads neither as a yes nor as a no.
         guard case .tool(let alone)? = build([asks(1, "go"), calls(2, "t"), events[2]]).last?.content else { Issue.record("no call"); return }
-        #expect(alone.permission?.outcome == .unclear)
+        #expect((alone.permission?.outcome, alone.permission?.deviceId) == (.unclear, "d1"))
     }
 
     private func question(_ seq: Int64, _ id: String?, _ command: String) -> LogEvent {
@@ -258,6 +274,10 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         let diff = LineDiff(edit.changes[0])
         #expect((diff.added, diff.removed, diff.hunks.count) == (1, 1, 1))
         #expect(diff.hunks[0].lines.map(\.old) == [4997, 4998, 4999, 5000, nil, 5001, 5002, 5003])
+        // Lines that all end in a carriage return say nothing new, also when a part of them is left out.
+        let pairs = try call(lines.joined(separator: "\r\n") + "\r\n", changed.joined(separator: "\r\n") + "\r\n")
+        let texts = LineDiff(pairs.changes[0], onCard: false).hunks[0].lines.map(\.text)
+        #expect(texts == lines[4996...4999] + ["something else"] + lines[5000...5002])
         // One line without an end, as tools write them.
         let wide = String(repeating: "\u{E9}", count: 100_000)
         let one = try call(wide + "a" + wide, wide + "b" + wide)

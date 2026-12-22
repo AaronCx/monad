@@ -41,8 +41,18 @@ public final class NetworkTransport: Transport {
             data.append(chunk)
             if data.count > largestAnswer { throw URLError(.dataLengthExceedsMaximum) }
         }
-        // A body whose reader was cancelled just ends.
-        try Task.checkCancellation()
+        return try Self.finish(data, from: head)
+    }
+
+    static func finish(_ data: Data, from head: HTTPURLResponse) throws -> (Data, HTTPURLResponse) {
+        // A cancelled stream just ends. Never publish its results, but a complete pairing refusal
+        // already received still belongs to the pairing that made the request.
+        if Task.isCancelled {
+            guard head.statusCode == 401,
+                head.expectedContentLength < 0 || head.expectedContentLength == data.count,
+                MachineFailure.refusal(head.statusCode, data) == .unpaired
+            else { throw CancellationError() }
+        }
         return (data, head)
     }
 
