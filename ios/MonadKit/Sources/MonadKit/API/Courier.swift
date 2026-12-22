@@ -54,7 +54,7 @@ struct Courier: Sendable, KeptFromLogs {
                 hasNewDoor = true
             case "request_repeated",
                 "clock_differs" where proven.age > Self.heldUp:
-                if isRepeated || ifItRan == .never { throw Self.notSure }
+                if isRepeated || ifItRan == .never { throw method == "GET" ? Self.unanswered : Self.notSure }
                 isRepeated = true
             default:
                 if isRepeated, method != "GET", Self.isAboutTheTry.contains(refusal.code) { throw Self.notSure }
@@ -74,6 +74,9 @@ struct Courier: Sendable, KeptFromLogs {
     /// The words are not the computer's, who only knows that it had this number before.
     private static let notSure = MachineFailure.refused(
         status: 409, code: "request_repeated", message: "It is not certain that this arrived. Look at the session before you do it again.")
+
+    /// For a GET, which changes nothing that somebody would have to look at. The computer is there, but its answers get lost on the way.
+    private static let unanswered = MachineFailure.unreachable(URLError(.networkConnectionLost).localizedDescription)
 
     // MARK: How much
 

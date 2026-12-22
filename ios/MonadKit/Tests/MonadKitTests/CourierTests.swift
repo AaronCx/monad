@@ -132,6 +132,18 @@ private typealias Turns = Studio.Turns
         #expect(await send(courier(Studio(Turns.passedOnTwice, Turns.fails()))) == .failure(.unreachable(URLError(.timedOut).localizedDescription)))
     }
 
+    /// Reading leaves nothing behind to be looked at. What is missing is the answer, as on any bad line.
+    @Test func aReadThatIsRefusedTwiceIsNoDoubt() async {
+        for turns in [[Turns.passedOnTwice, Turns.passedOnTwice], [Self.held, Self.held], [Self.held, Turns.passedOnTwice]] {
+            let studio = Studio()
+            studio.queue(turns)
+            #expect(
+                await send(courier(studio), "GET", "/app/v1/projects", body: nil)
+                    == .failure(.unreachable(URLError(.networkConnectionLost).localizedDescription)))
+            #expect(studio.requests.count == 2)
+        }
+    }
+
     /// The phone is locked between the two.
     @Test func aRepeatWithoutItsKeyDoesNotSayThatNothingRan() async {
         final class Closing: RequestKey, @unchecked Sendable {
