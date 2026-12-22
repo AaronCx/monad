@@ -42,8 +42,12 @@ export interface Proven {
   signPrivateKey: KeyObject;
   /** How many bytes the body may have as it is sent, so sealed. Behind a refusal no more than these are read. */
   bodyLimit: number;
-  /** Runs when a refusal goes on reading the body. It ends its connection itself then (refuseAndDrain). */
+  /** Runs when a refusal goes on reading the body. Until that is over, no revocation may close its connection. */
   onReadingOn?: () => void;
+  /** Whether the phone was revoked by now. Its connection does not stay behind a body that was refused. */
+  revoked?: () => boolean;
+  /** Runs when the connection stays behind such a body, for the next request. */
+  onKept?: () => void;
   /** For tests. */
   bodyTimeoutMs?: number;
   /** For tests: how long an answer waits for a phone that takes nothing of it. */
@@ -103,8 +107,9 @@ export class Reply {
   }
 
   /**
-   * A refusal, also in the middle of the body or before it. The connection of a request whose body was not read ends
-   * with it: at once for a sender who has proven nothing, and otherwise when the rest has come (refuseAndDrain).
+   * A refusal, also in the middle of the body or before it. The connection of a request whose body was not read ends at
+   * once for a sender who has proven nothing. Otherwise the rest is read (refuseAndDrain) and the connection stays, but not
+   * that of a phone that was revoked, whatever the refusal says, and also when that happens while the rest comes.
    */
   refuse(code: AppErrorCode, headers: Record<string, string> = {}): void {
     const { req, res, proven } = this;
@@ -129,11 +134,21 @@ export class Reply {
     }
     // The answer goes out in this same step, so whoever waits for the body finds the request answered.
     this.reading.stop();
-    const over = proven.door.startDrain(proven.fields.deviceId);
-    if (over) {
+    const leave = proven.door.startDrain(proven.fields.deviceId);
+    if (leave) {
       proven.onReadingOn?.();
+      if (proven.revoked?.()) {
+        answer.headers.connection = "close";
+      }
       const limit = proven.bodyLimit - this.reading.size;
-      refuseAndDrain(req, res, answer, { limit, timeoutMs: this.bodyTimeLeft }, over);
+      refuseAndDrain(req, res, answer, { limit, timeoutMs: this.bodyTimeLeft }, (whole) => {
+        leave();
+        const stays = whole && !proven.revoked?.();
+        if (stays) {
+          proven.onKept?.();
+        }
+        return stays;
+      });
     } else {
       sendMadeAndClose(req, res, answer);
     }

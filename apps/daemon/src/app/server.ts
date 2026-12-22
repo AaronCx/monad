@@ -131,6 +131,8 @@ export function createAppServer(options: AppServerOptions): AppServer {
       signPrivateKey: keys.signPrivateKey,
       bodyLimit: limit + SEAL_OVERHEAD_BYTES,
       onReadingOn: () => connections.forget(req.socket),
+      revoked: () => services.devices.wasRevoked(fields.deviceId),
+      onKept: () => connections.remember(req.socket, fields.deviceId),
       bodyTimeoutMs: options.provenTimeoutMs,
     });
   }

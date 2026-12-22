@@ -481,13 +481,15 @@ describe("the endings", () => {
     const s = openDoor(tempHome(), { keepaliveMs: 100 });
     const [other, lost] = [await pairedPhone(s.door, "Other"), await pairedPhone(s.door, "Lost")];
     const open = (phone: TestPhone, path: string) => openWith(s, phone.prepare("GET", path).bytes);
-    // monadd is done with the first two of them, and cannot tell whether the phone read them. One came under the id of
-    // the pairing, which has its device by now.
+    const askOldDoor = (phone: TestPhone) =>
+      openWith(s, phone.prepare("POST", "/app/v1/search", { body: { q: "x" }, fields: { door: toBase64Url(new Uint8Array(16)) } }).bytes);
+    // monadd is done with the first three of them, and cannot tell whether the phone read them. One came under the id of
+    // the pairing, which has its device by now, and one was refused before its body was read.
     const link = lost.link as ProofPairingLink;
     const paired = await openWith(s, lost.prepare("POST", "/app/v1/pair", { body: lost.pairRequest(link) }).bytes);
-    const own = [paired, await open(lost, "/app/v1/machine"), await open(lost, "/app/v1/stream")];
-    expect(own.map(({ status }) => status)).toEqual(["HTTP/1.1 409", "HTTP/1.1 200", "HTTP/1.1 200"]);
-    const kept = [await open(other, "/app/v1/machine"), await open(other, "/app/v1/stream")];
+    const own = [paired, await askOldDoor(lost), await open(lost, "/app/v1/machine"), await open(lost, "/app/v1/stream")];
+    expect(own.map(({ status, over }) => [status, over])).toEqual(["409", "409", "200", "200"].map((status) => [`HTTP/1.1 ${status}`, false]));
+    const kept = [await open(other, "/app/v1/machine"), await askOldDoor(other), await open(other, "/app/v1/stream")];
     const revokeElsewhere = (phone: TestPhone): void => {
       const elsewhere = new DeviceStore({ dbPath: join(s.home, "monad.db") });
       elsewhere.revoke(phone.deviceId as string, "computer");
@@ -495,7 +497,10 @@ describe("the endings", () => {
     };
     revokeElsewhere(lost);
     await waitFor(() => own.every(({ over }) => over), "its connections to be cut", 30_000);
-    expect(kept.map(({ over }) => over)).toEqual([false, false]);
+    // It comes again and does not know this door yet. No revocation is to come that would close this one.
+    const again = await askOldDoor(lost);
+    await waitFor(() => again.over, "the end behind the refused body");
+    expect(kept.map(({ over }) => over)).toEqual([false, false, false]);
     // With the last phone the door closes, whoever revoked it.
     revokeElsewhere(other);
     await waitFor(() => s.door.port === undefined, "the door");
