@@ -62,7 +62,7 @@ export interface VendorOptions {
 
 /** The options vendorSessionMeta gives an untrusted review. */
 export function untrustedOptions(): VendorOptions {
-  const meta = vendorSessionMeta({ mode: "review", trust: "untrusted", pr: PR }) as {
+  const meta = vendorSessionMeta({ mode: "review", trust: "untrusted", pr: PR, fromPhone: false }) as {
     claudeCode: { options: VendorOptions };
   };
   return meta.claudeCode.options;

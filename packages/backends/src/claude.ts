@@ -121,6 +121,8 @@ export interface ClaudeBackendOptions {
    * returns is handed to the vendor agent.
    */
   checksMcp?: (sessionId: string) => { port: number; mountToken: string } | undefined;
+  /** Whether a phone started the session (VendorSessionTraits.fromPhone). Without it none is taken for one. */
+  startedByPhone?: (sessionId: string) => boolean;
 }
 
 /**
@@ -147,19 +149,25 @@ export function checksMcpServerEntry(input: {
 }
 
 /** The session fields that decide what a vendor session may load. */
-export type VendorSessionTraits = Pick<SessionRecord, "mode" | "trust" | "pr">;
+export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust" | "pr"> {
+  /** Started from a phone, where nobody sees what the project's own configuration starts. */
+  fromPhone: boolean;
+}
 
 /**
  * Whether the vendor may load configuration from the session's own
  * directory: the project and local settings files (their hooks, permission
  * allow rules and the MCP servers they enable) and the project `.mcp.json`.
  *
- * Only a plain interactive session in the user's own directory may: mode
- * interactive, trust "trusted", no pull request. What it loads is the user's
- * own Claude Code configuration. Every other session loads the user tier
- * only: a review or fix session whatever its trust level, a session that
- * carries a pull request in any mode, and a session whose trust is not
- * "trusted" (a record written before the trust field reads back untrusted).
+ * Only a plain interactive session in the user's own directory, started on
+ * the computer, may: mode interactive, trust "trusted", no pull request, not
+ * from a phone. What it loads is the user's own Claude Code configuration.
+ * Every other session loads the user tier only: a review or fix session
+ * whatever its trust level, a session that carries a pull request in any
+ * mode, a session whose trust is not "trusted" (a record written before the
+ * trust field reads back untrusted), and one that a phone started. The cost
+ * for that one: the project's CLAUDE.md, rules, skills, agents and commands
+ * are project configuration to the vendor too, and are not loaded.
  *
  * Decision record 0009: content in a directory monad does not own the trust
  * of may be read and shown to a model but may never decide what runs, and
@@ -169,7 +177,12 @@ export type VendorSessionTraits = Pick<SessionRecord, "mode" | "trust" | "pr">;
  * monad's policy.
  */
 export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolean {
-  return session.mode === "interactive" && session.trust === "trusted" && session.pr === undefined;
+  return (
+    session.mode === "interactive" &&
+    session.trust === "trusted" &&
+    session.pr === undefined &&
+    !session.fromPhone
+  );
 }
 
 /**
@@ -547,7 +560,8 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const command = options.command ?? resolveBackendCommand(process.env, options.nodeDir);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
-    const sessionMeta = vendorSessionMeta(record);
+    const traits = { ...record, fromPhone: options.startedByPhone?.(record.id) ?? false };
+    const sessionMeta = vendorSessionMeta(traits);
     const env = options.env ?? defaultChildEnv(options);
     const backend = await AcpClientBackend.start({
       command,
@@ -557,12 +571,12 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       hooks,
       stderr: options.stderr,
       sessionMeta,
-      // A session's trust and PR never change, but its mode can. A switch
+      // A session's trust, PR and origin never change, but its mode can. A switch
       // whose mode gets other options (a plain interactive session moved to
       // review or fix, or back) cannot be applied with set_mode, so the
       // engine reopens the vendor session through this factory instead.
       needsReopenFor: (mode) =>
-        !isDeepStrictEqual(vendorSessionMeta({ ...record, mode }), sessionMeta),
+        !isDeepStrictEqual(vendorSessionMeta({ ...traits, mode }), sessionMeta),
       // A shutdown meanwhile stops this vendor (AcpClientBackendOptions.signal).
       signal,
     });

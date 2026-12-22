@@ -18,7 +18,7 @@ import {
  * `_meta.claudeCode.options`: Remote Control and auto mode off and
  * bypassPermissions out of the session always, and the user settings tier
  * only plus strict MCP config for every session but a plain interactive one
- * in the user's own directory.
+ * that the computer started in the user's own directory.
  *
  * The fake agent records each session/new and session/load as one JSON line
  * in <cwd>/fake-agent-mcp.jsonl, `_meta` included.
@@ -46,7 +46,7 @@ const USER_CONFIG_META = {
   },
 };
 
-/** The options a trusted session gets otherwise (a review or fix, or one with a PR). */
+/** The options a trusted session gets otherwise: a review or fix, one with a PR, or one that a phone started. */
 const USER_TIER_ONLY_META = {
   claudeCode: {
     options: {
@@ -132,7 +132,10 @@ function tempDir(prefix: string): string {
 function managerOver(store: SessionStore, ...flags: string[]): SessionManager {
   const manager = new SessionManager({
     store,
-    createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE, ...flags] }),
+    createBackend: createClaudeBackend({
+      command: [process.execPath, FIXTURE, ...flags],
+      startedByPhone: (id) => store.writing.startedByPhone(id),
+    }),
   });
   cleanups.push(() => manager.shutdown());
   return manager;
@@ -152,7 +155,8 @@ async function restore(store: SessionStore, id: string, ...flags: string[]): Pro
 
 describe("vendorMayLoadProjectConfig (decision record 0009)", () => {
   // Every combination, spelled out rather than recomputed, so the table is
-  // the rule. Only the first row may load the directory's own config.
+  // the rule. Only the first row may load the directory's own config, and not
+  // when a phone started the session.
   const table: Array<[SessionMode, TrustLevel, SessionPr | undefined, boolean]> = [
     ["interactive", "trusted", undefined, true],
     ["interactive", "trusted", PR, false],
@@ -168,12 +172,17 @@ describe("vendorMayLoadProjectConfig (decision record 0009)", () => {
     ["fix", "untrusted", PR, false],
   ];
   for (const [mode, trust, pr, expected] of table) {
-    test(`${mode}, ${trust}, ${pr ? "with a PR" : "no PR"}: ${expected ? "may" : "may not"}`, () => {
-      expect(vendorMayLoadProjectConfig({ mode, trust, pr })).toBe(expected);
-      expect(vendorSessionMeta({ mode, trust, pr })).toEqual(
-        expected ? USER_CONFIG_META : trust === "trusted" ? USER_TIER_ONLY_META : UNTRUSTED_META,
-      );
-    });
+    for (const fromPhone of [false, true]) {
+      const may = expected && !fromPhone;
+      const what = `${mode}, ${trust}, ${pr ? "with a PR" : "no PR"}, from the ${fromPhone ? "phone" : "computer"}`;
+      test(`${what}: ${may ? "may" : "may not"}`, () => {
+        const session = { mode, trust, pr, fromPhone };
+        expect(vendorMayLoadProjectConfig(session)).toBe(may);
+        expect(vendorSessionMeta(session)).toEqual(
+          may ? USER_CONFIG_META : trust === "trusted" ? USER_TIER_ONLY_META : UNTRUSTED_META,
+        );
+      });
+    }
   }
 });
 
@@ -183,9 +192,17 @@ describe("session options on create and on restore", () => {
     mode: SessionMode;
     trust: TrustLevel;
     pr?: SessionPr;
+    fromPhone?: boolean;
     meta: unknown;
   }> = [
     { label: "interactive", mode: "interactive", trust: "trusted", meta: USER_CONFIG_META },
+    {
+      label: "interactive, from a phone",
+      mode: "interactive",
+      trust: "trusted",
+      fromPhone: true,
+      meta: USER_TIER_ONLY_META,
+    },
     { label: "review, trusted", mode: "review", trust: "trusted", pr: PR, meta: USER_TIER_ONLY_META },
     {
       label: "review, untrusted",
@@ -197,12 +214,16 @@ describe("session options on create and on restore", () => {
     { label: "fix", mode: "fix", trust: "untrusted", pr: PR, meta: UNTRUSTED_META },
   ];
 
-  for (const { label, mode, trust, pr, meta } of cases) {
+  for (const { label, mode, trust, pr, fromPhone, meta } of cases) {
     test(`${label}: session/new and session/load carry the same options`, async () => {
       const cwd = tempDir("monad-vendor-options-");
       const store = memoryStore();
       const first = managerOver(store);
-      const record = await first.create({ cwd, mode, trust, pr });
+      const record = first.createRecord({ cwd, mode, trust, pr });
+      if (fromPhone) {
+        store.writing.recordStart({ deviceId: "phone", promptId: "first", bodySha256: "", sessionId: record.id });
+      }
+      await first.activate(record.id);
       await first.shutdown();
       await restore(store, record.id);
 

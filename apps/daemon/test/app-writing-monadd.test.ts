@@ -4,11 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { methods } from "@agentclientprotocol/sdk";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import { type DaemonInfo, type OpenPairingResponse, parsePairingLink, QueueSchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { type ServerSentEvent, SseParser, TestPhone } from "./fixtures/test-phone.ts";
-import { bootDaemon, type TestDaemon, waitFor } from "./helpers.ts";
+import { bootDaemon, connectClient, initialize, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * Writing against a real monadd (decision record 0014, milestone 3b): src/main.ts under bun with a MONAD_HOME of
@@ -48,6 +49,8 @@ interface Logged {
   value?: string;
   model?: string;
   text?: string;
+  /** What monad told the vendor as it opened the session. */
+  options?: { options: { settingSources?: string[]; strictMcpConfig?: boolean } };
 }
 
 function vendorCalls(): Logged[] {
@@ -254,6 +257,24 @@ describe("writing to a real monadd", () => {
       ["session/prompt", undefined, "opus"],
     ]);
     watcher.close();
+  });
+
+  test("a session the phone started loads the user's settings only, also once it wakes; one of the computer's in that folder the project's too", async () => {
+    const opened = () =>
+      vendorCalls().flatMap(({ method, options }) => {
+        const { settingSources, strictMcpConfig } = options?.options ?? {};
+        return options ? [[method, settingSources, strictMcpConfig]] : [];
+      });
+    // The session of the test before this one, new and woken.
+    expect(opened()).toEqual([
+      ["session/new", ["user"], true],
+      ["session/load", ["user"], true],
+    ]);
+    const computer = connectClient(daemon, "computer");
+    await initialize(computer);
+    await computer.connection.agent.request(methods.agent.session.new, { cwd: folder, mcpServers: [] });
+    expect(opened()[2]).toEqual(["session/new", undefined, undefined]);
+    computer.connection.close();
   });
 
   test("a crash in a turn with a queue: idle at the next start, one event, the queue held; repeats run nothing", async () => {
