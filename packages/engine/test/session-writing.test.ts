@@ -708,6 +708,40 @@ describe("a waiting message, judged again as it starts", () => {
     expect(queued).toEqual([["p2"], []]);
   });
 
+  test("a message that is held while monadd stops waits for the next monadd", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath, { laterStartMs: 20 });
+    const { promise: left, resolve: leave } = Promise.withResolvers<void>();
+    let looks = 0;
+    first.manager.gateQueue(() => {
+      looks += 1;
+      (first.backends[1] as Backend).closing = left;
+      return looks === 1 ? "hold" : "start"; // Its folder is back by the time that the vendor has ended.
+    });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    Object.assign(first.backends[0] as Backend, { ended: true });
+    first.manager.submit(id, message("p1"));
+    await until(() => first.backends[1]?.closing !== undefined, "the end of the second vendor");
+    const stopped = first.manager.shutdown();
+    leave();
+    await stopped;
+    await until(() => first.store.replayKinds(id, ["error"]).length === 1, "the end of the turn");
+    expect(first.store.replayKinds(id, ["error"])[0]?.payload).toMatchObject({
+      message: expect.stringContaining(`${NOT_SENT} It waits: once a phone may write here again, send a message, and both are sent.`),
+    });
+    expect(first.manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p1" }] });
+    first.store.close();
+
+    const second = open(dbPath);
+    second.manager.recoverStates();
+    second.manager.submit(id, message("p2"));
+    for (const [turn, text] of ["say p1", "say p2"].entries()) {
+      await until(() => (second.backends[0]?.turns.length ?? 0) > turn, text);
+      expect(second.backends[0]?.turns[turn]?.params.prompt).toEqual([{ type: "text", text }]);
+      second.backends[0]?.turns[turn]?.end();
+    }
+  });
+
   test("a message that is taken back once its vendor started leaves the queue of another device to go on", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"), { laterStartMs: 50 });
     const revoked = new Set<string | undefined>();

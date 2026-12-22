@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,7 +42,7 @@ interface Turn {
 }
 
 /** A manager whose vendor has the models that `offers` says at the time, and keeps what it was asked. */
-function open(dbPath: string, options: { idleEndMs?: number; pid?: number } = {}) {
+function open(dbPath: string, options: { idleEndMs?: number; pid?: number; shutdownStartWaitMs?: number } = {}) {
   const store = new SessionStore({ dbPath, index: false });
   closers.push(() => store.close());
   const seen = { starts: [] as SessionRecord[], turns: [] as Turn[], modes: [] as SessionMode[], closed: 0 };
@@ -69,6 +69,7 @@ function open(dbPath: string, options: { idleEndMs?: number; pid?: number } = {}
   const manager = new SessionManager({
     store,
     idleEndMs: options.idleEndMs ?? 0,
+    ...(options.shutdownStartWaitMs === undefined ? {} : { shutdownStartWaitMs: options.shutdownStartWaitMs }),
     ...(options.pid === undefined ? {} : { pid: options.pid, processAlive: () => true }),
     createBackend: async (record): Promise<SessionBackend> => {
       seen.starts.push(record);
@@ -538,6 +539,32 @@ describe("a model that the vendor refuses as a message starts", () => {
       { message: `${refusal.message}. The message waits: choose another model, and it is sent.`, refused: "model", promptId: "p2", waits: "choice" },
     ]);
     expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p2"] });
+  });
+
+  test("one that is refused once monadd gave up on the start waits for the next monadd", async () => {
+    const log = spyOn(console, "error").mockImplementation(() => {}); // The end of monadd says that it goes on without it.
+    closers.push(() => log.mockRestore());
+    const dbPath = newDb();
+    const first = open(dbPath, { shutdownStartWaitMs: 20 });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo", model: "gone" });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    first.vendor.die();
+    first.vendor.starting = promise;
+    first.vendor.offers = (model) => model !== "gone";
+    first.manager.submit(id, message("p1"));
+    await until(() => first.seen.starts.length === 2, "the start");
+    await first.manager.shutdown();
+    resolve();
+    await until(() => errorsOf(first, id).length === 1, "the refusal");
+    expect(waiting(first, id)).toEqual({ held: true, prompts: ["p1"] });
+    first.store.close();
+
+    const second = open(dbPath);
+    second.manager.recoverStates();
+    second.manager.setOptions(id, claude("sonnet"));
+    second.manager.submit(id, message("p2"));
+    await until(() => second.seen.turns.length === 1, "the message");
+    expect(modelsOf(second)).toEqual(["say p1: sonnet"]);
   });
 
   test("a queue that somebody cancelled is not let go by another model", async () => {

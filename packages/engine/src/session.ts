@@ -1489,7 +1489,7 @@ export class SessionManager {
       if (
         (error instanceof SessionOptionError || error instanceof NotSentError) &&
         message !== undefined &&
-        !session.cancelled && // A close says so too, as it begins.
+        !session.cancelled && // A close says so too, as it begins. The end of monadd does not: the message waits for the next one.
         !this.takenOver(id)
       ) {
         ended = this.putBack(session, message, error, runsOn) ? "ok" : "failed";
