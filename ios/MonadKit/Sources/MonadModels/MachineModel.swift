@@ -171,6 +171,7 @@ public final class MachineModel: Identifiable {
     /// No reason to wait for the next try, whichever it is, and one after a refusal for good.
     private func tryNow() async {
         guard loop != nil else { return connect() }
+        giveUpReading()
         if rereading != nil {
             rereading?.cancel()
             rereading = nil
@@ -193,7 +194,11 @@ public final class MachineModel: Identifiable {
     private func run() async {
         if sessions.isEmpty, let known = try? await store.sessions() { sessions = known.filter { !$0.archived } }
         guard !Task.isCancelled, reach != .unpaired, !ended else { return }
-        let stream = ReconnectingStream(after: nil, clock: ContinuousClock(), backoff: environment.backoff) { [client] _ in try await client.openMachineStream() }
+        let stream = ReconnectingStream(after: nil, clock: ContinuousClock(), backoff: environment.backoff) { [weak self, client] _ in
+            // While the loop below waits for what it asked when the last connection was new, it has not heard that it broke.
+            await self?.giveUpReading()
+            return try await client.openMachineStream()
+        }
         self.stream = stream
         if Task.isCancelled { return }
         await stream.start()
@@ -283,6 +288,9 @@ public final class MachineModel: Identifiable {
         // A conversation can have been refused for good as well. The news of the computer do not wait for it.
         for conversation in conversations.values { Task { await conversation.model?.renewFeed() } }
     }
+
+    /// An answer that has not come by now can be one that never comes. Whoever waits for it goes on, and it is asked for again.
+    private func giveUpReading() { if isStreamOpen { refreshing?.cancel() } }
 
     private func readOnce(again: Bool = false) async -> Bool {
         guard !ended, reach != .unpaired else { return false }

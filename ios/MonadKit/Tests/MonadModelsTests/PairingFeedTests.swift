@@ -563,6 +563,39 @@ actor Between: Transport {
         await app.end()
     }
 
+    /// The same when the new connection itself asked: while it waits, another one can take its place.
+    @Test func aConnectionThatWaitsForItsAnswerDoesNotHoldTheNextOne() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        await between.next("GET /permissions", .silence)
+        await studio.hangUp()
+        try await eventually("it is asked") { await between.count("GET /permissions") == 2 }
+        await studio.hangUp()
+        try await eventually("a third stream") { await between.count("GET /stream") == 3 }
+        await studio.ask(["title": "x", "folder": "/w", "choices": []], in: session)
+        try await eventually("the question") { app.questions.count == 1 && machine.reach == .online && machine.queueConnection != nil }
+        await app.end()
+    }
+
+    /// The stream is open, so there is nothing to connect. What did not come has to be asked for again.
+    @Test(arguments: [false, true]) func tryAgainWhileAnAnswerDoesNotCome(byPulling: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        await between.next("GET /permissions", .silence)
+        if !byPulling { await studio.hangUp() }
+        let pull = byPulling ? Task { await machine.refresh() } : nil
+        try await eventually("it is asked") { await between.count("GET /permissions") == 2 }
+        await studio.ask(["title": "x", "folder": "/w", "choices": []], in: session)
+        await machine.networkChanged()
+        try await eventually("the question") { app.questions.count == 1 && machine.reach == .online && machine.queueConnection != nil }
+        try await eventually("everything was read") { await between.count("GET /permissions") == 3 }
+        await pull?.value
+        #expect(await between.count("GET /stream") == (byPulling ? 1 : 2))
+        await app.end()
+    }
+
     private static let refusal = Between.Reply.says(403, Between.refusal("login_refused"))
     private func isOff(_ machine: MachineModel) -> Bool { if case .off = machine.reach { true } else { false } }
 
