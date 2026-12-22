@@ -722,7 +722,8 @@ describe("nothing over 32 MiB", () => {
     const MiB = 1024 * 1024;
     const tooLarge = new Set<number>();
     add("before");
-    tooLarge.add(add("x".repeat(33 * MiB)));
+    // Each letter is two bytes: fewer than 32 Mi characters, and still too much, because the phone counts what is sent.
+    tooLarge.add(add("é".repeat(16.5 * MiB)));
     // This one fits, in an answer and in an event of its own.
     add("y".repeat(31 * MiB));
     const newest = add("after");

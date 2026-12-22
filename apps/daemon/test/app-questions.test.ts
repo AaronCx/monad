@@ -371,6 +371,8 @@ describe("the list and the machine stream", () => {
     for (let index = 0; index < 70; index += 1) {
       void backend.ask(`echo ${index} ${'"'.repeat(127_000)}`, { title: "echo" });
     }
+    // This one would fit. But a list that leaves out one in its middle would not be the oldest questions.
+    void backend.ask("echo small");
     const response = await phone.send("GET", "/app/v1/permissions");
     expect(response.status).toBe(200);
     const list = QuestionListSchema.parse(response.json).questions;
@@ -383,7 +385,7 @@ describe("the list and the machine stream", () => {
     expect(bytes + Buffer.byteLength(JSON.stringify(list.at(-1)))).toBeGreaterThan(ANSWER_MAX_BYTES);
     expect(door.nonces.size(phone.deviceId)).toBe(list.length);
     const stream = await machineStream(phone);
-    await waitFor(() => stream.events.filter(({ name }) => name === "question").length === 70, "every question on the stream", 30_000);
+    await waitFor(() => stream.events.filter(({ name }) => name === "question").length === 71, "every question on the stream", 30_000);
     expect(stream.of("question").map(({ key }) => key)).toEqual(keys);
   });
 });

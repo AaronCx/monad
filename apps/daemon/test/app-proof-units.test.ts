@@ -724,8 +724,10 @@ describe("a stream to a phone that proved itself", () => {
    * Every event as the phone opens it, once the stream is over. A slow phone reads nothing before `from`, and then with
    * a pause behind each piece.
    */
-  async function readStream(port: number, from?: Promise<void>): Promise<{ headers: Array<[string, string]>; first: string; events: string[] }> {
-    const made = phone.request("GET", "/app/v1/stream");
+  async function readStream(
+    port: number,
+    { from, made = phone.request("GET", "/app/v1/stream") }: { from?: Promise<void>; made?: Made } = {},
+  ): Promise<{ headers: Array<[string, string]>; first: string; number: string; events: string[] }> {
     const wire = await Wire.open(port);
     await wire.send(headOf(made, 0));
     if (from) {
@@ -755,6 +757,7 @@ describe("a stream to a phone that proved itself", () => {
     return {
       headers,
       first,
+      number: proof.answer,
       events: pieces.map((piece, index) => {
         const opened = open(piece);
         if (opened === undefined) {
@@ -791,12 +794,15 @@ describe("a stream to a phone that proved itself", () => {
       stream.send("event: hello\ndata: {}\n\n");
       await finish(stream);
     });
-    const { headers, first, events } = await readStream(port);
+    const made = phone.request("GET", "/app/v1/stream");
+    const { headers, first, number, events } = await readStream(port, { made });
     expect(Buffer.byteLength(first)).toBe(185);
     expect(events).toEqual(["event: hello\ndata: {}\n\n"]);
     expect(valuesOf(headers, "content-type")).toEqual(["text/event-stream; charset=utf-8"]);
     expect(valuesOf(headers, "cache-control")).toEqual(["no-store"]);
     expect([DOOR_HEADER, ANSWER_HEADER, PROOF_HEADER].flatMap((name) => valuesOf(headers, name))).toEqual([]);
+    // The keys of a stream come from its number: whoever sends the request twice must not get two streams that share them.
+    expect(new Set([made.fields.number, number, (await readStream(port, { made })).number]).size).toBe(3);
   });
 
   test("seals each event as it leaves: held, sent ahead, a sign of life in between and a slow phone change nothing", async () => {
@@ -824,7 +830,7 @@ describe("a stream to a phone that proved itself", () => {
       ready();
       await finish(stream);
     });
-    const { events } = await readStream(port, all);
+    const { events } = await readStream(port, { from: all });
     // Most of the 160 waited in monadd.
     expect(waited).toBeGreaterThan(60);
     const ids = events.map(idOf);
