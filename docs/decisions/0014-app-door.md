@@ -1436,9 +1436,12 @@ shown anything, so the link has the keys.
 - **A program that runs as the owner** can read the machine's keys, as it can read the daemon token (record 0009). It
   can then answer in monadd's place.
 - **A link that somebody can change on its way**, pasted through a chat. With only the address changed nothing pairs.
-  With keys of his own in it he has one chance in a million for each code. The code on the screen stays the safe way,
-  and the app says so beside "Paste a link". Whoever only sees the code can take the pairing first, which the person
-  notices; after the phone's request it is taken.
+  With keys of his own in it the computer pairs with him three times in a million at most: once in a million for each
+  entry of the digits, and the third wrong one ends the pairing. The phone pairs with him every time, because it is he
+  who answers it (tried: 500 of 500). It then sends him what the person writes, and shows what he makes up. The person
+  sees only that the computer refuses the digits. The code on the screen stays the safe way, and the app says so beside
+  "Paste a link". Whoever only sees the code can take the pairing first, which the person notices; after the phone's
+  request it is taken.
 - **A phone restored from a backup.** On another phone neither key comes back, and the app says "pair again". On the
   same phone, by Apple's documentation, items kept for this device only can come back (not tried), so the app tries the
   key before it says so.
