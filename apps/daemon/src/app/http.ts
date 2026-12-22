@@ -90,6 +90,18 @@ export function wireJson(value: unknown): string {
   return HALF_ESCAPE.test(text) ? JSON.stringify(wellFormed(value)) : text;
 }
 
+/**
+ * Ends an answer. When the other side is gone, Bun's end() does nothing and says so nowhere, and once the request's body
+ * was read its socket says nothing either (measured on 1.3.10 and 1.3.14). Destroying the response gives the "close" that
+ * whoever waits for the end of this answer needs (Reply.onSent).
+ */
+function endAnswer(res: ServerResponse, body?: string | Uint8Array): void {
+  res.end(body);
+  if (!res.writableEnded) {
+    res.destroy();
+  }
+}
+
 /** Writes a JSON answer once; a response that was answered or cut already is left alone. */
 export function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   if (res.headersSent || res.writableEnded || res.destroyed) {
@@ -102,7 +114,7 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
     "content-length": String(Buffer.byteLength(text)),
     ...headers,
   });
-  res.end(text);
+  endAnswer(res, text);
 }
 
 /** A refusal's status and body. */
@@ -167,7 +179,7 @@ export interface MadeAnswer {
 
 export function sendMade(res: ServerResponse, { status, headers, body }: MadeAnswer): void {
   res.writeHead(status, { ...APP_HEADERS, ...headers });
-  res.end(body);
+  endAnswer(res, body);
 }
 
 /** refuseAndClose with an answer that is made already. */

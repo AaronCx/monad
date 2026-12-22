@@ -115,17 +115,29 @@ export class Reply {
     return new EventStream(this.req, this.res, this.proven ? { ...deps, sealed: sealedStream(this.proven) } : deps);
   }
 
-  /** Runs once, when the answer is out or its connection is gone. */
+  /**
+   * Runs once, when the phone loses nothing of the answer if its connection is closed now: because all of it is out, or
+   * because the connection is gone. A refusal that reads on (refuseAndDrain) is out long before that, so there it is the
+   * end of the reading, and can take as long as a body may.
+   */
   onSent(then: () => void): void {
-    let ran = false;
+    const { res } = this;
+    const { socket } = this.req;
+    if (socket?.destroyed) {
+      then();
+      return;
+    }
     const run = (): void => {
-      if (!ran) {
-        ran = true;
-        then();
-      }
+      res.off("finish", run);
+      res.off("close", run);
+      socket?.off("close", run);
+      then();
     };
-    this.res.once("finish", run);
-    this.res.once("close", run);
+    res.once("finish", run);
+    res.once("close", run);
+    // Bun reports a phone that left before its answer on the socket only. A kept one carries many requests, so the
+    // listener goes with this one.
+    socket?.once("close", run);
   }
 
   private get answered(): boolean {

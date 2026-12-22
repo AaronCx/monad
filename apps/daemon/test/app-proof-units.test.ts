@@ -492,6 +492,59 @@ describe("a reply to a request whose proof fits", () => {
     }
     expect(told).toEqual(["before /answered", "/answered", "before /gone", "/gone"]);
   });
+
+  test("says that it is out also when the phone left before it, and leaves nothing on a kept connection", async () => {
+    const told: string[] = [];
+    const listeners: number[] = [];
+    let arrived = 0;
+    const { port } = await listen(async (req, res) => {
+      const [, how = "", kind] = (req.url ?? "").split("/");
+      const reply = new Reply(req, res, kind === "proven" ? prove(phone, door, req) : undefined);
+      listeners.push(req.socket.listenerCount("close"));
+      if (how === "unanswered") {
+        // Asked once more when it is gone, it says so at once.
+        reply.onSent(() => reply.onSent(() => told.push(req.url as string)));
+        arrived += 1;
+        return;
+      }
+      // Like the phone's own DELETE: from here on Bun says nowhere that its peer left, and only the address is gone.
+      await readBody(req, 100, PROVEN_BODY_TIMEOUT_MS);
+      reply.onSent(() => told.push(req.url as string));
+      arrived += 1;
+      if (how === "stays") {
+        reply.json(200, {});
+        return;
+      }
+      await until(() => req.socket.remoteAddress === undefined);
+      if (how === "json") {
+        reply.json(200, { removed: true });
+      } else if (how === "empty") {
+        reply.empty(204);
+      } else {
+        reply.refuse("device_revoked");
+      }
+    });
+    const ask = async (wire: Wire, url: string) => {
+      const before = arrived;
+      await wire.send(headOf(phone.request("DELETE", url), 0));
+      await until(() => arrived > before);
+    };
+    const urls = ["unanswered", "json", "empty", "refuse"].flatMap((how) => [`/${how}/plain`, `/${how}/proven`]);
+    for (const [index, url] of urls.entries()) {
+      const wire = await Wire.open(port);
+      await ask(wire, url);
+      wire.socket.destroy();
+      await until(() => told.length > index);
+    }
+    expect(told).toEqual(urls);
+    const kept = await Wire.open(port);
+    listeners.length = 0;
+    for (let time = 0; time < 3; time += 1) {
+      await ask(kept, "/stays/plain");
+      expect((await kept.answer()).status).toBe(200);
+    }
+    expect(new Set(listeners).size).toBe(1);
+  }, 30_000);
 });
 
 describe("a refusal while the body still comes", () => {
@@ -628,6 +681,33 @@ describe("a refusal while the body still comes", () => {
     await wire.send(made.body.subarray(100_000));
     await wire.closed();
     expect({ read, error: wire.error, more: wire.received.length }).toEqual({ read: made.body.length, error: undefined, more: 0 });
+  }, 30_000);
+
+  test("is out for whoever waits for it when the reading is over or the phone is gone, and not before", async () => {
+    const door = new OpenDoor();
+    let told = 0;
+    const { port } = await listen((req, res) => {
+      const reply = new Reply(req, res, prove(phone, door, req));
+      reply.onSent(() => {
+        told += 1;
+      });
+      reply.refuse("device_revoked");
+    });
+    for (const [index, stays] of [true, false].entries()) {
+      const made = phone.request("POST", "/app/v1/sessions", words);
+      const wire = await Wire.open(port);
+      await wire.send(headOf(made, made.body.length));
+      await wire.send(made.body.subarray(0, 1000));
+      // The phone has it. But it would lose it if the door closed now.
+      expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("device_revoked"));
+      expect(told).toBe(index);
+      if (stays) {
+        await wire.send(made.body.subarray(1000));
+      } else {
+        wire.socket.destroy();
+      }
+      await until(() => told === index + 1);
+    }
   }, 30_000);
 
   test("reads on for four connections of one sender at a time; a fifth is cut with its answer", async () => {

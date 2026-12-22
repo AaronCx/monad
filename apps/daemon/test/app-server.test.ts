@@ -771,6 +771,31 @@ describe("when the listener runs", () => {
     expect(s.lines.join("\n")).toContain("the app listener closed");
   }, 15_000); // Windows takes about 2 s to report a refused connection.
 
+  test("it closes also when the last phone removed itself and hung up before the answer", async () => {
+    let arrived = false;
+    const removal: AppRoute = {
+      method: "DELETE",
+      path: "/app/v1/removal-test",
+      auth: "device",
+      handle: async ({ req, reply, device, services }) => {
+        arrived = true;
+        // Once the body was read, Bun shows only in this way that the phone is gone.
+        await waitFor(() => req.socket.remoteAddress === undefined, "the phone to be gone");
+        services.removeSelf(device as NonNullable<typeof device>, reply);
+      },
+    };
+    const s = setup({ routes: [...APP_ROUTES, removal] });
+    const phone = await pairedPhone(s);
+    const socket = connect(s.door.port as number, "127.0.0.1");
+    socket.write(
+      `DELETE /app/v1/removal-test HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\n\r\n`,
+    );
+    await waitFor(() => arrived, "the request");
+    socket.destroy();
+    await waitFor(() => s.door.port === undefined, "the listener to close");
+    expect(s.door.devices.get(phone.deviceId as string)?.revokedBy).toBe("self");
+  }, 30_000);
+
   test("a taken port is logged, the pairing is refused with the reason, and it is tried again", async () => {
     const holder: Server = createServer(() => {});
     await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
