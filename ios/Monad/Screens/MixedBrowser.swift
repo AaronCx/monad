@@ -51,16 +51,18 @@ struct MixedBrowser: View {
         .modifier(SnapshotPrivacy())
     }
 
+    /// What a computer has said of itself stays in its row during a short break of the line, or the row would go from under a
+    /// finger that is about to tap it.
     @ViewBuilder private func row(_ machine: MachineModel) -> some View {
         if let access = app.mixedAccess(to: machine), let info = machine.info {
             Button { selected = access } label: { MixedMachineLabel(machine: info) }
                 .accessibilityIdentifier("mixed.machine.\(info.id)")
-        } else if machine.reach == .online, !machine.isKeyGone {
+        } else if machine.reach.isHopeful, !machine.isKeyGone, machine.info != nil {
             VStack(alignment: .leading, spacing: Look.Gap.hair) {
                 Text(verbatim: Exact.shown(machine.name))
                 Text("Mixed sessions are off or unavailable.").font(.footnote).foregroundStyle(Look.quiet)
             }
-        } else if machine.reach == .connecting, !machine.isKeyGone {
+        } else if machine.reach.isHopeful, !machine.isKeyGone {
             ProgressView("Connecting to \(Exact.shown(machine.name))")
         } else {
             MachineNotice(machine: machine, pair: pair, retry: { Task { await app.retry(machine) } })

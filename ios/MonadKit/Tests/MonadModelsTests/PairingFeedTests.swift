@@ -617,6 +617,31 @@ actor Between: Transport {
         await app.end()
     }
 
+    /// Most breaks are over before anyone has to know, so the list for mixed sessions stays as it is and takes a tap.
+    @Test func mixedSessionsCanBeOpenedDuringAShortBreak() async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        var services = environment([studio])
+        services.patience = .seconds(1)
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        let machine = app.machines[0]
+        // Nobody has said yet that there are any.
+        #expect(machine.reach == .connecting && app.mixedAccess(to: machine) == nil)
+        await app.becomeActive()
+        try await eventually("online") { machine.reach == .online && app.mixedAccess(to: machine) != nil }
+        let access = try #require(app.mixedAccess(to: machine))
+        await studio.set(isReachable: false)
+        try await eventually("a break") { machine.reach == .connecting }
+        #expect(app.mixedAccess(to: machine)?.id == access.id && access.isCurrent)
+        // It lasts.
+        try await eventually("off") { isOff(machine) }
+        #expect(app.mixedAccess(to: machine) == nil)
+        await studio.set(isReachable: true)
+        try await eventually("online") { app.mixedAccess(to: machine)?.id == access.id }
+        await app.end()
+    }
+
     /// Other requests go through, but nothing would keep the phone up to date.
     @Test func aPullToRefreshIsNoConnection() async throws {
         let studio = FakeMachine(name: "Studio")

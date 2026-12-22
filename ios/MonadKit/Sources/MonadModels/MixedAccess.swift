@@ -23,8 +23,9 @@ import MonadKit
 }
 
 extension AppModel {
+    /// Also in a short break of the line, when the computer was there a moment ago.
     public func mixedAccess(to computer: MachineModel) -> MixedAccess? {
-        guard machine(computer.id) === computer, computer.reach.isOnline, !computer.isKeyGone,
+        guard machine(computer.id) === computer, computer.reach.isHopeful, !computer.isKeyGone,
             computer.info?.supportsMixedSessions == true else { return nil }
         let generation = computer.mixedGeneration
         return MixedAccess(id: generation, client: computer.client) { [weak self, weak computer] in
