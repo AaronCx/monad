@@ -108,7 +108,8 @@ import Testing
         // Whoever gathers words waits for its moment, however short.
         clock.advance(by: .seconds(1))
         await leaving.value
-        #expect(clock.sleeping == 0)
+        // The one who watches the last connection hears of its end a little later.
+        try await eventually("nobody who waits") { clock.sleeping == 0 }
     }
 
     /// Three pages, from the newest back to the one that begins within what is known. One of them needs a second try. Nothing is taken in
