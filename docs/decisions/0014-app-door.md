@@ -767,9 +767,8 @@ of their own, `areas`: an older monadd on the same database would take one for a
 characters, `[]` for the area itself. monadd joins them and takes the result only when all of this holds
 (`Projects.place`): the folder's real path is exactly that path, so no link is on the way, no `..`, no other spelling and
 no other case that the disk would take for the same; no name on the way begins with a dot, is `node_modules`, or holds a
-slash, a backslash, a control character or U+FFFD, which stands for bytes that are no text; the folder and each on the way
-to it belong to this user and are on the home folder's disk; and it is neither the home folder nor near the state
-directory. The list and the start ask the same function, so what is not shown cannot be started in. Every refusal of it is
+slash, a backslash or a control character; the folder and each on the way to it belong to this user and are on the home
+folder's disk; and it is neither the home folder nor near the state directory. The list and the start ask the same function, so what is not shown cannot be started in. Every refusal of it is
 404 `project_unavailable`, with one sentence, whatever the reason: that a hidden folder is there is not said.
 
 **What a phone gets.** `GET /app/v1/projects` has `areas` (id and name), `recent` (at most ten folders that phones picked

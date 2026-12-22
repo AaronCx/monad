@@ -371,7 +371,7 @@ describe.skipIf(process.platform === "win32")("an area, and the folders that a p
     const { root, work, projects, ref } = await area();
     const app = projects.add(join(work, "github", "app"));
     mkdirSync(join(root, "outside", ".git"), { recursive: true });
-    for (const at of [".hidden", "node_modules", "back\\slash", "two\nlines", " blank ", "Zoo", "tree"]) {
+    for (const at of [".hidden", "node_modules", "back\\slash", "two\nlines", " blank ", "Zoo", "half\ufffd", "tree"]) {
       mkdirSync(join(work, at));
     }
     writeFileSync(join(work, "tree", ".git"), "gitdir: /nowhere\n"); // A worktree's.
@@ -384,6 +384,7 @@ describe.skipIf(process.platform === "win32")("an area, and the folders that a p
         { name: "tree", repository: true, projectId: null },
         { name: " blank ", repository: false, projectId: null },
         { name: "github", repository: false, projectId: null },
+        { name: "half\ufffd", repository: false, projectId: null }, // A name like any other: it comes back as it is.
         { name: "notes", repository: false, projectId: null },
         { name: "Zoo", repository: false, projectId: null },
       ],

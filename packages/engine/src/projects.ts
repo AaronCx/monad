@@ -147,11 +147,11 @@ function folderRefusal(real: string, h: Host): string | undefined {
 }
 
 /**
- * Whether no phone sees a folder of this name nor starts in one: hidden, packages, or a name that would not come back
- * from the phone as it is on the disk, or not as one name.
+ * Whether no phone sees a folder of this name nor starts in one: hidden, packages, or a name that could be read as more
+ * than one, in a path or in a line of text.
  */
 export function isClosedName(name: string): boolean {
-  return name === "" || name.startsWith(".") || name === "node_modules" || /[/\\\p{Cc}\ufffd]/u.test(name);
+  return name === "" || name.startsWith(".") || name === "node_modules" || /[/\\\p{Cc}]/u.test(name);
 }
 
 function homeDisk(h: Host): number | undefined {
