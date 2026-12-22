@@ -486,8 +486,9 @@ public final class ConversationModel: Identifiable {
             } catch .refused(404, _, _) {
                 // An older computer cannot say what waits.
             } catch { continue }
-            // By now it can have been sent again.
-            if taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
+            // By now it can have been sent again, or be asked for already. Who asks for it deals with the answer. To wait for that one
+            // and ask once more would go by a queue as it was before.
+            if asks[one.prompt.id] == nil, taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
         }
     }
 
@@ -530,8 +531,8 @@ public final class ConversationModel: Identifiable {
         }
     }
 
-    /// Asks the computer to give a message back. Who asks while that is under way gets the same answer. When there was none, that
-    /// says only how the line was when the other one asked.
+    /// Asks the computer to give a message back. Who asks while that is under way gets the same answer. When that one leaves it
+    /// open, it says only how things were when the other one asked, so who joined asks once more.
     private func askBack(_ id: String, after: Int64?) async -> Answer {
         if let other = asks[id] {
             let answer = await other.value
