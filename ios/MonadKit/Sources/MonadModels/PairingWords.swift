@@ -63,9 +63,10 @@ public enum PairingWords {
 
     public static func connecting(_ host: String) -> String { "Connecting to \(host)" }
     public static func waiting(_ host: String) -> String { "Waiting for \(host)" }
-    public static func late(_ host: String) -> String {
-        "\(host) may have paired this phone, but its answer did not come. Run \"monad device list\" there to see. This phone keeps asking. "
-            + "You can also scan another code."
+    /// The approval went out, and the five minutes are over. `isAsking`: nothing waits for a tap.
+    static func late(_ host: String, isAsking: Bool) -> String {
+        "\(host) may have paired this phone, but its answer did not come. Run \"monad device list\" there to see. "
+            + (isAsking ? "This phone keeps asking. " : "") + "You can also scan another code."
     }
     public static let takeItOff = "If the list has this phone and you scan another code, take the old entry off with \"monad device revoke\"."
 

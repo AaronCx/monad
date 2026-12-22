@@ -115,7 +115,7 @@ struct PairScreen: View {
         case .finishing(false), .recording: wait(PairingWords.waiting(pairing.host))
         case .confirming(true), .finishing(true):
             wait(PairingWords.waiting(pairing.host))
-            Text(PairingWords.late(pairing.host)).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
+            if let late = pairing.lateWords { Text(late).foregroundStyle(Look.quiet).multilineTextAlignment(.center) }
             small(PairingWords.takeItOff)
         case .done:
             BigRing(size: 168, point: Look.done)

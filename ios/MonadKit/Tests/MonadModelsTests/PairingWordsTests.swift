@@ -20,7 +20,8 @@ import Testing
     private static var all: [String] {
         let steps = [
             PairingWords.run, PairingWords.command, PairingWords.pointAtIt, PairingWords.pasteInstead, PairingWords.aboutLinks,
-            PairingWords.paired("Studio"), PairingWords.takesItsPlace, PairingWords.connecting(host), PairingWords.waiting(host), PairingWords.late(host),
+            PairingWords.paired("Studio"), PairingWords.takesItsPlace, PairingWords.connecting(host), PairingWords.waiting(host),
+            PairingWords.late(host, isAsking: true), PairingWords.late(host, isAsking: false),
             PairingWords.takeItOff, PairingWords.pairingWith, PairingWords.typeThese, PairingWords.thenTheFour, PairingWords.fromThereOnly,
             PairingWords.noCode, PairingWords.called("Duo"), PairingWords.confirm(host), PairingWords.reason(host), PairingWords.done("Studio"),
         ]

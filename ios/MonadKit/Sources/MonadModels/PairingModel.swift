@@ -76,6 +76,14 @@ public final class PairingModel {
         return isHeld ? trouble == .notConfirmed ? "Confirm" : "Try again" : nil
     }
 
+    /// That the computer can have this phone without its having heard of it, once that is so.
+    public var lateWords: String? {
+        switch state {
+        case .confirming(isLate: true), .finishing(isLate: true): PairingWords.late(host, isAsking: tap == nil)
+        default: nil
+        }
+    }
+
     /// The name of the computer that was added. It says it soon after the pairing, and until then there is only its address.
     public var newName: String {
         if let paired, let name = app?.machine(paired)?.name { return name }

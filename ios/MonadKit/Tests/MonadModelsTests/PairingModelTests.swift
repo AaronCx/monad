@@ -958,6 +958,37 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// The answer to the approval is lost, and the five minutes go by. "This phone keeps asking" is only said while it does.
+    @Test func whatIsSaidWhenItIsLate() async throws {
+        let (studio, clock) = (FakeMachine(name: "Studio"), Hands())
+        let app = try await phone(with: studio) {
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { await studio.set(isReachable: false) } }
+            $0.now = { clock.time }
+        }
+        let (pairing, host) = (app.pairing, "studio.example.ts.net")
+        pairing.take(await studio.openPairing())
+        #expect(pairing.lateWords == nil)
+        pairing.enter(try await theFour(of: studio, for: pairing))
+        try await eventually("no answer") { pairing.state == .finishing(isLate: false) && pairing.problem != nil }
+        #expect(pairing.lateWords == nil)
+        clock.turn(by: 301)
+        try await eventually("late") { pairing.state == .finishing(isLate: true) }
+        #expect(!pairing.isHeld && pairing.lateWords == PairingWords.late(host, isAsking: true))
+        #expect(pairing.lateWords?.contains("This phone keeps asking.") == true)
+        await studio.refuse("POST /pair/token", 403, "login_refused")
+        await studio.set(isReachable: true)
+        try await eventually("held") { pairing.isHeld }
+        #expect(pairing.state == .finishing(isLate: true) && pairing.tap == "Try again" && pairing.problem?.contains("Tailscale account") == true)
+        let asked = await studio.requests.count
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await studio.requests.count == asked)
+        #expect(pairing.lateWords == PairingWords.late(host, isAsking: false))
+        #expect(pairing.lateWords?.contains("keeps") == false && pairing.lateWords?.contains("monad device list") == true)
+        await app.end()
+    }
+
+    // MARK: Codes that are no good
+
     // MARK: Codes that are no good
 
     @Test(arguments: [("pairing_expired", PairingEnd.expired), ("pairing_failed", .failed), ("pairing_used", .used)], ["POST /pair", "POST /pair/token"])
