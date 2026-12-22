@@ -10,6 +10,7 @@ import {
   methods,
   PROTOCOL_VERSION,
 } from "@agentclientprotocol/sdk";
+import { VENDOR_ASKS } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import type { SessionRecord } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -30,11 +31,20 @@ const FAKE_AGENT = fileURLToPath(
   new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
 );
 
+/** The settings of every interactive session (vendor-session-options.test.ts spells out the tools that ask). */
+const SETTINGS = {
+  remoteControlAtStartup: false,
+  disableAutoMode: "disable",
+  permissions: { ask: [...VENDOR_ASKS] },
+  sandbox: { autoAllowBashIfSandboxed: false },
+  disableAllHooks: true,
+};
+
 /** The options a plain interactive session in the user's own directory gets. */
 const USER_CONFIG_META = {
   claudeCode: {
     options: {
-      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      settings: SETTINGS,
       allowDangerouslySkipPermissions: false,
     },
   },
@@ -47,11 +57,7 @@ const USER_CONFIG_META = {
 const UNTRUSTED_META = {
   claudeCode: {
     options: {
-      settings: {
-        remoteControlAtStartup: false,
-        disableAutoMode: "disable",
-        includeGitInstructions: false,
-      },
+      settings: { ...SETTINGS, includeGitInstructions: false },
       allowDangerouslySkipPermissions: false,
       disallowedTools: ["Agent", "EnterWorktree", "Workflow"],
       settingSources: ["user"],

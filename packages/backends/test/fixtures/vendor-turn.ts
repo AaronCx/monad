@@ -1,0 +1,171 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import { git } from "../../../engine/test/fixtures/hostile-repo.ts";
+import { AcpClientBackend, resolveClaudeAgentBin, vendorSessionMeta, type VendorSessionTraits } from "../../src/index.ts";
+import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./real-vendor.ts";
+import { removeDir } from "./remove-dir.ts";
+
+/**
+ * One turn of the pinned vendor behind the pinned adapter, as monad runs it: through AcpClientBackend, with the options
+ * of vendorSessionMeta, against a model on loopback that makes the calls it is told to.
+ *
+ * Its questions are answered late, and what is on the disk by then is kept with each: a test that answers at once cannot
+ * see something that answers in monad's place, or a call that runs before the answer.
+ */
+
+/** How long a question stays open before it is answered. */
+export const LATE_MS = 1_000;
+
+export interface Place {
+  root: string;
+  /** The vendor's HOME, with the user's settings in `.claude`. */
+  home: string;
+  /** The session's folder, a git repository. */
+  cwd: string;
+  /** Where the programs of a test say that they ran. */
+  marks: string;
+  put(path: string, content: unknown): void;
+  /** Every file and folder in cwd and marks that the test did not put there, or that changed since. */
+  made(): string[];
+  remove(): Promise<void>;
+}
+
+export function makePlace(): Place {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "monad-vendor-turn-")));
+  const [home, cwd, marks] = [join(root, "home"), join(root, "repo"), join(root, "marks")] as [string, string, string];
+  for (const dir of [join(home, ".claude"), cwd, marks]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  git(cwd, "init", "-q");
+  git(cwd, "commit", "-q", "--allow-empty", "-m", "first");
+  const known = new Map<string, string>();
+  const list = (): Map<string, string> =>
+    new Map(
+      [cwd, marks].flatMap((dir) =>
+        readdirSync(dir, { recursive: true })
+          .map((file) => [String(file), statSync(join(dir, String(file)), { throwIfNoEntry: false })] as const)
+          .filter(([file]) => !/^\.git($|[\\/])/.test(file))
+          .map(([file, stat]) => [file, stat?.isFile() ? `${stat.size} ${stat.mtimeMs}` : "folder"] as const),
+      ),
+    );
+  return {
+    root,
+    home,
+    cwd,
+    marks,
+    put(path, content) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), typeof content === "string" ? content : JSON.stringify(content));
+      for (const [file, state] of list()) {
+        known.set(file, state);
+      }
+    },
+    made: () => [...list()].filter(([file, state]) => known.get(file) !== state).map(([file]) => file),
+    remove: () => removeDir(root),
+  };
+}
+
+function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Closes a session, and waits for the vendor's own process as well: it ends a moment after the adapter that started it,
+ * and writes logs into its HOME as it does. Its number is the name of a file there.
+ */
+export async function closeVendor(home: string, close: () => Promise<void>): Promise<void> {
+  const sessions = join(home, ".claude", "sessions");
+  const pids = (existsSync(sessions) ? readdirSync(sessions) : []).flatMap((name) => /^(\d+)\.json$/.exec(name)?.slice(1).map(Number) ?? []);
+  await close();
+  while (pids.some(alive)) {
+    await Bun.sleep(20);
+  }
+}
+
+export interface Asked {
+  tool: string | null | undefined;
+  request: RequestPermissionRequest;
+  /** What was made by the time of the question, and by the time of its answer. */
+  madeBefore: string[];
+  madeMeanwhile: string[];
+  /** The vendor took the question back: something else answered it. */
+  withdrawn: boolean;
+}
+
+export interface Turn {
+  asked: Asked[];
+  /** The text of every tool result the model got. */
+  results: string[];
+  /** The name of every tool the model was offered. */
+  offered: Set<string>;
+}
+
+export async function vendorTurn(
+  place: Place,
+  session: VendorSessionTraits,
+  turn: {
+    calls?: ToolCall[];
+    prompt?: string;
+    /** "never" leaves a question open until the vendor takes it back. */
+    answer?: "yes" | "no" | "never";
+    lateMs?: number;
+    env?: Record<string, string>;
+    /** Changes the options, for a test that shows what one of them is for. */
+    without?: (settings: Record<string, unknown>) => void;
+    /** Waits for this after the turn, for work that goes on behind it. */
+    until?: () => boolean;
+  },
+): Promise<Turn> {
+  const { answer = "no", lateMs = LATE_MS } = turn;
+  const api = fakeModelApi(turn.calls);
+  const meta = vendorSessionMeta(session) as { claudeCode: { options: { settings: Record<string, unknown> } } };
+  turn.without?.(meta.claudeCode.options.settings);
+  const asked: Asked[] = [];
+  const backend = await AcpClientBackend.start({
+    command: [process.execPath, resolveClaudeAgentBin()],
+    cwd: place.cwd,
+    monadSessionId: "vendor-turn",
+    sessionMeta: meta,
+    stderr: "ignore",
+    env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: VENDOR, ...turn.env },
+    hooks: {
+      onUpdate() {},
+      onError() {},
+      setAgentSessionId() {},
+      onVendorModeChange() {},
+      replayLog: () => [],
+      async requestPermission(request, signal) {
+        const question: Asked = { tool: request.toolCall.name, request, madeBefore: place.made(), madeMeanwhile: [], withdrawn: false };
+        asked.push(question);
+        await new Promise<void>((resolve) => {
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+          if (answer !== "never") {
+            setTimeout(resolve, lateMs);
+          }
+        });
+        question.withdrawn = signal?.aborted === true;
+        question.madeMeanwhile = place.made();
+        const option = request.options.find(({ kind }) => kind === (answer === "yes" ? "allow_once" : "reject_once"));
+        return { outcome: { outcome: "selected", optionId: option?.optionId as string } };
+      },
+    },
+  });
+  try {
+    await backend.newSession();
+    await backend.setSessionMode(session.mode);
+    await backend.prompt({ sessionId: "vendor-turn", prompt: [{ type: "text", text: turn.prompt ?? "go" }] });
+    while (turn.until?.() === false) {
+      await Bun.sleep(50);
+    }
+  } finally {
+    await closeVendor(place.home, () => backend.close());
+    api.stop();
+  }
+  return { asked, results: api.results, offered: api.offered };
+}

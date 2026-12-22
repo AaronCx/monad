@@ -50,7 +50,7 @@ interface Logged {
   model?: string;
   text?: string;
   /** What monad told the vendor as it opened the session. */
-  options?: { options: { settingSources?: string[]; strictMcpConfig?: boolean } };
+  options?: { options: { settingSources?: string[]; strictMcpConfig?: boolean; settings: { disableAllHooks?: boolean } } };
 }
 
 function vendorCalls(): Logged[] {
@@ -262,18 +262,18 @@ describe("writing to a real monadd", () => {
   test("a session the phone started loads the user's settings only, also once it wakes; one of the computer's in that folder the project's too", async () => {
     const opened = () =>
       vendorCalls().flatMap(({ method, options }) => {
-        const { settingSources, strictMcpConfig } = options?.options ?? {};
-        return options ? [[method, settingSources, strictMcpConfig]] : [];
+        const { settingSources, strictMcpConfig, settings } = options?.options ?? {};
+        return options ? [[method, settingSources, strictMcpConfig, settings?.disableAllHooks]] : [];
       });
     // The session of the test before this one, new and woken.
     expect(opened()).toEqual([
-      ["session/new", ["user"], true],
-      ["session/load", ["user"], true],
+      ["session/new", ["user"], true, true],
+      ["session/load", ["user"], true, true],
     ]);
     const computer = connectClient(daemon, "computer");
     await initialize(computer);
     await computer.connection.agent.request(methods.agent.session.new, { cwd: folder, mcpServers: [] });
-    expect(opened()[2]).toEqual(["session/new", undefined, undefined]);
+    expect(opened()[2]).toEqual(["session/new", undefined, undefined, true]);
     computer.connection.close();
   });
 

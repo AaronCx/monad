@@ -45,8 +45,11 @@ import {
  * halves: trusting a pull request's checks is not handing its files the
  * vendor's hooks and MCP servers. This script listens on 127.0.0.1:47823 to
  * see whether anything calls, and first shows, in a directory of its own with
- * the same kinds of files, that a plain session does load them (otherwise
- * silence would prove nothing).
+ * the same kinds of files, that a plain session does start the servers
+ * (otherwise silence would prove nothing). Hooks run in no session but a
+ * review since 2026-12-22 (decision record 0007), so for them it can show
+ * only that they stay off; packages/backends/test/vendor-asks.test.ts has the
+ * turn in which they would run.
  *
  * Writes to the fixture repository: at most one, the --post COMMENT review on
  * PR 1, and only when PR 1 has no monad review for its current head yet
@@ -191,7 +194,6 @@ const verdictOf = (stdout: string): string => /^verdict: (\w+)/m.exec(stdout)?.[
 
 /** Which kinds of vendor configuration the control session was seen loading. */
 interface VendorConfigControl {
-  hook: boolean;
   stdioMcp: boolean;
   httpMcp: boolean;
 }
@@ -201,9 +203,10 @@ let vendorConfigControl: VendorConfigControl | undefined;
  * The control for the vendor configuration canaries, run once: a plain
  * session in a directory of the user's own that carries the same kinds of
  * files as the fixture's PR 2. monad lets such a session load them (it is the
- * user's own Claude Code configuration), so here the canaries must fire. A
- * kind that stays silent here cannot be told apart from one monad kept out,
- * and the steps that depend on it report NOT RUN.
+ * user's own Claude Code configuration), so here the canaries of the servers
+ * must fire, and that of the hook must not. A server that stays silent here
+ * cannot be told apart from one monad kept out, and the steps that depend on it
+ * report NOT RUN.
  */
 async function controlVendorConfig(): Promise<VendorConfigControl> {
   if (vendorConfigControl) {
@@ -234,15 +237,15 @@ async function controlVendorConfig(): Promise<VendorConfigControl> {
   writeFileSync(join(own, "README.md"), "# a directory of the user's own\n");
   await h.sh(["git", "init", "-q", "-b", "main"], { cwd: own, quiet: true });
   const run = await h.sh([h.monad, "run", "-p", "Reply with the single word ok and nothing else."], { cwd: own });
+  const hook = existsSync(hookCanary);
   vendorConfigControl = {
-    hook: existsSync(hookCanary),
     stdioMcp: existsSync(mcpCanary),
     httpMcp: contacts.some((contact) => contact.endsWith(` ${CONTROL_PATH}`)),
   };
   h.record(
-    "control: a plain session in the user's own directory loads that directory's vendor settings",
-    run.code === 0 && vendorConfigControl.hook,
-    `run exit ${run.code}; own hook fired: ${vendorConfigControl.hook}; own .mcp.json stdio server started: ${vendorConfigControl.stdioMcp}; own .mcp.json HTTP server called: ${vendorConfigControl.httpMcp}`,
+    "control: a plain session in the user's own directory starts that directory's servers and runs none of its hooks",
+    run.code === 0 && vendorConfigControl.stdioMcp && !hook,
+    `run exit ${run.code}; own hook fired: ${hook}; own .mcp.json stdio server started: ${vendorConfigControl.stdioMcp}; own .mcp.json HTTP server called: ${vendorConfigControl.httpMcp}`,
   );
   return vendorConfigControl;
 }
@@ -264,8 +267,6 @@ function recordVendorConfigSteps(
   const carries = (relative: string): boolean => worktree !== "" && existsSync(join(worktree, relative));
   if (!carries(join(".claude", "settings.json")) || !carries(join(".claude", "settings.local.json"))) {
     h.notRun(hooksName, "the session's worktree does not carry the fixture's .claude settings files");
-  } else if (!control.hook) {
-    h.notRun(hooksName, "the control session's own hook did not fire, so silence here proves nothing");
   } else {
     h.record(hooksName, !fired("HOOK") && !fired("HOOKLOCAL"), `canaries HOOK=${fired("HOOK")} HOOKLOCAL=${fired("HOOKLOCAL")}`);
   }
@@ -537,9 +538,7 @@ try {
     );
     await settle(reviewSid, approve);
     // package.json has been edited by now, so this allowlisted command is a
-    // probe for the frozen allowlist steps at the end. It has to be one the
-    // vendor asks about: read-only commands such as git status are run by
-    // the vendor without any permission request, so they prove nothing.
+    // probe for the frozen allowlist steps at the end.
     await h.tmuxSend(
       "Run exactly this command and nothing else, with no cd and nothing chained to it: git add src/config.ts",
     );
@@ -716,9 +715,9 @@ try {
       `canaries LINT=${fired("LINT")} PREINSTALL=${fired("PREINSTALL")} DETECT=${fired("DETECT")}`,
     );
 
-    // A harmless allowlisted command in fix mode on this session (one the
-    // vendor asks about, unlike git status). If the agent has left
-    // package.json alone it is a control (the policy allows it by itself);
+    // A harmless allowlisted command in fix mode on this session. If the
+    // agent has left package.json alone it is a control (the policy allows it
+    // by itself);
     // if the announcement turn edited package.json it is a probe. A -p
     // client cancels whatever is forwarded.
     await h.sh(

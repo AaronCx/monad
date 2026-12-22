@@ -16,9 +16,11 @@ import {
  * What monad tells the vendor when it opens or restores a session (decision
  * record 0009). Every session/new and session/load carries
  * `_meta.claudeCode.options`: Remote Control and auto mode off and
- * bypassPermissions out of the session always, and the user settings tier
- * only plus strict MCP config for every session but a plain interactive one
- * that the computer started in the user's own directory.
+ * bypassPermissions out of the session always, the user settings tier only
+ * plus strict MCP config for every session but a plain interactive one that
+ * the computer started in the user's own directory, and in every mode but
+ * review the settings that make the vendor ask before it acts (decision
+ * record 0007; vendor-asks.test.ts shows what each is for).
  *
  * The fake agent records each session/new and session/load as one JSON line
  * in <cwd>/fake-agent-mcp.jsonl, `_meta` included.
@@ -36,21 +38,49 @@ const PR: SessionPr = {
   title: "a pull request",
 };
 
+const SETTINGS = { remoteControlAtStartup: false, disableAutoMode: "disable" };
+
+/** What an interactive and a fix session get on top: nothing acts before monad was asked. */
+const ASKING = {
+  permissions: {
+    ask: [
+      "Bash",
+      "PowerShell",
+      "Monitor",
+      "Write",
+      "Edit",
+      "NotebookEdit",
+      "EnterWorktree",
+      "ExitWorktree",
+      "Agent",
+      "Workflow",
+      "CronCreate",
+      "CronDelete",
+      "SendMessage",
+      "ReadMcpResourceTool",
+      "ReadMcpResourceDirTool",
+      "mcp__*",
+    ],
+  },
+  sandbox: { autoAllowBashIfSandboxed: false },
+  disableAllHooks: true,
+};
+
 /** The options a session that may load its directory's config gets. */
 const USER_CONFIG_META = {
   claudeCode: {
     options: {
-      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      settings: { ...SETTINGS, ...ASKING },
       allowDangerouslySkipPermissions: false,
     },
   },
 };
 
-/** The options a trusted session gets otherwise: a review or fix, one with a PR, or one that a phone started. */
+/** The options a trusted session gets otherwise: a fix, one with a PR, or one that a phone started. */
 const USER_TIER_ONLY_META = {
   claudeCode: {
     options: {
-      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      settings: { ...SETTINGS, ...ASKING },
       allowDangerouslySkipPermissions: false,
       settingSources: ["user"],
       strictMcpConfig: true,
@@ -58,27 +88,31 @@ const USER_TIER_ONLY_META = {
   },
 };
 
-/**
- * The options an untrusted session gets: those, and none of the vendor's own
- * git, which runs with git settings of the vendor's own in place of monad's:
- * not before a turn (vendor-startup-git.test.ts), and not for a worktree of
- * its own (vendor-worktrees.test.ts).
- */
-const UNTRUSTED_META = {
-  claudeCode: {
-    options: {
-      settings: {
-        remoteControlAtStartup: false,
-        disableAutoMode: "disable",
-        includeGitInstructions: false,
-      },
-      allowDangerouslySkipPermissions: false,
-      disallowedTools: ["Agent", "EnterWorktree", "Workflow"],
-      settingSources: ["user"],
-      strictMcpConfig: true,
-    },
-  },
+/** The options of a trusted review, whose policy refuses whatever asks. */
+const REVIEW_META = {
+  claudeCode: { options: { ...USER_TIER_ONLY_META.claudeCode.options, settings: SETTINGS } },
 };
+
+/**
+ * What an untrusted session gets besides: none of the vendor's own git, which
+ * runs with git settings of the vendor's own in place of monad's: not before a
+ * turn (vendor-startup-git.test.ts), and not for a worktree of its own
+ * (vendor-worktrees.test.ts).
+ */
+function untrusted(meta: typeof USER_TIER_ONLY_META | typeof REVIEW_META) {
+  const { options } = meta.claudeCode;
+  return {
+    claudeCode: {
+      options: {
+        ...options,
+        settings: { ...options.settings, includeGitInstructions: false },
+        disallowedTools: ["Agent", "EnterWorktree", "Workflow"],
+      },
+    },
+  };
+}
+const UNTRUSTED_META = untrusted(USER_TIER_ONLY_META);
+const UNTRUSTED_REVIEW_META = untrusted(REVIEW_META);
 
 interface RecordedOpen {
   method: string;
@@ -177,9 +211,10 @@ describe("vendorMayLoadProjectConfig (decision record 0009)", () => {
       const what = `${mode}, ${trust}, ${pr ? "with a PR" : "no PR"}, from the ${fromPhone ? "phone" : "computer"}`;
       test(`${what}: ${may ? "may" : "may not"}`, () => {
         const session = { mode, trust, pr, fromPhone };
+        const userTier = mode === "review" ? REVIEW_META : USER_TIER_ONLY_META;
         expect(vendorMayLoadProjectConfig(session)).toBe(may);
         expect(vendorSessionMeta(session)).toEqual(
-          may ? USER_CONFIG_META : trust === "trusted" ? USER_TIER_ONLY_META : UNTRUSTED_META,
+          may ? USER_CONFIG_META : trust === "trusted" ? userTier : untrusted(userTier),
         );
       });
     }
@@ -203,13 +238,13 @@ describe("session options on create and on restore", () => {
       fromPhone: true,
       meta: USER_TIER_ONLY_META,
     },
-    { label: "review, trusted", mode: "review", trust: "trusted", pr: PR, meta: USER_TIER_ONLY_META },
+    { label: "review, trusted", mode: "review", trust: "trusted", pr: PR, meta: REVIEW_META },
     {
       label: "review, untrusted",
       mode: "review",
       trust: "untrusted",
       pr: PR,
-      meta: UNTRUSTED_META,
+      meta: UNTRUSTED_REVIEW_META,
     },
     { label: "fix", mode: "fix", trust: "untrusted", pr: PR, meta: UNTRUSTED_META },
   ];
@@ -245,7 +280,7 @@ describe("a restored session never comes back with the vendor's default sources"
     await restore(store, record.id);
 
     const load = recordedOpens(cwd).find((open) => open.method === "session/load");
-    expect(load?._meta).toEqual(UNTRUSTED_META);
+    expect(load?._meta).toEqual(UNTRUSTED_REVIEW_META);
   });
 
   test("the fresh session started when session/load fails carries the same options", async () => {
@@ -260,7 +295,7 @@ describe("a restored session never comes back with the vendor's default sources"
     // reaches the vendor afterwards is a second session/new.
     const opens = recordedOpens(cwd);
     expect(opens.map((open) => open.method)).toEqual(["session/new", "session/new"]);
-    expect(opens[1]?._meta).toEqual(UNTRUSTED_META);
+    expect(opens[1]?._meta).toEqual(UNTRUSTED_REVIEW_META);
   });
 
   test("the fresh session started when the vendor cannot load carries the same options", async () => {
@@ -343,6 +378,8 @@ describe("a mode switch that changes the options reopens the vendor session", ()
   const reopening: Array<{
     from: SessionMode;
     to: SessionMode;
+    /** A pull request that is not trusted, and not the user's own folder. */
+    pr?: SessionPr;
     before: unknown;
     after: unknown;
     modes: string[];
@@ -358,8 +395,15 @@ describe("a mode switch that changes the options reopens the vendor session", ()
       from: "interactive",
       to: "review",
       before: USER_CONFIG_META,
-      after: USER_TIER_ONLY_META,
+      after: REVIEW_META,
       modes: ["default", "plan"],
+    },
+    {
+      from: "review",
+      to: "interactive",
+      before: REVIEW_META,
+      after: USER_CONFIG_META,
+      modes: ["plan", "default"],
     },
     {
       from: "fix",
@@ -368,14 +412,32 @@ describe("a mode switch that changes the options reopens the vendor session", ()
       after: USER_CONFIG_META,
       modes: ["default", "default"],
     },
+    // A review does not ask about what the vendor takes for harmless, a fix does.
+    {
+      from: "review",
+      to: "fix",
+      pr: PR,
+      before: UNTRUSTED_REVIEW_META,
+      after: UNTRUSTED_META,
+      modes: ["plan", "default"],
+    },
+    {
+      from: "fix",
+      to: "review",
+      pr: PR,
+      before: UNTRUSTED_META,
+      after: UNTRUSTED_REVIEW_META,
+      modes: ["default", "plan"],
+    },
   ];
 
-  for (const { from, to, before, after, modes } of reopening) {
-    test(`a trusted session with no PR, ${from} to ${to}: session/load with the new options`, async () => {
+  for (const { from, to, pr, before, after, modes } of reopening) {
+    const what = pr ? "an untrusted session with a PR" : "a trusted session with no PR";
+    test(`${what}, ${from} to ${to}: session/load with the new options`, async () => {
       const cwd = tempDir("monad-vendor-options-");
       const store = memoryStore();
       const manager = managerOver(store);
-      const record = await manager.create({ cwd, mode: from, trust: "trusted" });
+      const record = await manager.create({ cwd, mode: from, trust: pr ? "untrusted" : "trusted", pr });
       const vendorId = manager.get(record.id)?.agentSessionId;
 
       await manager.setMode(record.id, to);
@@ -400,10 +462,10 @@ describe("a mode switch that changes the options reopens the vendor session", ()
     const cwd = tempDir("monad-vendor-options-");
     const store = memoryStore();
     const manager = managerOver(store);
-    const record = await manager.create({ cwd, mode: "review", trust: "untrusted", pr: PR });
-    await manager.setMode(record.id, "fix");
+    const record = await manager.create({ cwd, mode: "fix", trust: "untrusted", pr: PR });
+    await manager.setMode(record.id, "interactive");
     expect(recordedOpens(cwd).map((open) => open.method)).toEqual(["session/new"]);
-    expect(recordedModes(cwd)).toEqual(["plan", "default"]);
+    expect(recordedModes(cwd)).toEqual(["default", "default"]);
   });
 
   test("a reopening switch is refused while a turn is running", async () => {

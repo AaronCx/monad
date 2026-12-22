@@ -171,10 +171,12 @@ export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust
  *
  * Decision record 0009: content in a directory monad does not own the trust
  * of may be read and shown to a model but may never decide what runs, and
- * these files decide exactly that. A SessionStart hook or a stdio server in
- * them runs the moment the vendor session opens, before any prompt, and an
- * allow rule lets a command run without a permission request reaching
- * monad's policy.
+ * these files decide exactly that. A stdio server in them runs the moment
+ * the vendor session opens, before any prompt, and their `env` can put
+ * another program behind the name of a command that a question shows. In a
+ * review, which gets none of the settings that make the vendor ask
+ * (vendorSessionMeta), their hooks would run too, and an allow rule would let
+ * a command run without a permission request reaching monad's policy.
  */
 export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolean {
   return (
@@ -184,6 +186,47 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
     !session.fromPhone
   );
 }
+
+/**
+ * The vendor's tools that ask monad before each call in an interactive and in
+ * a fix session, as its permission rules name them (decision record 0007):
+ * what runs a command, changes a file or reaches a program that is not the
+ * vendor's. An ask rule wins over every allow rule of the user's and the
+ * project's, and over what the vendor takes for harmless (`ls`, `git status`).
+ *
+ * Beyond the plain ones, measured on 2.1.341 to act with no question:
+ * - EnterWorktree and Agent make a worktree in the user's checkout, Agent also
+ *   where only the agent's own file asks for one, which a rule about the call
+ *   does not see; so does a Workflow that an allow rule lets start.
+ *   ExitWorktree removes one with what is in it.
+ * - CronCreate and CronDelete write the project's
+ *   `.claude/scheduled_tasks.json`.
+ * - SendMessage reaches the user's other sessions of the vendor, whose own
+ *   rules can let a command run that monad never hears of.
+ * - ReadMcpResourceTool calls a foreign MCP server, which `mcp__*` does not
+ *   cover. ReadMcpResourceDirTool, its sibling, is offered but not yet enabled.
+ *
+ * packages/backends/test/vendor-asks.test.ts says of every other tool why it
+ * need not ask, and fails for one that is new.
+ */
+export const VENDOR_ASKS: readonly string[] = [
+  "Bash",
+  "PowerShell",
+  "Monitor",
+  "Write",
+  "Edit",
+  "NotebookEdit",
+  "EnterWorktree",
+  "ExitWorktree",
+  "Agent",
+  "Workflow",
+  "CronCreate",
+  "CronDelete",
+  "SendMessage",
+  "ReadMcpResourceTool",
+  "ReadMcpResourceDirTool",
+  "mcp__*",
+];
 
 /**
  * The `_meta` every vendor session/new and session/load carries, the same on
@@ -231,6 +274,19 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  *   still gets vendorGitEnv.
  * - For the same sessions, `disallowedTools: UNTRUSTED_DISALLOWED_TOOLS`,
  *   which the adapter adds to its own list (createSession).
+ * - In every mode but review, three settings that make the vendor ask before
+ *   it acts (decision record 0007). They are flag-tier, above the user's and
+ *   the project's files, so nothing there takes them back, and each closes
+ *   what the others leave open: `permissions.ask` (VENDOR_ASKS);
+ *   `sandbox.autoAllowBashIfSandboxed: false`, because the user's sandbox lets
+ *   its commands run past an ask rule; `disableAllHooks`, because a
+ *   PermissionRequest hook says yes to the vendor while monad's question is
+ *   still open, and a plugin's own module before there is one. The cost: none
+ *   of the user's own hooks run in these sessions, nor does `/goal`, which is
+ *   built on them. The adapter's own callbacks still do. Only the settings an
+ *   administrator manages stand above this tier. A review has none of the
+ *   three: its policy refuses every command that asks, so it would lose the
+ *   ones that only look.
  */
 export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
   const settings: Record<string, unknown> = {
@@ -244,6 +300,11 @@ export function vendorSessionMeta(session: VendorSessionTraits): Record<string, 
   if (session.trust !== "trusted") {
     settings.includeGitInstructions = false;
     options.disallowedTools = [...UNTRUSTED_DISALLOWED_TOOLS];
+  }
+  if (session.mode !== "review") {
+    settings.permissions = { ask: [...VENDOR_ASKS] };
+    settings.sandbox = { autoAllowBashIfSandboxed: false };
+    settings.disableAllHooks = true;
   }
   if (!vendorMayLoadProjectConfig(session)) {
     options.settingSources = ["user"];
@@ -500,10 +561,10 @@ export function defaultChildEnv(
  * Its PATH comes first as well, then monadd's own: the child's may hold no git
  * where the user's shell, which the vendor starts, has one.
  *
- * Only the environment can do this. Claude Code runs the git it classifies
- * as read-only (`git status`) with no permission request, so monad's policy
- * never sees it, and git runs hooks and an fsmonitor on that too. The
- * settings also hold for what a human approves: a `git commit` in an
+ * Only the environment can do this. In a review Claude Code runs the git it
+ * classifies as read-only (`git status`) with no permission request, so
+ * monad's policy never sees it, and git runs hooks and an fsmonitor on that
+ * too. The settings also hold for what a human approves: a `git commit` in an
  * untrusted session runs no hook, the user's own included.
  *
  * They hold only for git that keeps this environment. Claude Code's own git
@@ -571,10 +632,11 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       hooks,
       stderr: options.stderr,
       sessionMeta,
-      // A session's trust, PR and origin never change, but its mode can. A switch
-      // whose mode gets other options (a plain interactive session moved to
-      // review or fix, or back) cannot be applied with set_mode, so the
-      // engine reopens the vendor session through this factory instead.
+      // A session's trust, PR and origin never change, but its mode can. A
+      // switch whose mode gets other options (to or from a review, or a plain
+      // interactive session moved to fix, or back) cannot be applied with
+      // set_mode, so the engine reopens the vendor session through this
+      // factory instead.
       needsReopenFor: (mode) =>
         !isDeepStrictEqual(vendorSessionMeta({ ...traits, mode }), sessionMeta),
       // A shutdown meanwhile stops this vendor (AcpClientBackendOptions.signal).
