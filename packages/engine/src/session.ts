@@ -1440,9 +1440,9 @@ export class SessionManager {
       options?.beforeTurnEnded?.(response.stopReason);
       this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
       this.turnOver(id);
-      // A message that the gate took back is no end that a person waits for: what other devices sent goes on.
-      const takenBack = verdict === "withdraw" && !isOver;
-      ended = takenBack || response.stopReason === "end_turn" ? "ok" : "stopped";
+      // A message that the gate took back is no end that a person waits for: what other devices sent goes on. A cancel
+      // and a close hold it all the same (finishTurn).
+      ended = verdict === "withdraw" || response.stopReason === "end_turn" ? "ok" : "stopped";
       return response;
     } catch (error) {
       if (this.replaced(session)) {
