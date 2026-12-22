@@ -665,6 +665,41 @@ extension PairingFlow: CustomStringConvertible, CustomReflectable {
     public var customMirror: Mirror { Mirror(self, children: [:]) }
 }
 
+/// Whoever shows a state holds it, and can print it. All of it but the six digits is of use there.
+extension PairingFlow.State: CustomStringConvertible, CustomReflectable {
+    public var description: String {
+        switch self {
+        case .opening: "opening"
+        case .scan: "scan"
+        case .replace(let name): "replace(name: \(name))"
+        case .storing: "storing"
+        case .asking: "asking"
+        case .storingRandom: "storingRandom"
+        case .revealing: "revealing"
+        case .comparing(_, let triesLeft): "comparing(triesLeft: \(triesLeft))"
+        case .confirming(let isLate): "confirming(isLate: \(isLate))"
+        case .approving: "approving"
+        case .storingApproval: "storingApproval"
+        case .finishing(let isLate): "finishing(isLate: \(isLate))"
+        case .recording: "recording"
+        case .done(let name): "done(name: \(name))"
+        }
+    }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
+/// Without the signature, as `PairingApproval`.
+extension PairingFlow.Finger: CustomStringConvertible, CustomReflectable {
+    public var description: String {
+        switch self {
+        case .signed: "signed"
+        case .notConfirmed: "notConfirmed"
+        case .keyGone: "keyGone"
+        }
+    }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
 /// What the camera saw is a secret.
 extension PairingFlow.Event: CustomStringConvertible, CustomReflectable {
     public var description: String { "PairingFlow.Event" }

@@ -229,7 +229,8 @@ private func expectNoSecret(of item: PairingItem, in thing: Any) {
     var dumped = ""
     dump(thing, to: &dumped)
     let handles = [item.keys.approval.handle, item.keys.request.handle]
-    let secrets = [item.link.secret, item.keys.reveal, item.text] + handles.flatMap { [$0.base64EncodedString(), Base64URL.encode($0), "\($0 as NSData)"] }
+    let texts = [item.link.secret, item.keys.reveal, item.text, item.digits, item.doneDigits].compactMap { $0 }
+    let secrets = texts + handles.flatMap { [$0.base64EncodedString(), Base64URL.encode($0), "\($0 as NSData)"] }
     for text in ["\(thing)", String(reflecting: thing), dumped] {
         #expect(!secrets.contains { text.contains($0) }, "\(type(of: thing))")
         #expect(!text.contains("32 bytes"), "a handle in \(type(of: thing))")
@@ -1322,11 +1323,18 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
             let phone = try Phone.at(place)
             let item = try #require(phone.item)
             expectNoSecret(of: item, in: phone.flow)
+            expectNoSecret(of: item, in: phone.flow.state)
             expectNoSecret(of: item, in: PairingFlow.Event.read(item.text))
             if let open = phone.open { expectNoSecret(of: item, in: open) }
             guard let approval = phone.approvals.last else { continue }
-            #expect(!"\(approval) \(String(reflecting: approval))".contains(approval.signature))
+            for thing in [approval, PairingFlow.Finger.signed(approval.signature), PairingFlow.Event.approved(.signed(approval.signature), number: 1)] as [Any] {
+                var dumped = ""
+                dump(thing, to: &dumped)
+                #expect(!"\(thing) \(String(reflecting: thing)) \(dumped)".contains(approval.signature), "\(type(of: thing))")
+            }
         }
+        // What a log is for is still there.
+        #expect("\(PairingFlow.State.comparing(digits: "042717", triesLeft: 2))" == "comparing(triesLeft: 2)" && "\(PairingFlow.State.scan)" == "scan")
     }
 }
 
