@@ -774,6 +774,28 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// Each computer has a notice of its own, and one that was not read yet must not hide the next one.
+    @Test func theNoticesOfTwoComputers() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let app = try await app(with: studio, tower)
+        await studio.ask(Self.card, in: studio.tell("Tidy up"))
+        await tower.ask(Self.card, in: tower.tell("Move the build"))
+        try await eventually("two questions") { app.questions.count == 2 }
+        let questions = app.questions
+        for machine in [studio, tower] { for open in await machine.open() { await machine.answerAtTheComputer(open.key, yes: true) } }
+        try await eventually("both are answered there") { app.questions.isEmpty }
+        #expect(app.notice == nil)
+        let first = "Tidy up: this was answered already on Studio, so your yes did not count."
+        let second = "Move the build: this was answered already on Tower, so your no and your note did not count."
+        for (machine, note) in zip(app.machines, [nil, "use the other folder"]) {
+            _ = await machine.answer(try #require(questions.first { $0.machineId == machine.id }), yes: note == nil, note: note)
+            #expect(app.notice == (note == nil ? first : "\(first)\n\(second)"))
+        }
+        app.forgetNotice()
+        #expect(app.notice == nil)
+        await app.end()
+    }
+
     /// It went out, and nobody knows how far.
     @Test func anAnswerWithoutAReplyIsNotSure() async throws {
         let studio = FakeMachine(name: "Studio")

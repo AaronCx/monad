@@ -220,8 +220,11 @@ public final class AppModel {
         }
     }
 
-    /// Why an answer did not count, of any computer.
-    public var notice: String? { machines.compactMap(\.notice).first }
+    /// Why an answer did not count, of any computer. A notice that nobody has read yet does not hide the one of another.
+    public var notice: String? {
+        let notices = machines.compactMap(\.notice)
+        return notices.isEmpty ? nil : notices.joined(separator: "\n")
+    }
     public func forgetNotice() { machines.forEach { $0.forgetNotice() } }
 
     public func machine(_ id: String) -> MachineModel? { machines.first { $0.id == id } }
