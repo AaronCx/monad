@@ -200,6 +200,15 @@ test.skipIf(process.platform === "win32")("Ctrl-C at a question stops the turn a
   }
 }, 60_000);
 
+test.skipIf(process.platform === "win32")("Ctrl-C at a question of monad exec counts as the signal", async () => {
+  const run = inTerminal(["exec", "--backend", fake.backend, "perm please"]);
+  await waitFor(() => run.screen().includes("press 1-2, or q to cancel: "), "the question");
+  const asked = fake.requests.length;
+  run.press("\x03");
+  expect(await run.proc.exited).toBe(130);
+  expect(fake.requests.length).toBe(asked);
+}, 60_000);
+
 test.skipIf(process.platform === "win32")("a question whose window was closed comes to a window that is already attached", async () => {
   const first = inTerminal(["run", "--backend", fake.backend]);
   await waitFor(() => first.screen().includes("> "), "the prompt");
