@@ -369,14 +369,15 @@ public final class ConversationModel: Identifiable {
                 gone = []
             } else { return }
             let items = await renderer.render(rows)
-            // The window can be another one by now.
-            guard window.rows.first?.position == first else { return }
+            // The window can be another one by now, and whoever went back to the end meanwhile wants to stay there.
+            guard !Task.isCancelled, window.rows.first?.position == first else { return }
             if rows.isEmpty || (machine.reach == .unpaired && rows.count < limit) { isAtStart = true }
             window.extend(withOlder: rows, insteadOf: gone)
             for item in items { rendered[item.id] = item }
             show()
         } catch let failure as MachineFailure {
-            problem = Words.of(failure, machine.name)
+            // A request that this phone ended says nothing about the computer.
+            if !Task.isCancelled { problem = Words.of(failure, machine.name) }
         } catch {}
     }
 

@@ -650,6 +650,33 @@ import Testing
         await app.becomeInactive()
     }
 
+    /// The screen ends the load when it goes back to the end meanwhile.
+    @Test func aLoadThatIsNotWantedAnyMoreChangesNothing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: (1...400).map { ("ask \($0)", [.say("answer \($0)")]) })
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("rows") { talk.link == .live && !talk.items.isEmpty }
+        // Two loads fill the window, and each one after them would take rows away at the end.
+        while talk.isAtEnd { await talk.loadOlder() }
+        await talk.jumpToEnd()
+        #expect(talk.isAtEnd && !talk.isAtStart)
+        let shown = talk.items.map(\.id)
+        // What the end of a request says is not that the computer cannot be reached.
+        await studio.set(isReachable: false)
+        try await eventually("the line is gone") { if case .lost = talk.link { true } else { false } }
+        for _ in 0..<6 {
+            let load = Task { await talk.loadOlder() }
+            load.cancel()
+            await load.value
+        }
+        #expect(talk.problem == nil)
+        #expect(talk.items.map(\.id) == shown && talk.isAtEnd)
+        await talk.close()
+        await app.becomeInactive()
+    }
+
     /// When the phone is folded, the new screen comes before the old one goes.
     @Test func foldingDoesNotCloseTheConversation() async throws {
         let studio = FakeMachine(name: "Studio")
