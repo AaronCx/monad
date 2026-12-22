@@ -915,7 +915,8 @@ on. This changes no bytes, and monadd cannot see it.
   between them, each of 1 to 63 of `a-z`, `0-9` and `-`, without `-` at its beginning or end and without `xn--` at its
   beginning. The last label begins with a letter, so it is never an IP address. The port is 1 to 65535 without a zero in
   front, and not 443, 8443 or 10000, which are Funnel's. This is narrower than what `app.json` takes today; the code
-  that builds this section gives `app.json` the same rule.
+  that builds this section gives `app.json` the same rule. Outside test mode the host also ends in `.ts.net` ("Pairing",
+  the link).
 - **A target** is the path and query of a request, 512 bytes at most, in the one spelling that no HTTP library and no
   proxy rewrites. A path is one or more segments, each with a slash before it, none of them empty, `.` or `..`. A query,
   if there is one, is a `?` and at least one character. In both, letters, digits, `-`, `.`, `_` and `~` stand for
@@ -926,7 +927,8 @@ on. This changes no bytes, and monadd cannot see it.
   hold a line feed, each kind of text has a fixed number of lines, and the first line names the kind, so no two inputs
   give the same bytes. A field that is not of its form is not signed by one side and not verified by the other.
 
-Right and wrong examples of ids, addresses and targets are in the vectors, `ids`, `addresses` and `targets`.
+Right and wrong examples of ids, addresses and targets are in the vectors, `ids`, `addresses`, `tailnetAddresses` and
+`targets`.
 
 ### A request
 
@@ -1239,28 +1241,36 @@ that is there by the time of the yes.
 on the phone. By the first the computer knows that it has this phone's keys, and by the second the phone knows that it
 has this computer's.
 
-1. The phone reads the link. For this code it makes its two keys and 32 random bytes, `reveal`.
+1. The phone reads the link. For this code it makes its two keys and 32 random bytes, `reveal`, and stores them.
 2. `POST /app/v1/pair` with the secret, the keys and `commit`, a hash of `reveal`. monadd answers with 32 random bytes
    of its own, `random`, and the phone stores them with the rest.
-3. `POST /app/v1/pair/token` with `reveal`, at once and without a fingerprint. When the first `waiting` has come, the
-   phone shows the six digits and, on the same screen, a field for the four.
+3. `POST /app/v1/pair/token` with `reveal`, at once and without a fingerprint. When `waiting` has come, the phone shows
+   the six digits and, on the same screen, a field for the four.
 4. The person types the six on the computer. When they fit, `monad device pair` shows the four. The person types them on
    the phone, which checks them by itself.
 5. When they fit, the phone asks `pair/token` again. The answer is `confirmed` and has a nonce. The person approves
    once, with the fingerprint, and the same request, now signed with the approval key too, makes the device. The answer
    is `paired`.
 
-**What the phone stores** is one item in the Keychain, for this device only: the link, the phone's two keys, `reveal`,
-`random`, the door, and whether its approval went out. It writes the item when `random` has come and before `reveal`
-goes out for the first time, and the mark of the approval before the approval does. Where it cannot write, neither goes
-out, and the app says so. How often the four digits were wrong is not in the item: an app that was ended counts from the
-beginning.
+**What the phone stores** is one item in the Keychain, for this device only: the link, when it was read, the phone's two
+keys, `reveal`, the number of entries of the four digits, then `random` and the door, and whether its approval went out.
+It writes each of them before the step that needs it: the item before `pair` goes out for the first time, `random` before
+`reveal` goes out, an entry before it is compared, and the mark of the approval before the approval goes out. Where it
+cannot write, it does not take that step, and the app says so. Only the door may be an old one; that costs one
+`door_changed`.
 
-The phone uses the item for as long as it uses this code, also when the same code is scanned again after an error. The
-same code is the same link, to the byte. An app that was ended goes on from the item. Where it is missing or not whole,
-the app throws away what is left and needs a new code. Once the phone has `random` it never asks `pair` for it again:
-monadd would give it the same one, but whoever changed the link has seen `reveal` by then and gives it one that he
-looked for, with which his six digits fit (tried: 20 of 20 times, about a million tries each).
+An app that was ended goes on from the item, also when the same code is scanned again. The same code is the same link, to
+the byte. Without `random` it asks `pair` again, with the same keys and the same `commit`, and gets the answer that was
+lost. The five minutes and the three entries of a code hold over a restart of the app, because the item has both.
+(Without them, somebody at the other end who never ended the pairing kept a phone at it for an hour, and a person who
+ended the app after every second entry made 56 on one code. Both in a model of the two sides.)
+
+**Another code** can be read at every step, and takes the place of the item with its keys. What is no link that the app
+takes changes nothing. Where the item is missing or not whole, the app throws away what is left and needs a new code.
+
+Once the phone has `random` it never asks `pair` for it again: monadd would give it the same one, but whoever changed the
+link has seen `reveal` by then and gives it one that he looked for, with which his six digits fit (tried: 20 of 20 times,
+about a million tries each). Before that he has only its hash, and another `random` gives him nothing.
 
 **The link** has one spelling, in this order, nothing percent-encoded, nothing before or behind it (the app trims what a
 person pastes):
@@ -1273,6 +1283,13 @@ The address, both ids and all bytes are of the forms above. Both keys are compre
 knows the machine's keys from the screen and not from the network, and asks nothing before it sends the secret. Both
 sides refuse a link of `monad-pair://v1`: whoever can change a link could otherwise make one without the machine's keys
 of it. Its reader goes away with the token.
+
+**The host in the link ends in `.ts.net`,** with something before that dot. Only a Debug build of the app takes a link
+with another one, for test mode, and monadd takes another one in `app.json` in test mode only (`TailnetAddressSchema`).
+Every address that `expose` saves is one already. Without this rule whoever changes a link needs no more than some server
+on the internet. With it he needs a computer in a tailnet that the phone is in, or one whose sharing the person has
+accepted: only Tailscale gives these names out, and only Funnel opens one to a phone outside the tailnet, on the three
+ports that no address here has (by Tailscale's documentation; not tried).
 
 **The first request**, `POST /app/v1/pair`, names the pairing's id as its device and `-` as its door, is signed with the
 request key, and has sealed in it:
@@ -1354,7 +1371,9 @@ cannot tell him from the computer. Without the four it would pair with him every
 the person writes, and show what he makes up. The computer shows the four only when its six fitted. Over a link with his
 keys they do not, so the person finds nothing to type on the phone. The four belong to every pairing, also to one whose
 code was scanned, because a picture of the code that came through a chat can be changed like a link. Four are enough:
-only the person can try them, and three entries fit three times in ten thousand at most.
+only the person can try them, and a code has three entries, which fit three times in ten thousand at most. In one pairing
+of ten thousand the four are the last four of the six. The phone takes them then like any others: it would refuse an
+honest pairing otherwise.
 
 **The second request**, `POST /app/v1/pair/token`, is `{"pairingId":"...","reveal":"..."}`, sealed, and signed with the
 request key for the door that the first answer named. It goes through the list of "What monadd checks" with the pairing
@@ -1378,25 +1397,35 @@ the four digits fitted, and not again while the person looks for the finger. Whe
 `nonce_refused`: the phone asks without the approval key, gets a fresh one, and has the person approve again, without
 typing anything again. Once it is paired, `Monad-Device` is the device's id.
 
-**What the phone shows, and when.** It asks `pair/token` until the first answer has come. `waiting` says that monadd has
-`reveal` and can check digits. Then, and not before, the phone shows its one screen:
+**What the phone shows, and when.** It asks `pair/token` until a signed `waiting` or `confirmed` has come, and does so
+again each time that the app was ended before its approval went out. Both say that monadd has `reveal` and can check
+digits. Then, and not before, the phone shows its one screen:
 
+- the host that the link names, as the computer that it pairs with;
 - the six digits, with "Type these on the computer";
 - a field, with "Then type the four digits that the computer shows", and that these stand in the terminal in which
   `monad device pair` runs;
 - "The computer shows no code".
 
-While this is on the screen the phone asks monadd nothing. It compares what the person typed with the four digits that
-it computed itself, and no answer can take their place. Only when they fit it asks `pair/token` again, and after
-`confirmed` the person approves. `waiting` cannot come then from a computer that has shown its four digits. The phone
-has nobody approve anything and asks again, with a pause between, until the pairing's five minutes are over:
-`pairing_expired` says so, and at the latest they are over five minutes after the phone read the code.
+While this is on the screen the phone asks monadd nothing. An entry is four digits; with fewer, or with anything else in
+the field, nothing is compared or counted. The phone compares it with the four digits that it computed itself, and no
+answer can take their place. Only when they fit the screen goes, the phone asks `pair/token` again, and after `confirmed`
+the person approves. `waiting` cannot come then, nor after the approval, from a computer that has shown its four digits.
+The phone has nobody approve anything and asks again, with a pause between, until the pairing's five minutes are over:
+`pairing_expired` says so, and at the latest they are over five minutes after the phone read the code. It takes both
+times from its own clock, and one that is before the reading counts as over.
 
-An app that was ended before its approval went out asks once more when it is back, and shows the screen again, also when
-the four digits had fitted already. It gets `confirmed` then if the person typed the six in the meantime. Before the
+An app that was ended before its approval went out shows the screen again, also when the four digits had fitted already;
+the computer still shows them. What it gets first is `confirmed` if the person typed the six in the meantime. Before the
 four digits fitted this means no more than `waiting`, and the phone does not use the nonce. An app that was ended after
 its approval went out finds that in the item. It asks without the approval key and without the screen: `paired` is the
 end of it, and after `confirmed` the person approves again.
+
+**When no answer comes to the approval,** the phone goes on asking after the five minutes too, because the device can be
+there and only the answer be lost. It cannot see that nothing will come any more: where no other phone is paired, the
+door closes with the pairing, and the phone gets 502 as while monadd is down. So once the five minutes are over it says
+that the computer may have paired it, that `monad device list` there shows whether it did, and offers to read another
+code. A device that came of the lost answer and that nobody uses goes away with `monad device revoke`.
 
 **What the computer shows.** `POST /v1/app/pairing/:id/confirm` answers six digits that fit with the pairing's state, as
 today, and with the four digits in it: `"done":"0427"`. No other answer has them, that of `GET /v1/app/pairing/:id`
@@ -1404,31 +1433,44 @@ neither, and like the six they are in no log and in no audit. `monad device pair
 soon as the six fitted, and leaves them there until the phone is paired or the pairing ends. It never prints the six,
 and after a wrong entry it shows no four.
 
+When it was ended before the person read the four, by a connection over SSH that broke for instance, nobody shows them
+again: a second `confirm` gets `not_waiting`, as today. The person runs it once more, lets it cancel the open pairing,
+and reads the new code. And the two do not hear of each other's end: the phone asks nothing while it shows its digits,
+and monadd is not told when the phone throws a code away. So `monad device pair` says beside the four that Ctrl-C ends
+the pairing when the phone does not take them. And when a pairing ends without a device after a phone has asked, it says
+that this phone still shows its digits, and that a new code can be read there.
+
 **Digits before `reveal` has come** cannot be checked: `POST /v1/app/pairing/:id/confirm` refuses them with 409
 `phone_not_ready` and "The phone is not ready yet. Open monad on it." They are not one of the three wrong tries.
 
 **What ends a code on the phone.** It throws the item away, with both of its keys, and the person needs a new code:
 
-- After three wrong entries of the four digits, or "The computer shows no code". The app says that nothing was paired,
-  and that the link may have been changed on its way.
+- After "The computer shows no code", and after three entries of the four digits. (The third goes on when it fits, but no
+  longer when the app was ended before its approval went out.) The app says that nothing was paired, and names both
+  causes: if the computer said that the pairing ended, a new code there is all it takes; if it never showed four digits,
+  the link may have been changed on its way, and the code on the computer's own screen is the one to read. The phone
+  cannot tell the two apart. It could ask, but whoever changed the link signs it an ordinary end.
 - After `paired` before its own approval went out. Only the approval key makes a device, so this does not come from the
-  computer, and the app says the same.
+  computer, and the app says that nothing was paired and that the link may have been changed.
 - After a signed `pairing_expired`, `pairing_failed` or `pairing_used`, and after an unsigned answer that means the same
-  ("The end of a pairing on the computer").
-- When the pairing's five minutes are over and the phone's approval did not go out. Once that went out the phone goes on
-  asking, because the device can be there and only the answer be lost.
-- When the item is missing or not whole.
+  ("The end of a pairing on the computer"), also when its approval went out. `pairing_used` says that another device took
+  this code, or this phone in an earlier try. The app says that, and not only "make a new code": that one would end what
+  the other device has begun.
+- When the pairing's five minutes are over and the phone's approval did not go out.
+- When another code is read, or the item is missing or not whole.
 
 Of the first two monadd hears nothing. The pairing goes on until its five minutes are over or somebody cancels it, and
 no device comes of it, because the approval key that could make one is gone.
 
 **The end of a pairing on the computer.** An open pairing ends with its door, also when monadd starts again, so a
-pairing request that somebody kept is worth nothing at the next one. The new door does not know the pairing and refuses
-the phone unsigned. So while it pairs, an unsigned 403 to `pair` and an unsigned 401 to `pair/token` mean to the phone:
-this code does not work, make a new one. An unsigned 429 means the same: it takes the place of these two when too many
-requests failed, from anybody, and a code that works never gets it. Every other unsigned answer goes by the table above.
-A filter refuses `pair` with an unsigned 403 as well, a phone without a Tailscale login for instance, and without a
-signature nobody can tell the two apart, so the app's sentence has room for both.
+pairing request that somebody kept is worth nothing at the next one. What the phone gets then depends on that door.
+Where another phone is paired it opens at once, does not know the pairing and refuses the phone unsigned. Where none is,
+no door opens before the next pairing, and the phone gets 502 until then or until its own five minutes are over. So
+while it pairs, an unsigned 403 to `pair` and an unsigned 401 to `pair/token` mean to the phone: this code does not
+work, make a new one. An unsigned 429 means the same: it takes the place of these two when too many requests failed,
+from anybody, and a code that works never gets it. Every other unsigned answer goes by the table above. A filter refuses
+`pair` with an unsigned 403 as well, a phone without a Tailscale login for instance, and without a signature nobody can
+tell the two apart, so the app's sentence has room for both.
 
 A pairing without a device is kept for one more minute after its five, or after it failed or was cancelled, and the door
 with it, unless the next one is opened before that. In that minute the phone gets its signed `pairing_expired` or
@@ -1498,12 +1540,17 @@ shown anything, so the link has the keys.
 - **A program that runs as the owner** can read the machine's keys, as it can read the daemon token (record 0009). It
   can then answer in monadd's place.
 - **A link that somebody can change on its way**, pasted through a chat, or a picture of the code that came through one.
-  With only the address changed nothing pairs. With keys of his own in it the computer pairs with him three times in a
-  million at most: once in a million for each entry of the six digits, and the third wrong one ends the pairing. The
-  phone pairs with him when the person types his four digits. The computer shows none then, but he knows them as soon as
-  the phone has sent him `reveal`, and can send them through the same chat. The phone then sends him what the person
-  writes, and shows what he makes up. Against that there is only what the screen says: that the four digits stand in the
-  terminal. So the code on the computer's own screen stays the safe way, and the app says so beside "Paste a link".
+  With only the address changed nothing pairs. To put keys of his own in it he needs a computer that the phone reaches
+  under a name in `ts.net`, so one in the person's tailnet or shared with it. (While Tailscale is off on the phone,
+  whoever runs the network that it is in could lead a name of his own tailnet, with its certificate, to himself. Not
+  tried.) With that, the computer pairs with him three times in a million at most: once in a million for each entry of
+  the six digits, and the third wrong one ends the pairing. The phone pairs with him when the person types his four
+  digits. The computer shows none then, but he knows them as soon as the phone has sent him `reveal`, and can send them
+  through the same chat (tried: 3,000 of 3,000). The phone then sends him what the person writes, and shows what he makes
+  up. No other code to type would end that: all that the phone knows of the computer is in the link, so he can compute
+  whatever it expects. Against that there is only what the screen says: which host the link names, and that the four
+  digits stand in the terminal. So the code on the computer's own screen stays the safe way, and the app says so beside
+  "Paste a link".
 - **Whoever only sees the code** can take the pairing first, which the person notices. After the phone's request it is
   taken.
 - **A phone restored from a backup.** On another phone neither key comes back, and the app says "pair again". On the
@@ -1526,7 +1573,8 @@ shown anything, so the link has the keys.
   with its repeat; that a wrong secret counts when a phone has taken the pairing; that its routes end with its five
   minutes.
 - **Tokens and devices:** the token's hash. A device's row has two public keys and its pairing's id instead, the state
-  directory has the machine's two keys, and the address in `app.json` has the narrower form.
+  directory has the machine's two keys, and the address in `app.json` has the narrower form, with a host in `ts.net`
+  outside test mode.
 - **Signed requests:** that a nonce that is gone is `signature_invalid` on some routes.
 - **Failures, revocation, streams:** that a request in flight gets 401 `unauthorized` at a revocation, and any answer
   when the door closes.
@@ -1572,16 +1620,24 @@ test holds these rules today:
   payload; a full queue of control characters is answered whole. Questions that do not fit into the list are all on the
   stream.
 - monadd in test mode takes `https://monad-test.example:7443` in `app.json`, and a request on the loopback port that is
-  signed for it. One that is signed for the loopback address is refused.
+  signed for it. One that is signed for the loopback address is refused. Outside test mode monadd makes no link with that
+  address, and a Release build of the app takes none: it asks nothing there and stores nothing.
 - On the phone: a `clock_differs` more than 30 seconds after the signature is not told as a wrong clock; an event that
   takes two minutes to come does not end a stream, and one that is still coming after 5 minutes does; a log with an
   event of 30 MiB is read whole at 1 Mbit/s.
-- On the phone while it pairs: ended at every step, it goes on or needs a new code, and never takes a second `random`
-  after `reveal` went out. No `reveal` goes out before the item is written, and no approval before its mark. It asks
-  nothing while the screen with the digits is there. `confirmed` before the four digits fitted changes nothing, and
-  `paired` before its approval went out ends the code. After three wrong entries, and after "The computer shows no
-  code", neither the item nor a key is left, and no approval went out. A person who does only what the screens say never
+- When a pairing ends without a device after a phone has asked, `monad device pair` says what to do on the phone, also
+  when monadd was started again.
+- On the phone while it pairs: ended at every step, from the reading of the code on, it goes on or needs a new code, and
+  never takes a second `random` after `reveal` went out. Nothing goes out before the item is written, no `reveal` before
+  `random` is in it, and no approval before its mark. It shows its digits only after a signed `waiting` or `confirmed`,
+  also when it was ended, and asks nothing while they are there. `confirmed` before the four digits fitted changes
+  nothing, and `paired` before its approval went out ends the code.
+- After three entries, and after "The computer shows no code", neither the item nor a key is left, and no approval went
+  out. The app being ended after each entry gives no fourth one, and no code lives longer than five minutes without an
+  approval, whatever comes back. Three digits, or six, are no entry. A person who does only what the screens say never
   pairs it over a changed link.
+- Another code read at every step pairs, also after an approval without an answer while the door is closed. The phone
+  offers it by itself then, five minutes after it read the first one.
 
 The phone of these tests runs in a process of its own, or sends with `fetch`. In one check of this section a `node:http`
 server and a `node:http` client in the same Bun process now and then mixed up the names of headers, in 2 to 4 of 1,800
@@ -1605,9 +1661,9 @@ requests, with the right bytes on the wire. A smaller program did not show it ag
   it shows the phone's name (control characters as text) and asks for the six digits; it never prints them. A wrong
   entry says how many are left. (With "Proof on both sides" digits can come before the phone is ready for them. The
   command then says so and asks again, and no try is lost. Once the six fit, it shows four for the phone, and leaves
-  them there until the phone is paired or the pairing ends.) Ctrl-C at any point cancels the pairing (exit 130). When
-  another pairing is open it says until when, and cancels it only after a yes. `--name` puts the name the phone shows
-  for this computer into `app.json`.
+  them there until the phone is paired or the pairing ends. When it ends without a device it also says what to do on the
+  phone.) Ctrl-C at any point cancels the pairing (exit 130). When another pairing is open it says until when, and
+  cancels it only after a yes. `--name` puts the name the phone shows for this computer into `app.json`.
 - **The code** (`apps/cli/src/qr.ts`) is an encoder of monad's own, byte mode, level L, or M when the link
   fits the same version, versions 1 to 40. A typical link (about 200 bytes) is version 9: 53 modules, 61
   columns with the standard quiet zone of four, 31 lines in half blocks. In a narrower window the quiet
@@ -1832,6 +1888,8 @@ its phone. What is left open is under "What it does not solve" there.
   measured during a turn;
 - Bun resolves `..` after links in `realpathSync.native`, or the phone needs a folder spelled with one;
 
+- a computer is to be reached under a name outside `ts.net`: a changed link would then need nothing in the tailnet
+  ("Proof on both sides", "Pairing");
 - another route needs a signature: it is declared with its kind, and its signed fields are written down here;
 - the phone's card gets a field for arguments, or for text that is not the agent's reason: then they leave the title
   and the command; the phone knows a card's fields one by one, so its app has to come first;
