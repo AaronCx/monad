@@ -1,4 +1,5 @@
 import CoreText
+import CryptoKit
 import Foundation
 import Testing
 
@@ -709,8 +710,91 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         "\u{6771}\u{4EAC}tokyo", "\u{D55C}\u{AE00}.txt", "\u{30C7}\u{30FC}\u{30BF} \u{30B5}\u{30FC}\u{30D0}\u{30FC} x", "\u{7B2C}\u{4E00}\u{7AE0}", "\u{4EBA}\u{3005}",
         "\u{300C}\u{6771}\u{300D}\u{3001}\u{3002}\u{FF0C}\u{300E}\u{300F}\u{3010}\u{3011}\u{300A}\u{300B}", "ok \u{1F600} \u{1F44D}\u{1F3FD}",
         "\u{915}\u{94D}\u{937}\u{93F}", "\u{E17}\u{E35}\u{E48}\u{E19}",
+        // Everyday words, like those for a file, water and a right: Hindi, Marathi, eight more of India, Sinhala and Thai.
+        "\u{939}\u{93F}\u{902}\u{926}\u{940}", "\u{928}\u{939}\u{940}\u{902}", "\u{92A}\u{93E}\u{901}\u{91A}",
+        "\u{92B}\u{93C}\u{93E}\u{907}\u{932}", "\u{915}\u{949}\u{92A}\u{940}",
+        "\u{926}\u{941}\u{938}\u{931}\u{94D}\u{92F}\u{93E}", "\u{9AC}\u{9BE}\u{982}\u{9B2}\u{9BE}",
+        "\u{9AB}\u{9BE}\u{987}\u{9B2}", "\u{A38}\u{A3C}\u{A39}\u{A3F}\u{A30}", "\u{A2B}\u{A3E}\u{A08}\u{A32}",
+        "\u{A97}\u{AC1}\u{A9C}\u{AB0}\u{ABE}\u{AA4}\u{AC0}", "\u{AAB}\u{ABE}\u{A87}\u{AB2}", "\u{B2B}\u{B3E}\u{B07}\u{B32}",
+        "\u{BA4}\u{BAE}\u{BBF}\u{BB4}\u{BCD}", "\u{BAA}\u{BBE}\u{BB0}\u{BCD}\u{BA4}\u{BCD}\u{BA4}\u{BC1}",
+        "\u{BB5}\u{BC6}\u{BB3}\u{BBF}", "\u{C24}\u{C46}\u{C32}\u{C41}\u{C17}\u{C41}", "\u{C2B}\u{C48}\u{C32}\u{C4D}",
+        "\u{C95}\u{CA8}\u{CCD}\u{CA8}\u{CA1}", "\u{CAB}\u{CC8}\u{CB2}\u{CCD}", "\u{D2E}\u{D32}\u{D2F}\u{D3E}\u{D33}\u{D02}",
+        "\u{D2B}\u{D2F}\u{D7D}", "\u{DC3}\u{DD2}\u{D82}\u{DC4}\u{DBD}", "\u{D9C}\u{DDC}\u{DB1}\u{DD4}\u{DC0}",
+        "\u{E44}\u{E1F}\u{E25}\u{E4C}", "\u{E19}\u{E49}\u{E33}",
+        "\u{E2A}\u{E34}\u{E17}\u{E18}\u{E34}\u{E4C}", "\u{E40}\u{E04}\u{E23}\u{E37}\u{E48}\u{E2D}\u{E07}",
+        "\u{E41}\u{E01}\u{E49}",
     ]) func whatNobodyTakesForSomethingElseStays(text: String) {
         #expect(Exact.forApproval(text).utf8.elementsEqual(text.utf8), "\(Exact.forApproval(text))")
+    }
+
+    /// Letters by their numbers. Those with a minus are written out.
+    private func letters(_ numbers: String) -> (text: String, shown: String) {
+        numbers.split(separator: " ").reduce(into: ("", "")) { all, number in
+            let letter = Unicode.Scalar(UInt32(number.drop { $0 == "-" }, radix: 16)!)!
+            all.0.unicodeScalars.append(letter)
+            if number.hasPrefix("-") { all.1 += "\\u{\(number.dropFirst())}" } else { all.1.unicodeScalars.append(letter) }
+        }
+    }
+
+    /// Two names that are drawn the same, or nearly. One of them stays, or none.
+    @Test(arguments: [
+        // Thai: a tone before its vowel, a vowel in two parts, two e, and on a long vowel the sign for a silent letter.
+        ("E17 E35 E48 E19 E35 E48", "E17 E48 -E35 E19 E48 -E35"), ("E19 E33", "E19 -E4D E32"), ("E19 E49 E33", "E19 E49 -E4D E32"), ("E41 E01", "E40 -E40 E01"),
+        ("E17 E18 E34 E4C", "E17 E18 E36 -E4C"), ("E1B E48 E32", "E1B E48 -E4B E32"),
+        // Tamil: an au is an e and a letter, and sha with ra is sa with ra.
+        ("B95 BC6 BB3 BA3", "B95 -BCC BA3"), ("B92 BB3 BB5", "-B94 BB5"), ("BB8 BCD BB0 BC0", "BB6 BCD -BB0 -BC0"), ("B9A B82 B95", "B9A BCD -B82 B95"),
+        // Vowels in two parts, and marks in another order: Kannada, Telugu, Gujarati, Hindi.
+        ("C95 CCB C95", "C95 CC7 -CC2 C95"), ("C95 CC7 -CC2 C95", "C95 CC2 -CC7 C95"), ("C15 C3F -C3C C15", "C15 -C3C -C3F C15"), ("A95 AC1 -ABC A95", "A95 -ABC -AC1 A95"),
+        ("915 940 902 917", "915 902 -940 917"), ("906 917", "905 -93E 917"), ("915 901 -945 917", "915 945 -901 917"),
+        // Joined letters: Bengali, Gujarati, Kannada, Punjabi, Malayalam, Oriya. Of three the last two can change places.
+        ("995 9A8 9CD 9A4", "995 9AE 9CD -9A4"), ("AB5 ABF AA7 ABE", "AB5 ABF AA6 ACD -AAF -ABE"), ("C95 C9E CCD CAB", "C95 C9E CCD -C98"), ("A15 A19 A4D A15", "A15 A19 A3C -A4D A15"),
+        ("A24 A4D A30 A15", "A24 A4D A30 -A4D A30 A15"), ("D31 D4D D2F -D4D D30", "D31 D4D D30 -D4D D2F"), ("B39 -B4D B15 -B4D B15", "B39 -B4D B15"),
+        // Two dots that are not a colon.
+        ("928 92E 3A", "928 92E -903"),
+    ]) func oneSpellingOfAWordStays(one: String, other: String) {
+        for (text, shown) in [letters(one), letters(other)] {
+            #expect(Exact.forApproval(text).utf8.elementsEqual(shown.utf8), "\(Exact.forApproval(text))")
+        }
+    }
+
+    /// The system draws each letter with its marks, and two that are joined. None is the picture of another one. Nine scripts of
+    /// India, Sinhala and Thai have 128 places each.
+    @Test(arguments: 0x12...0x1C) func noTwoWordsHaveOnePicture(script: UInt32) {
+        let all = (script * 0x80..<(script + 1) * 0x80).compactMap(Unicode.Scalar.init)
+        let letters = all.filter { $0.properties.generalCategory == .otherLetter }
+        let marks = all.filter { [.nonspacingMark, .spacingMark].contains($0.properties.generalCategory) }
+        // The same letter before and after.
+        let edge = Unicode.Scalar(script * 0x80 + 0x15)!
+        let attributes: [NSAttributedString.Key: Any] = [
+            .init(kCTFontAttributeName as String): CTFontCreateUIFontForLanguage(.userFixedPitch, 36, nil)!,
+            .init(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
+        ]
+        var pictures: [String: String] = [:]
+        var twins: [[String]] = []
+        func look(_ word: [Unicode.Scalar]) {
+            let text = String(String.UnicodeScalarView([edge] + word + [edge]))
+            guard Exact.forApproval(text).utf8.elementsEqual(text.utf8) else { return }
+            let context = CGContext(
+                data: nil, width: 240, height: 80, bitsPerComponent: 8, bytesPerRow: 240, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+            // In black and white: a shade more or less is no difference.
+            context.setShouldAntialias(false)
+            context.textPosition = CGPoint(x: 10, y: 30)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes)), context)
+            let picture = SHA256.hex(Data(bytesNoCopy: context.data!, count: 240 * 80, deallocator: .none))
+            guard let twin = pictures.updateValue(text, forKey: picture) else { return }
+            twins.append([twin, text].map { $0.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ") })
+        }
+        for (place, letter) in letters.enumerated() {
+            look([letter])
+            for other in letters { look([letter, other]) }
+            for mark in marks {
+                look([letter, mark])
+                if place % 4 == 0 { for other in marks { look([letter, mark, other]) } }
+                if mark.value % 0x80 == 0x4D { for other in letters { look([letter, mark, other]) } }
+            }
+        }
+        #expect(twins.isEmpty)
+        #expect(pictures.count > 1000)
     }
 
     @Test func aLongTextOfManyLettersTakesOnePass() {

@@ -154,14 +154,16 @@ public enum Exact {
         // Without U+4C0 and U+4CF, which are strokes.
         case 0x400...0x45F, 0x490...0x4BF, 0x4C1...0x4CE, 0x4D0...0x4FF: .cyrillic
         case 0x3005, 0x3007, 0x3041...0x3096, 0x30A1...0x30FA, 0x30FC, 0x4E00...0x9FFF, 0xAC00...0xD7A3: .eastAsian
-        // Two of Oriya that are drawn like others, or in another place than they are in.
-        case 0xB35, 0xB3C: nil
+        // Of the scripts of India: two dots like a colon. The au of Tamil, which is drawn like two others. What joins letters of
+        // Oriya: one of them is too small to read. Then what few texts have, and is drawn like others or not in its place.
+        case 0x903, 0xA03, 0xA83, 0xB94, 0xBCC, 0xB4D: nil
+        case 0x934, 0x93A, 0x93B, 0xA81, 0xABC, 0xB35, 0xB3C, 0xC34, 0xC3C, 0xCBC, 0xD3B, 0xD3C: nil
         // Nine scripts of India have 128 places each, and what only old texts have is at the end of them.
         case 0x900...0xD7F where (1...0x4D).contains(scalar.value % 0x80): .other(scalar.value / 0x80)
         // Hebrew. Arabic, without its marks and without the letters of other languages: some of those are drawn like its own.
         // Malayalam, Sinhala, Thai, Georgian.
-        case 0x5D0...0x5EA, 0x621...0x63A, 0x641...0x64A, 0xD7A...0xD7F, 0xD82...0xDDF, 0xE01...0xE44, 0xE47...0xE4E, 0x10D0...0x10F0:
-            .other(scalar.value / 0x80)
+        case 0x5D0...0x5EA, 0x621...0x63A, 0x641...0x64A, 0xD7A...0xD7F, 0xD82...0xDDF: .other(scalar.value / 0x80)
+        case 0xE01...0xE39, 0xE40...0xE44, 0xE47...0xE4C, 0x10D0...0x10F0: .other(scalar.value / 0x80)
         default: nil
         }
     }
@@ -198,15 +200,20 @@ public enum Exact {
         let alphabets = word.map(alphabet)
         let foreign = Set(alphabets.compactMap(\.self)).subtracting([.latin, .eastAsian])
         if foreign.count == 1, let own = foreign.first, alphabets.allSatisfy({ $0 == own || $0 == nil }), canOnlyBe(own, word) {
-            var before: Unicode.Scalar?
+            // A mark without a letter of its own is drawn as a sign, or on something else.
+            var (taken, before) = (4, (UInt32(0), UInt32(0)))
             for character in String(String.UnicodeScalarView(word)) {
                 // Two that are stored in different ways look the same, so only one of them stays: that with fewer parts.
                 let isUsual = String(character).precomposedStringWithCanonicalMapping.utf8.elementsEqual(character.utf8)
                 for scalar in character.unicodeScalars {
-                    // A mark without a letter of its own is drawn as a sign, or on something else. One after the Thai sara am is
-                    // drawn as if it was before it.
-                    let stays = isUsual && alphabet(scalar) == own && (isLetter(scalar) || before != nil && before != "\u{E33}")
-                    before = stays ? scalar : nil
+                    let places = places(scalar)
+                    let isFree = isLetter(scalar) || places.lowerBound > taken
+                    let stays = isUsual && alphabet(scalar) == own && isFree && !isTwin(before, scalar.value)
+                    // To a letter that is joined to the one before it no third one is: these could change places. In Tamil they
+                    // are side by side.
+                    let isJoined = before.1 % 0x80 == 0x4D && before.1 != 0xBCD
+                    taken = stays ? max(places.upperBound, isJoined ? 2 : 0) : 4
+                    before = (before.1, scalar.value)
                     if stays { out.append(scalar) } else { out.append(contentsOf: escape(scalar)) }
                 }
             }
@@ -230,6 +237,46 @@ public enum Exact {
             }
         }
         return out
+    }
+
+    /// The places in a syllable of Thai or of a script of India that a letter or a mark takes: 0 a letter, 1 a dot that makes
+    /// another letter of it, 2 that it is joined to the next one, 3 a vowel, 4 a tone or the end. A mark stays only behind all
+    /// that are taken. Marks are drawn the same in any order, and two vowels like another one, so of these one order and one
+    /// spelling stay.
+    private static func places(_ scalar: Unicode.Scalar) -> ClosedRange<Int> {
+        switch scalar.value {
+        // Thai: short i and u, the other vowels, the one without a tone, and the sign for a silent letter. On the other vowels it
+        // is hard to see which one it is.
+        case 0xE34, 0xE38: 1...1
+        case 0xE31, 0xE35...0xE37, 0xE39: 1...3
+        case 0xE47: 1...4
+        case 0xE4C: 2...4
+        // Tones, and vowels that stand beside their letter: a tone after one is drawn as if it was before it.
+        case 0xE30...0xE4B, 0xD82, 0xD83: 4...4
+        case 0xD85...0xD96, 0xDCA...0xDDF: 3...3
+        case 0x900...0xD7F:
+            switch scalar.value % 0x80 {
+            case 0x3C: 1...1
+            case 0x4D: 2...4
+            // Vowels with a bow above, which with a dot in it is an end.
+            case 0x0D, 0x11, 0x45, 0x49: 3...4
+            // The others, as letters and as signs.
+            case 0x04...0x14, 0x3E...0x4C: 3...3
+            case 0x01...0x03, 0x7A...0x7F: 4...4
+            default: 0...0
+            }
+        default: 0...0
+        }
+    }
+
+    /// Whether these three, or the last two, are drawn like others. All that stay were drawn to find them.
+    private static func isTwin(_ before: (UInt32, UInt32), _ last: UInt32) -> Bool {
+        switch (before.0, before.1, last) {
+        // In Thai two e are like an ae. In the scripts of India it is letters that are joined, and a dot below one that is.
+        case (_, 0xE40, 0xE40), (_, 0xA3C, 0xA4D): true
+        case (0x9AE, 0x9CD, 0x9A4), (0xAA6, 0xACD, 0xAAF), (0xBB6, 0xBCD, 0xBB0), (0xC9E, 0xCCD, 0xC98): true
+        default: false
+        }
     }
 
     /// Whether nobody can take the word for a Latin one, or for signs.

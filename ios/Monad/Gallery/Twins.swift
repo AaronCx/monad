@@ -35,6 +35,12 @@ enum Twins {
         ("arrow of a tab", "echo a\tb", "echo a\u{2192}b"),
         ("order of two names", "cp \u{5D0}\u{5D1} \u{5D2}\u{5D3}", "cp \u{5D2}\u{5D3} \u{5D0}\u{5D1}"),
         ("East Asian stroke", "head -5 notes", "head \u{4E00}5 notes"),
+        ("Thai tone before its vowel", "sh \u{E17}\u{E35}\u{E48}\u{E19}\u{E35}\u{E48}.sh", "sh \u{E17}\u{E48}\u{E35}\u{E19}\u{E48}\u{E35}.sh"),
+        ("Thai vowel in two parts", "rm \u{E19}\u{E49}\u{E33}", "rm \u{E19}\u{E49}\u{E4D}\u{E32}"),
+        ("Tamil vowel in two parts", "rm \u{B95}\u{BC6}\u{BB3}\u{BA3}", "rm \u{B95}\u{BCC}\u{BA3}"),
+        ("Kannada vowel in two parts", "rm \u{C95}\u{CCB}\u{C95}", "rm \u{C95}\u{CC7}\u{CC2}\u{C95}"),
+        ("order of Telugu marks", "rm \u{C15}\u{C3F}\u{C3C}\u{C15}", "rm \u{C15}\u{C3C}\u{C3F}\u{C15}"),
+        ("order of Gujarati marks", "rm \u{A95}\u{AC1}\u{ABC}\u{A95}", "rm \u{A95}\u{ABC}\u{AC1}\u{A95}"),
     ]
     static let widths = Array(stride(from: CGFloat(150), to: 550, by: 10))
     static let types: [DynamicTypeSize] = [.xSmall, .large, .accessibility2]

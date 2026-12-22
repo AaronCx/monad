@@ -79,7 +79,10 @@ Everything else that can be taken for another character is written the same way.
 signs outside ASCII such as long dashes and curly quotes, letters of another alphabet in a word
 that could be a Latin one, digits of other scripts, and an accent that is stored apart from its
 letter. Letters with their usual accents stay as they are, as do words that can only be of another
-alphabet, East Asian text and emoji. The short list of what stays is in `Render/Exact.swift`.
+alphabet, East Asian text and emoji. In Thai and the scripts of India one word can be stored in several
+ways that look the same, for example with a tone before its vowel or after it: at most one of them stays,
+so now and then a sign of a correct word is written out too. The short list of what stays is in
+`Render/Exact.swift`.
 
 Every blank is a small dot and every tab an arrow, also where a line ends or goes on below:
 `~/ build` is two folders, `~/build` is one, and a blank after a backslash ends a command.
