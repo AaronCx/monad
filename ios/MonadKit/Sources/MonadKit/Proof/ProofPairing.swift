@@ -48,6 +48,8 @@ public struct ProofLink: Hashable, Sendable {
 
     /// Whether only Tailscale can have given out its name. A link that was changed on its way could name any server otherwise.
     public var isInTailnet: Bool { ProofForm.isTailnetAddress(address) }
+
+    var computer: KnownComputer { KnownComputer(address: address, machineId: machineId, signKey: signKey, agreeKey: agreeKey) }
 }
 
 extension ProofLink: CustomStringConvertible, CustomReflectable {

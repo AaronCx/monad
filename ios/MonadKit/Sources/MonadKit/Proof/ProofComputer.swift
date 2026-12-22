@@ -37,7 +37,7 @@ struct ProofComputer: Sendable, KeptFromLogs {
     /// An answer as it goes out, sealed and signed. One without a body has only a proof. The answer's number must be new for each,
     /// or two answers to the same request would have the same key and IV.
     func answer(_ fields: AnswerFields, body: Data, to exchange: SealExchange) -> (sentBody: Data, proof: String)? {
-        guard body.count <= ProofLimit.plain, let sent = body.isEmpty ? Data() : exchange.keys(fields.sealText)?.seal(body),
+        guard body.count <= ProofLimit.plain, let sent = body.isEmpty ? Data() : exchange.keys(fields.sealText)?.seal(body, at: 0),
             let proof = fields.proofText(sentBody: sent).flatMap(sign)
         else { return nil }
         return (sent, proof)

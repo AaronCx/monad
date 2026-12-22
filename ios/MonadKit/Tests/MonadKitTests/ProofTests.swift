@@ -28,6 +28,9 @@ private enum Examples {
         try ProofComputer(
             signKey: #require(Base64URL.decode(key("machineSign", "privateKey"))), agreeKey: #require(Base64URL.decode(key("machineAgree", "privateKey"))))
     }
+
+    /// The same one, as the phone knows it.
+    static func known() throws -> KnownComputer { try #require(ProofLink(list("links")[0].text("link"))).computer }
 }
 
 /// One example. It knows which of its fields nobody has looked at, so that a field that is added later cannot pass unseen.
@@ -249,12 +252,13 @@ extension PairingParts {
         let (body, sent) = try (example.utf8("body"), example.bytes("sentBody"))
         #expect(try request.sealText?.utf8.elementsEqual(example.text("sealText").utf8) == true)
         #expect(request.sealText?.split(separator: "\n", omittingEmptySubsequences: false).count == 9)
-        let made = try #require(
-            SealedRequest(request, body: body, agreeKey: Examples.key("machineAgree"), oneOff: .init(rawRepresentation: example.bytes("oneOffPrivateKey"))))
+        let known = try Examples.known()
+        #expect(request.address == known.address && request.machineId == known.machineId)
+        let made = try #require(SealedRequest(request, body: body, to: known, oneOff: .init(rawRepresentation: example.bytes("oneOffPrivateKey"))))
         #expect(try made.oneOffKey == example.text("oneOffKey"))
         #expect(made.sentBody == sent && sent.count == body.count + 16)
         let there = try #require(Examples.computer().exchange(made.oneOffKey))
-        for exchange in [made.exchange, there] {
+        for exchange in try [onPhone(example), there] {
             try expect(exchange, exchange.keys(request.sealText), of: example)
             #expect(exchange.open(sent, of: request) == body)
         }
@@ -648,13 +652,22 @@ extension PairingParts {
     }
 }
 
+extension ProofComputer {
+    /// As a phone knows it.
+    fileprivate var known: KnownComputer {
+        KnownComputer(address: "https://studio.example.ts.net:7443", machineId: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b", signKey: signKey, agreeKey: agreeKey)
+    }
+}
+
+private let device = "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b"
+private let morning: Int64 = 1_798_000_000_000
+
 @Suite struct ProofSealTests {
     private let computer = ProofComputer()
+    private let door = ProofForm.random(16)
 
-    private func request(_ target: String = "/app/v1/search") -> RequestFields {
-        RequestFields(
-            method: "POST", target: target, address: "https://studio.example.ts.net:7443", machineId: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
-            deviceId: "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b", door: ProofForm.random(16), time: "1798000000000", number: ProofForm.random(16))
+    private func request(_ target: String = "/app/v1/search", body: Data = Data("{}".utf8), now: Int64 = morning) throws -> SealedRequest {
+        try #require(SealedRequest("POST", target, body: body, to: computer.known, from: device, door: door, now: now))
     }
 
     private func answer(to request: RequestFields, status: Int = 200) -> AnswerFields {
@@ -663,9 +676,9 @@ extension PairingParts {
 
     /// A request and its answer, as both sides go through them, signatures included.
     @Test func thereAndBack() async throws {
-        let (request, key) = (request(), SoftwareKey())
-        let body = Data("{\"q\":\"Gr\u{FC}\u{DF}e\"}".utf8)
-        let sealed = try #require(SealedRequest(request, body: body, agreeKey: computer.agreeKey))
+        let (body, key) = (Data("{\"q\":\"Gr\u{FC}\u{DF}e\"}".utf8), SoftwareKey())
+        let sealed = try request(body: body)
+        let request = sealed.fields
         let fields = RequestProofFields(request: request, oneOffKey: sealed.oneOffKey, bodySha256: SHA256.hex(sealed.sentBody))
         let proof = Base64URL.encode(try await key.signature(for: Data(#require(fields.text).utf8), reason: ""))
         #expect(fields.isProven(by: Base64URL.encode(key.publicKey), proof: proof))
@@ -680,27 +693,48 @@ extension PairingParts {
         // Neither the machine's other key nor another machine made it, and no other request opens it.
         #expect(!answer.isProven(by: computer.agreeKey, proof: made.proof, sentBody: made.sentBody))
         #expect(!answer.isProven(by: ProofComputer().signKey, proof: made.proof, sentBody: made.sentBody))
-        #expect(try #require(SealedRequest(request, body: body, agreeKey: computer.agreeKey)).exchange.open(made.sentBody, of: answer) == nil)
+        #expect(try #require(SealedRequest(request, body: body, to: computer.known, oneOff: .init())).exchange.open(made.sentBody, of: answer) == nil)
         #expect(ProofComputer().exchange(fields.oneOffKey)?.open(sealed.sentBody, of: request) == nil)
     }
 
-    /// Under one pair and one text the first bytes of two bodies would give each other away.
-    @Test func everyRequestHasAPairOfItsOwn() throws {
-        let request = request()
-        let two = try (0..<2).map { _ in try #require(SealedRequest(request, body: Data("{}".utf8), agreeKey: computer.agreeKey)) }
-        #expect(two[0].oneOffKey != two[1].oneOffKey && two[0].sentBody != two[1].sentBody)
-        #expect(two.allSatisfy { ProofForm.isPublicKey($0.oneOffKey) && $0.sentBody.count == 18 })
-        // Whoever cuts them counts from 0.
-        #expect(two.allSatisfy { $0.sentBody.startIndex == 0 })
+    /// The computer refuses a number that it has seen, and under one pair the first bytes of two bodies would give each other away.
+    @Test func everyTryIsNew() throws {
+        let tries = try [morning, morning, morning + 1].map { try request(now: $0) }
+        #expect(tries.map(\.fields.time) == ["1798000000000", "1798000000000", "1798000000001"])
+        #expect(Set(tries.map(\.fields.number)).count == 3 && Set(tries.map(\.oneOffKey)).count == 3 && Set(tries.map(\.sentBody)).count == 3)
+        for one in tries {
+            #expect(ProofForm.isPublicKey(one.oneOffKey) && one.sentBody.count == 18)
+            // Whoever cuts it counts from 0.
+            #expect(one.sentBody.startIndex == 0)
+            #expect(computer.exchange(one.oneOffKey)?.open(one.sentBody, of: one.fields) == Data("{}".utf8))
+            #expect(
+                one.fields
+                    == RequestFields(
+                        method: "POST", target: "/app/v1/search", address: computer.known.address, machineId: computer.known.machineId, deviceId: device,
+                        door: door, time: one.fields.time, number: one.fields.number))
+        }
+    }
+
+    @Test func aRequestThatIsNoneIsNotMade() {
+        func isMade(_ method: String = "GET", _ target: String = "/app/v1/stream", from id: String = device, door: String? = nil, now: Int64 = morning) -> Bool {
+            SealedRequest(method, target, body: Data(), to: computer.known, from: id, door: door ?? self.door, now: now) != nil
+        }
+        #expect(isMade() && isMade("GET", "/app/v1/machine", door: "-") && isMade("POST", "/app/v1/pair", door: "-"))
+        #expect(!isMade("get") && !isMade("GET", "app") && !isMade(from: device.uppercased()) && !isMade(door: "-") && !isMade(door: ""))
+        // A clock that shows a time before September 2001, or one that is in no calendar.
+        for now in [0, 999_999_999_999, 10_000_000_000_000, -morning, .min, .max] as [Int64] { #expect(!isMade(now: now), "\(now)") }
+        #expect(isMade(now: 1_000_000_000_000) && isMade(now: 9_999_999_999_999))
+        let other = KnownComputer(address: computer.known.address, machineId: computer.known.machineId, signKey: computer.signKey, agreeKey: "")
+        #expect(SealedRequest("GET", "/app/v1/stream", body: Data(), to: other, from: device, door: door, now: morning) == nil)
     }
 
     @Test func nothingIsNeitherSealedNorOpened() throws {
-        let request = request("/app/v1/challenge")
-        let sealed = try #require(SealedRequest(request, body: Data(), agreeKey: computer.agreeKey))
+        let sealed = try request("/app/v1/challenge", body: Data())
+        let request = sealed.fields
         #expect(sealed.sentBody.isEmpty && ProofForm.isPublicKey(sealed.oneOffKey))
         let exchange = try #require(computer.exchange(sealed.oneOffKey))
         let keys = try #require(exchange.keys(request.sealText))
-        #expect(keys.seal(Data()) == nil && keys.open(Data()) == nil && keys.open(Data(count: 16)) == nil)
+        #expect(keys.seal(Data(), at: 0) == nil && keys.open(Data()) == nil && keys.open(Data(count: 16)) == nil)
         #expect(exchange.open(Data(), of: request) == nil)
         // A 204 has a proof and no body.
         let answer = answer(to: request, status: 204)
@@ -709,14 +743,13 @@ extension PairingParts {
     }
 
     @Test func fieldsOfAnotherFormGiveNothing() throws {
-        var bad = request()
+        let right = try request()
+        var bad = right.fields
         bad.time += "\n"
-        #expect(SealedRequest(bad, body: Data("{}".utf8), agreeKey: computer.agreeKey) == nil)
-        #expect(SealedRequest(bad, body: Data(), agreeKey: computer.agreeKey) == nil)
-        #expect(SealedRequest(request(), body: Data("{}".utf8), agreeKey: "") == nil)
-        let exchange = try #require(SealedRequest(request(), body: Data(), agreeKey: computer.agreeKey)?.exchange)
-        #expect(exchange.open(Data(count: 20), of: answer(to: bad, status: 302)) == nil && StreamOpener(exchange, answer(to: request(), status: 201)) == nil)
-        #expect(computer.exchange("") == nil && computer.answer(answer(to: request(), status: 302), body: Data(), to: exchange) == nil)
+        for body in [Data("{}".utf8), Data()] { #expect(SealedRequest(bad, body: body, to: computer.known, oneOff: .init()) == nil) }
+        let exchange = right.exchange
+        #expect(exchange.open(Data(count: 20), of: answer(to: bad, status: 302)) == nil && StreamOpener(exchange, answer(to: right.fields, status: 201)) == nil)
+        #expect(computer.exchange("") == nil && computer.answer(answer(to: right.fields, status: 302), body: Data(), to: exchange) == nil)
     }
 
     /// ECDSA has two signatures for each: s, and the order of the curve less s. Another library may write either.
@@ -744,8 +777,8 @@ extension PairingParts {
 
     /// What a request holds as a secret, a key or a number is in no log. CryptoKit writes a shared secret into its description.
     @Test func nothingIsInADescription() throws {
-        let request = request()
-        let sealed = try #require(SealedRequest(request, body: Data("{}".utf8), agreeKey: computer.agreeKey))
+        let sealed = try request()
+        let request = sealed.fields
         let answer = answer(to: request)
         let parts = PairingParts(
             secret: ProofForm.random(32), approvalKey: ProofForm.random(65), requestKey: ProofForm.random(65), signKey: computer.signKey, agreeKey: computer.agreeKey,
@@ -758,7 +791,7 @@ extension PairingParts {
         _ = numbers.take(time: request.time, number: request.number, now: 1_798_000_000_000)
         let keys = try #require(sealed.exchange.keys(request.sealText))
         let all: [Any] = try [
-            request, sealed, sealed.exchange, keys, answer, parts, link, first, fields, numbers, computer, #require(StreamOpener(sealed.exchange, answer)),
+            request, sealed, sealed.exchange, computer.known, keys, answer, parts, link, first, fields, numbers, computer, #require(StreamOpener(sealed.exchange, answer)),
             #require(StreamSealer(sealed.exchange, answer)), StreamSplitter.TooLong(),
         ]
         let secrets: [Data] = [sealed.exchange.secret.withUnsafeBytes { Data($0) }, keys.key.withUnsafeBytes { Data($0) }, keys.iv]
@@ -814,7 +847,7 @@ extension StreamSealer {
         let request = RequestFields(
             method: "GET", target: "/app/v1/stream", address: "https://studio.example.ts.net:7443", machineId: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
             deviceId: answer.deviceId, door: answer.door, time: "1798000000000", number: answer.number)
-        let phone = try #require(SealedRequest(request, body: Data(), agreeKey: computer.agreeKey))
+        let phone = try #require(SealedRequest(request, body: Data(), to: computer.known, oneOff: .init()))
         let exchange = try #require(computer.exchange(phone.oneOffKey))
         return try (#require(StreamSealer(exchange, answer)), #require(StreamOpener(phone.exchange, answer)))
     }
