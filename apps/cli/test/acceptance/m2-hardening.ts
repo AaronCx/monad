@@ -585,7 +585,8 @@ try {
   }
 
   if (want("plain")) {
-    // a plain session reaches the checks through the monad-checks tools
+    // a plain session reaches the checks through the monad-checks tools; in this empty repository they start no
+    // command, so nobody is asked about them
     const checksRun = await h.sh([
       h.monad,
       "run",
@@ -595,7 +596,8 @@ try {
     const checksCalls = decisions(sessionOf(checksRun.stdout)).filter((d) => d.title.includes("run_checks"));
     h.record(
       "plain session: asking for the checks calls monad-checks, allowed by the interactive policy",
-      checksRun.code === 0 &&
+      // 4: the turn ended, and something else that the agent tried needed a person.
+      [0, 4].includes(checksRun.code) &&
         checksCalls.length > 0 &&
         checksCalls.every((d) => d.by === "policy:interactive" && d.optionKind?.startsWith("allow") === true),
       describe(checksCalls),
