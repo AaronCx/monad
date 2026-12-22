@@ -665,8 +665,10 @@ characters and entries are gone. Arguments are on lines of their own down to 16 
 because the indentation of deep ones grows with the square of the depth. A card that cannot be made at all is one that
 says so in `missing`, and hides no other question. `missing` alone says that the question holds something a card has no
 place for (a picture, a name of the tool that disagrees with itself, half of a character), or lacks what it is about: a
-command call without its command, an edit, a deletion or a move that does not say what it changes. Their title is only
-the agent's word for them. It also says what monad could not read. The ACP SDK leaves out an entry of a tool call's
+command call without its command; an edit, a deletion or a move that does not say what it changes; a plan without its
+text; any other call, of whatever kind or of none, that has no arguments, no command and no change. ACP lets an agent
+leave out everything of a tool call but its id, and a title is only the agent's word for it. A call that says that it
+has no arguments (`{}`), as `EnterPlanMode` and `run_checks` do, is whole. It also says what monad could not read. The ACP SDK leaves out an entry of a tool call's
 content or places that it does not know, and an unknown kind, without a word, so `acp-client.ts` counts what a permission
 request holds before the SDK reads it, and puts what is gone into its `_meta["monad.sh/unread"]`, in the log too.
 A card that was cut, or that says `missing`, cannot be allowed from a phone, and can be denied.
@@ -984,6 +986,7 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
   fake agent's own process, also when a child of it holds its output), `packages/backends/test/native/acp.test.ts` (a
   native turn that ends while it asks), `packages/protocol/test/app-questions.test.ts` (the shapes against `Shapes.swift`),
   `apps/daemon/test/app-card.test.ts` (every kind of call, deep arguments, what is missing, what is cut),
+  `app-card-tools.test.ts` (every tool of the pinned Claude adapter, through its own code, and of the native loop: whole),
   `app-units.test.ts` (the numbers of questions, the kept replies), `app-questions.test.ts` (both routes and the stream: the orders of answering, 20
   races, another card, another question's, session's, device's or machine's signature, replays, a restart, a
   revocation and a folder removed in between, "always", cut cards, notes in both modes, the cancel's limit),

@@ -107,9 +107,9 @@ describe("what a card says", () => {
     expect([fetched.command, fetched.reason]).toEqual([JSON.stringify({ url, prompt: "sum it up" }, null, 2), undefined]);
     const plan = card({ name: "ExitPlanMode", kind: "switch_mode", title: "Ready to code?", rawInput: { plan: "1. do\n2. it" }, content: [textBlock("1. do\n2. it")] });
     expect([plan.command, plan.reason, plan.title]).toEqual(["1. do\n2. it", undefined, "Ready to code?"]);
-    // An edit that does not say what changes shows what it does say; a call without arguments has its title.
+    // An edit that does not say what changes shows what it does say; a call that says it has no arguments has its title.
     expect(card({ kind: "edit", title: "Modifying a file", rawInput: { path: "config.json" } })).toMatchObject({ command: '{\n  "path": "config.json"\n}' });
-    expect(card({ title: "Enter plan mode" })).toEqual({ title: "Enter plan mode", folder: FOLDER, choices });
+    expect(card({ title: "Enter plan mode", rawInput: {} })).toEqual({ title: "Enter plan mode", folder: FOLDER, choices });
     expect(card({ kind: "execute", title: "x", rawInput: "ls" }).command).toBe("ls");
   });
 
@@ -128,7 +128,7 @@ describe("what a card says", () => {
 
   test("whose server an MCP tool comes from, when that is not monad's own", () => {
     const call = (mcpServer: unknown, more: Record<string, unknown> = {}) =>
-      card({ name: "mcp__monad-checks__run_checks", kind: "other", title: "run_checks", _meta: { claudeCode: { toolName: "mcp__monad-checks__run_checks", mcpServer } }, ...more });
+      card({ name: "mcp__monad-checks__run_checks", kind: "other", title: "run_checks", rawInput: {}, _meta: { claudeCode: { toolName: "mcp__monad-checks__run_checks", mcpServer } }, ...more });
     expect(call({ name: "monad-checks", source: "project" })).toEqual({
       title: 'run_checks {"mcpServer":{"name":"monad-checks","source":"project"}}',
       tool: "mcp__monad-checks__run_checks",
@@ -154,14 +154,39 @@ describe("what a card says", () => {
 });
 
 describe("what is not on it, it says", () => {
+  test("nothing of a call that has all it is about: a change without arguments, a plan as one text, a mode without any", () => {
+    const content = [{ type: "diff", path: "/x/a.ts", oldText: "a", newText: "b" }];
+    for (const call of [{ content }, { kind: "edit", content }, { kind: "switch_mode", rawInput: "1. do" }, { name: "EnterPlanMode", kind: "switch_mode", rawInput: {} }]) {
+      expect(card({ title: "x", ...call }).missing).toBeUndefined();
+    }
+    expect(card({ name: "ExitPlanMode", title: "x", rawInput: { plan: "1. do" } })).toEqual({
+      title: "x",
+      tool: "ExitPlanMode",
+      command: '{\n  "plan": "1. do"\n}',
+      folder: FOLDER,
+      choices,
+    });
+  });
+
   test.each([
-    ["a picture", { content: [{ type: "content", content: { type: "image", data: "", mimeType: "image/png" } }] }, "something that is no text (image)"],
-    ["a terminal", { content: [{ type: "terminal", terminalId: "t" }] }, "something that is no text (terminal)"],
-    ["a diff without its text", { content: [{ type: "diff", path: "a" }] }, "something that is no text (diff)"],
-    ["a tool whose names disagree", { name: "Read", _meta: { claudeCode: { toolName: "Bash" } } }, "which tool asks, because what names it disagrees"],
+    ["a call that does not say what it was called with", {}, "what it was called with"],
+    ["the same with a tool's name and a title that says enough", { name: "Bash", title: "Run the tests" }, "what it was called with"],
+    ["the same with nothing for its arguments, a kind and a text", { kind: "fetch", name: "WebFetch", rawInput: null, content: [textBlock("sum it up")] }, "what it was called with"],
+    ["the same of a repository's tool", { kind: "other", name: "mcp__x__drop", _meta: { claudeCode: { toolName: "mcp__x__drop", mcpServer: { name: "x", source: "project" } } } }, "what it was called with"],
+    ["the same that reads a file it names", { kind: "read", locations: [{ path: "/x/a.ts" }] }, "what it was called with"],
+    ["a plan without its text", { name: "ExitPlanMode", kind: "switch_mode", rawInput: {} }, "the plan"],
+    ["a plan that is empty", { name: "ExitPlanMode", kind: "switch_mode", rawInput: { plan: " \n" } }, "the plan"],
+    ["a plan without its text, and what else it asks for", { name: "ExitPlanMode", kind: "switch_mode", rawInput: { allowedPrompts: [{ tool: "Bash", prompt: "test" }] } }, "the plan"],
+    ["a plan without its text, from an agent that names no kind", { name: "ExitPlanMode", rawInput: {} }, "the plan"],
+    ["a plan without its text, from one that names no tool", { kind: "switch_mode", rawInput: {} }, "the plan"],
+    ["a plan without any arguments", { name: "ExitPlanMode", kind: "switch_mode" }, "the plan"],
+    ["a picture", { content: [{ type: "content", content: { type: "image", data: "", mimeType: "image/png" } }], rawInput: {} }, "something that is no text (image)"],
+    ["a terminal", { content: [{ type: "terminal", terminalId: "t" }], rawInput: {} }, "something that is no text (terminal)"],
+    ["a diff without its text", { content: [{ type: "diff", path: "a" }], rawInput: {} }, "something that is no text (diff)"],
+    ["a tool whose names disagree", { name: "Read", rawInput: {}, _meta: { claudeCode: { toolName: "Bash" } } }, "which tool asks, because what names it disagrees"],
     ["an empty command", { kind: "execute", rawInput: { command: " \n" } }, "what it is about"],
-    ["nothing at all", { title: " " }, "what it is about"],
-    ["nothing but a server", { title: " ", _meta: { claudeCode: { mcpServer: { name: "x", source: "project" } } } }, "what it is about"],
+    ["nothing at all", { title: " ", rawInput: {} }, "what it is about"],
+    ["nothing but a server", { title: " ", rawInput: {}, _meta: { claudeCode: { mcpServer: { name: "x", source: "project" } } } }, "what it is about"],
     ["a command call without its command", { kind: "execute" }, "the command"],
     ["a command call whose arguments are empty", { kind: "execute", rawInput: {}, content: [textBlock("ls")] }, "the command"],
     ["an edit without its change", { kind: "edit", locations: [{ path: "/x/a.ts" }] }, "what it changes"],
@@ -175,7 +200,7 @@ describe("what is not on it, it says", () => {
   });
 
   test("a choice that cannot be read", () => {
-    expect(card({ title: "x" }, [...CHOICES, { optionId: "z" }])).toMatchObject({ choices, missing: "1 of the choices" });
+    expect(card({ title: "x", rawInput: {} }, [...CHOICES, { optionId: "z" }])).toMatchObject({ choices, missing: "1 of the choices" });
   });
 
   test("the text of an escape is no half character", () => {

@@ -114,6 +114,10 @@ function choicesOf(options: unknown): { choices: QuestionChoice[]; unread: numbe
   return { choices, unread: given.length - choices.length };
 }
 
+/** Whether a call asks to go on with a plan. EnterPlanMode, of the same kind, has nothing to say. */
+const asksForPlan = (tool: string | undefined, kind: string | undefined): boolean =>
+  tool === "ExitPlanMode" || (tool === undefined && kind === "switch_mode");
+
 /** The whole card, however long. */
 function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCard {
   const call = params.toolCall as unknown as Json;
@@ -129,7 +133,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
     missing.push("which tool asks, because what names it disagrees");
   }
 
-  const input = call.rawInput;
+  const input = call.rawInput ?? undefined;
   const args: Json = isRecord(input) ? input : {};
   const { changes, texts, unshown } = readContent(call.content);
   missing.push(...unshown);
@@ -157,7 +161,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
   if (command === undefined && changes.length === 0 && Object.keys(rest).length > 0) {
     // No shell command and no change: the arguments say what it is about. A plan is read as the text it is.
     const plan = kind === "switch_mode" ? text(args.plan) : undefined;
-    if (plan !== undefined) {
+    if (plan !== undefined && !isBlank(plan)) {
       command = plan;
       const { plan: _shown, ...others } = rest;
       rest = others;
@@ -166,14 +170,21 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
       rest = {};
     }
   }
-  if (input !== undefined && input !== null && typeof input !== "string" && !isRecord(input)) {
+  if (input !== undefined && typeof input !== "string" && !isRecord(input)) {
     command ??= JSON.stringify(input);
   }
-  // Its title is the agent's word for it, and not what runs or changes.
+  // Its title is the agent's word for it, and not what runs, changes or is agreed to. An agent may leave out the kind,
+  // the name and the arguments: a call that says it has none ({}) is whole, one that says nothing of them is not.
   if (command === undefined && kind === "execute") {
     missing.push("the command");
-  } else if (command === undefined && changes.length === 0 && kind !== undefined && CHANGING_KINDS.includes(kind)) {
-    missing.push("what it changes");
+  } else if (asksForPlan(tool, kind) && isBlank(text(input) ?? text(args.plan) ?? "")) {
+    missing.push("the plan");
+  } else if (command === undefined && changes.length === 0) {
+    if (kind !== undefined && CHANGING_KINDS.includes(kind)) {
+      missing.push("what it changes");
+    } else if (input === undefined) {
+      missing.push("what it was called with");
+    }
   }
   // Whatever else the agent says about it, once.
   const said = new Set([command, reason, ...Object.values(args)]);
