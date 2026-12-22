@@ -158,9 +158,11 @@ public final class AppModel {
         do { data = try environment.secrets.read(Self.place) } catch { throw NoKeychain() }
         guard let data else { return [] }
         if let known = try? JSONDecoder().decode([SavedMachine].self, from: data) { return known }
-        // Nobody can read it, and nobody should be kept from pairing for good. It is put aside.
+        // Nobody should be kept from pairing for good. What cannot be read is put aside, but not a list with tokens: no computer takes
+        // one any more, and all that it could still do is leak.
+        let hasTokens = (try? JSONDecoder().decode([ComputerWithToken].self, from: data)) != nil
         do {
-            try environment.secrets.write(data, as: Self.place + ".unreadable")
+            if !hasTokens { try environment.secrets.write(data, as: Self.place + ".unreadable") }
             try environment.secrets.delete(Self.place)
         } catch { throw NoKeychain() }
         return []

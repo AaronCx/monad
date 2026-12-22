@@ -4,20 +4,25 @@ import Testing
 
 @testable import MonadModels
 
-/// A Keychain that counts what is deleted, and that can refuse to change anything.
+/// A Keychain that knows what was deleted and written, and that can refuse to change anything.
 private final class CountingSecrets: SecretStore, @unchecked Sendable {
     struct Refused: Error {}
 
     let secrets = FakeSecrets()
     private let lock = NSLock()
     private var all: [String] = []
+    private var writes: [String] = []
     private var isStuck = false
     var deleted: [String] { lock.withLock { all } }
+    var written: [String] { lock.withLock { writes } }
 
     func set(isStuck: Bool) { lock.withLock { self.isStuck = isStuck } }
     func read(_ name: String) throws -> Data? { try secrets.read(name) }
     func write(_ data: Data, as name: String) throws {
-        if lock.withLock({ isStuck }) { throw Refused() }
+        try lock.withLock {
+            writes.append(name)
+            if isStuck { throw Refused() }
+        }
         try secrets.write(data, as: name)
     }
     func delete(_ name: String) throws {
@@ -53,21 +58,67 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         await again.end()
     }
 
-    /// The app before this one had a token for each computer, and no computer takes one any more. They have to be paired again, and
-    /// nothing may stand in the way of that.
-    @Test func aListWithTokensIsPutAside() async throws {
-        let studio = FakeMachine(name: "Studio")
-        let secrets = FakeSecrets()
-        let old = Data(
+    private func oldList(of studio: FakeMachine) -> Data {
+        Data(
             #"[{"credentials":{"machineId":"\#(studio.id)","address":"\#(studio.address)","deviceId":"d","token":"t"},"name":"Studio","key":"AAAA"}]"#.utf8)
-        try secrets.write(old, as: "computers")
-        let app = AppModel(environment([studio], secrets: secrets))
+    }
+
+    /// The app before this one had a token for each computer, and no computer takes one any more. They have to be paired again, and
+    /// nothing may stand in the way of that. A token is a secret of no use, so none is left anywhere.
+    @Test func aListWithTokensIsDeleted() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let store = CountingSecrets()
+        try store.write(oldList(of: studio), as: "computers")
+        var services = environment([studio])
+        services.secrets = store
+        let app = AppModel(services)
         await app.load()
         #expect(app.isLoaded && app.machines.isEmpty && app.problem == nil)
-        #expect(try secrets.read("computers.unreadable") == old && secrets.read("computers") == nil)
+        #expect(store.deleted == ["computers"] && store.written == ["computers"])
+        #expect(!store.secrets.has("computers") && !store.secrets.has("computers.unreadable"))
         try await app.add(studio.device(named: "Duo", key: SoftwareKey()), name: studio.name, key: SoftwareKey())
         #expect(app.machines.map(\.id) == [studio.id])
         await app.end()
+    }
+
+    /// Nobody knows what it is, so it is not for this app to throw away. It does not stand in the way of a pairing either.
+    @Test(arguments: ["not json", "{}", #"[{"name":"Studio"}]"#, #"[{"credentials":{"machineId":"m"},"name":"Studio","key":"AAAA"}]"#])
+    func whatNobodyCanReadIsPutAside(_ text: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let secrets = FakeSecrets()
+        try secrets.write(Data(text.utf8), as: "computers")
+        let app = AppModel(environment([studio], secrets: secrets))
+        await app.load()
+        #expect(app.isLoaded && app.machines.isEmpty && app.problem == nil)
+        #expect(try secrets.read("computers.unreadable") == Data(text.utf8) && secrets.read("computers") == nil)
+        try await app.add(studio.device(named: "Duo", key: SoftwareKey()), name: studio.name, key: SoftwareKey())
+        #expect(app.machines.map(\.id) == [studio.id])
+        await app.end()
+    }
+
+    /// It says nothing about what is there, so it is no empty list, and a later start decides.
+    @Test func aKeychainThatDoesNotAnswerLosesNothing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        for kept in [oldList(of: studio), Data("not json".utf8)] {
+            let store = CountingSecrets()
+            try store.write(kept, as: "computers")
+            var services = environment([studio])
+            services.secrets = store
+            let app = AppModel(services)
+            // Locked: it cannot even be read. Stuck: it is read, and stays as it is.
+            store.secrets.set(isLocked: true)
+            await app.load()
+            #expect(!app.isLoaded && app.problem != nil && store.deleted.isEmpty)
+            store.secrets.set(isLocked: false)
+            store.set(isStuck: true)
+            await app.load()
+            #expect(!app.isLoaded && app.problem != nil)
+            #expect(try store.read("computers") == kept && !store.secrets.has("computers.unreadable"))
+            store.set(isStuck: false)
+            await app.load()
+            #expect(app.isLoaded && app.problem == nil && !store.secrets.has("computers"))
+            await app.end()
+        }
     }
 
     /// Read, `await` and write would lose one of the two.

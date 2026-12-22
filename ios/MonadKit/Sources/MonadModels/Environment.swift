@@ -47,6 +47,12 @@ struct SavedMachine: Codable {
     var key: Data
 }
 
+/// What the Keychain had of a computer while a token stood for this phone there. Only to know it by.
+struct ComputerWithToken: Decodable {
+    struct Credentials: Decodable { var token: String }
+    var credentials: Credentials
+}
+
 /// Stands where a key was that is void: after a change of Face ID or Touch ID the Secure Enclave does not give it back. The
 /// computer can still be read, and be left.
 struct VoidKey: DeviceKey {
