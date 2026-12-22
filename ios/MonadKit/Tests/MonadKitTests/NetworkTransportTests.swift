@@ -553,6 +553,47 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         transport.close()
     }
 
+    // MARK: monadd in test mode
+
+    /// Only the connection goes to this device. What is signed has the address of the link, so the target must come as it was.
+    @Test(.timeLimit(.minutes(1))) func aTestsPortTakesThePlaceOfTheAddress() async throws {
+        let server = try Server { path, connection in
+            send("HTTP/1.1 200 OK\r\n\(path.hasPrefix("/unsigned") ? "" : signed)Content-Length: 5\r\n\r\nhello", connection)
+        }
+        defer { server.stop() }
+        let port = try #require(try await server.start().port.flatMap(UInt16.init))
+        let transport = NetworkTransport(loopbackPort: port)
+        let address = "https://monad-test.example:7443"
+        let targets = [
+            "/app/v1/machine", "/app/v1/sessions/a%2Fb%3F%25~._-/events?after=7",
+            try #require(ProofForm.target(["app", "v1", "x"], query: [("q", "a+b c:/?&=\u{E9}"), ("cursor", "2026-12-22T01:02:03Z|a")])),
+        ]
+        for target in targets {
+            for method in ["GET", "POST"] {
+                var request = URLRequest(url: try #require(URL(string: address + target)))
+                request.httpMethod = method
+                request.setValue("v", forHTTPHeaderField: "Monad-Device")
+                #expect(try await transport.send(request).0 == Data("hello".utf8))
+                let (_, body) = try await transport.open(request)
+                for try await _ in body {}
+                for sent in server.requests.suffix(2) {
+                    #expect(sent.hasPrefix("\(method) \(target) HTTP/1.1\r\n"))
+                    #expect(sent.contains("\r\nHost: 127.0.0.1:\(port)\r\n") && sent.contains("\r\nMonad-Device: v\r\n"))
+                }
+            }
+        }
+        #expect(server.requests.count == 12)
+        // It takes no other answers than the address would have to give.
+        #expect(try await transport.send(URLRequest(url: try #require(URL(string: address + "/unsigned")))).0.isEmpty)
+        transport.close()
+    }
+
+    @Test func thePortOfATestIsInTheLaunchEnvironment() {
+        #expect(NetworkTransport.loopbackPort(in: ["MONAD_APP_PORT": "51123"]) == 51123)
+        for wrong in ["", " 51123", "70000", "-1", "x"] { #expect(NetworkTransport.loopbackPort(in: ["MONAD_APP_PORT": wrong]) == nil) }
+        #expect(NetworkTransport.loopbackPort(in: ["MONAD_PORT": "51123"]) == nil)
+    }
+
     /// It goes when nobody has it, and not while someone reads.
     @Test(.timeLimit(.minutes(1))) func itIsNotKeptForEver() async throws {
         let server = try Server { _, connection in

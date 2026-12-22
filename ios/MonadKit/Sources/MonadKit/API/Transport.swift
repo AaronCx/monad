@@ -16,13 +16,33 @@ public final class NetworkTransport: Transport {
     /// Whether an answer has to look like one of monadd's before anything of its body is read. Off until the app speaks the proof
     /// on both sides.
     private let checksHead: Bool
+    /// Where it connects to in the place of the request's own address. Only in a Debug build.
+    private let otherAddress: String?
     private let requests: Requests
     /// It keeps its delegate until it is told to end, so the delegate is not this object, and this one can go.
     private let session: URLSession
 
-    public init(largestAnswer: Int? = nil, checksHead: Bool = false) {
+    public convenience init(largestAnswer: Int? = nil, checksHead: Bool = false) {
+        self.init(largestAnswer: largestAnswer, checksHead: checksHead, otherAddress: nil)
+    }
+
+    #if DEBUG
+    /// For a monadd in test mode, which listens on this device and has no Tailscale in front of it. Only the connection goes there:
+    /// what is signed and sealed has the address of the link, as everywhere.
+    public convenience init(loopbackPort: UInt16) {
+        self.init(largestAnswer: nil, checksHead: true, otherAddress: "http://127.0.0.1:\(loopbackPort)")
+    }
+
+    /// The port that a test gives the app when it launches it.
+    public static func loopbackPort(in environment: [String: String] = ProcessInfo.processInfo.environment) -> UInt16? {
+        environment["MONAD_APP_PORT"].flatMap { UInt16($0) }
+    }
+    #endif
+
+    private init(largestAnswer: Int?, checksHead: Bool, otherAddress: String?) {
         self.largestAnswer = largestAnswer ?? (checksHead ? ProofLimit.sealedAnswer : 64 << 20)
         self.checksHead = checksHead
+        self.otherAddress = otherAddress
         requests = Requests(largestAnswer: checksHead ? self.largestAnswer : nil)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
@@ -69,13 +89,19 @@ public final class NetworkTransport: Transport {
         return (head, AsyncThrowingStream { try await reader.next() })
     }
 
-    /// With the time that it may be silent. `ReconnectingStream` is stricter with a stream, and counts what it can open.
+    /// The request as it goes out, with the time that it may be silent. `ReconnectingStream` is stricter with a stream, and counts
+    /// what it can open.
     func prepared(_ request: URLRequest, isStream: Bool) -> URLRequest {
         var request = request
         if checksHead {
             // monadd gives a body 30 seconds to come before it looks at the request.
             let bodyTime: TimeInterval = request.httpBody?.isEmpty ?? true ? 0 : 30
             request.timeoutInterval = isStream ? 60 : 20 + bodyTime
+        }
+        if let otherAddress {
+            // Behind the address nothing may change, not even its spelling, or the proof does not fit.
+            let parts = request.url?.absoluteString.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false) ?? []
+            request.url = URL(string: otherAddress + "/" + (parts.count == 4 ? parts[3] : ""))
         }
         return request
     }
