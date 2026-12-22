@@ -144,8 +144,8 @@ final class PhoneIntegrationTests: XCTestCase {
         XCTAssert(allow.waitForNonExistence(timeout: 10))
     }
 
-    private func startMixed() {
-        start()
+    private func startMixed(_ more: [String] = []) {
+        start(more)
         press(app.buttons["Mixed sessions"].firstMatch)
         press(app.buttons["mixed.machine.3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01"])
         press(app.buttons["Start mixed session"])
@@ -221,6 +221,21 @@ final class PhoneIntegrationTests: XCTestCase {
         confirm()
         reveal(text("Verify the old path"), earlier: true)
         XCTAssert(text("Verify the old path").waitForExistence(timeout: 10))
+    }
+
+    func testABrokenLineLeavesTheKeyboardAndTheTextAlone() {
+        startMixed(["-drops", "4"])
+        choose("destination", "synthetic-local · demo-local")
+        type("draft", into: "role")
+        // Two more breaks, and a new connection after each.
+        let end = Date(timeIntervalSinceNow: 9)
+        while Date() < end {
+            XCTAssert(app.keyboards.firstMatch.exists, "the keyboard went away by itself")
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        let field = app.descendants(matching: .any).matching(identifier: "mixed.role").firstMatch
+        field.typeText("er")
+        XCTAssertEqual(field.value as? String, "drafter")
     }
 
     func testARefusalStandsAtTheButtonAndASwipeKeepsTheText() {

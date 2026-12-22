@@ -139,6 +139,14 @@ final class Demo {
         await settle { await self.studio.open().count == 1 }
         await studio.set(state: .running, of: sessions["map"]!)
         await settle { self.app.questions.count >= 1 || !names.contains("Studio") }
+        // From the moment somebody writes, a line that breaks again and again, as on the way out of a building.
+        let drops = UserDefaults.standard.double(forKey: "drops")
+        if drops > 0 {
+            Task { [studio] in
+                for await _ in NotificationCenter.default.notifications(named: UIResponder.keyboardDidShowNotification).map({ _ in () }) { break }
+                while (try? await Task.sleep(for: .seconds(drops))) != nil { await studio.hangUp() }
+            }
+        }
     }
 
     /// Two more questions: to change a file, and one that was cut.
