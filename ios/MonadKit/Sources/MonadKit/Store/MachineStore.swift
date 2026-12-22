@@ -184,6 +184,10 @@ public actor MachineStore {
             }
         }
         guard restarts == before else { throw Missing() }
+        if now.builder.isUnclear {
+            try drop(session)
+            throw Missing()
+        }
         defer { open[session] = now }
         let changed = now.builder.takeChanges()
         if !changed.isEmpty { changeCount += 1 }
@@ -534,15 +538,19 @@ public actor MachineStore {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
-            open[session] = nil
             restarts += 1
-            try onAnyDisk { db in
-                try db.transaction {
-                    try db.run("DELETE FROM rows WHERE session = ?", .text(session))
-                    try db.run("UPDATE sessions SET cursor = NULL, has_start = 0, state = NULL WHERE id = ?", .text(session))
-                }
-            }
+            try drop(session)
             throw Missing()
+        }
+    }
+
+    private func drop(_ session: String) throws {
+        open[session] = nil
+        try onAnyDisk { db in
+            try db.transaction {
+                try db.run("DELETE FROM rows WHERE session = ?", .text(session))
+                try db.run("UPDATE sessions SET cursor = NULL, has_start = 0, state = NULL WHERE id = ?", .text(session))
+            }
         }
     }
 }

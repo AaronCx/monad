@@ -31,6 +31,23 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         }
     }
 
+    /// Where nobody can say which words are new, the copy goes, on disk too, and comes again from the machine.
+    @Test func aCopyWithWordsThatCouldBeThereTwiceGoes() async throws {
+        let file = temporaryFile()
+        var joined = says(5, "wheel lands.")
+        joined.firstSeq = 4
+        let use = update(3, ["sessionUpdate": "usage_update", "used": 1, "size": 2])
+        let events = [asks(1, "go"), says(2, "The "), use, says(4, "wheel ")]
+        let store = try MachineStore(file: file)
+        for session in ["s", "other"] { await store.begin(session, with: EventPage(events: events, isFirst: true)) }
+        await #expect(throws: MachineStore.Missing()) { try await store.apply([joined], to: "s") }
+        #expect(try await store.place(of: "s") == nil)
+        #expect(try await store.rows(of: "s").isEmpty)
+        #expect(try await store.rows(of: "other") == build(events))
+        await store.close()
+        #expect(try await MachineStore(file: file).place(of: "s") == nil)
+    }
+
     /// Only a message of a person begins a turn, so the end of this one also ends what ran before the agent said that.
     @Test func whatAnAgentSaysItWasToldBeginsNoTurn() async throws {
         let file = temporaryFile()
