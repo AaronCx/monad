@@ -92,6 +92,9 @@ After the two readers' findings, on the same Mac and one test file at a time: li
 the engine, the backends, the checks, the command line and the daemon pass on bun 1.3.10, and the 29 that the branch
 changes on 1.3.14. The live acceptance, whose expectations changed with the project's settings, was not run.
 
+After the last two readers' findings, in the same way: lint and typecheck pass, all 168 test files pass on bun 1.3.10, and
+the 12 that this last round changed on 1.3.14. The live acceptance was not run, and nothing was run on Windows.
+
 ## Milestone 4: questions from anywhere
 
 Built 2026-12-21 on `app/questions`, from `e618a9e`. A permission question of any session reaches the command line as
