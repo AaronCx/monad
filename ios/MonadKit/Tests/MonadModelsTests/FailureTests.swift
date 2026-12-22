@@ -266,19 +266,6 @@ import Testing
         await app.end()
     }
 
-    @Test func aPageOfSomebodyElseDoesNotEndTheCode() async throws {
-        let studio = FakeMachine(name: "Studio")
-        let between = Between(studio)
-        var phone = environment([studio])
-        phone.transport = { between }
-        let pairing = PairingModel(AppModel(phone))
-        await between.next("POST /pair", .says(404, Between.html))
-        await pairing.take(studio.openTokenPairing())
-        #expect(pairing.step == .asking && pairing.problem == "studio.example.ts.net said no.")
-        await pairing.request()
-        guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
-    }
-
     private static let warning = "The message you took back may have arrived and may still run. Sent again unchanged, it runs only once."
 
     /// A message that is taken back, and nobody knows whether the computer has it: it broke while it took it.
@@ -377,17 +364,5 @@ import Testing
         #expect(await between.count(withdrawal) == 2)
         await talk.close()
         await app.end()
-    }
-
-    /// The word says that the code has run out, whatever the status is.
-    @Test func aCodeHasRunOutByTheWordOfTheComputer() async throws {
-        let studio = FakeMachine(name: "Studio")
-        let between = Between(studio)
-        var phone = environment([studio])
-        phone.transport = { between }
-        let pairing = PairingModel(AppModel(phone))
-        await between.next("POST /pair", .computer(410, Between.refusal("not_found")))
-        await pairing.take(studio.openTokenPairing())
-        #expect(pairing.step == .scan && pairing.problem == "This code is not good any more. Make a new one on the computer.")
     }
 }

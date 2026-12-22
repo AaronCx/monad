@@ -1,0 +1,773 @@
+import Foundation
+import MonadKit
+import Testing
+
+@testable import MonadModels
+
+/// A phone in the hand of somebody who sits at the computer.
+@MainActor private func phone(
+    with machines: FakeMachine..., secrets: FakeSecrets = FakeSecrets(), name: String = "Duo", _ change: (inout AppEnvironment) -> Void = { _ in }
+) async throws -> AppModel {
+    var services = environment(machines, secrets: secrets, phoneName: name)
+    change(&services)
+    let app = AppModel(services)
+    await app.becomeActive()
+    app.pairing.isOnScreen = true
+    try await eventually("the Keychain") { app.pairing.state != .opening }
+    return app
+}
+
+extension PairingModel {
+    /// The six digits, while they are on the screen.
+    fileprivate var six: String? { if case .comparing(let digits, _) = state { digits } else { nil } }
+    fileprivate var isAsked: Bool { if case .replace = state { true } else { false } }
+}
+
+@MainActor private func theSix(_ pairing: PairingModel) async throws -> String {
+    try await eventually("the six digits, \(pairing.state)") { pairing.six != nil }
+    return try #require(pairing.six)
+}
+
+/// Types the six on the computer, and gives the four that it shows.
+@MainActor private func theFour(of machine: FakeMachine, for pairing: PairingModel) async throws -> String {
+    let said = await machine.type(digits: try await theSix(pairing))
+    guard case .done(let four) = said else { throw Said(entry: said) }
+    return four
+}
+private struct Said: Error { var entry: FakeMachine.Entry }
+
+@MainActor private func finish(_ pairing: PairingModel, with machine: FakeMachine) async throws {
+    pairing.enter(try await theFour(of: machine, for: pairing))
+    try await eventually("paired, \(pairing.state)") { if case .done = pairing.state { true } else { false } }
+}
+
+/// Four digits that are not these.
+private func others(than four: String) -> String { four == "0000" ? "0001" : "0000" }
+
+/// Does something before it signs, as a finger takes its time, or says no.
+private struct SlowKey: DeviceKey {
+    let key: SoftwareKey
+    let before: @Sendable () async throws -> Void
+    var publicKey: Data { key.publicKey }
+    var kind: String { key.kind }
+
+    func signature(for data: Data, reason: String) async throws -> Data {
+        try await before()
+        return try await key.signature(for: data, reason: reason)
+    }
+}
+
+/// The finger is asked for, and nothing goes on until it is there.
+private actor Gate {
+    private(set) var isAsked = false
+    private var go: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        isAsked = true
+        await withCheckedContinuation { go = $0 }
+    }
+    func open() { go?.resume() }
+}
+
+/// Passes everything on, and does something after each answer.
+private struct After: Transport {
+    let next: any Transport
+    let then: @Sendable (URLRequest) async -> Void
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let answer = try await next.send(request)
+        await then(request)
+        return answer
+    }
+    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await next.open(request) }
+}
+
+@MainActor @Suite struct PairingModelTests {
+    // MARK: The good way
+
+    @Test func aPhoneIsPairedThroughTheRealBytes() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.tell("Old work", turns: [("go", [.say("done")])])
+        let secrets = FakeSecrets()
+        let app = try await phone(with: studio, secrets: secrets, name: "Kim\u{200B}s Duo")
+        let pairing = app.pairing
+        #expect(pairing.state == .scan && pairing.isLooking && pairing.problem == nil && !pairing.goesOn)
+        #expect(pairing.phoneName == "Kims Duo")
+        pairing.take("https://example.com")
+        #expect(pairing.state == .scan && pairing.problem == PairingWords.of(.noLink))
+        pairing.take(await studio.openPairing() + "\n")
+        let six = try await theSix(pairing)
+        #expect(pairing.host == "studio.example.ts.net" && pairing.problem == nil && !pairing.isLooking)
+        #expect(await studio.type(digits: six == "000000" ? "000001" : "000000") == .refused("wrong_digits"))
+        guard case .done(let four) = await studio.type(digits: six) else { Issue.record("the six digits do not fit"); return }
+        // Nothing is asked while the digits are there, and nothing is paired before the four.
+        #expect(await studio.requests == ["POST /pair", "POST /pair/token"])
+        #expect(app.machines.isEmpty && secrets.has("pairing"))
+        pairing.enter(four)
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        try await eventually("its sessions") { app.sessions.map(\.summary.title) == ["Old work"] }
+        #expect(pairing.newName == "Studio")
+        #expect(await studio.requests.prefix(4) == ["POST /pair", "POST /pair/token", "POST /pair/token", "POST /pair/token"])
+        let sent = try #require(await studio.bodies.first { $0.request == "POST /pair" }).body
+        #expect(try JSONDecoder().decode([String: String].self, from: sent)["name"] == "Kims Duo")
+        // Nothing is left of the code but a mark that it was used.
+        #expect(!secrets.has("pairing") && secrets.has("ended-pairings"))
+        await app.end()
+        // And after the app was ended.
+        let again = try await phone(with: studio, secrets: secrets)
+        try await eventually("its sessions") { again.sessions.count == 1 }
+        #expect(again.machines.map(\.name) == ["Studio"] && again.pairing.state == .scan && !again.pairing.goesOn)
+        await again.end()
+    }
+
+    /// The screen is for the next computer then.
+    @Test func anotherComputerAfterTheFirst() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let app = try await phone(with: studio, tower)
+        let pairing = app.pairing
+        pairing.take(await studio.openPairing())
+        try await finish(pairing, with: studio)
+        #expect(!pairing.isLooking)
+        pairing.closed()
+        #expect(!pairing.isLooking && !pairing.isOnScreen)
+        pairing.opened()
+        pairing.isOnScreen = true
+        #expect(pairing.isLooking)
+        pairing.take(await tower.openPairing())
+        try await finish(pairing, with: tower)
+        #expect(app.machines.count == 2 && pairing.state == .done(name: "tower") && !pairing.isLooking)
+        await app.end()
+    }
+
+    // MARK: A computer that is paired already
+
+    @Test func whatIsPairedStaysUntilTheNewOneIs() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let app = try await app(with: studio)
+        let (pairing, old) = (app.pairing, app.machines[0])
+        pairing.isOnScreen = true
+        let device = try #require(try app.savedComputer(studio.id)).credentials.deviceId
+        let talk = old.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        // First one that comes to nothing: the four digits do not fit three times.
+        for isTheLast in [false, true] {
+            pairing.take(await studio.openPairing())
+            try await eventually("the question") { pairing.isAsked }
+            #expect(pairing.state == .replace(name: "Studio"))
+            #expect(await studio.requests.allSatisfy { !$0.contains("pair") } == !isTheLast)
+            pairing.replace(true)
+            let four = try await theFour(of: studio, for: pairing)
+            for _ in 0..<(isTheLast ? 0 : 3) {
+                #expect(app.machines[0] === old && old.reach == .online && talk.link == .live)
+                #expect(try app.savedComputer(studio.id)?.credentials.deviceId == device)
+                let before = pairing.state
+                pairing.enter(others(than: four))
+                try await eventually("it counts") { pairing.state != before }
+            }
+            if isTheLast { pairing.enter(four) } else { #expect(pairing.problem == PairingWords.of(.threeEntries)) }
+        }
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        #expect(app.machines.count == 1 && app.machines[0] !== old)
+        #expect(try app.savedComputer(studio.id)?.credentials.deviceId != device)
+        try await eventually("the new one") { app.machines[0].reach == .online && app.sessions.count == 1 }
+        await app.end()
+    }
+
+    @Test func replacementRequiresConsentForTheSamePairing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        let (pairing, device) = (app.pairing, try #require(try app.savedComputer(studio.id)).credentials.deviceId)
+        let asked = await studio.requests.count
+        pairing.take(await studio.openPairing())
+        try await eventually("the question") { pairing.isAsked }
+        // Nothing else is a yes.
+        pairing.tryAgain()
+        pairing.enter("0000")
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(pairing.isAsked && !pairing.isLooking)
+        #expect(await studio.requests.count == asked)
+        pairing.replace(false)
+        #expect(pairing.state == .scan)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await studio.requests.count == asked)
+        #expect(try app.savedComputer(studio.id)?.credentials.deviceId == device)
+        await app.end()
+    }
+
+    /// One failure of the Keychain, and then a new computer: the others stay.
+    @Test func pairingKeepsTheOthers() async throws {
+        let machines = ["Studio", "Tower", "Attic"].map { FakeMachine(name: $0) }
+        let secrets = FakeSecrets()
+        let first = AppModel(environment(machines, secrets: secrets))
+        for machine in machines.prefix(2) {
+            let key = SoftwareKey()
+            try await first.add(machine.device(named: "x", key: key), name: machine.name, key: key)
+        }
+        await first.end()
+        secrets.set(isLocked: true)
+        let app = AppModel(environment(machines, secrets: secrets))
+        await app.becomeActive()
+        #expect(app.machines.isEmpty)
+        // While it does not answer, no code is taken, and the computer is not even asked.
+        let pairing = app.pairing
+        pairing.isOnScreen = true
+        try await eventually("no answer") { pairing.problem?.contains("Keychain") == true }
+        #expect(pairing.state == .opening && pairing.isHeld && !pairing.isLooking)
+        pairing.take(await machines[2].openPairing())
+        #expect(await machines[2].requests.isEmpty)
+        secrets.set(isLocked: false)
+        pairing.tryAgain()
+        try await eventually("the camera") { pairing.isLooking }
+        pairing.take(await machines[2].openPairing())
+        try await finish(pairing, with: machines[2])
+        await app.load()
+        try await eventually("all of them") { app.machines.map(\.name) == ["Studio", "Tower", "Attic"] }
+        await app.end()
+        // What nobody can read does not keep anyone from pairing.
+        try secrets.write(Data("nonsense".utf8), as: "computers")
+        let anew = AppModel(environment(machines, secrets: secrets))
+        await anew.load()
+        #expect(anew.isLoaded && anew.machines.isEmpty && anew.problem == nil)
+        #expect(try secrets.read("computers.unreadable") == Data("nonsense".utf8))
+    }
+
+    // MARK: The app was ended
+
+    enum Stop: CaseIterable, Sendable { case beforeAnAnswer, atTheDigits, afterTheApproval }
+
+    /// The same keys, the same digits, and one phone on the computer.
+    @Test(arguments: Stop.allCases) func aPairingGoesOnAfterTheAppWasEnded(_ stop: Stop) async throws {
+        let (studio, secrets) = (FakeMachine(name: "Studio"), FakeSecrets())
+        let between = Between(studio)
+        let app = try await phone(with: studio, secrets: secrets) {
+            $0.transport = { between }
+            $0.key = { handle in
+                // The computer takes the approval, and nobody hears of it.
+                SlowKey(key: try SoftwareKey(rawRepresentation: handle)) { if stop == .afterTheApproval { await studio.hold("/pair/token") } }
+            }
+        }
+        if stop == .beforeAnAnswer { await studio.set(isReachable: false) }
+        app.pairing.take(await studio.openPairing())
+        var six = "", four = ""
+        switch stop {
+        case .beforeAnAnswer: try await eventually("asked") { await between.count("POST /pair") > 1 }
+        case .atTheDigits: six = try await theSix(app.pairing)
+        case .afterTheApproval:
+            six = try await theSix(app.pairing)
+            four = try await theFour(of: studio, for: app.pairing)
+            app.pairing.enter(four)
+            try await eventually("the approval") { await studio.isHolding }
+        }
+        await app.end()
+        await studio.letGo()
+        await studio.set(isReachable: true)
+
+        let again = try await phone(with: studio, secrets: secrets)
+        #expect(again.pairing.goesOn && again.pairing.host == "studio.example.ts.net")
+        if stop != .afterTheApproval {
+            let now = try await theSix(again.pairing)
+            #expect(six.isEmpty || now == six)
+            try await finish(again.pairing, with: studio)
+        }
+        try await eventually("paired") { again.pairing.state == .done(name: "studio") }
+        try await eventually("online") { again.machines.first?.reach == .online }
+        #expect(await studio.deviceList == ["Duo"] && !secrets.has("pairing"))
+        await again.end()
+    }
+
+    /// The person reads why, though the code was read by an app that is no more.
+    @Test func aCodeThatWasOverMeanwhileSaysSo() async throws {
+        let (studio, secrets, clock) = (FakeMachine(name: "Studio"), FakeSecrets(), Hands())
+        let app = try await phone(with: studio, secrets: secrets) { $0.now = { clock.time } }
+        app.pairing.take(await studio.openPairing())
+        _ = try await theSix(app.pairing)
+        await app.end()
+        clock.turn(by: 301)
+        let asked = await studio.requests.count
+        let again = try await phone(with: studio, secrets: secrets) { $0.now = { clock.time } }
+        #expect(again.pairing.state == .scan && again.pairing.goesOn && again.pairing.problem == PairingWords.of(.over))
+        try await eventually("the item is gone") { !secrets.has("pairing") }
+        #expect(await studio.requests.count == asked)
+        await again.end()
+    }
+
+    // MARK: The finger
+
+    /// The system's prompt covers the screen. Whatever comes up behind it would be answered without being read.
+    @Test func noQuestionBehindTheFinger() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let gate = Gate()
+        let app = try await phone(with: studio, tower) {
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { await gate.wait() } }
+        }
+        let key = SoftwareKey()
+        try await app.add(tower.device(named: "Duo", key: key), name: "Tower", key: key)
+        let pairing = app.pairing
+        pairing.take(await studio.openPairing())
+        let four = try await theFour(of: studio, for: pairing)
+        // The camera is on, because the person looks for another code.
+        pairing.readAnother()
+        #expect(pairing.isLooking)
+        pairing.enter(four)
+        try await eventually("the finger") { await gate.isAsked }
+        #expect(pairing.state == .approving && !pairing.isLooking)
+        pairing.readAnother()
+        #expect(!pairing.isLooking)
+        let other = await tower.openPairing()
+        for _ in 0..<5 { pairing.take(other) }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(pairing.state == .approving)
+        await gate.open()
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        #expect(await tower.requests.allSatisfy { !$0.contains("pair") })
+        #expect(try app.savedComputer(studio.id) != nil)
+        await app.end()
+    }
+
+    /// The five minutes are over while the prompt is there. It stays, and a camera behind it would bring up a question about another code.
+    @Test func theCameraWaitsUntilThePromptIsGone() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let (gate, clock) = (Gate(), Hands())
+        let app = try await phone(with: studio, tower) {
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { await gate.wait() } }
+            $0.now = { clock.time }
+        }
+        let pairing = app.pairing
+        pairing.take(await studio.openPairing())
+        pairing.enter(try await theFour(of: studio, for: pairing))
+        try await eventually("the finger") { await gate.isAsked }
+        clock.turn(by: 301)
+        await app.becomeActive()
+        #expect(pairing.state == .scan && !pairing.isLooking && pairing.problem == PairingWords.of(.over))
+        let other = await tower.openPairing()
+        for _ in 0..<5 { pairing.take(other) }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(pairing.state == .scan && !pairing.isLooking)
+        #expect(await tower.requests.isEmpty)
+        await gate.open()
+        try await eventually("the camera") { pairing.isLooking }
+        #expect(app.machines.isEmpty && pairing.state == .scan)
+        #expect(await studio.deviceList == [])
+        await app.end()
+    }
+
+    /// Whoever sees a prompt of the system out of nowhere cannot know what it is about.
+    @Test func noFingerIsAskedForWithoutItsScreen() async throws {
+        let (studio, asked) = (FakeMachine(name: "Studio"), Counted())
+        let app = try await phone(with: studio) {
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { await asked.add() } }
+        }
+        let pairing = app.pairing
+        pairing.take(await studio.openPairing())
+        let four = try await theFour(of: studio, for: pairing)
+        pairing.closed()
+        pairing.enter(four)
+        try await eventually("it waits") { pairing.state == .confirming(isLate: false) && pairing.isHeld }
+        #expect(await asked.count == 0)
+        pairing.isOnScreen = true
+        #expect(pairing.problem == "Not confirmed yet, so nothing was sent.")
+        pairing.tryAgain()
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        #expect(await asked.count == 1)
+        await app.end()
+    }
+
+    @Test func whoDoesNotConfirmIsAskedAfterATap() async throws {
+        let (studio, finger) = (FakeMachine(name: "Studio"), Finger())
+        let app = try await phone(with: studio) { $0.key = { AskingKey(key: try SoftwareKey(rawRepresentation: $0), finger: finger) } }
+        let pairing = app.pairing
+        finger.isAway = true
+        pairing.take(await studio.openPairing())
+        pairing.enter(try await theFour(of: studio, for: pairing))
+        try await eventually("not confirmed") { pairing.isHeld }
+        #expect(pairing.state == .confirming(isLate: false) && app.machines.isEmpty)
+        let asked = await studio.requests.count
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await studio.requests.count == asked)
+        finger.isAway = false
+        pairing.tryAgain()
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        await app.end()
+    }
+
+    /// Face ID was changed between the digits and the finger.
+    @Test func aKeyThatIsGoneEndsTheCode() async throws {
+        let (studio, gone) = (FakeMachine(name: "Studio"), Switch())
+        let app = try await phone(with: studio) {
+            $0.key = { if gone.isOn { throw MachineFailure.keyGone } else { return try SoftwareKey(rawRepresentation: $0) } }
+        }
+        app.pairing.take(await studio.openPairing())
+        let four = try await theFour(of: studio, for: app.pairing)
+        gone.turnOn()
+        app.pairing.enter(four)
+        try await eventually("over") { app.pairing.state == .scan }
+        #expect(app.pairing.problem == PairingWords.of(.keyGone) && app.machines.isEmpty)
+        await app.end()
+    }
+
+    // MARK: The four digits
+
+    @Test func threeEntriesAreAll() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await phone(with: studio)
+        let (pairing, code) = (app.pairing, await studio.openPairing())
+        pairing.take(code)
+        let four = try await theFour(of: studio, for: pairing)
+        for text in ["", "123", "12345", "12a4", " 123", "\u{661}\u{662}\u{663}\u{664}"] { pairing.enter(text) }
+        #expect(pairing.problem == nil)
+        for left in ["2 tries", "1 try"] {
+            pairing.enter(others(than: four))
+            try await eventually(Comment(rawValue: left)) { pairing.problem?.contains("You have \(left) left.") == true }
+        }
+        pairing.enter(others(than: four))
+        try await eventually("over") { pairing.state == .scan }
+        #expect(pairing.problem == PairingWords.of(.threeEntries))
+        // The camera still sees it, and the person still reads why.
+        let asked = await studio.requests.count
+        for _ in 0..<12 { pairing.take(code) }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(pairing.state == .scan && pairing.problem == PairingWords.of(.threeEntries))
+        #expect(await studio.requests.count == asked)
+        #expect(await studio.deviceList == [])
+        // Whoever closed the screen has read it. The same code says it again.
+        pairing.closed()
+        #expect(pairing.problem == nil)
+        await app.becomeActive()
+        #expect(pairing.problem == nil)
+        pairing.opened()
+        pairing.take(code)
+        #expect(pairing.problem == PairingWords.of(.threeEntries))
+        await app.end()
+    }
+
+    @Test func anEntryThatIsNotSavedDoesNotCount() async throws {
+        let (studio, secrets) = (FakeMachine(name: "Studio"), FakeSecrets())
+        let app = try await phone(with: studio, secrets: secrets)
+        app.pairing.take(await studio.openPairing())
+        let four = try await theFour(of: studio, for: app.pairing)
+        for _ in 0..<4 {
+            secrets.set(isLocked: true)
+            app.pairing.enter(four)
+            try await eventually("not saved") { app.pairing.problem?.contains("so it did not count") == true }
+            guard case .comparing(_, 3) = app.pairing.state else { Issue.record("\(app.pairing.state)"); return }
+            secrets.set(isLocked: false)
+        }
+        app.pairing.enter(four)
+        try await eventually("paired") { app.pairing.state == .done(name: "studio") }
+        await app.end()
+    }
+
+    @Test func theComputerShowsNoCode() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await phone(with: studio)
+        app.pairing.take(await studio.openPairing())
+        _ = try await theSix(app.pairing)
+        app.pairing.computerShowsNoCode()
+        #expect(app.pairing.state == .scan && app.pairing.problem == PairingWords.of(.noCode))
+        await app.end()
+    }
+
+    // MARK: What can go wrong on the way
+
+    /// The computer took the phone, and its answer never came. With other keys it would be another phone.
+    @Test func aLostAnswerIsAskedForAgainWithTheSameKeys() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let between = Between(studio)
+        let app = try await phone(with: studio) { $0.transport = { between } }
+        await between.next("POST /pair", .lost)
+        await between.next("POST /pair/token", .lost)
+        app.pairing.take(await studio.openPairing())
+        try await finish(app.pairing, with: studio)
+        #expect(await between.count("POST /pair") == 2)
+        let sent = await studio.bodies.filter { $0.request == "POST /pair" }.map(\.body)
+        #expect(sent.count == 2 && sent[0] == sent[1])
+        #expect(await studio.deviceList == ["Duo"])
+        await app.end()
+    }
+
+    /// It could not be written, and the computer does not have to say it once more.
+    @Test func aRecordThatIsNotSavedIsWrittenAgainWithoutAsking() async throws {
+        let (studio, secrets) = (FakeMachine(name: "Studio"), FakeSecrets())
+        let app = try await phone(with: studio, secrets: secrets) { services in
+            let next = services.transport
+            services.transport = {
+                After(next: next()) { if $0.value(forHTTPHeaderField: "Monad-Signature") != nil { secrets.set(isLocked: true) } }
+            }
+        }
+        app.pairing.take(await studio.openPairing())
+        app.pairing.enter(try await theFour(of: studio, for: app.pairing))
+        try await eventually("not saved") { app.pairing.state == .recording && app.pairing.isHeld }
+        #expect(app.pairing.problem == "studio.example.ts.net paired this phone, but the phone could not save it. Unlock it and try again.")
+        let asked = await studio.requests.count
+        app.pairing.tryAgain()
+        try await eventually("still not") { app.pairing.isHeld }
+        #expect(app.machines.isEmpty)
+        #expect(await studio.requests.count == asked)
+        secrets.set(isLocked: false)
+        app.pairing.tryAgain()
+        try await eventually("paired") { app.pairing.state == .done(name: "studio") }
+        #expect(app.machines.count == 1)
+        #expect(await studio.requests.filter { $0.contains("pair") }.count == asked)
+        await app.end()
+    }
+
+    /// The person gave it up, and nothing of it comes back by itself.
+    @Test func anotherCodeDropsARecordThatCouldNotBeSaved() async throws {
+        let (studio, tower, secrets) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"), FakeSecrets())
+        let app = try await phone(with: studio, tower, secrets: secrets) { services in
+            let next = services.transport
+            services.transport = {
+                After(next: next()) {
+                    let isOfStudio = $0.url?.host() == "studio.example.ts.net"
+                    if isOfStudio, $0.value(forHTTPHeaderField: "Monad-Signature") != nil { secrets.set(isLocked: true) }
+                }
+            }
+        }
+        app.pairing.take(await studio.openPairing())
+        app.pairing.enter(try await theFour(of: studio, for: app.pairing))
+        try await eventually("not saved") { app.pairing.state == .recording && app.pairing.isHeld }
+        secrets.set(isLocked: false)
+        app.pairing.readAnother()
+        app.pairing.take(await tower.openPairing())
+        try await finish(app.pairing, with: tower)
+        app.pairing.tryAgain()
+        #expect(app.machines.map(\.id) == [tower.id])
+        #expect(try app.savedComputer(studio.id) == nil)
+        await app.end()
+    }
+
+    /// The computer has this phone by now, and that is all that a pairing needs.
+    @Test func aNameThatDoesNotComeStopsNothing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await phone(with: studio)
+        await studio.refuse("GET /machine", 403, "login_refused", times: 2)
+        app.pairing.take(await studio.openPairing())
+        try await finish(app.pairing, with: studio)
+        #expect(app.pairing.newName == "studio" && app.machines.map(\.name) == ["studio"])
+        try await eventually("its name") { app.pairing.newName == "Studio" }
+        await app.end()
+    }
+
+    /// Somebody took the phone off the list while the answer was on its way.
+    @Test func aPhoneThatIsRemovedAtOnceSaysSo() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await phone(with: studio) {
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { await studio.hold("/pair/token") } }
+        }
+        app.pairing.take(await studio.openPairing())
+        app.pairing.enter(try await theFour(of: studio, for: app.pairing))
+        try await eventually("the approval") { await studio.isHolding }
+        await studio.revokeAll()
+        await studio.letGo()
+        try await eventually("removed") { app.machines.first?.reach == .unpaired }
+        #expect(app.machines[0].refusal.isRemoval)
+        await app.end()
+    }
+
+    @Test func itAsksOnlyWhileTheAppIsOnScreen() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let between = Between(studio)
+        let app = try await phone(with: studio) { $0.transport = { between } }
+        await studio.set(isReachable: false)
+        app.pairing.take(await studio.openPairing())
+        try await eventually("it tries") { await between.count("POST /pair") > 2 }
+        #expect(app.pairing.state == .asking && !app.pairing.isHeld)
+        #expect(app.pairing.problem?.contains("studio.example.ts.net cannot be reached.") == true)
+        // Its screen can be closed. The app cannot.
+        app.pairing.closed()
+        let before = await between.count("POST /pair")
+        try await eventually("it goes on") { await between.count("POST /pair") > before }
+        await app.becomeInactive()
+        try await Task.sleep(for: .milliseconds(20))
+        let asked = await between.count("POST /pair")
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(await between.count("POST /pair") == asked)
+        await studio.set(isReachable: true)
+        await app.becomeActive()
+        app.pairing.isOnScreen = true
+        try await finish(app.pairing, with: studio)
+        await app.end()
+    }
+
+    /// The request key signs only while the phone is unlocked.
+    @Test func aLockedPhoneGoesOnWhenItIsUnlocked() async throws {
+        let (studio, lock) = (FakeMachine(name: "Studio"), Switch())
+        let app = try await phone(with: studio) {
+            $0.requestKey = { handle throws(KeyMiss) in if lock.isOn { throw .locked } else { return try SoftwareRequestKey(handle: handle) } }
+        }
+        lock.turnOn()
+        app.pairing.take(await studio.openPairing())
+        try await eventually("locked") { app.pairing.isHeld }
+        #expect(app.pairing.problem == "This phone is locked. The pairing goes on when it is unlocked.")
+        #expect(await studio.requests.isEmpty)
+        lock.turnOff()
+        await app.phoneUnlocked()
+        try await finish(app.pairing, with: studio)
+        await app.end()
+    }
+
+    /// The second one is a computer that listens no more, because nobody waits for a phone there. For its first phone it listens only then.
+    @Test(arguments: [
+        (404, "Something else answers at studio.example.ts.net. This phone keeps trying."),
+        (502, "studio.example.ts.net is on, but monadd does not answer there. This phone keeps trying. If you ended \"monad device pair\" there, "
+            + "run it again and scan the new code."),
+    ])
+    func aPageOfSomebodyElseDoesNotEndTheCode(status: Int, words: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let between = Between(studio)
+        let seen = Switch()
+        let app = try await phone(with: studio) {
+            $0.transport = { between }
+            // The first pause lasts until the test has looked.
+            $0.pause = { _ in for _ in 0..<1500 where !seen.isOn { try? await Task.sleep(for: .milliseconds(2)) } }
+        }
+        await between.next("POST /pair", .says(status, Between.html))
+        app.pairing.take(await studio.openPairing())
+        try await eventually("somebody else") { app.pairing.problem != nil }
+        #expect(app.pairing.state == .asking && app.pairing.problem == words)
+        seen.turnOn()
+        _ = try await theSix(app.pairing)
+        await app.end()
+    }
+
+    /// Nobody has to make a new code for these, and none would help.
+    @Test(arguments: [
+        ("login_refused", "Tailscale account"), ("clock_differs", "The clocks"), ("software_key_refused", "Secure Enclave"),
+        ("invalid_request", "did not take"),
+    ], ["POST /pair", "POST /pair/token"])
+    func aRefusalThatIsNotAboutTheCode(refusal: (code: String, words: String), request: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await phone(with: studio)
+        await studio.refuse(request, 403, refusal.code)
+        app.pairing.take(await studio.openPairing())
+        try await eventually("held") { app.pairing.isHeld }
+        #expect(app.pairing.state == (request == "POST /pair" ? .asking : .revealing) && app.pairing.tap == "Try again")
+        #expect(app.pairing.problem?.contains(refusal.words) == true && app.pairing.problem?.contains(refusal.code) == false)
+        let asked = await studio.requests.count
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await studio.requests.count == asked)
+        app.pairing.tryAgain()
+        _ = try await theSix(app.pairing)
+        await app.end()
+    }
+
+    // MARK: Codes that are no good
+
+    @Test(arguments: [("pairing_expired", PairingEnd.expired), ("pairing_failed", .failed), ("pairing_used", .used)], ["POST /pair", "POST /pair/token"])
+    func aCodeEndsByTheWordOfTheComputer(said: (word: String, why: PairingEnd), request: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await phone(with: studio)
+        await studio.refuse(request, 409, said.word)
+        let code = await studio.openPairing()
+        app.pairing.take(code)
+        try await eventually("over") { app.pairing.problem != nil }
+        #expect(app.pairing.state == .scan && app.pairing.problem == PairingWords.of(said.why))
+        let asked = await studio.requests.count
+        app.pairing.take(code)
+        app.pairing.take(await studio.openPairing())
+        _ = try await theSix(app.pairing)
+        #expect(await studio.requests.count == asked + 2)
+        await app.end()
+    }
+
+    @Test func someoneElseWasFaster() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let code = await studio.openPairing()
+        let (first, second) = (try await phone(with: studio), try await phone(with: studio))
+        first.pairing.take(code)
+        _ = try await theSix(first.pairing)
+        second.pairing.take(code)
+        try await eventually("over") { second.pairing.state == .scan && second.pairing.problem != nil }
+        #expect(second.pairing.problem == PairingWords.of(.used))
+        try await finish(first.pairing, with: studio)
+        await first.end()
+        await second.end()
+    }
+
+    /// The camera sees a code many times in a second.
+    @Test func aCodeThatIsNoGoodIsAskedOnce() async throws {
+        let studio = FakeMachine(name: "Studio")
+        // Another one was made since.
+        let (code, good) = (await studio.openPairing(), await studio.openPairing())
+        let app = try await phone(with: studio)
+        for _ in 0..<12 {
+            app.pairing.take(code)
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try await eventually("over") { app.pairing.state == .scan }
+        #expect(await studio.requests == ["POST /pair"] && app.pairing.problem == PairingWords.of(.doesNotWork))
+        // Another one is tried.
+        app.pairing.take(good)
+        _ = try await theSix(app.pairing)
+        await app.end()
+    }
+
+    // MARK: Another code
+
+    @Test func anotherCodeTakesThePlaceOfTheFirst() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let app = try await phone(with: studio, tower)
+        let (pairing, code) = (app.pairing, await studio.openPairing())
+        pairing.take(code)
+        let six = try await theSix(pairing)
+        pairing.readAnother()
+        pairing.take("https://example.com")
+        #expect(pairing.isLooking && pairing.problem == PairingWords.of(.noLink) && pairing.six == six)
+        pairing.keepThisOne()
+        #expect(!pairing.isLooking && pairing.problem == nil)
+        // The same one is no other.
+        pairing.readAnother()
+        pairing.take(code)
+        #expect(!pairing.isLooking && pairing.six == six)
+        pairing.readAnother()
+        pairing.take(await tower.openPairing())
+        try await eventually("the other computer") { pairing.host == "tower.example.ts.net" && pairing.six != nil }
+        #expect(!pairing.isLooking && pairing.six != six)
+        try await finish(pairing, with: tower)
+        #expect(app.machines.map(\.id) == [tower.id])
+        #expect(await studio.deviceList == [])
+        await app.end()
+    }
+
+    /// An answer to the first code comes when the second one is under way.
+    @Test func aLateAnswerDisturbsNothing() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let app = try await phone(with: studio, tower)
+        await studio.hold("/pair")
+        app.pairing.take(await studio.openPairing())
+        try await eventually("the first question") { await studio.isHolding }
+        app.pairing.readAnother()
+        app.pairing.take(await tower.openPairing())
+        let six = try await theSix(app.pairing)
+        await studio.letGo()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(app.pairing.six == six && app.pairing.host == "tower.example.ts.net")
+        try await finish(app.pairing, with: tower)
+        #expect(app.machines.map(\.id) == [tower.id])
+        await app.end()
+    }
+}
+
+/// How often something was done.
+private actor Counted {
+    private(set) var count = 0
+    func add() { count += 1 }
+}
+
+private final class Switch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isOn: Bool { lock.withLock { value } }
+    func turnOn() { lock.withLock { value = true } }
+    func turnOff() { lock.withLock { value = false } }
+}
+
+/// A clock that somebody sets.
+private final class Hands: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ahead: TimeInterval = 0
+    var time: Date { lock.withLock { .now + ahead } }
+    func turn(by seconds: TimeInterval) { lock.withLock { ahead += seconds } }
+}

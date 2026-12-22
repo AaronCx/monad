@@ -13,7 +13,13 @@ func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets()
     environment.backoff = backoff
     environment.patience = .milliseconds(20)
     environment.requestKey = { handle throws(KeyMiss) in try SoftwareRequestKey(handle: handle) }
+    environment.newRequestKey = { SoftwareRequestKey() }
+    environment.pause = { _ in try? await Task.sleep(for: .milliseconds(2)) }
     return environment
+}
+
+extension FakeSecrets {
+    func has(_ name: String) -> Bool { ((try? read(name)) ?? nil) != nil }
 }
 
 /// A person who can cancel Face ID.

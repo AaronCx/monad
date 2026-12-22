@@ -41,10 +41,14 @@ enum Gallery {
         let alone = Demo(pace: .milliseconds(1))
         await alone.start(only: ["Studio"])
         await alone.studio.set(isReachable: false)
-        let new = Demo()
-        await new.app.load()
-        let pairing = PairingModel(new.app)
-        await pairing.take(new.studio.openTokenPairing())
+        let (new, begun) = (Demo(), Demo())
+        for demo in [new, begun] { await demo.app.becomeActive() }
+        for _ in 0..<300 where begun.app.pairing.state != .scan { try? await Task.sleep(for: .milliseconds(10)) }
+        begun.app.pairing.take(await begun.studio.openPairing())
+        for _ in 0..<300 {
+            if case .comparing = begun.app.pairing.state { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         let idea = NewSessionModel(app, machine: app.machines.first)
         idea.text = "The map flickers when I zoom out quickly. Find out why, and fix it."
         return [
@@ -58,8 +62,8 @@ enum Gallery {
             Shot("08-usage", size: tall(1400)) { NavigationStack { UsageScreen(usage: UsageModel(app)) } },
             Shot("09-no-computer") { RootView(app: new.app) },
             Shot("10-unreachable") { RootView(app: alone.app) },
-            Shot("11-pair-scan") { NavigationStack { PairScreen(pairing: PairingModel(new.app)) } },
-            Shot("12-pair-digits") { NavigationStack { PairScreen(pairing: pairing) } },
+            Shot("11-pair-scan") { NavigationStack { PairScreen(pairing: new.app.pairing) } },
+            Shot("12-pair-digits") { NavigationStack { PairScreen(pairing: begun.app.pairing) } },
             Shot("13-unfolded-asks", size: unfolded) { RootView(app: app, selection: first.selection("upload")) },
             Shot("14-unfolded-answer", size: unfolded) { RootView(app: app, selection: first.selection("map")) },
             Shot("15-large-text", type: .accessibility2) { pushed { ChatScreen(talk: upload) } },

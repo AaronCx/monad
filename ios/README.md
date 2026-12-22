@@ -20,9 +20,15 @@ still need separate verification. For a local preview without a computer or acco
    pairing link private. On a physical phone the app requires a signed build, a Secure Enclave,
    a passcode and enrolled biometrics.
 2. In **Add a computer**, scan the code or tap **Paste the link instead**, paste it and choose
-   **Continue**. Only the person pairing the phone should type the six digits on the computer.
-3. Tap **I typed them**, authenticate and choose **Show the sessions**. Add another computer
-   from **Settings**. If the request or local save fails, retry that step before starting over.
+   **Continue**. The code on the computer's own screen is the safe way. A link that came through
+   a chat can have been changed.
+3. The phone shows whom you are pairing with, and six digits. Type them on the computer. Then the
+   computer shows four digits. Type those on the phone and tap **Continue**. Take them from that
+   terminal and from nowhere else. You have three tries.
+4. Authenticate and choose **Show the sessions**. Add another computer from **Settings**.
+
+A code works for five minutes. A pairing that began goes on when its screen is closed, and after
+the app was ended. A computer that is paired already stays as it is until the new pairing is done.
 
 ## Ordinary coding sessions
 
@@ -156,10 +162,11 @@ sessions. Another pairing with the same computer has a different device identity
 
 - `MonadKit/`: the engine, a Swift package without screens and without dependencies.
   - `Wire`: the event stream parser, and a stream that opens itself again from where it was.
-  - `API`: the client with its bodies, the network layer, pairing.
-  - `Security`: the signed requests, the key in the Secure Enclave, the Keychain, the pairing code.
-  - `Proof`: the bytes of [the proof on both sides](../docs/decisions/0014-app-door.md),
-    which the app does not speak yet: what each side signs and seals, the new link and its digits.
+  - `API`: the client with its bodies, and the network layer.
+  - `Security`: the signed requests, the keys in the Secure Enclave, the Keychain.
+  - `Proof`: the bytes of [the proof on both sides](../docs/decisions/0014-app-door.md): what each
+    side signs and seals, the link and its digits.
+  - `Pairing`: from the code to the record of the computer, as a value that knows no network and no view.
   - `Transcript`: from log events to the rows of a conversation, the window a screen holds, the feed of
     one open session. `MixedTranscript` reads pages into memory and resumes from the latest event.
   - `Store` keeps ordinary transcripts, drafts and the outbox in SQLite.

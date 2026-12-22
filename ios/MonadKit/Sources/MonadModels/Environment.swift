@@ -14,12 +14,16 @@ public struct AppEnvironment: Sendable {
     public var handle: @Sendable (_ key: any DeviceKey) -> Data
     /// The key that signs the requests to one computer, from what was kept of it.
     public var requestKey: @Sendable (_ handle: Data) throws(KeyMiss) -> any RequestKey = { handle throws(KeyMiss) in try SecureEnclaveRequestKey(handle: handle) }
+    /// A new one, for a computer that is being paired. That fails while the phone is locked.
+    public var newRequestKey: @Sendable () throws -> any RequestKey = { try SecureEnclaveRequestKey() }
     public var phoneName: String
     public var backoff = Backoff()
     /// How long a computer can be silent before it counts as out of reach. A short break is none.
     public var patience: Duration = .seconds(4)
     /// Between two looks at what cannot be pushed.
     public var now: @Sendable () -> Date = { .now }
+    /// Between two questions of a pairing.
+    public var pause: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
     public init(
         secrets: any SecretStore, folder: URL?, transport: @escaping @Sendable () -> any Transport, newKey: @escaping @Sendable () throws -> any DeviceKey,

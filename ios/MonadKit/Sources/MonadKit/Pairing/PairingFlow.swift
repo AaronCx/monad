@@ -254,6 +254,8 @@ public struct PairingFlow: Sendable {
     public var isHeld: Bool { held != nil || state == .opening && trouble != nil }
     /// Whom the person pairs with.
     public var host: String? { item?.link.host }
+    /// Whether this is the code that is under way. Whoever looked for another one has only found that one again.
+    public func has(_ text: String) -> Bool { item?.text == text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     // MARK: - What happens
 

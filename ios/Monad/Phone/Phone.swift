@@ -8,8 +8,15 @@ import UIKit
 extension AppEnvironment {
     /// The phone as it is: the Keychain, the Secure Enclave and the network.
     @MainActor static func phone() -> AppEnvironment {
-        AppEnvironment(
-            secrets: Keychain(), folder: URL.applicationSupportDirectory.appending(path: "computers"), transport: { NetworkTransport() },
+        let phone = AppEnvironment(
+            secrets: Keychain(), folder: URL.applicationSupportDirectory.appending(path: "computers"),
+            transport: {
+                #if DEBUG
+                // A test's monadd listens on this device.
+                if let port = NetworkTransport.loopbackPort() { return NetworkTransport(loopbackPort: port) }
+                #endif
+                return NetworkTransport(checksHead: true)
+            },
             newKey: {
                 #if DEBUG && targetEnvironment(simulator)
                 // A simulator has no Secure Enclave. monadd refuses this key, unless a test started it to take one.
@@ -32,7 +39,22 @@ extension AppEnvironment {
                 return ((key as? AskingKey)?.key as? SecureEnclaveKey)?.handle ?? Data()
                 #endif
             }, phoneName: UIDevice.current.name)
+        #if DEBUG && targetEnvironment(simulator)
+        return phone.withRequestKeysInSoftware()
+        #else
+        return phone
+        #endif
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// On a phone they are in the Secure Enclave, like the ones that need a finger.
+    private func withRequestKeysInSoftware() -> AppEnvironment {
+        var phone = self
+        phone.requestKey = { handle throws(KeyMiss) in try SoftwareRequestKey(handle: handle) }
+        phone.newRequestKey = { SoftwareRequestKey() }
+        return phone
+    }
+    #endif
 }
 
 /// A key that says when the phone asks for a finger or a face, because the app is not in front then, and its cover must stay

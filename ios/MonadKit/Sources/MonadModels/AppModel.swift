@@ -48,6 +48,8 @@ public final class AppModel {
     public private(set) var isLoaded = false
 
     public let environment: AppEnvironment
+    /// Adding a computer. There is one, whoever looks at it.
+    @ObservationIgnored public private(set) lazy var pairing = PairingModel(self)
     /// Earlier versions kept one mixed-only pairing. It may name the same computer but a different device.
     public let savedMixed: MixedPairing
     @ObservationIgnored var savedMixedTransport: (any Transport)?
@@ -109,6 +111,7 @@ public final class AppModel {
     public func becomeActive() async {
         isActive = true
         if !isLoaded { await load() }
+        pairing.cameBack()
         for machine in machines {
             machine.start()
             await machine.networkChanged()
@@ -117,6 +120,7 @@ public final class AppModel {
 
     /// Its keys can be used again. That can come after the app was on screen already, and what asked before that got nowhere.
     public func phoneUnlocked() async {
+        pairing.phoneUnlocked()
         for machine in machines { await machine.phoneUnlocked() }
     }
 
@@ -124,6 +128,7 @@ public final class AppModel {
     /// when the app is back, so that it does not begin anew.
     public func becomeInactive() async {
         isActive = false
+        pairing.wentAway()
         for machine in machines {
             // Someone can be back before all of them have ended.
             if isActive { return }
@@ -138,6 +143,7 @@ public final class AppModel {
 
     /// As when the app ends: the files can be opened by another one.
     func end() async {
+        pairing.end()
         for machine in machines { await machine.end() }
     }
 
@@ -165,7 +171,12 @@ public final class AppModel {
     }
 
     func add(_ credentials: Credentials, name: String, key: any DeviceKey) async throws {
-        let one = SavedMachine(credentials: credentials, name: name, key: environment.handle(key))
+        try await add(credentials, name: name, handle: environment.handle(key))
+    }
+
+    /// `handle` is the one of the approval key.
+    func add(_ credentials: Credentials, name: String, handle: Data) async throws {
+        let one = SavedMachine(credentials: credentials, name: name, key: handle)
         let all = try savedNow().filter { $0.credentials.machineId != credentials.machineId } + [one]
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { throw NoKeychain() }
         saved = all

@@ -1,0 +1,56 @@
+import MonadKit
+import Testing
+
+@testable import MonadModels
+
+@Suite struct PairingWordsTests {
+    private static let host = "studio.example.ts.net"
+    private static let states: [PairingFlow.State] = [
+        .opening, .scan, .replace(name: "Studio"), .storing, .asking, .storingRandom, .revealing, .comparing(digits: "123456", triesLeft: 1),
+        .comparing(digits: "123456", triesLeft: 2), .confirming(isLate: false), .confirming(isLate: true), .approving, .storingApproval,
+        .finishing(isLate: false), .finishing(isLate: true), .recording, .done(name: "Studio"),
+    ]
+    private static let troubles: [PairingTrouble] = [
+        .unreachable, .noMonadd, .notThrough, .stranger, .tooManyRequests, .locked, .clocksDiffer, .otherLogin, .softwareKey, .unreadable,
+        .fault(code: "seal_refused"), .notConfirmed, .keychain, .wrongDigits,
+    ]
+    private static let notices: [PairingNotice] =
+        [.noLink, .olderMonad, .notInTailnet, .endedBefore, .keychain, .noKey] + PairingEnd.allCases.map(PairingNotice.ended)
+
+    private static var all: [String] {
+        let steps = [
+            PairingWords.run, PairingWords.command, PairingWords.pointAtIt, PairingWords.pasteInstead, PairingWords.aboutLinks,
+            PairingWords.paired("Studio"), PairingWords.takesItsPlace, PairingWords.connecting(host), PairingWords.waiting(host), PairingWords.late(host),
+            PairingWords.takeItOff, PairingWords.pairingWith, PairingWords.typeThese, PairingWords.thenTheFour, PairingWords.fromThereOnly,
+            PairingWords.noCode, PairingWords.called("Duo"), PairingWords.confirm(host), PairingWords.reason(host), PairingWords.done("Studio"),
+        ]
+        return steps + notices.map(PairingWords.of) + states.flatMap { state in troubles.map { PairingWords.of($0, in: state, host) } }
+    }
+
+    @Test func noWordIsOnlyForPeopleWhoReadTheContract() {
+        for text in Self.all {
+            #expect(!text.isEmpty && !text.contains("\u{2013}") && !text.contains("\u{2014}") && !text.contains("  "), "\(text)")
+            let words = Set(text.lowercased().split { !$0.isLetter }.map(String.init))
+            #expect(words.isDisjoint(with: ["seal", "sealed", "proof", "proven", "nonce", "door", "unsigned", "refused"]), "\(text)")
+        }
+    }
+
+    /// Each reason tells what to do now, and two that need different things never sound the same.
+    @Test func everyEndHasWordsOfItsOwn() {
+        let ends = PairingEnd.allCases.filter { $0 != .expired }.map(PairingWords.of)
+        #expect(Set(ends).count == ends.count)
+        #expect(PairingWords.of(.expired) == PairingWords.of(.over))
+        #expect(Set(Self.notices.map(PairingWords.of)).count == Self.notices.count - 1)
+    }
+
+    /// Whoever changed a link can write any text into an answer.
+    @Test func whatAComputerWroteIsNotOnTheScreen() {
+        for state in Self.states { #expect(!PairingWords.of(.fault(code: "Call this number"), in: state, Self.host).contains("Call")) }
+    }
+
+    @Test func theTriesThatAreLeftAreSaid() {
+        func words(_ left: Int) -> String { PairingWords.of(.wrongDigits, in: .comparing(digits: "123456", triesLeft: left), Self.host) }
+        #expect(words(2) == "These are not the four digits. Look at the terminal again. You have 2 tries left.")
+        #expect(words(1) == "These are not the four digits. Look at the terminal again. You have 1 try left.")
+    }
+}

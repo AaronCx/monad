@@ -352,6 +352,9 @@ public actor FakeMachine: Transport {
         return Credentials(machineId: id, address: address, deviceId: device, token: token)
     }
 
+    /// `monad device list`: the names of the phones that are paired.
+    public var deviceList: [String] { devices.values.filter { !$0.isRevoked }.map(\.name) }
+
     public func revokeAll() {
         for device in devices.keys { revoke(device) }
         hangUp()
