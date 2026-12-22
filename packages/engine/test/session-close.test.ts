@@ -115,6 +115,14 @@ function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdown
 
 type Open = ReturnType<typeof open>;
 
+/** monadd's log, where a close says that it goes on without a start: read by a test, or kept out of the output. */
+function quiet(): string[] {
+  const lines: string[] = [];
+  const log = spyOn(console, "error").mockImplementation((line) => void lines.push(String(line)));
+  closers.push(() => log.mockRestore());
+  return lines;
+}
+
 function newDir(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "monad-close-")));
   closers.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -358,16 +366,117 @@ describe("the close of a session", () => {
     vendor.die();
     vendor.heedsAbort = false;
     const { go } = await sendTo(monad, id, "starting");
-    const log = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await manager.close(id);
-      expect(log.mock.calls.map(([line]) => String(line))).toEqual([expect.stringContaining(`50 ms into the close of session ${id}`)]);
-    } finally {
-      log.mockRestore();
-    }
+    const log = quiet();
+    await manager.close(id);
+    expect(log).toEqual([expect.stringContaining(`50 ms into the close of session ${id}`)]);
     go();
     await settled(monad, id);
     await until(() => seen.running === 0, "the end of the late vendor");
     expect(seen).toMatchObject({ starts: 2, closes: 2, messages: 0 }); // The one that died, and the late one.
+  });
+});
+
+/**
+ * A start that no abort ends can outlast its session's close, and the computer can open the session again before it
+ * ends. What is left of the closed one then does nothing to the one that came after it.
+ */
+describe("a session that is opened again after its close gave up on a start", () => {
+  /** What waits for the vendor that hangs. */
+  type Leaves = (monad: Open, id: string) => unknown;
+  const message: Leaves = ({ manager, vendor }, id) => {
+    vendor.die();
+    manager.submit(id, { promptId: "p1", text: "write it", signed: true });
+  };
+  const create: Leaves = ({ manager }, id) => void manager.activate(id).catch(() => {});
+
+  /** A session of which something waits for a vendor that hangs, and how that start ends at last. */
+  async function hangs(leaves: Leaves, mode: SessionMode = "interactive") {
+    const dir = newDir();
+    quiet();
+    const monad = open(dir, { shutdownStartWaitMs: 100 });
+    const { manager, vendor, seen } = monad;
+    const { id } = manager.createRecord({ cwd: dir, mode, trust: "trusted" });
+    if (leaves !== create) {
+      await manager.activate(id);
+    }
+    vendor.heedsAbort = false;
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    vendor.starting = promise;
+    const before = seen.starts;
+    leaves(monad, id);
+    await until(() => seen.starts > before, "the start");
+    vendor.starting = undefined; // The next one starts at once.
+    const start = monad.started();
+    const end = async (how: "comes" | "fails") => {
+      how === "comes" ? resolve() : reject(new Error("the vendor did not start"));
+      await start.catch(() => {});
+      await Bun.sleep(20);
+    };
+    return { monad, id, end };
+  }
+
+  /** A prompt of the computer, whose vendor then waits for an answer. */
+  async function openAgain({ manager, seen }: Open, id: string) {
+    const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "write it" }] });
+    turn.catch(() => {});
+    await until(() => seen.messages === 1 && manager.openQuestions(id) === 1, "the question of the new vendor");
+    return { turn };
+  }
+  const now = (monad: Open, id: string) => {
+    const { manager, store } = monad;
+    return { status: store.get(id)?.status, questions: manager.openQuestions(id), vendors: manager.activeBackends().length, kinds: kinds(monad, id) };
+  };
+
+  test("is not closed by a second close that began before", async () => {
+    const { monad, id, end } = await hangs(message);
+    const { manager, seen } = monad;
+    const first = manager.close(id);
+    await Bun.sleep(50);
+    const second = manager.close(id);
+    await first;
+    await openAgain(monad, id);
+    const asks = now(monad, id);
+    expect(asks).toMatchObject({ status: "waiting_for_permission", questions: 1, vendors: 1 });
+    await second;
+    await Bun.sleep(100);
+    expect(now(monad, id)).toEqual(asks);
+    expect(asks.kinds.filter((kind) => kind === "closed")).toHaveLength(1);
+    await end("comes");
+    await manager.shutdown();
+    expect(seen.running).toBe(0);
+  });
+
+  for (const [what, leaves] of Object.entries({ "a message": message, "its creation": create })) {
+    for (const how of ["comes", "fails"] as const) {
+      test(`keeps its log and its status when the vendor that ${what} waited for ${how}`, async () => {
+        const { monad, id, end } = await hangs(leaves);
+        const { manager, seen } = monad;
+        await manager.close(id);
+        const { turn } = await openAgain(monad, id);
+        const asks = now(monad, id);
+        expect(asks).toMatchObject({ status: "waiting_for_permission", questions: 1, vendors: 1 });
+        await end(how);
+        expect(now(monad, id)).toEqual(asks);
+        expect(seen).toMatchObject({ running: 1, messages: 1 });
+        const [question] = manager.questions();
+        expect(manager.answerQuestion(question?.key ?? "", "allow", { kind: "computer" })).toMatchObject({ state: "accepted" });
+        expect(await turn).toEqual({ stopReason: "end_turn" });
+        expect([seen.written, monad.store.get(id)?.status]).toEqual([1, "idle"]);
+      });
+    }
+  }
+
+  test("keeps the mode that its vendor was opened for", async () => {
+    const switches: Leaves = ({ manager, vendor }, id) => {
+      vendor.reopens = true;
+      manager.setMode(id, "review").catch(() => {});
+    };
+    const { monad, id, end } = await hangs(switches, "fix");
+    await monad.manager.close(id);
+    void monad.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "read it" }] }).catch(() => {});
+    await until(() => monad.seen.messages === 1, "the new vendor");
+    expect(monad.store.get(id)?.mode).toBe("review");
+    await end("comes");
+    expect(monad.store.get(id)?.mode).toBe("review");
   });
 });

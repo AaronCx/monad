@@ -517,8 +517,11 @@ export class SessionManager {
    * `chose` says that a person chose another model or effort meanwhile (setOptions).
    */
   private readonly switching = new Map<SessionId, { chose: boolean }>();
-  /** Sessions whose close has begun: a message is refused from that moment, not only once the vendor has exited. */
-  private readonly closing = new Set<SessionId>();
+  /**
+   * The closes that run. A message is refused from the moment one begins, not only once the vendor has exited, and a
+   * second close is the same one: on its own it could end what was opened after the first.
+   */
+  private readonly closing = new Map<SessionId, Promise<void>>();
   private readonly shutdownStartWaitMs: number;
   private readonly idleEndMs: number;
   private readonly pid: number;
@@ -828,10 +831,13 @@ export class SessionManager {
       throw new SessionWriteError("session_closed", CLOSED_MEANWHILE);
     }
     this.appendAndPublish(record.id, "session_created", this.mustGet(record.id));
+    const session = this.ensureLive(id);
     try {
-      await this.ensureBackend(this.ensureLive(id));
+      await this.ensureBackend(session);
     } catch (error) {
-      this.appendAndPublish(record.id, "error", { message: errorMessage(error) });
+      if (!this.replaced(session)) {
+        this.appendAndPublish(record.id, "error", { message: errorMessage(error) });
+      }
       throw error;
     }
     return this.mustGet(record.id);
@@ -927,8 +933,9 @@ export class SessionManager {
             await backend.setSessionMode(mode);
           }
         } catch (error) {
-          // Before anything waits, and unless another switch came meanwhile.
-          if (this.get(id)?.mode === mode) {
+          // Before anything waits, and unless another switch came meanwhile, or the session was closed and opened again:
+          // that one's vendor was opened for the mode that is stored now.
+          if (this.get(id)?.mode === mode && !(session && this.replaced(session))) {
             store(before);
           }
           // An in-place switch explains and stops only a backend that is
@@ -1389,12 +1396,18 @@ export class SessionManager {
         session.cancelled || this.store.get(id)?.status === "closed"
           ? { stopReason: "cancelled" }
           : await backend.prompt(forVendor(params));
+      if (this.replaced(session)) {
+        return response;
+      }
       options?.beforeTurnEnded?.(response.stopReason);
       this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
       this.turnOver(id);
       ended = response.stopReason === "end_turn" ? "ok" : "stopped";
       return response;
     } catch (error) {
+      if (this.replaced(session)) {
+        throw error;
+      }
       if (
         error instanceof SessionOptionError &&
         options?.message !== undefined &&
@@ -1503,7 +1516,9 @@ export class SessionManager {
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
     session.promptLock.release();
     session.lastTurnAt = Date.now();
-    this.checksAllowed.delete(id);
+    if (!this.replaced(session)) {
+      this.checksAllowed.delete(id);
+    }
     try {
       if (this.live.get(id) !== session || this.store.get(id)?.status === "closed") {
         return;
@@ -1682,33 +1697,43 @@ export class SessionManager {
 
   /**
    * Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs, nor
-   * does a message whose vendor still starts: that start is aborted, or waited for, and what it started is closed. A
+   * does a message whose vendor still starts: that start is aborted, and waited for as long as closeOnceStarted does. A
    * phone's message is refused from the moment the close begins, while the vendor still exits. `by` is who closed
-   * it, for the questions that settles: the person at the computer when absent, nobody when null.
+   * it, for the questions that settles: the person at the computer when absent, nobody when null. A close of a session
+   * that is being closed already is that one, and ends with it.
    */
-  async close(id: SessionId, by?: Answerer | null): Promise<void> {
+  close(id: SessionId, by?: Answerer | null): Promise<void> {
+    const running = this.closing.get(id);
+    if (running) {
+      return running;
+    }
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    this.closing.set(id, promise);
+    this.closeNow(id, by)
+      .finally(() => this.closing.delete(id))
+      .then(resolve, reject);
+    return promise;
+  }
+
+  private async closeNow(id: SessionId, by?: Answerer | null): Promise<void> {
     const session = this.live.get(id);
     if (session) {
       clearTimeout(session.idleTimer);
     }
-    this.closing.add(id);
     try {
-      try {
-        this.policy.cancel(id, by);
-      } finally {
-        if (session) {
-          await this.closeVendorOf(session);
-        }
-      }
-      this.live.delete(id);
-      if (this.store.writing.withdrawAll(id) > 0) {
-        this.changed({ sessionId: id, kind: "queue" });
-      }
-      this.appendAndPublish(id, "closed", null);
-      this.setStatus(id, "closed");
+      this.policy.cancel(id, by);
     } finally {
-      this.closing.delete(id);
+      if (session) {
+        await this.closeVendorOf(session);
+      }
     }
+    this.live.delete(id);
+    this.checksAllowed.delete(id);
+    if (this.store.writing.withdrawAll(id) > 0) {
+      this.changed({ sessionId: id, kind: "queue" });
+    }
+    this.appendAndPublish(id, "closed", null);
+    this.setStatus(id, "closed");
   }
 
   /** Ends the vendor process of a session that is being closed, wherever it is: starting, running or on its way out. */
@@ -1736,6 +1761,16 @@ export class SessionManager {
   /** Whether a session was closed, or its close has begun, since `session` became its live one. A shutdown closes none. */
   private closedSince(session: LiveSession): boolean {
     return this.closing.has(session.id) || (!this.shuttingDown && this.live.get(session.id) !== session);
+  }
+
+  /**
+   * Whether the session was closed and opened again since `session` was its live one: a close does not wait for ever for
+   * a start, or for a turn of monad's own loop. The log, the status, the mode and the allowed checks are then those of
+   * the one that is there now, and what is left of this one leaves them alone.
+   */
+  private replaced(session: LiveSession): boolean {
+    const live = this.live.get(session.id);
+    return live !== undefined && live !== session;
   }
 
   /** Whether the session's row is no longer this monadd's to write: it is closed, or another live one's claim. */

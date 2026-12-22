@@ -338,3 +338,40 @@ test("in fix mode the package's own scripts run by themselves, until the agent w
     expect(left("written")).toBe(choice === "allow-once");
   }
 });
+
+test("a turn that outlasts the close of its session takes nothing from the one that is opened again, and leaves it no yes", async () => {
+  const say = (id: string) => manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "run the checks" }] });
+  const { id } = await manager.create({ cwd: repo, mode: "interactive", trust: "trusted" });
+  const stop = manager.observeQuestions((change) => {
+    if ("asked" in change) manager.answerQuestion(change.asked.key, "allow-once", { kind: "computer" });
+  });
+  const [allowed, late, over] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  agent = async (asks) => {
+    await asks(asking());
+    allowed.resolve();
+    await late.promise;
+  };
+  const first = say(id);
+  await allowed.promise;
+  await manager.close(id);
+
+  const answers: string[] = [];
+  agent = async (asks) => {
+    answers.push(await call(id, FULL)); // The yes was the closed session's.
+    await asks(asking());
+    late.resolve();
+    await over.promise;
+    answers.push(await call(id, FULL));
+  };
+  const second = say(id);
+  expect(await first).toEqual({ stopReason: "end_turn" });
+  expect(store.get(id)?.status).toBe("running");
+  over.resolve();
+  await second;
+  stop();
+  expect(answers[0]).toContain("nobody allowed this command as it is now");
+  expect(answers[1]).not.toContain("monad did not start these");
+  expect([left("build"), left("test")]).toEqual([true, true]);
+  const kinds = store.replay(id).map(({ kind }) => kind);
+  expect(kinds.slice(kinds.indexOf("closed"))).toEqual(["closed", "prompt", "permission_requested", "permission_resolved", "turn_ended"]);
+});
