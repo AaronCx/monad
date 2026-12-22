@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -159,6 +160,9 @@ test("a chat with Claude: chosen while its process sleeps, kept over a restart, 
   expect((await queue()).prompts).toMatchObject([{ id: "fourth", text: "four" }]);
   // The vendor said what it offers now as it refused.
   expect(await options(phone, id)).toEqual({ models: ["default", "opus", "haiku"], model: "sonnet", effort: "low" });
+  // In a chat's folder nothing else can have taken it away, so nobody is offered it for a start either.
+  const { models } = (await phone.machine()).json.backends[0];
+  expect(models.map((model: { id: string }) => model.id)).toEqual(["default", "opus", "haiku"]);
   expect(await options(phone, id, { model: "opus", effort: "low" })).toMatchObject({ model: "opus", effort: "low" });
   await waitFor(() => vendorRan().length === 4, "the message that waited", 60_000);
   await idle(phone, id);
@@ -200,6 +204,53 @@ test("a model that has no effort any more: the message waits, and naming the mod
   await waitFor(() => vendorRan().length === 3, "the message that waited", 60_000);
   expect(vendorRan().at(-1)?.slice(0, 2)).toEqual(["three", "opus"]);
   await idle(phone, id);
+});
+
+test("a folder's own settings decide what its sessions can run on, and nobody else's", async () => {
+  const running = await boot();
+  const phone = await pairedPhone(running);
+  const all = ["default", "opus", "sonnet", "haiku"];
+  const id = await chat(phone, { backend: "claude-acp", model: "opus" }, "one");
+  // Of such a folder, Claude Code offers only what its settings leave.
+  const folder = join(root, "small");
+  mkdirSync(join(folder, ".claude"), { recursive: true });
+  execFileSync("git", ["init", "-q", folder]);
+  writeFileSync(join(folder, ".claude", "settings.json"), JSON.stringify({ availableModels: ["haiku"] }));
+  const registered = await fetch(`http://127.0.0.1:${running.port}/v1/projects`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${running.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ path: folder }),
+  });
+  const { project } = (await registered.json()) as { project: { id: string } };
+  const start = async (promptId: string, model: string) => {
+    const body = { projectId: project.id, backend: "claude-acp", model, mode: "interactive", ownCopy: false, prompt: { id: promptId, text: promptId } };
+    return await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
+  };
+  const small = (await start("two", "haiku")).json.id as string;
+  await idle(phone, small);
+
+  expect(await options(phone, small)).toEqual({ models: ["default", "haiku"], model: "haiku" });
+  expect(await options(phone, id)).toEqual({ models: all, model: "opus" });
+  const offered = async () => (await phone.machine()).json.backends[0].models.map((model: { id: string }) => model.id);
+  expect(await offered()).toEqual(all);
+  const refused = await phone.send("PUT", `/app/v1/sessions/${small}/options`, { body: { model: "sonnet" } });
+  expect([refused.status, refused.json.error.code]).toEqual([400, "model_unavailable"]);
+  // The list for starts knows no folder, so there the vendor itself says no.
+  const start400 = await start("three", "opus");
+  expect([start400.status, start400.json.error.code]).toEqual([400, "model_unavailable"]);
+
+  // The chat has them all still, and what is known of a model's efforts is known everywhere.
+  expect(await options(phone, id, { model: "sonnet" })).toEqual({ models: all, model: "sonnet" });
+  await say(phone, id, "second", "four");
+  await waitFor(() => vendorRan().length === 3, "the chat's next message", 60_000);
+  await idle(phone, id);
+  expect(vendorRan().map(([text, model]) => [text, model])).toEqual([
+    ["one", "opus"],
+    ["two", "haiku"],
+    ["four", "sonnet"],
+  ]);
+  const { models } = (await phone.send("GET", `/app/v1/sessions/${id}/options`)).json;
+  expect(models.find((model: { id: string }) => model.id === "haiku").efforts).toEqual(["default"]);
 });
 
 test("a chat with monad's own loop: the next model has the whole conversation, also after a restart", async () => {

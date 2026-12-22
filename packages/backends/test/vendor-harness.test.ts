@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AcpClientBackend, type AcpHarness, HARNESSES, lookAtHarness, vendorSessionMeta } from "../src/index.ts";
@@ -64,11 +64,11 @@ test.skipIf(VENDOR === undefined).each([
   60_000,
 );
 
-function start(more: Record<string, string> = {}): Promise<AcpClientBackend> {
+function start(more: Record<string, string> = {}, cwd = "cwd"): Promise<AcpClientBackend> {
   return AcpClientBackend.start({
     harness: row,
     command: row.command(process.env),
-    cwd: join(root, "cwd"),
+    cwd: join(root, cwd),
     env: { ...env, PATH: process.env.PATH, ANTHROPIC_API_KEY: "test-key-for-a-loopback-api", ...more },
     stderr: "ignore",
     monadSessionId: "s",
@@ -102,6 +102,28 @@ test.skipIf(VENDOR === undefined)(
     } finally {
       await backend.close();
     }
+  },
+  60_000,
+);
+
+test.skipIf(VENDOR === undefined)(
+  "the pinned Claude Code offers only the models that the folder's settings leave, where monad has it read none of them too",
+  async () => {
+    mkdirSync(join(root, "small", ".claude"), { recursive: true });
+    writeFileSync(join(root, "small", ".claude", "settings.json"), JSON.stringify({ availableModels: ["haiku"] }));
+    const offered: string[][] = [];
+    for (const cwd of ["cwd", "small"]) {
+      const backend = await start({}, cwd);
+      try {
+        await backend.newSession();
+        offered.push(backend.offer()?.models.map(({ id }) => id) ?? []);
+      } finally {
+        await backend.close();
+      }
+    }
+    // So the list of one folder is nobody else's (SessionManager, noteOffer).
+    expect(offered[1]).toEqual(["default", "haiku"]);
+    expect(offered[0]).toEqual(expect.arrayContaining(["default", "haiku", "sonnet"]));
   },
   60_000,
 );

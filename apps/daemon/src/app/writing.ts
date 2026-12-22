@@ -111,7 +111,7 @@ export class AppWriting {
 
   /**
    * The harnesses as a phone gets them. Field by field, because the detail of an entry says paths and addresses. What
-   * Claude offers of models is what it said when it last started.
+   * Claude offers of models is what it said when it started, in any folder.
    */
   backends(): MachineBackend[] {
     return this.options.harnesses().map(({ id, name, state, harness, hint, version, models }) => ({
@@ -210,7 +210,7 @@ export class AppWriting {
     if (chat && ownCopy) {
       return no("invalid_request");
     }
-    const refused = this.offerRefusal(body);
+    const refused = this.offerRefusal(body, chat);
     if (refused) {
       return no(refused);
     }
@@ -290,7 +290,7 @@ export class AppWriting {
    * Why the backend, model or effort a start names is not one this monadd offers; undefined when it is. How a harness
    * stands is no reason: that can be old, the person may have signed in since, and the start itself says what is wrong.
    */
-  private offerRefusal(body: NewSession): AppErrorCode | undefined {
+  private offerRefusal(body: NewSession, chat: boolean): AppErrorCode | undefined {
     const offer = this.backends().find((backend) => backend.id === body.backend);
     const spec = parseBackendId(body.backend);
     if (!offer || !spec) {
@@ -304,7 +304,11 @@ export class AppWriting {
       }
       return effort === undefined ? undefined : "effort_unavailable";
     }
-    // Claude's: by what it said it offers when it last started; what it never said, its start checks.
+    // Claude's: the list is for every folder, and a folder's own settings can offer others, so there its start checks
+    // the choice. A chat's folder has none; what Claude never said it offers, its start checks there too.
+    if (!chat) {
+      return undefined;
+    }
     const known = model === undefined ? undefined : offer.models?.find((choice) => choice.id === model);
     if (model !== undefined && offer.models !== undefined && known === undefined) {
       return "model_unavailable";
@@ -433,14 +437,22 @@ export class AppWriting {
   }
 
   /**
-   * The models a session can change to, on the harness and the provider it has. Of monad's own loop only those that
-   * providers.json names for the same provider: another one would get the whole conversation, and so would the server
-   * of providers.json for a session whose id names an address of its own, which keeps its model.
+   * The models a session can change to, on the harness and the provider it has. Of Claude those that its own vendor
+   * named, because the settings of the session's folder decide too. Of monad's own loop only those that providers.json
+   * names for the same provider: another one would get the whole conversation, and so would the server of
+   * providers.json for a session whose id names an address of its own, which keeps its model.
    */
-  private modelsOf({ backend }: SessionRecord): ModelChoice[] {
+  private modelsOf({ id, backend }: SessionRecord): ModelChoice[] {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
-      return choices(this.options.store.writing.catalog(backend)) ?? [];
+      const { writing } = this.options.store;
+      const everywhere = choices(writing.catalog(backend)) ?? [];
+      // A vendor names the efforts of the model that runs, so those of the others are what any session learned of them.
+      const own = choices(writing.catalog(id))?.map((model) => {
+        const efforts = model.efforts ?? everywhere.find((each) => each.id === model.id)?.efforts;
+        return { ...model, ...(efforts === undefined ? {} : { efforts }) };
+      });
+      return own ?? everywhere;
     }
     const own = { id: spec.model, name: spec.model };
     if (spec.baseURL !== undefined) {

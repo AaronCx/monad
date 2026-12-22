@@ -121,6 +121,8 @@
  * A prompt containing "fake-agent:switch-model=<model>" switches the
  * session's model on the vendor's own, as the adapter can after a refusal or
  * a model-list refresh, and says so with config_option_update.
+ * `availableModels` in the .claude/settings.json of the session's folder leaves
+ * only those and "default", in every mode, as the adapter does.
  * --drop-model=<model> offers that one no more, and
  * "fake-agent:drop-model=<model>" drops it while the vendor runs, and says
  * so the same way.
@@ -147,7 +149,7 @@
  *                  tests read which vendor process saw what, also in a
  *                  session folder that is a git repository.
  */
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   agent,
@@ -209,7 +211,17 @@ function log(entry: Record<string, unknown>): void {
 log({ method: "start", cwd: process.cwd(), env: Object.keys(process.env).sort() });
 
 const dropped = new Set([flagValue("drop-model")]);
-const models = () => ["default", "opus", "sonnet", "haiku"].filter((model) => !dropped.has(model));
+/** The models that the settings of a session's folder leave, where they name any. */
+function allowedModels(sessionId: string): string[] | undefined {
+  const file = join(cwdBySession.get(sessionId) ?? "", ".claude", "settings.json");
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { availableModels?: string[] }).availableModels : undefined;
+}
+const models = (sessionId: string) => {
+  const allowed = allowedModels(sessionId);
+  return ["default", "opus", "sonnet", "haiku"].filter(
+    (model) => !dropped.has(model) && (model === "default" || (allowed?.includes(model) ?? true)),
+  );
+};
 let noEffort = false;
 const efforts = (model: string) => (noEffort ? [] : model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
 /** Each session's model and effort. */
@@ -229,7 +241,7 @@ function configOptions(sessionId: string) {
         type: "select" as const,
         category: "model" as const,
         currentValue: config.model,
-        options: models().map((value) => ({ value, name: value === "default" ? "Default" : value[0]?.toUpperCase() + value.slice(1) })),
+        options: models(sessionId).map((value) => ({ value, name: value === "default" ? "Default" : value[0]?.toUpperCase() + value.slice(1) })),
       },
       {
         id: "effort",
@@ -900,7 +912,7 @@ const app = agent({ name: "fake-agent" })
       process.exit(3);
     }
     const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
-    const offered = configId === "model" ? models() : configId === "effort" ? efforts(config.model) : [];
+    const offered = configId === "model" ? models(sessionId) : configId === "effort" ? efforts(config.model) : [];
     if (noConfigOptions || typeof value !== "string" || !offered.includes(value)) {
       throw RequestError.invalidParams(undefined, `Invalid value for ${configId}: ${String(value)}`);
     }
@@ -985,7 +997,7 @@ const app = agent({ name: "fake-agent" })
     const drop = /fake-agent:drop-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
     dropped.add(drop);
     const switchTo = drop ? "default" : /fake-agent:switch-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
-    if (switchTo !== undefined && models().includes(switchTo)) {
+    if (switchTo !== undefined && models(ctx.params.sessionId).includes(switchTo)) {
       configBySession.set(ctx.params.sessionId, { model: switchTo, effort: "default" });
       const { configOptions: options } = configOptions(ctx.params.sessionId);
       if (options !== undefined) {

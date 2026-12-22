@@ -577,9 +577,13 @@ one it does not take, stops the start (`SessionOptionError`), never replaced by 
 every prompt where the vendor changed them on its own (`config_option_update`, after a refusal or a change of its
 list of models), which sends nothing when it did not: the model shown is the one that runs, and a value the vendor
 no longer offers fails that turn with its reason. Within a turn the vendor can still switch; the next prompt sets it
-back. What the vendor offers is
-kept in `backend_catalog` and is the machine's list of Claude's models (`backends[].models`, the efforts of each
-model the vendor named while it was current). A native session runs the model of its id and has no effort; a start
+back. What the vendor offers is kept in `backend_catalog`, twice, because the settings of a folder decide too:
+`availableModels` in a repository's `.claude/settings.json` leaves out every other model there, in each of monad's
+modes. Under the session's id it is what this session can change to. Under the backend's id it is the machine's list of
+Claude's models for a start in any folder (`backends[].models`, the efforts of each model the vendor named while it
+was current). A chat, whose folder has no settings, replaces that list. Any other session only adds to it, so a
+repository takes no model from the others; a model that is gone for good leaves the list with the next chat. A start in
+a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native session runs the model of its id and has no effort; a start
 that names another is refused.
 
 **Another model or effort in a session** (capability `options-v1`). `GET .../options` answers
@@ -589,8 +593,8 @@ one or both, each a string, and answers the same, whole. What is not named stays
 other field is `invalid_request`: there is no field for the harness, the provider, the mode or the folder, so no request
 can name one, and `SessionManager.setOptions` checks once more that the harness, the provider and its address stay.
 
-- *What is offered.* For Claude, what it said last (`backend_catalog`): when it started, and since then whenever it told of
-  a change. For monad's own loop, its own model and those that `providers.json` names now for the same provider entry.
+- *What is offered.* For Claude, what it said last in this session (`backend_catalog`): when it started, and since then
+  whenever it told of a change. For monad's own loop, its own model and those that `providers.json` names now for the same provider entry.
   Another provider would get the whole conversation, which nobody agreed to when the session started. A native session whose id names an
   address of its own keeps its model for the same reason. Anything else is `model_unavailable`, also the model that a
   session has already, once it is not offered any more. The answer still names it as `model`, and `models` does not have it.

@@ -192,7 +192,8 @@ describe("Claude's model and effort", () => {
     const store = fileStore(dir);
     const first = setup(dir, store);
     const { id } = await first.manager.create({ cwd: dir, model: "opus" });
-    const models = () => (store.writing.catalog("claude-acp") as { models: Array<{ id: string }> }).models.map((model) => model.id);
+    const listed = (key: string) => (store.writing.catalog(key) as { models: Array<{ id: string }> }).models.map((model) => model.id);
+    const models = () => listed(id);
     const refused = async (manager: SessionManager, promptId: string) => {
       const failed = Promise.withResolvers<unknown>();
       const watch = manager.watch(id, store.newestSeq(id), ({ kind, payload }) => {
@@ -221,6 +222,8 @@ describe("Claude's model and effort", () => {
         'the vendor does not offer model "opus" (offered: default, sonnet, haiku). The message waits: choose another model, and it is sent.',
       refused: "model",
     });
+    // Another folder may have it still, so the list for starts keeps it.
+    expect(listed("claude-acp")).toEqual(["default", "opus", "sonnet", "haiku"]);
     await goesOn(first.manager, "sonnet");
     await first.manager.shutdown();
 

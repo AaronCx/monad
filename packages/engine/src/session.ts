@@ -261,8 +261,9 @@ export interface BackendHooks {
    */
   replayLog(): EventRecord[];
   /**
-   * What the backend offers, as it said when it started (Claude's models and efforts): kept for the phone's list
-   * of what a session can be started with. Optional, and never a reason for a start to fail.
+   * What the backend offers, as it said when it started (Claude's models and efforts): kept for what this session can
+   * change to, and for the phone's list of what a session can be started with. Optional, and never a reason for a
+   * start to fail.
    */
   noteOffer?(offer: BackendOffer): void;
 }
@@ -2127,14 +2128,22 @@ export class SessionManager {
         replayLog: () => this.store.replayKinds(id, ["prompt", "update"]),
         noteOffer: (offer) => {
           try {
+            const { writing } = this.store;
+            // The folder's own settings can leave models out, or add some, so what this session can change to is its own.
+            writing.setCatalog(id, offer);
             // A vendor names the efforts of its current model only, none too: those of the others are kept from before.
-            const before = this.store.writing.catalog(record.backend) as BackendOffer | undefined;
-            const known = new Map((Array.isArray(before?.models) ? before.models : []).map((model) => [model.id, model.efforts]));
+            const before = writing.catalog(record.backend) as BackendOffer | undefined;
+            const known = Array.isArray(before?.models) ? before.models : [];
             const models = offer.models.map((model) => {
-              const efforts = model.efforts ?? known.get(model.id);
+              const efforts = model.efforts ?? known.find((each) => each.id === model.id)?.efforts;
               return efforts === undefined ? model : { ...model, efforts };
             });
-            this.store.writing.setCatalog(record.backend, { models });
+            // The list for starts is for every folder. A chat's has no settings, so what is not offered there is gone.
+            // Any other session takes no model off the list, and leaves its order.
+            const chat = writing.origin(id)?.kind === "chat";
+            const added = models.filter((model) => !known.some((each) => each.id === model.id));
+            const kept = known.map((each) => models.find((model) => model.id === each.id) ?? each);
+            writing.setCatalog(record.backend, { models: chat ? models : [...kept, ...added] });
           } catch {
             // Only the phone's list of models misses it.
           }

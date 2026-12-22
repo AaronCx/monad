@@ -271,6 +271,24 @@ describe("starting a session", () => {
     expect(long.json.error.code).toBe("invalid_request");
   });
 
+  test("takes a model that the list does not have where the folder's own settings can offer it, and the vendor decides", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const models = [{ id: "opus", name: "Opus", efforts: ["low"] }];
+    s.store.writing.setCatalog("claude-acp", { models });
+    const choice = { model: "of-this-folder", effort: "max" };
+    for (const [index, where] of [{ projectId: project.id }, { projectId: project.id, mode: "fix", ownCopy: true }].entries()) {
+      const { status, json } = await start(phone, newSession({ id: `there-${index}`, text: "yes" }, { ...where, ...choice }));
+      expect([status, json.model, json.effort]).toEqual([200, "of-this-folder", "max"]);
+    }
+    const refused = await start(phone, newSession({ id: "refused", text: "no" }, { projectId: project.id, model: "refused-by-vendor" }));
+    expect([refused.status, refused.json.error.code]).toEqual([400, "model_unavailable"]);
+    // A chat has a folder of monad's own, without settings.
+    const chat = await start(phone, newSession({ id: "chat", text: "no" }, choice));
+    expect([chat.status, chat.json.error.code]).toEqual([400, "model_unavailable"]);
+  });
+
   test("the same start ten times at once makes one session, and once more after a restart gives it back", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
