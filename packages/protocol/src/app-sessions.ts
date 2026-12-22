@@ -148,7 +148,7 @@ export const AppSearchHitSchema = z.strictObject({
 });
 export type AppSearchHit = z.infer<typeof AppSearchHitSchema>;
 
-/** GET /app/v1/search. */
+/** Answer of POST /app/v1/search. */
 export const SearchResponseSchema = z.strictObject({ hits: z.array(AppSearchHitSchema) });
 export type SearchResponse = z.infer<typeof SearchResponseSchema>;
 
@@ -211,13 +211,6 @@ export const EventsQuerySchema = z
     error: "limit is for a page, with before",
   });
 export type EventsQuery = z.infer<typeof EventsQuerySchema>;
-
-/** GET /app/v1/search?q=&limit=. */
-export const SearchQuerySchema = z.strictObject({
-  q: z.string().max(SEARCH_QUERY_MAX),
-  limit: countOf(SEARCH_MAX).optional(),
-});
-export type SearchQuery = z.infer<typeof SearchQuerySchema>;
 
 /** A route's query without parameters: anything there is refused. */
 export const NoQuerySchema = z.strictObject({});

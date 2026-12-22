@@ -44,7 +44,6 @@ import {
   ProofSchema,
   type ProofPairingLink,
   pairingCommit,
-  parsePairingLink,
   parseProofPairingLink,
   parseStreamProofEvent,
   phoneExchange,
@@ -83,6 +82,7 @@ import { privateKeyObject, proofVectors, type Refusal, signerFromFile, testKey, 
 
 const file = readFileSync(VECTORS_FILE, "utf8");
 const vectors = JSON.parse(file).proof as ReturnType<typeof proofVectors>;
+const fileKeys = JSON.parse(file).publicKeys as { invalid: Array<{ value: string }> };
 const { testKeys: keys } = vectors;
 
 const bytes = (text: string): Uint8Array => fromBase64Url(text) as Uint8Array;
@@ -801,9 +801,8 @@ describe("the pairing link", () => {
     }
   });
 
-  test("is not taken for the link of before, and is not made of fields that do not read back", () => {
-    const { name: _, link, ...fields } = vectors.links[0] as (typeof vectors.links)[number];
-    expect(parsePairingLink(link)).toBeUndefined();
+  test("is not made of fields that do not read back", () => {
+    const { name: _, link: __, ...fields } = vectors.links[0] as (typeof vectors.links)[number];
     for (const change of [{ address: "https://[::1]:7443" }, { address: "https://1:7443" }, { secret: "short" }, { agreeKey: fields.signKey }, { signKey: "x" }]) {
       expect(() => proofPairingLink({ ...fields, ...change })).toThrow();
     }
@@ -899,8 +898,17 @@ describe("JSON", () => {
     for (const field of Object.keys(pair)) {
       expect(ProofPairRequestSchema.safeParse({ ...pair, [field]: undefined }).success).toBe(false);
     }
-    expect(ProofPairRequestSchema.safeParse({ ...pair, admin: true }).success).toBe(false);
-    expect(ProofPairRequestSchema.safeParse({ ...pair, pairingId: pair.pairingId.toUpperCase() }).success).toBe(false);
+    expect(ProofPairRequestSchema.parse({ ...pair, name: "  Test   phone " }).name).toBe("Test phone");
+    for (const wrong of [
+      { admin: true },
+      { pairingId: pair.pairingId.toUpperCase() },
+      { keyKind: "hardware" },
+      { approvalKey: fileKeys.invalid[0]?.value },
+      { requestKey: fileKeys.invalid[0]?.value },
+      { secret: toBase64Url(new Uint8Array(16)) },
+    ]) {
+      expect({ wrong, ok: ProofPairRequestSchema.safeParse({ ...pair, ...wrong }).success }).toEqual({ wrong, ok: false });
+    }
     // One of the machine's own keys in it has a right form; monadd asks this before it computes the digits.
     const { signKey, agreeKey } = vectors.links[0] as ProofPairingLink;
     const { approvalKey, requestKey } = pair;

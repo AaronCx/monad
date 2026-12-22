@@ -649,7 +649,7 @@ export type ProofPairTokenRequest = z.infer<typeof ProofPairTokenRequestSchema>;
 /**
  * Its answer: "waiting" until the person typed the six digits; then "confirmed" with a nonce for the approval key, a new
  * one each time; and "paired" once a request with that key's signature made the device. The phone goes by "confirmed"
- * only after the computer's four digits were typed on it. There is no token any more.
+ * only after the computer's four digits were typed on it.
  */
 export const ProofPairTokenResponseSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("waiting") }),
@@ -658,7 +658,7 @@ export const ProofPairTokenResponseSchema = z.discriminatedUnion("status", [
 ]);
 export type ProofPairTokenResponse = z.infer<typeof ProofPairTokenResponseSchema>;
 
-/** Body of POST /app/v1/search, which replaces the GET: a path is not sealed, and a search is text. */
+/** Body of POST /app/v1/search. It is no GET, because a path is not sealed, and a search is text. */
 export const AppSearchRequestSchema = z.strictObject({
   q: z.string().max(SEARCH_QUERY_MAX),
   limit: z.int().min(1).max(SEARCH_MAX).optional(),
