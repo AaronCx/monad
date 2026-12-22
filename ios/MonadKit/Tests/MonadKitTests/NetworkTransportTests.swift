@@ -472,6 +472,28 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         #expect(paths == ["/known"])
     }
 
+    /// The proof of an answer fits its own request only, so one from before is of no use. A cookie would tell a stranger who asks.
+    @Test(.timeLimit(.minutes(1))) func everyRequestGetsAnAnswerOfItsOwn() async throws {
+        let count = Mutex(0)
+        let server = try Server { _, connection in
+            let number = count.withLock { $0 += 1; return $0 }
+            let keeps = "Cache-Control: max-age=600\r\nSet-Cookie: who=me; Max-Age=600\r\n"
+            send("HTTP/1.1 200 OK\r\n\(signed)\(keeps)Content-Length: 1\r\n\r\n\(number)", connection)
+        }
+        defer { server.stop() }
+        let request = URLRequest(url: try await server.start())
+        for checksHead in [false, true] {
+            let transport = NetworkTransport(checksHead: checksHead)
+            let before = server.requests.count
+            var answers: [String] = []
+            for _ in 0..<3 { answers.append(String(decoding: try await transport.send(request).0, as: UTF8.self)) }
+            #expect(answers == (1...3).map { String(before + $0) })
+            transport.close()
+        }
+        #expect(server.requests.count == 6)
+        #expect(!server.requests.contains { $0.lowercased().contains("\r\ncookie:") })
+    }
+
     @Test func howLongItWaitsGoesByTheBody() {
         var request = URLRequest(url: URL(string: "https://monad.example:7443/app/v1/projects")!, timeoutInterval: 7)
         let transport = NetworkTransport(checksHead: true)
