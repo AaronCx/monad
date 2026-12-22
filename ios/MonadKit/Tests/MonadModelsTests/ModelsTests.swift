@@ -1266,13 +1266,55 @@ private struct SlowKey: DeviceKey {
     @Test func aQuestionThatCannotBeReadIsSaid() async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
-        #expect(app.nothingWaits == "Nothing waits for you." && app.unreadableQuestions == nil)
-        await between.next("GET /permissions", .says(200, #"{"questions":[{"key":"k","card":7}]}"#))
-        await machine.refresh()
         let words = "Studio asks something that this version of the app cannot read. Look at the computer."
+        #expect(app.nothingWaits == "Nothing waits for you." && app.unreadableQuestions == nil)
+        await between.next("GET /permissions", .says(200, #"{"questions":[{"key":"k","card":7},{"card":7}]}"#))
+        await machine.refresh()
         #expect(app.nothingWaits == words && app.unreadableQuestions == words)
         await machine.refresh()
         #expect(app.nothingWaits == "Nothing waits for you." && app.unreadableQuestions == nil)
+        // As news, until it is answered there.
+        await studio.say("question", ["key": "k", "card": 7])
+        await studio.say("question", ["key": "l", "card": 7])
+        try await eventually("said") { app.unreadableQuestions == words }
+        await studio.say("question-settled", ["key": "k", "by": "computer"])
+        await studio.say("question-settled", ["key": "other", "by": "computer"])
+        await studio.say("question", ["key": "m", "card": 7])
+        await studio.say("question-settled", ["key": "m", "by": "computer"])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(app.unreadableQuestions == words)
+        await studio.say("question-settled", ["key": "l", "by": "computer"])
+        try await eventually("nothing more") { app.unreadableQuestions == nil && app.nothingWaits == "Nothing waits for you." }
+        await app.end()
+    }
+
+    /// The list was written before the computer asked.
+    @Test func aQuestionThatCannotBeReadAndComesWithTheListIsKept() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        await studio.hold("/permissions")
+        let refreshing = Task { await app.machines[0].refresh() }
+        try await eventually("held") { await studio.isHolding }
+        await studio.say("question", ["key": "k", "card": 7])
+        try await eventually("said") { app.unreadableQuestions != nil }
+        await studio.letGo()
+        await refreshing.value
+        #expect(app.unreadableQuestions != nil && app.nothingWaits != "Nothing waits for you.")
+        await app.end()
+    }
+
+    /// Nobody knows then whether it still asks, and that is said instead.
+    @Test(arguments: [false, true]) func aComputerThatIsAwayAsksNothingUnreadable(isRefused: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        await studio.say("question", ["key": "k", "card": 7])
+        try await eventually("said") { app.unreadableQuestions != nil }
+        for request in ["GET /stream", "GET /machine"] {
+            for _ in 0..<500 { await between.next(request, isRefused ? .says(401, "") : .lost) }
+        }
+        await studio.hangUp()
+        try await eventually("away") { !machine.reach.isHopeful }
+        #expect(app.unreadableQuestions == nil && app.nothingWaits == "Studio cannot be reached, so a question can still wait there.")
         await app.end()
     }
 

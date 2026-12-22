@@ -239,7 +239,7 @@ public final class AppModel {
 
     /// Somebody has to look at the computer for these.
     public var unreadableQuestions: String? {
-        let asking = machines.filter { $0.unreadableQuestions > 0 }.map(\.name)
+        let asking = machines.filter { $0.reach.isHopeful && !$0.unreadableQuestions.isEmpty }.map(\.name)
         if asking.isEmpty { return nil }
         let names = asking.formatted(.list(type: .and).locale(Locale(identifier: "en")))
         return "\(names) \(asking.count == 1 ? "asks" : "ask") something that this version of the app cannot read. Look at the computer."

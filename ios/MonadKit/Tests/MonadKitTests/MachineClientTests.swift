@@ -714,9 +714,9 @@ final class Counter: Transport, @unchecked Sendable {
         let page = try await client(Counter((200, sessions))).sessions()
         #expect(page.sessions.map(\.title) == ["t", "cut \u{FFFD}"])
         #expect(page.unreadable == 1)
-        let questions = #"{"questions":[{"key":1},{"key":"q","sessionId":"s","seq":1,"askedAt":"","card":"{}"}]}"#
+        let questions = #"{"questions":[{"key":1},{"key":"new","card":7},{"key":"q","sessionId":"s","seq":1,"askedAt":"","card":"{}"}]}"#
         let list = try await client(Counter((200, questions))).questions()
-        #expect((list.questions.map(\.key), list.unreadable) == (["q"], 1))
+        #expect(list.questions.map(\.key) == ["q"] && list.unreadable == ["", "new"])
     }
 
     @Test func noTextHasTheToken() throws {

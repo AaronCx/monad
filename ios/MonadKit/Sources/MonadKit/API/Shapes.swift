@@ -193,14 +193,26 @@ public struct PromptReceipt: Codable, Hashable, Sendable {
 /// The questions of a machine that wait for a person.
 public struct QuestionList: Decodable, Hashable, Sendable {
     public var questions: [Question]
-    /// Questions that this version of the app cannot read. Someone has to look at the computer for them.
-    public var unreadable: Int
+    /// The keys of questions that this version of the app cannot read, and an empty one where not even that can be read.
+    /// Someone has to look at the computer for them.
+    public var unreadable: Set<String>
 
     private enum Key: CodingKey { case questions }
 
     public init(from decoder: any Decoder) throws {
-        let list = try decoder.container(keyedBy: Key.self).decode(Lenient<Question>.self, forKey: .questions)
-        (questions, unreadable) = (list.items, list.unreadable)
+        let fields = try decoder.container(keyedBy: Key.self)
+        let list = try fields.decode(Lenient<Question>.self, forKey: .questions)
+        (questions, unreadable) = (list.items, [])
+        if list.unreadable > 0 {
+            unreadable = Set(try fields.decode([Named].self, forKey: .questions).map(\.key)).subtracting(list.items.map(\.key))
+        }
+    }
+
+    /// The key alone.
+    struct Named: Decodable {
+        var key = ""
+        private enum Key: CodingKey { case key }
+        init(from decoder: any Decoder) throws { key = (try? decoder.container(keyedBy: Key.self).decode(String.self, forKey: .key)) ?? "" }
     }
 }
 
@@ -433,6 +445,8 @@ public enum MachineEvent: Equatable, Sendable {
     /// computer does not say. What the messages say comes only from the session GET.
     case queue(sessionId: String, held: Bool?, count: Int?)
     case question(Question)
+    /// One that this version of the app cannot read.
+    case unreadableQuestion(key: String)
     case questionSettled(key: String, by: String?)
     case other(name: String)
 
@@ -449,6 +463,7 @@ public enum MachineEvent: Equatable, Sendable {
         case "queue":
             let queue = try read(QueueChange.self)
             self = .queue(sessionId: queue.sessionId, held: queue.held, count: queue.prompts?.count)
+        case "question" where (try? read(Question.self)) == nil: self = .unreadableQuestion(key: try read(QuestionList.Named.self).key)
         case "question": self = .question(try read(Question.self))
         case "question-settled":
             let settled = try read(Settled.self)

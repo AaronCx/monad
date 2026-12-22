@@ -107,6 +107,11 @@ public actor FakeMachine: Transport {
 
     private var held: (path: String, go: [CheckedContinuation<Void, Never>])?
 
+    /// News as a newer computer could write them.
+    public func say(_ name: String, _ fields: JSONValue) {
+        for out in watchers.values { out.yield(frame(name, fields)) }
+    }
+
     /// Answers to this path are made and then kept back, as on a slow line.
     public func hold(_ path: String) { held = (path, []) }
     public var isHolding: Bool { held?.go.isEmpty == false }

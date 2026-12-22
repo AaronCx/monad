@@ -79,9 +79,8 @@ public final class MachineModel: Identifiable {
     /// The computer gave its list of them since the app came on screen, and was not asked for it in vain since. A short break
     /// of the line changes nothing.
     private(set) var knowsQuestions = false
-    /// How many it asks that this version of the app cannot read. News that one was answered do not say that it was one of these,
-    /// so they count until the list is read again.
-    private(set) var unreadableQuestions = 0
+    /// The keys of those that this version of the app cannot read.
+    private(set) var unreadableQuestions: Set<String> = []
     public private(set) var info: MachineInfo?
     public private(set) var projects: [Project] = []
     public private(set) var hasMore = false
@@ -240,10 +239,7 @@ public final class MachineModel: Identifiable {
                     machineFeedOpen = true
                 }
             case .event(let event):
-                guard let event = try? MachineEvent(event) else {
-                    if event.name == "question" { unreadableQuestions += 1 }
-                    continue
-                }
+                guard let event = try? MachineEvent(event) else { continue }
                 await take(event)
             case .lost(let failure, _), .ended(let failure):
                 streamClosed()
@@ -271,7 +267,7 @@ public final class MachineModel: Identifiable {
             accessGeneration = UUID()
             mixedGeneration = UUID()
             reach = .unpaired
-            questions = []
+            (questions, unreadableQuestions) = ([], [])
             lastSettlement = nil
             notice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(.unpaired, name))" : nil
             outstandingAnswers = 0
@@ -376,7 +372,7 @@ public final class MachineModel: Identifiable {
             drop(gone)
             questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             knowsQuestions = true
-            unreadableQuestions = list?.unreadable ?? 0
+            unreadableQuestions = list?.unreadable ?? []
             // Without its stream nothing would come after this, so then it is not said to be online.
             if isStreamOpen || !isOn { found() }
             (refreshing, isReading) = (nil, false)
@@ -517,7 +513,10 @@ public final class MachineModel: Identifiable {
             questions.removeAll { $0.key == question.key }
             questions.append(question)
             questions.sort { $0.seq < $1.seq }
+        case .unreadableQuestion(let key):
+            unreadableQuestions.insert(key)
         case .questionSettled(let key, let by):
+            unreadableQuestions.remove(key)
             if let question = questions.first(where: { $0.key == key }) {
                 lastSettlement = (identity(question), by)
             }
