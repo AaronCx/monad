@@ -251,7 +251,8 @@ every request:
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
 - `GET /v1/harness` (decision record 0016): what sessions can run on here, how each stands (`ready`, `not_signed_in`,
   `not_installed`, `unreachable`, `unknown`) and why, after a new look at each. `monad harness` prints it. A paired
-  phone gets the same list in `GET /app/v1/machine`, as it was last seen and without paths and addresses.
+  phone gets the same list in `GET /app/v1/machine`, as it was last seen and without the reasons, which have paths,
+  addresses and the names of models that cannot run.
 - `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
   derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
   `session/list` over ACP carries the title in `SessionInfo.title`.

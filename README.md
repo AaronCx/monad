@@ -47,8 +47,10 @@ sessions work without the Claude adapter.
 
 Run `monad harness` to see what sessions can run on here: Claude Code, and each model that
 `~/.monad/providers.json` names for monad's [own loop](#the-native-loop). It says whether Claude Code
-is installed and signed in, whether a model has the key or address it needs and whether a local model
+is installed and signed in, which models lack the key or address they need and whether a local model
 server listens, and prints the command or the reason for what is missing. It starts Claude Code to ask, and costs no model request.
+A paired phone gets the same list without the names of models that cannot run. A name that looks like an API key is
+offered to no phone and not printed: a key goes under `providers`.
 
 ## Start a coding session
 

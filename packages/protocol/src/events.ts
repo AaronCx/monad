@@ -148,7 +148,10 @@ export const OptionRefusedPayloadSchema = ErrorPayloadSchema.extend({
   refused: z.enum(["model", "effort"]),
   /** The message's id. */
   promptId: z.string(),
-  /** What sends it: another choice alone, or a signed message too. Absent when it goes on by itself. */
+  /**
+   * What sends it, as it was at that moment: another choice alone, or a signed message too. Absent when another choice
+   * was made already. An app reads the session's mode, and whether its queue is held, beside it.
+   */
   waits: z.enum(["choice", "message"]).optional(),
 });
 export type OptionRefusedPayload = z.infer<typeof OptionRefusedPayloadSchema>;

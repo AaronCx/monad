@@ -574,7 +574,12 @@ phone reads, so a request that nobody had approved could stop any work, and ever
 came. `POST .../close {}` is refused (`not_writable`) where the phone may not write; closing a closed session changes
 nothing. A close refuses messages (`session_closed`) from the moment it begins, while the vendor still exits, and a
 turn that ends after it leaves the session closed. A vendor that still starts for a message, or is opened again for one,
-is ended as well before the close is answered, and that message is sent to none: its turn ends with an error. It answers
+is ended as well, and that message is sent to none. The close waits for such a start at most 10 seconds. Then it is
+answered all the same, and a vendor that comes later is ended as it comes, without a message. The turn that waited ends
+with an error, or with `turn_ended` and `cancelled` where its vendor had started in that very moment or another monadd
+closed the session. After those 10 seconds its end can stand behind `closed` in the log, and once the computer has
+opened the session again it is not written at all: nothing that is left of the closed one touches the log, the status,
+the mode or the allowed checks of the one that came after it. A second close while one runs is that one. A close answers
 the summary too.
 
 **Model and effort.** Kept on the record (`sessions.model`, `sessions.effort`) and set again at every start and wake
@@ -592,7 +597,8 @@ was current). A chat, whose folder has no settings, replaces that list. Any othe
 it, so a repository takes no model from the others; a model that is gone for good leaves the list with the next chat. A
 session that is not trusted, such as the review of a pull request, puts no model on the list and changes no name there,
 because its folder's settings can call a model anything (`availableModels`, `modelOverrides`): it only teaches the efforts
-of a model whose efforts nobody knew yet, and without a list it makes none. A start in
+of a model whose efforts nobody knew yet, never that a model has none, and without a list it makes none. It teaches at
+all because a copy that the phone starts in is not trusted either, and that is where most of its sessions run. A start in
 a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native
 session runs the model of its id and has no effort; a start that names another is refused.
 
@@ -638,7 +644,11 @@ the file anew, so one that the owner has changed there since holds from then on 
   An error event says the vendor's reason and what to do, and in the same transaction the message goes back to the front
   of the queue, which is held. For an app the event has `"refused":"model"` or `"effort"`, the message's id as
   `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a signed message too
-  (fix mode). It says what held at that moment. Without `"waits"` the message goes on by itself. Choosing another model sends it, and for
+  (fix mode). Without `"waits"` another choice was made meanwhile and the message goes on by itself, unless the phone may
+  not write there any more, where it stays held, or was revoked, where it is taken back. `"waits"` says what held at that
+  moment, which can be over at once: a switch of the mode that waited for this very start ends after it, one that fails
+  takes the mode back, and a choice made through another monadd sends nothing. So an app reads the session's `mode`, and
+  whether its queue is `held`, beside it. Choosing another model sends the message, and for
   a refused effort another effort does too; in fix mode a signed message is needed too, since the change is
   not signed, and the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`,
   of which the vendor got the second. Until it starts again a repeat of the message answers `queued`, and it can be
