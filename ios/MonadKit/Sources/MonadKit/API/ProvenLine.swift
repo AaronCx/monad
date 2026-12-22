@@ -117,10 +117,8 @@ struct ProvenLine: Sendable, KeptFromLogs {
             // A proof has 13 digits for it, and the computer would refuse so wrong a time anyway.
             throw .refused(status: 0, code: "clock_differs", message: "The clocks of this device and this computer differ too much.")
         }
-        let address = identity.computer.address + target
         guard let sealed = SealedRequest(method, target, body: body ?? Data(), to: identity.computer, from: identity.subject.id, door: door, now: now),
-            // Written in another way it would be another target there.
-            let url = URL(string: address), url.absoluteString.utf8.elementsEqual(address.utf8)
+            let url = Self.url(identity.computer.address + target)
         else { throw Self.unsendable }
         let bodySha256 = SHA256.hex(sealed.sentBody)
         let proven = RequestProofFields(
@@ -149,6 +147,13 @@ struct ProvenLine: Sendable, KeptFromLogs {
             request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         }
         return (request, sealed)
+    }
+
+    /// Nil when `URL` writes it in another way, which would be another target there. The form of a target leaves all of that out already,
+    /// so no target gets nil today. It is for a system that writes one of them in a way of its own.
+    static func url(_ address: String) -> URL? {
+        guard let url = URL(string: address), url.absoluteString.utf8.elementsEqual(address.utf8) else { return nil }
+        return url
     }
 
     /// A fault of this app. Nothing went out, so nobody has to wonder whether it arrived.

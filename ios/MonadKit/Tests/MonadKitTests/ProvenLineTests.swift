@@ -94,6 +94,27 @@ private typealias Turns = Studio.Turns
         #expect(studio.opened.map(\.asked.fields.request.target) == [target])
     }
 
+    /// What was signed goes behind the address as it is, so a URL that writes it in another way is none.
+    @Test func aURLIsTheTextThatWasSigned() throws {
+        for target in ["/a b", "/\u{E9}", "/[", "/%zz", "/a?b=\u{FC}", "/a?b=[", "/a|b", "/%"] {
+            let address = Studio.address + target
+            // It would go out, and be another target there.
+            #expect(URL(string: address).map { $0.absoluteString != address } == true, "\(target)")
+            #expect(ProvenLine.url(address) == nil, "\(target)")
+        }
+        // No target is among those, whatever byte is in its path, in a name or in a value. Each byte has one spelling there.
+        var count = 0
+        for byte in UInt8.min...UInt8.max {
+            for text in [String(UnicodeScalar(byte)), String(format: "%%%02X", byte)] {
+                let target = "/app/\(text)a/a\(text)?\(text)a=a\(text)"
+                guard ProofForm.isTarget(target) else { continue }
+                count += 1
+                #expect(ProvenLine.url(Studio.address + target) != nil, "\(target)")
+            }
+        }
+        #expect(count == 256)
+    }
+
     @Test func nothingIsSentThatCannotBeSigned() async throws {
         let studio = Studio()
         let none = MachineFailure.refused(status: 0, code: "invalid_request", message: "This app made a request that cannot be sent.")
