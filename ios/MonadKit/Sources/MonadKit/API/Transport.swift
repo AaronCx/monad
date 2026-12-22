@@ -156,6 +156,8 @@ final class BodyBuffer: Sendable {
         var room: Int
         /// Whether whatever is taken makes room again. If not, `room` is for all that may come.
         var makesRoom: Bool
+        /// So many bytes of an answer have not come yet. Less than 0 when its head did not say how many there are.
+        var missing = -1
         var end: End?
         var reader: CheckedContinuation<Void, Never>?
 
@@ -171,9 +173,10 @@ final class BodyBuffer: Sendable {
         self.isStream = isStream
     }
 
-    /// Whoever asked for a stream got one answer, which has a limit as a whole. Said before anything of it came.
-    func becomesAnswer(upTo room: Int) {
-        change { ($0.room, $0.makesRoom) = (room, false) }
+    /// Whoever asked for a stream got one answer, which has a limit as a whole. Said before anything of it came, with the length
+    /// that its head names, or -1.
+    func becomesAnswer(upTo room: Int, length: Int) {
+        change { ($0.room, $0.makesRoom, $0.missing) = (room, false, length) }
     }
 
     /// False when there is no room for it. That ends it, and what is here already can still be read.
@@ -185,14 +188,19 @@ final class BodyBuffer: Sendable {
                 return false
             }
             state.room -= data.count
+            state.missing -= data.count
             state.bytes.append(data)
             return true
         }
     }
 
-    /// Only the first end counts.
+    /// Only the first end counts. An answer is whole with its last byte, however its request ends: that goes on until all of its
+    /// own body is out, and until then somebody can leave or the time can be over.
     func end(_ end: End) {
-        change { $0.end = $0.end ?? end }
+        change { state in
+            guard state.end == nil else { return }
+            state.end = state.missing == 0 ? .whole : end
+        }
     }
 
     /// Whether all of it came, also when nobody reads it any more.
@@ -284,7 +292,7 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
         }
         if let largestAnswer {
             switch AnswerHead(http, toStream: opening.body.isStream, largest: largestAnswer) {
-            case .answer: opening.body.becomesAnswer(upTo: largestAnswer)
+            case .answer: opening.body.becomesAnswer(upTo: largestAnswer, length: Int(http.expectedContentLength))
             case .stream: break
             case .no:
                 // Its status goes on, and its words do not.

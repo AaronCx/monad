@@ -15,11 +15,14 @@ private final class Server: @unchecked Sendable {
     let closings: AsyncStream<Void>
     private let closed: AsyncStream<Void>.Continuation
     private let answer: @Sendable (_ path: String, NWConnection) -> Void
+    /// So much of a body it takes before it answers, and then nothing more, so a large one never gets out whole. Nil: it takes all.
+    private let bodyTaken: Int?
 
     var requests: [String] { lock.withLock { heads } }
 
-    init(_ answer: @escaping @Sendable (String, NWConnection) -> Void) throws {
+    init(bodyTaken: Int? = nil, _ answer: @escaping @Sendable (String, NWConnection) -> Void) throws {
         self.answer = answer
+        self.bodyTaken = bodyTaken
         (closings, closed) = AsyncStream.makeStream()
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -52,7 +55,12 @@ private final class Server: @unchecked Sendable {
             }
             let head = String(decoding: data, as: UTF8.self)
             lock.withLock { heads.append(head) }
-            answer(String(head.split(separator: " ").dropFirst().first ?? ""), connection)
+            let path = String(head.split(separator: " ").dropFirst().first ?? "")
+            if let bodyTaken {
+                connection.receive(minimumIncompleteLength: bodyTaken, maximumLength: bodyTaken) { [self] _, _, _, _ in answer(path, connection) }
+                return
+            }
+            answer(path, connection)
             next(on: connection)
         }
     }
@@ -527,6 +535,58 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         #expect(try await read([.whole, .left]) == (Data("sealed".utf8), true))
         #expect(try await read([.left, .whole]) == (Data("sealed".utf8), false))
         #expect(!BodyBuffer(room: 1).isWhole)
+    }
+
+    /// While a body goes out, URLSession ends the request only after all of it, and the answer can be here long before that.
+    @Test func anAnswerIsWholeWithItsLastByte() async throws {
+        func read(_ length: Int, _ end: BodyBuffer.End) async throws -> (Data?, isWhole: Bool) {
+            let body = BodyBuffer(room: 100)
+            body.becomesAnswer(upTo: 100, length: length)
+            #expect(body.add(Data("sea".utf8)))
+            #expect(body.add(Data("led".utf8)))
+            #expect(!body.isWhole)
+            body.end(end)
+            let data = try await body.next()
+            #expect(try await body.next() == nil)
+            return (data, body.isWhole)
+        }
+        let late = BodyBuffer.End.failed(URLError(.timedOut))
+        #expect(try await read(6, .left) == (Data("sealed".utf8), true))
+        #expect(try await read(6, late) == (Data("sealed".utf8), true))
+        // One byte is missing, or nobody said how many there are.
+        for length in [7, -1] {
+            #expect(try await read(length, .left) == (Data("sealed".utf8), false))
+            await #expect(throws: URLError(.timedOut)) { try await read(length, late) }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRefusalCountsWhileTheBodyStillGoesOut() async throws {
+        let (answered, answers) = AsyncStream<Void>.makeStream()
+        let server = try Server(bodyTaken: 65_536) { path, connection in
+            send("HTTP/1.1 401 No\r\n\(signed)Content-Type: application/octet-stream\r\nContent-Length: 7\r\n\r\n\(path.dropFirst())", connection)
+            answers.yield()
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(checksHead: true)
+        func ask(_ said: String, leavingAfter wait: Int) async throws -> Data {
+            var request = URLRequest(url: base.appending(path: said))
+            request.httpMethod = "POST"
+            // More than the system takes at both ends.
+            request.httpBody = Data(count: 32 << 20)
+            let call = Task { [request] in try await transport.send(request).0 }
+            for await _ in answered { break }
+            try await Task.sleep(for: .milliseconds(wait))
+            call.cancel()
+            return try await call.value
+        }
+        // On a busy machine the answer needs longer.
+        var heard: Data?
+        for wait in [100, 1000, 5000] where heard == nil { heard = try? await ask("refused", leavingAfter: wait) }
+        #expect(heard == Data("refused".utf8))
+        // Never a part of one.
+        await #expect(throws: (any Error).self) { try await ask("refuse", leavingAfter: 100) }
+        transport.close()
     }
 
     @Test(.timeLimit(.minutes(1))) func aCancelledCallNeverGivesHalfAnAnswer() async throws {
