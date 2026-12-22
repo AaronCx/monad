@@ -1,4 +1,4 @@
-import type { OpenPairingResponse, PairingStatus } from "@aaroncx/protocol";
+import { type OpenPairingResponse, type PairingStatus, parseProofPairingLink } from "@aaroncx/protocol";
 import type { PairingControl, Refusal } from "./app-control.ts";
 import { encodeQr } from "./qr.ts";
 import { drawQr, fittingQuietZone, NARROW_QUIET_ZONE, qrWidth } from "./qr-terminal.ts";
@@ -89,6 +89,9 @@ function whyEnded(status: PairingStatus): string {
   }
 }
 
+/** monadd runs on after an update, until somebody stops it. */
+const OLD_MONADD = "The running monadd cannot pair phones: it is older than this monad. Run monad daemon stop, then try again.";
+
 /** What a refused POST /v1/app/pairing means for the person at the computer. */
 export function openRefusalText(refusal: Refusal): string {
   switch (refusal.code) {
@@ -97,7 +100,7 @@ export function openRefusalText(refusal: Refusal): string {
     case "app_port_unavailable":
       return `monadd cannot open its door for phones: ${refusal.error}.`;
     case "not_found":
-      return "The running monadd cannot pair phones: it is older than this monad. Run monad daemon stop, then try again.";
+      return OLD_MONADD;
     default:
       return `monadd did not open a pairing: ${refusal.error}.`;
   }
@@ -203,6 +206,12 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       return PAIR_FAILED;
     }
     opened = answer.pairing;
+    if (parseProofPairingLink(opened.link) === undefined) {
+      // One from before the proof has this route too, but its link is one that every phone refuses.
+      await control.cancel(opened.id).catch(notReached);
+      say(OLD_MONADD);
+      return PAIR_FAILED;
+    }
 
     // ---------------------------------------------------------------- the code and the link
     const code = encodeQr(opened.link);

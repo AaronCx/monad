@@ -361,14 +361,18 @@ const SCRIPTED_LINK: ProofPairingLink = {
 };
 
 /** A monadd that answers from a script: for the endings a real one cannot be hurried into. */
-function scripted(states: Array<PairingStatus | Refusal>, confirmations: Confirmation[] = []): PairingControl {
+function scripted(
+  states: Array<PairingStatus | Refusal>,
+  confirmations: Confirmation[] = [],
+  link = proofPairingLink(SCRIPTED_LINK),
+): PairingControl {
   const opened: OpenPairingResponse = {
     id: SCRIPTED_LINK.pairingId,
     secret: SCRIPTED_LINK.secret,
     machineId: MACHINE,
     address: ADDRESS,
     expiresAt: new Date(Date.now() + 300_000).toISOString(),
-    link: proofPairingLink(SCRIPTED_LINK),
+    link,
     appPort: 7332,
   };
   let last = states[0] as PairingStatus | Refusal;
@@ -410,6 +414,23 @@ describe("monad device pair's endings", () => {
     expect(out).toContain("The code ran out: a pairing lasts five minutes.");
     // No phone asked, so nothing is said of one.
     expect(out).not.toContain(PHONE_NOTE);
+  });
+
+  test("a monadd from before an update: its link is for no phone, so it is not shown, and the pairing ends", async () => {
+    const link = `monad-pair://v1?u=${encodeURIComponent(ADDRESS)}&p=${base.id}&s=${SCRIPTED_LINK.secret}&m=${MACHINE}`;
+    const cancelled: string[] = [];
+    const old = scripted([base], [], link);
+    const control: PairingControl = {
+      ...old,
+      cancel: (id) => {
+        cancelled.push(id);
+        return old.cancel(id);
+      },
+    };
+    const { code, out } = await runScripted(control);
+    expect(code).toBe(PAIR_FAILED);
+    expect(cancelled).toEqual([base.id]);
+    expect(out).toBe("The running monadd cannot pair phones: it is older than this monad. Run monad daemon stop, then try again.\n");
   });
 
   test("the five minutes run out while the person has not typed yet: the question ends", async () => {
