@@ -442,6 +442,21 @@ describe("a message", () => {
     expect([backend.cancels, cancels()]).toEqual([1, 1]);
   });
 
+  test("cancel by number ends the turn that a killed monadd left behind, and by an older number nothing", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const id = await chatSession(s, phone);
+    // Another monadd on this state directory took a message, and its process is gone.
+    s.manager.appendEvent(id, "prompt", { sessionId: id, prompt: [{ type: "text", text: "the last words" }] });
+    const gone = new SessionStore({ dbPath: join(s.home, "monad.db") });
+    gone.setStatus(id, "running", Bun.spawnSync([process.execPath, "--version"]).pid);
+    gone.close();
+    const [first, last] = s.store.replayKinds(id, ["prompt"]).map(({ seq }) => seq);
+    const cancel = async (promptSeq?: number) => (await phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: { promptSeq } })).json.state;
+    expect(await cancel(first)).toBe("running");
+    expect(await cancel(last)).toBe("idle");
+  });
+
   test("cancel with a queue holds it; taking one back and close; the machine stream tells the queue", async () => {
     const s = setup();
     const phone = await pairedPhone(s);

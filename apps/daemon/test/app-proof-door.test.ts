@@ -6,7 +6,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionResponse } from "@agentclientprotocol/sdk";
-import { type BackendHooks, type DeviceRecord, DeviceStore, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { type BackendHooks, type DeviceRecord, DeviceStore, ensureAppKeys, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import {
   ConfirmPairingResponseSchema,
   type DaemonInfo,
@@ -21,6 +21,7 @@ import {
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
+import { FAILURE_LIMIT } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { PAIRING_KEPT_MS, PAIRING_LIFE_MS, PairingBook, WRONG_SECRETS_ALLOWED } from "../src/app/pairing.ts";
 import { APP_ROUTES, type AppRoute } from "../src/app/routes.ts";
@@ -336,6 +337,20 @@ describe("the endings", () => {
     expect((await other.machine()).status).toBe(200);
   });
 
+  test("so it does on a request under the id of its pairing, which it asks with until it knows that it is paired", async () => {
+    const s = openDoor(tempHome());
+    const phone = await pairedPhone(s.door);
+    const { pairingId } = phone.link as ProofPairingLink;
+    const request = phone.prepare("POST", "/app/v1/pair/token", { body: { pairingId, reveal: phone.reveal } });
+    const never = Promise.withResolvers<void>();
+    cleanups.push(() => never.resolve());
+    const answer = phone.deliver(request, { hold: { at: request.headBytes, until: never.promise } });
+    await waitFor(() => s.door.connections.count(pairingId) === 1, "the request");
+    s.door.revoke(phone.deviceId as string, "computer");
+    // The body never comes, so this is not the second look at the device behind it.
+    expect(said(await answer)).toEqual(refused(401, "device_revoked"));
+  });
+
   test("one that another process revoked while its body came hears it too", async () => {
     const s = openDoor(tempHome());
     const phone = await pairedPhone(s.door);
@@ -420,21 +435,6 @@ describe("the endings", () => {
     await waitFor(() => s.door.port === undefined, "the door");
   });
 
-  test("a monadd that stops cuts a request and a stream, and says nothing of a removal", async () => {
-    const home = tempHome("https://monad-test.example:7443");
-    const daemon = await bootDaemon(home, { MONAD_APP_TEST: "1" }, ["--app-port", "0"]);
-    cleanups.push(async () => {
-      daemon.proc.kill("SIGKILL");
-      await daemon.proc.exited;
-    });
-    const opened = await control<OpenPairingResponse>(daemon, "/v1/app/pairing", "POST");
-    const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}` });
-    expect((await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink)).status).toBe(200);
-    expect((await phone.collect()).json).toEqual({ status: "waiting" });
-    const path = `/v1/app/pairing/${opened.id}`;
-    const confirmed = await fetch(`http://127.0.0.1:${daemon.port}${path}/confirm`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
   test("a phone that does not read loses its connections when it is revoked, and only then", async () => {
     const closed: string[] = [];
     const watched = (path: string, handle: AppRoute["handle"]): AppRoute => ({
@@ -513,6 +513,21 @@ describe("the endings", () => {
     await waitFor(() => kept.size > words.length, "the whole page of the other phone");
   });
 
+  test("a monadd that stops cuts a request and a stream, and says nothing of a removal", async () => {
+    const home = tempHome("https://monad-test.example:7443");
+    const daemon = await bootDaemon(home, { MONAD_APP_TEST: "1" }, ["--app-port", "0"]);
+    cleanups.push(async () => {
+      daemon.proc.kill("SIGKILL");
+      await daemon.proc.exited;
+    });
+    const opened = await control<OpenPairingResponse>(daemon, "/v1/app/pairing", "POST");
+    const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}` });
+    expect((await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink)).status).toBe(200);
+    expect((await phone.collect()).json).toEqual({ status: "waiting" });
+    const path = `/v1/app/pairing/${opened.id}`;
+    const confirmed = await fetch(`http://127.0.0.1:${daemon.port}${path}/confirm`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
       body: JSON.stringify({ digits: phone.digits() }),
     });
     // The four digits are in this answer and in no other.
@@ -629,12 +644,18 @@ describe("what is refused, and in which order", () => {
   test("what is wrong with the bytes of a body is refused unsigned, and what is wrong inside it signed", async () => {
     const s = openDoor(tempHome());
     const phone = await pairedPhone(s.door);
-    const other = phone.prepare("POST", "/app/v1/search", { body: { q: "x" } });
-    other.bytes[other.bytes.length - 1] = (other.bytes.at(-1) as number) ^ 1;
-    expect(said(await phone.deliver(other, { unsigned: true }))).toEqual(refused(401, "unauthorized", false));
+    // Nobody counts these: whoever passes a request on could otherwise use up the failures of everybody.
+    for (let time = 0; time <= FAILURE_LIMIT; time += 1) {
+      const other = phone.prepare("POST", "/app/v1/search", { body: { q: "x" } });
+      other.bytes[other.bytes.length - 1] = (other.bytes.at(-1) as number) ^ 1;
+      expect(said(await phone.deliver(other, { unsigned: true }))).toEqual(refused(401, "unauthorized", false));
+    }
     expect(said(await phone.send("GET", "/app/v1/sessions", { body: { q: "x" }, unsigned: true }))).toEqual(refused(400, "invalid_request", false));
     const large = "x".repeat(64 * 1024);
     expect(said(await phone.send("POST", "/app/v1/search", { body: `${large}x`, unsigned: true }))).toEqual(refused(413, "body_too_large", false));
+    // The same limit where there is no route. That there is none is not said before the body is there.
+    expect(said(await phone.send("POST", "/app/v1/nothing", { body: `${large}x`, unsigned: true }))).toEqual(refused(413, "body_too_large", false));
+    expect(said(await phone.send("POST", "/app/v1/nothing", { body: large }))).toEqual(refused(404, "not_found"));
     // Exactly the limit is one of the body and not of its seal; what is in it is no JSON.
     expect(said(await phone.send("POST", "/app/v1/search", { body: large }))).toEqual(refused(400, "invalid_request"));
 
@@ -724,6 +745,15 @@ describe("the pairing", () => {
     const changed = Buffer.from(request.bytes.toString("latin1").replace(/monad-proof: ./, (head) => head.slice(0, -1) + (head.endsWith("A") ? "B" : "A")), "latin1");
     expect(said(await phone.deliver({ ...request, bytes: changed }, { unsigned: true }))).toEqual(refused(401, "unauthorized", false));
     expect(said(await phone.pair(link, { more: true }))).toEqual(refused(400, "invalid_request"));
+    // Another pairing's id in the seal than in the header, and two keys that are one: the four have to be four.
+    for (const wrong of [
+      { pairingId: crypto.randomUUID() },
+      { requestKey: link.signKey },
+      { approvalKey: link.agreeKey },
+      { approvalKey: phone.requestKey.publicKey },
+    ]) {
+      expect(said(await phone.pair(link, wrong))).toEqual(refused(400, "invalid_request"));
+    }
     expect(said(await phone.pair(link, { keyKind: "software" }))).toEqual(refused(403, "software_key_refused"));
     expect(door.pairings.status(id)?.state).toBe("open");
 
@@ -757,6 +787,18 @@ describe("the pairing", () => {
     expect(door.devices.activeCount()).toBe(0);
     expect((await phone.collect()).json.status).toBe("paired");
     expect(door.devices.active()).toMatchObject([{ name: "Pocket", keyKind: "secure-enclave", pairingId: id }]);
+  });
+
+  test("a body of nothing is no wrong secret, however many of them come under the pairing's id", async () => {
+    const { door } = openDoor(tempHome());
+    const { id, link, port } = await openPairing(door);
+    const phone = phoneAt(port);
+    phone.pairRequest(link);
+    for (let time = 0; time < WRONG_SECRETS_ALLOWED; time += 1) {
+      expect(said(await phone.send("POST", "/app/v1/pair", { unsigned: true }))).toEqual(refused(403, "pairing_invalid", false));
+    }
+    expect(auditOf(door)).toEqual([{ kind: "pairing_opened", pairingId: id }]);
+    expect((await phone.pair(link)).json.status).toBe("requested");
   });
 
   test("a phone that is paired hears it as often as it asks, after a restart and the next pairing too", async () => {
@@ -913,5 +955,29 @@ describe("what a monadd finds when it starts", () => {
     expect((await second.machine()).status).toBe(200);
     expect(next.door.devices.active().map(({ name }) => name)).toEqual(["Second"]);
     expect(auditOf(next.door)).toContainEqual({ kind: "device_revoked", name: "Pocket", reason: "this computer has other keys now" });
+  });
+
+  test("another key file in its place ends what was paired: before the next code is there, and at the next start", async () => {
+    const s = openDoor(tempHome());
+    const keysPath = join(s.home, "app-keys.json");
+    const exchange = () => {
+      renameSync(keysPath, `${keysPath}.away`);
+      ensureAppKeys(keysPath);
+    };
+    const reason = "this computer has other keys now";
+    await pairedPhone(s.door);
+    exchange();
+    const { id } = await openPairing(s.door);
+    expect(auditOf(s.door).slice(-2)).toEqual([{ kind: "device_revoked", name: "Pocket", reason }, { kind: "pairing_opened", pairingId: id }]);
+    s.door.pairings.cancel(id);
+    await pairedPhone(s.door, "Second");
+    await s.close();
+
+    exchange();
+    const next = openDoor(s.home);
+    await next.door.start();
+    expect(next.door.devices.activeCount()).toBe(0);
+    expect(next.door.port).toBeUndefined();
+    expect(auditOf(next.door).at(-1)).toEqual({ kind: "device_revoked", name: "Second", reason });
   });
 });

@@ -130,8 +130,8 @@ export function sendError(res: ServerResponse, code: AppErrorCode, headers: Reco
 }
 
 /** How long, and for how many bytes, a refused request may go on sending before its connection is cut. */
-const LINGER_MS = 500;
-const LINGER_BYTES = 256 * 1024;
+export const LINGER_MS = 500;
+export const LINGER_BYTES = 256 * 1024;
 
 /**
  * Refuses and drops the connection: for a body that is too large or too slow, for any refusal before a body

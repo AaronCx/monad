@@ -31,9 +31,11 @@ import {
   streamProofText,
   TIME_HEADER,
 } from "@aaroncx/protocol";
-import { errorBody, PROVEN_BODY_TIMEOUT_MS, readBody } from "../src/app/http.ts";
+import { ANSWER_STALLED_MS, errorBody, LAST_READ_MS, LINGER_BYTES, LINGER_MS, PROVEN_BODY_TIMEOUT_MS, readBody } from "../src/app/http.ts";
+import { PAIRING_KEPT_MS, PAIRING_LIFE_MS } from "../src/app/pairing.ts";
 import { type Claim, claimFits, DRAINS_PER_SENDER, newNumber, OpenDoor, openRequestBody, readClaim } from "../src/app/proof.ts";
 import { type Proven, Reply } from "../src/app/reply.ts";
+import { APP_REQUEST_TIMEOUT_MS } from "../src/app/server.ts";
 import type { EventStream, EventStreamDeps } from "../src/app/stream.ts";
 
 const newKey = () => generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
@@ -230,6 +232,14 @@ const refusal = (code: AppErrorCode) => {
   const { status, body } = errorBody(code);
   return { status, json: body };
 };
+
+// The other tests take these from the code or give their own, so they would not notice another number.
+test("the times and sizes are those that decision record 0014 names", () => {
+  expect({ PAIRING_LIFE_MS, PAIRING_KEPT_MS }).toEqual({ PAIRING_LIFE_MS: 300_000, PAIRING_KEPT_MS: 60_000 });
+  expect({ APP_REQUEST_TIMEOUT_MS, PROVEN_BODY_TIMEOUT_MS }).toEqual({ APP_REQUEST_TIMEOUT_MS: 10_000, PROVEN_BODY_TIMEOUT_MS: 30_000 });
+  expect({ LINGER_MS, LINGER_BYTES }).toEqual({ LINGER_MS: 500, LINGER_BYTES: 262_144 });
+  expect({ LAST_READ_MS, ANSWER_STALLED_MS }).toEqual({ LAST_READ_MS: 5_000, ANSWER_STALLED_MS: 315_000 });
+});
 
 describe("the claim of a request", () => {
   const phone = new Phone();
@@ -486,16 +496,6 @@ describe("a reply to a request whose proof fits", () => {
     expect(told).toEqual(["before /answered", "/answered", "before /gone", "/gone"]);
   });
 
-  test("says that it is out also when the phone left before it, and leaves nothing on a kept connection", async () => {
-    const told: string[] = [];
-    const listeners: number[] = [];
-    let arrived = 0;
-    const { port } = await listen(async (req, res) => {
-      const [, how = "", kind] = (req.url ?? "").split("/");
-      const reply = new Reply(req, res, kind === "proven" ? prove(phone, door, req) : undefined);
-      listeners.push(req.socket.listenerCount("close"));
-      if (how === "unanswered") {
-        // Asked once more when it is gone, it says so at once.
   test("is out only when the phone took it, and the next request on its connection can come at once then", async () => {
     let arrived = 0;
     let told = 0;
@@ -555,6 +555,16 @@ describe("a reply to a request whose proof fits", () => {
     expect(wire.received.length).toBeLessThan(16 * MIB);
   }, 60_000);
 
+  test("says that it is out also when the phone left before it, and leaves nothing on a kept connection", async () => {
+    const told: string[] = [];
+    const listeners: number[] = [];
+    let arrived = 0;
+    const { port } = await listen(async (req, res) => {
+      const [, how = "", kind] = (req.url ?? "").split("/");
+      const reply = new Reply(req, res, kind === "proven" ? prove(phone, door, req) : undefined);
+      listeners.push(req.socket.listenerCount("close"));
+      if (how === "unanswered") {
+        // Asked once more when it is gone, it says so at once.
         reply.onSent(() => reply.onSent(() => told.push(req.url as string)));
         arrived += 1;
         return;
