@@ -418,6 +418,16 @@ describe("one opening of the door", () => {
     }
     expect(door.take(reads.fields)).toBeUndefined();
   });
+
+  test("whoever saw the code uses up none of the pairing's numbers with requests before their time", () => {
+    const now = Date.now();
+    const door = new OpenDoor(() => now);
+    const { fields } = phone.request("POST", "/app/v1/pair", "{}", { door: "-", time: String(now) });
+    for (let i = 0; i <= 4_096; i += 1) {
+      expect(door.take({ ...fields, time: "9999999999999", number: String(i) })).toBe("clock_differs");
+    }
+    expect(door.take(fields)).toBeUndefined();
+  });
 });
 
 describe("a reply to a request whose proof fits", () => {
