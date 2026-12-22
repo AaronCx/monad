@@ -178,6 +178,9 @@ public final class AppModel {
         do {
             try await machine.removeThisDevice()
         } catch MachineFailure.unpaired {
+            // Another Tailscale login is refused in the same way as a phone that is not in the list any more.
+            problem = "\(machine.name) refused this pairing, so it may still list this phone. "
+                + "Run \"monad device list\" there to see, and \"monad device revoke\" to end it."
         } catch {
             problem = "\(machine.name) could not be told. Run \"monad device revoke\" there as well."
         }

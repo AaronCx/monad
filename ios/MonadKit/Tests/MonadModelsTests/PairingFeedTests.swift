@@ -475,9 +475,28 @@ actor Between: Transport {
         await app.networkChanged()
         await machine.refresh()
         #expect(await studio.requests == before)
-        #expect(await app.remove(machine) == nil)
+        // Taken off is taken off. A refusal can come from a computer that still has this phone in its list.
+        #expect(await app.remove(machine) == (alreadyRevoked ? Self.mayStillListIt : nil))
         #expect(await transport.refusals == (alreadyRevoked ? 2 : 0))
+        #expect(await studio.requests.filter { $0 == "DELETE /device" }.count == (alreadyRevoked ? 0 : 1))
         #expect(app.machine(studio.id) == nil)
+        await app.end()
+    }
+
+    private static let mayStillListIt =
+        "Studio refused this pairing, so it may still list this phone. Run \"monad device list\" there to see, and \"monad device revoke\" to end it."
+
+    /// Once the phone is off the list everything is refused, also before the phone has read that it worked.
+    @Test func aRemovalThatWorkedIsNoRefusal() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        await studio.hold("/device")
+        let removing = Task { await app.remove(app.machines[0]) }
+        try await eventually("the reply is on its way") { await studio.isHolding }
+        app.machines[0].refusedPairing()
+        await studio.letGo()
+        #expect(await removing.value == nil)
+        #expect(app.machines.isEmpty)
         await app.end()
     }
 }

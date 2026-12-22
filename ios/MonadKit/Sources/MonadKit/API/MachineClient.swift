@@ -177,8 +177,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private var onRefusal: (@MainActor @Sendable () -> Void)?
     private var stillPending: (@MainActor @Sendable () -> Bool)?
     private var stillReviewed: (@MainActor @Sendable () -> Bool)?
-    /// Set for a message and for a start, which can go on without the phone. What the computer says of it counts also when the
-    /// pairing was refused meanwhile, because it answers this very one.
+    /// Set for a message, a start and a removal, which can go on without the phone. What the computer says of it counts also
+    /// when the pairing was refused meanwhile, because it answers this very one.
     private var readsReceipt = false
     /// Called right before a signed request itself goes out. The one for its number was sent before, and starts nothing.
     private var onSending: (@MainActor @Sendable () -> Void)?
@@ -416,7 +416,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     /// Forgets this phone on the machine. Not signed: a phone whose key is void must still be able to leave.
     public func removeThisDevice() async throws(MachineFailure) {
-        let _: Empty = try await plain("DELETE", "device", nil as Empty?)
+        var scoped = self
+        scoped.readsReceipt = true
+        let _: Empty = try await scoped.plain("DELETE", "device", nil as Empty?)
     }
 
     // MARK: Mixed sessions

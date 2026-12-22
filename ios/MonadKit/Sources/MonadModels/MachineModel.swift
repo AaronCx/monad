@@ -97,10 +97,13 @@ public final class MachineModel: Identifiable {
     /// Local removal can explicitly ask a computer that refused the pairing to revoke it too.
     func removeThisDevice() async throws(MachineFailure) {
         guard !ended else { throw .unpaired }
+        if isTakenOff { return }
         try await (reach == .unpaired ? pairedClient : client).removeThisDevice()
         // The computer has revoked access even if the phone cannot update the Keychain yet.
+        isTakenOff = true
         refusedPairing()
     }
+    @ObservationIgnored private var isTakenOff = false
     let store: MachineStore
     private let environment: AppEnvironment
     private let transport: any Transport
