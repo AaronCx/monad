@@ -58,7 +58,9 @@ public enum Words {
         case .unreachable: "\(machine) cannot be reached. Is it awake, and is Tailscale on here and there?"
         // Another login than at pairing gets this answer too, and then nothing is lost.
         case .unpaired: "\(machine) refused this pairing. Check your Tailscale login."
-        case .refused(_, "login_refused", _): "Tailscale on this phone is signed in as someone else than on \(machine)."
+        // Tailscale named nobody, as for a phone with a tag. Somebody else than at pairing is `unpaired`.
+        case .refused(_, "login_refused", _):
+            "Tailscale does not tell \(machine) who uses this phone. Sign in to Tailscale on this phone with your own account."
         case .refused(_, "too_many_failures", _): "\(machine) had too many wrong tries. Wait a minute."
         case .refused(_, "signature_invalid", _): "That took too long. Try it once more."
         case .refused(_, "pairing_invalid", _): "This code is not good any more. Make a new one on the computer."

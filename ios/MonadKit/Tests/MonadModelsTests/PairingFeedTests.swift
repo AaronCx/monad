@@ -191,6 +191,14 @@ actor Between: Transport {
         #expect(Words.of(.unpaired, "Studio") == "Studio refused this pairing. Check your Tailscale login.")
     }
 
+    /// monadd refuses the login only when Tailscale names nobody for the phone, as with one that has a tag. Another person than
+    /// at pairing gets the answer above.
+    @Test func aRefusedLoginIsNotSomebodyElse() {
+        #expect(
+            Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio")
+                == "Tailscale does not tell Studio who uses this phone. Sign in to Tailscale on this phone with your own account.")
+    }
+
     @Test func pairingRetryResumesTheOpenConversation() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("Ordinary", turns: [("Start", [.say("Ready")])])
