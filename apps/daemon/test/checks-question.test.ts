@@ -190,7 +190,7 @@ test("nothing starts once any file of the project changed after the yes, which t
 });
 
 test("what a command that was allowed writes keeps none of the others of its run from starting", async () => {
-  writeFileSync(join(repo, "leave.ts"), `const name = process.argv[2];\nfor (const file of ["written.ts", "${root}/marks/" + name]) require("node:fs").writeFileSync(file, name);\n`);
+  writeFileSync(join(repo, "leave.ts"), `const name = process.argv[2];\nfor (const file of ["written.ts", ${JSON.stringify(`${root}/marks/`)} + name]) require("node:fs").writeFileSync(file, name);\n`);
   let answer = "";
   await turn("interactive", "allow-once", async (asks, id) => {
     await asks(asking());
