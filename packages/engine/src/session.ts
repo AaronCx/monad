@@ -1316,8 +1316,9 @@ export class SessionManager {
   /**
    * Another model or effort for a session (decision record 0014, "Model and effort"): it holds from the next prompt
    * on, a waiting message's included, and a running turn goes on with what it has. In the log and on the record in one
-   * step. Which are offered is the caller's to know; that the harness, the provider and its address stay is checked
-   * here. A vendor's process is neither started nor asked. A queue that waits because the vendor refused the last
+   * step. Which are offered is the caller's to know; that the harness and the provider stay, and an address that the id
+   * names, is checked here. Where the provider's address is in providers.json, the file decides, as at a start. A
+   * vendor's process is neither started nor asked. A queue that waits because the vendor refused the last
    * choice goes on, except in fix mode, where only a signed message is a person's decision about it.
    */
   setOptions(id: SessionId, options: RunOptions, by: Answerer = { kind: "computer" }): void {

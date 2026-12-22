@@ -83,6 +83,12 @@ its own settings of `providers.json`, read anew. It gets the whole conversation 
 the last model is whole again before it is made to fit this one. The session's background commands run on. A session whose
 id has a base URL keeps its model, because `providers.json` says nothing about the models at that address.
 
+"Read anew" means the provider's address and key too. Where the owner put another `baseURL` in `providers.json` since the
+session started, the session goes on with the old one until its model changes or monadd starts again. From then on the
+new address gets the whole conversation, with the key that the file has for it. Nothing refuses that and nothing warns:
+the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
+neither see nor name an address. Who does not want an old conversation at a new server closes the session first.
+
 The store needed no migration: `sessions.backend` was already a text column. Creating a session is
 strict (`BackendIdSchema`); reading one back is lenient (`StoredBackendIdSchema`), so a row naming a
 backend this monad cannot run still lists, attaches and replays, and only starting it fails with

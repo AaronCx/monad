@@ -480,8 +480,9 @@ session is untrusted). `backend` must be one the machine offers: `claude-acp`, o
 each model `providers.json` names and that could run (record 0016), never with a base URL, so a phone never names an
 address. `mode` is `interactive`, or `fix` together with `ownCopy` in a registered folder; anything else is
 `mode_refused`. A model or effort that the backend is known not to offer is refused before anything is made
-(`model_unavailable`, `effort_unavailable`); for Claude what it is known to offer is what it said when it last
-started, and what it never said is checked when its vendor starts (below). The start is safe to repeat: `app_starts`
+(`model_unavailable`, `effort_unavailable`); for a chat with Claude that is known by what it said it offers. What it
+never said, and what is chosen in a registered folder, whose settings decide too, is checked with the same codes when
+its vendor starts (below). The start is safe to repeat: `app_starts`
 keeps, by device and first message id, the session it made and the SHA-256 of the body; the same body again gives
 that session (and sends its first message, which never runs twice), another body under the same id is
 `prompt_id_reused`, and a start that failed gives its refusal again. Ten at once wait for the first.
@@ -583,21 +584,24 @@ modes. Under the session's id it is what this session can change to. Under the b
 Claude's models for a start in any folder (`backends[].models`, the efforts of each model the vendor named while it
 was current). A chat, whose folder has no settings, replaces that list. Any other session only adds to it, so a
 repository takes no model from the others; a model that is gone for good leaves the list with the next chat. A start in
-a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native session runs the model of its id and has no effort; a start
-that names another is refused.
+a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native
+session runs the model of its id and has no effort; a start that names another is refused.
 
 **Another model or effort in a session** (capability `options-v1`). `GET .../options` answers
 `{"models":[...],"model"?,"effort"?}`: what the session can have, in the shape of the machine's `models`, and what its
 next message runs with. An absent `model` or `effort` is the vendor's own. `PUT .../options` takes `{"model"?,"effort"?}`,
 one or both, each a string, and answers the same, whole. What is not named stays. A body with neither, a null, or any
 other field is `invalid_request`: there is no field for the harness, the provider, the mode or the folder, so no request
-can name one, and `SessionManager.setOptions` checks once more that the harness, the provider and its address stay.
+can name one, and `SessionManager.setOptions` checks once more that the harness and the provider stay, and an address
+that the session's id names. The address of a provider in `providers.json` is not in the id: a change of the model reads
+the file anew, so one that the owner has changed there since holds from then on (record 0011, "Another model").
 
 - *What is offered.* For Claude, what it said last in this session (`backend_catalog`): when it started, and since then
-  whenever it told of a change. For monad's own loop, its own model and those that `providers.json` names now for the same provider entry.
-  Another provider would get the whole conversation, which nobody agreed to when the session started. A native session whose id names an
-  address of its own keeps its model for the same reason. Anything else is `model_unavailable`, also the model that a
-  session has already, once it is not offered any more. The answer still names it as `model`, and `models` does not have it.
+  whenever it told of a change. For monad's own loop, its own model and those that `providers.json` names now for the
+  same provider entry. Another provider would get the whole conversation, which nobody agreed to when the session
+  started. A native session whose id names an address of its own keeps its model for the same reason. Anything else is
+  `model_unavailable`, also the model that a session has already, once it is not offered any more. The answer still
+  names it as `model`, and `models` does not have it.
 - *The effort.* An effort that the model is not known to have is `effort_unavailable`. When only the model changes, the
   effort stays where the new model has it too and otherwise goes back to the vendor's own, which the answer shows. The
   vendor tells the efforts of a model only once that model ran here, so the first change to a model can lose the effort,
@@ -614,15 +618,18 @@ can name one, and `SessionManager.setOptions` checks once more that the harness,
   adapter would carry it over to the next model. Measured against the pinned Claude Code with a model server of the
   test's own: the next request names the new model and no effort of the old one. The loop's next model gets the whole
   conversation, because each turn is built from the log (record 0011).
-- *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts. That message
-  never reached the vendor, so a phone's message is not lost. An error event says the vendor's reason and what to do, with
+- *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts: Claude Code
+  does not take the value of the option. That message never reached the vendor, so a phone's message is not lost. An error event says the vendor's reason and what to do, with
   `"refused":"model"` or `"effort"`, and in the same transaction the message goes back to the front of the queue, which is
   held. Choosing another model sends it, and for a refused effort another effort or any model does; in fix mode a signed message is needed too, since the change is not signed, and
   the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`, of which the vendor
   got the second. Until it starts again a repeat of the message answers `queued`, and it can be taken back. When
-  somebody chose another model while the vendor was still starting, the message goes on by itself. This is for the vendor's
-  own options. A model server of monad's own loop has none: there the turn fails with the server's words, and the message is
-  in the conversation that the next model gets.
+  somebody chose another model while the vendor was still starting, the message goes on by itself.
+- *A model that a server refuses.* Claude Code can take a model that its server then refuses, because the plan does not
+  have it, say, and a model server of monad's own loop has no options at all. There the turn fails with what Claude Code
+  or the server says, and nothing waits: the message is in the conversation that the next model gets (measured with the
+  pinned Claude Code and a model server of the test's own that answers 404). After another choice the person sends a new
+  one.
 - *Who hears of it.* An `options_changed` event in the log, `{"backend","model"?,"effort"?,"by","deviceId"?}`, `by` being
   `human` at the computer or the device's name; the summary's `backend`, `model` and `effort`, and with them a `session`
   event for every phone. Of two changes at once the later one holds, and both phones see it. Naming what the session has

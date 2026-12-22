@@ -106,6 +106,27 @@ test("a key that providers.json has only since then is used, and never shown", a
   expect(said.join("")).toEndWith("say [redacted] and [redacted]");
 });
 
+test("an address that providers.json has only since then gets the whole conversation from the next change of the model on", async () => {
+  const run = await session([], real({ config: providers(fake.url) }));
+  await run.prompt("one");
+  const other = startFakeOpenAI();
+  try {
+    writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(other.url, NEW_KEY)), { mode: 0o600 });
+    // A session that runs goes on with the server that it has.
+    await run.prompt("two");
+    expect([texts().at(-1), other.requests.length]).toEqual(["user: two", 0]);
+    const before = fake.requests.length;
+    run.manager.setOptions(run.id, { backend: LLAMA });
+    await run.prompt("three");
+    expect(fake.requests).toHaveLength(before);
+    expect(other.requests).toMatchObject([{ model: "llama", authorization: `Bearer ${NEW_KEY}` }]);
+    const got = other.requests[0]?.messages.flatMap(({ role, content }) => (role === "user" ? [content] : []));
+    expect(got).toEqual(["one", "two", "three"]);
+  } finally {
+    other.stop();
+  }
+});
+
 test("what was shortened to fit a small model is whole for the next one", async () => {
   const small = { contextWindow: 7000, maxOutputTokens: 1000 };
   const models = { "openai-compatible/qwen": small, "openai-compatible/llama": {} };

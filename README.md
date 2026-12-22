@@ -267,8 +267,10 @@ in, not installed or not answering, with a sentence about what to do. The app do
 monad needs to know of a program before it offers it.
 
 The computer also lets a paired phone change the model or effort of a session that is there, from its next
-message on. The program and the provider stay as they were. A message that the vendor refuses because of its
-model waits until you choose another one. The app's screen for this has run on demo data only.
+message on. The program and the provider stay as they were. A message whose model Claude Code no longer
+offers waits until you choose another one. When the model's server refuses it instead, the turn fails: choose
+another model and send a new message, and that model sees the first one too. The app's screen for this has run
+on demo data only.
 
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. If a computer refuses access,
