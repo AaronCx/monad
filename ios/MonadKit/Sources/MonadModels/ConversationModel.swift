@@ -80,6 +80,8 @@ public final class ConversationModel: Identifiable {
     public private(set) var link = Link.connecting
     /// While it is lost: it goes on by itself, but not before somebody signs in to Tailscale, so it has to be said.
     public private(set) var isLoginRefused = false
+    /// What was missed is on its way in pages, and none of it is shown yet.
+    public private(set) var isCatchingUp = false
     /// Nothing is known yet, not even an old copy.
     public private(set) var isEmpty = true
     public private(set) var isAtStart = false
@@ -255,7 +257,7 @@ public final class ConversationModel: Identifiable {
     private func stopFeed() {
         guard let feed else { return }
         loop?.cancel()
-        (self.feed, loop) = (nil, nil)
+        (self.feed, loop, isCatchingUp) = (nil, nil, false)
         stopping = Task { await feed.stop() }
     }
 
@@ -313,6 +315,7 @@ public final class ConversationModel: Identifiable {
     private func take(_ news: SessionFeed<ContinuousClock>.News) async {
         switch news {
         case .reset(let rows):
+            isCatchingUp = false
             let items = await renderer.render(Array(rows.suffix(window.limit)))
             window = TranscriptWindow(newest: rows)
             rendered = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
@@ -323,6 +326,7 @@ public final class ConversationModel: Identifiable {
             // A complete cache can still contain earlier rows outside this window.
             isAtStart = rows.count < window.limit && (hasStart || machine.reach == .unpaired)
         case .rows(let rows):
+            isCatchingUp = false
             let items = await renderer.render(rows)
             let first = window.rows.first?.position
             window.update(rows)
@@ -333,7 +337,9 @@ public final class ConversationModel: Identifiable {
         case .context(let now): context = now
         case .commands(let now): commands = now
         case .turn: Task { await machine.find(session) }
+        case .reading: isCatchingUp = true
         case .connected:
+            isCatchingUp = false
             link = .live
             problem = nil
             Task { await machine.find(session) }
@@ -346,7 +352,9 @@ public final class ConversationModel: Identifiable {
             queueRevision = UUID()
             link = .lost(Words.of(failure, machine.name))
             isLoginRefused = if case .refused(_, "login_refused", _) = failure { true } else { false }
-        case .ended(let failure): link = .ended(Words.of(failure, machine.name))
+        case .ended(let failure):
+            isCatchingUp = false
+            link = .ended(Words.of(failure, machine.name))
         }
     }
 

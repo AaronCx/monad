@@ -204,6 +204,32 @@ private final class PhoneLock: Sendable {
         await leave(screen)
     }
 
+    // MARK: Reading in pages
+
+    /// The line breaks twice within the same event, so the rest is read in pages. The screen says so for as long as that takes, and that is
+    /// no break: the computer is there.
+    @Test func thePersonSeesThatWhatWasMissedIsRead() async throws {
+        let screen = try await screen()
+        let (studio, talk) = (screen.studio, screen.talk)
+        #expect(!talk.isCatchingUp)
+        let path = "/sessions/\(screen.session)/events"
+        let streams = await screen.count("GET \(path)")
+        await studio.hold(path)
+        await studio.cut()
+        try await eventually("once more") { await screen.count("GET \(path)") > streams && talk.link == .live }
+        #expect(!talk.isCatchingUp)
+        await studio.cut()
+        try await eventually("a page is asked for") { await studio.isHolding }
+        try await eventually("it is said") { talk.isCatchingUp }
+        #expect(talk.link == .live)
+        await studio.letGo()
+        try await eventually("it is over") { !talk.isCatchingUp }
+        await studio.work(on: "news", in: screen.session)
+        try await eventually("news") { talk.items.contains { if case .prompt(let text, _) = $0.row.content { text == "news" } else { false } } }
+        #expect(!talk.isCatchingUp && talk.link == .live)
+        await leave(screen)
+    }
+
     // MARK: Who ended the pairing
 
     /// "Refused this pairing" can be a matter of the login, and "removed this phone" is what the computer itself says.

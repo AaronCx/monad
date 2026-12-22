@@ -147,6 +147,11 @@ import Testing
         #expect(await screen(seen.items) == build(Self.log))
         // The connection was there, was lost for a page, and is there again.
         try await eventually("connected again") { await seen.items.count { $0 == .connected } == 2 }
+        // Whoever waits for the pages is told so, once, and before any of them is there.
+        let news = await seen.items
+        let reading = try #require(news.firstIndex(of: .reading))
+        #expect(news.count { $0 == .reading } == 1 && !news[..<reading].contains { if case .rows = $0 { true } else { false } })
+        #expect(news[reading...].contains { if case .rows = $0 { true } else { false } })
         try await leave(feed, seen)
     }
 

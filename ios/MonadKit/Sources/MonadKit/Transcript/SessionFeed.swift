@@ -20,6 +20,9 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         case commands([SlashCommand])
         /// A turn began or ended, or stopped for a question or went on after one. Not each of these has a row.
         case turn
+        /// What was missed is read in pages now, because the stream was too slow for it. That can take minutes, and nothing of it is there
+        /// before all of it is. It is over with the next `rows`, `connected`, `reset` or `ended`.
+        case reading
         case connected
         case disconnected(MachineFailure, retryIn: Duration)
         /// There will be no more: the phone is unpaired, or the session is gone.
@@ -171,6 +174,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             await beginAnew()
             return nil
         }
+        out.yield(.reading)
         var missed: [LogEvent] = []
         var before: Int64?
         repeat {
