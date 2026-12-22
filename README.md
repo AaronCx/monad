@@ -320,11 +320,11 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 
 ## Honest limitations
 
-- The phone workflow is in development. Ordinary permission cards, changes, usage, limits and
-  in-session model selection have demo screens. The current host lacks those ordinary routes.
-  The [approval card guide](ios/README.md#reading-a-permission-card) explains how the demo
-  distinguishes invisible characters from literal escapes. Handle permission requests on
-  the computer. Stopping a turn can leave later messages queued.
+- The phone workflow is in development. Changes, usage, limits and in-session model selection have
+  demo screens, and the host has no routes for them yet. The host has the routes for permission
+  questions, but a phone and a computer have not answered one together: handle them on the computer.
+  The [approval card guide](ios/README.md#reading-a-permission-card) explains how a card
+  distinguishes invisible characters from literal escapes. Stopping a turn can leave later messages queued.
 - The local draft, hosted review and return to local have been tested with synthetic providers.
   Provider availability, actual billing, gateway routing and a physical phone pairing need separate
   verification. Cancellation cannot recall a request that already reached its destination.
