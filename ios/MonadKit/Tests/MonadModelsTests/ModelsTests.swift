@@ -816,6 +816,32 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// A computer that is asleep does not refuse, it says nothing at all, and what it said the last time is no answer.
+    @Test func nothingWaitsOnlyWhenEveryComputerHasSaidSo() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let app = try await app(with: studio, tower)
+        #expect(app.nothingWaits == "Nothing waits for you.")
+        await app.becomeInactive()
+        await tower.ask(Self.card, in: tower.tell("Move the build"))
+        for machine in [studio, tower] { await machine.hold("/permissions") }
+        await app.becomeActive()
+        try await eventually("both are asked") {
+            let (first, second) = (await studio.isHolding, await tower.isHolding)
+            return first && second
+        }
+        #expect(app.questions.isEmpty && app.machines.allSatisfy(\.reach.isHopeful))
+        #expect(app.nothingWaits == "Studio and Tower have not answered yet, so a question can still wait there.")
+        await studio.letGo()
+        try await eventually("Studio has answered") { app.nothingWaits == "Tower has not answered yet, so a question can still wait there." }
+        await studio.set(isReachable: false)
+        try await eventually("off") { isOff(app.machines[0]) }
+        #expect(app.nothingWaits == "Studio cannot be reached, and Tower has not answered yet, so a question can still wait there.")
+        await tower.letGo()
+        try await eventually("its question") { app.questions.count == 1 }
+        #expect(app.nothingWaits == "Studio cannot be reached, so a question can still wait there.")
+        await app.end()
+    }
+
     /// It went out, and nobody knows how far.
     @Test func anAnswerWithoutAReplyIsNotSure() async throws {
         let studio = FakeMachine(name: "Studio")

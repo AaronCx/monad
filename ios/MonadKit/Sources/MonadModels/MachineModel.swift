@@ -76,6 +76,9 @@ public final class MachineModel: Identifiable {
     /// Newest first.
     public private(set) var sessions: [SessionSummary] = []
     public private(set) var questions: [Question] = []
+    /// The computer gave its list of them since the app came on screen, and was not asked for it in vain since. A short break
+    /// of the line changes nothing.
+    private(set) var knowsQuestions = false
     /// What is there that this version of the app cannot read.
     public private(set) var unreadable = 0
     public private(set) var info: MachineInfo?
@@ -145,6 +148,7 @@ public final class MachineModel: Identifiable {
 
     private func connect() {
         guard isOn, loop == nil, reach != .unpaired, !ended else { return }
+        knowsQuestions = false
         loop = Task { await run() }
     }
 
@@ -303,6 +307,7 @@ public final class MachineModel: Identifiable {
     /// Nothing else would ask before the next connection. Not in the loop of the stream, or its events would wait.
     private func readAgain() {
         guard isStreamOpen, rereading == nil else { return }
+        knowsQuestions = false
         rereading = Task { [backoff = environment.backoff] in
             var failures = 0
             repeat {
@@ -346,6 +351,7 @@ public final class MachineModel: Identifiable {
             let ids = Set(page.sessions.map(\.id))
             sessions = sorted(page.sessions + sessions.filter { known in oldest.map { known.lastActiveAt < $0 } ?? false && !ids.contains(known.id) })
             questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
+            knowsQuestions = true
             unreadable = page.unreadable + (list?.unreadable ?? 0)
             // Without its stream nothing would come after this, so then it is not said to be online.
             if isStreamOpen || !isOn { found() }

@@ -596,6 +596,47 @@ actor Between: Transport {
         await app.end()
     }
 
+    /// The stream says that the computer is there. That is not yet a word about its questions.
+    @Test func aComputerThatDidNotGiveItsQuestionsMayHaveSome() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let between = Between(studio)
+        var services = environment([studio])
+        services.transport = { between }
+        services.patience = .seconds(30)
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        let machine = app.machines[0]
+        let unknown = "Studio has not answered yet, so a question can still wait there."
+        await between.next("GET /stream", .silence)
+        await app.becomeActive()
+        try await eventually("it is asked, and says nothing") { await between.count("GET /stream") == 1 }
+        #expect(machine.reach == .connecting && app.nothingWaits == unknown)
+        await app.becomeInactive()
+
+        for _ in 0..<500 { await between.next("GET /permissions", Self.broken) }
+        await app.becomeActive()
+        try await eventually("online") { machine.reach == .online }
+        #expect(app.nothingWaits == unknown)
+        await between.forget("GET /permissions")
+        try await eventually("the list") { app.nothingWaits == "Nothing waits for you." }
+
+        // A short break changes nothing on screen.
+        await studio.set(isReachable: false)
+        try await eventually("a break") { machine.reach == .connecting }
+        #expect(app.nothingWaits == "Nothing waits for you.")
+        // What was asked meanwhile is in no stream, so the list from before the break says nothing about it.
+        await studio.ask(["title": "x", "folder": "/w", "choices": []], in: session)
+        for _ in 0..<500 { await between.next("GET /permissions", Self.broken) }
+        await studio.set(isReachable: true)
+        try await eventually("online again") { machine.reach == .online }
+        #expect(app.questions.isEmpty && app.nothingWaits == unknown)
+        await between.forget("GET /permissions")
+        try await eventually("the question") { app.questions.count == 1 }
+        await app.end()
+    }
+
     private static let refusal = Between.Reply.says(403, Between.refusal("login_refused"))
     private func isOff(_ machine: MachineModel) -> Bool { if case .off = machine.reach { true } else { false } }
 

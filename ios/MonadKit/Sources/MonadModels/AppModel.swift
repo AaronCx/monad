@@ -220,12 +220,17 @@ public final class AppModel {
         }
     }
 
-    /// What is said when there are no questions here. Of a computer that is out of reach nobody knows whether one waits there.
+    /// What is said when there are no questions here. Of a computer that is out of reach nobody knows whether one waits there,
+    /// nor of one that has not given its list yet: one that says nothing counts as out of reach only after a while.
     public var nothingWaits: String {
-        let away = machines.filter { !$0.reach.isHopeful }.map(\.name)
-        if away.isEmpty { return "Nothing waits for you." }
-        let names = away.formatted(.list(type: .and).locale(Locale(identifier: "en")))
-        return "\(names) cannot be reached, so a question can still wait there."
+        func names(_ some: [MachineModel]) -> String { some.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en"))) }
+        let away = machines.filter { !$0.reach.isHopeful }
+        let silent = machines.filter { $0.reach.isHopeful && !$0.knowsQuestions }
+        var why: [String] = []
+        if !away.isEmpty { why.append("\(names(away)) cannot be reached") }
+        if !silent.isEmpty { why.append("\(names(silent)) \(silent.count == 1 ? "has" : "have") not answered yet") }
+        if why.isEmpty { return "Nothing waits for you." }
+        return "\(why.joined(separator: ", and ")), so a question can still wait there."
     }
 
     /// Why an answer did not count, of any computer. A notice that nobody has read yet does not hide the one of another.
