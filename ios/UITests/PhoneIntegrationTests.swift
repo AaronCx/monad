@@ -79,7 +79,7 @@ final class PhoneIntegrationTests: XCTestCase {
         field.typeText("Keep this draft")
         XCTAssert(app.buttons["Send"].isEnabled)
         press(app.buttons["Stop"])
-        XCTAssert(text("You stopped it.").waitForExistence(timeout: 15))
+        XCTAssert(text("Stopped.").waitForExistence(timeout: 15))
         XCTAssert(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "Keep this draft")
         XCTAssertFalse(app.buttons["Allow once"].exists || app.buttons["strip"].exists)
@@ -90,7 +90,7 @@ final class PhoneIntegrationTests: XCTestCase {
         start(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"])
         open(upload)
         press(app.buttons["Stop"])
-        XCTAssert(text("You stopped it.").waitForExistence(timeout: 15))
+        XCTAssert(text("Stopped.").waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["strip"].exists || app.buttons["Allow once"].exists)
     }
 

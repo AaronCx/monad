@@ -10,8 +10,8 @@ public struct RowNote: Equatable, Sendable {
     public init?(_ content: TranscriptRow.Content) {
         switch content {
         case .quoted(let text): self.init(words: "The agent says it was told:", said: text)
-        case .stopped("cancelled"): self.init(words: "You stopped it.")
-        case .stopped(""): self.init(words: "Stopped.")
+        // Who it was is not in the log.
+        case .stopped(""), .stopped("cancelled"): self.init(words: "Stopped.")
         case .stopped(let reason): self.init(words: "Stopped. The reason given:", said: reason)
         case .failure(""): self.init(words: "Something failed.")
         case .failure(let message): self.init(words: "An error was reported:", said: message)

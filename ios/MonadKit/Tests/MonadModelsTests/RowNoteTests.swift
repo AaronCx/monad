@@ -43,6 +43,11 @@ import Testing
         await app.end()
     }
 
+    /// The log does not say who it was: also another phone, the computer, and an agent that gives this as its own reason.
+    @Test func whoStoppedATurnIsNotSaid() {
+        #expect(RowNote(.stopped(reason: "cancelled")) == RowNote(words: "Stopped."))
+    }
+
     @Test func whatTheAppSaysItselfHasNoQuotes() async throws {
         let host = FakeMachine(name: "Studio")
         let session = await host.tell("a")
