@@ -64,21 +64,33 @@ struct VoidKey: DeviceKey {
 
 /// What went wrong, for a person.
 public enum Words {
+    static let isItAwake = "Is it awake, and is Tailscale on here and there?"
+    static let notShown = "Nothing that it says is shown here. If monad was set up anew there, pair this phone again."
+
     public static func of(_ failure: MachineFailure, _ machine: String) -> String {
         switch failure {
         case .noMonadd: "\(machine) is on, but monadd does not answer there."
-        case .unreachable: "\(machine) cannot be reached. Is it awake, and is Tailscale on here and there?"
+        case _ where failure.isBrokenLine: "The answer of \(machine) did not come through. The connection broke, or it is too slow."
+        case .unreachable: "\(machine) cannot be reached. \(isItAwake)"
         case .notThrough: "That did not get through. It was too large, or the connection is too slow."
-        case .stranger:
-            "Something else answers at the address of \(machine). Nothing that it says is shown here. If monad was set up anew there, pair this phone again."
+        case .stranger: "Something else answers at the address of \(machine). \(notShown)"
         case .removed: "\(machine) removed this phone. You can still read what is saved here."
         case .locked: "Nothing was sent, because this phone is locked. Unlock it and try again."
         case .keyGone: "This phone has lost its key for \(machine). Pair it again."
         case .unpaired: "This phone is not paired with \(machine) any more."
-        // Tailscale named nobody, as for a phone with a tag, or somebody else than at pairing. These words do not say so of the second yet.
+        // The computer's own words for these are about the way of a request, of which nobody who uses the app has heard. Tailscale can also
+        // have named nobody, as for a phone with a tag, and the computer does not say which of the two it was.
         case .refused(_, "login_refused", _):
-            "Tailscale does not tell \(machine) who uses this phone. Sign in to Tailscale on this phone with your own account."
-        case .refused(_, "signature_invalid", _): "That took too long. Try it once more."
+            "Tailscale on this phone has another account than when you paired it with \(machine), or none that \(machine) is told of. "
+                + "Sign in to Tailscale on this phone with the account that you used then."
+        case .refused(_, "too_many_requests", _): "\(machine) got too many requests from this phone. Wait a minute."
+        case .refused(_, "clock_differs", _): "The clocks of this phone and of \(machine) differ by more than a minute. Set both to the right time."
+        case .refused(_, "seal_refused", _):
+            "\(machine) could not open what this phone sent. That is a fault in monad, so trying again does not help. One of the two may need an update."
+        case _ where failure.isDoubt: "It is not certain that this arrived. Look at the session before you do it again."
+        case .refused(_, "door_changed", _): "monadd on \(machine) was started again just now. Try it once more."
+        case .refused(_, "signature_invalid", _):
+            "\(machine) could not check your confirmation. Try it once more, and pair this phone again if that does not help."
         case .refused(_, _, let message): message.isEmpty ? "\(machine) said no." : message
         case .unreadable: "\(machine) answered in a way that this app does not understand. One of the two may need an update."
         case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
@@ -90,8 +102,8 @@ public enum Words {
         switch failure {
         case .unreadable: "Could not read this transcript. Refresh to try again."
         case .locked: "This phone is locked. The transcript goes on when it is unlocked."
-        // It goes on by itself, but not before somebody signs in.
-        case .refused(_, "login_refused", _): of(failure, machine)
+        case .keyGone, .refused(_, "too_many_requests", _), .refused(_, "seal_refused", _): of(failure, machine)
+        case _ where failure.needsSomebody: of(failure, machine)
         default: failure.isFinal ? "Session unavailable." : "Connection lost. Reconnecting\u{2026}"
         }
     }

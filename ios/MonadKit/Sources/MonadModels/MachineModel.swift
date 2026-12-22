@@ -268,8 +268,10 @@ public final class MachineModel: Identifiable {
                 losing?.cancel()
                 losing = nil
             case .lost(let failure, _), .ended(let failure):
+                // That an open line broke does not say what is there now. Until the next try has said so, nobody answers.
+                let isBreak = isStreamOpen && (failure == .lineBroke || failure == .lineClosed)
                 streamClosed()
-                lose(failure)
+                lose(isBreak ? .unreachable("The line broke, and nobody has answered since.") : failure)
             }
         }
         // It ended by itself, so there can be another one.
@@ -481,7 +483,11 @@ public final class MachineModel: Identifiable {
 
     /// Why something that was asked of it did not work. Once the pairing is over nothing goes out of this phone, and what is asked then has no
     /// reason of its own but that.
-    func words(for failure: MachineFailure) -> String { Words.of(failure == .unpaired && reach == .unpaired ? .removed : failure, name) }
+    func words(for failure: MachineFailure) -> String {
+        // The computer speaks of a question there, and that is not what this was. An answer to one has its words in `answer`.
+        if case .refused(_, "nonce_refused", _) = failure { return "That took too long. Try it once more." }
+        return Words.of(failure == .unpaired && reach == .unpaired ? .removed : failure, name)
+    }
 
     func refusedPairing() { lose(.removed) }
 

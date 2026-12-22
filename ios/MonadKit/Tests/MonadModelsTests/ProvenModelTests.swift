@@ -126,7 +126,7 @@ private struct ConfirmedKey: DeviceKey {
     private func loseTheLine(_ screen: Screen) async throws {
         await screen.studio.refuse("GET /sessions/*/events", 429, "too_many_requests")
         await screen.studio.hangUp()
-        try await eventually("no line") { screen.talk.link == .lost("The computer says too_many_requests.") }
+        try await eventually("no line") { screen.talk.link == .lost("Studio got too many requests from this phone. Wait a minute.") }
     }
 
     private func send(_ text: String, in talk: ConversationModel) async {

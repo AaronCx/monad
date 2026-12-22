@@ -29,6 +29,22 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// be there again at any moment, as with a computer that is off, but the person has something else to look at.
     public static let noMonadd = MachineFailure.unreachable("monadd does not answer behind Tailscale.")
 
+    // The line broke, was closed or was too slow, and the computer was there a moment before. Nobody has to look whether it is awake.
+    /// Also of a computer that is there and whose answers get lost on the way.
+    public static let lineBroke = MachineFailure.unreachable("The connection broke.")
+    public static let lineClosed = MachineFailure.unreachable("The connection was closed.")
+    public static let lineTooSlow = MachineFailure.unreachable("The connection is too slow.")
+
+    /// By what the carrier says. Its code tells, because its words are in the language of the phone.
+    static func noAnswer(_ error: any Error) -> MachineFailure {
+        (error as? URLError)?.code == .networkConnectionLost ? .lineBroke : .unreachable(error.localizedDescription)
+    }
+
+    public var isBrokenLine: Bool { [.lineBroke, .lineClosed, .lineTooSlow].contains(self) }
+
+    /// Nobody answers at its address: it is off or asleep, or Tailscale is off here or there.
+    public var isOutOfReach: Bool { if case .unreachable = self { self != .noMonadd && !isBrokenLine } else { false } }
+
     /// Refusals that are about one request or one moment: another try gets another number, or comes when it is over.
     private static let passing: Set<String> = [
         "door_changed", "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "request_timeout",

@@ -1,0 +1,105 @@
+import MonadKit
+
+/// Why nothing comes from a computer, as the list of sessions and the list of computers say it, and what can help.
+public struct MachineTrouble: Equatable, Sendable {
+    public var title: String
+    public var text: String
+    /// Where one line has to do, under the name of the computer.
+    public var line: String
+    public var symbol = "exclamationmark.triangle"
+    public var canTryAgain = true
+    /// Only where that can be what is wrong. Nobody should make a new pairing because a computer sleeps.
+    public var canPairAgain = false
+
+    init(_ failure: MachineFailure, _ name: String) {
+        (title, text, line) = ("Nothing comes from \(name)", Words.of(failure, name), "Nothing comes from it")
+        switch failure {
+        case .noMonadd:
+            title = "\(name) is on, but monadd does not answer there"
+            // monadd closes its door when its last phone is taken off, so this one never hears that it was removed.
+            text = "Is it running? If this phone was taken off the list there, pair it again."
+            line = "On, but monadd does not answer there"
+            canPairAgain = true
+        case _ where failure.isOutOfReach:
+            (title, text, line) = ("\(name) cannot be reached", Words.isItAwake, "Cannot be reached")
+            symbol = "moon.zzz"
+        case .stranger:
+            (title, text) = ("Something else answers at the address of \(name)", Words.notShown)
+            line = "Something else answers at its address"
+            canPairAgain = true
+        case .unpaired, .removed:
+            title = "\(name) removed this phone"
+            text = "You can still read the saved conversations."
+            line = Words.of(.removed, name)
+            symbol = "person.crop.circle.badge.xmark"
+            (canTryAgain, canPairAgain) = (false, true)
+        case .keyGone:
+            title = "This phone has lost its key for \(name)"
+            text = "Pair it again. You can still read what is saved here."
+            line = "This phone has lost its key for it: pair it again"
+            symbol = "key.slash"
+            (canTryAgain, canPairAgain) = (false, true)
+        case .refused(_, "login_refused", _):
+            title = "\(name) does not accept the Tailscale account of this phone"
+            line = "Does not accept the Tailscale account of this phone"
+        case .refused(_, "clock_differs", _):
+            title = "The clocks of this phone and of \(name) differ"
+            line = "Its clock and the one of this phone differ"
+        case .refused(_, "too_many_requests", _):
+            title = "\(name) asks this phone to wait"
+            line = "Got too many requests from this phone"
+        case .refused(_, "seal_refused", _):
+            title = "\(name) cannot read what this phone sends"
+            line = "Cannot read what this phone sends"
+            canTryAgain = false
+        default: break
+        }
+    }
+
+    /// The key that a finger unlocks is void, and the one that the requests are signed with is still there.
+    static func onlyLooks(at name: String) -> Self {
+        var trouble = Self(.keyGone, name)
+        trouble.title = "This phone can only look at \(name)"
+        trouble.text = "Its key is gone, as it is after a change of Face ID or Touch ID."
+        trouble.line = "Can only be read: pair it again"
+        return trouble
+    }
+}
+
+extension MachineFailure {
+    /// It can be over by itself, but not before a person did something about it. So that has to be said, and not only that this phone keeps
+    /// trying. That monadd does not run is none of these: it does not either while it is started again.
+    var needsSomebody: Bool {
+        switch self {
+        case .stranger, .refused(_, "login_refused", _), .refused(_, "clock_differs", _): true
+        default: false
+        }
+    }
+}
+
+extension MachineModel {
+    /// Nil while nothing speaks against it.
+    public var trouble: MachineTrouble? {
+        switch reach {
+        case .online, .connecting: isKeyGone ? .onlyLooks(at: name) : nil
+        case .off(_, let failure): MachineTrouble(failure, name)
+        case .unpaired: MachineTrouble(.removed, name)
+        }
+    }
+
+    /// For the list of computers.
+    public var stateLine: String {
+        if reach == .connecting { return "Connecting" }
+        return trouble?.line ?? "Online\(info.map { ", monad \($0.version)" } ?? "")"
+    }
+
+    /// Why nothing can be started there now. Nil when it is there.
+    public var absence: String? {
+        switch reach {
+        case .online: nil
+        case .connecting: "Connecting to \(name)"
+        case .off(_, let failure): Words.of(failure, name)
+        case .unpaired: Words.of(.removed, name)
+        }
+    }
+}

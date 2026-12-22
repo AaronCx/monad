@@ -197,11 +197,13 @@ actor Between: Transport {
         #expect(Words.of(.removed, "Studio") == "Studio removed this phone. You can still read what is saved here.")
     }
 
-    /// monadd refuses the login when Tailscale names nobody for the phone, as with one that has a tag, or somebody else than at pairing.
-    @Test func aRefusedLoginIsNotSomebodyElse() {
+    /// monadd refuses the login when Tailscale names nobody for the phone, as with one that has a tag, or somebody else than at pairing. It
+    /// does not say which of the two, so the phone names both.
+    @Test func aRefusedLoginIsAnotherAccountOrNone() {
         #expect(
             Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio")
-                == "Tailscale does not tell Studio who uses this phone. Sign in to Tailscale on this phone with your own account.")
+                == "Tailscale on this phone has another account than when you paired it with Studio, or none that Studio is told of. "
+                + "Sign in to Tailscale on this phone with the account that you used then.")
     }
 
     /// The computer says it in place of the stream of a conversation. Then no stream is opened any more, and what was missed comes after

@@ -107,7 +107,7 @@ struct ProvenLine: Sendable, KeptFromLogs {
             // The computer has no answer that is so large. The carrier has read enough, and its status is gone with it.
             throw .stranger(status: 0)
         } catch {
-            throw .unreachable(error.localizedDescription)
+            throw .noAnswer(error)
         }
         return try answer(data, head, to: sealed, signedAt)
     }
@@ -120,7 +120,7 @@ struct ProvenLine: Sendable, KeptFromLogs {
         do {
             (head, chunks) = try await transport.open(request)
         } catch {
-            throw .unreachable(error.localizedDescription)
+            throw .noAnswer(error)
         }
         if AnswerHead(head, toStream: true) == .stream { return .stream(ProvenStream(sealed, chunks)) }
         var data = Data()
@@ -129,7 +129,7 @@ struct ProvenLine: Sendable, KeptFromLogs {
         } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
             throw Self.unsigned(head.statusCode)
         } catch {
-            throw .unreachable(error.localizedDescription)
+            throw .noAnswer(error)
         }
         let proven = try answer(data, head, to: sealed, signedAt)
         guard proven.refusal != nil else { throw .unreadable("not an event stream") }

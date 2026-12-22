@@ -257,10 +257,15 @@ public final class AppModel {
     /// nor of one that has not given its list yet: one that says nothing counts as out of reach only after a while.
     public var nothingWaits: String {
         func names(_ some: [MachineModel]) -> String { some.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en"))) }
-        let away = machines.filter { !$0.reach.isHopeful }
+        let away = machines.filter { if case .off(_, let failure) = $0.reach { failure.isOutOfReach } else { false } }
+        // It is there, or something at its address is.
+        let mute = machines.filter { if case .off(_, let failure) = $0.reach { !failure.isOutOfReach } else { false } }
+        let gone = machines.filter { $0.reach == .unpaired }
         let silent = machines.filter { $0.reach.isHopeful && !$0.knowsQuestions }
         var why: [String] = []
         if !away.isEmpty { why.append("\(names(away)) cannot be reached") }
+        if !mute.isEmpty { why.append("\(names(mute)) \(mute.count == 1 ? "sends" : "send") nothing") }
+        if !gone.isEmpty { why.append("\(names(gone)) removed this phone") }
         if !silent.isEmpty { why.append("\(names(silent)) \(silent.count == 1 ? "has" : "have") not answered yet") }
         let rest = why.isEmpty ? nil : "\(why.joined(separator: ", and ")), so a question can still wait there."
         let words = [unreadableQuestions, rest].compactMap(\.self)

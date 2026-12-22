@@ -252,6 +252,17 @@ private typealias Turns = Studio.Turns
         #expect(await failure(Studio(Turns.fails(.dataLengthExceedsMaximum))) == .stranger(status: 0))
     }
 
+    /// An error that the system made has words in the language of the phone, and one that was made here has others. The code is the same.
+    @Test func aLineThatBrokeIsKnownByItsCode() async {
+        for words in ["The network connection was lost.", "La conexi\u{F3}n de red se perdi\u{F3}."] {
+            let studio = Studio { _, _ in throw URLError(.networkConnectionLost, userInfo: [NSLocalizedDescriptionKey: words]) }
+            let failure = await failure(studio)
+            #expect(failure == .lineBroke && failure?.isBrokenLine == true && failure?.isOutOfReach == false)
+        }
+        let nobody = await failure(Studio(Turns.fails(.cannotConnectToHost)))
+        #expect(nobody?.isBrokenLine == false && nobody?.isOutOfReach == true)
+    }
+
     @Test func aRefusalComesWithItsCodeAndWords() async throws {
         let studio = Studio(
             Turns.refuses(404, "not_found"), Turns.says(500, Data(#"{"error":{"code":"internal","message":7}}"#.utf8)), Turns.says(400, Data("[]".utf8)),

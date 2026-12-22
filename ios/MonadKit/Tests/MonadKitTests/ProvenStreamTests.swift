@@ -222,7 +222,7 @@ private typealias Turns = Studio.Turns
         Row(what: "a new door", turns: [Turns.opensAnew], sent: 2),
         Row(what: "a new door twice", turns: [Turns.opensAnew, Turns.opensAnew], sent: 2, failure: .noMonadd),
         Row(what: "passed on twice", turns: [Turns.passedOnTwice], sent: 2),
-        Row(what: "passed on twice, twice", turns: [Turns.passedOnTwice, Turns.passedOnTwice], sent: 2, failure: .unreachable(URLError(.networkConnectionLost).localizedDescription)),
+        Row(what: "passed on twice, twice", turns: [Turns.passedOnTwice, Turns.passedOnTwice], sent: 2, failure: .lineBroke),
         Row(what: "held up", turns: [held], sent: 2),
         Row(what: "a new door, then passed on twice", turns: [Turns.opensAnew, Turns.passedOnTwice], sent: 3),
         Row(what: "a wrong clock", turns: [Turns.refuses(401, "clock_differs")], failure: refused(401, "clock_differs")),
@@ -272,7 +272,7 @@ private typealias Turns = Studio.Turns
         }
         #expect(await failure(404, .dataLengthExceedsMaximum) == .stranger(status: 404))
         #expect(await failure(502, .dataLengthExceedsMaximum) == .noMonadd)
-        #expect(await failure(404, .networkConnectionLost) == .unreachable(URLError(.networkConnectionLost).localizedDescription))
+        #expect(await failure(404, .networkConnectionLost) == .lineBroke)
     }
 
     @Test func aStreamBeginsAtTheDoorThatTheComputerNamed() async throws {

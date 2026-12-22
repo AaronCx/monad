@@ -21,8 +21,8 @@ import Testing
         #expect(Words.of(failure, "Studio") == words)
     }
 
-    /// A refused login comes back by itself, but not before somebody signs in, so the mixed session says that and not that the
-    /// line is bad.
+    /// This phone keeps trying after a refused login, but in vain until somebody signs in, so the mixed session says that and not that
+    /// the line is bad.
     @Test(arguments: [
         (MachineFailure.unreachable("x"), "Connection lost. Reconnecting\u{2026}"), (.noMonadd, "Connection lost. Reconnecting\u{2026}"),
         (.refused(status: 404, code: "http_404", message: "x"), "Connection lost. Reconnecting\u{2026}"),
@@ -31,7 +31,8 @@ import Testing
         (.locked, "This phone is locked. The transcript goes on when it is unlocked."),
         (
             .refused(status: 403, code: "login_refused", message: "x"),
-            "Tailscale does not tell Studio who uses this phone. Sign in to Tailscale on this phone with your own account."
+            "Tailscale on this phone has another account than when you paired it with Studio, or none that Studio is told of. "
+                + "Sign in to Tailscale on this phone with the account that you used then."
         ),
     ])
     func aMixedSessionSaysWhyNothingComes(failure: MachineFailure, words: String) {
@@ -219,7 +220,7 @@ import Testing
         await studio.hangUp()
         try await eventually("off, and it says why") {
             guard case .off(_, refused) = machine.reach else { return false }
-            return talk.link == .lost(Words.of(refused, "Studio")) && talk.isLoginRefused
+            return talk.link == .lost(Words.of(refused, "Studio")) && talk.needsSomebody
         }
         for stream in streams { await between.forget(stream) }
         try await eventually("back") { machine.reach == .online && talk.link == .live }
@@ -227,7 +228,7 @@ import Testing
         for stream in streams { await between.next(stream, .lost) }
         await studio.hangUp()
         try await eventually("broken") { if case .lost = talk.link { true } else { false } }
-        #expect(!talk.isLoginRefused)
+        #expect(!talk.needsSomebody)
         await talk.close()
         await app.end()
     }
@@ -247,7 +248,7 @@ import Testing
         await studio.hangUp()
         try await eventually("off, and it says why") {
             guard case .off(_, .refused(_, "login_refused", _)) = machine.reach else { return false }
-            return talk.isLoginRefused
+            return talk.needsSomebody
         }
         // Nothing of what is asked meanwhile is done, and it is said.
         talk.draft = "meanwhile"
@@ -293,7 +294,7 @@ import Testing
         await between.next(page, .computer(403, Between.refusal("login_refused")))
         let talk = machine.conversation(session)
         await talk.open()
-        try await eventually("refused") { if case .lost = talk.link { talk.isLoginRefused } else { false } }
+        try await eventually("refused") { if case .lost = talk.link { talk.needsSomebody } else { false } }
         #expect(talk.isEmpty)
         #expect(await between.count(page) == 1)
         if taps { await app.networkChanged() } else {

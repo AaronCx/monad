@@ -5,14 +5,17 @@ import MonadKit
 @MainActor public struct MixedAccess: Identifiable {
     public let id: UUID
     public let client: MachineClient
+    /// As this phone knew it when the access began.
+    public let computer: String
     private let current: @MainActor @Sendable () -> Bool
 
     fileprivate init(
-        id: UUID, client: MachineClient, current: @escaping @MainActor @Sendable () -> Bool,
+        id: UUID, client: MachineClient, computer: String, current: @escaping @MainActor @Sendable () -> Bool,
         onRefusal: @escaping @MainActor @Sendable (MachineFailure) -> Void
     ) {
         self.id = id
         self.client = client.whilePaired(onRefusal: onRefusal, current)
+        self.computer = computer
         self.current = current
     }
 
@@ -25,7 +28,7 @@ extension AppModel {
         guard machine(computer.id) === computer, computer.reach.isHopeful, !computer.isKeyGone,
             computer.info?.supportsMixedSessions == true else { return nil }
         let generation = computer.mixedGeneration
-        return MixedAccess(id: generation, client: computer.client) { [weak self, weak computer] in
+        return MixedAccess(id: generation, client: computer.client, computer: computer.name) { [weak self, weak computer] in
             guard let computer, self?.machine(computer.id) === computer else { return false }
             return computer.mixedGeneration == generation && computer.reach != .unpaired && computer.info?.supportsMixedSessions == true
         } onRefusal: { [weak computer] _ in

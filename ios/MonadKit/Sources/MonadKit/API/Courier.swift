@@ -132,13 +132,13 @@ struct Courier: Sendable, KeptFromLogs {
                 told = proven.door
             case "request_repeated",
                 "clock_differs" where proven.age > Courier.heldUp:
-                if isRepeated || ifItRan == .never { throw isRead ? Courier.unanswered : Courier.notSure }
+                if isRepeated || ifItRan == .never { throw isRead ? .lineBroke : Courier.notSure }
                 isRepeated = true
             default:
                 if isRepeated, !isRead, Courier.isAboutTheTry.contains(refusal.code) { throw Courier.notSure }
                 // The first one ran with this approval, and its answer is lost. Whoever hears this code asks the person for another approval,
                 // and nobody pressed anything again.
-                if isRepeated, refusal.code == "nonce_refused" { throw Courier.unanswered }
+                if isRepeated, refusal.code == "nonce_refused" { throw .lineBroke }
                 throw refusal.message.map { .refused(status: proven.status, code: refusal.code, message: $0) }
                     ?? .wordless(proven.status, code: refusal.code)
             }
@@ -158,9 +158,6 @@ struct Courier: Sendable, KeptFromLogs {
     /// The words are not the computer's, who only knows that it had this number before.
     private static let notSure = MachineFailure.refused(
         status: 409, code: "request_repeated", message: "It is not certain that this arrived. Look at the session before you do it again.")
-
-    /// For what changes nothing that somebody would have to look at. The computer is there, but its answers get lost on the way.
-    private static let unanswered = MachineFailure.unreachable(URLError(.networkConnectionLost).localizedDescription)
 
     // MARK: How much
 

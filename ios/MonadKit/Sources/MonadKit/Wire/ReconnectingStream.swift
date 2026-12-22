@@ -159,9 +159,9 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
                 out.yield(.slow)
                 out.finish()
                 return
-            case .slow: failure = .unreachable("The connection is too slow.")
+            case .slow: failure = .lineTooSlow
             // It has nothing to do with the computer, and the next one begins behind what this one brought.
-            case .ranAway: failure = Self.closed
+            case .ranAway: failure = .lineClosed
             case .failed(let why): failure = why
             }
             if failure.isFinal {
@@ -238,7 +238,7 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
                     }
                 }
             }
-            return .failed(Self.closed)
+            return .failed(.lineClosed)
         } catch let failure as MachineFailure {
             return .failed(failure)
         } catch SSEParser.Failure.tooLong {
@@ -246,9 +246,7 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
         } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
             return .ranAway
         } catch {
-            return .failed(.unreachable(error.localizedDescription))
+            return .failed(.noAnswer(error))
         }
     }
-
-    private static var closed: MachineFailure { .unreachable("The connection was closed.") }
 }

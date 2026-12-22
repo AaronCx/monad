@@ -1,9 +1,11 @@
 import Foundation
 import MonadKit
+import MonadModels
 import SwiftUI
 
 struct MixedSessions: View {
     let client: MachineClient
+    let computer: String
     @State private var machine: MachineInfo?
     @State private var sessions: [MixedSessionSummary] = []
     @State private var hasLoadedSessions = false
@@ -135,7 +137,7 @@ struct MixedSessions: View {
         Task {
             defer { busy = false }
             if cursor == nil, !start {
-                do {
+                do throws(MachineFailure) {
                     let machine = try await client.machine()
                     self.machine = machine
                     supportsMixed = machine.supportsMixedSessions
@@ -145,11 +147,11 @@ struct MixedSessions: View {
                         message = "This computer does not offer mixed sessions. Check the host version and MONAD_APP_MIXED setting."
                         return
                     }
-                } catch MachineFailure.unpaired, MachineFailure.removed {
-                    return
                 } catch {
+                    // `MixedBrowser` closes this page with the pairing.
+                    if error == .unpaired || error.isRemoval { return }
                     supportsMixed = false
-                    message = "Could not reach the paired computer. Refresh to reconnect."
+                    message = Words.of(error, Exact.shown(computer))
                     return
                 }
             }

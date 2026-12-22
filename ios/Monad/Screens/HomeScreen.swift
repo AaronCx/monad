@@ -191,43 +191,28 @@ struct MachineNotice: View {
     var pair: () -> Void
 
     var body: some View {
-        switch machine.reach {
-        case .online where machine.isKeyGone, .connecting where machine.isKeyGone:
-            notice("This phone can only look at \(machine.name)", "key.slash") {
-                Text("Its key is gone, as it is after a change of Face ID or Touch ID.")
-                Button("Pair again", action: pair).fontWeight(.semibold).foregroundStyle(Look.act)
+        if let trouble = machine.trouble {
+            VStack(alignment: .leading, spacing: Look.Gap.small) {
+                Label(trouble.title, systemImage: trouble.symbol).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
+                VStack(alignment: .leading, spacing: Look.Gap.small) {
+                    Text(trouble.text)
+                    // Beside each other where there is room for that.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Look.Gap.large) { buttons(trouble) }
+                        VStack(alignment: .leading, spacing: Look.Gap.small) { buttons(trouble) }
+                    }
+                    .fontWeight(.semibold).foregroundStyle(Look.act)
+                }
+                .font(.footnote).foregroundStyle(Look.quiet)
             }
-        case .online, .connecting: EmptyView()
-        case .unpaired:
-            notice("\(machine.name) removed this phone", "person.crop.circle.badge.xmark") {
-                Text("You can still read the saved conversations.")
-                Button("Pair again", action: pair).fontWeight(.semibold).foregroundStyle(Look.act)
-            }
-        case .off(_, let failure):
-            notice("\(machine.name) \(what(failure))", "moon.zzz") {
-                if case .unreachable = failure, failure != .noMonadd { Text("Is it awake, and is Tailscale on here and there?") } else { Text(Words.of(failure, machine.name)) }
-                Button("Try again") { Task { await machine.networkChanged() } }.fontWeight(.semibold).foregroundStyle(Look.act)
-            }
+            .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
+            .padding(.horizontal, Look.Gap.large).padding(.bottom, Look.Gap.small)
         }
     }
 
-    /// One that refuses is there, so nobody has to look whether it is awake.
-    private func what(_ failure: MachineFailure) -> String {
-        switch failure {
-        case .noMonadd: "does not answer"
-        case .refused(_, "login_refused", _): "refused the connection"
-        case .refused where failure.isFinal: "refused the connection"
-        default: "cannot be reached"
-        }
-    }
-
-    private func notice(_ title: String, _ symbol: String, @ViewBuilder _ more: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: Look.Gap.small) {
-            Label(title, systemImage: symbol).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
-            more().font(.footnote).foregroundStyle(Look.quiet)
-        }
-        .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
-        .padding(.horizontal, Look.Gap.large).padding(.bottom, Look.Gap.small)
+    @ViewBuilder private func buttons(_ trouble: MachineTrouble) -> some View {
+        if trouble.canTryAgain { Button("Try again") { Task { await machine.networkChanged() } } }
+        if trouble.canPairAgain { Button("Pair again", action: pair) }
     }
 }
 

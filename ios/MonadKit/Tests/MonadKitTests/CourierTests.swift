@@ -72,7 +72,7 @@ private typealias Turns = Studio.Turns
         Row(what: "a fault there", turns: [Turns.refuses(500, "internal")], failure: refused(500, "internal"), again: 1, never: 1, mayHaveRun: true),
     ]
 
-    private static let unanswered = MachineFailure.unreachable(URLError(.networkConnectionLost).localizedDescription)
+    private static let unanswered = MachineFailure.lineBroke
 
     @Test(arguments: rows, [Courier.IfItRan.nothing, .again, .never])
     private func everyKindOfAnswer(_ row: Row, _ ifItRan: Courier.IfItRan) async {

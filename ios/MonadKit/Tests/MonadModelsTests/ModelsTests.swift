@@ -894,7 +894,7 @@ private struct SlowKey: DeviceKey {
         // A pairing that was refused leaves nothing here to ask it with.
         await tower.revokeAll()
         try await eventually("refused") { app.machines[1].reach == .unpaired }
-        #expect(app.nothingWaits == "Studio and Tower cannot be reached, so a question can still wait there.")
+        #expect(app.nothingWaits == "Studio cannot be reached, and Tower removed this phone, so a question can still wait there.")
         await studio.set(isReachable: true)
         try await eventually("it is asked again") { app.questions.count == 1 }
         await app.end()
@@ -1339,8 +1339,9 @@ private struct SlowKey: DeviceKey {
             for _ in 0..<500 { await between.next(request, isRefused ? .says(401, "") : .lost) }
         }
         await studio.hangUp()
-        try await eventually("away") { !machine.reach.isHopeful }
-        #expect(app.unreadableQuestions == nil && app.nothingWaits == "Studio cannot be reached, so a question can still wait there.")
+        // Something is there both times: somebody else, or a computer whose line breaks again and again.
+        try await eventually("away") { if case .off(_, let failure) = machine.reach { !failure.isOutOfReach } else { false } }
+        #expect(app.unreadableQuestions == nil && app.nothingWaits == "Studio sends nothing, so a question can still wait there.")
         await app.end()
     }
 

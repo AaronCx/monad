@@ -186,7 +186,8 @@ private actor Replies: Transport {
         let (app, new) = try await ready(studio, Replies(studio, .lost), finger)
         #expect(await new.start() == nil)
         #expect(await studio.requests.count { $0 == "POST /sessions" } == 1)
-        #expect(new.problem == "Studio cannot be reached. Is it awake, and is Tailscale on here and there? \(Self.unsure)")
+        // The computer was there, so nobody has to look whether it is awake.
+        #expect(new.problem == "The answer of Studio did not come through. The connection broke, or it is too slow. \(Self.unsure)")
         if isEdited {
             new.text = "Remove all old migrations"
             #expect(new.problem?.hasSuffix(Self.unsure) == true)

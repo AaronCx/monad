@@ -100,7 +100,7 @@ struct NewSessionScreen: View {
         .bottomBar {
             VStack(spacing: Look.Gap.small) {
                 if let problem = new.problem { ProblemLine(text: problem) }
-                if let machine = new.machine, !machine.reach.isOnline { Text("\(machine.name) cannot be reached now.").font(.footnote).foregroundStyle(Look.quiet) }
+                if let absence = new.machine?.absence { Text(absence).font(.footnote).foregroundStyle(Look.quiet) }
                 Button {
                     Task { if let item = await new.start() { open(item.id) } }
                 } label: {

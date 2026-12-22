@@ -81,23 +81,12 @@ struct SettingsScreen: View {
             Image(systemName: machine.reach.isOnline ? "desktopcomputer" : "moon.zzz").foregroundStyle(Look.quiet).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(machine.name).foregroundStyle(Look.ink)
-                Text(state(machine)).font(.footnote).foregroundStyle(Look.quiet)
+                Text(machine.stateLine).font(.footnote).foregroundStyle(Look.quiet)
             }
             Spacer(minLength: 0)
             Button("Remove", systemImage: "trash") { removing = machine }.labelStyle(.iconOnly).foregroundStyle(Look.failed).frame(minWidth: 44, minHeight: 44)
         }
         .padding(.horizontal, Look.Gap.medium).padding(.vertical, Look.Gap.small)
-    }
-
-    private func state(_ machine: MachineModel) -> String {
-        switch machine.reach {
-        case .connecting: "Connecting"
-        case .online where machine.isKeyGone: "Can only be read: pair it again"
-        case .online: "Online\(machine.info.map { ", monad \($0.version)" } ?? "")"
-        case .off(_, .noMonadd): "On, but monadd does not answer there"
-        case .off: "Cannot be reached"
-        case .unpaired: Words.of(.removed, machine.name)
-        }
     }
 
     private func choose(_ one: AppIcon) {

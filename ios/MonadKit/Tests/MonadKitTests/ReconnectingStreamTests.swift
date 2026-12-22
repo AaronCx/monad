@@ -505,6 +505,14 @@ actor Line {
         #expect(await line.opened.count == 2)
     }
 
+    @Test func anOpenLineThatBrokeIsKnownByItsCode() async throws {
+        let (stream, seen) = await stream()
+        try await opens(1)
+        await line.hangUp(URLError(.networkConnectionLost, userInfo: [NSLocalizedDescriptionKey: "The network connection was lost."]))
+        try await eventually("a loss") { await seen.items.last == .lost(.lineBroke, retryIn: .milliseconds(500)) }
+        await stream.stop()
+    }
+
     /// Breaks a connection, and lets the time go by until the next one.
     private func breaks(_ seen: Collector<StreamItem>) async throws {
         func waits() async -> [Duration] { await seen.items.compactMap { if case .lost(_, let wait) = $0 { wait } else { nil } } }
