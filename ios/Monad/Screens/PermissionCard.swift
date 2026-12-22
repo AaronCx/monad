@@ -357,6 +357,8 @@ struct QuestionList: View {
     /// Opens the session of a question, where that is not the one that is open.
     var open: ((QuestionItem) -> Void)?
     var notice: String?
+    /// What it says when there is no question.
+    var nothing = "Nothing waits for you."
     /// When nothing is left here to answer or to read.
     var whenDone: () -> Void = {}
     var answer: (_ item: QuestionItem, _ yes: Bool, _ note: String?) async -> Void
@@ -389,7 +391,10 @@ struct QuestionList: View {
     private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Look.Gap.wide) {
-                if isDone { Text("Nothing waits for you.").font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).padding(.vertical, 80) }
+                if isDone {
+                    Text(nothing).font(.subheadline).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity).padding(.vertical, 80)
+                }
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: Look.Gap.small) {
                         HStack {

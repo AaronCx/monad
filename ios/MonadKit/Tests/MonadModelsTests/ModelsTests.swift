@@ -796,6 +796,26 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// The cards of a computer that is out of reach are not shown, but its questions still wait there.
+    @Test func nothingWaitsOnlyWhereItIsKnown() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let app = try await app(with: studio, tower)
+        #expect(app.nothingWaits == "Nothing waits for you.")
+        await studio.ask(Self.card, in: studio.tell("Tidy up"))
+        try await eventually("a question") { app.questions.count == 1 }
+        await studio.set(isReachable: false)
+        try await eventually("off") { isOff(app.machines[0]) }
+        #expect(app.questions.isEmpty && app.notice == nil)
+        #expect(app.nothingWaits == "Studio cannot be reached, so a question can still wait there.")
+        // A pairing that was refused leaves nothing here to ask it with.
+        await tower.revokeAll()
+        try await eventually("refused") { app.machines[1].reach == .unpaired }
+        #expect(app.nothingWaits == "Studio and Tower cannot be reached, so a question can still wait there.")
+        await studio.set(isReachable: true)
+        try await eventually("it is asked again") { app.questions.count == 1 }
+        await app.end()
+    }
+
     /// It went out, and nobody knows how far.
     @Test func anAnswerWithoutAReplyIsNotSure() async throws {
         let studio = FakeMachine(name: "Studio")

@@ -220,6 +220,14 @@ public final class AppModel {
         }
     }
 
+    /// What is said when there are no questions here. Of a computer that is out of reach nobody knows whether one waits there.
+    public var nothingWaits: String {
+        let away = machines.filter { !$0.reach.isHopeful }.map(\.name)
+        if away.isEmpty { return "Nothing waits for you." }
+        let names = away.formatted(.list(type: .and).locale(Locale(identifier: "en")))
+        return "\(names) cannot be reached, so a question can still wait there."
+    }
+
     /// Why an answer did not count, of any computer. A notice that nobody has read yet does not hide the one of another.
     public var notice: String? {
         let notices = machines.compactMap(\.notice)

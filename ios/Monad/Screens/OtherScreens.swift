@@ -7,7 +7,10 @@ struct NeedsYouScreen: View {
     var open: (String) -> Void
 
     var body: some View {
-        QuestionList(items: app.questions, now: app.environment.now(), open: { open("\($0.machineId) \($0.question.sessionId)") }, notice: app.notice) { item, yes, note in
+        QuestionList(
+            items: app.questions, now: app.environment.now(), open: { open("\($0.machineId) \($0.question.sessionId)") },
+            notice: app.notice, nothing: app.nothingWaits
+        ) { item, yes, note in
             _ = await app.machine(item.machineId)?.answer(item, yes: yes, note: note)
         }
         .navigationTitle("Needs you")
