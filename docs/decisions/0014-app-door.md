@@ -2166,7 +2166,8 @@ solve" there.
   that becomes a link meanwhile, an area taken away and named again, a session moved to fix mode, signed messages in a
   folder that is no repository, 5,200 folders; and with a real monadd, the fake agent and a fake model server: no checks
   tool, and what monad's own loop asks there), `packages/protocol/test/app-writing.test.ts` (the shapes, and
-  `packages/protocol/src/folder-examples.json` for the app's tests).
+  `packages/protocol/src/folder-examples.json` for the app's tests), `apps/cli/test/project.test.ts` (`--area` against a
+  real monadd and one that is older, the list, both kinds of removal).
 
 ## Revisit when
 

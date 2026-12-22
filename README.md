@@ -134,14 +134,15 @@ files, with no question. What a project still brings:
   request. None of it either when `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` is a link that leads out
   of the folder: such a link can put any file of your computer before the model, so monad leaves it out
   and says so. It looks again before each message.
-- In the same sessions: the deny and ask rules of its `.claude/settings.json` and
+- In the same sessions, and in every other that a phone started: the deny and ask rules of its `.claude/settings.json` and
   `.claude/settings.local.json`, as they were when the session started. When monad cannot read one of these
   files, the session does not start. The computer names the file; the phone says that it is one in the
   project's `.claude` folder.
 
 So register a repository of somebody else's only when you would follow what its `CLAUDE.md` says: the model
-takes it for yours. A copy has only what is committed, but for the rules in `.claude/settings.local.json`,
-which monad reads in your folder.
+takes it for yours. From a phone you can work in one without that ([an area](#pairing-a-phone)). A copy
+has only what is committed, but for the rules in `.claude/settings.local.json`, which monad reads in your
+folder.
 
 Its skills, agents and commands, the servers in its `.mcp.json` and its other settings are not there. Only
 `availableModels` in them still decides which models you can choose for a session in that folder.
@@ -404,15 +405,25 @@ For a lost phone, run `monad device revoke <name or id>` on each computer and re
 your tailnet. To withdraw the app listener from the tailnet, run `monad device unexpose`.
 [Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.
 
-The ordinary API lets a paired device read all ordinary sessions. To let it work in a repository
-or in its own worktree, register the folder on the computer. Plain chats need no folder.
+The ordinary API lets a paired device read all ordinary sessions. Where it may work, you say on the
+computer. Plain chats need no folder.
 
 ```
-monad project add .              # the top of a git repository, by its real path
+monad project add .                     # your own code: the top of a git repository, by its real path
+monad project add ~/Developer --area    # a phone may pick any folder in here
 monad project list
 ```
 
-Use `monad project remove <name or id>` to withdraw write access to that folder.
+A registered folder counts as your own code: a session there can have its own copy and fix mode, and it
+follows the folder's `CLAUDE.md`. In an area the phone sees the names of the folders, one level at a
+time, and starts a session in any of them with a fingerprint. monad takes nothing there for yours. Such a
+session works in the folder itself and asks before every command, change and web page. It has no copy, no
+fix mode, no `CLAUDE.md` and no checks. It reads every file in its folder without asking, so in one
+that is not a git repository each message needs the fingerprint too. Hidden folders, links,
+`node_modules`, other disks and other users' folders are left out. Windows has no areas yet, and
+the app has no screen for them yet.
+
+`monad project remove <name or id>` takes either back.
 
 A phone answers questions only in sessions it may write to, once, and never for good: "always" stays at
 the computer, and so does a yes to a question that is too large to show whole or that leaves out what it

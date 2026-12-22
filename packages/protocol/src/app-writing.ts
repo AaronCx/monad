@@ -266,6 +266,8 @@ export const ProjectRecordSchema = z.object({
   name: z.string(),
   path: z.string(),
   addedAt: z.string(),
+  /** Whether it still is what it was, in every answer of monadd's. */
+  usable: z.boolean().optional(),
 });
 export type ProjectRecord = z.infer<typeof ProjectRecordSchema>;
 

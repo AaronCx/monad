@@ -504,9 +504,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   phone shows for this computer, in `app.json`.
 - `monad device list` and `monad device revoke <name or id>`; a name two phones share is asked about,
   or refused without a terminal.
-- `monad project add <folder> [--name <text>]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
-  folders a paired phone may start sessions in and write to, by their real path; a `..` is left for monadd to
-  refuse.
+- `monad project add <folder> [--name <text>] [--area]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
+  folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
+  their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.
 
 ## The native loop in monadd
 

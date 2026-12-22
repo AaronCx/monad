@@ -20,7 +20,7 @@ function refuse(res: ServerResponse, status: number, code: string, error: string
   send(res, status, { error, code });
 }
 
-function recordOf(project: { id: string; name: string; path: string; addedAt: string }, usable: boolean): ProjectRecord & { usable: boolean } {
+function recordOf(project: { id: string; name: string; path: string; addedAt: string }, usable: boolean): ProjectRecord {
   return { id: project.id, name: project.name, path: project.path, addedAt: project.addedAt, usable };
 }
 
