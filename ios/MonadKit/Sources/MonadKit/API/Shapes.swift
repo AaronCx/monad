@@ -43,6 +43,14 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var branch: String?
     public var hasChanges: Bool?
     public var lastSessionAt: String?
+
+    public init(id: String, name: String, branch: String? = nil, hasChanges: Bool? = nil, lastSessionAt: String? = nil) {
+        self.id = id
+        self.name = name
+        self.branch = branch
+        self.hasChanges = hasChanges
+        self.lastSessionAt = lastSessionAt
+    }
 }
 
 public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
@@ -175,6 +183,7 @@ public struct PromptReceipt: Codable, Hashable, Sendable {
         public init(rawValue: String) { self.rawValue = rawValue }
         public static let started = State(rawValue: "started")
         public static let queued = State(rawValue: "queued")
+        public static let withdrawn = State(rawValue: "withdrawn")
     }
 
     public var id: String
@@ -250,15 +259,78 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         case title, tool, kind, command, folder, reason, changes, paths, choices, cut, missing
     }
 
-    /// Whether all that an answer would allow can be shown.
-    public var isWhole: Bool { cut != true && missing == nil && !hasMore && saysSomething }
+    /// What the app asks, in its own words: by what is on the card, because the kind is only what the agent calls it. A search
+    /// of the web is a fetch too, and has no address. A delete or a move can come with a diff, and is more than a change.
+    public var heading: String {
+        if command != nil { return runsCommand ? "Run this command?" : isPlan ? "Go on with this plan?" : "Allow this?" }
+        if changes?.isEmpty == false, kind != .delete, kind != .move {
+            return changedFiles == 1 ? "Change this file?" : "Change these \(changedFiles) files?"
+        }
+        return kind == .fetch && title.contains(/\bhttps?:\/\/[^\s\/]/.ignoresCase()) ? "Open this address?" : "Allow this?"
+    }
 
-    /// An empty command, or a change of nothing, is a question that lost what it was about.
-    private var saysSomething: Bool {
+    /// The computer writes the arguments of every call without a change where a command is. The name of the tool is the
+    /// computer's, and a card without one could be anything.
+    private var runsCommand: Bool { command != nil && (kind == .execute || tool.map(["Bash", "PowerShell", "shell"].contains) ?? true) }
+    private var isPlan: Bool { command != nil && tool == "ExitPlanMode" }
+
+    /// What the agent says that it does, where no command, no plan and no change shows it, or where it calls a change something
+    /// else. Its word, and not a fact.
+    public var aboutKind: String? {
+        guard !runsCommand, !isPlan, command != nil || changes == nil || ![nil, .edit, .other].contains(kind) else { return nil }
+        // Not what: the agent's word names none, and a folder or several can stand in its arguments.
+        let name: String
+        switch kind {
+        case nil, .other: return "It does not say what kind of action this is."
+        case .read: name = "reading"
+        case .search: name = "searching"
+        case .fetch: name = "fetching from the web"
+        case .edit: name = "changing something"
+        case .execute: name = "running a command"
+        case .delete: name = "deleting something"
+        case .move: name = "moving something"
+        case .think: name = "thinking"
+        case .switchMode: name = "changing how it works"
+        case let kind?: name = Exact.quoted(Exact.item(kind.rawValue))
+        }
+        return "The agent calls this \(name)."
+    }
+
+    /// By the bytes of their names: for Swift two are the same when they look it.
+    var changedFiles: Int { Set((changes ?? []).map { Array($0.path.utf8) }).count }
+
+    /// Whether all that an answer would allow can be shown.
+    public var isWhole: Bool { cut != true && missing == nil && !hasMore && hasCompleteAction }
+
+    /// Why it can only be allowed at the computer.
+    public var whyNotWhole: String? {
+        if isWhole { return nil }
+        if hasMore { return "This version of the app cannot show all of it." }
+        if cut == true { return "Too long to show whole." }
+        if missing != nil { return "Something is not on this card." }
+        if !isKindKnown { return "This version of the app does not know this kind of action." }
+        if changes?.contains(where: \.changesNothing) == true { return "The old and the new text of a change are the same." }
+        return "It does not say what it is about."
+    }
+
+    private var isKindKnown: Bool {
+        let known: [ToolPatch.Kind] = [.read, .edit, .execute, .search, .fetch, .delete, .move, .think, .switchMode, .other]
+        return kind.map(known.contains) ?? true
+    }
+
+    /// Every supplied action detail must be readable, even when there is also a command.
+    private var hasCompleteAction: Bool {
         func isBlank(_ text: String) -> Bool { Exact.shown(text).allSatisfy(\.isWhitespace) }
-        if let command { return !isBlank(command) }
-        if let changes { return !changes.isEmpty && changes.allSatisfy { !isBlank($0.path) } }
-        return !isBlank(title)
+        guard !isBlank(title), !isBlank(folder) else { return false }
+        if let command, isBlank(command) { return false }
+        if let changes, changes.isEmpty || changes.contains(where: { isBlank($0.path) || $0.changesNothing }) { return false }
+        if let paths, paths.contains(where: isBlank) { return false }
+
+        switch kind {
+        case .execute: return command != nil
+        case .edit, .delete, .move: return changes != nil || command != nil
+        default: return isKindKnown
+        }
     }
 
     /// The one way to say yes that a phone has: once. Nil when the question offers none, when it offers several, because
@@ -267,6 +339,11 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     public var allowOnce: Choice? {
         let all = choices.filter { $0.kind == .allowOnce }
         return all.count == 1 && isWhole && canTellChoicesApart ? all[0] : nil
+    }
+
+    /// What the agent calls that yes, where it is more than the button says.
+    public var otherNameOfYes: String? {
+        allowOnce.flatMap { ["yes", "allow", "allow once"].contains($0.name.lowercased()) ? nil : $0.name }
     }
 
     public var reject: Choice? {
@@ -278,9 +355,14 @@ public struct QuestionCard: Codable, Hashable, Sendable {
 
     init(reading card: String) throws {
         let data = Data(card.utf8)
+        let fields = try JSONText.read(JSONValue.self, from: data)
+        guard JSONText.keptAllFields(data, decoded: fields) else {
+            // Even a denial is ambiguous if the computer reads different choices.
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Ambiguous question card"))
+        }
         if let exact = try? JSONDecoder().decode(Self.self, from: data) {
             self = exact
-            hasMore = try !Self.isKnown(JSONDecoder().decode(JSONValue.self, from: data))
+            hasMore = !isKnown(fields)
         } else {
             self = try JSONText.read(Self.self, from: data)
             hasMore = true
@@ -288,12 +370,20 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     }
 
     /// Whether every field of it, and of its changes and choices, is one that this version reads.
-    private static func isKnown(_ card: JSONValue) -> Bool {
+    private func isKnown(_ card: JSONValue) -> Bool {
         func has(_ value: JSONValue, only known: Set<String>) -> Bool { known.isSuperset(of: (value.object ?? [:]).keys) }
+        let choiceKinds: Set<Choice.Kind> = [.allowOnce, .allowAlways, .rejectOnce, .rejectAlways]
         return has(card, only: Set(CodingKeys.allCases.map(\.rawValue)))
-            && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new"]) }
+            && ["kind", "command", "changes", "paths"].allSatisfy { card[$0] != .null }
+            && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new", "whole"]) && [nil, .bool(true)].contains($0["whole"]) }
             && (card["choices"]?.array ?? []).allSatisfy { has($0, only: ["id", "name", "kind"]) }
+            && choices.allSatisfy { choiceKinds.contains($0.kind) }
     }
+}
+
+extension FileChange {
+    /// Both texts are the same bytes. There is nothing to see in it, so nobody can say what a yes would do.
+    public var changesNothing: Bool { old.map { $0.utf8.elementsEqual(new.utf8) } ?? false }
 }
 
 extension Question {
@@ -311,7 +401,7 @@ public struct Answer: Codable, Hashable, Sendable {
 public struct AnswerReceipt: Codable, Hashable, Sendable {
     /// False when someone else was first.
     public var accepted: Bool
-    /// Who answered: "this", or the name of another device, or "computer".
+    /// Who answered: "this", or the name of another device, or "computer". Nil when nobody did.
     public var by: String?
 }
 
@@ -339,19 +429,26 @@ public enum MachineEvent: Equatable, Sendable {
     /// New, or changed.
     case session(SessionSummary)
     case sessionGone(id: String)
+    /// The queue of a session changed. `held`: it waits for a person. `count`: how many messages are in it. Nil when the
+    /// computer does not say. What the messages say comes only from the session GET.
+    case queue(sessionId: String, held: Bool?, count: Int?)
     case question(Question)
     case questionSettled(key: String, by: String?)
     case other(name: String)
 
-    init(_ event: ServerSentEvent) throws {
+    public init(_ event: ServerSentEvent) throws {
         struct Hello: Decodable { var machineId: String }
         struct Gone: Decodable { var id: String }
+        struct QueueChange: Decodable { var sessionId: String; var held: Bool?; var prompts: [JSONValue]? }
         struct Settled: Decodable { var key: String; var by: String? }
         func read<T: Decodable>(_: T.Type) throws -> T { try JSONText.read(T.self, from: Data(event.data.utf8)) }
         switch event.name {
         case "hello": self = .hello(machineId: try read(Hello.self).machineId)
         case "session": self = .session(try read(SessionSummary.self))
         case "session-gone": self = .sessionGone(id: try read(Gone.self).id)
+        case "queue":
+            let queue = try read(QueueChange.self)
+            self = .queue(sessionId: queue.sessionId, held: queue.held, count: queue.prompts?.count)
         case "question": self = .question(try read(Question.self))
         case "question-settled":
             let settled = try read(Settled.self)

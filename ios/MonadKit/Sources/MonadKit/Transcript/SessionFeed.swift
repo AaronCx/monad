@@ -18,6 +18,8 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         case reset([TranscriptRow])
         case context(ContextUse)
         case commands([SlashCommand])
+        /// A turn began or ended, or stopped for a question or went on after one. Not each of these has a row.
+        case turn
         case connected
         case disconnected(MachineFailure, retryIn: Duration)
         /// There will be no more: the phone is unpaired, or the session is gone.
@@ -242,6 +244,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         }
         await tellState()
         let isAnEnd = events.contains { [.turnEnded, .closed, .permissionRequested, .error].contains($0.kind) }
+        if isAnEnd || events.contains(where: { [.prompt, .permissionResolved].contains($0.kind) }) { out.yield(.turn) }
         if isAnEnd || savedAt.duration(to: clock.now) >= saveEvery {
             // When the disk does not take it, it stays in memory for the next time.
             try? await store.save(session: session)

@@ -112,7 +112,7 @@ public struct TranscriptBuilder: Sendable {
             // monadd writes no other end of a turn that failed, and some errors are only said on the way. When a turn goes on
             // after one, its calls say so themselves, and an answer that still comes counts.
             if event.payload["reportedModeId"] == nil { endTurn() }
-            begin(.failure(message: event.payload["message"]?.string ?? "Something failed."), event)
+            begin(.failure(message: event.payload["message"]?.string ?? ""), event)
         case .closed:
             endTurn()
         default:
@@ -145,7 +145,8 @@ public struct TranscriptBuilder: Sendable {
                 if case .thought(let text, let current) = content, current == messageId || current == nil || messageId == nil { (text, current) } else { nil }
             }
         case .userText(let text):
-            begin(.prompt(text: text, id: nil), event)
+            // Its word for it. What a person said is an event of monadd.
+            begin(.quoted(text: text), event)
         case .tool(let patch, let isNew):
             changeTool(patch, event, isNew: isNew, find) { _ in }
         case .plan(let entries):
@@ -294,7 +295,8 @@ public struct TranscriptBuilder: Sendable {
         let payload = event.payload
         let answer = ToolCall.Answer(
             question: payload["requestSeq"]?.integer,
-            choice: payload["outcome"]?["outcome"]?.string == "selected" ? payload["outcome"]?["optionId"]?.string ?? "" : nil, by: payload["by"]?.string)
+            choice: payload["outcome"]?["outcome"]?.string == "selected" ? payload["outcome"]?["optionId"]?.string ?? "" : nil, by: payload["by"]?.string,
+            deviceId: payload["deviceId"]?.string)
         func write(_ position: Int64, isOneOfSeveral: Bool = false) {
             change(position, event) { content in
                 guard case .tool(var call) = content else { return }

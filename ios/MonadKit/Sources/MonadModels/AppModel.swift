@@ -1,0 +1,299 @@
+import Foundation
+import MonadKit
+import Observation
+
+/// A session of any computer, as the list shows it.
+public struct SessionItem: Identifiable, Equatable, Sendable {
+    public var summary: SessionSummary
+    public var machineId: String
+    public var machine: String
+    public var isReachable: Bool
+
+    public var id: String { "\(machineId) \(summary.id)" }
+    /// What was said last, without the marks of Markdown.
+    public var line: String? { summary.lastLine.map { MarkdownDocument($0).plain } }
+}
+
+public struct SearchItem: Identifiable, Equatable, Sendable {
+    public var hit: SearchHit
+    public var machineId: String
+    public var machine: String
+    /// Its place in the answer of the computer: the parts of one long message all have the same number.
+    public var place: Int
+    public var id: String { "\(machineId) \(hit.sessionId) \(hit.firstSeq) \(place)" }
+    public var snippet: String { MarkdownDocument(hit.snippet).plain }
+}
+
+/// All computers of this phone.
+@Observable @MainActor
+public final class AppModel {
+    public private(set) var machines: [MachineModel] = [] {
+        didSet {
+            if !machines.elementsEqual(oldValue, by: { $0 === $1 }) { clearSearch() }
+        }
+    }
+    public private(set) var problem: String?
+    /// Only this computer, or all of them.
+    public var filter: String? {
+        didSet { if filter != oldValue { clearSearch() } }
+    }
+    public private(set) var searchText = ""
+    public private(set) var hits: [SearchItem]?
+    private var missed: Set<String> = []
+    /// The chosen computers that did not search, by name: they were not there, or their answer did not come. What is not in
+    /// `hits` can still be on one of these.
+    public var unsearched: [String] { machines.filter { missed.contains($0.id) }.map(\.name) }
+    public private(set) var isLoaded = false
+
+    public let environment: AppEnvironment
+    /// Earlier versions kept one mixed-only pairing. It may name the same computer but a different device.
+    public let savedMixed: MixedPairing
+    @ObservationIgnored var savedMixedTransport: (any Transport)?
+    private var saved: [SavedMachine] = []
+    private var isActive = false
+    @ObservationIgnored private(set) var searching: Task<Void, Never>?
+    private static let place = "computers"
+
+    public init(_ environment: AppEnvironment) {
+        self.environment = environment
+        savedMixed = MixedPairing(store: environment.secrets, openKey: environment.key)
+    }
+
+    /// Reads the Keychain. It cannot be read while the phone is locked, and then nothing is thrown away.
+    public func load() async {
+        do {
+            saved = try savedNow()
+            problem = nil
+        } catch {
+            problem = "The computers of this phone cannot be read now. Unlock it and open the app again."
+            return
+        }
+        machines = saved.compactMap { one in machines.first { $0.id == one.credentials.machineId } ?? model(of: one) }
+        nameApart()
+        isLoaded = true
+        if isActive { machines.forEach { $0.start() } }
+    }
+
+    private func model(of saved: SavedMachine) -> MachineModel? {
+        // A copy that cannot be opened is no reason to have no computer.
+        let file = environment.folder?.appending(path: "\(saved.credentials.machineId).sqlite")
+        guard let store = (try? MachineStore(file: file)) ?? (try? MachineStore()) else { return nil }
+        guard let machine = MachineModel(saved, store: store, environment: environment) else { return nil }
+        machine.onRefusal = { [weak self, weak machine] in
+            guard let self, let machine, self.machine(machine.id) === machine, hits != nil else { return }
+            hits?.removeAll { $0.machineId == machine.id }
+            if filter == nil || filter == machine.id { missed.insert(machine.id) }
+        }
+        return machine
+    }
+
+    /// Two computers with the same name have to be told apart wherever something is allowed on one of them.
+    private func nameApart() {
+        for machine in machines {
+            machine.renamed = { [weak self] in self?.nameApart() }
+            machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1
+        }
+        for machine in machines { machine.isTwin = machines.count { $0.nameWithHost == machine.nameWithHost } > 1 }
+    }
+
+    // MARK: The app on screen
+
+    public func becomeActive() async {
+        isActive = true
+        if !isLoaded { await load() }
+        for machine in machines {
+            machine.start()
+            await machine.networkChanged()
+        }
+    }
+
+    /// The lists stop while nobody looks. An open conversation goes on until the phone suspends the app, and from where it was
+    /// when the app is back, so that it does not begin anew.
+    public func becomeInactive() async {
+        isActive = false
+        for machine in machines {
+            // Someone can be back before all of them have ended.
+            if isActive { return }
+            await machine.stop()
+            if isActive { machine.start() }
+        }
+    }
+
+    public func networkChanged() async {
+        for machine in machines { await machine.networkChanged() }
+    }
+
+    /// As when the app ends: the files can be opened by another one.
+    func end() async {
+        for machine in machines { await machine.end() }
+    }
+
+    // MARK: Computers
+
+    /// The Keychain does not answer, or does not take something.
+    struct NoKeychain: Error {}
+
+    /// What the Keychain has, read now: what was read before can be nothing only because the phone was locked.
+    private func savedNow() throws -> [SavedMachine] {
+        let data: Data?
+        do { data = try environment.secrets.read(Self.place) } catch { throw NoKeychain() }
+        guard let data else { return [] }
+        if let known = try? JSONDecoder().decode([SavedMachine].self, from: data) { return known }
+        // Nobody can read it, and nobody should be kept from pairing for good. It is put aside.
+        do {
+            try environment.secrets.write(data, as: Self.place + ".unreadable")
+            try environment.secrets.delete(Self.place)
+        } catch { throw NoKeychain() }
+        return []
+    }
+
+    func savedComputer(_ machineId: String) throws -> SavedMachine? {
+        try savedNow().first { $0.credentials.machineId == machineId }
+    }
+
+    func add(_ credentials: Credentials, name: String, key: any DeviceKey) async throws {
+        let one = SavedMachine(credentials: credentials, name: name, key: environment.handle(key))
+        let all = try savedNow().filter { $0.credentials.machineId != credentials.machineId } + [one]
+        do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { throw NoKeychain() }
+        saved = all
+        // The old one lets go of the file first, with what was written and not sent.
+        if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) { await machines.remove(at: old).end() }
+        guard saved.contains(where: { $0.credentials == credentials }), machine(credentials.machineId) == nil else { throw NoKeychain() }
+        guard let model = model(of: one) else { throw SigningFailure.unsignable }
+        machines.append(model)
+        nameApart()
+        if isActive { model.start() }
+    }
+
+    #if DEBUG
+    /// A computer that did not have to be paired, for the demo.
+    public func adopt(_ credentials: Credentials, name: String, key: any DeviceKey) async { try? await add(credentials, name: name, key: key) }
+    #endif
+
+    /// Takes the phone off the computer, if it can be reached, and the computer off the phone in any case. Says when the
+    /// computer still knows this phone.
+    public func remove(_ machine: MachineModel) async -> String? {
+        guard self.machine(machine.id) === machine else { return nil }
+        var problem: String?
+        do {
+            try await machine.removeThisDevice()
+        } catch MachineFailure.unpaired {
+            // Another Tailscale login is refused in the same way as a phone that is not in the list any more.
+            problem = "\(machine.name) refused this pairing, so it may still list this phone. "
+                + "Run \"monad device list\" there to see, and \"monad device revoke\" to end it."
+        } catch {
+            problem = "\(machine.name) could not be told. Run \"monad device revoke\" there as well."
+        }
+        guard self.machine(machine.id) === machine else { return nil }
+        guard let all = try? savedNow().filter({ $0.credentials.machineId != machine.id }) else { return "The Keychain cannot be read now. Try it again." }
+        do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { return "The Keychain did not take the change." }
+        saved = all
+        let remainingHits = hits?.filter { $0.machineId != machine.id }
+        machines.removeAll { $0.id == machine.id }
+        if filter == machine.id { filter = nil }
+        hits = remainingHits
+        nameApart()
+        await machine.end()
+        if let folder = environment.folder, !saved.contains(where: { $0.credentials.machineId == machine.id }) {
+            try? MachineStore.remove(folder.appending(path: "\(machine.id).sqlite"))
+        }
+        return problem
+    }
+
+    public func retry(_ machine: MachineModel) async {
+        guard self.machine(machine.id) === machine, machine.reach == .unpaired else { return }
+        await machine.stop()
+        guard self.machine(machine.id) === machine, await machine.retryPairing() else { return }
+        if isActive, self.machine(machine.id) === machine { machine.start() }
+    }
+
+    // MARK: What the list shows
+
+    public var sessions: [SessionItem] {
+        machines.filter { filter == nil || $0.id == filter }.flatMap { machine in
+            machine.sessions.map { SessionItem(summary: $0, machineId: machine.id, machine: machine.name, isReachable: machine.reach.isHopeful) }
+        }.sorted { ($0.summary.pinned ? 1 : 0, $0.summary.lastActiveAt, $0.id) > ($1.summary.pinned ? 1 : 0, $1.summary.lastActiveAt, $1.id) }
+    }
+
+    /// Of all computers, whatever the filter says: a question waits for a person. The one that waits longest first. None of
+    /// a computer that is out of reach, because it could not be answered.
+    public var questions: [QuestionItem] {
+        machines.filter(\.reach.isHopeful).flatMap(\.questionItems).sorted {
+            ($0.question.askedAt, $0.machineId, $0.question.key) < ($1.question.askedAt, $1.machineId, $1.question.key)
+        }
+    }
+
+    /// What is said when there are no questions here. Of a computer that is out of reach nobody knows whether one waits there,
+    /// nor of one that has not given its list yet: one that says nothing counts as out of reach only after a while.
+    public var nothingWaits: String {
+        func names(_ some: [MachineModel]) -> String { some.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en"))) }
+        let away = machines.filter { !$0.reach.isHopeful }
+        let silent = machines.filter { $0.reach.isHopeful && !$0.knowsQuestions }
+        var why: [String] = []
+        if !away.isEmpty { why.append("\(names(away)) cannot be reached") }
+        if !silent.isEmpty { why.append("\(names(silent)) \(silent.count == 1 ? "has" : "have") not answered yet") }
+        let rest = why.isEmpty ? nil : "\(why.joined(separator: ", and ")), so a question can still wait there."
+        let words = [unreadableQuestions, rest].compactMap(\.self)
+        return words.isEmpty ? "Nothing waits for you." : words.joined(separator: " ")
+    }
+
+    /// Somebody has to look at the computer for these.
+    public var unreadableQuestions: String? {
+        let asking = machines.filter { $0.unreadableQuestions > 0 }.map(\.name)
+        if asking.isEmpty { return nil }
+        let names = asking.formatted(.list(type: .and).locale(Locale(identifier: "en")))
+        return "\(names) \(asking.count == 1 ? "asks" : "ask") something that this version of the app cannot read. Look at the computer."
+    }
+
+    /// Why an answer did not count, of any computer. A notice that nobody has read yet does not hide the one of another.
+    public var notice: String? {
+        let notices = machines.compactMap(\.notice)
+        return notices.isEmpty ? nil : notices.joined(separator: "\n")
+    }
+    public func forgetNotice() { machines.forEach { $0.forgetNotice() } }
+
+    public func machine(_ id: String) -> MachineModel? { machines.first { $0.id == id } }
+
+    private func clearSearch() {
+        searching?.cancel()
+        searching = nil
+        searchText = ""
+        (hits, missed) = (nil, [])
+    }
+
+    /// Looks in the titles and conversations of the computers selected when the words were typed.
+    public func search(_ text: String) {
+        searching?.cancel()
+        (hits, missed) = (nil, [])
+        searchText = text
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.count > 1 else {
+            searching = nil
+            return
+        }
+        let destinations = machines.filter { filter == nil || $0.id == filter }.map { ($0, $0.accessGeneration) }
+        searching = Task { [weak self] in
+            // Not for every letter.
+            try? await Task.sleep(for: .milliseconds(250))
+            let isCurrent: @MainActor @Sendable (MachineModel, UUID) -> Bool = { [weak self] machine, generation in
+                self?.machine(machine.id) === machine && machine.accessGeneration == generation
+            }
+            var batches: [(machine: MachineModel, generation: UUID, matches: [SearchHit])] = []
+            for (machine, generation) in destinations {
+                guard !Task.isCancelled else { return }
+                guard machine.reach.isOnline, isCurrent(machine, generation) else { continue }
+                let client = machine.client.whilePaired { !Task.isCancelled && isCurrent(machine, generation) }
+                if let matches = try? await client.search(words) {
+                    batches.append((machine, generation, matches))
+                }
+            }
+            guard !Task.isCancelled else { return }
+            let answered = batches.filter { isCurrent($0.machine, $0.generation) }
+            let found = answered.flatMap { batch in
+                batch.matches.enumerated().map { SearchItem(hit: $1, machineId: batch.machine.id, machine: batch.machine.name, place: $0) }
+            }
+            self?.hits = found.sorted { ($0.hit.ts, $1.place) > ($1.hit.ts, $0.place) }
+            self?.missed = Set(destinations.map(\.0.id)).subtracting(answered.map(\.machine.id))
+        }
+    }
+}
