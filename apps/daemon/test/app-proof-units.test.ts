@@ -1005,7 +1005,7 @@ describe("a refusal while the body still comes", () => {
     }
   }, 30_000);
 
-  test("reads on for four connections of one sender at a time; a fifth is cut with its answer", async () => {
+  test("reads on for eight connections of one sender at a time; a ninth is cut with its answer", async () => {
     const other = new Phone();
     const door = new OpenDoor();
     const seen = new Map<string, number>();
@@ -1026,16 +1026,16 @@ describe("a refusal while the body still comes", () => {
       await askNext(wire, door);
       return seen.get(made.fields.number) === made.body.length;
     };
-    const four = [];
-    for (let index = 0; index < DRAINS_PER_SENDER; index += 1) {
-      four.push(await begin(phone));
+    const eight = [];
+    for (let index = 0; index < 8; index += 1) {
+      eight.push(await begin(phone));
     }
     // Nothing more comes from the phone, and the connection ends all the same.
-    const fifth = await begin(phone);
-    await fifth.wire.closed();
-    expect(four.map(({ wire }) => wire.isClosed)).toEqual([false, false, false, false]);
+    const ninth = await begin(phone);
+    await ninth.wire.closed();
+    expect(eight.filter(({ wire }) => wire.isClosed)).toEqual([]);
     expect(await finish(await begin(other))).toBe(true);
-    expect(await finish(four[0] as (typeof four)[number])).toBe(true);
+    expect(await finish(eight[0] as (typeof eight)[number])).toBe(true);
     // Its place is free again.
     const next = await begin(phone);
     expect(await finish(next)).toBe(true);
@@ -1059,9 +1059,9 @@ describe("a refusal while the body still comes", () => {
       await wire.answer();
       wires.push(wire);
     }
-    expect(free()).toBe(1);
+    expect(free()).toBe(DRAINS_PER_SENDER - 3);
     wires[0]?.socket.destroy();
-    await until(() => free() === 2);
+    await until(() => free() === DRAINS_PER_SENDER - 2);
     server.closeAllConnections();
     await until(() => free() === DRAINS_PER_SENDER);
   }, 30_000);

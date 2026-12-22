@@ -1090,10 +1090,11 @@ HTTP/2, and the app sends no other body; `ReverseProxy` of Go 1.26 passes such a
 without a length in chunks. Assumed: that an iPhone does the same, and that `tailscale serve` passes a body on as
 `ReverseProxy` does.
 
-monadd reads on for at most four connections of one device or pairing at a time, because somebody who kept one request
-can send it on as many as he likes. A fifth is cut with its answer. So it is in 1 to 4, and for the unsigned refusals of
-step 10: there monadd reads on for half a second and 256 KiB at most, which is enough for a small body, and then closes
-the connection.
+monadd reads on for at most eight connections of one device or pairing at a time, because somebody who kept one request
+can send it on as many as he likes. A ninth is cut with its answer. `URLSession` opens 6 connections to a host. (There
+were four places first. The phone's side saw 0 to 4 refusals without one in 720 requests, 60 at once.) So it is in 1 to
+4, and for the unsigned refusals of step 10: there monadd reads on for half a second and 256 KiB at most, which is
+enough for a small body, and then closes the connection.
 
 **A request in flight.** When its device is revoked before it was answered, it is answered with `device_revoked`, and
 what it asked for may have been done by then. (The reading of its body ends there, and nothing of what came is kept.)
@@ -1592,7 +1593,7 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
   change or add anything, use a request twice, or leave one event out of a stream that goes on.
 - **Who kept a request can make monadd work.** Its headers fit for as long as monadd knows the phone's keys, also those
   of a phone that was revoked. So behind a refusal monadd reads up to 2 MiB, for 30 seconds at most, and throws them
-  away, on four connections of that phone at a time. That costs no memory, and while he holds all four, a refusal can
+  away, on eight connections of that phone at a time. That costs no memory, and while he holds all eight, a refusal can
   get lost for the phone itself. Each refusal is also computed, about 0.1 ms on the development Mac (measured,
   without HTTP), and no limit counts those: a program that sends thousands a second keeps monadd's thread busy.
 - **A paired phone that asks for much and reads nothing.** monadd holds each answer until the phone took it, or took
@@ -1653,7 +1654,7 @@ line:
   with another hash is refused unsigned, and not counted by the failure limit. A body whose proof fits has 30 seconds,
   that of `pair` 10. One for a target without a route has 64 KiB at most. No `HEAD` gets a signed answer.
 - A phone that still sends 2 MiB gets every refusal of steps 5 to 9 whole. monadd stops reading at the limit and at 30
-  seconds, and holds nothing of what it reads. It reads on for four connections with one kept request, and cuts a fifth
+  seconds, and holds nothing of what it reads. It reads on for eight connections with one kept request, and cuts a ninth
   with its answer.
 - Behind a refused body that has a length and came whole, the next request on the connection is answered, also when it
   came in one piece with the end of the body. No byte of a body is taken for a request, and a request behind a body

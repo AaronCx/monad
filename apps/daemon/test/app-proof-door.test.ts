@@ -25,6 +25,7 @@ import { LAST_READ_MS, LINGER_MS } from "../src/app/http.ts";
 import { FAILURE_LIMIT } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { PAIRING_KEPT_MS, PAIRING_LIFE_MS, PairingBook, WRONG_SECRETS_ALLOWED } from "../src/app/pairing.ts";
+import { DRAINS_PER_SENDER } from "../src/app/proof.ts";
 import { APP_ROUTES, type AppRoute } from "../src/app/routes.ts";
 import { type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, control, waitFor } from "./helpers.ts";
@@ -518,12 +519,12 @@ describe("the endings", () => {
     s.door.devices.wasRevoked = () => {
       throw new Error("disk I/O error");
     };
-    // monadd reads on for four at a time, so a place that is not given back is missing for the fifth.
-    for (let time = 1; time <= 5; time += 1) {
+    // A place that is not given back is missing for the last one.
+    for (let time = 0; time <= DRAINS_PER_SENDER; time += 1) {
       const { bytes, headBytes } = phone.prepare("POST", "/app/v1/search", { body: { q: "x" }, fields: { door: toBase64Url(new Uint8Array(16)) } });
       const refused = await openWith(s, bytes.subarray(0, headBytes));
       expect(refused.status).toBe("HTTP/1.1 409");
-      if (time === 5) {
+      if (time === DRAINS_PER_SENDER) {
         await Bun.sleep(LINGER_MS + 200); // Without a place it is cut by then.
         expect(refused.over).toBe(false);
       }

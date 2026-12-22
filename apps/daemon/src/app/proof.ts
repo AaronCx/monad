@@ -85,8 +85,12 @@ export function newNumber(): string {
   return toBase64Url(randomBytes(16));
 }
 
-/** For so many connections of one device or pairing at a time monadd reads on behind a refusal. One more is cut. */
-export const DRAINS_PER_SENDER = 4;
+/**
+ * For so many connections of one device or pairing at a time monadd reads on behind a refusal. One more is cut, which
+ * loses the requests in line for it. URLSession opens 6 connections to a host. A proxy in between can open more, but has
+ * nothing in line for them.
+ */
+export const DRAINS_PER_SENDER = 8;
 
 /**
  * One opening of the app listener: its id, and what each device and each pairing did at it, by the id that its requests
