@@ -78,6 +78,8 @@ export interface FakeModelApi {
   url: string;
   /** The text of every tool result the vendor sent back, in order. */
   results: string[];
+  /** What each request of the main loop asked for, in order. */
+  asked: Array<{ model: string | undefined; effort: string | undefined }>;
   stop(): void;
 }
 
@@ -93,6 +95,7 @@ function sse(events: Array<{ type: string; [field: string]: unknown }>): Respons
  */
 export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const results: string[] = [];
+  const asked: FakeModelApi["asked"] = [];
   let next = 0;
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -110,6 +113,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         stream?: boolean;
         tools?: Array<{ name: string }>;
         messages?: Array<{ content?: unknown }>;
+        output_config?: { effort?: string };
       };
       const last = body.messages?.at(-1)?.content;
       for (const block of Array.isArray(last) ? last : []) {
@@ -129,6 +133,9 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         usage: { input_tokens: 1, output_tokens: 1 },
       };
       const mainLoop = (body.tools ?? []).some((tool) => tool.name === "Bash");
+      if (mainLoop) {
+        asked.push({ model: body.model, effort: body.output_config?.effort });
+      }
       const call = mainLoop ? calls[next] : undefined;
       if (!body.stream) {
         return Response.json({ ...message, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" });
@@ -162,7 +169,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       ]);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, results, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, results, asked, stop: () => server.stop(true) };
 }
 
 /**

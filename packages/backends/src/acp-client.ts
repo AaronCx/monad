@@ -20,6 +20,7 @@ import {
 import {
   type BackendHooks,
   type BackendOffer,
+  type RunOptions,
   type SessionBackend,
   SessionOptionError,
   type SetSessionModeOptions,
@@ -161,7 +162,7 @@ function fileSinkToWritable(sink: FileSink): WritableStream<Uint8Array> {
 
 export interface AcpClientBackendOptions {
   /** What the vendor calls its modes and options, from its row in the table of harnesses. */
-  harness: Pick<AcpHarness, "modes" | "options">;
+  harness: Pick<AcpHarness, "modes" | "options" | "ownEffort">;
   /**
    * argv of the vendor ACP agent, absolute paths preferred. The child is
    * spawned once per monad session and owns exactly one vendor session.
@@ -339,7 +340,9 @@ export class AcpClientBackend implements SessionBackend {
   /** Whether a cancel came since the last prompt() began: it may come before the vendor has the message. */
   private cancelAsked = false;
   /** The model and effort the session keeps (applyOptions): set again before every prompt where the vendor left them. */
-  private wantedOptions?: { model?: string; effort?: string };
+  private wantedOptions: { model?: string; effort?: string } = {};
+  /** Whether monad set an effort in this vendor process, which stays there until another one is set. */
+  private effortSet = false;
 
   private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
     this.options = options;
@@ -506,20 +509,25 @@ export class AcpClientBackend implements SessionBackend {
    * (ACP session/set_config_option), the model first, because the efforts a vendor offers are the model's.
    * Called after every start and restore, before any prompt. A value the vendor does not offer, or one it does not
    * take, throws SessionOptionError: the session never runs on another model without a word. An absent value
-   * leaves the vendor's own. The values are kept, and set again before every prompt: the vendor can switch models
-   * on its own (after a refusal, or when its list of models changes), and the model shown must be the one that runs.
+   * leaves the vendor's own, and gives back an effort that was set here before. The values are kept, and set again
+   * before every prompt: the vendor can switch models on its own (after a refusal, or when its list of models
+   * changes), and the model shown must be the one that runs.
    */
   async applyOptions(wanted: { model?: string; effort?: string }): Promise<void> {
-    this.wantedOptions = wanted.model === undefined && wanted.effort === undefined ? undefined : wanted;
+    this.wantedOptions = wanted;
     const sessionId = this.requireVendorSessionId();
     for (const name of ["model", "effort"] as const) {
       const configId = this.options.harness.options[name];
-      const value = wanted[name];
+      const option = this.configOptions?.find((candidate) => candidate.id === configId);
+      const values = option && selectValues(option);
+      let value = wanted[name];
+      const { ownEffort } = this.options.harness;
+      if (value === undefined && name === "effort" && this.effortSet && values?.some((offered) => offered.value === ownEffort)) {
+        value = ownEffort;
+      }
       if (value === undefined) {
         continue;
       }
-      const option = this.configOptions?.find((candidate) => candidate.id === configId);
-      const values = option && selectValues(option);
       if (!option || !values?.some((offered) => offered.value === value)) {
         const offered = values?.map((entry) => entry.value).join(", ") || "none";
         throw new SessionOptionError(name, `the vendor does not offer ${name} "${value}" (offered: ${offered})`);
@@ -536,11 +544,30 @@ export class AcpClientBackend implements SessionBackend {
           throw new SessionOptionError(name, `the vendor refused ${name} "${value}": ${errorMessage(error)}`);
         }
         this.configOptions = response.configOptions ?? this.configOptions;
+        if (name === "model") {
+          this.noteOffer(); // The efforts of this model were not known before it ran.
+        }
       }
       const now = this.configOptions?.find((candidate) => candidate.id === configId);
       if (now?.currentValue !== value) {
         throw new SessionOptionError(name, `the vendor did not take ${name} "${value}"`);
       }
+      if (name === "effort") {
+        this.effortSet = wanted.effort !== undefined;
+      }
+    }
+  }
+
+  /** The model and effort of the next prompt, which sets them before it goes out (applyOptions). */
+  useOptions({ model, effort }: RunOptions): void {
+    this.wantedOptions = { model, effort };
+  }
+
+  /** What the vendor offers now goes to the phone's list. */
+  noteOffer(): void {
+    const offer = this.offer();
+    if (offer) {
+      this.options.hooks.noteOffer?.(offer);
     }
   }
 
@@ -572,13 +599,11 @@ export class AcpClientBackend implements SessionBackend {
   /** Forwards one prompt turn, rewriting monad id -> vendor id. */
   async prompt(params: PromptRequest): Promise<PromptResponse> {
     this.cancelAsked = false;
-    if (this.wantedOptions !== undefined) {
-      // Sends nothing while the vendor still has them; a value it no longer offers fails the turn, with its reason.
-      await this.applyOptions(this.wantedOptions);
-      if (this.cancelAsked) {
-        // The vendor had no turn to cancel when the cancel reached it, so the message must not follow it.
-        return { stopReason: "cancelled" };
-      }
+    // Sends nothing while the vendor still has them; a value it no longer offers fails the turn, with its reason.
+    await this.applyOptions(this.wantedOptions);
+    if (this.cancelAsked) {
+      // The vendor had no turn to cancel when the cancel reached it, so the message must not follow it.
+      return { stopReason: "cancelled" };
     }
     return await this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
@@ -623,6 +648,9 @@ export class AcpClientBackend implements SessionBackend {
     }
     if (this.restoring) {
       return;
+    }
+    if (update.sessionUpdate === "config_option_update") {
+      this.noteOffer(); // A vendor can change its list of models while it runs.
     }
     try {
       // Verbatim payload, monad's session id. available_commands_update and

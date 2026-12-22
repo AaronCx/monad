@@ -7,13 +7,19 @@ export const OUTPUT_LIMIT = 16_000;
  * keys out of a tool's reach is fs.ts and shellEnvironment, not this.
  */
 export class Secrets {
-  private readonly values: string[];
+  private values: string[] = [];
   /** Every proper beginning of every key. */
-  private readonly starts: string[];
-  readonly longest: number;
+  private starts: string[] = [];
+  longest = 0;
 
-  constructor(values: readonly string[]) {
-    this.values = values.filter((value) => value.length >= 8).sort((a, b) => b.length - a.length);
+  constructor(values: readonly string[] = []) {
+    this.add(values);
+  }
+
+  /** Everyone who holds these scrubs the new ones too. */
+  add(values: readonly string[]): void {
+    const all = new Set([...this.values, ...values.filter((value) => value.length >= 8)]);
+    this.values = [...all].sort((a, b) => b.length - a.length);
     this.longest = this.values[0]?.length ?? 0;
     this.starts = this.values.flatMap((value) => value.split("").map((_, length) => value.slice(0, length)));
   }

@@ -120,6 +120,9 @@
  * A prompt containing "fake-agent:switch-model=<model>" switches the
  * session's model on the vendor's own, as the adapter can after a refusal or
  * a model-list refresh, and says so with config_option_update.
+ * --drop-model=<model> offers that one no more, and
+ * "fake-agent:drop-model=<model>" drops it while the vendor runs, and says
+ * so the same way.
  * "fake-agent:hold-next-config" reports the next option change in this
  * session but holds the response until session/cancel.
  *
@@ -198,7 +201,8 @@ function log(entry: Record<string, unknown>): void {
 }
 log({ method: "start", cwd: process.cwd(), env: Object.keys(process.env).sort() });
 
-const MODELS = ["default", "opus", "sonnet", "haiku"];
+const dropped = new Set([flagValue("drop-model")]);
+const models = () => ["default", "opus", "sonnet", "haiku"].filter((model) => !dropped.has(model));
 const efforts = (model: string) => (model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
 /** Each session's model and effort. */
 const configBySession = new Map<string, { model: string; effort: string }>();
@@ -217,7 +221,7 @@ function configOptions(sessionId: string) {
         type: "select" as const,
         category: "model" as const,
         currentValue: config.model,
-        options: MODELS.map((value) => ({ value, name: value === "default" ? "Default" : value[0]?.toUpperCase() + value.slice(1) })),
+        options: models().map((value) => ({ value, name: value === "default" ? "Default" : value[0]?.toUpperCase() + value.slice(1) })),
       },
       {
         id: "effort",
@@ -880,7 +884,7 @@ const app = agent({ name: "fake-agent" })
     const value = "value" in ctx.params ? ctx.params.value : undefined;
     log({ method: "session/set_config_option", sessionId, configId, value });
     const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
-    const offered = configId === "model" ? MODELS : configId === "effort" ? efforts(config.model) : [];
+    const offered = configId === "model" ? models() : configId === "effort" ? efforts(config.model) : [];
     if (noConfigOptions || typeof value !== "string" || !offered.includes(value)) {
       throw RequestError.invalidParams(undefined, `Invalid value for ${configId}: ${String(value)}`);
     }
@@ -957,8 +961,10 @@ const app = agent({ name: "fake-agent" })
     if (promptText(ctx.params).includes("fake-agent:hold-next-config")) {
       holdNextConfig.add(ctx.params.sessionId);
     }
-    const switchTo = /fake-agent:switch-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
-    if (switchTo !== undefined && MODELS.includes(switchTo)) {
+    const drop = /fake-agent:drop-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
+    dropped.add(drop);
+    const switchTo = drop ? "default" : /fake-agent:switch-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
+    if (switchTo !== undefined && models().includes(switchTo)) {
       configBySession.set(ctx.params.sessionId, { model: switchTo, effort: "default" });
       const { configOptions: options } = configOptions(ctx.params.sessionId);
       if (options !== undefined) {

@@ -1,7 +1,7 @@
 /// <reference path="./text-modules.d.ts" />
 import { join } from "node:path";
 import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { type BackendHooks, monadStateDir, type SessionBackend } from "@aaroncx/engine";
+import { type BackendHooks, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
 import { tool } from "ai";
 import { z } from "zod";
@@ -11,7 +11,7 @@ import { SAID_LIMIT } from "./history.ts";
 import { type Agent, type Limits, Turn, type TurnStats } from "./loop.ts";
 import { Secrets } from "./output.ts";
 import prompt from "./prompt.md" with { type: "text" };
-import { buildNativeModel, loadProvidersConfig, type NativeModel, providerErrorText } from "./provider.ts";
+import { buildNativeModel, loadProvidersConfig, type NativeModel, type ProvidersConfig, providerErrorText } from "./provider.ts";
 import type { ChecksCaller } from "./tools/checks.ts";
 import { offeredTools } from "./tools/index.ts";
 import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
@@ -57,13 +57,15 @@ const STOP_REASONS: Partial<Record<TurnStats["stop"], StopReason>> = {
  * log. It has no modes either, so a switch needs nothing from it; the policy reads the mode per request.
  */
 export class NativeBackend implements SessionBackend {
-  private readonly agent: Agent;
+  private agent: Agent;
   private readonly secrets: Secrets;
   private readonly procs: ProcessTable;
   private readonly shellEnv: Record<string, string | undefined>;
   private turn: Turn | undefined;
   private running: Promise<unknown> = Promise.resolve();
   private closing: Promise<void> | undefined;
+  /** The id whose model `agent` has. */
+  private backend: string;
 
   /**
    * Throws what is wrong with the id, providers.json or the key. Sends and writes nothing. In an untrusted
@@ -83,13 +85,10 @@ export class NativeBackend implements SessionBackend {
   ) {
     const { env = process.env, scratchRoot } = options;
     const { id, cwd, backend } = record;
-    const spec = parseBackendId(backend);
-    if (spec?.kind !== "native") {
-      throw new Error(`"${backend}" is not a native backend id`);
-    }
     const config = loadProvidersConfig(env);
-    const { model, settings, secrets } = buildNativeModel(spec, config, env, options);
-    this.secrets = new Secrets(secrets);
+    this.secrets = new Secrets();
+    const runsOn = this.modelOf(backend, config);
+    this.backend = backend;
     const scratchDir = join(scratchRoot, id);
     this.procs = new ProcessTable(scratchDir);
     this.shellEnv = shellEnvironment(options.shellEnv, env, cwd, this.secrets);
@@ -106,8 +105,7 @@ export class NativeBackend implements SessionBackend {
     const instructions = prompt.trim().replace("{{platform}}", process.platform).replace("{{cwd}}", () => cwd);
     const definitions = tools.map((each) => [each.modelName, each.description, z.toJSONSchema(each.inputSchema)]);
     this.agent = {
-      model: options.model ?? model,
-      settings,
+      ...runsOn,
       instructions,
       tools,
       toolSet: Object.fromEntries(
@@ -119,12 +117,38 @@ export class NativeBackend implements SessionBackend {
       secrets: this.secrets,
       context: (toolCallId) => ({ ...context, toolCallId }),
       onError: hooks.onError,
-      errorText: (error) => this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500),
       onStats: options.onStats ?? (() => {}),
       ownCalls: new Set(),
       elided: new Set(),
       saidLimit: SAID_LIMIT,
     };
+  }
+
+  /** What a turn asks for and how its failures read, by the backend id. Throws what is wrong with the id or its settings. */
+  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "settings" | "errorText"> {
+    const spec = parseBackendId(backend);
+    if (spec?.kind !== "native") {
+      throw new Error(`"${backend}" is not a native backend id`);
+    }
+    const { model, settings, secrets } = buildNativeModel(spec, config, this.options.env ?? process.env, this.options);
+    this.secrets.add(secrets);
+    return {
+      model: this.options.model ?? model,
+      settings,
+      errorText: (error) => this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500),
+    };
+  }
+
+  /**
+   * The next turn runs on the model that the id names now. It gets the whole conversation from the log, so what was
+   * shortened to fit another model is whole again; the background commands of the session run on. Throws as start does.
+   */
+  useOptions({ backend }: RunOptions): void {
+    if (backend !== this.backend) {
+      const runsOn = this.modelOf(backend, loadProvidersConfig(this.options.env ?? process.env));
+      this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, tokensPerChar: undefined };
+      this.backend = backend;
+    }
   }
 
   /** Characters of the instructions and tool definitions, for an estimate where no usage is reported. */

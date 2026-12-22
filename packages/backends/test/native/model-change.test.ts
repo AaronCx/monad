@@ -1,0 +1,107 @@
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { startFakeOpenAI } from "../fixtures/fake-openai.ts";
+import { cleanUpDaemons, daemon, errors, results, session, type Setup, updateOf } from "./scripted.ts";
+
+/**
+ * Another model of the same provider for a session of monad's own loop (decision records 0011 and 0014). The loop
+ * keeps no conversation, so the next model gets all of it from the log.
+ */
+
+setDefaultTimeout(60_000);
+
+const OLD_KEY = "sk-old-0123456789abcdef";
+const NEW_KEY = "sk-new-fedcba9876543210";
+const [QWEN, LLAMA, GONE] = ["qwen", "llama", "gone"].map((model) => `native:openai-compatible/${model}`) as [string, string, string];
+
+const fake = startFakeOpenAI();
+/** Before the fake: it has no model "gone". */
+let front: ReturnType<typeof Bun.serve>;
+
+beforeAll(() => {
+  front = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 0,
+    async fetch(request) {
+      const body = await request.text();
+      if ((JSON.parse(body) as { model: string }).model === "gone") {
+        return Response.json({ error: { message: 'model "gone" not found' } }, { status: 404 });
+      }
+      return await fetch(new URL(new URL(request.url).pathname, fake.url), { method: "POST", headers: request.headers, body });
+    },
+  });
+});
+afterEach(cleanUpDaemons);
+afterAll(() => {
+  front.stop(true);
+  fake.stop();
+});
+
+/** The base URL of a server, with a key and what each model may write. */
+const providers = (baseURL: string, apiKey = OLD_KEY) => ({
+  providers: { "openai-compatible": { baseURL, apiKey } },
+  models: { "openai-compatible/qwen": { maxOutputTokens: 1111 }, "openai-compatible/llama": { maxOutputTokens: 2222 } },
+});
+/** The loop with the models of its settings, in place of a scripted one. */
+const real = (more: Setup = {}): Setup => ({ backend: QWEN, options: { model: undefined }, ...more });
+const lastRequest = () => fake.requests.at(-1) as (typeof fake.requests)[number] & { max_tokens?: number };
+const texts = () => lastRequest().messages.map(({ role, content }) => `${role}: ${content ?? ""}`);
+
+test("the next model gets the whole conversation, and what the session left running runs on", async () => {
+  const run = await session([], real({ config: providers(fake.url) }));
+  await run.prompt("background now");
+  await run.prompt("shell echo from the shell");
+  expect(lastRequest()).toMatchObject({ model: "qwen", max_tokens: 1111 });
+  const pid = Number(/pid (\d+)/.exec(results(run.log())[0] ?? "")?.[1]);
+  expect(() => process.kill(pid, 0)).not.toThrow();
+
+  run.manager.setOptions(run.id, { backend: LLAMA });
+  await run.prompt("and now?");
+  expect(lastRequest()).toMatchObject({ model: "llama", max_tokens: 2222 });
+  const got = texts();
+  expect(got.filter((text) => text.startsWith("user:"))).toEqual([
+    "user: background now",
+    "user: shell echo from the shell",
+    "user: and now?",
+  ]);
+  expect(got.some((text) => text.startsWith("tool:") && text.includes("from the shell"))).toBe(true);
+  expect(got.at(-2)).toStartWith("assistant: result: ");
+  expect(run.backends).toHaveLength(1);
+  expect(() => process.kill(pid, 0)).not.toThrow();
+
+  // And after a restart of monadd.
+  await run.manager.shutdown();
+  const next = daemon([], real({ store: run.store, root: run.root }));
+  await next.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "after the restart" }] });
+  expect(lastRequest().model).toBe("llama");
+  expect(texts()).toContain("user: background now");
+});
+
+test("a message that the server had no model for is in the conversation of the next one", async () => {
+  const run = await session([], real({ backend: GONE, config: providers(`http://127.0.0.1:${front.port}/v1`) }));
+  await expect(run.prompt("hello")).rejects.toThrow();
+  expect(errors(run.log())).toEqual(['model "gone" not found']);
+  run.manager.setOptions(run.id, { backend: QWEN });
+  await run.prompt("anybody there?");
+  expect(lastRequest().model).toBe("qwen");
+  const asked = texts().filter((text) => text.startsWith("user:")).join("\n");
+  expect(asked).toContain("hello");
+  expect(asked).toContain("anybody there?");
+});
+
+test("a key that providers.json has only since then is used, and never shown", async () => {
+  const run = await session([], real({ config: providers(fake.url) }));
+  await run.prompt("one");
+  expect(lastRequest().authorization).toBe(`Bearer ${OLD_KEY}`);
+  writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(fake.url, NEW_KEY)), { mode: 0o600 });
+  run.manager.setOptions(run.id, { backend: LLAMA });
+  await run.prompt(`say ${NEW_KEY} and ${OLD_KEY}`);
+  expect(lastRequest().authorization).toBe(`Bearer ${NEW_KEY}`);
+  const said = run.log().flatMap((event) => {
+    const update = event.kind === "update" ? updateOf(event) : undefined;
+    return update?.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? [update.content.text] : [];
+  });
+  expect(said.join("")).toEndWith("say [redacted] and [redacted]");
+});

@@ -20,6 +20,8 @@ export interface AcpHarness extends Harness {
   modes: Record<SessionMode, string>;
   /** The ids of the vendor's session options for the model and the effort. */
   options: Record<"model" | "effort", string>;
+  /** The effort that gives the choice back to the vendor. */
+  ownEffort: string;
   /**
    * Starts it to ask whether it is signed in, and gives ACP's word for the answer, undefined where it has none. It may
    * cost no model request and open no login, and what it learns of the account stays in it.

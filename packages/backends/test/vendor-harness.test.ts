@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AcpClientBackend, type AcpHarness, HARNESSES, lookAtHarness, vendorSessionMeta } from "../src/index.ts";
-import { VENDOR } from "./fixtures/real-vendor.ts";
+import { fakeModelApi, VENDOR } from "./fixtures/real-vendor.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
@@ -64,27 +64,30 @@ test.skipIf(VENDOR === undefined).each([
   60_000,
 );
 
+function start(more: Record<string, string> = {}): Promise<AcpClientBackend> {
+  return AcpClientBackend.start({
+    harness: row,
+    command: row.command(process.env),
+    cwd: join(root, "cwd"),
+    env: { ...env, PATH: process.env.PATH, ANTHROPIC_API_KEY: "test-key-for-a-loopback-api", ...more },
+    stderr: "ignore",
+    monadSessionId: "s",
+    sessionMeta: vendorSessionMeta({ mode: "interactive", trust: "untrusted", pr: undefined }),
+    hooks: {
+      onUpdate() {},
+      requestPermission: () => Promise.reject(new Error("not asked")),
+      setAgentSessionId() {},
+      onError() {},
+      onVendorModeChange() {},
+      replayLog: () => [],
+    },
+  });
+}
+
 test.skipIf(VENDOR === undefined)(
   "the pinned Claude Code has every mode and option that its row names",
   async () => {
-    const cwd = join(root, "cwd");
-    const backend = await AcpClientBackend.start({
-      harness: row,
-      command: row.command(process.env),
-      cwd,
-      env: { ...env, PATH: process.env.PATH, ANTHROPIC_API_KEY: "test-key-for-a-loopback-api" },
-      stderr: "ignore",
-      monadSessionId: "s",
-      sessionMeta: vendorSessionMeta({ mode: "interactive", trust: "untrusted", pr: undefined }),
-      hooks: {
-        onUpdate() {},
-        requestPermission: () => Promise.reject(new Error("not asked")),
-        setAgentSessionId() {},
-        onError() {},
-        onVendorModeChange() {},
-        replayLog: () => [],
-      },
-    });
+    const backend = await start();
     try {
       await backend.newSession();
       for (const mode of Object.keys(row.modes) as Array<keyof typeof row.modes>) {
@@ -101,4 +104,35 @@ test.skipIf(VENDOR === undefined)(
     }
   },
   60_000,
+);
+
+test.skipIf(VENDOR === undefined)(
+  "the pinned Claude Code runs the next prompt on another model, and takes its effort back",
+  async () => {
+    const api = fakeModelApi();
+    const backend = await start({ ANTHROPIC_BASE_URL: api.url });
+    try {
+      await backend.newSession();
+      await backend.setSessionMode("interactive");
+      for (const options of [
+        { model: "opus", effort: "low" },
+        { model: "sonnet", effort: "high" },
+        { model: "opus" },
+      ]) {
+        backend.useOptions({ backend: "claude-acp", ...options });
+        await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text: "Say ok." }] });
+      }
+      const [first, second, third] = api.asked;
+      expect(api.asked).toHaveLength(3);
+      expect(first).toEqual({ model: expect.stringContaining("opus"), effort: "low" });
+      expect(second).toEqual({ model: expect.stringContaining("sonnet"), effort: "high" });
+      // The adapter alone would take "high" along to the next model that has it.
+      expect(third?.model).toContain("opus");
+      expect(third?.effort).not.toBe("high");
+    } finally {
+      await backend.close();
+      api.stop();
+    }
+  },
+  120_000,
 );
