@@ -429,10 +429,10 @@ Measured on the development Mac, beside other work.
 - By unit tests: each kind of answer, each step of a pairing, the app ended after each of them, random series of events,
   and somebody in between who changes the link or answers in the computer's place.
 - With a real monadd in test mode, on the same Mac over loopback: what is behind the app's screens, with keys in software
-  and a stand-in for the agent. It paired, started sessions, sent messages, answered questions, stopped a turn, searched
-  and was removed. monadd was stopped and started before and after every request of the pairing, and the app was ended
-  after each of its steps: each time the computer had exactly one new device, and it was the one that the phone had. These
-  tests are not in the repository.
+  and a stand-in for the agent. It paired, started interactive sessions, sent messages, answered questions, stopped a
+  turn, searched and was removed. monadd was stopped and started before and after every request of the pairing, and the
+  app was ended after each of its steps: each time the computer had exactly one new device, and it was the one that the
+  phone had. These tests are not in the repository.
 - Each part was read and attacked by an agent that did not write it. The last two such readings, of the app's requests and
   of the pairing, found nothing that let somebody else in, sent anything twice or lost it. What they found beside that is
   fixed: a stop could end a turn that the person had not seen, some sentences sent the person to the wrong place, a button
@@ -452,6 +452,9 @@ Measured on the development Mac, beside other work.
 
 - Not tried: a real iPhone, a real key in the Secure Enclave while the phone is locked, the camera with this code, and a
   real `tailscale serve` in between.
+- Not tried with a real monadd: a turn of a mixed session, with its preview, its confirmation and its stop, and a session
+  in fix mode as the screens use it. Only single requests that the app's engine signed and sealed went there: the start of
+  a session in fix mode, a message to it, and the start of a mixed session. The tests of both use the stand-in.
 - When the only paired phone is revoked, monadd closes its door. That phone hears that it was removed only when it asks
   something at that moment, as it can with the app open. Otherwise it reads that the computer cannot be reached, or that
   monadd does not answer there, and hears of the removal when the door opens for the next pairing.
