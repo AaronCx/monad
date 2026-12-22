@@ -6,12 +6,18 @@ asking a model anything. They run in three places, all from the same functions:
 - `monad checks` in a repo, with no daemon and no session (this document).
 - the `monad review <pr>` playbook, diff-scoped to the PR inside its own worktree.
 - the `monad-checks` MCP server injected into every session, so the agent can call `run_checks`
-  itself (decision record 0006). In an interactive session, a call that would start a command of the
-  repository (`build`, `test`, `lint`, `typecheck`, or the audit of `dependencies`) is a question to a
-  person first. It shows the exact commands and their folder, what a package script stands for
-  included, and a yes is for one run. monad works them out from its own configuration, and looks again
-  before each one starts: a command that is not as it was shown does not run, and the result says so.
-  Checks that only read run with no question. A review and fix mode ask nobody about their checks.
+  itself (decision record 0006). In an interactive session and in fix mode, a call that would start a
+  command of the repository (`build`, `test`, `lint`, `typecheck`, or the audit of `dependencies`) is a
+  question to a person first. It shows the exact commands and their folder, and a yes is for one run.
+  Under `<runner> run <name>` it shows what the script stands for; of a command with options, such as
+  `--cwd` or `--filter`, it says that monad cannot tell which script that is. monad works the commands
+  out from its own configuration, and looks again before each one starts: a command that is not as it was
+  shown does not run, also when another `package.json` or an `.npmrc` of the repository has changed, and
+  the result says so. Checks that only read run with no question. In fix mode so do the package's own
+  `lint`, `typecheck`, `test` and `build` scripts, until the session edits a `package.json` or a
+  lockfile; the tools that monad runs where there is no script (`bunx biome`, `bunx tsc`, `bun audit`)
+  ask at every run. A review, and a fix session of an untrusted pull request, ask nobody about their
+  checks: decision record 0009 says what those may run.
 
 ## monad checks
 
@@ -215,7 +221,8 @@ when its tests fail, so with the default (`warn`) it warns.
 | `build`, `test` | run in the full profile | never; reported as skipped (its status is pass), with a reason that names the trust level |
 | agent `run_checks` profile | as asked | forced to fast, with the reason in the result |
 | the PR's `.claude/settings*.json` (hooks, permission rules) and `.mcp.json` | not loaded | not loaded |
-| the vendor's own git (the git status in its system prompt) and its worktree tools (EnterWorktree, Agent and Workflow isolation) | on | off: no git status in its prompt, no subagents, no workflows |
+| the vendor's own git (the git status in its system prompt) | on | off: no git status in its prompt |
+| the vendor's worktree tools (EnterWorktree, Agent and Workflow) | off in the review, on in a fix session | off: no subagents, no workflows |
 
 ## Limitations
 

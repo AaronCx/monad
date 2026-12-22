@@ -679,7 +679,9 @@ it opens.
 `questionCard` (`packages/engine/src/question-card.ts`) makes it from the request, the session's folder and where the files of the
 call are on the disk, and of nothing else, so the same question gives the same text for as long as its files are where
 they were. It is made once, when somebody first reads the question, and kept with it until it is settled, or until a yes
-finds a file somewhere else (below), so a phone that lists again and again costs no more than the sending. Its fields are those the phone
+finds a file somewhere else (below), so a phone that lists again and again costs no more than the sending. `monad run`,
+`attach` and `exec` print the same card under the title of a question since 2026-12-22, and still take a yes there when
+the card says that something is missing. Its fields are those the phone
 knows, no other, because the phone allows nothing on a card that has a field it cannot show:
 
 | Field | What |
@@ -1790,9 +1792,9 @@ its phone. What is left open is under "What it does not solve" there.
   cancels use up the minute. Nothing is allowed by it, the computer answers as always, and `monad device revoke` ends
   it.
 - **A registered folder is the person's own code.** A session a phone starts directly in it is trusted, as `monad run`
-  there would be. But since 2026-12-22 the vendor loads the user's settings only there, as in a copy and a chat, which
-  are untrusted: the folder's `.mcp.json` would start programs that nobody sees on a phone, and its `env` can put
-  another program behind the name of a command on a card. Which session a phone started is what `app_starts` says, so
+  there would be. But since 2026-12-22 the vendor loads the user's settings only there, as in every session (decision
+  record 0007), and nothing of the project's but its deny and ask rules. A session of the computer's in that folder
+  also has the project's `CLAUDE.md` and rules and the user's MCP servers. Which session a phone started is what `app_starts` says, so
   this holds for older ones too, from their next start on. The cost: no `CLAUDE.md`, rules, skills, agents or commands
   of the project's in these sessions, and no MCP server but monad's own, the user's included (decision record 0009).
   A phone with a token can send messages to such interactive sessions, which then run only what needs no question

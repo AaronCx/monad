@@ -466,4 +466,4 @@ calibration request, and the checks tools in `monad exec`.
 Unit 5's scoreboard runs (scaffold size, malformed tool calls, the silence limit against real
 servers), a Unit 6 experiment changes the prompt, the tools, reasoning (an experiment that turns
 thinking on must carry reasoning with its provider signatures through `history.ts`) or project
-instructions (gated on `vendorMayLoadProjectConfig`, with a verify pass), or a new provider is added.
+instructions (gated on `vendorMayLoadProjectInstructions`, with a verify pass), or a new provider is added.

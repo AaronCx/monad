@@ -261,8 +261,9 @@ under those options was not run; the stdio case was (probe S9e).
    are above (probe S5); plan mode offers only allow-once and reject (probe S6b). RULE: monad
    answers a recognized checks call with allow_once in every mode and never selects an
    allow_always option (policy.ts, ModeAwarePermissionPolicy.request and selectPolicyOption). (Since
-   2026-12-22 not in an interactive session when the call would start a command of the repository: a
-   person is asked, decision 0007, "monad's own checks".)
+   2026-12-22 not when the call would start a command of the repository in an interactive session or in a
+   fix session that is not untrusted: a person is asked, decision 0007, "monad's own checks", which also
+   has the fix commands that need nobody. And no client gets an allow_always for it.)
    Where 0.117.1 would persist an allow_always answer was not re-read.
 6. Still true. MEASURED, probe S5: `server/discover`, the GET answered 405 and
    `notifications/initialized` were all tolerated by a stateless server.
@@ -275,7 +276,7 @@ under those options was not run; the stdio case was (probe S9e).
    20 and the available commands lost the user servers' prompts, while user skills stayed. READ
    Agent SDK sdk.d.ts: strictMcpConfig ignores every MCP configuration but the servers passed in
    (project `.mcp.json`, user settings, plugins, agent frontmatter). A plain interactive session
-   still gets them all.
+   still gets the user's own, and since 2026-12-22 no longer the project's nor a plugin's (decision 0007).
 9. Still the rule. RULE apps/daemon/src/mcp.ts (isMcpMountPath, createMcpRoute) and
    apps/daemon/src/main.ts: `/mcp/<sessionId>` is registered through the transport's
    selfAuthenticated hook (packages/engine/src/transport/index.ts), its route checks the

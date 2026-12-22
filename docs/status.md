@@ -34,15 +34,21 @@ asked. Decision record 0007, "Interactive and fix sessions ask first", has the s
 
 What a user of monad will notice:
 
-- More questions than before: one for each `ls`, each `git status`, each search (`grep`, `find`, `rg`) and each helper
-  agent, also at the phone. A question offers Yes and No, and no "don't ask again".
+- More questions than before: one for each `ls`, each `git status`, each search (`grep`, `find`, `rg`), each web page
+  and each helper agent, also at the phone. A question offers Yes and No, and no "don't ask again", but for a file that
+  Claude wants to read outside the folder. The terminal shows under a question what the phone's card shows.
 - With nobody there the work stops: a fix session without a client waits at its first `ls` or `grep`, and `monad run -p`
   with piped input cancels every question, says on stderr what did not run, and exits with 4. `monad attach` does too.
-- An interactive session asks before monad's own checks start a command of the repository, and shows the commands.
+  `monad attach <id> --mode fix -p` exits with 1 when its prompt failed.
+- An interactive session asks before monad's own checks start a command of the repository, and shows the commands. Fix
+  mode asks too, unless each command is a `lint`, `typecheck`, `test` or `build` script that the session left alone.
 - Messages that act without a question are refused in every Claude session: `/plugin`, `/marketplace`,
   `/remote-control`, `/mcp`, `/config`, `/settings`, `/output-style`, `/autocompact` and more, also where they would only
-  show something, and the prompts of MCP servers.
-- A review loads no plugin, and an allow rule of the user's lets nothing run there. Deny and ask rules still hold.
+  show something, and the prompts of MCP servers. An `@` with a path attaches no file any more, in the folder neither.
+- A review loads no plugin, and an allow rule of the user's lets nothing run there. Deny and ask rules still hold. No
+  review has helper agents or reads a web page.
+- A session in the user's own folder on the computer has the project's `CLAUDE.md` and rules, and nothing else of its
+  Claude Code configuration: no skills, agents, commands, `.mcp.json` servers or settings but the deny and ask rules.
 - The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A hook that
   guarded something has to become a rule in `permissions.deny`, which still refuses. A slash command or skill with shell
   text in it ends with a message.
@@ -58,10 +64,16 @@ An attack on the first version found the last four, and they were closed on the 
 started a changed script with no question, messages that installed a plugin or changed settings, a review that ran a pull
 request's code by an allow rule or a plugin, and an exit code of 0 for a run in which nothing ran.
 
-Open, for the owner: a session started on the computer in the user's own folder runs the programs that the project's
-settings name. It is in 0007's residuals, with what was measured.
+Two readers then attacked it again. What they found is closed on the branch as well: `@` with a path put any file before
+the model, `/mcp__server__prompt` ran a server's prompt, a review could have another session of the user's run a command,
+the checks card could show another script than the one that ran, a trusted fix session ran a command that the agent had
+written into `.monad.yml`, a project's settings could send the conversation and the login to another server, and its
+allow rules let the agent read and fetch. Decision record 0007 has each with its price.
 
-After these four, on the development Mac, one test file at a time: `bun run lint` and `bun run typecheck` pass; all 173 test
+Open, for the owner: whether a person may let a project's own Claude Code configuration in, once for each folder, and
+whether monad's own lint, type check and audit commands may run in fix mode with no question.
+
+After the first four, on the development Mac, one test file at a time: `bun run lint` and `bun run typecheck` pass; all 173 test
 files of the engine, the backends, the checks, the protocol, the command line and the daemon pass on bun 1.3.10; every
 changed one passes on 1.3.14. There `app-writing-monadd` failed once, in its first start of a session, and passed the 81
 runs after it; its message was not kept, so the reason is not known. The live acceptance was not run.

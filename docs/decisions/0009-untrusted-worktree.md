@@ -406,9 +406,15 @@ wrong on 0.70.0 already.
 
 ### The rule monad now applies
 
+(Since 2026-12-22 stricter: every session has `settingSources: ["user"]`, the user's own in their own
+folder too, because the project's settings there sent the conversation and the login elsewhere, started
+programs and opened files with no question. The function is now vendorMayLoadProjectInstructions, needs
+a session that no phone started, and gives the model the project's `CLAUDE.md` and rules and nothing
+else. The project's deny and ask rules are read by monad and still count. Decision 0007, "What a project
+brings". What follows is the rule as it was, and holds for every other session.)
+
 RULE packages/backends/src/claude.ts. vendorMayLoadProjectConfig(session) is true only for mode
-interactive, trust "trusted" and no pull request, and since 2026-12-22 only when no phone started
-the session (decision 0014). vendorSessionMeta adds
+interactive, trust "trusted" and no pull request. vendorSessionMeta adds
 `settingSources: ["user"]` and `strictMcpConfig: true` to `_meta.claudeCode.options` for every
 other session: review and fix sessions whatever their trust, any session carrying a pull
 request, and any session whose trust is not "trusted" (a record written before the trust field
@@ -441,7 +447,7 @@ script itself listens on. In the untrusted review, and in the trusted review inc
 to fix mode, no hook ran, the stdio server was not started, and the http server received no
 request. The same run's control, a plain trusted session in a directory of its own holding the
 same kinds of files, did show all three: its hook fired, its stdio server was started, and its
-http server was called. The allow rule in the fixture's local settings was not exercised by the
+http server was called (since 2026-12-22 it loads none of them either). The allow rule in the fixture's local settings was not exercised by the
 acceptance; the probe result above stands for it.
 
 The cost, for every session that gets these options:
@@ -766,7 +772,8 @@ that the risky behaviour still happens without the option):
 
 RULE claude.ts, vendorSessionMeta: an untrusted session's vendor starts with
 `settings.includeGitInstructions: false` and `disallowedTools: ["Agent", "EnterWorktree",
-"Workflow"]`. Workflow is disallowed on the vendor's own description of its worktree isolation,
+"Workflow"]`. (Since 2026-12-22 every review does without these three, a trusted one too: decision 0007,
+"A review".) Workflow is disallowed on the vendor's own description of its worktree isolation,
 not on a measurement. The tests pass these options to the binary as flags; through the adapter
 they were measured by a reviewer, and CI checks them only at the `_meta` level.
 
