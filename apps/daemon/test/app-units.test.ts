@@ -655,6 +655,16 @@ describe("an event stream's back-pressure", () => {
     expect(res.written.join("")).toBe(large);
   });
 
+  test("a stream that ends sends nothing of an event that has not begun, which would go out without its seal", () => {
+    const { res, stream } = eventStream();
+    res.writableLength = 1000;
+    stream.send("1");
+    stream.end();
+    expect({ written: res.written, ended: res.writableEnded }).toEqual({ written: [], ended: false });
+    res.take(1000);
+    expect({ written: res.written, ended: res.writableEnded }).toEqual({ written: [], ended: true });
+  });
+
   test("the first live event behind a backlog may be larger than the limit too", () => {
     const { res, stream } = eventStream({ limit: 1000 });
     stream.hold();

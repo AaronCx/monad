@@ -164,7 +164,10 @@ const turnEnds = ({ events }: PhoneEventStream): number => events.filter(({ data
 // ---------------------------------------------------------------- somebody in between
 
 const END_OF_HEAD = "\r\n\r\n";
-/** monadd writes each event of a stream into a chunk of its own, which ends so. */
+/**
+ * monadd writes an event of a stream into a chunk of its own, which ends so. Only one of more than 64 KiB goes in
+ * several, and the streams here have none.
+ */
 const END_OF_EVENT = "\n\n\r\n";
 
 /**
