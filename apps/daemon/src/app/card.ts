@@ -129,8 +129,10 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
     missing.push(`what monad could not read: ${left}`);
   }
   const tool = permissionToolNameTrusted(params);
-  if (tool === undefined && call.name !== undefined && call.name !== null) {
-    missing.push("which tool asks, because what names it disagrees");
+  if (tool === undefined || isBlank(tool)) {
+    // A title is only the agent's word for the call, also where something else than the call's own name names the tool.
+    const named = tool === undefined && call.name !== undefined && call.name !== null;
+    missing.push(named ? "which tool asks, because what names it disagrees" : "which tool asks");
   }
 
   const input = call.rawInput ?? undefined;

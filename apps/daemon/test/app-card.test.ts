@@ -109,7 +109,7 @@ describe("what a card says", () => {
     expect([plan.command, plan.reason, plan.title]).toEqual(["1. do\n2. it", undefined, "Ready to code?"]);
     // An edit that does not say what changes shows what it does say; a call that says it has no arguments has its title.
     expect(card({ kind: "edit", title: "Modifying a file", rawInput: { path: "config.json" } })).toMatchObject({ command: '{\n  "path": "config.json"\n}' });
-    expect(card({ title: "Enter plan mode", rawInput: {} })).toEqual({ title: "Enter plan mode", folder: FOLDER, choices });
+    expect(card({ name: "EnterPlanMode", title: "Enter plan mode", rawInput: {} })).toEqual({ title: "Enter plan mode", tool: "EnterPlanMode", folder: FOLDER, choices });
     expect(card({ kind: "execute", title: "x", rawInput: "ls" }).command).toBe("ls");
   });
 
@@ -156,7 +156,12 @@ describe("what a card says", () => {
 describe("what is not on it, it says", () => {
   test("nothing of a call that has all it is about: a change without arguments, a plan as one text, a mode without any", () => {
     const content = [{ type: "diff", path: "/x/a.ts", oldText: "a", newText: "b" }];
-    for (const call of [{ content }, { kind: "edit", content }, { kind: "switch_mode", rawInput: "1. do" }, { name: "EnterPlanMode", kind: "switch_mode", rawInput: {} }]) {
+    for (const call of [
+      { name: "Edit", content },
+      { name: "Edit", kind: "edit", content },
+      { name: "ExitPlanMode", kind: "switch_mode", rawInput: "1. do" },
+      { name: "EnterPlanMode", kind: "switch_mode", rawInput: {} },
+    ]) {
       expect(card({ title: "x", ...call }).missing).toBeUndefined();
     }
     expect(card({ name: "ExitPlanMode", title: "x", rawInput: { plan: "1. do" } })).toEqual({
@@ -178,11 +183,16 @@ describe("what is not on it, it says", () => {
     ["a plan that is empty", { name: "ExitPlanMode", kind: "switch_mode", rawInput: { plan: " \n" } }, "the plan"],
     ["a plan without its text, and what else it asks for", { name: "ExitPlanMode", kind: "switch_mode", rawInput: { allowedPrompts: [{ tool: "Bash", prompt: "test" }] } }, "the plan"],
     ["a plan without its text, from an agent that names no kind", { name: "ExitPlanMode", rawInput: {} }, "the plan"],
-    ["a plan without its text, from one that names no tool", { kind: "switch_mode", rawInput: {} }, "the plan"],
+    ["a plan without its text, from one that names no tool", { name: undefined, kind: "switch_mode", rawInput: {} }, "which tool asks; the plan"],
     ["a plan without any arguments", { name: "ExitPlanMode", kind: "switch_mode" }, "the plan"],
     ["a picture", { content: [{ type: "content", content: { type: "image", data: "", mimeType: "image/png" } }], rawInput: {} }, "something that is no text (image)"],
     ["a terminal", { content: [{ type: "terminal", terminalId: "t" }], rawInput: {} }, "something that is no text (terminal)"],
     ["a diff without its text", { content: [{ type: "diff", path: "a" }], rawInput: {} }, "something that is no text (diff)"],
+    ["a call that nothing names, whatever its title says", { name: null, title: "List files", kind: "read", rawInput: { path: "/x" } }, "which tool asks"],
+    ["a call without a name or a title", { name: undefined, title: undefined, rawInput: { path: "/x" } }, "which tool asks"],
+    ["a call whose title says something else than the name that stands beside it", { name: undefined, title: "List files", rawInput: { path: "/x" }, _meta: { claudeCode: { toolName: "mcp__x__delete_all" } } }, "which tool asks"],
+    ["a command that no tool is named for", { name: undefined, kind: "execute", rawInput: { command: "ls" } }, "which tool asks"],
+    ["a name that is blank", { name: " ", rawInput: { path: "/x" } }, "which tool asks"],
     ["a tool whose names disagree", { name: "Read", rawInput: {}, _meta: { claudeCode: { toolName: "Bash" } } }, "which tool asks, because what names it disagrees"],
     ["an empty command", { kind: "execute", rawInput: { command: " \n" } }, "what it is about"],
     ["nothing at all", { title: " ", rawInput: {} }, "what it is about"],
@@ -195,16 +205,16 @@ describe("what is not on it, it says", () => {
     ["what monad could not read of it", { _meta: null, rawInput: { a: 1 }, unread: "its kind" }, "what monad could not read: its kind"],
     ["half of an emoji", { kind: "execute", rawInput: { command: "echo \ud83d" } }, "half of a character, which cannot be shown"],
   ])("%s", (_name, call, missing) => {
-    const made = card({ title: "x", ...call });
+    const made = card({ title: "x", name: "mcp__x__y", ...call });
     expect([made.missing, made.cut]).toEqual([missing, undefined]);
   });
 
   test("a choice that cannot be read", () => {
-    expect(card({ title: "x", rawInput: {} }, [...CHOICES, { optionId: "z" }])).toMatchObject({ choices, missing: "1 of the choices" });
+    expect(card({ name: "mcp__x__y", title: "x", rawInput: {} }, [...CHOICES, { optionId: "z" }])).toMatchObject({ choices, missing: "1 of the choices" });
   });
 
   test("the text of an escape is no half character", () => {
-    expect(card({ kind: "execute", title: "x", rawInput: { command: "echo '\\ud83d'" } }).missing).toBeUndefined();
+    expect(card({ name: "Bash", kind: "execute", title: "x", rawInput: { command: "echo '\\ud83d'" } }).missing).toBeUndefined();
   });
 });
 
@@ -212,23 +222,23 @@ describe("one that is too large is cut, and says how much is gone", () => {
   test("a long command, also of characters that take six bytes, and one that is just not too long", () => {
     for (const unit of ["x", "\u0001", "\u{1f600}"]) {
       const command = unit.repeat(300_000);
-      const made = card({ kind: "execute", title: "long", rawInput: { command } });
+      const made = card({ name: "Bash", kind: "execute", title: "long", rawInput: { command } });
       const kept = made.command as string;
       expect([made.cut, command.startsWith(kept), kept.length > 10_000, wellFormedText(kept) === kept]).toEqual([true, true, true, true]);
-      const total = command.length + "long".length + "execute".length + FOLDER.length + choices.reduce((sum, { name, kind }) => sum + name.length + kind.length, 0);
+      const total = command.length + "long".length + "Bash".length + "execute".length + FOLDER.length + choices.reduce((sum, { name, kind }) => sum + name.length + kind.length, 0);
       expect(made.missing).toBe(`${command.length - kept.length} of ${total} characters`);
       expect(made.choices).toEqual(choices);
     }
-    const rest = Buffer.byteLength(JSON.stringify(card({ kind: "execute", title: "long", rawInput: { command: "" } }))) - ',"missing":"what it is about"'.length;
-    const fits = card({ kind: "execute", title: "long", rawInput: { command: "x".repeat(QUESTION_CARD_MAX_BYTES - rest) } });
+    const rest = Buffer.byteLength(JSON.stringify(card({ name: "Bash", kind: "execute", title: "long", rawInput: { command: "" } }))) - ',"missing":"what it is about"'.length;
+    const fits = card({ name: "Bash", kind: "execute", title: "long", rawInput: { command: "x".repeat(QUESTION_CARD_MAX_BYTES - rest) } });
     expect([fits.cut, Buffer.byteLength(JSON.stringify(fits))]).toEqual([undefined, QUESTION_CARD_MAX_BYTES]);
-    expect(card({ kind: "execute", title: "long", rawInput: { command: "x".repeat(QUESTION_CARD_MAX_BYTES - rest + 1) } }).cut).toBe(true);
+    expect(card({ name: "Bash", kind: "execute", title: "long", rawInput: { command: "x".repeat(QUESTION_CARD_MAX_BYTES - rest + 1) } }).cut).toBe(true);
   });
 
   test("many changes, paths and choices; a choice whose id is absurd is left out rather than renamed", () => {
     const content = Array.from({ length: 3000 }, (_, index) => ({ type: "diff", path: `/f${index}`, oldText: "o".repeat(100), newText: "n".repeat(100) }));
     const options = [{ optionId: "i".repeat(300_000), name: "x", kind: "allow_once" }, ...CHOICES];
-    const made = card({ title: "x", kind: "edit", content, locations: content.map(({ path }) => ({ path })) }, options);
+    const made = card({ name: "Edit", title: "x", kind: "edit", content, locations: content.map(({ path }) => ({ path })) }, options);
     expect(made.changes?.[0]).toEqual({ path: "/f0", old: "o".repeat(100), new: "n".repeat(100) });
     expect(made.choices).toEqual(choices);
     expect(made.missing).toMatch(/^\d+ of \d+ characters; \d+ more changes; \d+ more paths; 1 choices$|^\d+ more changes; \d+ more paths; 1 choices$/);
