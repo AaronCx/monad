@@ -33,6 +33,7 @@ import { AppDoor } from "./app/door.ts";
 import { createAppMixedRoutes } from "./app/mixed.ts";
 import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
+import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createControlHandler } from "./control.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 import { createProjectControlRoute } from "./project-control.ts";
@@ -124,6 +125,15 @@ if (process.env.MONAD_SANDBOX !== undefined) {
 }
 
 const flags = parseFlags(process.argv.slice(2));
+
+// Before anything is written, and before either listener: both open only below. Bun.version is that of the Bun inside a
+// compiled monadd, or of the one that runs this file.
+if (bunIsTooOld(Bun.version)) {
+  console.error(
+    `monadd: refusing to start: this monadd runs on Bun ${Bun.version}, and the HTTP server of a Bun older than ${OLDEST_BUN} is not safe to use, so install Bun ${OLDEST_BUN} or later and build monad again with it (bun run build).`,
+  );
+  process.exit(2);
+}
 
 const stateDir = monadStateDir();
 // The app listener's test mode opens it to software keys and requests without Tailscale's headers: never in
