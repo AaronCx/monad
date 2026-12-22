@@ -36,7 +36,8 @@ run it without a daemon and without a human?
 It is:
 
 - a loop for API-key providers and self-hosted servers: `openai-compatible` (llama.cpp
-  `llama-server`, Ollama, LM Studio, vLLM), `anthropic` and `openai` (Chat Completions);
+  `llama-server`, Ollama, LM Studio, vLLM), `anthropic` and `openai` (which interface: "The paid
+  providers", below);
 - four tools of its own (`shell`, `read_file`, `edit_file`, `write_file`) plus the three
   `monad-checks` tools in sessions monadd serves;
 - a short system prompt, `packages/backends/src/native/prompt.md`, compiled into the binary;
@@ -87,8 +88,9 @@ id has a base URL keeps its model, because `providers.json` says nothing about t
 session started, the session goes on with the old one until its model changes or monadd starts again. From then on the
 new address gets the whole conversation, with the key that the file has for it. Nothing refuses that and nothing warns:
 the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
-name no address. It can read one: the list of harnesses (record 0016) has none, but the error of a turn that failed says
-which address did not answer, or where `providers.json` is, and that error is in the session's log. No key is in it.
+name no address. The list of harnesses (record 0016) has none, and since 2026-12-22 the error of a model call that failed
+has none either ("Errors", below). The error of a session that cannot start still can: it says where `providers.json` is,
+or to which plain http address no key goes, and it is in the session's log. No key is in it.
 Who does not want an old conversation at a new server closes the session first.
 
 The store needed no migration: `sessions.backend` was already a text column. Creating a session is
@@ -148,9 +150,32 @@ is refused there when the file is read, for every provider: `model`, `messages`,
 and `-`, so `toolChoice` too). Over the body they would send other text, or ask another model, than the
 session shows. A mixed turn sends the same options (record 0015).
 
+### The paid providers
+
+Since 2026-12-22 the loop asks the two companies as their documentation of today wants it, and only at their own
+address: the default, or the same one written in `providers.json`. A gateway behind an `anthropic` or `openai` `baseURL`
+may know nothing of it and is asked as before.
+
+- **OpenAI: the Responses interface, with `store: false`.** Its
+  [guide to reasoning](https://developers.openai.com/api/docs/guides/reasoning) says to use it for function calling, and
+  that Chat Completions "does not support function calling with GPT-6 Astra or GPT-6.1 Sol". Every request of the loop
+  has the whole chat, so nothing has to stay at OpenAI for the next one, which is what `store` would do for at least 30 days.
+- **Anthropic: `cacheControl: { type: "ephemeral" }`,** one mark at the top of the request
+  ([automatic caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#automatic-caching)). Without
+  it Claude reads, and charges, the whole chat in full at every step. The mark holds for five minutes from the last use.
+
+What the owner sets in `providerOptions` wins over both, `{ "store": true }` for one. A mixed turn (record 0015) is one
+call without tools or a history and is asked as before, through one parameter of `buildNativeModel` (`oneCall`): it reads
+the counts of the older interface, and there is nothing for a cache.
+
+A model that thinks counts its thinking as output, so 8,192 tokens can be too few for it: give a paid model a
+`maxOutputTokens` of its own, as the README's example does. All of this is built from documentation and tested against
+fake servers that refuse what it says is refused. No real paid model has been tried.
+
 The `openai` and `anthropic` providers take only the options that their SDK knows, by its names
 (`inferenceGeo`, `serviceTier`), and leave out any other without an error: a wire name such as
-`inference_geo`, or an option for a gateway behind that provider's `baseURL`. An ordinary session runs all
+`inference_geo`, or an option for a gateway behind that provider's `baseURL`. The two interfaces of OpenAI know different ones
+(`reasoningSummary` only Responses, `logitBias` only the older one). An ordinary session runs all
 the same, so check a privacy setting there. monadd says so in its log when it starts, a mixed destination
 with such an option is not offered, and a gateway that needs options of its own belongs under
 `openai-compatible`. A `providers.json` that monad refuses is in that log too, since a
@@ -457,8 +482,11 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   since they came; those of the running turn never do. A chat with two large outputs ended at once on a
   small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP, `context_exhausted` in
   exec). Messages are never dropped, prompts are never cut, and the log keeps everything.
-- Errors: a provider's message is scrubbed and cut to 500 characters; a 401 or 403 says only that the
-  provider rejected the credentials; a server that never answered is named by its URL.
+- Errors: a provider's message is scrubbed and cut to 500 characters. Five failures have a sentence of monad's
+  instead (`providerErrorText`): no answer, no money or a spending limit (402, and the codes and words that the
+  providers' pages have for it under other statuses), a key that is refused (401), a request that the key may not make
+  (403), and a chat that is longer than the model takes. A phone reads them, so none has an address or the provider's
+  words, which can quote a part of the key. The address, and the words but for a 401, are in monadd's own log.
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
   titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
   7 of its characters can show when something interrupts it or the answer ends there. Keys under 8
@@ -507,7 +535,7 @@ calibration request, and the checks tools in `monad exec`.
 - A key that begins with another configured key is only partly redacted. A `providers.json` saved
   with a byte order mark is refused as invalid JSON. SDK warnings go to stderr at every step.
 - No request has gone to a real Anthropic or OpenAI endpoint, or to Ollama; the 600 s silence limit
-  rests on reading Ollama's source.
+  rests on reading Ollama's source. A real provider can have a rule that its pages do not name.
 
 ## Revisit when
 

@@ -332,6 +332,19 @@ the base URL it is configured for. monadd takes a base URL in the id only on loo
 the one configured in `providers.json`. If a monadd from before the native loop is still running,
 `monad run --backend` stops without sending anything; run `monad daemon stop` first.
 
+For a paid model, name it with its key. Claude's thinking counts as output, so give it room:
+
+```json
+{
+  "providers": { "anthropic": { "apiKey": "<your API key>" } },
+  "models": { "anthropic/claude-sonnet-5-6": { "contextWindow": 200000, "maxOutputTokens": 32000 } }
+}
+```
+
+At OpenAI's own address the loop uses the Responses interface with `store: false`, and at Anthropic's own it
+asks for prompt caching. `providerOptions` can change both, and a gateway in their place gets neither. This is
+built from the providers' documentation and tested against fake servers. No real paid model has been tried with it yet.
+
 For benchmarks, `monad exec --backend <id> "<instruction>"` runs one native session in its own
 process, with no daemon, prints the transcript, then one JSON summary line. `--policy sandbox`
 allows every tool call without asking and runs only with `MONAD_SANDBOX=1`, inside a disposable

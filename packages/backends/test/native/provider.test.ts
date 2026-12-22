@@ -12,9 +12,12 @@ import {
   type NativeSetup,
   type NativeSpec,
   nativeSetup,
+  providerErrorDetail,
   providerErrorText,
   type ProvidersConfig,
+  providersNotes,
 } from "../../src/native/provider.ts";
+import { divert, startOpenAI } from "../fixtures/strict-servers.ts";
 import { SECRET, WINDOWS } from "./helpers.ts";
 import { cleanUpDaemons, errors, results, session, shape } from "./scripted.ts";
 
@@ -444,7 +447,7 @@ describe("where a key goes", () => {
     expect(anthropic.headers.get("x-api-key")).toBe("sk-file-anthropic");
     expect(anthropic.headers.get("authorization")).toBeNull();
     const openai = await requestFrom("openai/gpt-x", { OPENAI_API_KEY: ` ${SECRET}\n` });
-    expect(openai.url).toBe("https://api.openai.com/v1/chat/completions");
+    expect(openai.url).toBe("https://api.openai.com/v1/responses");
     expect(openai.headers.get("authorization")).toBe(`Bearer ${SECRET}`);
     expect(openai.native.secrets.sort()).toEqual([SECRET, "sk-file-anthropic", "sk-file-openai"].sort());
   });
@@ -560,20 +563,164 @@ describe("what does not start", () => {
   });
 });
 
+describe("what only a company's own address gets", () => {
+  const keys = { ANTHROPIC_API_KEY: SECRET, OPENAI_API_KEY: SECRET };
+  const EPHEMERAL = { type: "ephemeral" };
+  const configured = (provider: "anthropic" | "openai", baseURL?: string, providerOptions?: object) =>
+    write({
+      providers: { [provider]: { baseURL } },
+      models: { [`${provider}/m`]: { providerOptions } },
+    });
+
+  test("OpenAI: the Responses interface, and nothing of the chat is stored there", async () => {
+    configured("openai");
+    const { url, body } = await requestFrom("openai/m", keys);
+    expect(url).toBe("https://api.openai.com/v1/responses");
+    expect(body).toMatchObject({ model: "m", store: false, max_output_tokens: 8192, stream: true });
+    configured("openai", "https://api.openai.com/v1/", { store: true, reasoningSummary: "auto", forceReasoning: true });
+    const chosen = await requestFrom("openai/m", keys);
+    expect(chosen.url).toBe("https://api.openai.com/v1/responses");
+    expect(chosen.body).toMatchObject({ store: true, reasoning: { summary: "auto" } });
+  });
+
+  test("Anthropic: the mark that lets it keep what it has read", async () => {
+    configured("anthropic");
+    const { url, body } = await requestFrom("anthropic/m", keys);
+    expect([url, body.cache_control]).toEqual(["https://api.anthropic.com/v1/messages", EPHEMERAL]);
+    configured("anthropic", undefined, { cacheControl: { ...EPHEMERAL, ttl: "1h" } });
+    expect((await requestFrom("anthropic/m", keys)).body.cache_control).toEqual({ ...EPHEMERAL, ttl: "1h" });
+  });
+
+  test("a gateway in their place is asked as before", async () => {
+    configured("openai", "https://gateway.example/v1");
+    const openai = await requestFrom("openai/m", keys);
+    expect(openai.url).toBe("https://gateway.example/v1/chat/completions");
+    expect(Object.keys(openai.body).sort()).toEqual(["max_tokens", "messages", "model", "stream", "stream_options"]);
+    configured("anthropic", "https://gateway.example/v1");
+    const anthropic = await requestFrom("anthropic/m", keys);
+    expect(anthropic.url).toBe("https://gateway.example/v1/messages");
+    expect(Object.keys(anthropic.body).sort()).toEqual(["max_tokens", "messages", "model", "stream"]);
+  });
+
+  test("a mixed turn asks as before too, at OpenAI's older interface, which answers it", async () => {
+    configured("openai");
+    const fake = startOpenAI();
+    const diverted = divert({ "https://api.openai.com": fake });
+    try {
+      const options = { idBaseUrl: "loopback-or-configured", oneCall: true } as const;
+      const { model, settings } = buildNativeModel(spec("openai/m"), loadProvidersConfig(env), { ...env, ...keys }, options);
+      const { providerOptions } = settings;
+      const prompt = [{ role: "user" as const, content: [{ type: "text" as const, text: "hello" }] }];
+      if (model.specificationVersion !== "v4") throw new Error("a mixed turn needs this one");
+      const { content, usage } = await model.doGenerate({ prompt, providerOptions });
+      expect(content).toEqual([{ type: "text", text: "openai got: no file" }]);
+      expect(usage.raw).toMatchObject({ prompt_tokens: 100 });
+      expect(fake.requests.map(({ path, body }) => [path, Object.keys(body)])).toEqual([["/v1/chat/completions", ["model", "messages"]]]);
+      configured("anthropic");
+      const claude = buildNativeModel(spec("anthropic/m"), loadProvidersConfig(env), { ...env, ...keys }, options);
+      expect(claude.settings.providerOptions).toEqual({ anthropic: {} });
+    } finally {
+      diverted.mockRestore();
+      fake.stop();
+    }
+  });
+
+  test("the options that are left out are those of the interface that is used", () => {
+    configured("openai", undefined, { reasoningSummary: "auto" });
+    expect(providersNotes(env)).toEqual([]);
+    configured("openai", "https://gateway.example/v1", { reasoningSummary: "auto" });
+    expect(providersNotes(env)).toEqual([expect.stringContaining("leaves out 1 of its model's providerOptions")]);
+    configured("openai", undefined, { logitBias: { 1: 1 } });
+    expect(providersNotes(env)).toEqual([expect.stringMatching(/leaves out 1 of .* it takes only .*reasoningSummary/)]);
+    configured("openai", "https://gateway.example/v1", { logitBias: { 1: 1 } });
+    expect(providersNotes(env)).toEqual([]);
+  });
+});
+
 describe("what a failed turn says", () => {
   const url = "http://127.0.0.1:8080/v1/chat/completions";
-  const failure = (message: string, statusCode?: number) =>
-    new APICallError({ message, url, requestBodyValues: { secret: SECRET }, statusCode });
+  const NO_ANSWER = "openai does not answer. It may be off or asleep. Try again later or choose another model.";
+  const NO_KEY = "openai does not accept the API key, or wants one and has none (HTTP 401). Check it on the computer that monad runs on.";
+  const NOT_ALLOWED = "openai does not allow this request with this API key (HTTP 403). monad's log on the computer has its words.";
+  const NO_MONEY =
+    "openai says that there is no money left on this key, or that a spending limit is reached. Add money or raise the limit there, or choose another model.";
+  const TOO_LONG = "This chat no longer fits this model. Choose a model with more room.";
+  const claude = (type: string, message: string, more = {}) => ({ type: "error", error: { type, message, ...more }, request_id: "req_1" });
+  const gpt = (code: string | null, message: string, type = "invalid_request_error") => ({ error: { message, type, param: null, code } });
+  const router = (code: number, message: string, metadata?: object) => ({ error: { code, message, metadata } });
 
-  test.each([
-    ["no answer, after retries", "Cannot connect to API", undefined, `Cannot connect to API (${url})`],
-    ["403", `no access for ${SECRET}`, 403, "the provider rejected the credentials for native:openai (HTTP 403)"],
-    ["another status", "model not found", 404, "model not found"],
-  ])("%s", (_name, message, statusCode, text) => {
-    const error = failure(message, statusCode);
+  /** From the pages of Anthropic, OpenAI and OpenRouter on errors and limits, and of the model servers. */
+  test.each<[string, number, object, string]>([
+    ["Anthropic, a key", 401, claude("authentication_error", "invalid x-api-key"), NO_KEY],
+    ["Anthropic, a permission", 403, claude("permission_error", "Your API key does not have permission to use the specified resource."), NOT_ALLOWED],
+    ["Anthropic, billing", 402, claude("billing_error", "There's an issue with your billing or payment information."), NO_MONEY],
+    ["Anthropic, credit", 400, claude("invalid_request_error", "Your credit balance is too low to access the Anthropic API."), NO_MONEY],
+    ["Anthropic, an own limit", 400, claude("invalid_request_error", "You have reached your specified API usage limits. You will regain access on 2026-09-01 at 00:00 UTC."), NO_MONEY],
+    ["Anthropic, the tier's limit", 429, claude("rate_limit_error", "Your organization has crossed its threshold.", { details: { error_code: "enforced_spend_limit_reached" } }), NO_MONEY],
+    ["Anthropic, length", 400, claude("invalid_request_error", "prompt is too long: 208310 tokens > 200000 maximum"), TOO_LONG],
+    ["Anthropic, size", 413, claude("request_too_large", "Request exceeds the maximum allowed number of bytes."), TOO_LONG],
+    ["OpenAI, a key", 401, gpt("invalid_api_key", `Incorrect API key provided: ${SECRET}. You can find your API key at https://platform.openai.com/account/api-keys.`), NO_KEY],
+    ["OpenAI, a country", 403, gpt("unsupported_country_region_territory", "Country, region, or territory not supported"), NOT_ALLOWED],
+    ["OpenAI, quota", 429, gpt("insufficient_quota", "You exceeded your current quota, please check your plan and billing details.", "insufficient_quota"), NO_MONEY],
+    ["OpenAI, credit", 429, gpt("credit_balance_exhausted", "Credit exhausted"), NO_MONEY],
+    ["OpenAI, a project's limit", 429, gpt("project_spend_limit_exceeded", "Limit reached"), NO_MONEY],
+    ["OpenAI, its own limit", 429, gpt("organization_usage_limit_exceeded", "Limit reached"), NO_MONEY],
+    ["OpenAI, length", 400, gpt("context_length_exceeded", "Your input exceeds the context window of this model."), TOO_LONG],
+    ["OpenRouter, a key", 401, router(401, "Invalid credentials"), NO_KEY],
+    ["OpenRouter, credit", 402, router(402, "Your account or API key has insufficient credits. Add more credits and retry the request."), NO_MONEY],
+    ["OpenRouter, a budget", 403, router(403, "Budget limit exceeded (weekly limit). Contact your org admin.", { limit_source: "openrouter_key_limit" }), NO_MONEY],
+    ["OpenRouter, a guardrail", 403, router(403, "Request blocked: prompt injection patterns detected"), NOT_ALLOWED],
+    ["OpenRouter, length", 400, router(400, "This endpoint's maximum context length is 32768 tokens."), TOO_LONG],
+    ["llama-server, length", 400, gpt(null, "the request exceeds the available context size, try increasing it", "exceed_context_size_error"), TOO_LONG],
+    ["Ollama, length", 400, gpt(null, "the input length exceeds the context length"), TOO_LONG],
+    ["a rate limit", 429, gpt("rate_limit_exceeded", "Rate limit reached for requests"), "Rate limit reached for requests"],
+    ["a model that is not there", 404, gpt("model_not_found", "model not found"), "model not found"],
+  ])("%s", (_name, statusCode, body, text) => {
+    const { message } = (body as { error: { message: string } }).error;
+    const error = new APICallError({ message, url, requestBodyValues: { secret: SECRET }, statusCode, responseBody: JSON.stringify(body) });
     const retried = new RetryError({ message: "Failed after 3 attempts", reason: "maxRetriesExceeded", errors: [error] });
     expect(providerErrorText(error, "native:openai/gpt-x")).toBe(text);
     expect(providerErrorText(retried, "native:openai/gpt-x")).toBe(text);
+    expect(providerErrorDetail(retried)).toBe(`${statusCode === 401 ? "the API key was refused" : message} (HTTP ${statusCode}, ${url})`);
+  });
+
+  test("no answer: the address is for monadd's log alone", () => {
+    const error = new APICallError({ message: "Cannot connect to API", url, requestBodyValues: { secret: SECRET } });
+    expect(providerErrorText(error, "native:openai/gpt-x")).toBe(NO_ANSWER);
+    expect(providerErrorDetail(error)).toBe(`Cannot connect to API (no answer, ${url})`);
+    expect(providerErrorDetail(new Error("other"))).toBeUndefined();
+  });
+
+  test("an error in the middle of an answer reads the same, from each interface", async () => {
+    const events = (list: object[]) =>
+      new Response(list.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+    const chunk = { id: "c", object: "chat.completion.chunk", created: 1, model: "m" };
+    const text = { choices: [{ index: 0, delta: { content: "so" }, finish_reason: null }] };
+    const started = { type: "message_start", message: { type: "message", id: "m", role: "assistant", model: "m", content: [], usage: { input_tokens: 1, output_tokens: 1 } } };
+    const item = { type: "message", id: "msg_1", role: "assistant", content: [], status: "in_progress" };
+    const responses = [
+      { type: "response.created", response: { id: "r", object: "response", created_at: 1, model: "m", output: [] } },
+      { type: "response.output_item.added", output_index: 0, item },
+      { type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "so" },
+    ];
+    const cases: [string, object[]][] = [
+      ["openai-compatible/m", [{ ...chunk, ...text }, { ...chunk, ...router(402, "Insufficient funds"), choices: [{ index: 0, delta: {}, finish_reason: "error" }] }]],
+      ["anthropic/m", [started, claude("billing_error", "Payment failed")]],
+      ["openai/m", [...responses, { type: "error", code: "insufficient_quota", message: "You exceeded it", param: null, sequence_number: 4 }]],
+    ];
+    write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" } } });
+    const details: (string | undefined)[] = [];
+    for (const [id, list] of cases) {
+      const fetch = (async () => events(list)) as unknown as typeof globalThis.fetch;
+      const { model, settings } = buildNativeModel(spec(id), loadProvidersConfig(env), { ...env, ANTHROPIC_API_KEY: SECRET, OPENAI_API_KEY: SECRET }, { idBaseUrl: "any", fetch });
+      let failure: unknown;
+      for await (const part of streamText({ model, prompt: "hi", maxRetries: 0, providerOptions: settings.providerOptions, onError: () => {} }).fullStream) {
+        failure ??= part.type === "error" ? part.error : undefined;
+      }
+      expect([id, providerErrorText(failure, `native:${id}`)]).toEqual([id, NO_MONEY.replace("openai", id.split("/", 1)[0] as string)]);
+      details.push(providerErrorDetail(failure));
+    }
+    expect(details).toEqual(["Insufficient funds (HTTP 402)", "Payment failed (HTTP 400)", "You exceeded it (HTTP 429)"]);
   });
 
   test("something that is not an error", () => {
@@ -751,9 +898,10 @@ describe("over HTTP, against a local server", () => {
   });
 
   test("an error status is reported with the server's own words", async () => {
-    const error = { error: { message: "the request exceeds the available context size", type: "invalid_request_error" } };
-    const run = await over([() => Response.json(error, { status: 400 })]);
-    expect(await run.prompt("hi").catch(String)).toBe("Error: the request exceeds the available context size");
+    const refusal = (message: string) => () => Response.json({ error: { message, type: "invalid_request_error" } }, { status: 400 });
+    const run = await over([refusal("the model is not loaded"), refusal("the request exceeds the available context size")]);
+    expect(await run.prompt("hi").catch(String)).toBe("Error: the model is not loaded");
+    expect(await run.prompt("hi").catch(String)).toBe("Error: This chat no longer fits this model. Choose a model with more room.");
   });
 });
 

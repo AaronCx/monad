@@ -579,7 +579,8 @@ describe("a model that fails", () => {
     expect(await run.prompt("go").catch(String)).toBe(`Error: ${"x".repeat(490)}[redacted]`);
   });
 
-  test("rejected credentials say only that", async () => {
+  test("a key that is refused: a sentence in the session, and the address in monadd's log alone", async () => {
+    const log = spyOn(console, "error").mockImplementation(() => {});
     const run = await session([
       () => {
         throw new APICallError({
@@ -590,10 +591,14 @@ describe("a model that fails", () => {
         });
       },
     ]);
-    const failure = "the provider rejected the credentials for native:openai-compatible (HTTP 401)";
+    const failure =
+      "openai-compatible does not accept the API key, or wants one and has none (HTTP 401). Check it on the computer that monad runs on.";
     expect(run.prompt("go")).rejects.toThrow(failure);
     await until(() => run.manager.get(run.id)?.status === "idle", "the turn is over");
     expect(errors(run.log())).toEqual([failure]);
+    const logged = log.mock.calls.flat();
+    log.mockRestore();
+    expect(logged).toEqual(["monad native: the API key was refused (HTTP 401, http://127.0.0.1:9/v1)"]);
   });
 
   test("silence is an error: before the first output, and in the middle", async () => {

@@ -25,7 +25,8 @@ class Refusal extends Error {
   }
 }
 
-function serve(answer: (asked: Asked) => object[]) {
+/** What a server answers: the events of a stream, or one object. */
+function serve(answer: (asked: Asked) => object[] | object) {
   const requests: Asked[] = [];
   const refusals: string[] = [];
   const server = Bun.serve({
@@ -36,7 +37,11 @@ function serve(answer: (asked: Asked) => object[]) {
       const asked = { path: new URL(http.url).pathname, headers: http.headers, body: JSON.parse(raw) as Json, raw };
       requests.push(asked);
       try {
-        const events = answer(asked).map((event) => `data: ${JSON.stringify(event)}\n\n`);
+        const answered = answer(asked);
+        if (!Array.isArray(answered)) {
+          return Response.json(answered);
+        }
+        const events = answered.map((event) => `data: ${JSON.stringify(event)}\n\n`);
         return new Response(events.join(""), { headers: { "content-type": "text/event-stream" } });
       } catch (error) {
         if (!(error instanceof Refusal)) {
@@ -83,14 +88,16 @@ function chatEvents({ text, calls }: ReturnType<typeof next>): object[] {
   ];
 }
 
+/** A refusal in OpenAI's form, which the servers that speak its older interface have too. */
+function refuse(message: string, status = 400, code: string | null = null): never {
+  throw new Refusal(message, { error: { message, type: "invalid_request_error", param: null, code } }, status);
+}
+
 /**
  * A local server with the chat template of Mistral Nemo, which is a program that ends a request with these errors:
  * https://huggingface.co/mistralai/Mistral-Nemo-Instruct-2407, tokenizer_config.json, chat_template.
  */
 export function startNemo() {
-  const refuse = (message: string): never => {
-    throw new Refusal(message, { error: { message, type: "invalid_request_error" } });
-  };
   return serve(({ path, body }) => {
     if (path !== "/v1/chat/completions") {
       refuse(`no such path: ${path}`);
@@ -179,6 +186,90 @@ function claudeEvents(blocks: Json[], model: string): object[] {
     { type: "message_delta", delta: { stop_reason: blocks.at(-1)?.type === "tool_use" ? "tool_use" : "end_turn" }, usage },
     { type: "message_stop" },
   ];
+}
+
+/**
+ * OpenAI at its own address. https://developers.openai.com/api/docs/guides/reasoning says of its older interface, Chat
+ * Completions, that it "does not support function calling with GPT-6 Astra or GPT-6.1 Sol"; without tools it answers,
+ * as a mixed turn asks. The Responses interface wants a result for every call and a call for every result, and what it
+ * did not store cannot be named by an id (https://developers.openai.com/api/docs/guides/conversation-state).
+ */
+export function startOpenAI() {
+  return serve(({ path, headers, body }) => {
+    if (!headers.get("authorization")?.startsWith("Bearer ")) {
+      refuse("You didn't provide an API key.", 401, "invalid_api_key");
+    }
+    if (path === "/v1/chat/completions") {
+      if (body.tools !== undefined) {
+        refuse(`Chat Completions does not support function calling with ${body.model}. Use the Responses API.`);
+      }
+      const message = { role: "assistant", content: next("openai", ...lastTurn(body.messages)).text };
+      const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 };
+      return { id: "c", object: "chat.completion", created: 1, model: body.model, choices: [{ index: 0, message, finish_reason: "stop" }], usage };
+    }
+    if (path !== "/v1/responses") {
+      refuse(`no such path: ${path}`, 404);
+    }
+    const input: Json[] = body.input;
+    const named = input.find(({ type }) => type === "item_reference");
+    if (named !== undefined && body.store === false) {
+      refuse(`Item with id '${named.id}' not found. Items are not persisted when \`store\` is set to false.`, 404);
+    }
+    const idsOf = (kind: string) => input.filter(({ type }) => type === kind).map(({ call_id }) => call_id as string);
+    const [calls, outputs] = [idsOf("function_call"), idsOf("function_call_output")];
+    const [open, stray] = [calls.find((id) => !outputs.includes(id)), outputs.find((id) => !calls.includes(id))];
+    if (open !== undefined || stray !== undefined) {
+      refuse(open ? `No tool output found for function call ${open}.` : `No tool call found for function call output with call_id ${stray}.`);
+    }
+    const last = input.findLastIndex(({ role }) => role === "user");
+    const said = input[last]?.content.map(({ text }: Json) => text).join("\n");
+    const results = input.slice(last).filter(({ type }) => type === "function_call_output").map(({ output }) => output);
+    const { text, calls: asks } = next("openai", said, results);
+    const at = input.length;
+    return responseEvents([
+      { type: "message", id: `msg_${at}`, role: "assistant", phase: asks.length > 0 ? "commentary" : "final_answer", content: [{ type: "output_text", text, annotations: [] }] },
+      ...asks.map(({ name, input }, index) => ({ type: "function_call", id: `fc_${at}_${index}`, call_id: `call_${at}_${index}`, name, arguments: JSON.stringify(input) })),
+    ]);
+  });
+}
+
+function responseEvents(output: Json[]): object[] {
+  const usage = { input_tokens: 100, input_tokens_details: { cached_tokens: 0 }, output_tokens: 10, output_tokens_details: { reasoning_tokens: 0 } };
+  const response = { id: "resp_1", object: "response", created_at: 1, model: "m", output: [] };
+  const deltas = (item: Json, output_index: number): object[] => {
+    if (item.type === "message") {
+      return [{ type: "response.output_text.delta", item_id: item.id, output_index, content_index: 0, delta: item.content[0].text }];
+    }
+    return [{ type: "response.function_call_arguments.delta", item_id: item.id, output_index, delta: item.arguments }];
+  };
+  const begun: Json = { message: { content: [] }, function_call: { arguments: "" } };
+  return [
+    { type: "response.created", response },
+    ...output.flatMap((item, output_index) => [
+      { type: "response.output_item.added", output_index, item: { ...item, ...begun[item.type], status: "in_progress" } },
+      ...deltas(item, output_index),
+      { type: "response.output_item.done", output_index, item: { ...item, status: "completed" } },
+    ]),
+    { type: "response.completed", response: { ...response, output, usage } },
+  ];
+}
+
+/** A gateway that speaks OpenAI's older interface and refuses every field that is not of it. */
+export function startGateway() {
+  const FIELDS = ["model", "messages", "max_tokens", "tools", "tool_choice", "stream", "stream_options"];
+  const OF_A_MESSAGE = ["role", "content", "tool_calls", "tool_call_id"];
+  return serve(({ path, body }) => {
+    if (path !== "/v1/chat/completions") {
+      refuse(`no such path: ${path}`, 404);
+    }
+    const messages: Json[] = body.messages;
+    const other = Object.keys(body).filter((name) => !FIELDS.includes(name));
+    const inside = messages.flatMap((message) => Object.keys(message).filter((name) => !OF_A_MESSAGE.includes(name)));
+    if (other.length + inside.length > 0) {
+      refuse(`Unrecognized request argument supplied: ${[...other, ...inside]}`);
+    }
+    return chatEvents(next("gateway", ...lastTurn(messages)));
+  });
 }
 
 /** What goes to a company's own address reaches its fake, and nothing leaves this computer. Restore the mock after. */

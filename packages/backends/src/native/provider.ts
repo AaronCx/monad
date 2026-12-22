@@ -2,7 +2,7 @@ import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:f
 import { connect } from "node:net";
 import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
-import { createOpenAI, type OpenAILanguageModelChatOptions } from "@ai-sdk/openai";
+import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
@@ -49,6 +49,16 @@ const SDK_OPTIONS = {
     strictJsonSchema: true, textVerbosity: true, promptCacheKey: true, promptCacheOptions: true,
     promptCacheRetention: true, safetyIdentifier: true, systemMessageMode: true, forceReasoning: true,
   } satisfies Record<keyof OpenAILanguageModelChatOptions, true>,
+  /** The Responses interface, which OpenAI's own address gets from the loop. */
+  responses: {
+    conversation: true, include: true, includeWebSearchSources: true, instructions: true, logprobs: true,
+    maxToolCalls: true, metadata: true, parallelToolCalls: true, previousResponseId: true, promptCacheKey: true,
+    promptCacheOptions: true, promptCacheRetention: true, reasoningEffort: true, reasoningEffortUpdate: true,
+    reasoningMode: true, reasoningContext: true, reasoningSummary: true, safetyIdentifier: true, serviceTier: true,
+    store: true, passThroughUnsupportedFiles: true, strictJsonSchema: true, textVerbosity: true, textFormat: true,
+    truncation: true, user: true, systemMessageMode: true, forceReasoning: true, contextManagement: true,
+    compactionTrigger: true, allowedTools: true,
+  } satisfies Record<keyof OpenAILanguageModelResponsesOptions, true>,
   anthropic: {
     thread: true, sendReasoning: true, includePings: true, midConversationSystemMessages: true,
     structuredOutputMode: true, thinking: true, disableParallelToolUse: true, cacheControl: true, metadata: true,
@@ -127,10 +137,17 @@ function parseJson(text: string, path: string): unknown {
   }
 }
 
-/** Says so when a provider would not send all of a model's options. It quotes no name of the file. */
-export function leftOutOptions(provider: NativeSpec["provider"], options: Record<string, unknown> = {}): string | undefined {
+/**
+ * Says so when a provider would not send all of a model's options. It quotes no name of the file. A mixed turn and a
+ * gateway get OpenAI's older interface, which takes others than `responses`.
+ */
+export function leftOutOptions(
+  provider: NativeSpec["provider"],
+  options: Record<string, unknown> = {},
+  responses = false,
+): string | undefined {
   if (provider === "openai-compatible") return undefined; // Its options go into the request as they are.
-  const takes = Object.keys(SDK_OPTIONS[provider]).filter((name) => !isOwnField(name));
+  const takes = Object.keys(SDK_OPTIONS[responses ? "responses" : provider]).filter((name) => !isOwnField(name));
   const left = Object.keys(options).filter((name) => !takes.includes(name)).length;
   return left === 0
     ? undefined
@@ -147,7 +164,8 @@ export function providersNotes(env: Env): string[] {
   }
   const notes = Object.entries(config.models ?? {}).flatMap(([id, { providerOptions }]) => {
     const provider = NativeProviderSchema.safeParse(id.split("/", 1)[0]).data;
-    return (provider && leftOutOptions(provider, providerOptions)) ?? [];
+    const responses = provider === "openai" && isOwnAddress(provider, baseUrlOf(provider, config));
+    return (provider && leftOutOptions(provider, providerOptions, responses)) ?? [];
   });
   return [...new Set(notes)].map((note) => `${providersPath(env)}: ${note}`);
 }
@@ -308,6 +326,10 @@ function baseUrlOf(provider: NativeSpec["provider"], config: ProvidersConfig): s
   return config.providers?.[provider]?.baseURL ?? (provider === "openai-compatible" ? undefined : DEFAULT_BASE_URL[provider]);
 }
 
+/** Whether requests go to the company itself. A gateway behind its name may know nothing of what is new there. */
+const isOwnAddress = (provider: NativeSpec["provider"], baseURL: string | undefined) =>
+  provider !== "openai-compatible" && baseURL?.replace(/\/$/, "") === DEFAULT_BASE_URL[provider];
+
 /** A provider's configured keys, the one to use first: the environment wins over the file. */
 function keysOf(provider: NativeSpec["provider"], config: ProvidersConfig, env: Env): string[] {
   const keys = [env[PROVIDER_KEY_VARIABLES[provider]], config.providers?.[provider]?.apiKey];
@@ -366,12 +388,23 @@ export interface NativeModel {
 export const nativeProviderFetch = ((url: string, init?: RequestInit) =>
   fetch(url, { ...init, redirect: "error", timeout: false, keepalive: false } as RequestInit)) as typeof fetch;
 
-/** The model an id names. A key goes only to the base URL it is configured for, and never in the clear. */
+/** What a company's own address gets unless the owner's providerOptions say otherwise (decision record 0011). */
+const OWN_OPTIONS = {
+  /** Every request has the whole chat, so nothing has to stay at OpenAI for the next one. */
+  openai: { store: false },
+  /** Without it every step pays the whole chat in full. */
+  anthropic: { cacheControl: { type: "ephemeral" } },
+};
+
+/**
+ * The model an id names. A key goes only to the base URL it is configured for, and never in the clear. `oneCall` is for
+ * a mixed turn, which has no tools and nothing before or after it: it asks as a gateway is asked.
+ */
 export function buildNativeModel(
   spec: NativeSpec,
   config: ProvidersConfig,
   env: Env,
-  options: { idBaseUrl: "any" | "loopback-or-configured"; fetch?: typeof fetch },
+  options: { idBaseUrl: "any" | "loopback-or-configured"; fetch?: typeof fetch; oneCall?: boolean },
 ): NativeModel {
   const { provider } = spec;
   const path = providersPath(env);
@@ -406,11 +439,13 @@ export function buildNativeModel(
   }
   // Both are always passed, so the SDK reads neither from the environment.
   const common = { apiKey, baseURL, fetch: options.fetch ?? nativeProviderFetch };
+  const asCompany = !options.oneCall && isOwnAddress(provider, baseURL);
+  const own = asCompany && provider !== "openai-compatible" ? OWN_OPTIONS[provider] : undefined;
   const models = {
     // includeUsage: without it Ollama reports no usage at all.
     "openai-compatible": () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel,
     anthropic: () => createAnthropic(common).languageModel,
-    openai: () => createOpenAI(common).chat,
+    openai: () => (asCompany ? createOpenAI(common).responses : createOpenAI(common).chat),
   };
   const { contextWindow = DEFAULT_CONTEXT_WINDOW[provider], ...set } = config.models?.[`${provider}/${spec.model}`] ?? {};
   return {
@@ -418,20 +453,56 @@ export function buildNativeModel(
     settings: {
       contextWindow,
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
-      providerOptions: { [compatible ? "local" : provider]: set.providerOptions ?? {} },
+      providerOptions: { [compatible ? "local" : provider]: { ...own, ...set.providerOptions } },
     },
     secrets: configuredKeys(config, env),
   };
 }
 
-/** What a failed turn says. Never a request body or a header; the caller scrubs it. */
+/** How providers name an empty account or a spending limit that is reached: codes, and words where there is no code. */
+const NO_MONEY =
+  /billing_error|insufficient_quota|insufficient credits|credit[ _]balance|spend_limit|usage_limit_exceeded|API usage limits|budget limit/i;
+/** How they and the model servers name a chat that is longer than the model takes. */
+const TOO_LONG =
+  /context_length_exceeded|exceed_context_size|request_too_large|prompt is too long|maximum context length|exceeds the (available )?context/i;
+
+const causeOf = (error: unknown) => (RetryError.isInstance(error) ? error.lastError : error);
+
+/**
+ * What a failed turn says. Never a request body, a header or an address: a phone reads it. The caller scrubs it. Where
+ * a sentence of monad's stands for the provider's words, those are in providerErrorDetail.
+ */
 export function providerErrorText(error: unknown, backend: string): string {
-  const cause = RetryError.isInstance(error) ? error.lastError : error;
-  if (APICallError.isInstance(cause) && (cause.statusCode === 401 || cause.statusCode === 403)) {
-    return `the provider rejected the credentials for ${backend.split("/", 1)[0]} (HTTP ${cause.statusCode})`;
+  const cause = causeOf(error);
+  const [name] = backend.replace(/^native:/, "").split("/", 1);
+  // An error in the middle of an answer has these too: the SDK reads them from its body.
+  const { statusCode: status, responseBody, data } = Object(cause) as Partial<APICallError>;
+  const told = cause instanceof Error ? `${cause.message} ${responseBody} ${JSON.stringify(data)}` : JSON.stringify(cause);
+  if (APICallError.isInstance(cause) && status === undefined) {
+    return `${name} does not answer. It may be off or asleep. Try again later or choose another model.`;
   }
-  if (APICallError.isInstance(cause) && cause.statusCode === undefined) {
-    return `${cause.message} (${cause.url})`; // No answer at all: say who was asked.
+  if (status === 402 || NO_MONEY.test(told)) {
+    return `${name} says that there is no money left on this key, or that a spending limit is reached. Add money or raise the limit there, or choose another model.`;
+  }
+  if (status === 401) {
+    return `${name} does not accept the API key, or wants one and has none (HTTP 401). Check it on the computer that monad runs on.`;
+  }
+  if (status === 403) {
+    return `${name} does not allow this request with this API key (HTTP 403). monad's log on the computer has its words.`;
+  }
+  if (status === 413 || TOO_LONG.test(told)) {
+    return "This chat no longer fits this model. Choose a model with more room.";
   }
   return cause instanceof Error ? cause.message : `the provider reported: ${JSON.stringify(cause)}`;
+}
+
+/** A provider's own words with the address, for monadd's log. The caller scrubs it. */
+export function providerErrorDetail(error: unknown): string | undefined {
+  const { message, statusCode: status, url } = Object(causeOf(error)) as Partial<APICallError>;
+  if (status === undefined && url === undefined) {
+    return undefined; // It says nothing that is not in the text.
+  }
+  // OpenAI's words about a key that it refuses have the beginning and the end of it.
+  const words = status === 401 ? "the API key was refused" : message;
+  return `${words} (${[status === undefined ? "no answer" : `HTTP ${status}`, url ?? []].flat().join(", ")})`;
 }

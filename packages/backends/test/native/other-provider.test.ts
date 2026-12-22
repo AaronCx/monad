@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionStore } from "@aaroncx/engine";
 import { requestId } from "../../src/native/history.ts";
-import { divert, startClaude, startNemo, type StrictServer } from "../fixtures/strict-servers.ts";
+import { divert, startClaude, startGateway, startNemo, startOpenAI, type StrictServer } from "../fixtures/strict-servers.ts";
 import { SECRET, until } from "./helpers.ts";
 import { call, cleanUpDaemons, daemon, errors, finish, type Script, say, session, type Setup, updateOf } from "./scripted.ts";
 
@@ -17,23 +17,27 @@ setDefaultTimeout(60_000);
 
 let nemo: StrictServer;
 let claude: StrictServer;
+let openai: StrictServer;
+let gateway: StrictServer;
 let diverted: Mock<typeof fetch>;
 
 beforeEach(() => {
-  [nemo, claude] = [startNemo(), startClaude()];
-  diverted = divert({ "https://api.anthropic.com": claude });
+  [nemo, claude, openai, gateway] = [startNemo(), startClaude(), startOpenAI(), startGateway()];
+  diverted = divert({ "https://api.anthropic.com": claude, "https://api.openai.com": openai });
 });
 afterEach(async () => {
   diverted.mockRestore();
   await cleanUpDaemons();
-  for (const server of [nemo, claude]) {
+  for (const server of [nemo, claude, openai, gateway]) {
     server.stop();
   }
 });
 
 const CLAUDE = "native:anthropic/claude-x";
 const nemoAt = ({ url }: StrictServer) => `native:openai-compatible/nemo@${url}/v1`;
-const KEYS = { providers: { anthropic: { apiKey: "sk-ant-test-0123456789" } } };
+const OPENAI = "native:openai/gpt-x";
+const gatewayAt = ({ url }: StrictServer) => `native:openai-compatible/gemini-x@${url}/v1`;
+const KEYS = { providers: { anthropic: { apiKey: "sk-ant-test-0123456789" }, openai: { apiKey: "sk-test-openai-0123456789" } } };
 /** The loop with the models that the ids name, in place of a scripted one. */
 const real = (more: Setup = {}): Setup => ({ config: KEYS, options: { model: undefined }, ...more });
 /** The next turn runs on this one. */
@@ -41,9 +45,9 @@ const move = ({ store, id }: { store: SessionStore; id: string }, backend: strin
 const readme = (run: { cwd: string }, text = "the readme\n") => writeFileSync(join(run.cwd, "README.md"), text);
 /** The messages of the person in the last request, as each server got them. */
 const heard = (server: StrictServer): string[] =>
-  server.requests.at(-1)?.body.messages.flatMap(({ role, content }: { role: string; content: unknown }) => {
-    const blocks = Array.isArray(content) ? content : [{ type: "text", text: content }];
-    return role === "user" ? blocks.filter(({ type }) => type === "text").map(({ text }) => text) : [];
+  [server.requests.at(-1)?.body].flatMap((body) => body?.messages ?? body?.input).flatMap(({ role, content }) => {
+    const blocks = Array.isArray(content) ? content : [{ text: content }];
+    return role === "user" ? blocks.flatMap(({ text }) => text ?? []) : []; // A result has none.
   });
 
 test("a turn with a call, on a server with Mistral's chat template", async () => {
@@ -54,18 +58,29 @@ test("a turn with a call, on a server with Mistral's chat template", async () =>
   expect([nemo.refusals, nemo.requests.length]).toEqual([[], 5]);
 });
 
-test("one chat goes from a local server to Claude and back", async () => {
+test("one chat goes from a local server to Claude, back, to OpenAI, to a gateway and home, with calls in every turn", async () => {
   const run = await session([], real({ backend: nemoAt(nemo) }));
   readme(run);
-  await run.prompt("read one");
-  move(run, CLAUDE);
-  await run.prompt("read two");
-  move(run, nemoAt(nemo));
-  await run.prompt("read three");
-  expect([nemo.refusals, claude.refusals]).toEqual([[], []]);
-  expect(heard(claude)).toEqual(["read one", "read two"]);
-  expect(heard(nemo)).toEqual(["read one", "read two", "read three"]);
-  expect(nemo.requests.at(-1)?.raw).toContain("claude got: 1\\tthe readme");
+  const stops = [nemoAt(nemo), CLAUDE, nemoAt(nemo), OPENAI, gatewayAt(gateway), nemoAt(nemo)];
+  for (const [at, backend] of stops.entries()) {
+    move(run, backend);
+    expect(await run.prompt(`read twice ${at}`).catch(String)).toMatchObject({ stopReason: "end_turn" });
+  }
+  const servers = [nemo, claude, openai, gateway];
+  expect(servers.map(({ refusals, requests }) => [refusals, requests.length])).toEqual([[[], 9], [[], 3], [[], 3], [[], 3]]);
+  const all = stops.map((_, at) => `read twice ${at}`);
+  expect([claude, openai, gateway, nemo].map(heard)).toEqual([all.slice(0, 2), all.slice(0, 4), all.slice(0, 5), all]);
+  // The last one has every answer and every result, each under the id that its call has.
+  const { messages } = nemo.requests.at(-1)?.body as { messages: { role: string; content: string; tool_call_id?: string }[] };
+  expect(messages.filter(({ role }) => role === "tool").map(({ content }) => content)).toEqual(Array(12).fill("1\tthe readme\n"));
+  const answers = messages.filter(({ content }) => content?.includes(" got: ")).map(({ content }) => content.split(" ", 1)[0]);
+  expect(answers).toEqual(["nemo", "claude", "nemo", "openai", "gateway"]);
+  const ids = run.log().map(updateOf).flatMap((update) => (update?.sessionUpdate === "tool_call" ? [requestId(update.toolCallId)] : []));
+  expect(messages.flatMap(({ tool_call_id }) => tool_call_id ?? [])).toEqual(ids);
+  // Each server got its own key alone.
+  expect(claude.requests[0]?.headers.get("x-api-key")).toBe(KEYS.providers.anthropic.apiKey);
+  expect(openai.requests[0]?.headers.get("authorization")).toBe(`Bearer ${KEYS.providers.openai.apiKey}`);
+  expect([...nemo.requests, ...gateway.requests].some(({ headers }) => headers.has("authorization"))).toBe(false);
 });
 
 describe("after a turn that ended without an answer", () => {
@@ -166,7 +181,7 @@ test("a key that monad learned only after it was said is in no request", async (
   await run.prompt(`my key is ${SECRET}`);
   expect(JSON.stringify(run.model.doStreamCalls[1])).toContain(SECRET);
   await run.manager.shutdown();
-  const providers = { ...KEYS.providers, openai: { apiKey: SECRET } };
+  const providers = { ...KEYS.providers, "openai-compatible": { baseURL: "https://models.example/v1", apiKey: SECRET } };
   const next = daemon([], { ...real({ config: { providers } }), store: run.store, root: run.root });
   const prompt = (text: string) => next.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text }] });
   await prompt(`read it with ${SECRET}`);

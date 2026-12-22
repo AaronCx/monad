@@ -121,6 +121,7 @@ function buildDestination(
   }
   const { model, settings } = buildNativeModel(spec, config, env, {
     idBaseUrl: "loopback-or-configured",
+    oneCall: true,
     fetch: boundedFetch(request ?? nativeProviderFetch, spec.provider !== "anthropic"),
   });
   if (model.specificationVersion !== "v4" || spec.model.includes("://") || /\p{Bidi_Control}/u.test(spec.model)) {

@@ -11,7 +11,15 @@ import { SAID_LIMIT } from "./history.ts";
 import { type Agent, type Limits, Turn, type TurnStats } from "./loop.ts";
 import { Secrets } from "./output.ts";
 import prompt from "./prompt.md" with { type: "text" };
-import { buildNativeModel, loadProvidersConfig, type NativeModel, type ProvidersConfig, providerErrorText, secretKeys } from "./provider.ts";
+import {
+  buildNativeModel,
+  loadProvidersConfig,
+  type NativeModel,
+  type ProvidersConfig,
+  providerErrorDetail,
+  providerErrorText,
+  secretKeys,
+} from "./provider.ts";
 import type { ChecksCaller } from "./tools/checks.ts";
 import { offeredTools } from "./tools/index.ts";
 import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
@@ -145,7 +153,13 @@ export class NativeBackend implements SessionBackend {
     return {
       model: this.options.model ?? model,
       settings,
-      errorText: (error) => this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500),
+      errorText: (error) => {
+        const detail = providerErrorDetail(error);
+        if (detail !== undefined) {
+          console.error(`monad native: ${this.secrets.scrub(detail).slice(0, 1000)}`);
+        }
+        return this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500);
+      },
     };
   }
 
