@@ -13,8 +13,8 @@ type End = (why: EndReason) => void;
  */
 export class DeviceConnections {
   private readonly byDevice = new Map<string, Set<End>>();
-  /** The connections without a request, and whose request each of them had last. */
-  private readonly idle = new Map<Socket, string>();
+  /** Whose request each connection had last. Bun has one object for a connection, however many requests come on it. */
+  private readonly lastAskers = new Map<Socket, string>();
 
   /** `lastReadMs` is for tests. */
   constructor(private readonly lastReadMs = LAST_READ_MS) {}
@@ -36,23 +36,24 @@ export class DeviceConnections {
     };
   }
 
-  /** A request came on this connection, whoever's it is. */
-  asked(socket: Socket): void {
-    this.idle.delete(socket);
-  }
-
   /**
-   * The answer to a request of `deviceId` is out. That is all that Bun says: its phone may have read nothing of it, when
-   * the system's buffers had room for the rest. So a revocation has to find this connection, which carries nothing.
+   * The last request on this connection is one of `deviceId`, whose proof fits. That stays so behind its answer: Bun calls
+   * an answer finished when the system's buffers took it, also when its phone reads nothing, so a revocation has to find
+   * a connection too that seems to carry nothing.
    */
-  answered(socket: Socket, deviceId: string): void {
-    this.idle.set(socket, deviceId);
-    for (const kept of this.idle.keys()) {
+  remember(socket: Socket, deviceId: string): void {
+    this.lastAskers.set(socket, deviceId);
+    for (const kept of this.lastAskers.keys()) {
       // Behind an answer Bun says nowhere that the other side went away. Its port is gone then (1.3.10 and 1.3.14).
       if (kept.remotePort === undefined) {
-        this.idle.delete(kept);
+        this.lastAskers.delete(kept);
       }
     }
+  }
+
+  /** No revocation closes this connection: a request came on it that can be anybody's, or it ends by itself. */
+  forget(socket: Socket): void {
+    this.lastAskers.delete(socket);
   }
 
   endDevice(deviceId: string, why: EndReason): void {
@@ -62,15 +63,15 @@ export class DeviceConnections {
       end(why);
     }
     if (why === "revoked") {
-      setTimeout(() => this.dropIdle(deviceId), this.lastReadMs).unref?.();
+      setTimeout(() => this.drop(deviceId), this.lastReadMs).unref?.();
     }
   }
 
   /** Not one that another phone's request came on since: `tailscale serve` sends those of all down the same ones. */
-  private dropIdle(deviceId: string): void {
-    for (const [socket, lastId] of this.idle) {
+  private drop(deviceId: string): void {
+    for (const [socket, lastId] of this.lastAskers) {
       if (lastId === deviceId) {
-        this.idle.delete(socket);
+        this.lastAskers.delete(socket);
         socket.destroy();
       }
     }
@@ -80,6 +81,7 @@ export class DeviceConnections {
     for (const deviceId of [...this.byDevice.keys()]) {
       this.endDevice(deviceId, why);
     }
+    this.lastAskers.clear();
   }
 
   count(deviceId?: string): number {

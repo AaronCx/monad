@@ -9,7 +9,7 @@ import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { NONCE_HEADER, PROOF_ERRORS, type ProofErrorCode, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import { DeviceConnections } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
-import { dropUnlessRead, endWhenTaken, errorBody, PIECE_BYTES } from "../src/app/http.ts";
+import { endWhenTaken, errorBody, PIECE_BYTES } from "../src/app/http.ts";
 import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { Reply } from "../src/app/reply.ts";
@@ -312,23 +312,31 @@ describe("DeviceConnections", () => {
   });
 
   test("a revocation drops the connections whose last request was the device's, a moment later, and no other", async () => {
-    const connections = new DeviceConnections(20);
+    const connections = new DeviceConnections(200);
     const dropped: string[] = [];
-    const connection = (name: string) => ({ remotePort: 1, destroy: () => dropped.push(name) }) as unknown as Socket;
-    const [own, gone, handedOn, busy, later] = ["own", "gone", "handed on", "busy", "later"].map(connection) as [Socket, Socket, Socket, Socket, Socket];
-    for (const socket of [own, gone, handedOn, busy]) {
-      connections.answered(socket, "lost");
+    let droppedAt = 0;
+    const destroy = (name: string): void => {
+      dropped.push(name);
+      droppedAt = performance.now();
+    };
+    const connection = (name: string) => ({ remotePort: 1, destroy: () => destroy(name) }) as unknown as Socket;
+    const names = ["own", "gone", "handed on", "handed on late", "anybody's", "own late"];
+    const [own, gone, handedOn, handedOnLate, anybodys, ownLate] = names.map(connection) as [Socket, Socket, Socket, Socket, Socket, Socket];
+    for (const socket of [own, gone, handedOn, handedOnLate, anybodys]) {
+      connections.remember(socket, "lost");
     }
-    connections.answered(handedOn, "other");
+    connections.remember(handedOn, "other");
     Object.assign(gone, { remotePort: undefined });
+    const revokedAt = performance.now();
     connections.endDevice("lost", "revoked");
-    expect(dropped).toEqual([]);
-    // All in this step, so before the moment is over: a request of anybody comes on one, and the answer to one that was
-    // in flight goes out on another.
-    connections.asked(busy);
-    connections.answered(later, "lost");
+    // All in this step, so before the moment is over: requests of another phone, of anybody, and one more of this one.
+    connections.remember(handedOnLate, "other");
+    connections.forget(anybodys);
+    connections.remember(ownLate, "lost");
     await waitUntil(() => dropped.length >= 2, 20_000);
-    expect(dropped).toEqual(["own", "later"]);
+    expect(dropped).toEqual(["own", "own late"]);
+    // Until then the phone still reads what it was sent. A timer can be a little early.
+    expect(droppedAt - revokedAt).toBeGreaterThan(190);
   });
 });
 
@@ -376,16 +384,6 @@ describe("an answer that its phone takes slowly", () => {
       clock.mockRestore();
     }
   });
-
-  test("loses its connection a moment after the revocation, and one that is out does not: another phone can be there", async () => {
-    const [out, unread] = [waiting(), waiting()];
-    // In this order: the first is looked at before the second is cut.
-    dropUnlessRead(out.req, out.out);
-    dropUnlessRead(unread.req, unread.out);
-    out.res.take(10);
-    await waitUntil(() => unread.res.destroyed, 30_000);
-    expect(out.res.destroyed).toBe(false);
-  }, 60_000);
 });
 
 describe("test mode", () => {
@@ -810,12 +808,11 @@ describe("an event stream's back-pressure", () => {
     reading.stream.end();
   });
 
-  test("ends when another process revoked the device, also for a phone that does not read what was sent to it", async () => {
-    const { res, stream } = eventStream({ keepaliveMs: 2, stillPaired: () => false });
+  test("ends when another process revoked the device", async () => {
+    const { stream } = eventStream({ keepaliveMs: 2, stillPaired: () => false });
     stream.send("x".repeat(50));
     await waitUntil(() => stream.isEnded, 20_000);
-    await waitUntil(() => res.destroyed, 30_000);
-  }, 60_000);
+  });
 
   test("waits 21 signs of life for a phone while a large event is on its way, and two again once the connection took all of it", async () => {
     // Counted in signs of life and not in time: whenever the timer fires, the count is the same.

@@ -42,6 +42,8 @@ export interface Proven {
   signPrivateKey: KeyObject;
   /** How many bytes the body may have as it is sent, so sealed. Behind a refusal no more than these are read. */
   bodyLimit: number;
+  /** Runs when a refusal goes on reading the body. It ends its connection itself then (refuseAndDrain). */
+  onReadingOn?: () => void;
   /** For tests. */
   bodyTimeoutMs?: number;
   /** For tests: how long an answer waits for a phone that takes nothing of it. */
@@ -129,6 +131,7 @@ export class Reply {
     this.reading.stop();
     const over = proven.door.startDrain(proven.fields.deviceId);
     if (over) {
+      proven.onReadingOn?.();
       const limit = proven.bodyLimit - this.reading.size;
       refuseAndDrain(req, res, answer, { limit, timeoutMs: this.bodyTimeLeft }, over);
     } else {

@@ -278,11 +278,15 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
   ends its streams and answers its requests in flight with a signed `device_revoked` ("A request in flight"). What it
   was sent before and has not read has five seconds more to go out. Then every connection is closed whose last request
   was its own, also where monadd is done with the answer: it cannot tell what of that the phone has read. One on which
-  another phone's request came since stays, because `tailscale serve` sends the requests of all down the same ones.
+  anybody else's request came since stays, because `tailscale serve` sends the requests of all down the same ones. So
+  does one on which the rest of a body still comes behind a refusal: that ends by itself ("The rest of a body that is
+  refused"). When the door closes with the last phone, there are no five seconds: it closes once that phone's requests
+  in flight are answered, and cuts every connection.
   monadd cannot see a phone go away (its connection ends at `tailscale serve` on the same computer), so
   nothing waits for that.
 - A stream checks its device again at every sign of life, so a revocation by any other way ends it within 15
-  seconds. A device holds at most 2 machine streams and 4 streams of sessions' logs (milestone 3a); one more is
+  seconds, and from there on all is as above.
+- A device holds at most 2 machine streams and 4 streams of sessions' logs (milestone 3a); one more is
   refused with 429 `too_many_streams`, and the open ones stay. In milestone 2 a fifth stream ended the oldest;
   the refusal keeps a flood of new streams from pushing out the ones a phone reads, and a phone that left
   half-open ones behind gets them back when they end: by its socket's close, by the back-pressure rules below,
@@ -1647,7 +1651,9 @@ line:
 - A revocation answers a request in flight with `device_revoked`, that of the last device too, before the door closes,
   and one that the phone still makes in its pairing's name; the phone's own `DELETE` gets its answer; a door that closes
   answers none. A revoked phone that does not read loses its connections, also where the system's buffers took the whole
-  answer, and no other phone loses one with it. monadd remembers no connection whose other side went away.
+  answer, and also when another process revoked it, once a stream finds that out. No other phone loses one with it, not
+  even while only the head of its request is there, and the phone itself still sends the rest of a body behind a
+  refusal. monadd remembers no connection whose other side went away.
 - An answer of which the phone takes some now and then goes on, however long all of it takes, and one of which it takes
   nothing for 5 minutes and 15 seconds is cut.
 - With another key file in the place of the first nobody is paired any more, from the next start on, or from the next
@@ -1853,13 +1859,15 @@ solve" there.
   `writableLength` is 0 from then on. After `res.write` alone it says what waits. So an answer is written but for its
   last KiB, and that goes out with `res.end` when nothing waits any more (`endWhenTaken`).
 - Behind an answer that is out nothing says that the other side went away: no event comes, and `destroyed` stays false.
-  Only the socket's `remotePort` is undefined then, so `DeviceConnections` goes by that. A socket that is destroyed
-  there is closed in order, and the other side can still read what the system's buffers had.
+  Only the socket's `remotePort` is undefined then, so `DeviceConnections` goes by that (macOS and Windows alike, in
+  whatever way the other side left). A socket that is destroyed there is closed in order, and the other side can still
+  read what the system's buffers had.
 - Windows takes a write of any size whole while its buffer has room: 32 MiB in one `res.write` were gone in 2 to 7 ms
   for a peer that read nothing, `writableLength` was 0 and `drain` came at once. They are in the kernel's memory that
   is never paged out, on monadd's account (8 such answers: 257 MiB), and destroying the socket frees nothing: they stay
   until the peer reads them or goes, and it can still read them all. In pieces of 64 KiB, each written when nothing
-  waits, 450 to 640 KiB went out for a peer that read nothing, and 800 to 1,350 on macOS.
+  waits, 192 KiB went out at once for a peer that read nothing, 450 to 640 after five seconds, and 800 to 1,350 on
+  macOS. So what waits can go out although nobody reads, and a revocation does not go by whether something waits.
 - A request that comes on a connection before the answer to the one before it was ended closes that connection. So no
   phone may have an answer whole before `res.end`.
 - What is given to `res.end` goes out behind the answer to a `HEAD` too. So such an answer is made without a body.

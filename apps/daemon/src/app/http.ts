@@ -134,10 +134,9 @@ export const LINGER_MS = 500;
 export const LINGER_BYTES = 256 * 1024;
 
 /**
- * Refuses and drops the connection: for a body that is too large or too slow, for any refusal before a body
- * was read, and for a request in flight from a device that was just revoked. What still comes is thrown away
- * for a moment first: a connection that is cut with unread bytes in it is reset, and then the other side can
- * lose the answer.
+ * Refuses and drops the connection: for a body that is too large or too slow, and for a refusal before a body was read
+ * whose sender has proven nothing. What still comes is thrown away for a moment first: a connection that is cut with
+ * unread bytes in it is reset, and then the other side can lose the answer.
  */
 export function refuseAndClose(
   req: IncomingMessage,
@@ -212,9 +211,9 @@ export function sendMade(
 /**
  * Hands the rest of an answer to its connection, a piece at a time, and ends it once all was taken. Bun calls an answer
  * finished as soon as it is ended, also when the phone has read nothing of 20 MiB, and then nothing says any more that it
- * waits (measured on 1.3.10 and 1.3.14): a revocation would not find it. The last piece goes out with the end, so that no
- * phone has the answer whole before that. Its next request on the connection would come too early, and Bun drops the
- * connection then.
+ * waits (measured on 1.3.10 and 1.3.14): one that nobody reads would stay for ever. The last piece goes out with the
+ * end, so that no phone has the answer whole before that. Its next request on the connection would come too early, and
+ * Bun drops the connection then.
  */
 export function endWhenTaken(req: IncomingMessage, res: ServerResponse, bytes?: Uint8Array, stalledMs = ANSWER_STALLED_MS): void {
   let rest = bytes;
@@ -254,17 +253,6 @@ export function endWhenTaken(req: IncomingMessage, res: ServerResponse, bytes?: 
   timer.unref?.();
   res.on("drain", look);
   look();
-}
-
-/** Drops the connection of an answer or a stream of which something still waits for its phone after LAST_READ_MS. */
-export function dropUnlessRead(req: IncomingMessage, res: ServerResponse): void {
-  const timer = setTimeout(() => {
-    // Not one that is out, whose connection can have another request by now, and not a refusal that reads on.
-    if (res.writableLength > 0) {
-      dropAnswer(req, res);
-    }
-  }, LAST_READ_MS);
-  timer.unref?.();
 }
 
 /** Ends an answer in its middle, and its connection with it. */

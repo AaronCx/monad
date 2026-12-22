@@ -16,7 +16,7 @@ import {
 } from "@aaroncx/protocol";
 import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
-import { announcesBody, BodyError, dropUnlessRead, errorBody, readBody, refuseAndClose, sendError } from "./http.ts";
+import { announcesBody, BodyError, errorBody, readBody, refuseAndClose, sendError } from "./http.ts";
 import { FAILURE_LIMIT, FAILURE_WINDOW_MS, type FailureLimiter } from "./limiter.ts";
 import type { KeptReply } from "./nonces.ts";
 import { type Claim, claimFits, type OpenDoor, openRequestBody, readClaim } from "./proof.ts";
@@ -122,17 +122,17 @@ export function createAppServer(options: AppServerOptions): AppServer {
 
   /** Everything that a request is answered with once its sender is known. `limit` is for its body out of the seal. */
   function sealedReply(req: IncomingMessage, res: ServerResponse, { fields }: Claim, exchange: SealExchange, limit: number): Reply {
-    const reply = new Reply(req, res, {
+    const { connections } = options;
+    connections.remember(req.socket, fields.deviceId);
+    return new Reply(req, res, {
       fields,
       exchange,
       door,
       signPrivateKey: keys.signPrivateKey,
       bodyLimit: limit + SEAL_OVERHEAD_BYTES,
+      onReadingOn: () => connections.forget(req.socket),
       bodyTimeoutMs: options.provenTimeoutMs,
     });
-    const { socket } = req;
-    reply.onSent(() => options.connections.answered(socket, fields.deviceId));
-    return reply;
   }
 
   /**
@@ -205,10 +205,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       options.connections.track(claim.fields.deviceId, (why) => {
         if (why === "closed") {
           req.socket.destroy();
-        } else if (reply.answered) {
-          // It waits for a phone that does not read, or it is a stream.
-          dropUnlessRead(req, res);
-        } else {
+        } else if (!reply.answered) {
           options.onLastAnswer(reply);
           reply.refuse("device_revoked");
         }
@@ -409,7 +406,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
   }
 
   const server = createServer((req, res) => {
-    options.connections.asked(req.socket);
+    options.connections.forget(req.socket);
     dispatch(req, res).catch((error: unknown) => {
       logFailure(error);
       sendError(res, "internal");

@@ -12,7 +12,7 @@ import {
   type StreamHello,
   type QueueNews,
 } from "@aaroncx/protocol";
-import { APP_HEADERS, dropAnswer, dropUnlessRead, endWhenTaken, PIECE_BYTES, wireJson } from "./http.ts";
+import { APP_HEADERS, dropAnswer, endWhenTaken, PIECE_BYTES, wireJson } from "./http.ts";
 import type { Reply } from "./reply.ts";
 
 /** A sign of life every 15 seconds, for the phone to notice a dead stream; injectable for tests. */
@@ -219,8 +219,8 @@ export class EventStream {
 
   /**
    * Ends it as a stream that is done. What was handed to the connection still goes, with the rest of an event that went in
-   * part, but only for LAST_READ_MS: a stream ends because its device was revoked or the door closes, and a phone that does
-   * not read must not keep it.
+   * part. When its device was revoked the phone has LAST_READ_MS for that: then its connection is closed, whatever waits
+   * there (DeviceConnections).
    */
   end(): void {
     if (this.ended) {
@@ -239,7 +239,6 @@ export class EventStream {
     this.held = undefined;
     this.waitingBytes = 0;
     if (!this.res.writableEnded && !this.res.destroyed) {
-      dropUnlessRead(this.req, this.res);
       endWhenTaken(this.req, this.res, typeof next === "string" ? undefined : next);
     }
     for (const wake of this.roomWaiters.splice(0)) {

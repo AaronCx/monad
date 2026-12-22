@@ -331,7 +331,15 @@ export class AppDoor {
     const streams = kind === "machine" ? this.streams : this.logStreams;
     return {
       keepaliveMs: this.options.keepaliveMs ?? KEEPALIVE_MS,
-      stillPaired: () => this.devices.stillActive(device),
+      stillPaired: () => {
+        const paired = this.devices.stillActive(device);
+        if (!paired) {
+          // Another process revoked it, and only a stream finds that out.
+          this.endDevice(device);
+          void this.refresh();
+        }
+        return paired;
+      },
       seen: () => this.devices.touch(device.id),
       track: (end) => streams.track(device.id, end),
       waitingLimit: this.options.streamWaitingLimit,
@@ -363,7 +371,7 @@ export class AppDoor {
       },
       removeSelf: (device, reply) => {
         // Like a revocation, except that this request is answered first, so that ending the device's connections
-        // leaves this one alone.
+        // does not refuse it.
         if (!this.devices.revoke(device.id, "self")) {
           reply.refuse("device_revoked");
           return;

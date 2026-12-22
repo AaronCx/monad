@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionResponse } from "@agentclientprotocol/sdk";
@@ -21,6 +21,7 @@ import {
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
+import { LAST_READ_MS } from "../src/app/http.ts";
 import { FAILURE_LIMIT } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { PAIRING_KEPT_MS, PAIRING_LIFE_MS, PairingBook, WRONG_SECRETS_ALLOWED } from "../src/app/pairing.ts";
@@ -289,6 +290,25 @@ test("a phone pairs, reads, writes, hears its session, answers a question and ta
 });
 
 describe("the endings", () => {
+  /** A connection of its own that sent these bytes and has the first of an answer. */
+  async function openWith(s: Setup, bytes: Buffer): Promise<{ socket: Socket; status: string; over: boolean }> {
+    const socket = connect(s.door.port as number, "127.0.0.1");
+    cleanups.push(() => {
+      socket.destroy();
+    });
+    const got = { socket, status: "", over: false };
+    for (const event of ["end", "close", "error"]) {
+      socket.on(event, () => {
+        got.over = true;
+      });
+    }
+    socket.resume();
+    const first = new Promise((resolve) => socket.once("data", resolve));
+    socket.write(bytes);
+    got.status = String(await first).slice(0, "HTTP/1.1 200".length);
+    return got;
+  }
+
   test("a door that closes answers nobody: not a request whose body still comes, and no stream hears of a removal", async () => {
     const s = openDoor(tempHome());
     const phone = await pairedPhone(s.door);
@@ -435,6 +455,52 @@ describe("the endings", () => {
     await waitFor(() => s.door.port === undefined, "the door");
   });
 
+  test("a revocation cuts neither the rest of a body behind a refusal nor what somebody else sends on a connection by then", async () => {
+    const { s, phone } = await pairedAt({ provenTimeoutMs: 120_000, requestTimeoutMs: 120_000 });
+    // The phone loses the refusal when its connection is cut while it sends. Only the time for a body ends that.
+    const { bytes, headBytes } = phone.prepare("POST", "/app/v1/search", { body: { q: "zebra" }, fields: { door: toBase64Url(new Uint8Array(16)) } });
+    const refused = await openWith(s, bytes.subarray(0, headBytes));
+    // This one is nobody's before its body is there. Its pairing also keeps the door open, which cuts everything else.
+    const { link, port } = await openPairing(s.door);
+    const other = phoneAt(port, "Other");
+    const pairing = other.prepare("POST", "/app/v1/pair", { body: other.pairRequest(link) });
+    const shared = await openWith(s, phone.prepare("GET", "/app/v1/machine").bytes);
+    shared.socket.write(pairing.bytes.subarray(0, pairing.headBytes));
+    expect((await phone.machine()).status).toBe(200); // The head before it is there by now.
+    s.door.revoke(phone.deviceId as string, "computer");
+    await Bun.sleep(LAST_READ_MS + 1000);
+    expect({ refused: refused.over, shared: shared.over }).toEqual({ refused: false, shared: false });
+    refused.socket.write(bytes.subarray(headBytes));
+    await waitFor(() => refused.over, "the end behind the body");
+    const answer = new Promise((resolve) => shared.socket.once("data", resolve));
+    shared.socket.write(pairing.bytes.subarray(pairing.headBytes));
+    expect(String(await answer)).toStartWith("HTTP/1.1 200 OK");
+  });
+
+  test("a phone that another process revoked loses its connections once a stream of it finds that out", async () => {
+    const s = openDoor(tempHome(), { keepaliveMs: 100 });
+    const [other, lost] = [await pairedPhone(s.door, "Other"), await pairedPhone(s.door, "Lost")];
+    const open = (phone: TestPhone, path: string) => openWith(s, phone.prepare("GET", path).bytes);
+    // monadd is done with the first two of them, and cannot tell whether the phone read them. One came under the id of
+    // the pairing, which has its device by now.
+    const link = lost.link as ProofPairingLink;
+    const paired = await openWith(s, lost.prepare("POST", "/app/v1/pair", { body: lost.pairRequest(link) }).bytes);
+    const own = [paired, await open(lost, "/app/v1/machine"), await open(lost, "/app/v1/stream")];
+    expect(own.map(({ status }) => status)).toEqual(["HTTP/1.1 409", "HTTP/1.1 200", "HTTP/1.1 200"]);
+    const kept = [await open(other, "/app/v1/machine"), await open(other, "/app/v1/stream")];
+    const revokeElsewhere = (phone: TestPhone): void => {
+      const elsewhere = new DeviceStore({ dbPath: join(s.home, "monad.db") });
+      elsewhere.revoke(phone.deviceId as string, "computer");
+      elsewhere.close();
+    };
+    revokeElsewhere(lost);
+    await waitFor(() => own.every(({ over }) => over), "its connections to be cut", 30_000);
+    expect(kept.map(({ over }) => over)).toEqual([false, false]);
+    // With the last phone the door closes, whoever revoked it.
+    revokeElsewhere(other);
+    await waitFor(() => s.door.port === undefined, "the door");
+  });
+
   test("a phone that does not read loses its connections when it is revoked, and only then", async () => {
     const closed: string[] = [];
     const watched = (path: string, handle: AppRoute["handle"]): AppRoute => ({
@@ -531,7 +597,7 @@ describe("the endings", () => {
   test("a connection whose other side went away is not remembered", async () => {
     const s = openDoor(tempHome());
     const phone = await pairedPhone(s.door);
-    const { idle } = s.door.connections as unknown as { idle: Map<unknown, string> };
+    const { lastAskers } = s.door.connections as unknown as { lastAskers: Map<unknown, string> };
     // Bun says nowhere that such a one is gone, so nothing would ever take it out again.
     for (let index = 0; index < 20; index += 1) {
       const socket = connect(s.door.port as number, "127.0.0.1");
@@ -541,8 +607,10 @@ describe("the endings", () => {
     }
     await waitFor(async () => {
       expect((await phone.machine()).status).toBe(200);
-      return idle.size <= 2; // Those that the phone itself keeps.
+      return lastAskers.size <= 2; // Those that the phone itself keeps.
     }, "the connections to be forgotten");
+    await s.door.close();
+    expect(lastAskers.size).toBe(0);
   });
 
   test("a monadd that stops cuts a request and a stream, and says nothing of a removal", async () => {
