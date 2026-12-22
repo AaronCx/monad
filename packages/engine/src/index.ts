@@ -1,4 +1,5 @@
 // @aaroncx/engine: sessions, event log, policy, auth, transport adapter.
+export { readSmallFile } from "@aaroncx/checks";
 export * from "./app-config.ts";
 export * from "./auth.ts";
 export { checksBinding } from "./checks-binding.ts";

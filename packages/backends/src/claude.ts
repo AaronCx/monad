@@ -4,7 +4,7 @@ import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { monadStateDir, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { monadStateDir, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend } from "./acp-client.ts";
 
@@ -156,28 +156,23 @@ export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust
 }
 
 /**
- * Whether the vendor may load configuration from the session's own
- * directory: the project and local settings files (their hooks, permission
- * allow rules and the MCP servers they enable) and the project `.mcp.json`.
+ * Whether the vendor may give the model the instructions of the session's own
+ * folder (`CLAUDE.md`, `.claude/CLAUDE.md` and `.claude/rules`), and start the
+ * user's own MCP servers.
  *
- * Only a plain interactive session in the user's own directory, started on
- * the computer, may: mode interactive, trust "trusted", no pull request, not
- * from a phone. What it loads is the user's own Claude Code configuration.
- * Every other session loads the user tier only: a review or fix session
- * whatever its trust level, a session that carries a pull request in any
- * mode, a session whose trust is not "trusted" (a record written before the
- * trust field reads back untrusted), and one that a phone started. The cost
- * for that one: the project's CLAUDE.md, rules, skills, agents and commands
- * are project configuration to the vendor too, and are not loaded.
+ * Only in a plain interactive session in the user's own directory, started on
+ * the computer: mode interactive, trust "trusted", no pull request, not from a
+ * phone. Not in a review or fix session whatever its trust level, in a session
+ * that carries a pull request in any mode, in one whose trust is not "trusted"
+ * (a record written before the trust field reads back untrusted), nor in one
+ * that a phone started.
  *
  * Decision record 0009: content in a directory monad does not own the trust
- * of may be read and shown to a model but may never decide what runs, and
- * these files decide exactly that. A stdio server in them runs the moment
- * the vendor session opens, before any prompt, and their `env` can put
- * another program behind the name of a command that a question shows. In a
- * review, where hooks are not off (vendorSessionMeta), theirs would run too.
+ * of may be read and shown to a model but may never decide what runs. So this
+ * is about a text for the model, and no session loads the settings files of
+ * its folder (vendorSessionMeta).
  */
-export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolean {
+export function vendorMayLoadProjectInstructions(session: VendorSessionTraits): boolean {
   return (
     session.mode === "interactive" &&
     session.trust === "trusted" &&
@@ -188,10 +183,11 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
 
 /**
  * The vendor's tools that ask monad before each call in an interactive and in
- * a fix session, as its permission rules name them (decision record 0007):
- * what runs a command, changes a file or reaches a program that is not the
- * vendor's. An ask rule wins over every allow rule of the user's and the
- * project's, and over what the vendor takes for harmless (`ls`, `git status`).
+ * a fix session, and all but Bash in a review, as its permission rules name
+ * them (decision record 0007): what runs a command, changes a file, reaches a
+ * program that is not the vendor's or sends something out. An ask rule wins
+ * over every allow rule of the user's, and over what the vendor takes for
+ * harmless (`ls`, `git status`).
  *
  * Beyond the plain ones, measured on 2.1.341 to act with no question:
  * - EnterWorktree and Agent make a worktree in the user's checkout, Agent also
@@ -199,11 +195,15 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  *   does not see; so does a Workflow that an allow rule lets start.
  *   ExitWorktree removes one with what is in it.
  * - CronCreate and CronDelete write the project's
- *   `.claude/scheduled_tasks.json`.
+ *   `.claude/scheduled_tasks.json`, CronCreate where the vendor loads the
+ *   project's settings, and starts turns that nobody sent everywhere.
  * - SendMessage reaches the user's other sessions of the vendor, whose own
  *   rules can let a command run that monad never hears of.
  * - ReadMcpResourceTool calls a foreign MCP server, which `mcp__*` does not
  *   cover. ReadMcpResourceDirTool, its sibling, is offered but not yet enabled.
+ * - WebFetch and WebSearch carry what the model puts into an address or a
+ *   search out of the computer: with an allow rule, and WebFetch to the hosts
+ *   that the vendor knows without one.
  * - RemoteTrigger and DesignSync, offered to a user who is logged in, reach the
  *   vendor's cloud, where a trigger starts an agent; only their calls that
  *   change something ask by themselves.
@@ -232,6 +232,8 @@ export const VENDOR_ASKS: readonly string[] = [
   "ReadMcpResourceTool",
   "ReadMcpResourceDirTool",
   "mcp__*",
+  "WebFetch",
+  "WebSearch",
   "RemoteTrigger",
   "DesignSync",
   "LSP",
@@ -243,42 +245,70 @@ export const VENDOR_ASKS: readonly string[] = [
   "ShareOnboardingGuide",
 ];
 
-/** The rules of the user's that make a review refuse more, as the vendor's settings have them. */
-export interface UserRules {
-  deny?: string[];
-  ask?: string[];
+/** The rules of a settings file of the vendor's that make it refuse or ask more. */
+export interface RefusingRules {
+  deny: string[];
+  ask: string[];
 }
 
-/**
- * The deny and ask rules of the user's own settings of the vendor, in the
- * home folder that `env` gives it, for a review (vendorSessionMeta). A path
- * that begins with one slash is meant from the folder of the settings file, and
- * where monad puts the rule it would be meant from the session's.
- *
- * A file that cannot be read stops the review: without its rules the vendor
- * would do what the user forbade. It has no more than the file's name in its
- * message, since the file can hold secrets.
- */
-export function userRules(env: Record<string, string | undefined>): UserRules {
-  const path = join(envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir(), ".claude", "settings.json");
+const NO_RULES: RefusingRules = { deny: [], ask: [] };
+
+/** The deny and ask rules in the settings file at `path`, or none where there is no file. */
+function rulesIn(path: string, starts: string): RefusingRules {
   if (!existsSync(path)) {
-    return {};
+    return NO_RULES;
   }
   const rulesOf = (value: unknown): string[] => {
     if (value !== undefined && !Array.isArray(value)) {
       throw new Error("not a list");
     }
-    return (value ?? [])
-      .filter((rule) => typeof rule === "string")
-      .map((rule) => rule.replace(/^((?:Read|Edit|Write|NotebookEdit|Glob|Grep)\(!?)\/(?!\/)/, "$1~/.claude/"));
+    return (value ?? []).filter((rule) => typeof rule === "string");
   };
   try {
     // The vendor takes a file that begins with a byte order mark.
-    const { permissions } = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+    const { permissions } = JSON.parse(readSmallFile(path).replace(/^\uFEFF/, ""));
     return { deny: rulesOf(permissions?.deny), ask: rulesOf(permissions?.ask) };
   } catch {
-    throw new Error(`monad cannot read the permission rules in ${path}, and starts no review without the ones that deny. Fix the file and try again.`);
+    // No more than the file's name, since the file can hold secrets.
+    throw new Error(`monad cannot read the permission rules in ${path}, and starts no ${starts} without the ones that deny. Fix the file and try again.`);
   }
+}
+
+/**
+ * The deny and ask rules of the user's own settings of the vendor, in the
+ * home folder that `env` gives it. A path that begins with one slash is meant
+ * from the folder of the settings file, and where monad puts the rule it would
+ * be meant from the session's.
+ */
+function userRules(env: Record<string, string | undefined>): RefusingRules {
+  const home = envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir();
+  const { deny, ask } = rulesIn(join(home, ".claude", "settings.json"), "review");
+  const fromHome = (rule: string) => rule.replace(/^((?:Read|Edit|Write|NotebookEdit|Glob|Grep)\(!?)\/(?!\/)/, "$1~/.claude/");
+  return { deny: deny.map(fromHome), ask: ask.map(fromHome) };
+}
+
+/** The deny and ask rules of the project's two settings files, in the session's folder. */
+function projectRules(cwd: string): RefusingRules {
+  const files = ["settings.json", "settings.local.json"].map((name) => rulesIn(join(cwd, ".claude", name), "session"));
+  return { deny: files.flatMap(({ deny }) => deny), ask: files.flatMap(({ ask }) => ask) };
+}
+
+/**
+ * The rules that the options of a session take away with something else, and
+ * that vendorSessionMeta puts back: the user's in a review, and the project's
+ * in a session in the user's own folder. Not a pull request's, which could keep
+ * a file from its reviewer. A file that cannot be read stops the session:
+ * without its rules the vendor would do what they forbid.
+ */
+export function refusingRules(
+  session: VendorSessionTraits,
+  cwd: string,
+  env: Record<string, string | undefined>,
+): RefusingRules {
+  if (session.mode === "review") {
+    return userRules(env);
+  }
+  return session.trust === "trusted" && session.pr === undefined ? projectRules(cwd) : NO_RULES;
 }
 
 /**
@@ -308,11 +338,26 @@ export function userRules(env: Record<string, string | undefined>): UserRules {
  *   where allowBypass reads this option, and the mode catalog built from
  *   allowBypass). monad's policy and a human decide every request; a session
  *   monad manages must never reach a mode where the vendor stops asking.
- * - Unless vendorMayLoadProjectConfig allows it, `settingSources: ["user"]`
- *   stops the project and local settings files and `strictMcpConfig: true`
- *   stops every MCP server monad did not pass in mcpServers, the project
- *   `.mcp.json` included. monad-checks arrives through mcpServers and keeps
- *   working (its permission requests still name source "dynamic").
+ * - `settingSources: ["user"]` stops the project and local settings files and
+ *   the project's `.mcp.json`: an `env` there could send the conversation and
+ *   the login to another server or put another program behind the name of a
+ *   command that a question shows, a login helper or a server would run before
+ *   anything is asked, and an allow rule would let the agent read and send with
+ *   no question. The cost: the project's skills, agents, commands and servers.
+ *   Its deny and ask rules count all the same, through `rules` (refusingRules).
+ * - Where vendorMayLoadProjectInstructions, the session's folder is given a
+ *   second time, as an additional directory, whose instructions the vendor
+ *   gives the model although it loads nothing else of the project's. The cost:
+ *   not `CLAUDE.local.md`, nor those of the folders above. Elsewhere
+ *   `strictMcpConfig: true` stops every MCP server monad did not pass in
+ *   mcpServers, the user's own included. monad-checks arrives through
+ *   mcpServers and keeps working (its permission requests still name source
+ *   "dynamic").
+ * - CLAUDE_CODE_DISABLE_FILE_MENTIONS, because an `@` with a path in a message
+ *   puts that file or folder, wherever it is, before the model with no
+ *   question, and the message can hold a stranger's words, such as those of a
+ *   pull request. The model is told of the mention and can read the file with
+ *   its tool, which asks outside the session's folder.
  * - For any session whose trust is not "trusted",
  *   `settings.includeGitInstructions: false`, flag-tier too. Otherwise Claude
  *   Code runs git of its own before the first turn, for the git status in its
@@ -325,8 +370,8 @@ export function userRules(env: Record<string, string | undefined>): UserRules {
  *   The cost: no commit and pull request instructions and no git status in
  *   the vendor's system prompt. Git the agent runs through its shell tool
  *   still gets vendorGitEnv.
- * - For the same sessions, `disallowedTools: UNTRUSTED_DISALLOWED_TOOLS`,
- *   which the adapter adds to its own list (createSession).
+ * - For the same sessions, and for every review, `disallowedTools:
+ *   WORKTREE_MAKERS`, which the adapter adds to its own list (createSession).
  * - In every mode but review, settings that make the vendor ask before it acts
  *   (decision record 0007). They are flag-tier, above the user's and the
  *   project's files, so nothing there takes them back, and each closes what
@@ -337,14 +382,14 @@ export function userRules(env: Record<string, string | undefined>): UserRules {
  *   still open, and a plugin's own module before there is one. The cost: none
  *   of the user's own hooks run in these sessions, nor does `/goal`, which is
  *   built on them. The adapter's own callbacks still do. Only the settings an
- *   administrator manages stand above this tier. A review has none of these:
- *   its policy refuses every command that asks, so it would lose the ones that
- *   only look.
+ *   administrator manages stand above this tier.
  * - In a review, `managedSettings.allowManagedPermissionRulesOnly`: no allow
  *   rule of the user's counts there, nor the allowed-tools of a command or skill
  *   of theirs, which would run the code of a stranger's pull request. It takes
- *   the user's deny and ask rules away as well, so `rules` puts these back
- *   (userRules).
+ *   every other rule below that tier away as well, so the ask rules stand there
+ *   too, beside the user's own (refusingRules). Bash is not among them: the
+ *   review's policy refuses every command that asks, so it would lose the ones
+ *   that only look.
  * - In every mode, no plugin. One can bring a language server, which the
  *   vendor starts after an edit with no word to monad, and which can run code
  *   of the repository (TypeScript's runs the `tsserver.js` it finds there). No
@@ -358,41 +403,47 @@ export function userRules(env: Record<string, string | undefined>): UserRules {
  *   each command starts in the session's folder, which the question names: a
  *   `cd` would otherwise stay for the commands after it.
  */
-export function vendorSessionMeta(session: VendorSessionTraits, rules: UserRules = {}): Record<string, unknown> {
-  const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "" };
+export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingRules = NO_RULES): Record<string, unknown> {
+  const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
   const settings: Record<string, unknown> = {
     remoteControlAtStartup: false,
     disableAutoMode: "disable",
     env,
   };
-  const managedSettings: Record<string, unknown> = { strictKnownMarketplaces: [] };
+  const managedSettings: Record<string, unknown> = { strictKnownMarketplaces: [], permissions: rules };
   const options: Record<string, unknown> = {
     settings,
     managedSettings,
+    settingSources: ["user"],
     allowDangerouslySkipPermissions: false,
   };
   if (session.trust !== "trusted") {
     settings.includeGitInstructions = false;
-    options.disallowedTools = [...UNTRUSTED_DISALLOWED_TOOLS];
+  }
+  if (session.trust !== "trusted" || session.mode === "review") {
+    options.disallowedTools = [...WORKTREE_MAKERS];
   }
   if (session.mode === "review") {
     managedSettings.allowManagedPermissionRulesOnly = true;
-    managedSettings.permissions = rules;
+    managedSettings.permissions = { ...rules, ask: [...rules.ask, ...VENDOR_ASKS.filter((rule) => rule !== "Bash")] };
   } else {
     settings.permissions = { ask: [...VENDOR_ASKS] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     settings.disableAllHooks = true;
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
-  if (!vendorMayLoadProjectConfig(session)) {
-    options.settingSources = ["user"];
+  if (vendorMayLoadProjectInstructions(session)) {
+    options.additionalDirectories = ["."];
+    env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD = "1";
+  } else {
     options.strictMcpConfig = true;
   }
   return { claudeCode: { options } };
 }
 
 /**
- * The vendor tools an untrusted session is started without. Each can run
+ * The vendor tools that an untrusted session, and every review, is started
+ * without. Each can run
  * `git worktree add` of the vendor's own with no permission request:
  * EnterWorktree, an Agent call with `isolation: "worktree"`, and (by the
  * vendor's own description of its workflow scripts, not measured) a Workflow
@@ -402,10 +453,12 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: UserRules
  * tree, on a new branch of the user's repository, with git settings of the
  * vendor's own that leave the user's global filters on
  * (packages/backends/test/vendor-worktrees.test.ts). That writes outside the
- * session's worktree with no human (decision record 0009). The cost: no
- * subagents and no workflows in an untrusted session.
+ * session's worktree with no human (decision record 0009). A review has no
+ * human to ask, and its policy lets a subagent through, whose own file can ask
+ * for the worktree where the call does not say so. The cost: no subagents and
+ * no workflows in these sessions.
  */
-export const UNTRUSTED_DISALLOWED_TOOLS = ["Agent", "EnterWorktree", "Workflow"] as const;
+export const WORKTREE_MAKERS = ["Agent", "EnterWorktree", "Workflow"] as const;
 
 /** npm name of the vendor adapter package. */
 const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
@@ -701,7 +754,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     // restore paths below open with, so both carry identical options.
     const traits = { ...record, fromPhone: options.startedByPhone?.(record.id) ?? false };
     const env = options.env ?? defaultChildEnv(options);
-    const rules = record.mode === "review" ? userRules(env) : {};
+    const rules = refusingRules(traits, record.cwd, env);
     const sessionMeta = vendorSessionMeta(traits, rules);
     const backend = await AcpClientBackend.start({
       command,

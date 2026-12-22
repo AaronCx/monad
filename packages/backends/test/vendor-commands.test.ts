@@ -104,7 +104,11 @@ describe(`a message to the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION}`, () =>
     place.put("market/.claude-plugin/marketplace.json", { name: "market", owner: { name: "t" }, plugins: [] });
     return join(place.root, "market");
   };
-  const acts: Array<[what: string, prompt: () => ContentBlock[], did: () => boolean]> = [
+  /** Only in a session that loads the project's settings, which none of monad's does. */
+  const loadsProject = (_settings: Record<string, unknown>, options: Record<string, unknown>) => {
+    options.settingSources = undefined;
+  };
+  const acts: Array<[what: string, prompt: () => ContentBlock[], did: () => boolean, without?: typeof loadsProject]> = [
     ["/plugin, after white space", () => [text(`\n /plugin marketplace add ${market()}`)], () => read("home/.claude/settings.json").includes("market")],
     ["/plugins, on two lines", () => [text(`/plugins\nmarketplace add ${market()}`)], () => read("home/.claude/settings.json").includes("market")],
     ["/mcp", () => [text("/mcp disable other")], () => read("home/.claude.json").includes('"disabledMcpServers"')],
@@ -116,17 +120,18 @@ describe(`a message to the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION}`, () =>
       () => read("home/.claude/settings.json").includes("verbose"),
     ],
     ["/autocompact", () => [text("/autocompact 120000")], () => read("home/.claude/settings.json").includes("120000")],
-    ["/output-style", () => [text("/output-style Explanatory")], () => made().includes(join(".claude", "settings.local.json"))],
+    ["/output-style", () => [text("/output-style Explanatory")], () => made().includes(join(".claude", "settings.local.json")), loadsProject],
     ["/insights", () => [text("/insights")], () => existsSync(join(place.home, ".claude", "usage-data", "report.html"))],
     ["a prompt of an MCP server", () => [text("/mcp:other:ask")], () => made().includes("mcp-prompted")],
+    ["the same with the name of a tool", () => [text("/mcp__other__ask")], () => made().includes("mcp-prompted")],
     ["the same as the vendor names it", () => [text("/other:ask  (MCP)")], () => made().includes("mcp-prompted")],
   ];
-  for (const [what, prompt, did] of acts) {
+  for (const [what, prompt, did, without] of acts) {
     vendorTest(`acts with no question when it begins with ${what}, so monad refuses it`, async () => {
       const blocks = prompt();
       expect(refusesCommand("claude-acp", blocks)).toBe(true);
       expect(did()).toBe(false);
-      const { asked } = await vendorTurn(place, INTERACTIVE, { prompts: [blocks] });
+      const { asked } = await vendorTurn(place, INTERACTIVE, { prompts: [blocks], without });
       expect([asked, did()]).toEqual([[], true]);
     });
   }

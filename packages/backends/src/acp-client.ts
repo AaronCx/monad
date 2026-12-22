@@ -115,6 +115,12 @@ function withUnread(params: RequestPermissionRequest): RequestPermissionRequest 
  * the session, also for the next process that loads it, and agents of the second can have one each.
  */
 const WORKTREE_TOOLS: unknown[] = ["EnterWorktree", "Workflow"];
+/**
+ * The tools whose yes can last: to read in a folder until the session ends, and to a plan. For any other the vendor
+ * writes such a yes into the project's `.claude/settings.local.json`, which no session of monad's loads, and it asks
+ * about most of them the next time all the same (VENDOR_ASKS in claude.ts).
+ */
+const MAY_LAST: unknown[] = ["Read", "Glob", "Grep", "ExitPlanMode"];
 
 /** What claude-agent-acp says of a tool call beside ACP's own fields. */
 function claudeCodeOf(call: { _meta?: unknown }): Json {
@@ -643,6 +649,9 @@ export class AcpClientBackend implements SessionBackend {
     const isHelper = claudeCodeOf(toolCall).parentToolUseId !== undefined;
     if (isHelper || (this.mayHaveLeftFolder && !WORKTREE_TOOLS.includes(toolCall.name))) {
       request._meta = { ...request._meta, [WORKTREE_META_KEY]: true };
+    }
+    if (!MAY_LAST.includes(toolCall.name)) {
+      request.options = request.options.filter(({ kind }) => kind !== "allow_always");
     }
     return this.options.hooks.requestPermission(request, AbortSignal.any([signal, this.exited.signal]));
   }

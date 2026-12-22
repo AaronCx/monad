@@ -20,9 +20,8 @@ import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.t
  * backend. monadd's session/new (what `monad run` and an editor through
  * `monad acp-stdio` both reach) names no trust level, so the daemon decides
  * it from the cwd: inside monad's own worktrees root the session is
- * untrusted, and the vendor session is opened with the user settings tier
- * only and strict MCP config, never with the PR's project settings, hooks or
- * `.mcp.json`. The fake agent records the `_meta` of every session/new in
+ * untrusted, and the vendor session is opened with strict MCP config and
+ * without the PR's instructions. The fake agent records the `_meta` of every session/new in
  * <cwd>/fake-agent-mcp.jsonl.
  */
 
@@ -38,17 +37,19 @@ const SETTINGS = {
   permissions: { ask: [...VENDOR_ASKS] },
   sandbox: { autoAllowBashIfSandboxed: false },
   disableAllHooks: true,
-  env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "" },
+  env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
 };
-const managedSettings = { strictKnownMarketplaces: [] };
+const managedSettings = { strictKnownMarketplaces: [], permissions: { deny: [], ask: [] } };
 
-/** The options a plain interactive session in the user's own directory gets. */
-const USER_CONFIG_META = {
+/** The options a plain interactive session in the user's own directory gets: the user tier, and the project's instructions. */
+const OWN_FOLDER_META = {
   claudeCode: {
     options: {
-      settings: SETTINGS,
+      settings: { ...SETTINGS, env: { ...SETTINGS.env, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } },
       managedSettings,
       allowDangerouslySkipPermissions: false,
+      settingSources: ["user"],
+      additionalDirectories: ["."],
     },
   },
 };
@@ -171,12 +172,12 @@ afterAll(async () => {
 });
 
 describe("session/new from an ACP client", () => {
-  test("in a plain directory: trusted, with the user's own config", async () => {
+  test("in a plain directory: trusted, with the project's instructions", async () => {
     const cwd = join(elsewhere, "my-repo");
     mkdirSync(cwd);
     const sessionId = await newSession(cwd);
     expect((await storedSession(sessionId))?.trust).toBe("trusted");
-    expect(recordedMeta(cwd)).toEqual([USER_CONFIG_META]);
+    expect(recordedMeta(cwd)).toEqual([OWN_FOLDER_META]);
   }, 20_000);
 
   test("inside the worktrees root: untrusted, with the user tier only", async () => {

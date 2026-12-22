@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ContentBlock, RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { git } from "../../../engine/test/fixtures/hostile-repo.ts";
-import { AcpClientBackend, resolveClaudeAgentBin, userRules, vendorSessionMeta, type VendorSessionTraits } from "../../src/index.ts";
+import { AcpClientBackend, refusingRules, resolveClaudeAgentBin, vendorSessionMeta, type VendorSessionTraits } from "../../src/index.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./real-vendor.ts";
 import { removeDir } from "./remove-dir.ts";
 
@@ -109,6 +109,8 @@ export interface Turn {
   results: string[];
   /** The name of every tool the model was offered. */
   offered: Set<string>;
+  /** Everything the vendor sent a model. */
+  sent: string;
   /** The vendor's id of the session, to load it again. */
   sessionId: string;
   /** The commands the adapter says a message can begin with. */
@@ -137,7 +139,7 @@ export async function vendorTurn(
 ): Promise<Turn> {
   const { answer = "no", lateMs = LATE_MS } = turn;
   const api = fakeModelApi(turn.calls);
-  const meta = vendorSessionMeta(session, userRules({ HOME: place.home })) as { claudeCode: { options: { settings: Record<string, unknown> } } };
+  const meta = vendorSessionMeta(session, refusingRules(session, place.cwd, { HOME: place.home })) as { claudeCode: { options: { settings: Record<string, unknown> } } };
   turn.without?.(meta.claudeCode.options.settings, meta.claudeCode.options);
   const asked: Asked[] = [];
   let commands: string[] = [];
@@ -190,5 +192,5 @@ export async function vendorTurn(
     await closeVendor(place, () => backend.close());
     api.stop();
   }
-  return { asked, results: api.results, offered: api.offered, sessionId: sessionId as string, commands };
+  return { asked, results: api.results, offered: api.offered, sent: api.sent.join("\n"), sessionId: sessionId as string, commands };
 }

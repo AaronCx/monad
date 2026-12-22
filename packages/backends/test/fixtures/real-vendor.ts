@@ -82,6 +82,8 @@ export interface FakeModelApi {
   results: string[];
   /** The name of every tool the vendor offered the model. */
   offered: Set<string>;
+  /** Everything the vendor sent a model, as it came. */
+  sent: string[];
   stop(): void;
 }
 
@@ -98,6 +100,7 @@ function sse(events: Array<{ type: string; [field: string]: unknown }>): Respons
 export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const results: string[] = [];
   const offered = new Set<string>();
+  const sent: string[] = [];
   const answered = new Set<string>();
   let next = 0;
   const server = Bun.serve({
@@ -111,7 +114,9 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       if (pathname.includes("count_tokens")) {
         return Response.json({ input_tokens: 1 });
       }
-      const body = (await request.json()) as {
+      const text = await request.text();
+      sent.push(text);
+      const body = JSON.parse(text) as {
         model?: string;
         stream?: boolean;
         tools?: Array<{ name: string }>;
@@ -173,7 +178,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       ]);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, results, offered, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, results, offered, sent, stop: () => server.stop(true) };
 }
 
 /** What the vendor's process gets: `home`, so that no setting or login of this machine applies, and the fake model. */
