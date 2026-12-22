@@ -5,6 +5,8 @@ import Observation
 /// A session of any computer, as the list shows it.
 public struct SessionItem: Identifiable, Equatable, Sendable {
     public var summary: SessionSummary
+    /// By its name, where the computer said it.
+    public var model: String?
     public var machineId: String
     public var machine: String
     public var isReachable: Bool
@@ -211,7 +213,7 @@ public final class AppModel {
 
     public var sessions: [SessionItem] {
         machines.filter { filter == nil || $0.id == filter }.flatMap { machine in
-            machine.sessions.map { SessionItem(summary: $0, machineId: machine.id, machine: machine.name, isReachable: machine.reach.isHopeful) }
+            machine.sessions.map(machine.item)
         }.sorted { ($0.summary.pinned ? 1 : 0, $0.summary.lastActiveAt, $0.id) > ($1.summary.pinned ? 1 : 0, $1.summary.lastActiveAt, $1.id) }
     }
 
@@ -239,7 +241,7 @@ public final class AppModel {
 
     /// Somebody has to look at the computer for these.
     public var unreadableQuestions: String? {
-        let asking = machines.filter { $0.unreadableQuestions > 0 }.map(\.name)
+        let asking = machines.filter { $0.reach.isHopeful && !$0.unreadableQuestions.isEmpty }.map(\.name)
         if asking.isEmpty { return nil }
         let names = asking.formatted(.list(type: .and).locale(Locale(identifier: "en")))
         return "\(names) \(asking.count == 1 ? "asks" : "ask") something that this version of the app cannot read. Look at the computer."

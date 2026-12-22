@@ -141,6 +141,11 @@ public final class ConversationModel: Identifiable {
     public var isWorking: Bool { [.running, .waiting].contains(summary?.state) }
     /// A message alone can change files there, so it is signed.
     public var isSigned: Bool { summary?.mode == .fix }
+    /// By its name, or whose it is where nobody chose one.
+    public var model: String? {
+        guard let summary else { return nil }
+        return machine.model(of: summary) ?? machine.info?.backend(summary.backend) ?? summary.backend
+    }
     /// Who decides what the agent may do there, in as few words as a row has room for.
     public var permissions: String {
         switch summary?.mode {

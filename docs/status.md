@@ -20,7 +20,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 3a, reading | `app/sessions` | merged (PR #53): see below |
 | 3b, writing | `app/writing` | merged (PR #55): see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
-| 6b, the screens | `feat/ios-screens` | ordinary and opt-in mixed screens (PR #54), used on simulators, not on a phone yet: see below |
+| 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a phone and a computer have not answered a question together yet |
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract is merged (PR #68). The computer's side is built on `app/proof-daemon` and not merged yet: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
@@ -104,7 +104,7 @@ Built 2026-12-21 on `app/questions`, from `e618a9e`. A permission question of an
 before and every paired phone: a phone lists the open ones, reads each as a card, and answers one with a signature
 over exactly that card. The first answer counts, wherever it comes from, and the others are told whose it was. A
 denial can carry words, which are the session's next message. Decision record 0014, section "Questions", has the
-design as built, the signed fields, who is named how, and the departures. The phone's screen for it comes with the
+design as built, the signed fields, who is named how, and the departures. The phone's screen for it came with the
 others (PR #54); nothing under `ios/` changed for this milestone.
 
 ### Gates
@@ -969,7 +969,7 @@ phone, Markdown, diffs and colours; and, as a second part, what each screen know
 the screens, the Keychain, the camera and the lock. `ios/README.md` says what is where, and which rules it
 keeps. It was seen on a simulator with the computers of its demo, and not on a phone yet.
 
-- Tested with `swift test` on a Mac, without a simulator: 435 tests. The stream is cut at every byte. A
+- Tested with `swift test` on a Mac, without a simulator: 442 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
   and 500 made-up sessions give the same rows by four random ways each: live, in pages, and with the app
   ended between. The signatures are checked with the vectors that monadd is tested with, and the rows
