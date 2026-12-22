@@ -19,6 +19,8 @@ export const QUEUE_MAX = 20;
  * character takes six bytes. Every other route keeps the listener's 64 KiB.
  */
 export const WRITE_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
+/** Changes of a model or an effort by one device within a minute (PUT /app/v1/sessions/:id/options); one more is refused. */
+export const OPTION_CHANGES_PER_MINUTE = 10;
 
 /** The machine stream's event when the queue of a session changed (QueueNewsSchema). */
 export const MACHINE_STREAM_QUEUE = "queue";
@@ -52,6 +54,9 @@ const PromptTextSchema = z
 export const NewPromptSchema = z.strictObject({ id: PromptIdSchema, text: PromptTextSchema });
 export type NewPrompt = z.infer<typeof NewPromptSchema>;
 
+const ModelIdSchema = z.string().min(1).max(200);
+const EffortSchema = z.string().min(1).max(100);
+
 /**
  * POST /app/v1/sessions, signed. A projectId that is absent or null is a plain chat in a folder of its own. The
  * phone omits model and effort when it has none. mode is read as a string here: "review" and any mode the
@@ -60,13 +65,22 @@ export type NewPrompt = z.infer<typeof NewPromptSchema>;
 export const NewSessionSchema = z.strictObject({
   projectId: z.string().max(64).nullable().optional(),
   backend: z.string().min(1).max(300),
-  model: z.string().min(1).max(200).nullable().optional(),
-  effort: z.string().min(1).max(100).nullable().optional(),
+  model: ModelIdSchema.nullable().optional(),
+  effort: EffortSchema.nullable().optional(),
   mode: z.string().max(32),
   ownCopy: z.boolean().optional(),
   prompt: NewPromptSchema,
 });
 export type NewSession = z.infer<typeof NewSessionSchema>;
+
+/**
+ * PUT /app/v1/sessions/:id/options: the model, the effort or both, for the messages from the next one on. What is not
+ * named stays, and null is refused, so nobody takes it for "the vendor's own". The harness has no field here.
+ */
+export const ChangeOptionsSchema = z
+  .strictObject({ model: ModelIdSchema.optional(), effort: EffortSchema.optional() })
+  .refine(({ model, effort }) => model !== undefined || effort !== undefined, { error: "name a model or an effort" });
+export type ChangeOptions = z.infer<typeof ChangeOptionsSchema>;
 
 /** The answer to a message: it started a turn, or waits in the queue; "withdrawn" when its id was taken back. */
 export const PromptStateSchema = z.enum(["started", "queued", "withdrawn"]);
@@ -151,6 +165,18 @@ export const ModelChoiceSchema = z.strictObject({
   efforts: z.array(z.string()).optional(),
 });
 export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
+
+/**
+ * GET and PUT /app/v1/sessions/:id/options: what the session can run on, and what its next message runs with.
+ * SessionOptions in the phone's code. An absent model or effort is the vendor's own. The model can be missing in the
+ * list, when the vendor offers it no more.
+ */
+export const SessionOptionsSchema = z.strictObject({
+  models: z.array(ModelChoiceSchema),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+});
+export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
 
 /**
  * How a backend stands: signed in and able to start; its vendor's login is missing; its program, or the model it

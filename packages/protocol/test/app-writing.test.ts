@@ -2,16 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   BackendStateSchema,
+  ChangeOptionsSchema,
+  EventRecordSchema,
   MachineBackendSchema,
   MachineResponseSchema,
   NewPromptSchema,
   NewSessionSchema,
+  OptionsChangedPayloadSchema,
   PROMPT_TEXT_MAX_BYTES,
   ProjectListSchema,
   PromptReceiptSchema,
   QueueNewsSchema,
   QueueSchema,
   QueueWithSignaturesSchema,
+  SessionOptionsSchema,
 } from "../src/index.ts";
 
 test("only the opt-in queue shape carries a signature record for each waiting message", () => {
@@ -43,6 +47,7 @@ const SWIFT: Record<string, Record<string, boolean>> = {
   Backend: { id: true, name: true, state: true, models: false, harness: false, hint: false, version: false },
   ModelChoice: { id: true, name: true, description: false, efforts: false },
   PromptReceipt: { id: true, state: true },
+  SessionOptions: { models: true, model: false, effort: false },
 };
 
 function expectSwiftReads(type: string, value: unknown): void {
@@ -123,6 +128,31 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
     for (const extra of [{ cwd: "/" }, { command: ["sh"] }, { env: {} }, { mcpServers: [] }, { baseURL: "http://x" }]) {
       expect(NewSessionSchema.safeParse({ ...JSON.parse(full), ...extra }).success).toBe(false);
     }
+  });
+
+  test("a change of the model or the effort: one or both, never null, and nothing else; the answer is whole", () => {
+    for (const body of [{ model: "opus" }, { effort: "high" }, { effort: "high", model: "opus" }]) {
+      expect(ChangeOptionsSchema.parse(body)).toEqual(body);
+    }
+    const refused = [{}, { model: null }, { model: "opus", effort: null }, { model: "" }, { effort: "" }, { model: "x".repeat(201) }, { effort: "x".repeat(101) }];
+    const more = ["backend", "harness", "provider", "mode", "cwd", "baseURL"].map((field) => ({ model: "opus", [field]: "x" }));
+    for (const body of [...refused, ...more]) {
+      expect({ body, ok: ChangeOptionsSchema.safeParse(body).success }).toEqual({ body, ok: false });
+    }
+    const models = [{ id: "opus", name: "Opus", efforts: ["low", "high"] }];
+    // An absent model or effort is the vendor's own, and a model that it offers no more is still told.
+    for (const answer of [{ models }, { models, model: "opus", effort: "high" }, { models, model: "gone" }, { models: [] }]) {
+      expectSwiftReads("SessionOptions", SessionOptionsSchema.parse(answer));
+    }
+    expect(SessionOptionsSchema.safeParse({ models, model: null }).success).toBe(false);
+  });
+
+  test("the event of a change names what runs next, and who chose it", () => {
+    const payload = { backend: "claude-acp", model: "opus", effort: "high", by: "Phone", deviceId: "d1" };
+    expect(OptionsChangedPayloadSchema.parse(payload)).toEqual(payload);
+    expect(OptionsChangedPayloadSchema.safeParse({ model: "opus" }).success).toBe(false);
+    const event = { sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", seq: 7, ts: "2026-12-22T10:00:00.000Z", kind: "options_changed", payload };
+    expect(EventRecordSchema.parse(event)).toEqual(event as never);
   });
 
   test("a message: an id of a path segment's characters, a text of at most 256 KB", () => {

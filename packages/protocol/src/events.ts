@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BackendIdSchema } from "./backend.ts";
 import { SessionIdSchema, TimestampSchema } from "./session.ts";
 
 /**
@@ -24,6 +25,7 @@ import { SessionIdSchema, TimestampSchema } from "./session.ts";
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
  * - turn_ended: { stopReason }
  * - error: { message, ...context }
+ * - options_changed: what runs from the next prompt on, and who chose it (OptionsChangedPayload)
  * - mixed_cancelled: null, invalidates pending mixed previews across daemons
  * - closed: null
  */
@@ -37,6 +39,7 @@ export const EventKindSchema = z.enum([
   "checks",
   "review_report",
   "turn_ended",
+  "options_changed",
   "mixed_cancelled",
   "error",
   "closed",
@@ -114,6 +117,21 @@ export const TurnEndedPayloadSchema = z.object({
   stopReason: z.string(),
 });
 export type TurnEndedPayload = z.infer<typeof TurnEndedPayloadSchema>;
+
+/**
+ * Payload of an options_changed event (decision record 0014, "Model and effort"): what the session's next prompt runs
+ * with. An absent model or effort is the vendor's own.
+ */
+export const OptionsChangedPayloadSchema = z.object({
+  /** A native session's id names its model, so it changes with it. Never the harness, the provider or the address. */
+  backend: BackendIdSchema,
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  /** Who chose it: "human" at the computer, or the device (deviceLabel). */
+  by: z.string(),
+  deviceId: z.string().optional(),
+});
+export type OptionsChangedPayload = z.infer<typeof OptionsChangedPayloadSchema>;
 
 /** Payload of an error event. */
 export const ErrorPayloadSchema = z.looseObject({
