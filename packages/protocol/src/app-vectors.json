@@ -703,6 +703,18 @@
           "reason": "a host ends in .ts.net, its first dot included"
         },
         {
+          "value": "https://studio.example.ts-net:7443",
+          "reason": "a host ends in .ts.net, its second dot included"
+        },
+        {
+          "value": "https://studio.example.ts.net.:7443",
+          "reason": "it is an address: no dot is at the end of the host"
+        },
+        {
+          "value": "https://studio.example.TS.NET:7443",
+          "reason": "it is an address: its letters are lower case"
+        },
+        {
           "value": "https://ts.net:7443",
           "reason": "something is before .ts.net"
         },

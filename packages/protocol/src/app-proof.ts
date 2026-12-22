@@ -126,8 +126,9 @@ export const ProofAddressSchema = z.string().refine(
 
 /**
  * The address outside test mode, in app.json and in a link: its host ends in ".ts.net", with something before that dot.
- * Only Tailscale gives such names out, and a phone reaches one on these ports only inside a tailnet that it is in. So
- * whoever changes a link needs a computer there, and not just any server. Only a Debug build of the app takes others.
+ * Only Tailscale gives such names out, and a phone reaches one on these ports only in a tailnet that it is in, or where
+ * the computer is shared with it. So whoever changes a link needs more than just any server (0014, "Pairing" and "What
+ * it does not solve"). Only a Debug build of the app takes others.
  */
 export const TailnetAddressSchema = ProofAddressSchema.refine((text) => /\.ts\.net:[0-9]+$/.test(text), {
   error: "expected a host that ends in .ts.net",
