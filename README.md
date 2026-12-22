@@ -65,8 +65,11 @@ or searches the web, and before every call of an MCP server's tool. In an intera
 question goes to you; in fix mode monad answers what its policy allows, and you the rest. That is
 many questions: Claude searches with `grep` and `find`, so each search is one. The terminal shows
 under each question what the phone's card shows: the command, or the change line by line, the folder,
-and what monad cannot tell. Nothing in your own Claude Code settings changes any of that, and monad
-has no switch for it:
+and what monad cannot tell. Every further line of a text that is not monad's begins with a sign (`|`,
+`+` or `-`), and a question that is taller than the window has its beginning once more above the
+choices. `q` says no to that one question; Ctrl-C stops the turn, and Ctrl-D stops it and leaves. What
+asks was measured on macOS and Linux, not on Windows. Nothing in your own Claude Code settings changes
+any of that, and monad has no switch for it:
 
 - Such a question offers Yes and No, and no "don't ask again". Only one about a file that Claude wants
   to read outside the session's folder still offers a yes for the rest of the session. An allow rule of
@@ -80,7 +83,8 @@ has no switch for it:
   running it.
 - monad's own checks ask too when they would start a command of the repository, its build, tests,
   linter or type checker. The question shows the exact commands and their folder, and a yes is for
-  that one run. When one of them has changed by then, it does not run. In fix mode they ask as well,
+  that one run. When one of them has changed by then, or a `package.json`, an `.npmrc` or a file like
+  them that can decide what a runner starts, it does not run. In fix mode they ask as well,
   unless each command is one that the fix policy lets Claude run by itself: the `lint`, `typecheck`,
   `test` and `build` scripts of your `package.json`, as long as the session has not edited that file or
   a lockfile. So a linter that is no script of yours asks at every run.
@@ -90,7 +94,7 @@ has no switch for it:
 Some messages act with no question at all, so monad refuses them in every Claude session, from the
 terminal, the phone and an editor alike, with "This command works only in Claude's own terminal.":
 `/plugin`, `/marketplace`, `/remote-control`, `/mcp`, `/config`, `/settings`, `/output-style`,
-`/autocompact`, `/reload-plugins`, `/heapdump`, `/insights` and a few more. They are refused also
+`/autocompact`, `/reload-plugins`, `/heapdump`, `/insights`, `/loop` and a few more. They are refused also
 when they would only show something, and so are the prompts of your MCP servers, in both spellings
 (`/mcp:server:prompt` and `/mcp__server__prompt`). Use them in `claude` itself.
 
@@ -110,15 +114,22 @@ No session loads a project's Claude Code settings, not even one in your own fold
 There they could send your conversation and your login to another server, start programs and open
 files, with no question. What a project still brings:
 
-- In a session you start in your own folder on the computer: its `CLAUDE.md`, `.claude/CLAUDE.md` and
-  `.claude/rules`. Not `CLAUDE.local.md`, and not the `CLAUDE.md` of a folder above.
+- In an interactive session you start in your own folder on the computer: its `CLAUDE.md`,
+  `.claude/CLAUDE.md` and `.claude/rules`, with the files of the folder that these import, and those
+  outside it that you allowed for this folder in `claude` itself. Not `CLAUDE.local.md`, not a rule that
+  has `paths:`, and not the `CLAUDE.md` of a folder above or below. None of it in fix mode. None of it
+  either when `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` is a link that leads out of the folder: such a
+  link can put any file of your computer before the model, so monad leaves it out and says so.
 - In a session in your own folder, from the phone too: the deny and ask rules of its
   `.claude/settings.json` and `.claude/settings.local.json`, as they were when the session started.
-  When monad cannot read one of these files, the session does not start, and the message names it.
+  When monad cannot read one of these files, the session does not start. The computer names the file; the
+  phone says only that the session's agent could not start.
 
 Its skills, agents and commands, the servers in its `.mcp.json` and its other settings are not there.
-Your own `CLAUDE.md` and skills are, and your own MCP servers in a session you start in your own folder
-on the computer. One you start from the phone has no MCP server and none of the project's
+Your own `CLAUDE.md` and skills are. So are your own MCP servers in an interactive session you start in
+your own folder on the computer, but only those of the scope `user`: `claude mcp add` without a scope adds
+a server for one folder alone, and monad does not load that one. Add it with `claude mcp add --scope user`.
+A session you start from the phone has no MCP server and none of the project's
 instructions.
 
 An agent can ask for permission between turns. If no client is connected, use `monad ls`

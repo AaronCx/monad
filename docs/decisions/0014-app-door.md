@@ -1774,7 +1774,7 @@ its phone. What is left open is under "What it does not solve" there.
 - **Where a command runs.** `folder` is the session's folder, and since 2026-12-22 each command of Claude's starts there
   (decision record 0007). In a git worktree that Claude made it does not, and its request does not say so, so the card
   names both: the folder "or a git worktree of it", from then on also when the session is back. The computer's own
-  prompt names no folder. A session that was started through a link which leads somewhere else since: its new cards name
+  prompt shows the same card, with this folder and this note. A session that was started through a link which leads somewhere else since: its new cards name
   the new place, and Claude's process still stands in the old one.
 - **What is looked up on the disk, and when.** The changes and places of a call are; a path inside a command or among the
   arguments of an MCP tool is not. A yes is checked against the disk as it is given. Whoever can change the folder in the
@@ -1794,7 +1794,7 @@ its phone. What is left open is under "What it does not solve" there.
 - **A registered folder is the person's own code.** A session a phone starts directly in it is trusted, as `monad run`
   there would be. But since 2026-12-22 the vendor loads the user's settings only there, as in every session (decision
   record 0007), and nothing of the project's but its deny and ask rules. A session of the computer's in that folder
-  also has the project's `CLAUDE.md` and rules and the user's MCP servers. Which session a phone started is what `app_starts` says, so
+  also has the project's `CLAUDE.md` and rules, when it is interactive, and the user's MCP servers of the scope `user`. Which session a phone started is what `app_starts` says, so
   this holds for older ones too, from their next start on. The cost: no `CLAUDE.md`, rules, skills, agents or commands
   of the project's in these sessions, and no MCP server but monad's own, the user's included (decision record 0009).
   A phone with a token can send messages to such interactive sessions, which then run only what needs no question

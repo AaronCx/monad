@@ -152,7 +152,8 @@ vendor's acts by itself asks there too, and is refused. Every session loads the
 user's settings only, never a project's, so neither a pull request nor a folder of the user's own can bring
 hooks, MCP servers, an environment or rules that allow. monad sends the deny and ask rules of the user's
 own project along, and in a plain interactive session there (trusted, no pull request) that the computer
-started the vendor still reads the project's `CLAUDE.md` and rules. A path with `@` in a message puts no
+started the vendor still reads the project's `CLAUDE.md` and rules, unless a link leads them out of the
+folder. A path with `@` in a message puts no
 file before the model in any session. monadd runs one adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
@@ -256,7 +257,7 @@ every request:
   In fix mode the policy itself says yes to commands on the session's frozen allowlist.
 
 A message that the vendor or its adapter would act on by itself, with no tool call and so no question
-(`/plugin`, `/config`, `/mcp` and more), is refused in `SessionManager`, where every message of every client
+(`/plugin`, `/config`, `/mcp`, `/loop` and more), is refused in `SessionManager`, where every message of every client
 passes, before anything is sent (`packages/engine/src/vendor-commands.ts`, decision record 0007).
 
 Attach semantics: `session/load` replays the log to the calling connection in seq order

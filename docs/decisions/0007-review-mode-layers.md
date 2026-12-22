@@ -186,8 +186,10 @@ These add to the Decision above; they are RULEs unless marked otherwise.
    factory (a new adapter process, session/load with the new options, then set_mode) while
    holding the prompt lock, so it is refused while a turn runs. Every other switch is a set_mode
    in place, and AcpClientBackend refuses an in-place switch that would need a reopen. A reopen
-   that fails stops the backend, with the reason logged first. An in-place switch that fails
-   does the same only when that backend is still the session's live one; when something else
+   that fails stops the backend, with the reason logged first, and since 2026-12-22 the session has
+   its former mode again, which the logged reason names. MEASURED before: a switch to fix that failed left
+   the session in fix mode, so whoever was told that it failed had the next message change files with no
+   question. An in-place switch that fails does the same only when that backend is still the session's live one; when something else
    stopped, replaced or is closing it while the set_mode ran (monad answering a vendor switch, a
    close, a shutdown), the switch still fails with its error but logs no reason and stops
    nothing.
@@ -374,7 +376,8 @@ Besides the tools that run a command or change a file, VENDOR_ASKS has those tha
 act unasked by another way: Agent, because an agent's own file can ask for a worktree in the user's
 checkout, where no rule about the call sees it; Workflow, whose agents can have one too;
 ExitWorktree, which removes one; CronCreate and CronDelete, whose schedule sends messages nobody
-wrote; SendMessage, because another session of the user's that has an allow
+wrote; ScheduleWakeup, which sends one too, and with `<<loop.md>>` for its text a file of the project's
+("A link in a repository" below); SendMessage, because another session of the user's that has an allow
 rule ran a command on being told to; ReadMcpResourceTool, which `mcp__*` does not cover; WebFetch and
 WebSearch, whose address and words can carry what the agent read out of the computer, with an allow
 rule of the user's and, for the hosts that the vendor knows, without one; and
@@ -438,7 +441,10 @@ always). Two things of the project's still count:
   not started from a phone. The session's folder is passed a second time, as
   `additionalDirectories: ["."]` with CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD. MEASURED, by what the
   model was sent: `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules` and what these import from inside the
-  folder, and nothing else of the project's. The user's own MCP servers stay there too.
+  folder. Not the `CLAUDE.md` of a folder below, and not a rule with `paths:`, also once the model
+  reads a file that they are about; `claude` itself gives it both. An import from outside the folder
+  reaches the model where the user has allowed those of this folder in Claude Code. The user's own MCP
+  servers stay there too, those of the scope `user`.
 - The deny and ask rules of its `.claude/settings.json` and `.claude/settings.local.json`, in every
   trusted session without a pull request but a review, a phone's too. monad reads them (`refusingRules`) and sends
   them in `managedSettings.permissions`, since they would be lost with the rest of the file. A file that
@@ -448,11 +454,38 @@ always). Two things of the project's still count:
 What it costs:
 
 - The project's skills, agents, commands and MCP servers, and whatever else its settings files say, are
-  missing, also for the owner of the project at the computer. So are `CLAUDE.local.md` and the `CLAUDE.md`
-  of folders above. There is no switch.
+  missing, also for the owner of the project at the computer. So are `CLAUDE.local.md`, the `CLAUDE.md`
+  of folders above and below, and the rules with `paths:`. Fix mode has none of the project's
+  instructions. There is no switch.
+- An MCP server that the user added for this one folder is missing too. That is what `claude mcp add` does
+  without a scope, and it writes the server into the user's `~/.claude.json` under the folder's name.
+  MEASURED: only those of the scope `user` start. `claude mcp add --scope user` adds one for monad.
 - A schedule that the agent makes is not kept in the project, and ends with the session.
 - The project's rules count as they were when the session started, and only those in the folder it was
   started in, not those at the top of the repository above it.
+
+#### A link in a repository
+
+A repository can bring a link, and the vendor follows some of them by itself. MEASURED, with no question
+and in the first request to the model: the text of any file of the computer, where `CLAUDE.md`,
+`.claude/CLAUDE.md` or `.claude` was a link to it or to its folder, in an interactive session in the
+user's own folder. And in every mode, a phone's session and a review of a stranger's pull request too:
+`.claude/loop.md`, after `/loop`, `/loop 5m` or `/proactive`, after a call of the skill `loop`, which an
+allow rule of the user's for skills let through, and at the time that ScheduleWakeup had set, with
+`<<loop.md>>` for its text. MEASURED not to be followed: a link in `.claude/rules` or in place of it, an
+import that is a link or goes through one, `AGENTS.md`, `REVIEW.md`, `CLAUDE.local.md`,
+`.claude/launch.json`.
+
+RULE: where one of the first three leads out of the session's folder, or nowhere, the model gets none of the
+project's instructions, and a line in the log names the link (`instructionsLedOut`). `/loop` and `/proactive`
+are refused as messages, the skill by a deny rule in every session (VENDOR_DENIES), and ScheduleWakeup asks.
+MEASURED: an ask rule for that one skill did not hold against the user's allow rule for all of them, and
+the deny rule does.
+
+What it costs: a `CLAUDE.md` that is a link to one outside the folder, as some keep theirs in one place, does
+not count, and `/loop` works in no session of monad's. What stays: monad looks when the vendor starts. The
+vendor reads a link that takes the place of `CLAUDE.md` later only when it reads its instructions again,
+which was not measured.
 
 packages/backends/test/vendor-asks.test.ts measures each of these on the pinned vendor, beside the
 same turn without the setting, and answers late: a test that answers at once cannot see something
@@ -477,14 +510,25 @@ would let the agent's own shell run each of its commands: they are on the frozen
 is trusted, and it has edited no manifest and no lockfile (decision 0009).
 
 What a package script stands for is shown below its line, but only for exactly `<runner> run <name>`
-(bun, npm, pnpm, yarn), from the nearest package.json. MEASURED: with an option before or behind the
+(bun, npm, pnpm, yarn), from the nearest package.json, with the scripts that its text names. When one of
+them has a runner in it, a pattern, a variable or a quote, the card also says "these can start more scripts
+of a package.json, which monad does not show". MEASURED: `bun run --parallel
+"build:*"` in a script ran others that were not on the card. MEASURED: with an option before or behind the
 name, such as `--cwd`, `--filter`, `--prefix` or `-w`, and with a path, the runner took the script of
 another folder while the card showed the one at the top. So for every other form the card says "monad
 cannot tell which script of a package.json this runs, if any". `bun test`, `bun build`, `bun audit` and
-`npm audit` are the runner's own and stand as their line. Under every other command of a runner are also
-the other files of the repository that decide what it starts, up to five by name, with one SHA-256 of
-all: every other `package.json`, `.npmrc` (which can name another shell), `.yarnrc`, `.yarnrc.yml`,
-`pnpm-workspace.yaml` and `bunfig.toml` that git lists. When one of them changes after the yes, the command does not start.
+`npm audit` are the runner's own and stand as their line. Every other command that has a runner in it,
+in any place and in any capitals (`NPM run build`, `env FOO=1 npm run build`, `nice yarn build`,
+`node --run build`), also has the files that decide what it starts, up to five by name, with one SHA-256 of
+all: each `package.json`, the nearest one whole and not only its scripts, `.npmrc` (which can name another
+shell), `.yarnrc`, `.yarnrc.yml`, `pnpm-workspace.yaml` and `bunfig.toml` that git lists, in any spelling
+that a file system can take for one of these (`.NPMRC`), and those at the top of a folder that a link of the
+repository leads to. When one of them changes after the yes, the command does not start. A git repository
+inside this one is not looked into, and the card names it.
+
+monadd reads these files in its only thread, so for one command it reads at most 2,000 of them and 16 MiB in
+all. MEASURED: 400 links to one file of 4 MiB held it up for 4.3 seconds with 2.4 GB of memory. Above the limits the command does
+not start, nobody is asked about it, and the result says why.
 
 monad works the commands out by itself, by the run itself with a runner that starts nothing
 (`plannedCommands`), so the question cannot name another command than the run would. Right before the
@@ -510,8 +554,9 @@ What it costs:
   (`bunx biome`, `bunx tsc`, `bun audit`) are not on the allowlist, so a repository without scripts for
   them asks at every run that has them, and every repository does once the session has edited
   package.json or a lockfile. With nobody there, the fix loop waits.
-- A changed `package.json` or `.npmrc` anywhere in the repository makes a yes void, also when the
-  command would not have read it.
+- Any change of a `package.json` or `.npmrc` anywhere in the repository makes a yes void, also of a
+  version number, and also when the command would not have read the file.
+- A repository with more such files than the limits lets no command of a runner start.
 - A `package.json` that monad cannot read, because it is no regular file or larger than 4 MiB, lets no
   command of a runner start. MEASURED: one that was a link to `/dev/zero` stopped monadd for 19 seconds.
 - `bun audit` and its second try `npm audit` are both shown, though mostly only the first runs.
@@ -519,7 +564,9 @@ What it costs:
 
 What stays: the card shows the commands, not what is in the programs they start, so a `test.ts` that the
 agent wrote runs with the yes to `bun test`. The hash covers the files that git lists: not those it
-ignores, nor a folder without git, where the card says so. Some milliseconds lie between monad's last
+ignores, nor a folder without git or a git repository inside this one, where the card says so, and behind a
+link to a folder only those at its top. A program that starts scripts and is none that monad knows as a
+runner, such as `make`, stands as its line alone. Some milliseconds lie between monad's last
 look at package.json and bun's own reading of it. And a trusted review starts what `.monad.yml` names in
 the pull request, as decision 0009 has it.
 
@@ -540,6 +587,7 @@ A message that begins with a command can act before there is any tool call. The 
 | `/mcp disable`, `enable`, `reconnect` | wrote `~/.claude.json`, or started a server again |
 | `/heapdump` | wrote the program's memory to the desktop |
 | `/insights` | read the user's other sessions, called the model nine times, and wrote a report |
+| `/loop`, `/proactive` | gave the model the project's `.claude/loop.md`, which can be a link to any file |
 | `/design-consent`, `/design-revoke` | tried to reach the user's account in the vendor's cloud |
 | `/mcp:server:prompt`, `/mcp__server__prompt` | called a program that is not the vendor's |
 
@@ -611,6 +659,28 @@ does (WORKTREE_MAKERS).
 What it costs: a review reads no web page, also not one that an allow rule for WebFetch let it read or
 that the vendor knows; no review has helper agents; a file that the vendor's plan mode writes for its plan
 is refused too; on Windows PowerShell asks there, so it can look at nothing (not measured); and a rule of the user's that changes while the review is open counts from its next start.
+
+### The question in a terminal
+
+What stands in a question is partly somebody else's text: the reason is the agent's, a script is the
+repository's. MEASURED at 24 lines: a description, a command or a title with sixty empty lines and then the
+text of another question pushed the real one out of the window, so above the choices stood only
+"permission requested: git status --short".
+
+RULE apps/cli/src/client.ts, questionRows: monad breaks such a text into the rows of the window itself, and
+every row after the first has a sign (`|`, or `+` and `-` for a change), so only monad's own lines begin as
+monad's do. Four or more line ends with nothing between them stand as a count ("[59 empty lines]"), and so do
+40 or more spaces. When the question is taller than the window, "N lines above, more than the window
+shows. They begin with" and the first row of the title and of the command or path stand right above the
+choices. What the session says while a question is open, such as the text of an agent that goes on, is
+printed after the answer.
+
+Ctrl-C and Ctrl-D at a question used to cancel only that one, as `q` does, and end the input: the agent heard
+a no and went on, with nobody at the keyboard. Now both cancel the turn before the question is answered.
+Ctrl-C keeps the prompt, and Ctrl-D leaves. In `monad exec` Ctrl-C at a question counts as the signal.
+
+What stays: the first row is as wide as the window, and what is wrong with a command can be further back. The
+window has it all above, and monad says how much.
 
 ### A run that nobody can answer
 

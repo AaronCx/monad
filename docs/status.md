@@ -47,8 +47,11 @@ What a user of monad will notice:
   show something, and the prompts of MCP servers. An `@` with a path attaches no file any more, in the folder neither.
 - A review loads no plugin, and an allow rule of the user's lets nothing run there. Deny and ask rules still hold. No
   review has helper agents or reads a web page.
-- A session in the user's own folder on the computer has the project's `CLAUDE.md` and rules, and nothing else of its
-  Claude Code configuration: no skills, agents, commands, `.mcp.json` servers or settings but the deny and ask rules.
+- An interactive session in the user's own folder on the computer has the project's `CLAUDE.md` and rules, but not a
+  rule with `paths:`, not the `CLAUDE.md` of another folder, and none of them where a link leads them out of the folder.
+  It has none of the project's skills, agents, commands, `.mcp.json` servers or settings but the deny and ask rules. Of
+  the user's own MCP servers it has those of the scope `user`, not one that was added for this folder.
+- `/loop` is refused in every session. Ctrl-C at a question stops the turn and not only the question.
 - The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A hook that
   guarded something has to become a rule in `permissions.deny`, which still refuses. A slash command or skill with shell
   text in it ends with a message.
@@ -69,6 +72,13 @@ the model, `/mcp__server__prompt` ran a server's prompt, a review could have ano
 the checks card could show another script than the one that ran, a trusted fix session ran a command that the agent had
 written into `.monad.yml`, a project's settings could send the conversation and the login to another server, and its
 allow rules let the agent read and fetch. Decision record 0007 has each with its price.
+
+Two more readers looked at the result, and their findings are closed on the branch too: a link in place of `CLAUDE.md`,
+`.claude` or `.claude/loop.md` put any file of the computer before the model; the text of a command, a reason or a script
+could push the real question out of a terminal of 24 lines and show another; a script behind a pattern, an `.NPMRC` in
+capitals, a repository inside the repository and other ways to start a runner were not on the checks card, or not held to
+the yes; many links to one large file held monadd up; a switch of mode that failed left the session in the new mode; and
+Ctrl-C at a question let the agent go on with nobody there.
 
 Open, for the owner: whether a person may let a project's own Claude Code configuration in, once for each folder, and
 whether monad's own lint, type check and audit commands may run in fix mode with no question.
