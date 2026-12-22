@@ -211,6 +211,3 @@ export const EventsQuerySchema = z
     error: "limit is for a page, with before",
   });
 export type EventsQuery = z.infer<typeof EventsQuerySchema>;
-
-/** A route's query without parameters: anything there is refused. */
-export const NoQuerySchema = z.strictObject({});

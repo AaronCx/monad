@@ -10,20 +10,12 @@ type End = (why: EndReason) => void;
 export class DeviceConnections {
   private readonly byDevice = new Map<string, Set<End>>();
 
-  /**
-   * Registers how to end one connection; returns how to forget it. With `cap`, a device that already holds
-   * that many loses its oldest first: a phone that reconnects leaves half-open ones behind.
-   */
-  track(deviceId: string, end: End, cap?: number): () => void {
+  /** Registers how to end one connection; returns how to forget it. */
+  track(deviceId: string, end: End): () => void {
     let ends = this.byDevice.get(deviceId);
     if (!ends) {
       ends = new Set();
       this.byDevice.set(deviceId, ends);
-    }
-    while (cap !== undefined && ends.size >= cap) {
-      const oldest = ends.values().next().value as End;
-      ends.delete(oldest);
-      oldest("closed");
     }
     ends.add(end);
     return () => {

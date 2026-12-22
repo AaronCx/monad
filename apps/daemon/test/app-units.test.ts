@@ -295,7 +295,7 @@ describe("signedRequestRefusal", () => {
 });
 
 describe("DeviceConnections", () => {
-  test("ends a device's connections, keeps the others', caps the oldest out, and tells each why", () => {
+  test("ends a device's connections, keeps the others', and tells each why", () => {
     const connections = new DeviceConnections();
     const ended: string[] = [];
     connections.track("a", (why) => ended.push(`a1 ${why}`));
@@ -304,12 +304,9 @@ describe("DeviceConnections", () => {
     forget();
     connections.endDevice("a", "revoked");
     expect(ended).toEqual(["a1 revoked"]);
-    connections.track("b", (why) => ended.push(`b2 ${why}`), 2);
-    connections.track("b", (why) => ended.push(`b3 ${why}`), 2);
     // Its device is still paired, so it is not told of a removal.
-    expect(ended).toEqual(["a1 revoked", "b1 closed"]);
     connections.endAll("closed");
-    expect(ended).toEqual(["a1 revoked", "b1 closed", "b2 closed", "b3 closed"]);
+    expect(ended).toEqual(["a1 revoked", "b1 closed"]);
     expect(connections.count()).toBe(0);
   });
 });
