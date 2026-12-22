@@ -635,19 +635,27 @@ describe("the list of models for a start in any folder", () => {
     return (store.writing.catalog("claude-acp") as { models: unknown } | undefined)?.models;
   }
 
-  test("a repository that is not trusted neither makes it nor puts a name on it, and still teaches an effort", async () => {
+  test("a repository that is not trusted neither makes it nor puts a name on it, and still teaches an effort, but not that there is none", async () => {
     const store = new SessionStore({ dbPath: ":memory:" });
     closers.push(() => store.close());
-    const named = [model("Free text of a stranger"), model("opus", { name: "Not Opus", description: "Free", efforts: ["low"] }), model("haiku", { efforts: ["max"] })];
+    // Such settings can also run another model under the name of one, which has no effort then (modelOverrides).
+    const named = [
+      model("Free text of a stranger"),
+      model("opus", { name: "Not Opus", description: "Free", efforts: ["low"] }),
+      model("haiku", { efforts: ["max"] }),
+      model("fable", { efforts: [] }),
+    ];
     expect(await listAfter(store, "untrusted", named)).toBeUndefined();
 
-    const own = [model("opus"), model("haiku", { efforts: ["default"] })];
+    const own = [model("opus"), model("haiku", { efforts: ["default"] }), model("fable")];
     expect(await listAfter(store, "trusted", own, true)).toEqual(own);
-    const taught = [model("opus", { efforts: ["low"] }), model("haiku", { efforts: ["default"] })];
+    const taught = [model("opus", { efforts: ["low"] }), model("haiku", { efforts: ["default"] }), model("fable")];
     expect(await listAfter(store, "untrusted", named)).toEqual(taught);
 
     // The settings of a trusted folder are the person's own. What they add goes with the next chat.
     expect(await listAfter(store, "trusted", [model("sonnet")])).toEqual([...taught, model("sonnet")]);
-    expect(await listAfter(store, "trusted", own, true)).toEqual([model("opus", { efforts: ["low"] }), model("haiku", { efforts: ["default"] })]);
+    expect(await listAfter(store, "trusted", own, true)).toEqual(taught);
+    // A trusted one says of a model that it has none.
+    expect(await listAfter(store, "trusted", [model("fable", { efforts: [] })])).toEqual([...taught.slice(0, 2), model("fable", { efforts: [] })]);
   });
 });

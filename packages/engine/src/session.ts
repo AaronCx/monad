@@ -2358,10 +2358,12 @@ export class SessionManager {
             // Any other session takes no model off the list, and leaves its order.
             const chat = writing.origin(id)?.kind === "chat";
             if (!chat && record.trust !== "trusted") {
-              // The settings of its folder are a stranger's, and can name a model as they like: only efforts are learned.
+              // The settings of its folder can be a stranger's, and name a model as they like: only efforts are learned. Not
+              // that there are none, which would refuse each effort for that model everywhere: they can run another one
+              // under its name.
               const taught = known.map((each) => {
                 const efforts = each.efforts ?? models.find((model) => model.id === each.id)?.efforts;
-                return efforts === undefined ? each : { ...each, efforts };
+                return efforts === undefined || efforts.length === 0 ? each : { ...each, efforts };
               });
               if (taught.length > 0) {
                 writing.setCatalog(record.backend, { models: taught });
