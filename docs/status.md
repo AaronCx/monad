@@ -78,6 +78,10 @@ files of the engine, the backends, the checks, the protocol, the command line an
 changed one passes on 1.3.14. There `app-writing-monadd` failed once, in its first start of a session, and passed the 81
 runs after it; its message was not kept, so the reason is not known. The live acceptance was not run.
 
+After the two readers' findings, on the same Mac and one test file at a time: lint and typecheck pass, all 168 test files of
+the engine, the backends, the checks, the command line and the daemon pass on bun 1.3.10, and the 29 that the branch
+changes on 1.3.14. The live acceptance, whose expectations changed with the project's settings, was not run.
+
 ## Milestone 4: questions from anywhere
 
 Built 2026-12-21 on `app/questions`, from `e618a9e`. A permission question of any session reaches the command line as
