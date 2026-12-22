@@ -27,6 +27,13 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     /// What this monadd can do, so that an app can talk to an older one.
     public var capabilities: [String]
     public var backends: [Backend]?
+
+    /// What a model is called. A session has only its id, and the same id can be another model at another backend.
+    public func model(_ id: String?, of backend: String) -> String? {
+        backends?.first { $0.id == backend }?.models?.first { $0.id == id }?.name ?? id
+    }
+
+    public func backend(_ id: String) -> String { backends?.first { $0.id == id }?.name ?? id }
 }
 
 public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {

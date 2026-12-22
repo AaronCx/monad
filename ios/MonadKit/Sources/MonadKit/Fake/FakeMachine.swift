@@ -162,10 +162,10 @@ public actor FakeMachine: Transport {
     /// A session with a past.
     @discardableResult
     public func tell(
-        _ title: String?, project: String? = nil, model: String = "Opus 5.5", mode: SessionSummary.Mode = .interactive, context: Double? = nil,
+        _ title: String?, project: String? = nil, model: String = "opus", mode: SessionSummary.Mode = .interactive, context: Double? = nil,
         pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = []
     ) async -> String {
-        let id = make(title: title, project: project, backend: model, model: model, effort: nil, mode: mode)
+        let id = make(title: title, project: project, backend: model == "qwen" ? "native:qwen" : "claude-acp", model: model, effort: nil, mode: mode)
         for (prompt, steps) in turns {
             append(.prompt, ["prompt": [["type": "text", "text": .string(prompt)]]], to: id)
             for step in steps { await play(step, in: id, isPast: true) }
@@ -418,9 +418,8 @@ public actor FakeMachine: Transport {
             return signed {
                 let project = projects.first { $0.id == body["projectId"]?.string }
                 let model = body["model"]?.string
-                let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "qwen": "Qwen3.8 27B"]
                 let id = make(
-                    title: nil, project: project?.name, backend: body["backend"]?.string ?? "", model: model.map { names[$0] ?? $0 }, effort: body["effort"]?.string,
+                    title: nil, project: project?.name, backend: body["backend"]?.string ?? "", model: model, effort: body["effort"]?.string,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
                 start(NewPrompt(id: body["prompt"]?["id"]?.string ?? "", text: body["prompt"]?["text"]?.string ?? ""), in: id)
                 return (200, value(talks[id]!.summary))
@@ -486,8 +485,7 @@ public actor FakeMachine: Transport {
                 return (200, [:])
             case ("GET", "options", 3), ("PUT", "options", 3):
                 if method == "PUT" {
-                    let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5"]
-                    if let model = body["model"]?.string { talks[id]?.summary.model = names[model] ?? model }
+                    if let model = body["model"]?.string { talks[id]?.summary.model = model }
                     if let effort = body["effort"]?.string { talks[id]?.summary.effort = effort }
                     announce(id)
                 }
@@ -496,7 +494,7 @@ public actor FakeMachine: Transport {
                     200,
                     [
                         "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
-                        "model": now.model == "Sonnet 5.5" ? "sonnet" : "opus", "effort": .string(now.effort ?? "high"),
+                        "model": .string(now.model ?? "opus"), "effort": .string(now.effort ?? "high"),
                     ]
                 )
             case ("POST", "permissions", 4):

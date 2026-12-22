@@ -5,6 +5,8 @@ import Observation
 /// A session of any computer, as the list shows it.
 public struct SessionItem: Identifiable, Equatable, Sendable {
     public var summary: SessionSummary
+    /// By its name, where the computer said it.
+    public var model: String?
     public var machineId: String
     public var machine: String
     public var isReachable: Bool
@@ -211,7 +213,7 @@ public final class AppModel {
 
     public var sessions: [SessionItem] {
         machines.filter { filter == nil || $0.id == filter }.flatMap { machine in
-            machine.sessions.map { SessionItem(summary: $0, machineId: machine.id, machine: machine.name, isReachable: machine.reach.isHopeful) }
+            machine.sessions.map(machine.item)
         }.sorted { ($0.summary.pinned ? 1 : 0, $0.summary.lastActiveAt, $0.id) > ($1.summary.pinned ? 1 : 0, $1.summary.lastActiveAt, $1.id) }
     }
 

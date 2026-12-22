@@ -97,7 +97,7 @@ final class Demo {
             "Names for a sourdough starter", context: 0.04, lastLine: "Clint Yeastwood is hard to beat, but here are nine more.", at: Self.ago(3),
             turns: [("Names for a sourdough starter?", [.say("Clint Yeastwood is hard to beat, but here are nine more.")])])
         sessions["map"] = await studio.tell(
-            "Why is the map slow on first load?", project: "atlas", model: "Sonnet 5.5", context: 0.71,
+            "Why is the map slow on first load?", project: "atlas", model: "sonnet", context: 0.71,
             turns: [
                 ("Which cache setting should the map use?", [
                     .think("Compare hit rates first."), .call(title: "swift run bench --tiles 64,256,1024", kind: "execute", command: "swift run bench --tiles 64,256,1024", purpose: "Measure three sizes"), .say(Self.answer),
@@ -109,7 +109,7 @@ final class Demo {
         sessions["notes"] = await tower.tell("Tidy the release notes", project: "atlas", model: "Qwen3.8 27B", context: 0.18, lastLine: "Done. Nine entries, two of them merged into one.", at: Self.ago(6))
         sessions["runner"] = await tower.tell("Move the build to the new runner", project: "harbor-api", context: 0.88, lastLine: "The model server did not answer", at: Self.ago(70))
         await tower.set(state: .error, of: sessions["runner"]!)
-        sessions["photos"] = await attic.tell("Import old photos", project: "shoebox", model: "Sonnet 5.5", context: 0.33, lastLine: "1,204 files sorted by year", at: Self.ago(90))
+        sessions["photos"] = await attic.tell("Import old photos", project: "shoebox", model: "sonnet", context: 0.33, lastLine: "1,204 files sorted by year", at: Self.ago(90))
         await studio.set(
             projects: [Project(id: "atlas", name: "atlas", branch: "main", lastSessionAt: "2"), Project(id: "harbor-api", name: "harbor-api", branch: "retry-uploads", lastSessionAt: "1")],
             usage: Self.usage, limits: Self.limits)

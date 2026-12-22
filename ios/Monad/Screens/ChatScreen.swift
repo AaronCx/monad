@@ -134,10 +134,9 @@ struct ChatScreen: View {
             .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions ? [.large] : [.medium, .large])
         }
         .environment(\.deviceId, talk.deviceId)
-        .task {
-            await talk.open()
-            await talk.loadOptions()
-        }
+        .task { await talk.open() }
+        // Somebody can choose another model elsewhere.
+        .task(id: [talk.summary?.model, talk.summary?.effort]) { await talk.loadOptions() }
         .onDisappear {
             talk.machine.forgetNotice()
             Task { await talk.close() }
@@ -335,7 +334,7 @@ struct ChatScreen: View {
                 }
             }
         } label: {
-            Chip(text: [talk.summary?.model ?? talk.summary?.backend, talk.options?.effort ?? talk.summary?.effort].compactMap(\.self).joined(separator: ", "))
+            Chip(text: [talk.model, talk.options?.effort ?? talk.summary?.effort].compactMap(\.self).joined(separator: ", "))
         }
         .disabled(talk.options == nil).accessibilityHint("Chooses another model")
     }
@@ -431,7 +430,7 @@ struct SessionScreen: View {
                     line
                     fact("Project", talk.summary?.project?.name ?? "none")
                     line
-                    fact("Model", talk.summary?.model ?? talk.summary?.backend ?? "")
+                    fact("Model", talk.model)
                     line
                     fact("Permissions", talk.permissions)
                 }

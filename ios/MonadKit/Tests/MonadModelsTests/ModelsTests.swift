@@ -709,6 +709,35 @@ import Testing
         await app.becomeInactive()
     }
 
+    /// The computer names a model by its id, and says once what the ids are called.
+    @Test func aModelIsShownByItsName() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let known = await studio.tell("a", model: "sonnet"), local = await studio.tell("b", model: "qwen"), new = await studio.tell("c", model: "opus-9")
+        let app = try await app(with: studio)
+        #expect(app.machines[0].summary(of: known)?.model == "sonnet")
+        #expect(app.sessions.first { $0.summary.id == known }?.model == "Sonnet 5.5")
+        #expect(app.sessions.first { $0.summary.id == local }?.model == "Qwen3.8 27B")
+        // One that is newer than the list of the computer is shown as it came.
+        #expect(app.sessions.first { $0.summary.id == new }?.model == "opus-9")
+        let talk = app.machines[0].conversation(known)
+        #expect(talk.model == "Sonnet 5.5")
+        await talk.choose(model: "opus")
+        try await eventually("the other one") { talk.model == "Opus 5.5" && app.sessions.first { $0.summary.id == known }?.model == "Opus 5.5" }
+        await app.end()
+    }
+
+    /// Of a session that has none of its own, the harness decides. The list says nothing then, and the session who it is.
+    @Test func aSessionWithoutAModelIsShownByItsBackend() throws {
+        let info = try JSONDecoder().decode(MachineInfo.self, from: Data(#"""
+            {"id":"m","name":"Studio","platform":"darwin","version":"1","capabilities":[],"backends":[
+              {"id":"claude-acp","name":"Claude","state":"ready"},
+              {"id":"native:x/qwen","name":"Local","state":"ready","models":[{"id":"opus","name":"Another opus"}]}]}
+            """#.utf8))
+        #expect(info.model(nil, of: "claude-acp") == nil && info.backend("claude-acp") == "Claude" && info.backend("codex-acp") == "codex-acp")
+        // Two backends can use one id for two models.
+        #expect(info.model("opus", of: "native:x/qwen") == "Another opus" && info.model("opus", of: "claude-acp") == "opus")
+    }
+
     @Test func stoppingAndChoosing() async throws {
         let steps = steps
         let studio = FakeMachine(name: "Studio") { _ in steps }
