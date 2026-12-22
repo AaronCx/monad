@@ -34,8 +34,8 @@ afterAll(async () => {
   await removeDir(root);
 }, 30_000);
 
-/** `typed` answers the first output that contains its key. Without any, stdin is empty. */
-async function monad(args: string[], typed: Record<string, string> = {}, home = daemon.home) {
+/** `typed` answers the first output that contains its key; null only ends stdin there. Without any, stdin is empty. */
+async function monad(args: string[], typed: Record<string, string | null> = {}, home = daemon.home) {
   const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
     cwd,
     // A slow machine must not make the CLI start a monadd of its own, which would be on the user's port.
@@ -50,8 +50,11 @@ async function monad(args: string[], typed: Record<string, string> = {}, home = 
   for await (const chunk of proc.stdout) {
     stdout += decoder.decode(chunk, { stream: true });
     while (waiting[0] && stdout.includes(waiting[0][0])) {
-      proc.stdin.write(`${waiting.shift()?.[1]}\n`);
-      proc.stdin.flush();
+      const line = waiting.shift()?.[1];
+      if (line !== null) {
+        proc.stdin.write(`${line}\n`);
+        proc.stdin.flush();
+      }
     }
     if (waiting.length === 0 && Object.keys(typed).length > 0) {
       proc.stdin.end();
@@ -297,10 +300,27 @@ test("a question that comes after the end of the input counts as one nobody coul
   const late = await monad(["run", "--backend", fake.backend], { "> ": "shell echo late" });
   const id = /session: (\S+)/.exec(late.stdout)?.[1] as string;
   expect([late.code, late.stderr]).toEqual([4, unanswered("echo late", id)]);
+  // In a session that is attached to as well, and with the question on the screen as the input ends.
+  const attached = await monad(["attach", id], { "--- live ---": "shell echo late" });
+  expect([attached.code, attached.stderr]).toEqual([4, unanswered("echo late", id)]);
+  const open = await monad(["attach", id], { "--- live ---": "shell echo open", "permission requested: echo open": null });
+  expect([open.code, open.stderr]).toEqual([4, unanswered("echo open", id)]);
   const refused = await monad(["attach", id], { "--- live ---": "shell echo no", "permission requested: echo no": "q" });
   expect(refused.stdout).toContain("result: The permission request was cancelled; the call did not run.\n");
   expect([refused.code, refused.stderr]).toEqual([0, ""]);
 }, 60_000);
+
+test("a prompt that fails ends with 1", async () => {
+  const locked = startFakeOpenAI({ key: "a key that monadd does not have" });
+  try {
+    const run = await monad(["run", "--backend", locked.backend, "-p", "hello"]);
+    expect([run.code, run.stdout.includes("error: ")]).toEqual([1, true]);
+    const id = /session: (\S+)/.exec(run.stdout)?.[1] as string;
+    expect((await monad(["attach", id, "-p", "hello"])).code).toBe(1);
+  } finally {
+    locked.stop();
+  }
+}, 30_000);
 
 test("a backend monad does not know is refused before anything starts, and one monadd refuses says why", async () => {
   const requests = fake.requests.length;

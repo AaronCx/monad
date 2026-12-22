@@ -319,11 +319,13 @@ export async function enterFixLoop(
   const rawCount = loaded?._meta?.[REPLAY_COUNT_META_KEY];
   renderer.beginLive(typeof rawCount === "number" && rawCount >= 0 ? rawCount : 0);
   interactive.bind(session, record.id);
-  await interactive.sendPrompt(FIX_MODE_PROMPT);
+  const told = await interactive.sendPrompt(FIX_MODE_PROMPT);
   if (options.prompt !== undefined) {
-    await interactive.sendPrompt(options.prompt);
+    // As in run and attach: a script must hear that a prompt failed. One that was not told of the mode gets no work.
+    const stopReason = told && (await interactive.sendPrompt(options.prompt));
     session.connection.close();
-    return interactive.exitCode();
+    const code = interactive.exitCode();
+    return stopReason === undefined ? 1 : code;
   }
   await interactive.runLoop();
   session.connection.close();
