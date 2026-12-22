@@ -18,9 +18,11 @@ import {
   pairingCommit,
   phoneExchange,
   PROOF_DIGITS_DOMAIN,
+  PROOF_DONE_DIGITS_DOMAIN,
   type ProofPairingLink,
   proofFits,
   proofPairingDigits,
+  proofPairingDoneDigits,
   proofPairingLink,
   REQUEST_PROOF_DOMAIN,
   REQUEST_SEAL_DOMAIN,
@@ -57,8 +59,8 @@ export interface TestKey {
   publicKey: string;
 }
 
-/** What refuses a wrong example: its form, a signature or a commit that does not fit, a body that is another one, a seal that does not open. */
-export type Refusal = "form" | "proof" | "body" | "seal" | "commit";
+/** What refuses a wrong example: its form, a signature or a commit that does not fit, a body or four digits that are others, a seal that does not open. */
+export type Refusal = "form" | "proof" | "body" | "seal" | "commit" | "done";
 
 export interface Wrong {
   name: string;
@@ -899,7 +901,7 @@ export function proofVectors(sign: Signer) {
   const pairing: PairingDigitsFields = { secret: SECRET, ...keys, reveal: REVEAL, random: RANDOM };
   const digitsOf = (name: string, change: Partial<PairingDigitsFields>) => {
     const parts = { ...pairing, ...change };
-    return { name, ...parts, digits: proofPairingDigits(parts) };
+    return { name, ...parts, digits: proofPairingDigits(parts), done: proofPairingDoneDigits(parts) };
   };
   const other = KEYS.other.publicKey;
   const digits = [
@@ -933,6 +935,13 @@ export function proofVectors(sign: Signer) {
     badDigits("a number of monadd of 16 bytes", { random: counting(0xb0, 16) }, "monadd's number is 32 bytes"),
     badDigits("no number of monadd", { random: "" }, "monadd's number is 32 bytes"),
   ];
+  const wrongDone: Wrong[] = [
+    wrong("the pairing of the link", "done")(
+      "the last four of the six digits",
+      { done: (digits[0] as (typeof digits)[number]).digits.slice(-4) },
+      `the hash of the four begins with ${PROOF_DONE_DIGITS_DOMAIN}: behind ${PROOF_DIGITS_DOMAIN} they would be these, which the phone shows itself`,
+    ),
+  ];
 
   const now = Number(TIME);
   const window = [
@@ -963,7 +972,7 @@ export function proofVectors(sign: Signer) {
   ].map((c) => ({ ...c, fits: answerDoorFits(c.asked, c.answered, c.code) }));
 
   return {
-    note: "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Two wrong examples begin with a byte order mark (U+FEFF): read this file with something that keeps it, as JSONDecoder does and JSONSerialization does not. Signatures are randomized, so a client verifies them and does not compare.",
+    note: "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'done': four digits, and not the ones of this pairing. In 'digits', 'digits' are the six that the phone shows and 'done' the four that the computer shows after them, made of the same parts; from a wrong one of 'wrongDigits' neither can be made. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Two wrong examples begin with a byte order mark (U+FEFF): read this file with something that keeps it, as JSONDecoder does and JSONSerialization does not. Signatures are randomized, so a client verifies them and does not compare.",
     testKeys: {
       note: "The private keys were made for these examples, from the words 'monad test key: ' and a label, and are used nowhere else. Never use one for anything but a test. Private: the 32 bytes of the scalar; public: X9.63 uncompressed. The one-off private keys below are made the same way.",
       ...KEYS,
@@ -987,6 +996,7 @@ export function proofVectors(sign: Signer) {
       answerSeal: ANSWER_SEAL_DOMAIN,
       commit: PAIRING_COMMIT_DOMAIN,
       digits: PROOF_DIGITS_DOMAIN,
+      done: PROOF_DONE_DIGITS_DOMAIN,
     },
     limits: {
       note: "What the phone reads at most before it gives up, in bytes: of an answer's body and of one event of a stream before they are sealed, then as they come. An event is counted from 'data: ' to its empty line, that included; the first event of a stream always has exactly this length.",
@@ -1020,6 +1030,7 @@ export function proofVectors(sign: Signer) {
     wrongCommits,
     digits,
     wrongDigits,
+    wrongDone,
   };
 }
 
