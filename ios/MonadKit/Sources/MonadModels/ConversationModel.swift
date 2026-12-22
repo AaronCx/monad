@@ -588,6 +588,9 @@ public final class ConversationModel: Identifiable {
         }
     }
 
+    /// Of a message in the log. One that was written at the computer can have none.
+    private static func id(of prompt: LogEvent) -> String? { prompt.payload["_meta"]?["monad.sh/promptId"]?.string }
+
     /// Whether a message is in the log of the computer. Not every row of it was on this phone, so it is read back to where the
     /// message was sent.
     private func lookUp(_ id: String, after: Int64?) async -> Answer {
@@ -598,7 +601,7 @@ public final class ConversationModel: Identifiable {
             do { page = try await machine.client.events(of: session, before: before) }
             catch .refused(_, "not_found", _) { return .absent(isClosed: true) }
             catch { return .unknown(nil) }
-            if let event = page.events.first(where: { $0.kind == .prompt && $0.payload["_meta"]?["monad.sh/promptId"]?.string == id }) {
+            if let event = page.events.first(where: { $0.kind == .prompt && Self.id(of: $0) == id }) {
                 return .started(event.seq)
             }
             isClosed = isClosed || page.events.contains { $0.kind == .closed }
@@ -706,17 +709,21 @@ public final class ConversationModel: Identifiable {
         Task { [session, store = machine.store] in try? await store.save(outbox: data, for: session) }
     }
 
-    /// Ends the turn that is on the screen. Where the phone does not know which one runs, it ends whichever it is.
+    /// Ends the turn that is on the screen, also when that is not the latest news. Only where no turn is known at all, it ends whichever runs.
     public func stop() async {
         problem = nil
-        let turn = link == .live && !isCatchingUp ? turn : nil
+        let (turn, sent) = (turn, outbox.filter { $0.state == .sent }.map(\.id))
         do {
             let now = try await machine.client.cancel(session, turn: turn)
             // The next message can have started before the news of it came, and that turn was not meant. One that is about to end can
             // still be said to run, so the log says which one it is.
-            guard let turn, let now, [.running, .waiting].contains(now.state),
-                let page = try? await machine.client.events(of: session, limit: 20), page.events.contains(where: { $0.kind == .prompt && $0.seq > turn })
-            else { return }
+            guard let turn, let now, [.running, .waiting].contains(now.state) else { return }
+            let page = try await machine.client.events(of: session, limit: 20)
+            guard let other = page.events.last(where: { $0.kind == .prompt && $0.seq > turn }) else { return }
+            // Its row can take a while. Whoever is told of that turn and stops once more means it.
+            self.turn = max(self.turn ?? 0, other.seq)
+            // What this phone sent is on the screen too, and only its number was not here yet.
+            if let id = Self.id(of: other), sent.contains(id) { return await stop() }
             problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
         } catch { problem = machine.words(for: error) }
     }

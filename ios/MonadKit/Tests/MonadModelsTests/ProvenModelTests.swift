@@ -115,6 +115,13 @@ private struct ConfirmedKey: DeviceKey {
         await screen.app.end()
     }
 
+    /// The conversation's stream breaks, and its next one is refused for a minute. Everything else gets through.
+    private func loseTheLine(_ screen: Screen) async throws {
+        await screen.studio.refuse("GET /sessions/*/events", 429, "too_many_requests")
+        await screen.studio.hangUp()
+        try await eventually("no line") { screen.talk.link == .lost("The computer says too_many_requests.") }
+    }
+
     private func send(_ text: String, in talk: ConversationModel) async {
         talk.draft = text
         await talk.send()
@@ -372,7 +379,7 @@ private struct ConfirmedKey: DeviceKey {
 
     // MARK: Stopping
 
-    /// The turn that is on the screen, and no other one that began meanwhile. Where nobody knows which one that is, whichever runs.
+    /// The turn that is on the screen, and no other one that began meanwhile.
     @Test func stopEndsTheTurnThatIsOnTheScreen() async throws {
         let screen = try await screen()
         let (studio, talk) = (screen.studio, screen.talk)
@@ -389,17 +396,91 @@ private struct ConfirmedKey: DeviceKey {
         await studio.withhold("event")
         await studio.work(on: "first", in: screen.session)
         try await eventually("it runs too") { talk.isWorking }
+        // Nobody can say which one that is. Something still runs, so silence would read as if it had stopped.
+        await studio.refuse("GET /sessions/*/events", 500, "internal")
+        await talk.stop()
+        #expect(talk.problem == "The computer says internal.")
         await talk.stop()
         #expect(await screen.bodies(path).last == ["promptSeq": .integer(first)])
         #expect(await studio.summary(of: screen.session)?.state == .waiting)
         #expect(talk.problem?.hasPrefix("Studio works on another message by now.") == true, "\(talk.problem ?? "")")
-        // Without a line the phone cannot know what runs.
-        await studio.withhold(nil)
-        await studio.refuse("GET /sessions/*/events", 429, "too_many_requests")
-        await studio.hangUp()
-        try await eventually("no line") { if case .lost = talk.link { true } else { false } }
+        // The person was told of it, and means it now. Its row is still not here.
+        let second = try #require(await turn())
         await talk.stop()
-        #expect(await screen.bodies(path).last == [:])
+        #expect(await screen.bodies(path).last == ["promptSeq": .integer(second)])
+        #expect(await studio.summary(of: screen.session)?.state == .idle)
+        #expect(talk.problem == nil)
+        await leave(screen)
+    }
+
+    /// Without a line, or while what was missed is still read, the screen has the turn that was there last. That one is meant, and it can
+    /// be over by now. Whatever runs instead was never seen, so it goes on, and the person hears of it.
+    @Test(arguments: [false, true]) func stopEndsNoTurnThatNobodySaw(isCatchingUp: Bool) async throws {
+        let screen = try await screen()
+        let (studio, app, talk) = (screen.studio, screen.app, screen.talk)
+        let (path, events) = ("POST /sessions/\(screen.session)/cancel", "/sessions/\(screen.session)/events")
+        // The second one waits behind the first.
+        for _ in 0..<2 { await send("first", in: talk) }
+        try await eventually("a question") { app.questions.count == 1 && talk.outbox.map(\.state) == [.queued] }
+        // Nothing is asked here while the computer is out of reach.
+        let question = try #require(app.questions.first).question.key
+        let known = try #require(await studio.log(of: screen.session).last { $0.kind == .prompt }).seq
+        func ends() async -> [String?] { await studio.log(of: screen.session).filter { $0.kind == .turnEnded }.map { $0.payload["stopReason"]?.string } }
+        if isCatchingUp {
+            await studio.hold(events)
+            // The first one breaks behind what it brought, and only two that break within the same event are too many.
+            for _ in 0..<3 {
+                let streams = await screen.count("GET \(events)")
+                try await eventually("live") { talk.link == .live }
+                await studio.cut()
+                try await eventually("once more") { await screen.count("GET \(events)") > streams }
+            }
+            try await eventually("pages") { talk.isCatchingUp }
+        } else {
+            try await loseTheLine(screen)
+        }
+        await studio.answerAtTheComputer(question, yes: true)
+        try await eventually("the next one runs") {
+            let state = await studio.summary(of: screen.session)?.state
+            return await ends() == ["end_turn"] && state == .waiting
+        }
+        let stopping = Task { await talk.stop() }
+        try await eventually("the computer has it") { await screen.bodies(path).count == 1 }
+        #expect(await screen.bodies(path) == [["promptSeq": .integer(known)]])
+        #expect(await ends() == ["end_turn"])
+        #expect(await studio.summary(of: screen.session)?.state == .waiting)
+        if isCatchingUp { await studio.letGo() }
+        await stopping.value
+        // What was read says it by itself then.
+        if !isCatchingUp { #expect(talk.problem?.hasPrefix("Studio works on another message by now.") == true, "\(talk.problem ?? "")") }
+        await talk.stop()
+        #expect(await ends() == ["end_turn", "cancelled"])
+        #expect(await screen.bodies(path).allSatisfy { $0 != [:] })
+        await leave(screen)
+    }
+
+    /// What this phone just sent is on the screen too, and without a line its number does not come. The person means that one.
+    @Test func stopEndsWhatWasJustSent() async throws {
+        let screen = try await screen(turns: [("before", [.say("ok")])])
+        let (studio, talk) = (screen.studio, screen.talk)
+        try await loseTheLine(screen)
+        await send("first", in: talk)
+        #expect(talk.outbox.map(\.state) == [.sent])
+        await talk.stop()
+        #expect(await studio.log(of: screen.session).last?.payload["stopReason"]?.string == "cancelled")
+        #expect(talk.problem == nil)
+        await leave(screen)
+    }
+
+    /// Nothing of the conversation has a number yet. Something runs, and the person wants it to end.
+    @Test func whereNoTurnIsKnownStopEndsWhicheverRuns() async throws {
+        let screen = try await screen()
+        let (studio, talk) = (screen.studio, screen.talk)
+        await studio.withhold("event")
+        await studio.work(on: "first", in: screen.session)
+        try await eventually("it runs") { talk.isWorking }
+        await talk.stop()
+        #expect(await screen.bodies("POST /sessions/\(screen.session)/cancel") == [[:]])
         #expect(await studio.summary(of: screen.session)?.state == .idle)
         #expect(talk.problem == nil)
         await leave(screen)
