@@ -813,7 +813,7 @@ describe("after a crash", () => {
     const dir = newDir();
     const dbPath = join(dir, "monad.db");
     // A process of its own, killed the moment that the last prompt is in the log.
-    const { stdout } = spawnSync(process.execPath, [
+    spawnSync(process.execPath, [
       "--no-env-file", "--no-install", "-e", `
         import { SessionManager } from "../src/session.ts";
         import { SessionStore } from "../src/store.ts";
@@ -822,7 +822,6 @@ describe("after a crash", () => {
         const prompt = () => new Promise((end) => turns.push(end));
         const manager = new SessionManager({ store, createBackend: () => ({ prompt, cancel: async () => {}, close: async () => {} }) });
         const { id } = await manager.create({ cwd: process.env.HOME });
-        console.log(id);
         manager.observe(({ event }) => {
           if (event?.kind === "prompt" && JSON.stringify(event).includes("last")) process.kill(process.pid, "SIGKILL");
         });
@@ -834,11 +833,10 @@ describe("after a crash", () => {
           await Bun.sleep(10_000);
         }
         manager.submit(id, { promptId: "last", text: "last" });
-        console.log("alive");
       `,
-    ], { cwd: import.meta.dir, env: { DB: dbPath, HOW: how, HOME: dir, MONAD_HOME: dir, USERPROFILE: dir }, encoding: "utf8" });
-    const id = stdout.trim();
+    ], { cwd: import.meta.dir, env: { DB: dbPath, HOW: how, HOME: dir, MONAD_HOME: dir, USERPROFILE: dir } });
     const { store, manager } = open(dbPath);
+    const id = store.list()[0]?.id as string;
     expect(promptsOf(store, id).at(-1)).toEqual({ id: "last", text: "last" });
     expect(manager.recoverStates()).toBe(1);
     expect(store.get(id)?.status).toBe("idle");

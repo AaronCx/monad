@@ -273,7 +273,7 @@ test("a new database is made after the process that writes to it, and gets every
       db.exec("COMMIT");
       db.close();
     `,
-  ], { env: { DB: dbPath }, stdout: "pipe" });
+  ], { env: { ...process.env, DB: dbPath }, stdout: "pipe" });
   await writer.stdout.getReader().read();
   // A transaction that has read already does not wait for a writer: without the write lock from its start this fails.
   const store = openStore(dbPath);
