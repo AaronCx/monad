@@ -468,7 +468,8 @@ public struct PairingFlow: Sendable {
             notice = .keychain
             return []
         }
-        guard let link = ProofLink(text) else {
+        // Read as in a test first, so that the person hears that it is the address.
+        guard let link = ProofLink(text, takesTestAddress: true) else {
             notice = text.hasPrefix("monad-pair://v1") ? .olderMonad : .noLink
             return []
         }

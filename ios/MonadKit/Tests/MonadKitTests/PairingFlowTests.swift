@@ -1593,12 +1593,9 @@ private func signed(_ text: String?, by handle: Data) throws -> String {
 
 extension Phone {
     private static func isRight(_ reply: SignedReply, to wire: Wire, _ link: ProofLink, _ sealed: SealedRequest) -> [String: JSONValue]? {
-        let fields = reply.fields(wire)
-        guard fields.isProven(by: link.signKey, proof: reply.proof, sentBody: reply.body), let body = sealed.exchange.open(reply.body, of: fields),
-            let values = try? JSONDecoder().decode([String: JSONValue].self, from: body),
-            AnswerFields.isDoorRight(asked: wire.door, answered: reply.door, errorCode: values["error"]?["code"]?.string)
-        else { return nil }
-        return values
+        let checked = sealed.check(status: reply.status, door: reply.door, answerNumber: reply.number, proof: reply.proof, sentBody: reply.body)
+        guard case .body(let body, _) = checked else { return nil }
+        return try? JSONDecoder().decode([String: JSONValue].self, from: body)
     }
 
     /// Asks as the phone will: signed and sealed, and once more for another door. Nothing comes back when `isLost`.
@@ -1647,7 +1644,7 @@ extension Phone {
             body = try json(TokenBody(pairingId: item.link.pairingId, reveal: item.keys.reveal))
         default: return nil
         }
-        let sealed = try #require(SealedRequest(wire.fields(item.link.address, item.link.machineId), body: body, agreeKey: item.link.agreeKey))
+        let sealed = try #require(SealedRequest(wire.fields(item.link.address, item.link.machineId), body: body, to: item.link.computer, oneOff: .init()))
         (wire.key, wire.body) = (sealed.oneOffKey, sealed.sentBody)
         wire.proof = try signed(wire.proofFields(item.link.address, item.link.machineId).text, by: item.keys.request.handle)
         return (wire, item.link, sealed)
@@ -2008,7 +2005,7 @@ private struct Person {
 
         /// What the computer said to him. He made the request, so he can open it. Here the computer opens it for him.
         private static func words(of reply: Reply, to wire: Wire, _ computer: inout Computer) throws -> [String: JSONValue] {
-            guard case .signed(let signed) = reply, let body = computer.keys.exchange(wire.key)?.open(signed.body, of: signed.fields(wire)) else { return [:] }
+            guard case .signed(let signed) = reply, let body = computer.keys.exchange(wire.key)?.keys(signed.fields(wire).sealText)?.open(signed.body) else { return [:] }
             return try JSONDecoder().decode([String: JSONValue].self, from: body)
         }
     }
