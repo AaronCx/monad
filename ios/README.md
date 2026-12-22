@@ -36,7 +36,7 @@ code again.
 | What the phone says | What to do |
 |---|---|
 | The code is too old, or the computer ended the pairing | Run `monad device pair` again. The six digits can be wrong twice, and the third time ends the code |
-| The three tries for the four digits are used up, or you tapped **The computer shows no code** | Look at the computer. If it still shows four digits, they were typing errors: press Ctrl-C there and make a new code. If it never showed four, the link may have been changed on its way: scan the new code from the computer's own screen |
+| The three tries for the four digits are used up, or you tapped **The computer shows no code** | Look at the computer. If it still shows four digits, press Ctrl-C there and make a new code: most likely they were mistyped. If it says that the pairing ended, make a new code. If it never showed four, and above all if it did not take the right six, the link may have been changed on its way: scan the new code from the computer's own screen |
 | The answer did not come from your computer | The link may have been changed. Scan a new code from the computer's own screen |
 | Another device used the code first, or this phone in an earlier try | Look at the computer before you make a new code, because that ends what the other device began |
 | The code does not work | Make a new one. If that does not work either, check that Tailscale on the phone is signed in with your account |
