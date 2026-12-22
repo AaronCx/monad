@@ -312,7 +312,7 @@ describe("providers.json", () => {
     ["a key of the wrong type", { providers: { openai: { apiKey: [SECRET] } } }, "providers.openai.apiKey (invalid_type)"],
     ["a clock longer than a timer takes", { loop: { wallClockMs: 2 ** 31 } }, "loop.wallClockMs (too_big)"],
     ["not an object", [SECRET], "the top level (invalid_type)"],
-    ["a key where a provider's name belongs", { providers: { [SECRET]: { apiKey: "x" } } }, "providers.<name> (invalid_key)"],
+    ["a key where a provider's name belongs", { providers: { [SECRET]: { apiKey: "x" } } }, "providers (unrecognized_keys)"],
     ["a key where a model's name belongs", { models: { [SECRET]: { contextWindow: "x" } } }, "models.<name>.contextWindow (invalid_type)"],
   ])("%s is an error that names the setting and no value", (_name, content, where) => {
     write(content);
