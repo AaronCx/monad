@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,9 @@ import type { EventKind, SessionRecord } from "@aaroncx/protocol";
 import { SessionStore } from "../src/store.ts";
 import { LAST_LINE_MAX, LAST_LINE_WINDOW, lastLineOf, SummaryTracker } from "../src/summary.ts";
 import { chunk, commands, config, prompt, thought, toolCall, toolUpdate, usage } from "./fixtures/log-events.ts";
+
+// The logs here have up to 200,000 events: 20 s for the first open alone on a busy runner with Windows.
+setDefaultTimeout(60_000);
 
 /**
  * What the phone's list shows of each session's log (decision record 0014, milestone 3a): kept as the log
