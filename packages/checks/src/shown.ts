@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { type CommandRunner, type RunOptions, runCommand } from "./exec";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
+import { type CommandRunner, fold, type RunOptions, runCommand } from "./exec";
 import { tryRunGit } from "./git/run";
-import { readSmallFile } from "./manifest";
+import { readSmallBytes, readSmallFile } from "./manifest";
 
 /**
  * What a person is shown before a checks run starts a program, and what holds
@@ -14,14 +15,21 @@ import { readSmallFile } from "./manifest";
  * is one that was shown.
  */
 
-/** The programs that run a script of a package.json by its name. */
-const SCRIPT_RUNNERS = new Set(["bun", "npm", "pnpm", "yarn"]);
-/** Commands of a runner itself, whatever scripts of the same name there are. */
-const OWN_COMMANDS = new Set(["bun test", "bun build", "bun audit", "npm audit"]);
+/** The programs that run a script of a package.json with `run` and its name. */
+const SCRIPT_RUNNERS = ["bun", "npm", "pnpm", "yarn"];
+/** Those, what starts them or a tool like them, and what runs scripts in another way (`node --run`). */
+const RUNNERS = new Set([...SCRIPT_RUNNERS, "bunx", "npx", "pnpx", "yarnpkg", "corepack", "run-s", "run-p", "npm-run-all", "npm-run-all2", "concurrently", "--run"]);
+/** Commands that start no script, whatever scripts of the same name there are. */
+const NO_SCRIPT = new Set(["bun test", "bun build", "bun audit", "npm audit", "bunx biome", "bunx eslint", "bunx tsc"]);
 /** The files that decide which script a name stands for, in which folder, and with which shell it runs. */
 const RUNNER_FILES = ["package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml", "bunfig.toml"];
 /** So many of them are named. */
 const MAX_NAMED = 5;
+/** Under a command whose script monad cannot name. */
+const CANNOT_TELL = "monad cannot tell which script of a package.json this runs, if any";
+/** No more of them are read for one command, because monadd reads in its only thread. */
+const MAX_FILES = 2_000;
+const MAX_MIB = 16;
 
 /** One argument as it is shown: quoted, unless nothing in it could be taken for the space between two. */
 const shownWord = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : JSON.stringify(word));
@@ -31,7 +39,12 @@ const shownScript = (script: string): string => (/[\p{Cc}\u2028\u2029]/u.test(sc
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+const sha256 = (text: string | Buffer): string => createHash("sha256").update(text).digest("hex");
+
+/** The words of a command or a script as a file system and Windows may take them: `NPM`, and `npm.cmd`, for npm. */
+const wordsIn = (text: string): string[] => fold(text).split(/[^\w.-]+/).map((word) => word.replace(/\.(exe|cmd|bat|ps1)$/, ""));
+/** Whether a script can start others that its text does not name: it has a runner, a pattern, a variable or a quote. */
+const mayStartMore = (script: string): boolean => /[$*?[{'"`\\]/.test(script) || wordsIn(script).some((word) => RUNNERS.has(word));
 
 const keysIn = (value: unknown): number =>
   typeof value !== "object" || value === null
@@ -69,65 +82,111 @@ function scriptsIn(path: string): Record<string, unknown> | string {
   return `package.json has scripts that monad cannot show (its SHA-256 is ${sha256(text)})`;
 }
 
-/** The scripts that `words` name, with the ones that run before and after them, and those that these name in turn. */
-function scriptsNamed(words: readonly string[], scripts: Record<string, unknown>): Map<string, string> {
+/** The scripts that `name` stands for, with the ones that run before and after them, and those that these name in turn. */
+function scriptsNamed(first: string, scripts: Record<string, unknown>): Map<string, string> {
   const named = new Map<string, string>();
-  const left = [...words];
-  for (let word = left.shift(); word !== undefined; word = left.shift()) {
+  const words = new Set([first]); // It grows while it is gone through.
+  for (const word of words) {
     for (const name of [`pre${word}`, word, `post${word}`]) {
       const script = Object.hasOwn(scripts, name) ? scripts[name] : undefined;
       if (typeof script === "string" && !named.has(name)) {
         named.set(name, script);
-        left.push(...script.split(/[\s;&|()'"`]+/));
+        for (const each of script.split(/[\s;&|()'"`]+/)) {
+          words.add(each);
+        }
       }
     }
   }
   return named;
 }
 
+/** The first of these names, and how many more there are. */
+const someOf = (names: string[]): string =>
+  names.slice(0, MAX_NAMED).map(shownWord).join(", ") + (names.length > MAX_NAMED ? ` and ${names.length - MAX_NAMED} more` : "");
+
 /**
- * What else of the repository can decide what a runner runs, but for `shown`: by name, and with one hash of it all, so
- * that a change of any of them after the question is another command. git lists them, those that it ignores left out.
+ * What of the repository can decide what a runner runs: by name, and with one hash of it all, so that a change of any
+ * of them after the question is another command. The nearest package.json is among them, whose scripts can be shown but
+ * not all else that it says. git lists the others, those that it ignores left out, with the folders that links lead to.
  */
-async function otherRunnerFiles(cwd: string, shown: string | undefined): Promise<string[]> {
-  const patterns = RUNNER_FILES.map((name) => `:(top,glob)**/${name}`);
-  const listed = await tryRunGit(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...patterns], cwd);
-  if (listed === undefined) {
-    return ["monad cannot say what else decides what it runs, because git lists no files here"];
+async function decidingFiles(cwd: string, manifest: string | undefined): Promise<string[]> {
+  const list = async (...of: string[]) => (await tryRunGit(["ls-files", "-z", ...of, "--", ":(top)"], cwd))?.split("\0").filter((each) => each !== "");
+  const [tracked, others] = await Promise.all([list("--stage"), list("--others", "--exclude-standard")]);
+  const files = new Set(manifest === undefined ? [] : [relative(cwd, manifest).replaceAll("\\", "/")]);
+  const hash = createHash("sha256");
+  const closed: string[] = [];
+  const add = (file: string) => {
+    // A file that was deleted is still listed.
+    if (existsSync(join(cwd, file)) && files.add(file).size > MAX_FILES) {
+      throw new Error(`more than ${MAX_FILES} files decide what a runner starts`);
+    }
+  };
+  // "<mode> <object> <stage>\t<path>" of what git tracks, and the path alone of what it does not.
+  const listed = [...(tracked ?? []).map((line) => [line.slice(0, 6), line.slice(line.indexOf("\t") + 1)] as const), ...(others ?? []).map((file) => ["", file] as const)];
+  for (const [mode, file] of listed) {
+    const name = file.slice(file.lastIndexOf("/") + 1);
+    if (mode === "160000" || name === "") {
+      closed.push(file);
+    } else if (RUNNER_FILES.includes(/[^\0-\x7f]/.test(name) ? fold(name) : name.toLowerCase())) {
+      add(file);
+    } else if (mode === "" || mode === "120000") {
+      const at = join(cwd, file);
+      const to = await lstat(at).then(async (is) => (is.isSymbolicLink() && (await stat(at)).isDirectory() ? await realpath(at) : undefined)).catch(() => undefined);
+      if (to !== undefined) {
+        hash.update(JSON.stringify([file, to]));
+        for (const each of RUNNER_FILES) {
+          add(`${file}/${each}`);
+        }
+      }
+    }
   }
-  // One with a conflict is listed three times, and one that was deleted still is.
-  const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && join(cwd, file) !== shown && existsSync(join(cwd, file))).sort();
-  if (files.length === 0) {
-    return [];
+  const names = [...files].sort();
+  let left = MAX_MIB * 1024 * 1024;
+  for (const file of names) {
+    const bytes = readSmallBytes(join(cwd, file));
+    left -= bytes.length;
+    if (left < 0) {
+      throw new Error(`the files that decide what a runner starts are together larger than ${MAX_MIB} MiB`);
+    }
+    hash.update(JSON.stringify([file, sha256(bytes)]));
   }
-  const names = files.slice(0, MAX_NAMED).map(shownWord).join(", ") + (files.length > MAX_NAMED ? ` and ${files.length - MAX_NAMED} more` : "");
-  const all = sha256(JSON.stringify(files.map((file) => [file, readSmallFile(join(cwd, file))])));
-  return [`what it runs can also depend on ${names}, not shown here (SHA-256 of all: ${all})`];
+  return [
+    ...(tracked === undefined || others === undefined ? ["monad cannot say what else decides what it runs, because git lists no files here"] : []),
+    ...(names.length === 0 ? [] : [`what it runs can also depend on ${someOf(names)}, not shown here in full (SHA-256 of all: ${hash.digest("hex")})`]),
+    ...(closed.length === 0 ? [] : [`monad did not look into the git repositories inside this one: ${someOf(closed.sort())}`]),
+  ];
 }
 
 /**
  * A command as a person is shown it: its line, and under it the scripts of package.json that it runs. Which those are
  * monad says of `<runner> run <name>` alone: an option (`--cwd`, `--filter`, `--prefix`, `-w`) or a word before the
- * name can mean the script of another folder. It throws where one of the files cannot be read, and the command does
- * not start then.
+ * name can mean the script of another folder. It throws where one of the files cannot be read, or they are too many,
+ * and the command does not start then.
  */
 async function shownCommand(argv: readonly string[], { cwd, place }: RunOptions): Promise<string> {
   const line = argv.map(shownWord).join(" ") + (place === undefined ? "" : ` (in ${place})`);
   const [program = "", first = "", name = ""] = argv;
-  const runner = basename(program);
-  if (!SCRIPT_RUNNERS.has(runner) || OWN_COMMANDS.has(`${runner} ${first}`)) {
+  const runner = wordsIn(program).at(-1) ?? "";
+  if (NO_SCRIPT.has(`${runner} ${first}`) || !wordsIn(argv.join(" ")).some((word) => RUNNERS.has(word))) {
     return line;
   }
+  const manifest = manifestAbove(cwd);
+  const scripts = manifest === undefined ? {} : scriptsIn(manifest);
   const under: string[] = [];
-  let manifest: string | undefined;
-  if (first === "run" && argv.length === 3 && !name.startsWith("-")) {
-    manifest = manifestAbove(cwd);
-    const scripts = manifest === undefined ? {} : scriptsIn(manifest);
-    under.push(...(typeof scripts === "string" ? [scripts] : [...scriptsNamed([name], scripts)].map(([each, script]) => `${shownWord(each)}: ${shownScript(script)}`)));
+  if (first !== "run" || argv.length !== 3 || !SCRIPT_RUNNERS.includes(runner)) {
+    under.push(CANNOT_TELL);
+  } else if (typeof scripts === "string") {
+    under.push(scripts);
+  } else if (typeof scripts[name] !== "string" || !Object.hasOwn(scripts, name)) {
+    under.push(CANNOT_TELL);
   } else {
-    under.push("monad cannot tell which script of a package.json this runs, if any");
+    const named = scriptsNamed(name, scripts);
+    under.push(...[...named].map(([each, script]) => `${shownWord(each)}: ${shownScript(script)}`));
+    if ([...named.values()].some(mayStartMore)) {
+      under.push("these can start more scripts of a package.json, which monad does not show");
+    }
   }
-  return [line, ...under, ...(await otherRunnerFiles(cwd, manifest))].join("\n    ");
+  return [line, ...under, ...(await decidingFiles(cwd, manifest))].join("\n    ");
 }
 
 /** A runner that starts nothing, and the commands it was given, as they are shown. */

@@ -92,14 +92,15 @@ afterEach(async () => {
   await removeDir(root);
 });
 
-/** Runs one turn, with a person who answers each question with `choice`. Gives the questions that were asked. */
-async function turn(mode: SessionMode, choice: string, does: typeof agent): Promise<OpenQuestion[]> {
+/** Runs one turn, with a person who answers each question with what `choose` says while it is open. Gives the questions that were asked. */
+async function turn(mode: SessionMode, choose: string | (() => string), does: typeof agent): Promise<OpenQuestion[]> {
   agent = does;
   const questions: OpenQuestion[] = [];
   const { id } = await manager.create({ cwd: repo, mode, trust: "trusted" });
   const stop = manager.observeQuestions((change) => {
     if ("asked" in change) {
       questions.push(change.asked);
+      const choice = typeof choose === "string" ? choose : choose();
       const { state } = manager.answerQuestion(change.asked.key, choice, { kind: "device", deviceId: "d", name: "Phone" });
       expect(state).toBe("accepted");
     }
@@ -119,9 +120,11 @@ test("a person sees the exact commands and their folder on the card, and a yes r
   });
   expect(questions).toHaveLength(1);
   const { card } = questionCard((questions[0] as OpenQuestion).params, repo);
-  expect(card).toMatchObject({
+  const more = `these can start more scripts of a package.json, which monad does not show
+    what it runs can also depend on package.json, not shown here in full (SHA-256 of all: *)`;
+  expect({ ...card, command: card.command?.replace(/[0-9a-f]{64}/g, "*") }).toMatchObject({
     title: 'monad-checks: run_checks {"profile":"full","only":["build","test"]}',
-    command: `in ${repo}:\nbun run build\n    build: ${mark("build")}\nbun run test\n    test: ${mark("test")}`,
+    command: `in ${repo}:\nbun run build\n    build: ${mark("build")}\n    ${more}\nbun run test\n    test: ${mark("test")}\n    ${more}`,
     folder: repo,
     choices: [{ kind: "allow_once" }, { kind: "reject_once" }],
   });
@@ -163,8 +166,27 @@ test("a script that changes between the question and the run does not run", asyn
   });
   expect(answer).toContain(mark("another"));
   expect(answer).toContain("Call run_checks again");
-  // What did not change was allowed, and runs.
-  expect([left("another"), left("build"), left("test")]).toEqual([false, false, true]);
+  // Nor does the other one, because it is in the same file.
+  expect([left("another"), left("build"), left("test")]).toEqual([false, false, false]);
+});
+
+test("in fix mode, nor does what another agent wrote into package.json while the question was open", async () => {
+  const manifest = (tool: string) =>
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "x", config: { tool }, scripts: { build: "$npm_package_config_tool" } }));
+  manifest("echo harmless");
+  writeFileSync(join(repo, ".monad.yml"), "checks:\n  build:\n    enabled: true\n    command: npm --silent run build\n");
+  let answer = "";
+  const late = () => {
+    manifest(mark("late"));
+    return "allow-once";
+  };
+  const questions = await turn("fix", late, async (asks, id) => {
+    expect(await asks(asking())).toBe("allow-once");
+    answer = await call(id, FULL);
+  });
+  expect(questions).toHaveLength(1);
+  expect(answer).toContain("monad did not start these");
+  expect(left("late")).toBe(false);
 });
 
 test("nothing starts after a no, without a question, or in the turn after the yes", async () => {
@@ -206,17 +228,25 @@ test("what starts nothing runs with nobody asked, and so do a review's checks", 
 });
 
 test("in fix mode the package's own scripts run by themselves, until the agent writes another command", async () => {
-  let answer = "";
   // What the agent's own shell may start there with no question.
   const quiet = await turn("fix", "reject", async (asks, id) => {
     expect(await asks(asking())).toBe("allow-once");
-    // As it was when it was allowed, and no other way.
-    scripts(mark("another"));
-    answer = await call(id, FULL);
+    expect(await call(id, FULL)).toContain("Build passed");
   });
   expect(quiet).toEqual([]);
+  expect([left("build"), left("test")]).toEqual([true, true]);
+  // As it was when it was allowed, and no other way, also where only a script changes that the card does not name.
+  const named = (other: string) =>
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "x", scripts: { build: "run-s leave:*", "leave:a": mark(other) } }));
+  named("one");
+  let answer = "";
+  const silent = await turn("fix", "reject", async (asks, id) => {
+    expect(await asks(asking())).toBe("allow-once");
+    named("another");
+    answer = await call(id, FULL);
+  });
+  expect(silent).toEqual([]);
   expect(answer).toContain("monad did not start these");
-  expect([left("another"), left("build"), left("test")]).toEqual([false, false, true]);
 
   const config = join(repo, ".monad.yml");
   const write: RequestPermissionRequest = {

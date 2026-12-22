@@ -198,7 +198,7 @@ function plainAbsolute(path: string): boolean {
  * upper- then lower-cased (the engine's foldLoosely, which this package cannot
  * import: the engine imports it).
  */
-function fold(path: string): string {
+export function fold(path: string): string {
   return Array.from(path.normalize("NFD").replace(/\p{Default_Ignorable_Code_Point}/gu, ""), (char) =>
     char.toLowerCase().toUpperCase().toLowerCase(),
   )

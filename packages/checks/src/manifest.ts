@@ -4,11 +4,14 @@ import { join } from "node:path";
 /** No file that monad reads whole out of a project before anybody was asked is larger. */
 const MAX_BYTES = 4 * 1024 * 1024;
 
+/** The text of a small regular file, or of the one that a link leads to. Any other throws. */
+export const readSmallFile = (path: string): string => readSmallBytes(path).toString("utf8");
+
 /**
- * The text of a small regular file, or of the one that a link leads to. Any other throws: a pull request can put a link
+ * What a small regular file holds, or the one that a link leads to. Any other throws: a pull request can put a link
  * to /dev/zero or a named pipe there, whose reading does not end, and monadd would stand still with it.
  */
-export function readSmallFile(path: string): string {
+export function readSmallBytes(path: string): Buffer {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
     if (!fstatSync(fd).isFile()) {
@@ -19,7 +22,7 @@ export function readSmallFile(path: string): string {
       const chunk = Buffer.alloc(64 * 1024);
       const count = readSync(fd, chunk, 0, chunk.length, null);
       if (count === 0) {
-        return Buffer.concat(chunks).toString("utf8");
+        return Buffer.concat(chunks);
       }
       chunks.push(chunk.subarray(0, count));
       total += count;
