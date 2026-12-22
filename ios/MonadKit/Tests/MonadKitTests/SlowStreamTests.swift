@@ -9,7 +9,7 @@ import Testing
     private actor Session: SessionSource {
         /// By the number that they are asked for with, 0 for the newest.
         private var pages: [Int64: EventPage] = [:]
-        private var failures: [MachineFailure] = []
+        private var failures: [MachineFailure?] = []
         private(set) var asked: [Int64?] = []
         private var isHeld = false
         /// The one that comes at once also while the others are held.
@@ -17,7 +17,8 @@ import Testing
         let line = Line()
 
         func write(_ page: EventPage, before seq: Int64 = 0) { pages[seq] = page }
-        func refuse(with failures: MachineFailure...) { self.failures += failures }
+        /// One for each time that it is asked. Nil lets it through.
+        func refuse(with failures: MachineFailure?...) { self.failures += failures }
         func hold(_ holds: Bool, but free: Int64? = nil) { (isHeld, self.free) = (holds, free) }
 
         func events(of _: String, before seq: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage {
@@ -25,7 +26,7 @@ import Testing
             do {
                 for _ in 0..<5000 where isHeld && (free == nil || free != seq) { try await Task.sleep(for: .milliseconds(1)) }
             } catch { throw .unreachable("left") }
-            if !failures.isEmpty { throw failures.removeFirst() }
+            if !failures.isEmpty, let failure = failures.removeFirst() { throw failure }
             guard let page = pages[seq ?? 0] else { throw .unreadable("nobody should ask for \(String(describing: seq))") }
             return page
         }
@@ -259,6 +260,52 @@ import Testing
             clock.advance(by: .milliseconds(1))
         }
         try await opens("3", "3", "3", "3")
+        try await leave(feed, seen)
+    }
+
+    /// Once something new came, the next standstill is a first one again.
+    @Test func whatGotFurtherWaitsOnlyShortlyTheNextTime() async throws {
+        await store.begin("s", with: Self.known)
+        await machine.write(EventPage(events: Self.known.events, isFirst: true))
+        let (feed, seen) = await feed()
+        for (count, pause) in [(1, 0.5), (2, 1)] {
+            try await eventually("stream \(count)") { await line.opened.count == count }
+            try await isTooSlow()
+            try await eventually("page \(count)") { await machine.asked.count == count }
+            try await wait(.seconds(pause))
+        }
+        try await opens("3", "3", "3")
+        await writePages()
+        try await isTooSlow()
+        try await opens("3", "3", "3", "13")
+        let asked = await machine.asked.count
+        try await isTooSlow()
+        try await eventually("a page") { await machine.asked.count == asked + 1 }
+        try await wait(.milliseconds(499))
+        try await Task.sleep(for: .milliseconds(10))
+        #expect(await line.opened.count == 4)
+        clock.advance(by: .milliseconds(1))
+        try await opens("3", "3", "3", "13", "13")
+        try await leave(feed, seen)
+    }
+
+    /// Whoever got one page got through, so the next one that fails is asked for again as soon as the first one was.
+    @Test func eachPageHasItsOwnPauses() async throws {
+        await store.begin("s", with: Self.known)
+        await writePages()
+        await machine.refuse(with: .unreachable(""), .unreachable(""), nil, .unreachable(""))
+        let (feed, seen) = await feed()
+        try await opens("3")
+        try await isTooSlow()
+        func waits() async -> [Duration] { await seen.items.compactMap { if case .disconnected(_, let wait) = $0 { wait } else { nil } } }
+        let expected = [0.5, 1, 0.5].map { Duration.seconds($0) }
+        for (index, time) in expected.enumerated() {
+            try await eventually("loss \(index + 1)") { await waits().count == index + 1 }
+            try await wait(time)
+        }
+        try await opens("3", "13")
+        #expect(await waits() == expected)
+        #expect(await machine.asked == [nil, nil, nil, 12, 12, 9])
         try await leave(feed, seen)
     }
 
