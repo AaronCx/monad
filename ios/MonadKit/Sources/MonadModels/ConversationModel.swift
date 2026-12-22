@@ -148,7 +148,14 @@ public final class ConversationModel: Identifiable {
     }
     /// Who decides what the agent may do there, in as few words as a row has room for.
     public var permissions: String {
-        switch summary?.mode {
+        switch summary?.permissions {
+        case nil, .ask: break
+        case .auto: return "Decides by itself"
+        case .skip: return "Nothing asks"
+        // From a newer computer. That it asks would perhaps be false, so that is not said.
+        default: return "May not ask"
+        }
+        return switch summary?.mode {
         case .interactive: "Asks"
         case .fix: "Fixes by itself"
         case .review: "Read only"
@@ -179,10 +186,10 @@ public final class ConversationModel: Identifiable {
             let sent = (try? await machine.store.outbox(for: session)).map(Kept.init)
             if !isDraftLoaded {
                 if draft.isEmpty { draft = kept }
-                // What was on its way when the app ended may have arrived or not.
+                // What was on its way when the app ended may have arrived or not. Of the others the computer has said it.
                 outbox = (sent?.outbox ?? []).map { message in
                     switch message.state {
-                    case .queued, .withdrawn: message
+                    case .sent, .queued, .withdrawn: message
                     default: Outgoing(prompt: message.prompt, state: .unsure(Self.unsure), after: message.after)
                     }
                 } + outbox
@@ -327,6 +334,7 @@ public final class ConversationModel: Identifiable {
             Task { await machine.find(session) }
             Task {
                 await askForTaken()
+                await checkSent()
                 await checkQueued()
             }
         case .disconnected(let failure, _):
@@ -364,12 +372,17 @@ public final class ConversationModel: Identifiable {
             let items = await renderer.render(rows)
             // The window can be another one by now.
             guard window.rows.first?.position == first else { return }
+            let wasAtEnd = window.isAtEnd
             if rows.isEmpty || (machine.reach == .unpaired && rows.count < limit) { isAtStart = true }
             window.extend(withOlder: rows, insteadOf: gone)
             for item in items { rendered[item.id] = item }
+            // Whoever went back to the end meanwhile stays there. The page counts all the same: it can have the beginning of a step
+            // whose end is here, and the store says that only once.
+            if Task.isCancelled, wasAtEnd { await jumpToEnd() }
             show()
         } catch let failure as MachineFailure {
-            problem = Words.of(failure, machine.name)
+            // A request that this phone ended says nothing about the computer.
+            if !Task.isCancelled { problem = Words.of(failure, machine.name) }
         } catch {}
     }
 
@@ -473,8 +486,20 @@ public final class ConversationModel: Identifiable {
             } catch .refused(404, _, _) {
                 // An older computer cannot say what waits.
             } catch { continue }
-            // By now it can have been sent again.
-            if taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
+            // By now it can have been sent again, or be asked for already. Who asks for it deals with the answer. To wait for that one
+            // and ask once more would go by a queue as it was before.
+            if asks[one.prompt.id] == nil, taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
+        }
+    }
+
+    /// A message that the computer has started leaves with its row. When the conversation begins after that one, no row comes.
+    private func checkSent() async {
+        for one in outbox where one.state == .sent {
+            switch await lookUp(one.id, after: one.after) {
+            case .started(let seq): _ = letGo(one.id, startedAt: seq)
+            case .absent where outbox.contains(one): set(.unsure(Self.unsure), of: one.id)
+            case .back, .absent, .unknown: break
+            }
         }
     }
 
@@ -506,12 +531,17 @@ public final class ConversationModel: Identifiable {
         }
     }
 
-    /// Asks the computer to give a message back. Who asks while that is under way gets the same answer.
+    /// Asks the computer to give a message back. Who asks while that is under way gets the same answer. When that one leaves it
+    /// open, it says only how things were when the other one asked, so who joined asks once more.
     private func askBack(_ id: String, after: Int64?) async -> Answer {
-        if let ask = asks[id] { return await ask.value }
+        if let other = asks[id] {
+            let answer = await other.value
+            guard case .unknown = answer else { return answer }
+            if let next = asks[id], next != other { return await next.value }
+        }
         let ask = Task { await withdraw(id, after: after) }
         asks[id] = ask
-        defer { asks[id] = nil }
+        defer { if asks[id] == ask { asks[id] = nil } }
         return await ask.value
     }
 

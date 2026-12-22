@@ -272,10 +272,12 @@ import Testing
         #expect(text("2026-12-13T09:05:00Z") == "Sun")
         #expect(text("2026-11-03T09:05:00Z").contains("Nov"))
         #expect(text("nonsense") == "")
-        let answers: [(by: String?, device: String?)] = [("Duo", "mine"), ("Duo", "other"), ("Duo", nil), ("human", nil), ("policy:review", nil), ("human", "other"), (nil, "mine"), (nil, nil)]
+        let answers: [(by: String?, device: String?)] = [("Duo", "mine"), ("Duo", "other"), ("Duo", nil), ("human", nil), ("policy:review", nil), ("policy:skip", nil), ("human", "other"), (nil, "mine"), (nil, nil)]
         #expect(
             answers.map { Words.who($0.by, device: $0.device, mine: "mine") }
-                == ["by you", "by Duo", "by Duo", "on the computer", "by a rule", "by human", "by you", "by someone"])
+                == ["by you", "by Duo", "by Duo", "on the computer", "by a rule", "without a question", "by human", "by you", "by someone"])
+        // A phone can have any name, so it is this only without one.
+        #expect(Words.isUnasked("policy:skip", device: nil) && !Words.isUnasked("policy:skip", device: "other") && !Words.isUnasked("policy:review", device: nil))
         #expect(Ago.since("2026-12-16T19:56:00Z", now: now, calendar: calendar) == "4 min ago")
         #expect(Ago.since("2026-12-13T09:05:00Z", now: now, calendar: calendar) == "on Sun")
         #expect(Ago.until("2026-12-18T17:10:00Z", now: now, calendar: calendar).hasPrefix("Fri at "))
@@ -648,6 +650,74 @@ import Testing
         await app.becomeInactive()
     }
 
+    /// The screen ends the load when it goes back to the end meanwhile.
+    @Test func aLoadThatIsNotWantedAnyMoreChangesNothing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: (1...400).map { ("ask \($0)", [.say("answer \($0)")]) })
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("rows") { talk.link == .live && !talk.items.isEmpty }
+        // Two loads fill the window, and each one after them would take rows away at the end.
+        while talk.isAtEnd { await talk.loadOlder() }
+        await talk.jumpToEnd()
+        #expect(talk.isAtEnd && !talk.isAtStart)
+        let shown = talk.items.map(\.id)
+        // What the end of a request says is not that the computer cannot be reached.
+        await studio.set(isReachable: false)
+        try await eventually("the line is gone") { if case .lost = talk.link { true } else { false } }
+        for _ in 0..<6 {
+            let load = Task { await talk.loadOlder() }
+            load.cancel()
+            await load.value
+        }
+        #expect(talk.problem == nil)
+        #expect(talk.items.map(\.id) == shown && talk.isAtEnd)
+        await talk.close()
+        await app.becomeInactive()
+    }
+
+    /// The store joins the two halves of a step once, and says only then that the end of it is gone. So the page counts, also when
+    /// nobody waits for it any more.
+    @Test func aStepIsJoinedAlsoWhenTheLoadIsNotWanted() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        func call(_ status: String, _ fields: [String: JSONValue] = [:]) async {
+            let new: [String: JSONValue] = ["toolCallId": "t", "sessionUpdate": fields.isEmpty ? "tool_call_update" : "tool_call", "status": .string(status)]
+            await studio.add(.update, ["update": .object(new.merging(fields) { $1 })], to: session)
+        }
+        await studio.add(.prompt, ["prompt": [["type": "text", "text": "start"]]], to: session)
+        await call("in_progress", ["title": "build", "kind": "execute", "rawInput": ["command": "build"]])
+        await studio.add(.turnEnded, ["stopReason": "end_turn"], to: session)
+        for turn in 1...120 {
+            await studio.add(.prompt, ["prompt": [["type": "text", "text": .string("ask \(turn)")]]], to: session)
+            await studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": .string("answer \(turn)")]]], to: session)
+            await studio.add(.turnEnded, ["stopReason": "end_turn"], to: session)
+        }
+        await studio.add(.prompt, ["prompt": [["type": "text", "text": "now"]]], to: session)
+        await call("in_progress")
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        var calls: [String] { talk.items.compactMap(\.row.call).map { "\($0.title) \($0.status.rawValue)" } }
+        await talk.open()
+        try await eventually("live") { talk.link == .live && !talk.items.isEmpty }
+        // The beginning is one page away.
+        #expect(calls == [" in_progress"] && !talk.isAtStart)
+        await studio.hold("/events")
+        let load = Task { await talk.loadOlder() }
+        try await eventually("the page is on its way") { await studio.isHolding }
+        load.cancel()
+        await studio.letGo()
+        await load.value
+        #expect(talk.isAtEnd)
+        await call("completed")
+        try await eventually("over") { calls.allSatisfy { $0.hasSuffix("completed") } }
+        await talk.loadOlder()
+        #expect(calls == ["build completed"])
+        await talk.close()
+        await app.becomeInactive()
+    }
+
     /// When the phone is folded, the new screen comes before the old one goes.
     @Test func foldingDoesNotCloseTheConversation() async throws {
         let studio = FakeMachine(name: "Studio")
@@ -706,6 +776,20 @@ import Testing
         let session = await studio.tell("a", mode: mode)
         let app = try await app(with: studio)
         #expect(app.machines[0].conversation(session).permissions == words)
+        await app.becomeInactive()
+    }
+
+    /// What a session may do without a question is not in its mode, which stays "interactive". So a word that this version does not
+    /// know never reads as "Asks", in any mode.
+    @Test(arguments: [nil, "ask", "auto", "skip", "later"], [SessionSummary.Mode.interactive, .fix, .review])
+    func aSessionThatMayNotAskNeverSaysThatItAsks(value: String?, mode: SessionSummary.Mode) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", mode: mode)
+        await studio.set(permissions: value.map(SessionSummary.Permissions.init(rawValue:)), of: session)
+        let app = try await app(with: studio)
+        let usual = [SessionSummary.Mode.interactive: "Asks", .fix: "Fixes by itself", .review: "Read only"][mode]
+        let words = ["auto": "Decides by itself", "skip": "Nothing asks", "later": "May not ask"]
+        #expect(app.machines[0].conversation(session).permissions == value.flatMap { words[$0] } ?? usual)
         await app.becomeInactive()
     }
 
