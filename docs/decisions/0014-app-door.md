@@ -550,7 +550,7 @@ Every waiting message is judged again as it is about to start. One with no signa
 never starts where messages are signed (it may have waited while the session was interactive), and one in a
 folder where the phone may no longer write does not start either (`Projects.writable`, asked then). Either holds
 the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for the person,
-who takes them back (in fix mode, and then sends a signed message), or has the folder registered again and sends
+who takes them back (and, where messages are signed, then sends a signed one), or has the folder registered again and sends
 something. A revoked device's waiting messages are taken back in the step of the revocation, before it answers,
 and one that still comes up at its turn is taken back then: the machine stream says each as a change of the queue,
 and a repeat of its id answers `withdrawn`.
@@ -659,13 +659,13 @@ the file anew, so one that the owner has changed there since holds from then on 
   An error event says the vendor's reason and what to do, and in the same transaction the message goes back to the front
   of the queue, which is held. For an app the event has `"refused":"model"` or `"effort"`, the message's id as
   `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a signed message too
-  (fix mode). Without `"waits"` another choice was made meanwhile and the message goes on by itself, unless the phone may
+  (where messages are signed: in fix mode, and in a picked folder that is no repository). Without `"waits"` another choice was made meanwhile and the message goes on by itself, unless the phone may
   not write there any more, where it stays held, or was revoked, where it is taken back. `"waits"` says what held at that
   moment, which can be over at once: a switch of the mode that waited for this very start ends after it, one that fails
-  takes the mode back, and a choice made through another monadd sends nothing. So an app reads the session's `mode`, and
-  whether its queue is `held`, beside it. Choosing another model sends the message, and for
-  a refused effort another effort does too; in fix mode a signed message is needed too, since the change is
-  not signed, and the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`,
+  takes the mode back, and a choice made through another monadd sends nothing. So an app reads the summary's
+  `signsMessages`, and whether the queue is `held`, beside it. Choosing another model sends the message, and for
+  a refused effort another effort does too; where messages are signed a signed one is needed too, since the change is
+  not signed. After a restart or a cancel a message is needed everywhere. The log then has two prompts with one `monad.sh/promptId`,
   of which the vendor got the second. Until it starts again a repeat of the message answers `queued`, and it can be
   taken back. When somebody chose another model while the vendor was still starting, the message goes on by itself.
 - *Beside a switch of the mode.* A model chosen while the session's mode is being switched is kept at once, and whether
@@ -755,7 +755,7 @@ could not work as written:
 - Withdrawing a message needs `writable`, as closing does, and since milestone 4 a cancel.
 - A start that fails at the backend closes the session it made, and repeats get the same refusal.
 - The queue goes on when a person sends something or takes a waiting message back; there is no route to release it
-  otherwise. In fix mode a withdrawal, which the phone does not sign, does not release it: a signed message does.
+  otherwise. Where messages are signed a withdrawal, which the phone does not sign, does not release it: a signed message does.
 - A prompt from the command line on a held queue runs first; the queue goes on once its turn has ended well.
 
 ## Folders of an area (`folders-v1`)

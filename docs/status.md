@@ -230,7 +230,8 @@ rules, and record 0011 what it means for monad's own loop.
   conversation there from the next change of its model or restart of monadd on. Nothing warns of it (record 0011).
 - The efforts of a model are known only after it ran here once, so a phone cannot offer them before.
 - After a refused model, a restart of monadd or a cancel, choosing another one does not send the message that waits: a new
-  message does, as for every held queue. In fix mode that is always so.
+  message does, as for every held queue. In fix mode, and in a picked folder that is no repository, that is always so, and
+  the message is a signed one.
 - A prompt from the command line whose model is refused fails there, and is typed again. It does not wait.
 - There is no command at the computer that changes the model. The app's screen for it has not talked to this monadd.
 - The app does not know the event `options_changed` yet, and shows a line for an event that it does not know.

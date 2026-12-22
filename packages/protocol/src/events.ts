@@ -149,8 +149,9 @@ export const OptionRefusedPayloadSchema = ErrorPayloadSchema.extend({
   /** The message's id. */
   promptId: z.string(),
   /**
-   * What sends it, as it was at that moment: another choice alone, or a signed message too. Absent when another choice
-   * was made already. An app reads the session's mode, and whether its queue is held, beside it.
+   * What sends it, as it was at that moment: another choice alone, or, where messages are signed, a signed message too.
+   * Absent when another choice was made already. An app reads the summary's signsMessages, and whether the queue is held,
+   * beside it.
    */
   waits: z.enum(["choice", "message"]).optional(),
 });

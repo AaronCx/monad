@@ -6,6 +6,7 @@ import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
 import type { SessionMode, SessionRecord } from "@aaroncx/protocol";
 import { type SessionBackend, type SessionChange, SessionManager, SessionOptionError } from "../src/session.ts";
 import { type RunOptions, SessionStore } from "../src/store.ts";
+import type { SessionOrigin } from "../src/writing-tables.ts";
 
 /**
  * Another model or effort for a session that is there (decision record 0014, "Model and effort"): when it holds, what
@@ -295,15 +296,18 @@ describe("another model or effort", () => {
 
 describe("a model that the vendor refuses as a message starts", () => {
   /** A session with a running vendor, whose model the vendor offers no more. */
-  async function refusing(options: { mode?: "fix" } = {}) {
+  async function refusing({ mode, kind }: { mode?: SessionMode; kind?: SessionOrigin["kind"] } = {}) {
     const monad = open(newDb());
-    const { id } = await monad.manager.create({ cwd: "/tmp/repo", model: "gone", ...options });
+    const { id } = await monad.manager.create({ cwd: "/tmp/repo", model: "gone", mode });
+    if (kind) {
+      monad.store.writing.setOrigin({ sessionId: id, kind, path: "/tmp/repo" });
+    }
     monad.vendor.offers = (model) => model !== "gone";
     return { ...monad, id };
   }
 
-  test("says so and keeps the message in front, and another model lets it go on", async () => {
-    const monad = await refusing();
+  test.each([undefined, "repository"] as const)("says so and keeps the message in front, and another model lets it go on (picked: %p)", async (kind) => {
+    const monad = await refusing({ kind });
     const { manager, seen, store, id } = monad;
     expect(manager.submit(id, message("p1"))).toEqual({ state: "started" });
     await until(() => errorsOf(monad, id).length === 1, "the refusal");
@@ -419,22 +423,45 @@ describe("a model that the vendor refuses as a message starts", () => {
     expect(modelsOf(monad)).toEqual([...left.prompts, "p2"].map((promptId) => `say ${promptId}: opus`));
   });
 
-  test("in fix mode the message waits for a signed one, which another model is not", async () => {
-    const monad = await refusing({ mode: "fix" });
-    const { manager, seen, id } = monad;
+  // Fix mode, and a folder that a phone picked and that was no repository. In a picked repository it is not so.
+  const signed: Array<[string, SessionMode, SessionOrigin["kind"] | undefined]> = [
+    ["in fix mode", "fix", undefined],
+    ["in fix mode, in an own copy", "fix", "copy"],
+    ["in a picked folder that was no repository", "interactive", "folder"],
+  ];
+  test.each(signed)("%s the message waits for a signed one, which another model is not", async (_where, mode, kind) => {
+    const monad = await refusing({ mode, kind });
+    const { manager, seen, vendor, id } = monad;
     manager.submit(id, message("p1", true));
     await until(() => errorsOf(monad, id).length === 1, "the refusal");
     expect(errorsOf(monad, id)[0]).toEndWith("The message waits: choose another model and send a message, and both are sent.");
     expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "message" });
     manager.setOptions(id, claude("sonnet"), phone);
     expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
+
+    // Nor is one that is chosen while the vendor starts, before it refuses the model of before.
+    manager.setOptions(id, claude("gone"), phone);
+    vendor.die();
+    const gate = Promise.withResolvers<void>();
+    vendor.starting = gate.promise;
+    const starts = seen.starts.length;
     manager.submit(id, message("p2", true));
+    await until(() => seen.starts.length > starts, "the start");
+    manager.setOptions(id, claude("sonnet"), phone);
+    gate.resolve();
+    await until(() => errorsOf(monad, id).length === 2, "the second refusal");
+    expect(eventsOf(monad, id, "error")[1]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "message" });
+    expect([waiting(monad, id), seen.turns]).toEqual([{ held: true, prompts: ["p1", "p2"] }, []]);
+    // Nor is taking one back.
+    manager.withdraw(id, "p2");
+    expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
+    manager.submit(id, message("p3", true));
     await until(() => seen.turns.length === 1, "the first message");
     seen.turns[0]?.end();
     await until(() => seen.turns.length === 2, "the second message");
     seen.turns[1]?.end();
     await idle(monad, id);
-    expect(modelsOf(monad)).toEqual(["say p1: sonnet", "say p2: sonnet"]);
+    expect(modelsOf(monad)).toEqual(["say p1: sonnet", "say p3: sonnet"]);
   });
 
   test("a queue that somebody cancelled is not let go by another model", async () => {
