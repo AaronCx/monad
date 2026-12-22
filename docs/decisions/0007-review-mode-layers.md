@@ -197,7 +197,8 @@ These add to the Decision above; they are RULEs unless marked otherwise.
    session is closed. An in-place switch that fails does the same only when that backend is still the
    session's live one; when something else stopped, replaced or is closing it while the set_mode ran
    (monad answering a vendor switch, a close, a shutdown), the switch still fails with its error but
-   logs no reason and stops nothing.
+   logs no reason and stops nothing. A vendor process that had ended before the switch is asked for no
+   mode: the switch is stored, and the next message starts a vendor in it.
 
 ### ExitPlanMode on 0.117.1
 

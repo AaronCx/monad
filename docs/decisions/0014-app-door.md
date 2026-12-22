@@ -635,6 +635,11 @@ the file anew, so one that the owner has changed there since holds from then on 
   not signed, and the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`,
   of which the vendor got the second. Until it starts again a repeat of the message answers `queued`, and it can be
   taken back. When somebody chose another model while the vendor was still starting, the message goes on by itself.
+- *Beside a switch of the mode.* A model chosen while the session's mode is being switched is kept at once, and whether
+  it sends a message that waits is decided when the switch has ended, by the mode that the session has then: until then
+  a switch that fails still takes the mode back (record 0007). A switch that has to open the vendor again fails when the
+  vendor refuses the session's model. A message for which the vendor is opened again, because of a link in place of
+  `CLAUDE.md` say, runs on the model that held as it started, and waits like any other when that one is refused.
 - *A model that a server refuses.* Claude Code can take a model that its server then refuses, because the plan does not
   have it, say, and a model server of monad's own loop has no options at all. There the turn fails with what Claude Code
   or the server says, and nothing waits: the message is in the conversation that the next model gets (measured with the
@@ -2004,7 +2009,7 @@ solve" there.
   phone's field names).
 - `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
-  and its message, in fix mode, after a cancel and beside a second monadd too), `packages/backends/test/session-model.test.ts`
+  and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too), `packages/backends/test/session-model.test.ts`
   (what the vendor gets, an effort given back, a list that changed, a vendor that died), `vendor-harness.test.ts` (the
   pinned Claude Code on another model, and in a folder whose settings leave models out), `native/model-change.test.ts` (the
   whole conversation for the next model of the loop, its key, an address that changed, its background commands),

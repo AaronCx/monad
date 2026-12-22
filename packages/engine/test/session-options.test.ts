@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
-import type { SessionRecord } from "@aaroncx/protocol";
+import type { SessionMode, SessionRecord } from "@aaroncx/protocol";
 import { type SessionBackend, type SessionChange, SessionManager, SessionOptionError } from "../src/session.ts";
 import { type RunOptions, SessionStore } from "../src/store.ts";
 
@@ -44,11 +44,19 @@ interface Turn {
 function open(dbPath: string, options: { idleEndMs?: number; pid?: number } = {}) {
   const store = new SessionStore({ dbPath, index: false });
   closers.push(() => store.close());
-  const seen = { starts: [] as SessionRecord[], turns: [] as Turn[], closed: 0 };
+  const seen = { starts: [] as SessionRecord[], turns: [] as Turn[], modes: [] as SessionMode[], closed: 0 };
   const vendor = {
     offers: (_model: string | undefined): boolean => true,
     /** A start waits for it. */
     starting: undefined as Promise<void> | undefined,
+    /** A switch of the mode in place waits for it, and fails as it does. */
+    switching: undefined as Promise<void> | undefined,
+    /** Its close waits for it. */
+    closing: undefined as Promise<void> | undefined,
+    /** Whether the vendor that runs now has to be opened again. */
+    reopens: false,
+    /** Ends the vendor that runs now, as a crash does. */
+    die: () => {},
   };
   const check = (model: string | undefined) => {
     if (!vendor.offers(model)) {
@@ -64,7 +72,24 @@ function open(dbPath: string, options: { idleEndMs?: number; pid?: number } = {}
       await vendor.starting;
       check(record.model);
       let on: RunOptions | undefined;
+      let ended = false;
+      vendor.reopens = false;
+      vendor.die = () => {
+        ended = true;
+      };
       return {
+        get ended() {
+          return ended;
+        },
+        needsReopenFor: () => vendor.reopens,
+        setSessionMode: async (mode) => {
+          if (ended) {
+            throw new Error("ACP connection closed");
+          }
+          seen.modes.push(mode);
+          await vendor.switching;
+          return undefined;
+        },
         useOptions: (next) => {
           on = next;
         },
@@ -79,6 +104,7 @@ function open(dbPath: string, options: { idleEndMs?: number; pid?: number } = {}
         cancel: async () => {},
         close: async () => {
           seen.closed += 1;
+          await vendor.closing;
         },
       };
     },
@@ -456,5 +482,128 @@ describe("a model that the vendor refuses as a message starts", () => {
     await expect(manager.prompt(id, prompt)).rejects.toThrow('the vendor does not offer model "gone"');
     expect(errorsOf(monad, id)).toEqual(['the vendor does not offer model "gone"']);
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
+  });
+});
+
+describe("another model beside what else happens to the vendor", () => {
+  /** A session whose vendor runs, and whose waiting message it refused because of the model. */
+  async function refusedOnce(mode: SessionMode) {
+    const monad = open(newDb());
+    const { manager, seen, vendor } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo", model: "opus", mode });
+    vendor.offers = (model) => model !== "gone";
+    manager.setOptions(id, claude("gone"));
+    manager.submit(id, message("p1", true));
+    await until(() => errorsOf(monad, id).length === 1, "the refusal");
+    expect([waiting(monad, id), seen.starts.length]).toEqual([{ held: true, prompts: ["p1"] }, 1]);
+    return { ...monad, id };
+  }
+
+  // The mode of the record is the new one while the switch runs, and the old one again when it fails.
+  for (const [from, to, fails, goesOn] of [
+    ["interactive", "fix", true, true],
+    ["interactive", "fix", false, false],
+    ["fix", "interactive", true, false],
+    ["fix", "interactive", false, true],
+  ] as const) {
+    test(`chosen while the mode goes from ${from} to ${to}, which ${fails ? "fails" : "works"}: the waiting message ${goesOn ? "goes on" : "waits"}`, async () => {
+      const monad = await refusedOnce(from);
+      const { manager, seen, store, vendor, id } = monad;
+      const gate = Promise.withResolvers<void>();
+      vendor.switching = gate.promise;
+      const switched = manager.setMode(id, to).then(
+        () => "switched",
+        (error: Error) => error.message,
+      );
+      await until(() => seen.modes.length === 1, "the switch");
+      manager.setOptions(id, claude("sonnet"), phone);
+      expect(store.get(id)).toMatchObject({ mode: to, model: "sonnet" });
+      expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p1"] }, 0]);
+
+      if (fails) {
+        gate.reject(new Error("vendor refused"));
+      } else {
+        gate.resolve();
+      }
+      expect(await switched).toBe(fails ? "vendor refused" : "switched");
+      expect(store.get(id)?.mode).toBe(fails ? from : to);
+      expect(waiting(monad, id)).toEqual(goesOn ? { held: false, prompts: [] } : { held: true, prompts: ["p1"] });
+      if (!goesOn) {
+        manager.submit(id, message("p2", true));
+      }
+      await until(() => seen.turns.length === 1, "the message");
+      expect(modelsOf(monad)).toEqual(["say p1: sonnet"]);
+    });
+  }
+
+  test("a switch of the mode sends no message that a model chosen before it did not send", async () => {
+    const monad = await refusedOnce("fix");
+    const { manager, seen, id } = monad;
+    manager.setOptions(id, claude("sonnet"), phone);
+    await manager.setMode(id, "interactive");
+    expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p1"] }, 0]);
+  });
+
+  test("a mode that needs the vendor opened again is not taken with a model it refuses, and the message still goes on with another", async () => {
+    const monad = await refusedOnce("interactive");
+    const { manager, seen, store, vendor, id } = monad;
+    vendor.reopens = true;
+    await expect(manager.setMode(id, "review")).rejects.toThrow('the vendor does not offer model "gone"');
+    expect(store.get(id)?.mode).toBe("interactive");
+    expect(errorsOf(monad, id)[1]).toContain('stays in interactive mode: the vendor does not offer model "gone"');
+    expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p1"] }, 0]);
+    manager.setOptions(id, claude("sonnet"), phone);
+    await until(() => seen.turns.length === 1, "the message");
+    expect(modelsOf(monad)).toEqual(["say p1: sonnet"]);
+  });
+
+  test("a vendor that is opened again for a message runs it on the model that held as the message started", async () => {
+    const monad = open(newDb());
+    const { manager, seen, vendor } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo", model: "opus" });
+    manager.setOptions(id, claude("sonnet", "high"));
+    vendor.reopens = true;
+    const gate = Promise.withResolvers<void>();
+    vendor.closing = gate.promise;
+    manager.submit(id, message("p1"));
+    await until(() => seen.closed === 1, "the end of the first vendor");
+    manager.setOptions(id, claude("haiku"));
+    gate.resolve();
+    await until(() => seen.turns.length === 1, "the message");
+    expect([seen.starts[1]?.model, seen.starts[1]?.effort, seen.closed]).toEqual(["sonnet", "high", 1]);
+    seen.turns[0]?.end();
+    await idle(monad, id);
+    manager.submit(id, message("p2"));
+    await until(() => seen.turns.length === 2, "the next message");
+    expect(modelsOf(monad)).toEqual(["say p1: sonnet", "say p2: haiku"]);
+    expect(seen.starts).toHaveLength(2);
+  });
+
+  test("a message whose model the vendor refuses as it is opened again waits like any other", async () => {
+    const monad = open(newDb());
+    const { manager, seen, vendor } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo", model: "opus" });
+    vendor.offers = (model) => model !== "gone";
+    manager.setOptions(id, claude("gone"));
+    vendor.reopens = true;
+    manager.submit(id, message("p1"));
+    await until(() => errorsOf(monad, id).length === 1, "the refusal");
+    expect([waiting(monad, id), seen.starts.length]).toEqual([{ held: true, prompts: ["p1"] }, 2]);
+    manager.setOptions(id, claude("sonnet"), phone);
+    await until(() => seen.turns.length === 1, "the message");
+    expect(modelsOf(monad)).toEqual(["say p1: sonnet"]);
+  });
+
+  test("a mode switched after the vendor died is the one that the next message starts it in, with the model chosen", async () => {
+    const monad = open(newDb());
+    const { manager, seen, vendor } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo", model: "opus" });
+    vendor.die();
+    manager.setOptions(id, claude("sonnet"));
+    expect((await manager.setMode(id, "review")).mode).toBe("review");
+    expect([errorsOf(monad, id), seen.modes, seen.starts.length]).toEqual([[], [], 1]);
+    manager.submit(id, message("p1"));
+    await until(() => seen.turns.length === 1, "the message");
+    expect(seen.starts[1]).toMatchObject({ mode: "review", model: "sonnet" });
   });
 });

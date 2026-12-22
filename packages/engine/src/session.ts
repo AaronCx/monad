@@ -509,8 +509,11 @@ export class SessionManager {
   private readonly dropping = new Set<Promise<void>>();
   /** Set when shutdown begins; from then on no backend starts. */
   private shuttingDown = false;
-  /** Sessions whose mode is being switched: a second switch would take the first one's mode for the one from before. */
-  private readonly switching = new Set<SessionId>();
+  /**
+   * Sessions whose mode is being switched: a second switch would take the first one's mode for the one from before.
+   * `chose` says that a person chose another model or effort meanwhile (setOptions).
+   */
+  private readonly switching = new Map<SessionId, { chose: boolean }>();
   /** Sessions whose close has begun: a message is refused from that moment, not only once the vendor has exited. */
   private readonly closing = new Set<SessionId>();
   private readonly shutdownStartWaitMs: number;
@@ -862,18 +865,24 @@ export class SessionManager {
    * else stopped or replaced it while the switch ran, the switch still fails,
    * and adds no reason of its own to the log.
    *
-   * One at a time: a second switch while one runs is refused.
+   * One at a time: a second switch while one runs is refused. A model or an effort chosen meanwhile holds all the same,
+   * and what it does to a message that waits for one is decided once the switch has ended: until then the mode can
+   * still go back, and in fix mode no such choice sends anything.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
     this.mustGet(id);
     if (this.switching.has(id)) {
       throw new Error(`cannot switch session ${id} to ${mode} while another switch of its mode is running: try again when that one has ended`);
     }
-    this.switching.add(id);
+    const running = { chose: false };
+    this.switching.set(id, running);
     try {
       return await this.switchMode(id, mode);
     } finally {
       this.switching.delete(id);
+      if (running.chose) {
+        this.sendRefused(id);
+      }
     }
   }
 
@@ -885,9 +894,11 @@ export class SessionManager {
     const session = this.live.get(id);
     // A backend still starting read the record before this switch, so wait
     // for it and switch it too rather than let it finish in the old mode.
-    const backend = session?.backendStarting
+    const started = session?.backendStarting
       ? await session.backendStarting.catch(() => undefined)
       : undefined;
+    // One that died takes no mode any more. The next message starts another one, in the mode that is stored here.
+    const backend = started?.ended ? undefined : started;
     const lock = session && backend?.needsReopenFor?.(mode) === true ? session.promptLock : undefined;
     if (lock && !lock.tryAcquire("reopen")) {
       throw new Error(
@@ -1446,8 +1457,18 @@ export class SessionManager {
       ...(by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
     };
     this.appendAndPublish(id, "options_changed", payload, () => this.store.setOptions(id, options));
+    const switching = this.switching.get(id);
+    if (switching) {
+      switching.chose = true;
+    } else {
+      this.sendRefused(id);
+    }
+  }
+
+  /** Another model or effort was chosen: the queue that waits because the vendor refused the last one goes on. */
+  private sendRefused(id: SessionId): void {
     const session = this.live.get(id);
-    if (session?.optionRefused && this.decides(record, false)) {
+    if (session?.optionRefused && this.decides(this.mustGet(id), false)) {
       session.optionRefused = false;
       this.releaseHold(id);
       if (!this.takenOver(id)) {
