@@ -645,7 +645,13 @@ export class SessionManager {
         return undefined;
       }
       const changed = looked.every((each) => each.changed !== undefined) ? looked.at(-1)?.changed : undefined;
-      return changed === undefined ? "nobody allowed this command as it is now" : `a file changed after the yes: ${changed}`;
+      if (changed !== undefined) {
+        return `a file changed after the yes: ${changed}`;
+      }
+      // The same command with something else below it: an earlier one of the run can have written a package.json.
+      const [line] = command.split("\n", 1);
+      const allowedOtherwise = looked.some(({ plan }) => !plan.commands.includes(command) && plan.commands.some((each) => each.split("\n", 1)[0] === line));
+      return allowedOtherwise ? "what decides what it runs, such as a package.json, changed after the yes" : "nobody allowed this command as it is now";
     };
   }
 

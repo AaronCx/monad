@@ -200,6 +200,35 @@ test("what a command that was allowed writes keeps none of the others of its run
   expect([left("build"), left("test"), readFileSync(join(repo, "written.ts"), "utf8")]).toEqual([true, true, "test"]);
 });
 
+test("a command after one of its run that wrote a package.json does not start, and the answer says why", async () => {
+  writeFileSync(join(repo, "make.ts"), 'const fs = require("node:fs");\nfs.mkdirSync("made");\nfs.writeFileSync("made/package.json", "{}");\n');
+  scripts(`${mark("build")} && bun make.ts`);
+  let answer = "";
+  await turn("interactive", "allow-once", async (asks, id) => {
+    await asks(asking());
+    answer = await call(id, FULL);
+  });
+  expect([left("build"), left("test")]).toEqual([true, false]);
+  expect(answer).toContain("monad did not start these, because what decides what it runs, such as a package.json, changed after the yes:\\nbun run test");
+});
+
+test("a run that goes on after its turn starts nothing more, and no file is blamed for that", async () => {
+  const go = join(root, "go");
+  writeFileSync(join(repo, "wait.ts"), `while (!require("node:fs").existsSync(${JSON.stringify(go)})) await Bun.sleep(20);\n`);
+  scripts(`${mark("build")} && bun wait.ts`);
+  let answer: Promise<string> | undefined;
+  await turn("interactive", "allow-once", async (asks, id) => {
+    await asks(asking());
+    answer = call(id, FULL);
+    while (!left("build")) {
+      await Bun.sleep(20);
+    }
+  });
+  writeFileSync(go, "");
+  expect(await answer).toContain("monad did not start these, because nobody allowed this command as it is now");
+  expect(left("test")).toBe(false);
+}, 60_000);
+
 test("what monad writes for itself inside the project is no change of it", async () => {
   mkdirSync(join(root, "monad-home"));
   // The repository is the folder above the session's, which holds monad's own as well.
