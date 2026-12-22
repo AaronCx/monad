@@ -6,11 +6,11 @@ import MonadKit
     public let id: UUID
     public let client: MachineClient
     private let current: @MainActor @Sendable () -> Bool
-    private let onRefusal: @MainActor @Sendable () -> Void
+    private let onRefusal: @MainActor @Sendable (MachineFailure) -> Void
 
     fileprivate init(
         id: UUID, client: MachineClient, current: @escaping @MainActor @Sendable () -> Bool,
-        onRefusal: @escaping @MainActor @Sendable () -> Void
+        onRefusal: @escaping @MainActor @Sendable (MachineFailure) -> Void
     ) {
         self.id = id
         self.client = client.whilePaired(onRefusal: onRefusal, current)
@@ -19,7 +19,7 @@ import MonadKit
     }
 
     public var isCurrent: Bool { current() }
-    public func refused() { if current() { onRefusal() } }
+    public func refused() { if current() { onRefusal(.unpaired) } }
 }
 
 extension AppModel {
@@ -32,7 +32,7 @@ extension AppModel {
             guard let computer, self?.machine(computer.id) === computer else { return false }
             return computer.mixedGeneration == generation && computer.reach != .unpaired && computer.info?.supportsMixedSessions == true
         } onRefusal: { [weak computer] in
-            computer?.refusedPairing()
+            computer?.refusedPairing($0)
         }
     }
 
@@ -49,7 +49,7 @@ extension AppModel {
         let generation = savedMixed.generation
         return MixedAccess(id: generation, client: client) { [weak self] in
             self?.savedMixed.generation == generation && self?.savedMixed.client != nil
-        } onRefusal: { [weak self] in
+        } onRefusal: { [weak self] _ in
             guard let self, savedMixed.reject(generation: generation) else { return }
             closeSavedTransport()
         }

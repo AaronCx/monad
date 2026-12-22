@@ -127,7 +127,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private let transport: any Transport
     private let used = UsedNonces()
     private var stillPaired: (@MainActor @Sendable () -> Bool)?
-    private var onRefusal: (@MainActor @Sendable () -> Void)?
+    /// Called with the failure that ends the pairing.
+    private var onRefusal: (@MainActor @Sendable (MachineFailure) -> Void)?
     private var stillPending: (@MainActor @Sendable () -> Bool)?
     private var stillReviewed: (@MainActor @Sendable () -> Bool)?
     /// Set for a message, a start and a removal, which can go on without the phone. What the computer says of it counts also
@@ -155,7 +156,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// A view can outlive the pairing that opened it, even during a biometric prompt.
     /// Narrow this copy only. A caller cannot remove a check already attached to the client.
     public func whilePaired(
-        onRefusal: (@MainActor @Sendable () -> Void)? = nil, _ current: @escaping @MainActor @Sendable () -> Bool
+        onRefusal: (@MainActor @Sendable (MachineFailure) -> Void)? = nil, _ current: @escaping @MainActor @Sendable () -> Bool
     ) -> Self {
         var copy = self
         let previous = stillPaired
@@ -165,9 +166,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             // A narrower caller (such as a cancelled search) can discard data, but cannot
             // suppress an actual refusal of the underlying pairing.
             let installed = copy.stillPaired
-            copy.onRefusal = {
-                previousRefusal?()
-                if installed?() == true { onRefusal() }
+            copy.onRefusal = { why in
+                previousRefusal?(why)
+                if installed?() == true { onRefusal(why) }
             }
         }
         return copy
@@ -178,7 +179,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private func refuse(_ status: Int, _ body: Data) async throws(MachineFailure) -> Never {
         let failure = MachineFailure.refusal(status, body)
         // While a request carries a token, its 401 is all that a computer says to a phone that it removed.
-        if failure.isRemoval || failure == .unpaired { await onRefusal?() }
+        if failure.isRemoval || failure == .unpaired { await onRefusal?(failure) }
         if !readsReceipt { try await checkPairing() }
         throw failure
     }

@@ -172,6 +172,25 @@ import Testing
         await app.end()
     }
 
+    /// What ends a pairing comes from the client, with its reason. Whoever was removed has no login to look at.
+    @Test(arguments: [MachineFailure.unpaired, .removed]) func anAnswerUnderWayHearsWhyThePairingIsOver(why: MachineFailure) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        await studio.ask(["title": "x", "folder": "/w", "choices": Self.choices], in: studio.tell("Tidy up"))
+        try await eventually("a question") { app.questions.count == 1 }
+        let item = app.questions[0]
+        let path = "POST /sessions/\(item.question.sessionId)/permissions/\(item.question.key)"
+        await between.next(path, .silence)
+        let answering = Task { await machine.answer(item, yes: false) }
+        try await eventually("under way") { await between.count(path) == 1 }
+        machine.refusedPairing(why)
+        #expect(machine.reach == .unpaired)
+        #expect(app.notice == "Could not confirm the answer. \(Words.of(why, "Studio"))")
+        answering.cancel()
+        _ = await answering.value
+        await app.end()
+    }
+
     private func isOff(_ machine: MachineModel) -> Bool { if case .off = machine.reach { true } else { false } }
 
     /// Tailscale names nobody for this phone until somebody signs in there. That is not done in this app, so there is nothing to

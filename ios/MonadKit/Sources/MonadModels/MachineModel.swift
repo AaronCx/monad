@@ -89,7 +89,7 @@ public final class MachineModel: Identifiable {
     /// Requests, including stream reconnects, belong to one uninterrupted pairing.
     public var client: MachineClient {
         let generation = accessGeneration
-        return pairedClient.whilePaired(onRefusal: { [weak self] in self?.refusedPairing() }) { [weak self] in
+        return pairedClient.whilePaired(onRefusal: { [weak self] in self?.refusedPairing($0) }) { [weak self] in
             guard let self else { return false }
             return !ended && reach != .unpaired && generation == accessGeneration
         }
@@ -447,7 +447,8 @@ public final class MachineModel: Identifiable {
         }
     }
 
-    func refusedPairing() { lose(.unpaired) }
+    /// `why`: `unpaired`, or `removed` when the computer itself said so.
+    func refusedPairing(_ why: MachineFailure = .unpaired) { lose(why) }
 
     /// A network change alone cannot restore a refused pairing. Check the machine identity on an explicit retry.
     func retryPairing() async -> Bool {

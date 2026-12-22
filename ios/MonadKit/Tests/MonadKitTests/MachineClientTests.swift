@@ -784,6 +784,22 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(MachineFailure.unreachable(why) != .noMonadd)
     }
 
+    /// Who hears that a pairing is over hears why, also through a narrower view of it. Other refusals are none of that.
+    @MainActor @Test func theEndOfAPairingIsSaidWithItsReason() async throws {
+        final class Heard { var all: [String] = [] }
+        let heard = Heard()
+        func refusal(_ code: String) -> String { #"{"error":{"code":"\#(code)","message":"x"}}"# }
+        let client = try client(Counter((403, refusal("login_refused")), (404, "<html>"), (401, refusal("unauthorized"))))
+            .whilePaired(onRefusal: { heard.all.append("wide \($0)") }) { true }
+            .whilePaired(onRefusal: { heard.all.append("narrow \($0)") }) { true }
+        for _ in 0..<2 {
+            _ = try? await client.projects()
+            #expect(heard.all.isEmpty)
+        }
+        await #expect(throws: MachineFailure.unpaired) { try await client.projects() }
+        #expect(heard.all == ["wide unpaired", "narrow unpaired"])
+    }
+
     @Test func anotherMachineAtTheSameAddressIsNotThisOne() async throws {
         let info = #"{"id":"00000000-0000-4000-8000-000000000000","name":"x","platform":"darwin","version":"1","capabilities":[]}"#
         await #expect(throws: MachineFailure.unpaired) { try await client(Counter((200, info))).machine() }
