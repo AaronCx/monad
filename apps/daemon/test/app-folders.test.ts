@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,6 +88,7 @@ async function setup(host: FolderHost = {}) {
     store,
     env,
     idleEndMs: 0,
+    shutdownStartWaitMs: 100,
     createBackend: async ({ model }) => {
       await gate.wait;
       if (model === "refused-by-vendor") {
@@ -472,6 +473,31 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
       expect(refusal(await s.start(folder, `link-${made}`))).toEqual([409, "folder_changed"]);
       expect((await s.start(folder, `again-${made}`)).status).toBe(200);
     }
+  });
+
+  test.each(["comes", "fails"])("a start that outlasts the close of its session does nothing to the one that the computer opened again: its agent %s", async (how) => {
+    const log = spyOn(console, "error").mockImplementation(() => {}); // The close says that it goes on without it.
+    cleanups.push(() => log.mockRestore());
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    s.gate.wait = promise;
+    const pending = s.start({ folder: { areaId, path: ["github", "app"] } }, "outlasts");
+    await waitFor(() => s.manager.list().length === 1, "the session's record");
+    const id = s.manager.list()[0]?.id as string;
+    expect((await s.phone.send("POST", `/app/v1/sessions/${id}/close`, { body: {} })).json.state).toBe("closed");
+    s.gate.wait = undefined;
+    s.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "from the computer" }] }).catch(() => {});
+    await waitFor(() => s.got.length === 1, "the computer's turn");
+    expect((await s.say(id, "waits")).json.state).toBe("queued");
+    const all = () => [s.store.replay(id), s.manager.queue(id), s.manager.activeBackends().length, s.got];
+    const before = structuredClone(all());
+    how === "comes" ? resolve() : reject(new Error("the vendor did not start"));
+    expect(refusal(await pending)).toEqual([409, "session_closed"]);
+    expect([s.store.get(id)?.status, all()]).toEqual(["running", before]);
+    // Kept against the message's id, and still nothing for the session that is open.
+    expect(refusal(await s.start({ folder: { areaId, path: ["github", "app"] } }, "outlasts"))).toEqual([409, "session_closed"]);
+    expect(all()).toEqual(before);
   });
 
   test("a session that a phone may write to no more once an agent started for a later message gets none, and the message waits", async () => {
