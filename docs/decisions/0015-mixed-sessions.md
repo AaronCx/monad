@@ -59,7 +59,7 @@ either.
   `--stdin`, running the command is the consent, as for every other command of the owner's. Sharing an answer still
   needs a grant bound to that destination, text and turn.
 - A preview lives five minutes, a grant 30 seconds, both in memory and both once. A new turn, a cancel, a removed or
-  re-registered project, a revoked phone or a new token, and a restart end them.
+  re-registered project, a revoked phone, and a restart end them.
 - The person sees which destination, model and role gave each answer, in the transcript and in the receipt.
 
 ## Subscriptions
