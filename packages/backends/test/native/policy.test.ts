@@ -129,12 +129,12 @@ describe("edit_file and write_file", () => {
 });
 
 describe("the checks", () => {
-  test("are allowed in every mode, but for a run in an interactive session, which is asked about", async () => {
+  test("are allowed in every mode, but for a run in an interactive or a fix session, which is asked about", async () => {
     const session = prepared();
     session.ctx.checks = async (name) => ({ ok: true, text: `${name} ran` });
     for (const mode of MODES) {
       for (const name of ["run_checks", "list_checks", "check_config"]) {
-        const by = mode === "interactive" && name === "run_checks" ? "human" : `policy:${mode}`;
+        const by = mode !== "review" && name === "run_checks" ? "human" : `policy:${mode}`;
         expect(await run(session, mode, name, {})).toMatchObject({ by, text: `${name} ran` });
       }
     }
