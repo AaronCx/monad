@@ -11,8 +11,12 @@ import {
   sha256Hex,
 } from "@aaroncx/protocol";
 import { type MadeCard, questionCard } from "./card.ts";
+import { DeviceLimiter } from "./limiter.ts";
 import type { NonceBook } from "./nonces.ts";
 import { no, type Outcome, ok } from "./writing.ts";
+
+/** Rows of one device within a minute about answers that were refused before they were read: a token alone can send those. */
+const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
 
 export interface AppQuestionsOptions {
   manager: SessionManager;
@@ -30,6 +34,9 @@ export interface AppQuestionsOptions {
 export class AppQuestions {
   /** The card of every open question that was read, for as long as it is open: reading it again costs nothing. */
   private readonly cards = new WeakMap<OpenQuestion, MadeCard>();
+  /** The words that went with a denial, by their SHA-256, for as long as the question is remembered. */
+  private readonly words = new WeakMap<SettledQuestion, string>();
+  private readonly refusals = new DeviceLimiter(REFUSALS_IN_AUDIT_PER_MINUTE);
 
   constructor(private readonly options: AppQuestionsOptions) {}
 
@@ -78,12 +85,20 @@ export class AppQuestions {
     return (manager.question(key) ?? manager.settledQuestion(key))?.sessionId === sessionId;
   }
 
+  /** An answer that never got as far as `answer`: its question, its number, its signature or its body would not do. */
+  refused(device: DeviceRecord, sessionId: string, key: string, why: AppErrorCode): void {
+    if (this.refusals.take(device.id)) {
+      this.options.devices.audit("answer_refused", { deviceId: device.id, detail: { sessionId, question: key, why } });
+    }
+  }
+
   /**
    * POST /app/v1/sessions/:id/permissions/:key, once the dispatcher has verified the signature and its number. All
    * of it runs in one step: what is checked here is what is answered.
    */
   answer(device: DeviceRecord, sessionId: SessionId, key: string, answer: Answer): Outcome<AnswerReceipt> {
     const { manager, projects, devices } = this.options;
+    const note = answer.note ?? undefined;
     const refuse = (why: AppErrorCode) => {
       devices.audit("answer_refused", { deviceId: device.id, detail: { sessionId, question: key, why } });
       return no<AnswerReceipt>(why);
@@ -91,8 +106,9 @@ export class AppQuestions {
     const late = (settled: SettledQuestion) => {
       const mine = settled.by?.kind === "device" && settled.by.deviceId === device.id;
       devices.audit("answer_refused", { deviceId: device.id, detail: { sessionId, question: key, why: "settled" } });
-      // A phone that lost the answer to its answer hears that it counted.
-      return ok<AnswerReceipt>({ accepted: mine && settled.optionId === answer.choiceId, by: mine ? "this" : settledBy(settled) });
+      // A phone that lost the answer to its answer hears that it counted, if all of this one did, its words too.
+      const counted = mine && settled.optionId === answer.choiceId && (note === undefined || this.words.get(settled) === sha256Hex(note));
+      return ok<AnswerReceipt>({ accepted: counted, by: mine ? "this" : settledBy(settled) });
     };
 
     const settled = manager.settledQuestion(key);
@@ -122,12 +138,15 @@ export class AppQuestions {
     if (choice.kind !== "reject_once" && (choice.kind !== "allow_once" || card.cut === true || card.missing !== undefined)) {
       return refuse("needs_computer");
     }
-    const note = answer.note ?? undefined;
     if (note !== undefined && choice.kind !== "reject_once") {
       return refuse("invalid_request");
     }
+    // Before the denial, so that the person can say it without words, or later.
+    if (note !== undefined && manager.isClosing(sessionId)) {
+      return refuse("session_closed");
+    }
     if (note !== undefined && manager.queue(sessionId).prompts.length >= QUEUE_MAX) {
-      return refuse("queue_full"); // Before the denial, so that the person can say it without words, or later.
+      return refuse("queue_full");
     }
 
     // On record before it counts: an answer that no audit has is not given.
@@ -149,7 +168,17 @@ export class AppQuestions {
       // A message of this device with an id of its own, that nobody can have used before. It goes once, because the
       // question is settled once, and the same request again never gets here.
       const promptId = `note-${randomUUID()}`;
-      const { state } = manager.submit(sessionId, { promptId, text: note, deviceId: device.id, signed: true, withDenial: true });
+      let state: string;
+      try {
+        ({ state } = manager.submit(sessionId, { promptId, text: note, deviceId: device.id, signed: true, withDenial: true }));
+      } catch (error) {
+        refuse("internal"); // The denial stands and its words went nowhere, which the phone must not take for all of it.
+        throw error;
+      }
+      const denied = manager.settledQuestion(key);
+      if (denied) {
+        this.words.set(denied, sha256Hex(note));
+      }
       devices.audit("prompt_sent", { deviceId: device.id, detail: { sessionId, promptId, state, question: key } });
     }
     return ok<AnswerReceipt>({ accepted: true, by: "this" });

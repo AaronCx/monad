@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DeviceRecord, DeviceStore } from "@aaroncx/engine";
 import {
+  type AnswerReceipt,
   AnswerSchema,
   APP_CAPABILITIES,
   type AppErrorCode,
@@ -220,8 +221,8 @@ export function readQuery(raw: string): Record<string, string> | undefined {
   return query;
 }
 
-/** A JSON body of the right type and shape, or an answer already sent. */
-export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
+/** A JSON body of the right type and shape; undefined for any other. */
+function readJson<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
   const type = ctx.req.headers["content-type"] ?? "";
   let json: unknown;
   try {
@@ -230,11 +231,16 @@ export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefine
     json = undefined;
   }
   const parsed = schema.safeParse(json);
-  if (!parsed.success || parsed.data === undefined) {
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** A JSON body of the right type and shape, or an answer already sent. */
+export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
+  const body = readJson(ctx, schema);
+  if (body === undefined) {
     sendError(ctx.res, "invalid_request");
-    return undefined;
   }
-  return parsed.data;
+  return body;
 }
 
 function device(ctx: RouteContext): DeviceRecord {
@@ -533,14 +539,27 @@ export const APP_ROUTES: readonly AppRoute[] = [
     // A denial can carry a message.
     bodyLimitBytes: WRITE_BODY_LIMIT_BYTES,
     handle(ctx) {
-      const body = parseBody(ctx, AnswerSchema);
+      const { questions } = ctx.services;
+      const [from, id, key] = [device(ctx), param(ctx, "id"), param(ctx, "key")];
+      // Whatever it is answered is kept with its number, for the same request again: a refusal and a failure too.
+      const reply = (made: KeptReply) => {
+        ctx.keepReply?.(made);
+        sendJson(ctx.res, made.status, made.body);
+      };
+      const body = readJson(ctx, AnswerSchema);
       if (!body) {
+        questions.refused(from, id, key, "invalid_request");
+        reply(errorBody("invalid_request"));
         return;
       }
-      const outcome = ctx.services.questions.answer(device(ctx), param(ctx, "id"), param(ctx, "key"), body);
-      const reply: KeptReply = outcome.ok ? { status: 200, body: outcome.value } : errorBody(outcome.code);
-      ctx.keepReply?.(reply);
-      sendJson(ctx.res, reply.status, reply.body);
+      let outcome: Outcome<AnswerReceipt>;
+      try {
+        outcome = questions.answer(from, id, key, body);
+      } catch (error) {
+        reply(errorBody("internal"));
+        throw error;
+      }
+      reply(outcome.ok ? { status: 200, body: outcome.value } : errorBody(outcome.code));
     },
   },
 ];

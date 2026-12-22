@@ -1422,6 +1422,11 @@ export class SessionManager {
     }
   }
 
+  /** Whether a session is being closed: it takes no message any more, though its vendor may still ask while it exits. */
+  isClosing(id: SessionId): boolean {
+    return this.closing.has(id);
+  }
+
   /** A turn is over: the session is idle, unless it was closed meanwhile, which a turn's end never undoes. */
   private turnOver(id: SessionId): void {
     if (this.store.get(id)?.status !== "closed") {

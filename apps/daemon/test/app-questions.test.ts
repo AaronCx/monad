@@ -41,6 +41,8 @@ class Backend implements SessionBackend {
   prompts: string[] = [];
   turns: Array<(stopReason: PromptResponse["stopReason"]) => void> = [];
   asked = 0;
+  /** What its process waits for before it exits. */
+  exits: Promise<void> = Promise.resolve();
   constructor(readonly hooks: BackendHooks) {}
   prompt({ prompt }: PromptRequest): Promise<PromptResponse> {
     this.prompts.push(prompt[0]?.type === "text" ? prompt[0].text : "");
@@ -49,7 +51,9 @@ class Backend implements SessionBackend {
   async cancel(): Promise<void> {
     this.turns.at(-1)?.("cancelled");
   }
-  async close(): Promise<void> {}
+  close(): Promise<void> {
+    return this.exits;
+  }
   /** A question as Claude asks one about a command. */
   ask(command: string, more: Partial<RequestPermissionRequest["toolCall"]> = {}, signal?: AbortSignal): Promise<RequestPermissionResponse> {
     this.asked += 1;
@@ -641,6 +645,47 @@ describe("what does not count as an answer", () => {
     expect(audit().map(({ kind, detail }) => [kind, detail?.why])).toEqual([["question_answered", undefined], ["answer_refused", "internal"]]);
   });
 
+  test("the same request again gets the refusal it got, for a body that is no answer and for a failure in monad too", async () => {
+    const { store, backend, phone, resolved } = await setup();
+    void backend.ask("make");
+    const question = (await questions(phone))[0] as Question;
+    for (let round = 0; round < 2; round += 1) {
+      expect(refusal(await answer(phone, question, "no", { note: "" }))).toEqual([400, "invalid_request"]);
+    }
+    const again = (await questions(phone))[0] as Question;
+    const append = store.append.bind(store);
+    store.append = (() => {
+      store.append = append;
+      throw new Error("disk full");
+    }) as typeof store.append;
+    for (let round = 0; round < 2; round += 1) {
+      expect(refusal(await answer(phone, again, "yes"))).toEqual([500, "internal"]);
+    }
+    expect(resolved()).toEqual([]);
+  });
+
+  test("one that is refused before it is read is in the audit too, so many a minute", async () => {
+    const { door, backend, phone, id, audit } = await setup();
+    const tablet = await pair(door, "Tablet");
+    void backend.ask("make");
+    const question = (await questions(phone))[0] as Question;
+    const gone = { ...question, key: crypto.randomUUID() };
+    expect(refusal(await answer(phone, question, "always"))).toEqual([403, "always_refused"]);
+    expect(refusal(await answer(phone, question, "yes"))).toEqual([401, "nonce_refused"]);
+    expect(refusal(await answer(phone, question, "yes", {}, { signOverrides: { body: "{}" } }))).toEqual([401, "signature_invalid"]);
+    expect(refusal(await answer(phone, gone, "yes"))).toEqual([410, "question_gone"]);
+    expect(refusal(await answer(phone, (await questions(phone))[0] as Question, "no", { note: 1 }))).toEqual([400, "invalid_request"]);
+    const row = (why: string, key = question.key) => ({ kind: "answer_refused", deviceId: phone.deviceId, detail: { sessionId: id, question: key, why } });
+    expect(audit()).toMatchObject([row("always_refused"), row("nonce_refused"), row("signature_invalid"), row("question_gone", gone.key), row("invalid_request")]);
+    // Whoever has the token alone cannot fill the disk with them, nor another device's share.
+    for (let index = 0; index < 12; index += 1) {
+      expect(refusal(await answer(phone, gone, "yes"))).toEqual([410, "question_gone"]);
+    }
+    expect(audit()).toHaveLength(11);
+    await answer(tablet, gone, "yes");
+    expect(audit().at(-1)).toMatchObject({ deviceId: tablet.deviceId, detail: { why: "question_gone" } });
+  });
+
   test("an answer to one that is over hears by whom, also that nobody did", async () => {
     const { manager, id, backend, phone } = await setup();
     const agent = new AbortController();
@@ -689,6 +734,62 @@ describe("a denial with words", () => {
     expect(audit()).toMatchObject([
       { deviceId: phone.deviceId, detail: { sessionId: id, question: question.key, requestSeq: question.seq, choice: "no", kind: "reject_once", cardSha256: sha256Hex(question.card) } },
     ]);
+  });
+
+  test("never says that words counted which went nowhere: a second no with words, after one without or with others", async () => {
+    const { manager, id, backend, phone, resolved } = await setup();
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
+    await waitFor(() => backend.turns.length === 1, "the turn");
+    const seen = async () => (await questions(phone)).at(-1) as Question;
+    const texts = () => manager.queue(id).prompts.map(({ text }) => text);
+
+    void backend.ask("one");
+    const [silent, spoken] = [await seen(), await seen()];
+    expect((await answer(phone, silent, "no")).json).toEqual({ accepted: true, by: "this" });
+    expect((await answer(phone, spoken, "no", { note: "use the trash" })).json).toEqual({ accepted: false, by: "this" });
+    expect(texts()).toEqual([]);
+
+    void backend.ask("two");
+    const [first, same, none, other] = [await seen(), await seen(), await seen(), await seen()];
+    expect((await answer(phone, first, "no", { note: "use the trash" })).json).toEqual({ accepted: true, by: "this" });
+    expect((await answer(phone, same, "no", { note: "use the trash" })).json).toEqual({ accepted: true, by: "this" });
+    expect((await answer(phone, none, "no")).json).toEqual({ accepted: true, by: "this" });
+    expect((await answer(phone, other, "no", { note: "or do not" })).json).toEqual({ accepted: false, by: "this" });
+    expect([texts(), resolved().length]).toEqual([["use the trash"], 2]);
+  });
+
+  test("is refused whole while the session closes, when no message is taken any more; without words it counts", async () => {
+    const { manager, id, backend, phone, resolved } = await setup();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    backend.exits = promise;
+    cleanups.push(resolve);
+    const closed = manager.close(id);
+    const outcome = backend.ask("one more");
+    expect(refusal(await answer(phone, (await questions(phone))[0] as Question, "no", { note: "stop" }))).toEqual([409, "session_closed"]);
+    expect(resolved()).toEqual([]);
+    expect((await answer(phone, (await questions(phone))[0] as Question, "no")).json).toEqual({ accepted: true, by: "this" });
+    expect(await outcome).toEqual(NO);
+    resolve();
+    await closed;
+    expect(manager.queue(id).prompts).toEqual([]);
+  });
+
+  test("whose words cannot be written down is no success, and the audit says so", async () => {
+    const { manager, id, store, backend, phone, resolved, audit } = await setup();
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
+    await waitFor(() => backend.turns.length === 1, "the turn");
+    void backend.ask("one");
+    const [first, second] = [(await questions(phone))[0] as Question, (await questions(phone))[0] as Question];
+    const { enqueue } = store.writing;
+    store.writing.enqueue = () => {
+      throw new Error("disk full");
+    };
+    expect(refusal(await answer(phone, first, "no", { note: "use the trash" }))).toEqual([500, "internal"]);
+    store.writing.enqueue = enqueue;
+    // The denial itself is on record; its words are said not to have gone.
+    expect((await answer(phone, second, "no", { note: "use the trash" })).json).toEqual({ accepted: false, by: "this" });
+    expect([resolved().length, manager.queue(id).prompts]).toEqual([1, []]);
+    expect(audit().map(({ kind, detail }) => [kind, detail?.why])).toEqual([["question_answered", undefined], ["answer_refused", "internal"], ["answer_refused", "settled"]]);
   });
 
   test("is refused whole when no more messages fit, so the person knows", async () => {

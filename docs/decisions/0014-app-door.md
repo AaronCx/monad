@@ -640,7 +640,7 @@ command call without its command, an edit, a deletion or a move that does not sa
 the agent's word for them. It also says what monad could not read. The ACP SDK leaves out an entry of a tool call's
 content or places that it does not know, and an unknown kind, without a word, so `acp-client.ts` counts what a permission
 request holds before the SDK reads it, and puts what is gone into its `_meta["monad.sh/unread"]`, in the log too.
-Neither can be allowed from a phone; both can be denied.
+A card that was cut, or that says `missing`, cannot be allowed from a phone, and can be denied.
 
 **The numbers.** The nonce of a question (`NonceBook`) is bound to the device, to that question and, through the signed
 text, to the machine. It lives 15 minutes, because a person reads first, and is spent by any use. No other number
@@ -657,25 +657,30 @@ holds the choice, the SHA-256 of the card and the note. In this order, in one st
    restart of monadd that is every question from before.
 2. The signature (401 `signature_invalid`), and its number (401 `nonce_refused`), which is told apart, so that the
    phone shows the question again rather than asking for a second fingerprint over the same number.
-3. Settled already: 200 with `{"accepted": false, "by"}`. `accepted` is true when it was this device, with this choice.
+3. Settled already: 200 with `{"accepted": false, "by"}`. `accepted` is true when it was this device, with this choice
+   and with these words, if it carries any: a denial whose words went nowhere is never said to have counted.
 4. `Projects.writable`, asked now: 403 `not_writable`.
 5. The SHA-256 is compared with that of the card of the question that waits: another one is 409 `card_changed`.
 6. The choice: not on the card, or an id that names two: 400 `choice_unknown`. Of a kind "always": 403
    `always_refused`. A yes to a card that is cut or lacks something, or a kind monad does not know: 403
-   `needs_computer`. A note with a yes: 400 `invalid_request`.
+   `needs_computer`. A note with a yes: 400 `invalid_request`. A note that cannot become a message, because 20 wait
+   (409 `queue_full`) or the session is being closed (409 `session_closed`): the whole answer is refused.
 7. The audit (`question_answered`: device, session, question, its number in the log, choice, kind, the card's hash),
-   then the policy. An answer that changed nothing is in the audit too (`answer_refused`, with why).
+   then the policy. An answer that changed nothing is in the audit too (`answer_refused`, with why). Those refused in
+   steps 1 and 2, or for a body that is no answer, get at most ten rows a minute for a device, because a token alone can
+   send them.
 
 The answer is `{"accepted": true, "by": "this"}`. The same signed request again, its number and signature the same,
-gets the answer it got, a refusal included, and does nothing: the reply is kept with the spent number for 15 minutes,
-at most 32 for a device. A revoked device gets 401 before any of this, also when it was revoked while its answer was
+gets the answer it got, a refusal or a failure included, and does nothing: the reply is kept with the spent number for
+15 minutes, at most 32 for a device. A revoked device gets 401 before any of this, also when it was revoked while its answer was
 on its way.
 
 **A denial with words.** The note goes to the session as a message of that device, as if it had sent it signed: with an
 id of its own, exactly once, behind the messages that wait already, also in fix mode. An agent can end its turn over a
 denial (`claude-agent-acp` does for a plan), and a turn that ends so holds the queue; not after a denial with words,
-which are the person's decision about how to go on. A cancel after it still holds. When 20 messages wait already, the
-whole answer is refused (`queue_full`), so that the person knows before anything is denied.
+which are the person's decision about how to go on. A cancel after it still holds. When its words could not go, the whole
+answer is refused (step 6), so that the person knows before anything is denied, and can deny without them. If monad
+fails to write them down after the denial, the answer is 500, and the audit has both.
 
 **The machine stream** says `question` with a `Question` as one is asked, `question-settled` with `{"key", "by"}` as it is
 settled, and every open question when a stream opens, after `hello`, the sessions and the queues. Those that were

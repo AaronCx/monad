@@ -198,15 +198,22 @@ export function createAppServer(options: AppServerOptions): AppServer {
     }
     let keepReply: ((reply: KeptReply) => void) | undefined;
     if (route.auth === "device+signature-on-question") {
+      const { id = "", key = "" } = matched?.params ?? {};
+      const refuseAnswer = (code: AppErrorCode) => {
+        if (device) {
+          services.questions.refused(device, id, key, code);
+        }
+        sendError(res, code);
+      };
       const question = device && route.questionOf?.(matched?.params ?? {}, services);
       if (!device || question === undefined) {
-        sendError(res, "question_gone");
+        refuseAnswer("question_gone");
         return;
       }
       const signed = { method: req.method ?? "", target, rawHeaders: req.rawHeaders, body };
       const verdict = verifySignedAnswer(signed, { machineId, subjectId: device.id, publicKey: device.publicKey }, services.nonces, question);
       if ("refused" in verdict) {
-        sendError(res, verdict.refused);
+        refuseAnswer(verdict.refused);
         return;
       }
       if ("again" in verdict) {
