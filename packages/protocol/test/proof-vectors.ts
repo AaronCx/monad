@@ -762,7 +762,7 @@ export function proofVectors(sign: Signer) {
       ["a retry behind it", first.replace("}\n\n", "}\nretry: 1\n\n"), "it has two lines, event and data"],
       ["CR LF", first.replaceAll("\n", "\r\n"), "a line ends with one line feed"],
       ["no space behind the colon", first.replace("data: ", "data:"), "it is these bytes and no others"],
-      ["a fourth field", first.replace("}", ',"note":"x"}'), "its data has three fields"],
+      ["a fourth field", `event: proof\ndata: ${JSON.stringify({ door: DOOR, answer: ANSWER_NUMBER, proof: streamProof, note: "x" })}\n\n`, "its data has three fields"],
       ["two fields", first.replace(`"answer":"${ANSWER_NUMBER}",`, ""), "its data has three fields"],
       ["another order", `event: proof\ndata: ${JSON.stringify({ answer: ANSWER_NUMBER, door: DOOR, proof: streamProof })}\n\n`, "the order is door, answer, proof"],
       ["white space in the data", first.replace(json, json.replaceAll(":", ": ")), "it is these bytes and no others"],
