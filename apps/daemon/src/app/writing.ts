@@ -408,10 +408,12 @@ export class AppWriting {
     if (!record) {
       return no("not_found");
     }
-    if (record.status === "closed") {
-      return this.summary(id); // Nothing runs there, and a cancel must not make it look open again.
+    if (record.status === "closed" && !this.options.manager.inTurn(id)) {
+      return this.summary(id); // Nothing runs there. Another monadd can close a session whose turn runs here.
     }
-    if (!this.options.projects.writable(record).writable) {
+    // Such a turn can be stopped where the phone could write before the close, which is no reason to let it run on.
+    const open = record.status === "closed" ? { ...record, status: "running" as const } : record;
+    if (!this.options.projects.writable(open).writable) {
       return no("not_writable");
     }
     if (!this.cancels.take(device.id)) {

@@ -19,7 +19,8 @@ import {
   sha256Hex,
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
-import { AppDoor } from "../src/app/door.ts";
+import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
+import { createAppMixedRoutes } from "../src/app/mixed.ts";
 import { type PhoneEventStream, type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/test-phone.ts";
 import { waitFor } from "./helpers.ts";
 
@@ -81,7 +82,7 @@ afterEach(async () => {
   cleanups = [];
 });
 
-function openDoor(home: string) {
+function openDoor(home: string, mixed?: AppDoorOptions["mixed"]) {
   const env = { ...process.env, MONAD_HOME: home };
   const store = new SessionStore({ dbPath: join(home, "monad.db") });
   const backends = new Map<string, Backend>();
@@ -106,6 +107,7 @@ function openDoor(home: string) {
     version: "0.0.0-test",
     keepaliveMs: 60_000,
     machineFeedIntervalMs: 20,
+    mixed,
     log: () => {},
   });
   let closed = false;
@@ -122,7 +124,7 @@ function openDoor(home: string) {
 }
 
 /** A monadd in this process, a registered folder, a session in it, and a phone. */
-async function setup() {
+async function setup(mixed?: AppDoorOptions["mixed"]) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-questions-")));
   cleanups.push(() => removeDir(root));
   const home = join(root, "home");
@@ -130,7 +132,7 @@ async function setup() {
   mkdirSync(home);
   mkdirSync(join(cwd, ".git"), { recursive: true });
   writeAppConfig({ machineId: crypto.randomUUID(), address: `https://${HOST}` }, join(home, "app.json"));
-  const s = openDoor(home);
+  const s = openDoor(home, mixed);
   const project = s.door.projects.add(cwd);
   const { id } = await s.manager.create({ cwd });
   const backend = s.backends.get(id) as Backend;
@@ -511,6 +513,23 @@ describe("what does not count as an answer", () => {
     expect((await answer(phone, one, "yes")).json).toEqual({ accepted: true, by: "this" });
   });
 
+  test("beside the opt-in routes of mixed sessions: the number of a question signs none of theirs, and none of theirs answers", async () => {
+    const started: string[] = [];
+    const sessions = { start: (device: string) => ({ id: started.push(device) && crypto.randomUUID() }) };
+    const { backend, phone, resolved } = await setup({ routes: createAppMixedRoutes(() => sessions as never, () => []), revoke: () => {} });
+    expect((await phone.machine()).json.capabilities).toEqual(expect.arrayContaining(["questions-v1", "mixed-v1"]));
+    const outcome = backend.ask("make");
+    const question = (await questions(phone))[0] as Question;
+    const start = (nonce: string) => phone.send("POST", "/app/v1/mixed", { body: {}, nonce });
+    expect(refusal(await start(question.nonce))).toEqual([401, "signature_invalid"]);
+    expect(refusal(await answer(phone, question, "yes", {}, { nonce: await phone.challenge() }))).toEqual([401, "nonce_refused"]);
+    expect([started, resolved()]).toEqual([[], []]);
+    expect((await start(await phone.challenge())).status).toBe(201);
+    // Any use spends a number, a wrong one too: the phone lists again.
+    expect((await answer(phone, (await questions(phone))[0] as Question, "yes")).json).toEqual({ accepted: true, by: "this" });
+    expect([started, await outcome]).toEqual([[phone.deviceId as string], YES]);
+  });
+
   test("the same signed request again: the same answer, and nothing happens twice; after a restart it is refused", async () => {
     const s = await setup();
     const { manager, id, backend, phone, resolved } = s;
@@ -845,5 +864,31 @@ describe("a cancel from a phone", () => {
       expect((await cancel()).status).toBe(200);
     }
     expect(refusal(await cancel())).toEqual([429, "too_many_cancels"]);
+  });
+
+  test("stops a turn that runs here in a session that another monadd closed, and its question, where the phone could write", async () => {
+    const { door, manager, project, id, home, backend, phone, resolved } = await setup();
+    const tablet = await pair(door, "Tablet");
+    const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
+    await waitFor(() => backend.turns.length === 1, "the turn");
+    const outcome = backend.ask("make");
+    const store = new SessionStore({ dbPath: join(home, "monad.db") });
+    try {
+      await new SessionManager({ store, env: { ...process.env, MONAD_HOME: home }, pid: 5151, createBackend: () => new Backend({} as BackendHooks) }).close(id);
+    } finally {
+      store.close();
+    }
+    // It still waits here and is listed, but the session takes no answer from a phone any more.
+    expect(refusal(await answer(phone, (await questions(phone))[0] as Question, "yes"))).toEqual([409, "session_closed"]);
+    expect(resolved()).toEqual([]);
+    const cancel = (by: TestPhone) => by.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} });
+    // The folder still decides: off the list, the turn is not a phone's to stop.
+    door.projects.remove(project.id);
+    expect(refusal(await cancel(tablet))).toEqual([403, "not_writable"]);
+    door.projects.add(project.path);
+    expect((await cancel(phone)).json).toMatchObject({ state: "closed", openQuestions: 0 });
+    expect([await outcome, (await turn).stopReason]).toEqual([CANCELLED, "cancelled"]);
+    expect(resolved()).toMatchObject([{ by: "Pocket", deviceId: phone.deviceId, message: "cancelled" }]);
+    expect(manager.get(id)?.status).toBe("closed");
   });
 });

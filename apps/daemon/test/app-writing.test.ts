@@ -421,6 +421,28 @@ describe("a message", () => {
     expect(JSON.stringify(s.door.devices.auditLog())).toContain("session_cancelled");
   });
 
+  test("cancel reaches a turn here also after another monadd closed its session, and a closed one without a turn stays as it is", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const id = await chatSession(s, phone);
+    await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: "run", text: "long" } });
+    const backend = s.backends.get(id) as Backend;
+    const running = backend.turns.length;
+    const store = new SessionStore({ dbPath: join(s.home, "monad.db") });
+    try {
+      await new SessionManager({ store, env: s.env, pid: 5151, createBackend: () => new Backend({} as BackendHooks) }).close(id);
+    } finally {
+      store.close();
+    }
+    const cancel = () => phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} });
+    const cancels = () => s.door.devices.auditLog().filter(({ kind }) => String(kind) === "session_cancelled").length;
+    expect((await cancel()).json.state).toBe("closed");
+    expect([running, backend.cancels, cancels()]).toEqual([2, 1, 1]);
+    await waitFor(() => !s.manager.inTurn(id), "the cancelled turn");
+    expect((await cancel()).json.state).toBe("closed");
+    expect([backend.cancels, cancels()]).toEqual([1, 1]);
+  });
+
   test("cancel with a queue holds it; taking one back and close; the machine stream tells the queue", async () => {
     const s = setup();
     const phone = await pairedPhone(s);

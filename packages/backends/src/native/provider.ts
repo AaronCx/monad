@@ -1,14 +1,12 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createOpenAI } from "@ai-sdk/openai";
+import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenAI, type OpenAILanguageModelChatOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
   type BackendSpec,
   isLoopbackUrl,
-  MixedNameSchema,
-  MixedScopeSchema,
   NATIVE_PROVIDERS,
   NativeProviderSchema,
   parseBackendId,
@@ -28,11 +26,46 @@ const ProviderEntry = z.strictObject({
   apiKey: z.string().min(1).optional(),
   baseURL: z.string().refine((url) => safeBaseUrl(url) !== undefined).optional(),
 });
+/** An option's name without case, "_" and "-": the SDKs write maxTokens, the wire max_tokens, and some servers read "Model". */
+export const optionName = (name: string) => name.replace(/[_-]/g, "").toLowerCase();
+/**
+ * What monad writes into a request itself. openai-compatible spreads the options over the body, so one of these would
+ * send other text, or ask another model, than the session or the preview shows.
+ */
+const OWN_FIELDS = new Set([
+  "model", "messages", "input", "prompt", "system", "instructions", "tools", "toolchoice", "functions", "functioncall",
+  "stream", "streamoptions", "maxtokens", "maxcompletiontokens", "maxoutputtokens",
+]);
+const isOwnField = (name: PropertyKey) => typeof name === "string" && OWN_FIELDS.has(optionName(name));
+/**
+ * The options that the SDK of a provider takes. It leaves out any other without a word, so one under its wire name
+ * (inference_geo) or for a gateway behind that provider does nothing. The type check keeps the lists whole.
+ */
+const SDK_OPTIONS = {
+  openai: {
+    logitBias: true, logprobs: true, parallelToolCalls: true, user: true, reasoningEffort: true,
+    maxCompletionTokens: true, store: true, metadata: true, prediction: true, serviceTier: true,
+    strictJsonSchema: true, textVerbosity: true, promptCacheKey: true, promptCacheOptions: true,
+    promptCacheRetention: true, safetyIdentifier: true, systemMessageMode: true, forceReasoning: true,
+  } satisfies Record<keyof OpenAILanguageModelChatOptions, true>,
+  anthropic: {
+    thread: true, sendReasoning: true, includePings: true, midConversationSystemMessages: true,
+    structuredOutputMode: true, thinking: true, disableParallelToolUse: true, cacheControl: true, metadata: true,
+    mcpServers: true, container: true, toolStreaming: true, effort: true, taskBudget: true, speed: true,
+    serviceTier: true, inferenceGeo: true, fallbacks: true, anthropicBeta: true, safeguards: true, compaction: true,
+    contextManagement: true,
+  } satisfies Record<keyof AnthropicLanguageModelOptions, true>,
+};
 const ModelEntry = z.strictObject({
   contextWindow: z.int().positive().optional(),
   maxOutputTokens: z.int().positive().optional(),
   /** Passed to the provider as they are; openai-compatible puts them in the request body. */
-  providerOptions: z.record(z.string(), z.json()).optional(),
+  providerOptions: z.record(z.string(), z.json()).superRefine((options, ctx) => {
+    for (const name of Object.keys(options).filter(isOwnField)) {
+      const why = optionName(name).startsWith("max") ? "use the model's maxOutputTokens" : "monad sets this itself";
+      ctx.addIssue({ code: "custom", path: [name], params: { why } });
+    }
+  }).optional(),
 });
 const LoopEntry = z.strictObject({
   maxSteps: z.int().min(1).max(1000).optional(),
@@ -44,10 +77,8 @@ const ProvidersFileSchema = z.strictObject({
   /** By "<provider>/<model>". */
   models: z.record(z.string(), ModelEntry).optional(),
   loop: LoopEntry.optional(),
-  mixedModels: z.record(MixedNameSchema, z.union([
-    z.string().max(512),
-    z.strictObject({ backend: z.string().max(512), scope: MixedScopeSchema }),
-  ])).optional(),
+  /** Judged alias by alias in mixed.ts: a mistake there never stops an ordinary session. */
+  mixedModels: z.unknown().optional(),
 });
 export type ProvidersConfig = z.infer<typeof ProvidersFileSchema>;
 /** The names an error may quote. Any other was typed by the user, who may have put a key there. */
@@ -72,8 +103,10 @@ export function loadProvidersConfig(env: Env, fstat: typeof fstatSync = fstatSyn
     const posix = process.platform !== "win32"; // win32 has no mode bits: the user profile is the boundary.
     const { data, error } = ProvidersFileSchema.safeParse(parseJson(readFileSync(fd, "utf8"), path));
     if (error) {
-      const where = (at: PropertyKey[]) => at.map((name) => (QUOTABLE.has(name) ? name : "<name>")).join(".");
-      const issues = error.issues.map(({ path: at, code }) => `${where(at) || "the top level"} (${code})`);
+      const quotable = (name: PropertyKey) => QUOTABLE.has(name) || isOwnField(name);
+      const where = (at: PropertyKey[]) => at.map((name) => (quotable(name) ? name : "<name>")).join(".");
+      const why = (issue: (typeof error.issues)[number]) => (issue.code === "custom" && issue.params?.why) || issue.code;
+      const issues = error.issues.map((issue) => `${where(issue.path) || "the top level"} (${why(issue)})`);
       throw new Error(`${path} has settings monad does not understand: ${issues.join(", ")}`);
     }
     if (posix && (mode & 0o077) !== 0 && Object.values(data.providers ?? {}).some((entry) => entry?.apiKey)) {
@@ -91,6 +124,31 @@ function parseJson(text: string, path: string): unknown {
   } catch {
     throw new Error(`${path} is not valid JSON`); // The parser's own message can quote a key.
   }
+}
+
+/** Says so when a provider would not send all of a model's options. It quotes no name of the file. */
+export function leftOutOptions(provider: NativeSpec["provider"], options: Record<string, unknown> = {}): string | undefined {
+  if (provider === "openai-compatible") return undefined; // Its options go into the request as they are.
+  const takes = Object.keys(SDK_OPTIONS[provider]).filter((name) => !isOwnField(name));
+  const left = Object.keys(options).filter((name) => !takes.includes(name)).length;
+  return left === 0
+    ? undefined
+    : `the ${provider} provider leaves out ${left} of its model's providerOptions: it takes only ${takes.join(", ")}`;
+}
+
+/** What the owner should know of providers.json when monadd starts: a phone's list of models gives no reason. */
+export function providersNotes(env: Env): string[] {
+  let config: ProvidersConfig;
+  try {
+    config = loadProvidersConfig(env);
+  } catch (error) {
+    return [`${(error as Error).message}. Until it is corrected no native session starts, and a phone is offered no native model.`];
+  }
+  const notes = Object.entries(config.models ?? {}).flatMap(([id, { providerOptions }]) => {
+    const provider = NativeProviderSchema.safeParse(id.split("/", 1)[0]).data;
+    return (provider && leftOutOptions(provider, providerOptions)) ?? [];
+  });
+  return [...new Set(notes)].map((note) => `${providersPath(env)}: ${note}`);
 }
 
 /**
@@ -129,11 +187,38 @@ export function configuredNativeBackends(env: Env): Array<{ id: string; model: s
   return found;
 }
 
+/** Where a provider's key goes; undefined for an openai-compatible one without an address. */
+function baseUrlOf(provider: NativeSpec["provider"], config: ProvidersConfig): string | undefined {
+  return config.providers?.[provider]?.baseURL ?? (provider === "openai-compatible" ? undefined : DEFAULT_BASE_URL[provider]);
+}
+
 /** A provider's configured keys, the one to use first: the environment wins over the file. */
 function keysOf(provider: NativeSpec["provider"], config: ProvidersConfig, env: Env): string[] {
   const keys = [env[PROVIDER_KEY_VARIABLES[provider]], config.providers?.[provider]?.apiKey];
   return keys.map((key) => key?.trim() ?? "").filter((key) => key !== "");
 }
+
+/** Every key configured for any provider: what must never be logged or reach a tool. */
+const configuredKeys = (config: ProvidersConfig, env: Env): string[] =>
+  NATIVE_PROVIDERS.flatMap((name) => keysOf(name, config, env));
+
+/**
+ * A server on this computer that wants no key is often given an ordinary word for one ("ollama", "EMPTY",
+ * "not-needed"): letters in one case, under 16 with their separators. Anything else is a key.
+ */
+const isPlaceholder = (key: string) =>
+  key.length < 16 && !key.startsWith("sk-") && key.split(/[-_ ]/).every((word) => /^(\p{Lu}?\p{Ll}*|\p{Lu}+)$/u.test(word));
+
+/**
+ * The configured keys that no text of a mixed turn may hold. A placeholder protects nothing, and as a secret it would
+ * block or black out ordinary text; a key that goes to another machine is never taken for one, whatever it looks like.
+ */
+export const secretKeys = (config: ProvidersConfig, env: Env): string[] =>
+  NATIVE_PROVIDERS.flatMap((name) => {
+    const address = baseUrlOf(name, config);
+    const local = address === undefined || isLoopbackUrl(address);
+    return keysOf(name, config, env).filter((key) => !(local && isPlaceholder(key)));
+  });
 
 /**
  * Why monadd may not use the base URL an id names, or undefined when it may. Any client can send an id, and
@@ -153,13 +238,17 @@ export interface NativeModel {
     maxOutputTokens: number;
     providerOptions: NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
   };
-  /** Every key configured for any provider: what must never be logged or reach a tool. */
+  /** configuredKeys(). */
   secrets: string[];
 }
 
-/** Bun gives up on a silent server after 300 s; the loop has its own limits. No key follows a redirect. */
+/**
+ * Bun gives up on a silent server after 300 s; the loop has its own limits. No key follows a redirect. Every call
+ * has a connection of its own: on one kept from an earlier call, Bun 1.3.10 sends the POST again by itself when it
+ * drops before the answer is whole, and the text would go to the model twice without a word.
+ */
 export const nativeProviderFetch = ((url: string, init?: RequestInit) =>
-  fetch(url, { ...init, redirect: "error", timeout: false } as RequestInit)) as typeof fetch;
+  fetch(url, { ...init, redirect: "error", timeout: false, keepalive: false } as RequestInit)) as typeof fetch;
 
 /** The model an id names. A key goes only to the base URL it is configured for, and never in the clear. */
 export function buildNativeModel(
@@ -171,7 +260,7 @@ export function buildNativeModel(
   const { provider } = spec;
   const path = providersPath(env);
   const compatible = provider === "openai-compatible";
-  const configured = config.providers?.[provider]?.baseURL ?? (compatible ? undefined : DEFAULT_BASE_URL[provider]);
+  const configured = baseUrlOf(provider, config);
   const baseURL = spec.baseURL ?? configured;
   const apiKey = baseURL === configured ? keysOf(provider, config, env)[0] : undefined;
   const refusal = options.idBaseUrl === "any" ? undefined : idBaseUrlRefusal(spec, env, config);
@@ -215,7 +304,7 @@ export function buildNativeModel(
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
       providerOptions: { [compatible ? "local" : provider]: set.providerOptions ?? {} },
     },
-    secrets: NATIVE_PROVIDERS.flatMap((name) => keysOf(name, config, env)),
+    secrets: configuredKeys(config, env),
   };
 }
 

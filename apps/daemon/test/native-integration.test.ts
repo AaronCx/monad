@@ -127,6 +127,25 @@ afterAll(async () => {
   }
 }, 30_000);
 
+test("monadd says at its start what is wrong with providers.json, which a phone's list of models does not", async () => {
+  const words = async (config: object) => {
+    const { home } = makeDirs();
+    mkdirSync(home, { mode: 0o700 });
+    writeFileSync(join(home, "providers.json"), JSON.stringify(config), { mode: 0o600 });
+    const daemon = await boot(home);
+    await control(daemon, "/v1/shutdown", "POST");
+    return (await new Response(daemon.proc.stderr).text()).replaceAll(join(home, "providers.json"), "FILE");
+  };
+  const providers = { "openai-compatible": { baseURL: "http://127.0.0.1:9/v1" } };
+  expect(await words({ providers, models: { "openai-compatible/m": { providerOptions: { max_tokens: 5 } }, "openai-compatible/n": {} } })).toBe(
+    "monadd: FILE has settings monad does not understand: models.<name>.providerOptions.max_tokens (use the model's maxOutputTokens). " +
+      "Until it is corrected no native session starts, and a phone is offered no native model.\n",
+  );
+  expect(await words({ providers, models: { "anthropic/m": { providerOptions: { inference_geo: "us" } }, "openai-compatible/n": {} } })).toMatch(
+    /^monadd: FILE: the anthropic provider leaves out 1 of its model's providerOptions: it takes only [\w, ]*inferenceGeo[\w, ]*\n$/,
+  );
+}, 30_000);
+
 describe("a native session over the HTTP transport", () => {
   let daemon: TestDaemon;
   let home: string;

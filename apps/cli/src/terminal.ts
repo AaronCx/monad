@@ -1,8 +1,8 @@
 import { createInterface } from "node:readline";
 
-/** Check the user's colour preference separately from whether the output is a terminal. */
+/** Check the user's colour preference separately from whether the output is a terminal. An empty NO_COLOR is none. */
 export function allowsColor(env: Record<string, string | undefined>): boolean {
-  return env.NO_COLOR === undefined && env.TERM?.toLowerCase() !== "dumb";
+  return !env.NO_COLOR && env.TERM?.toLowerCase() !== "dumb";
 }
 
 /**

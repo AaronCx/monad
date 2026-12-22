@@ -529,7 +529,8 @@ export class SessionManager {
           }
           return;
         }
-        this.setStatus(id, status);
+        // A question of a turn here never takes a claim from another live monadd, or opens a closed session.
+        if (!this.takenOver(id)) this.setStatus(id, status);
       },
       nextClient: (id, asked) => {
         const live = this.live.get(id);
@@ -1055,7 +1056,7 @@ export class SessionManager {
       );
     }
     this.releaseHold(id);
-    return await this.startTurn(id, session, () => this.appendAndPublish(id, "prompt", params), params, options);
+    return await this.startTurn(id, session, (claim) => this.appendAndPublish(id, "prompt", params, claim), params, options);
   }
 
   /**
@@ -1103,7 +1104,7 @@ export class SessionManager {
     session.promptLock.tryAcquire("turn");
     this.releaseHold(id, false);
     const params = phonePrompt(id, prompt);
-    this.startTurn(id, session, () => this.appendAndPublish(id, "prompt", params), params).catch(() => {
+    this.startTurn(id, session, (claim) => this.appendAndPublish(id, "prompt", params, claim), params).catch(() => {
       // In the log already: the error event of the turn.
     });
     return { state: "started" };
@@ -1183,13 +1184,15 @@ export class SessionManager {
 
   /**
    * The part of a turn that cannot wait: the prompt goes into the log (`append`) and the session is running, both
-   * before this returns. A failure there is in the log as before (an error event, the session idle) and is thrown
-   * here, at once. The caller holds the prompt lock; the turn gives it back when it ends.
+   * before this returns and in one transaction, for which `append` takes the claim: a crash between the two would
+   * leave a message that counts as sent in an idle session, and nothing would say so. A failure there is in the log
+   * as before (an error event, the session idle) and is thrown here, at once. The caller holds the prompt lock; the
+   * turn gives it back when it ends.
    */
   private startTurn(
     id: SessionId,
     session: LiveSession,
-    append: () => void,
+    append: (claim: () => void) => void,
     params: PromptRequest,
     options?: { beforeTurnEnded?: (stopReason: string) => void },
   ): Promise<PromptResponse> {
@@ -1200,8 +1203,8 @@ export class SessionManager {
       session.actedAfterCancel = false;
       session.wordsWithDenial = undefined;
       clearTimeout(session.idleTimer);
-      append();
-      this.setStatus(id, "running");
+      append(() => this.store.setStatus(id, "running", this.pid));
+      this.changed({ sessionId: id, kind: "status" });
     } catch (error) {
       try {
         this.appendAndPublish(id, "error", {
@@ -1268,8 +1271,8 @@ export class SessionManager {
         const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok" && !wordsWait);
         if (holds || writing.held(id)) {
           this.holdQueue(id);
-        } else if (this.startNext(id, session)) {
-          return;
+        } else if (!this.takenOver(id) && this.startNext(id, session)) {
+          return; // Another live monadd whose turn runs goes on with the queue as that turn ends.
         }
       }
       this.scheduleIdleEnd(id, session);
@@ -1319,8 +1322,9 @@ export class SessionManager {
       this.startTurn(
         id,
         session,
-        () => {
+        (claim) => {
           this.appendAndPublish(id, "prompt", params, () => {
+            claim();
             this.store.writing.dequeue(id, next.promptId);
           });
           this.changed({ sessionId: id, kind: "queue" });
@@ -1367,16 +1371,26 @@ export class SessionManager {
     }
   }
 
+  /** Whether this process runs a turn of the session, whatever its row says by now. */
+  inTurn(id: SessionId): boolean {
+    return this.live.get(id)?.promptLock.inTurn === true;
+  }
+
   /**
-   * Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. A
-   * turn that another live monadd runs on the same state directory is not this one's: nothing changes. `by` is who
-   * cancelled, for the questions it settles: the person at the computer when absent.
+   * Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. The
+   * turn that this process runs is always reached. The row may be another live monadd's all the same, one on this
+   * state directory that wrote it since, or closed by one: its claim and its queue stay as they are, and closed
+   * stays closed. `by` is who cancelled, for the questions it settles: the person at the computer when absent.
    */
   async cancel(id: SessionId, by?: Answerer): Promise<void> {
     const session = this.live.get(id);
     const run = this.store.sessionRun(id);
-    if (!run || run.status === "closed") return;
-    if (run.pid !== null && !this.store.ownsRun(run, this.pid)) {
+    if (!run) return;
+    const inTurn = this.inTurn(id);
+    const closed = run.status === "closed";
+    if (closed && !inTurn) return;
+    const ours = !closed && (run.pid === null || this.store.ownsRun(run, this.pid));
+    if (!ours && !inTurn) {
       // An abandoned turn has no local backend to cancel. Never direct this cancel to its successor.
       if (this.runnerStopped(run)) this.finishRun(id, run, "abandonedCancel");
       return;
@@ -1384,7 +1398,7 @@ export class SessionManager {
     if (session?.promptLock.held) {
       session.cancelled = true;
     }
-    if (this.store.writing.queueLength(id) > 0) {
+    if (ours && this.store.writing.queueLength(id) > 0) {
       this.holdQueue(id, run);
     }
     try {
@@ -1393,7 +1407,7 @@ export class SessionManager {
       await session?.backend?.cancel();
       // The turn may already have set itself idle while the backend acknowledged the cancel.
       // Still notify observers of the completed cancel without writing over a successor.
-      if (!this.finishRun(id, run, "localCancel") && this.store.get(id)?.status === "idle") {
+      if (ours && !this.finishRun(id, run, "localCancel") && this.store.get(id)?.status === "idle") {
         this.changed({ sessionId: id, kind: "status" });
       }
     }
@@ -1434,11 +1448,19 @@ export class SessionManager {
     return this.closing.has(id);
   }
 
-  /** A turn is over: the session is idle, unless it was closed meanwhile, which a turn's end never undoes. */
+  /** Whether the session's row is no longer this monadd's to write: it is closed, or another live one's claim. */
+  private takenOver(id: SessionId): boolean {
+    const run = this.store.sessionRun(id);
+    if (!run || run.status === "closed") return true;
+    return run.pid !== null && !this.store.ownsRun(run, this.pid) && !this.runnerStopped(run);
+  }
+
+  /**
+   * A turn is over: the session is idle, unless it was closed meanwhile, which a turn's end never undoes, or
+   * another live monadd has claimed it since, whose turn goes on.
+   */
   private turnOver(id: SessionId): void {
-    if (this.store.get(id)?.status !== "closed") {
-      this.setStatus(id, "idle");
-    }
+    if (!this.takenOver(id)) this.setStatus(id, "idle");
   }
 
   /**
@@ -1875,9 +1897,14 @@ export class SessionManager {
     this.changed({ sessionId: id, kind: "event", event });
   }
 
-  /** A claim needs positive evidence of release. Older rows have only the process id. */
+  /**
+   * Whether the monadd of a claim that is not ours is gone. Its lock decides, because another process can have
+   * its pid by now. A lock that says nothing, and a claim without one, leave the pid: no such process, or our own,
+   * which was another's before.
+   */
   private runnerStopped(run: SessionRun): boolean {
-    if (run.proof !== null) return this.store.releasedRun(run);
+    const lock = this.store.runLock(run);
+    if (lock !== "unknown") return lock === "released";
     return run.pid === null || run.pid === this.pid || !this.processAlive(run.pid);
   }
 

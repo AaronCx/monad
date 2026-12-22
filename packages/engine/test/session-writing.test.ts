@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdtempSync, openSync,
-  readdirSync, renameSync, rmSync, unlinkSync, writeFileSync,
+  readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -655,7 +655,7 @@ describe("after a crash", () => {
         import { SessionStore } from "../src/store.ts";
         const store = new SessionStore({ dbPath: process.env.DB, runnerRoot: process.env.MONAD_HOME, index: false });
         const run = store.sessionRun(process.env.ID);
-        console.log(store.releasedRun(run));
+        console.log(store.runLock(run));
         store.close();
       `,
     ], {
@@ -663,14 +663,14 @@ describe("after a crash", () => {
       env: { DB: dbPath, ID: id, HOME: state, MONAD_HOME: state, USERPROFILE: state },
       encoding: "utf8",
     }).trim();
-    expect(probe()).toBe("false");
+    expect(probe()).toBe("held");
     if (process.platform !== "win32") {
       // Model an unrelated reader closing a descriptor for one inode in the owner process.
       closeSync(openSync(join(folder, files[0] as string), "r"));
-      expect(probe()).toBe("false");
+      expect(probe()).toBe("held");
     }
     store.close();
-    expect(probe()).toBe("true");
+    expect(probe()).toBe("released");
   });
 
   test("a pid-only writer invalidates the old lock, even on an identical status update", async () => {
@@ -761,6 +761,114 @@ describe("after a crash", () => {
     expect(second.store.replayKinds(id, ["error"])).toEqual([]);
   });
 
+  test.each([
+    ["names a device that has another number", (db: Database) => db.exec("UPDATE session_runners SET proof = replace(proof, ':', ':16777229:')")],
+    ["is missing", (_db: Database, folder: string) => rmSync(folder, { recursive: true })],
+    ["is a copy of itself", (_db: Database, folder: string) => {
+      for (const name of readdirSync(folder)) {
+        writeFileSync(join(folder, `${name}.new`), readFileSync(join(folder, name)), { mode: 0o600 });
+        renameSync(join(folder, `${name}.new`), join(folder, name));
+      }
+    }],
+  ])("a session whose monadd is gone is recovered when its lock %s, by its process, and a live one's never", async (_what, change) => {
+    const dir = newDir();
+    const dbPath = join(dir, "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    first.store.writing.enqueue(id, message("queued"));
+    first.store.close();
+    const db = new Database(dbPath);
+    change(db, join(dir, "session-runners"));
+    db.close();
+    let alive = true;
+    const second = open(dbPath, { pid: 5151, processAlive: (pid) => pid === 4242 && alive });
+    expect(second.store.sessionRun(id)?.proof).toBeString();
+    for (const discovered of [false, true]) expect(second.manager.recoverStates(discovered)).toBe(0);
+    await second.manager.cancel(id);
+    expect(second.store.get(id)?.status).toBe("running");
+    alive = false;
+    // Also beside another live monadd: no process has the pid of this session's own.
+    expect(second.manager.recoverStates(true)).toBe(1);
+    expect(second.store.get(id)?.status).toBe("idle");
+    expect(second.store.writing.held(id)).toBe(true);
+    expect(second.store.replayKinds(id, ["error"])).toHaveLength(1);
+  });
+
+  test("a cancel clears a dead monadd's turn also while this one opens the vendor session again for a mode", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const { manager, store, starts } = open(dbPath, { pid: 5151, processAlive: () => false, reopen: true, laterStartMs: 50 });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const dead = open(dbPath, { pid: 999 });
+    dead.store.setStatus(id, "running", 999);
+    dead.store.close();
+    const switched = manager.setMode(id, "review");
+    await until(() => starts() === 2, "the reopen");
+    await manager.cancel(id);
+    expect(store.get(id)?.status).toBe("idle");
+    await switched;
+  });
+
+  test.each(["at once", "from the queue"])("a message whose prompt is in the log is never lost without a word: killed as it starts %s", (how) => {
+    const dir = newDir();
+    const dbPath = join(dir, "monad.db");
+    // A process of its own, killed the moment that the last prompt is in the log.
+    spawnSync(process.execPath, [
+      "--no-env-file", "--no-install", "-e", `
+        import { SessionManager } from "../src/session.ts";
+        import { SessionStore } from "../src/store.ts";
+        const store = new SessionStore({ dbPath: process.env.DB, index: false });
+        const turns = [];
+        const prompt = () => new Promise((end) => turns.push(end));
+        const manager = new SessionManager({ store, createBackend: () => ({ prompt, cancel: async () => {}, close: async () => {} }) });
+        const { id } = await manager.create({ cwd: process.env.HOME });
+        manager.observe(({ event }) => {
+          if (event?.kind === "prompt" && JSON.stringify(event).includes("last")) process.kill(process.pid, "SIGKILL");
+        });
+        if (process.env.HOW === "from the queue") {
+          manager.submit(id, { promptId: "first", text: "first" });
+          manager.submit(id, { promptId: "last", text: "last" });
+          while (turns.length === 0) await Bun.sleep(1);
+          turns[0]({ stopReason: "end_turn" });
+          await Bun.sleep(10_000);
+        }
+        manager.submit(id, { promptId: "last", text: "last" });
+      `,
+    ], { cwd: import.meta.dir, env: { DB: dbPath, HOW: how, HOME: dir, MONAD_HOME: dir, USERPROFILE: dir } });
+    const { store, manager } = open(dbPath);
+    const id = store.list()[0]?.id as string;
+    expect(promptsOf(store, id).at(-1)).toEqual({ id: "last", text: "last" });
+    expect(manager.recoverStates()).toBe(1);
+    expect(store.get(id)?.status).toBe("idle");
+    expect(store.replayKinds(id, ["error"]).map((event) => event.payload)).toEqual([expect.objectContaining({ interrupted: "running" })]);
+    expect(store.summaryOf(id)?.outcome).toBe("failed");
+    expect(manager.submit(id, { promptId: "last", text: "last" })).toEqual({ state: "started" });
+  }, 20_000);
+
+  test("a new monadd with the dead one's process ID recovers its session, also without the lock files", () => {
+    const dir = newDir();
+    const dbPath = join(dir, "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    first.store.close();
+    rmSync(join(dir, "session-runners"), { recursive: true });
+    const second = open(dbPath, { pid: 4242, processAlive: () => true });
+    expect(second.manager.recoverStates()).toBe(1);
+    expect(second.store.get(id)?.status).toBe("idle");
+  });
+
+  test("a held lock wins over a pid that looks dead", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath, { pid: 4242 });
+    const { id } = first.manager.createRecord({ cwd: "/tmp/repo" });
+    first.store.setStatus(id, "running", 4242);
+    const second = open(dbPath, { pid: 5151, processAlive: () => false });
+    expect(second.manager.recoverStates()).toBe(0);
+    await second.manager.cancel(id);
+    expect(second.store.get(id)?.status).toBe("running");
+  });
+
   test.each(["recover", "cancel"])("%s leaves the queue alone if a live owner took an idle session", async (action) => {
     const dbPath = join(newDir(), "monad.db");
     const owner = open(dbPath, { pid: 4242 });
@@ -789,11 +897,11 @@ describe("after a crash", () => {
     first.store.close();
     const second = open(dbPath, { pid: 5151, processAlive: () => true });
     const replacement = open(dbPath, { pid: 4242 });
-    const released = second.store.releasedRun.bind(second.store);
-    second.store.releasedRun = (run) => {
-      const stopped = released(run);
+    const lock = second.store.runLock.bind(second.store);
+    second.store.runLock = (run) => {
+      const state = lock(run);
       replacement.store.setStatus(id, "running", 4242);
-      return stopped;
+      return state;
     };
     expect(second.manager.recoverStates()).toBe(0);
     expect(second.store.get(id)?.status).toBe("running");
@@ -903,6 +1011,125 @@ describe("a session another monadd runs", () => {
     expect(second.manager.recoverStates()).toBe(1);
     expect(second.store.get(record.id)?.status).toBe("idle");
     expect(second.manager.queue(record.id).held).toBe(true);
+  });
+});
+
+describe("two monadds that both run a turn of one session", () => {
+  test("each cancel reaches its own turn, and never clears the other's claim", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const alive = (pid: number) => pid === 4242 || pid === 5151;
+    const first = open(dbPath, { pid: 4242, processAlive: alive });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(id, message("first"));
+    await until(() => first.backends[0]?.turns.length === 1, "the first monadd's turn");
+    const second = open(dbPath, { pid: 5151, processAlive: alive });
+    second.manager.submit(id, message("second"));
+    await until(() => second.backends[0]?.turns.length === 1, "the second monadd's turn");
+    second.store.writing.enqueue(id, message("queued"));
+    const claim = second.store.sessionRun(id);
+    expect(claim).toMatchObject({ status: "running", pid: 5151 });
+
+    await first.manager.cancel(id);
+    expect(first.backends[0]?.cancels).toBe(1);
+    expect(second.backends[0]?.cancels).toBe(0);
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+    expect(second.store.writing.held(id)).toBe(false);
+
+    // The cancelled turn ends in the first one: the second one's still runs.
+    first.backends[0]?.turns[0]?.end("cancelled");
+    await until(() => first.store.replayKinds(id, ["turn_ended"]).length === 1, "the cancelled turn");
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+    // Nothing of its own is left to cancel there.
+    await first.manager.cancel(id);
+    expect(first.backends[0]?.cancels).toBe(1);
+
+    await second.manager.cancel(id);
+    expect(second.backends[0]?.cancels).toBe(1);
+    second.backends[0]?.turns[0]?.end("cancelled");
+    await until(() => second.store.get(id)?.status === "idle", "the second monadd's turn ending");
+  });
+
+  /** A turn in a first monadd, then one in a second, whose claim the session's row is from then on. */
+  async function twoTurns() {
+    const dbPath = join(newDir(), "monad.db");
+    const alive = (pid: number) => pid === 4242 || pid === 5151;
+    const first = open(dbPath, { pid: 4242, processAlive: alive });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(id, message("first"));
+    const one = first.backends[0] as Backend;
+    await until(() => one.turns.length === 1, "the first monadd's turn");
+    const second = open(dbPath, { pid: 5151, processAlive: alive });
+    second.manager.submit(id, message("second"));
+    await until(() => second.backends[0]?.turns.length === 1, "the second monadd's turn");
+    const ask = () => void one.hooks.requestPermission({
+      sessionId: id,
+      toolCall: { toolCallId: "held", title: "Run tests", kind: "execute" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    return { id, first, second, one, two: second.backends[0] as Backend, ask };
+  }
+
+  test("a question that the first one's turn asks leaves the second one's claim, and a closed session closed", async () => {
+    const { id, first, second, one, ask } = await twoTurns();
+    const claim = second.store.sessionRun(id);
+    ask();
+    await until(() => first.manager.openQuestions(id) === 1, "the question");
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+    await first.manager.cancel(id);
+    one.turns[0]?.end("cancelled");
+    await until(() => first.store.replayKinds(id, ["turn_ended"]).length === 1, "the cancelled turn");
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+
+    first.manager.submit(id, message("third"));
+    await until(() => one.turns.length === 2, "another turn");
+    await second.manager.close(id);
+    ask();
+    await until(() => first.manager.openQuestions(id) === 1, "the second question");
+    expect(second.store.get(id)?.status).toBe("closed");
+  });
+
+  test("a second one that dies in its turn leaves the session idle once the first one's turn ends", async () => {
+    const { id, first, second, one } = await twoTurns();
+    second.store.close();
+    one.turns[0]?.end();
+    await until(() => !first.manager.inTurn(id), "the first monadd's turn ending");
+    expect(first.store.get(id)?.status).toBe("idle");
+  });
+
+  test("a turn that ends well in the first one leaves the queue to the second one, whose turn still runs", async () => {
+    const { id, first, second, one, two } = await twoTurns();
+    second.manager.submit(id, message("queued"));
+    const claim = second.store.sessionRun(id);
+    one.turns[0]?.end();
+    await until(() => !first.manager.inTurn(id), "the first monadd's turn ending");
+    expect(second.store.sessionRun(id)).toEqual(claim as NonNullable<typeof claim>);
+    expect(second.manager.queue(id)).toMatchObject({ held: false, prompts: [{ promptId: "queued" }] });
+    two.turns[0]?.end();
+    await until(() => two.turns.length === 2, "the queued message");
+    expect(one.turns).toHaveLength(1);
+    expect(second.store.writing.queueLength(id)).toBe(0);
+  });
+
+  test("a cancel reaches this one's turn also after the other one closed the session, which stays closed", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const alive = (pid: number) => pid === 4242 || pid === 5151;
+    const first = open(dbPath, { pid: 4242, processAlive: alive });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    first.manager.submit(id, message("working"));
+    const backend = first.backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    const second = open(dbPath, { pid: 5151, processAlive: alive });
+    await second.manager.close(id);
+
+    await first.manager.cancel(id);
+    expect(backend.cancels).toBe(1);
+    expect(second.store.get(id)?.status).toBe("closed");
+    backend.turns[0]?.end("cancelled");
+    await until(() => first.store.replayKinds(id, ["turn_ended"]).length === 1, "the cancelled turn");
+    expect(second.store.get(id)?.status).toBe("closed");
+    // Nothing runs there any more.
+    await first.manager.cancel(id);
+    expect(backend.cancels).toBe(1);
   });
 });
 
