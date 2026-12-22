@@ -3,13 +3,14 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, symlinkSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
-import { type BackendHooks, type SessionBackend, type SessionClient, SessionManager, SessionStore, type SettledQuestion, writeAppConfig } from "@aaroncx/engine";
+import { type BackendHooks, DeviceStore, type SessionBackend, type SessionClient, SessionManager, SessionStore, type SettledQuestion, writeAppConfig } from "@aaroncx/engine";
 import {
   ANSWER_MAX_BYTES,
   AnswerReceiptSchema,
   CANCELS_PER_MINUTE,
   type OpenPairingResponse,
-  parsePairingLink,
+  parseProofPairingLink,
+  type ProofPairingLink,
   QUESTION_CARD_MAX_BYTES,
   QUESTION_NONCES_PER_DEVICE,
   type Question,
@@ -22,7 +23,7 @@ import {
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
 import { createAppMixedRoutes } from "../src/app/mixed.ts";
-import { type PhoneEventStream, type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/test-phone.ts";
+import { type PhoneEventStream, type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
@@ -155,9 +156,10 @@ async function setup(mixed?: AppDoorOptions["mixed"]) {
 async function pair(door: AppDoor, name: string): Promise<TestPhone> {
   const opened = (await door.openPairing()).body as OpenPairingResponse;
   const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name, keyKind: "secure-enclave", login: LOGIN, host: HOST });
-  await phone.pair(parsePairingLink(opened.link) as NonNullable<ReturnType<typeof parsePairingLink>>);
+  await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink);
+  expect((await phone.collect()).json).toEqual({ status: "waiting" });
   door.pairings.confirm(opened.id, phone.digits());
-  expect((await phone.collectToken()).json?.status).toBe("paired");
+  expect((await phone.collect()).json?.status).toBe("paired");
   return phone;
 }
 
@@ -565,7 +567,7 @@ describe("what does not count as an answer", () => {
     // One of a challenge, which is for other requests, and one of a question for another request.
     expect(refusal(await answer(phone, one, "yes", {}, { nonce: await phone.challenge() }))).toEqual([401, "nonce_refused"]);
     const start = { backend: "claude-acp", mode: "interactive", projectId: s.project.id, prompt: { id: "p", text: "x" } };
-    expect(refusal(await phone.send("POST", "/app/v1/sessions", { body: start, nonce: one.nonce }))).toEqual([401, "signature_invalid"]);
+    expect(refusal(await phone.send("POST", "/app/v1/sessions", { body: start, nonce: one.nonce }))).toEqual([401, "nonce_refused"]);
     // A signature over another question, session, machine, device or body.
     for (const signOverrides of [
       { target: pathOf(two) },
@@ -582,18 +584,24 @@ describe("what does not count as an answer", () => {
     const theirs = await fresh(tablet);
     [one, two, three] = await fresh();
     expect(refusal(await answer(phone, theirs[0], "yes"))).toEqual([401, "nonce_refused"]);
-    const thief = new TestPhone({ baseUrl: phone.baseUrl.href, login: LOGIN, host: HOST });
-    Object.assign(thief, { token: phone.token, deviceId: phone.deviceId, link: phone.link });
+    const thief = Object.assign(phone.at(phone.baseUrl.href), { approvalKey: tablet.approvalKey });
     expect(refusal(await answer(thief, one, "yes"))).toEqual([401, "signature_invalid"]);
-    // Without a signature, without a number, and in the path of another session or of no question.
+    // Without number and signature, with only one of them, which no request has, and in the path of another session or
+    // of no question.
     [one, two, three] = await fresh();
     expect(refusal(await phone.send("POST", pathOf(one), { body: { choiceId: "yes", cardSha256: sha256Hex(one.card) } }))).toEqual([401, "signature_invalid"]);
-    expect(refusal(await answer(phone, one, "yes", {}, { headers: { "monad-signature": null } }))).toEqual([401, "signature_invalid"]);
+    for (const name of ["monad-signature", "monad-nonce"]) {
+      expect(refusal(await answer(phone, one, "yes", {}, { headers: { [name]: null }, unsigned: true }))).toEqual([401, "unauthorized"]);
+    }
     expect(refusal(await answer(phone, { ...one, sessionId: other.id, nonce: three.nonce }, "yes"))).toEqual([410, "question_gone"]);
     expect(refusal(await answer(phone, { ...two, key: crypto.randomUUID() }, "yes"))).toEqual([410, "question_gone"]);
-    for (const key of ["x", two.key.toUpperCase(), `${two.key}%20`, ""]) {
+    for (const key of ["x", two.key.toUpperCase(), `${two.key}%20`]) {
       expect(refusal(await answer(phone, { ...two, key }, "yes"))).toEqual([404, "not_found"]);
     }
+    // A path that ends with a slash is no form of one: here the key of a right answer was lost on its way.
+    const right = phone.prepare("POST", pathOf(two), { body: { cardSha256: sha256Hex(two.card), choiceId: "yes" }, nonce: two.nonce });
+    const cut = Buffer.from(right.bytes.toString("latin1").replace(`/${two.key} `, "/ "), "latin1");
+    expect(refusal(await phone.deliver({ ...right, bytes: cut }, { unsigned: true }))).toEqual([401, "unauthorized"]);
     expect([manager.questions().length, resolved()]).toEqual([3, []]);
     // And what all of these were not: the number of the question, signed by the device.
     [one, two, three] = await fresh();
@@ -608,7 +616,7 @@ describe("what does not count as an answer", () => {
     const outcome = backend.ask("make");
     const question = (await questions(phone))[0] as Question;
     const start = (nonce: string) => phone.send("POST", "/app/v1/mixed", { body: {}, nonce });
-    expect(refusal(await start(question.nonce))).toEqual([401, "signature_invalid"]);
+    expect(refusal(await start(question.nonce))).toEqual([401, "nonce_refused"]);
     expect(refusal(await answer(phone, question, "yes", {}, { nonce: await phone.challenge() }))).toEqual([401, "nonce_refused"]);
     expect([started, resolved()]).toEqual([[], []]);
     expect((await start(await phone.challenge())).status).toBe(201);
@@ -645,8 +653,7 @@ describe("what does not count as an answer", () => {
 
     const again = openDoor(s.home);
     await again.door.start();
-    const back = new TestPhone({ baseUrl: `http://127.0.0.1:${again.door.port}`, login: LOGIN, host: HOST });
-    Object.assign(back, { token: phone.token, deviceId: phone.deviceId, link: phone.link, privateKey: phone.privateKey });
+    const back = phone.at(`http://127.0.0.1:${again.door.port}`);
     expect(await questions(back)).toEqual([]);
     expect(refusal(await answer(back, question, "no", { note: "use the trash" }))).toEqual([410, "question_gone"]);
     expect(refusal(await answer(back, other, "yes"))).toEqual([410, "question_gone"]);
@@ -659,7 +666,7 @@ describe("what does not count as an answer", () => {
     const outcome = backend.ask("make");
     const [mine, theirs] = [(await questions(phone))[0] as Question, (await questions(tablet))[0] as Question];
     door.revoke(tablet.deviceId as string, "computer");
-    expect(refusal(await answer(tablet, theirs, "yes"))).toEqual([401, "unauthorized"]);
+    expect(refusal(await answer(tablet, theirs, "yes"))).toEqual([401, "device_revoked"]);
     expect(door.nonces.size(tablet.deviceId)).toBe(0);
 
     door.projects.remove(project.id);
@@ -673,17 +680,20 @@ describe("what does not count as an answer", () => {
   });
 
   test("a revocation while the body of an answer is on its way", async () => {
-    const { door, manager, id, backend, phone } = await setup();
+    const { door, manager, home, id, backend, phone, resolved } = await setup();
     void backend.ask("make");
     const question = (await questions(phone))[0] as Question;
-    const authenticated = door.devices.stillAuthenticated.bind(door.devices);
-    door.devices.stillAuthenticated = (device) => {
-      door.devices.stillAuthenticated = authenticated;
-      door.devices.revoke(device.id, "computer"); // By another program on the same database, at the last moment.
-      return authenticated(device);
-    };
-    expect(refusal(await answer(phone, question, "yes"))).toEqual([401, "unauthorized"]);
-    expect(manager.openQuestions(id)).toBe(1);
+    const request = phone.prepare("POST", pathOf(question), { body: { cardSha256: sha256Hex(question.card), choiceId: "yes" }, nonce: question.nonce });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const answered = phone.deliver(request, { hold: { at: request.headBytes, until: promise } });
+    await waitFor(() => door.connections.count(phone.deviceId) === 1, "the request");
+    // By another program on the same database, of which this monadd hears nothing.
+    const elsewhere = new DeviceStore({ dbPath: join(home, "monad.db") });
+    elsewhere.revoke(phone.deviceId as string, "computer");
+    elsewhere.close();
+    resolve();
+    expect(refusal(await answered)).toEqual([401, "device_revoked"]);
+    expect([manager.openQuestions(id), resolved()]).toEqual([1, []]);
   });
 
   test("for good, by its id or by a choice that calls itself one; one that is not offered; two choices of one id", async () => {
@@ -800,7 +810,7 @@ describe("what does not count as an answer", () => {
     expect(refusal(await answer(phone, (await questions(phone))[0] as Question, "no", { note: 1 }))).toEqual([400, "invalid_request"]);
     const row = (why: string, key = question.key) => ({ kind: "answer_refused", deviceId: phone.deviceId, detail: { sessionId: id, question: key, why } });
     expect(audit()).toMatchObject([row("always_refused"), row("nonce_refused"), row("signature_invalid"), row("question_gone", gone.key), row("invalid_request")]);
-    // Whoever has the token alone cannot fill the disk with them, nor another device's share.
+    // Whoever has the request key alone cannot fill the disk with them, nor another device's share.
     for (let index = 0; index < 12; index += 1) {
       expect(refusal(await answer(phone, gone, "yes"))).toEqual([410, "question_gone"]);
     }

@@ -6,9 +6,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
-import { type DaemonInfo, type OpenPairingResponse, parsePairingLink, type Question, QuestionListSchema, sha256Hex } from "@aaroncx/protocol";
+import { type DaemonInfo, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, type Question, QuestionListSchema, sha256Hex } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
-import { type PhoneEventStream, TestPhone } from "./fixtures/test-phone.ts";
+import { type PhoneEventStream, TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, connectClient, initialize, type TestClient, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
@@ -53,9 +53,10 @@ async function master(method: string, path: string, body?: unknown): Promise<any
 async function pair(name: string): Promise<TestPhone> {
   const opened = (await master("POST", "/v1/app/pairing")) as OpenPairingResponse;
   const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name, login: LOGIN });
-  await phone.pair(parsePairingLink(opened.link) as NonNullable<ReturnType<typeof parsePairingLink>>);
+  await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink);
+  expect((await phone.collect()).json).toEqual({ status: "waiting" });
   await master("POST", `/v1/app/pairing/${opened.id}/confirm`, { digits: phone.digits() });
-  expect((await phone.collectToken()).json?.status).toBe("paired");
+  expect((await phone.collect()).json?.status).toBe("paired");
   return phone;
 }
 
@@ -113,13 +114,7 @@ async function bootAgain(): Promise<void> {
 }
 
 /** A phone as it finds the monadd that runs now. */
-const again = (phone: TestPhone): TestPhone =>
-  Object.assign(new TestPhone({ baseUrl: `http://127.0.0.1:${appPort()}`, name: phone.name, login: LOGIN }), {
-    token: phone.token,
-    deviceId: phone.deviceId,
-    link: phone.link,
-    privateKey: phone.privateKey,
-  });
+const again = (phone: TestPhone): TestPhone => phone.at(`http://127.0.0.1:${appPort()}`);
 
 const settledOn = (stream: PhoneEventStream, key: string) =>
   stream.events.filter(({ name }) => name === "question-settled").map(({ data }) => JSON.parse(data)).filter((news) => news.key === key);
