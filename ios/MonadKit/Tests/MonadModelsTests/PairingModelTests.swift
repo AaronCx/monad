@@ -446,6 +446,25 @@ private struct After: Transport {
         await again.end()
     }
 
+    /// Nothing else happens while the digits are on the screen, so only the phone's own clock takes them away.
+    @Test func theDigitsGoWhenTheTimeIsOver() async throws {
+        let (studio, secrets, clock) = (FakeMachine(name: "Studio"), FakeSecrets(), Hands(isStopped: true))
+        let app = try await phone(with: studio, secrets: secrets) { $0.now = { clock.time } }
+        app.pairing.take(await studio.openPairing())
+        _ = try await theSix(app.pairing)
+        await app.end()
+        // So that nobody has to wait for five minutes.
+        clock.turn(by: 299.9)
+        let again = try await phone(with: studio, secrets: secrets) { $0.now = { clock.time } }
+        _ = try await theSix(again.pairing)
+        clock.turn(by: 1)
+        try await eventually("over") { again.pairing.state == .scan }
+        #expect(again.pairing.problem == PairingWords.of(.over))
+        await again.end()
+    }
+
+    // MARK: The finger
+
     // MARK: The finger
 
     /// The system's prompt covers the screen. Whatever comes up behind it would be answered without being read.
@@ -697,6 +716,26 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// The mark of a code goes before its item. Without the mark the same code would begin anew, with three more entries.
+    @Test func whileTheEndOfACodeIsNotWrittenItsItemStays() async throws {
+        let (studio, secrets) = (FakeMachine(name: "Studio"), PartlyLocked())
+        let app = try await phone(with: studio) { $0.secrets = secrets }
+        app.pairing.take(await studio.openPairing())
+        _ = try await theSix(app.pairing)
+        secrets.set(unwritten: ["ended-pairings"])
+        app.pairing.computerShowsNoCode()
+        await app.becomeActive()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(app.pairing.state == .scan && secrets.next.has("pairing") && !secrets.next.has("ended-pairings"))
+        secrets.set()
+        await app.becomeActive()
+        try await eventually("written") { !secrets.next.has("pairing") }
+        #expect(secrets.next.has("ended-pairings"))
+        await app.end()
+    }
+
+    // MARK: What can go wrong on the way
+
     // MARK: What can go wrong on the way
 
     /// The computer took the phone, and its answer never came. With other keys it would be another phone.
@@ -853,6 +892,27 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// The phone can be unlocked for something else.
+    @Test func anUnlockedPhoneAsksOnlyWhileTheAppIsOnScreen() async throws {
+        let (studio, lock) = (FakeMachine(name: "Studio"), Switch())
+        let app = try await phone(with: studio) {
+            $0.requestKey = { handle throws(KeyMiss) in if lock.isOn { throw .locked } else { return try SoftwareRequestKey(handle: handle) } }
+        }
+        lock.turnOn()
+        app.pairing.take(await studio.openPairing())
+        try await eventually("locked") { app.pairing.isHeld }
+        #expect(app.pairing.state == .asking && app.pairing.tap == "Try again")
+        await app.becomeInactive()
+        lock.turnOff()
+        await app.phoneUnlocked()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await studio.requests.isEmpty)
+        #expect(app.pairing.isHeld)
+        await app.becomeActive()
+        try await finish(app.pairing, with: studio)
+        await app.end()
+    }
+
     /// The second one is a computer that listens no more, because nobody waits for a phone there. For its first phone it listens only then.
     @Test(arguments: [
         (404, "Something else answers at studio.example.ts.net. This phone keeps trying."),
@@ -976,6 +1036,20 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// Whoever comes back to the screen sees the digits, and not a camera.
+    @Test func theCameraIsOffWhenTheScreenOpensAgain() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await phone(with: studio)
+        app.pairing.take(await studio.openPairing())
+        let six = try await theSix(app.pairing)
+        app.pairing.readAnother()
+        #expect(app.pairing.isLooking)
+        app.pairing.closed()
+        app.pairing.opened()
+        #expect(!app.pairing.isLooking && app.pairing.six == six)
+        await app.end()
+    }
+
     /// An answer to the first code comes when the second one is under way.
     @Test func aLateAnswerDisturbsNothing() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
@@ -1012,7 +1086,11 @@ private final class Switch: @unchecked Sendable {
 /// A clock that somebody sets.
 private final class Hands: @unchecked Sendable {
     private let lock = NSLock()
+    private let start: Date?
     private var ahead: TimeInterval = 0
-    var time: Date { lock.withLock { .now + ahead } }
+
+    /// One that is stopped goes on only by `turn`.
+    init(isStopped: Bool = false) { start = isStopped ? .now : nil }
+    var time: Date { lock.withLock { (start ?? .now) + ahead } }
     func turn(by seconds: TimeInterval) { lock.withLock { ahead += seconds } }
 }
