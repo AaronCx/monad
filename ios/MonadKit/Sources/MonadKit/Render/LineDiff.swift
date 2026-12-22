@@ -76,7 +76,9 @@ public struct LineDiff: Hashable, Sendable {
             }
         }
         let before = numbered(olds)
-        let after = numbered(news)
+        var after = numbered(news)
+        // The next line of the file joins this one, so it is another one, also with the same text, and no line that is left out.
+        if onCard, lastEnd == false { after[after.count - 1].number = -1 }
         var start = 0
         while start < before.count, start < after.count, before[start].number == after[start].number { start += 1 }
         var end = 0
@@ -111,6 +113,8 @@ public struct LineDiff: Hashable, Sendable {
     public var aboutOldText: String? {
         // With `cleanup` for `rm -rf` the line `cleanup ~/work` becomes another command than the one that is read.
         if isOldOpen { return "This can be a part of a longer line. What is around it is not shown." }
+        // With `rm -rf ` for `cleanup` and its line end, the line `~/work` below it becomes a part of the command.
+        if lastEnd == false { return "The next line of the file, if there is one, moves up to the end of the last line here. It is not shown." }
         return isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
     }
 

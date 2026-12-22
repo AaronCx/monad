@@ -324,11 +324,12 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(words(old.replacing("\n20\n", with: "\nx\n").replacing("\n2\n", with: "\n2\r\n")) == [
             nil, "11 lines in between are not shown, they stay as they are.", "17 lines below are not shown, they stay as they are.",
         ])
-        // Of the last one without its end only the text stays.
-        #expect(words(String(old.dropLast())) == ["40 lines are not shown, their text stays as it is."])
-        #expect(words(String(old.dropLast()).replacing("\n20\n", with: "\nx\n")) == [
-            "16 lines above are not shown, they stay as they are.", "17 lines below are not shown, their text stays as it is.",
-        ])
+        // Of the last one, where it gets its end, only the text stays. One that loses it is on the card.
+        let open = String(old.dropLast())
+        #expect(LineDiff(from: open, to: old).aboutLeftOut(before: 0) == "40 lines are not shown, their text stays as it is.")
+        #expect(LineDiff(from: open, to: old.replacing("\n20\n", with: "\nx\n")).aboutLeftOut(before: 1)
+            == "17 lines below are not shown, their text stays as it is.")
+        #expect(words(open) == ["36 lines above are not shown, they stay as they are.", nil])
         #expect(words(old.replacing("\n", with: "\r\n")) == [nil, nil])
         #expect(words(old) == ["40 lines are not shown, they stay as they are."])
         #expect(words("") == [nil, nil])
@@ -358,7 +359,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(try words(#""new":"one line""#) == unknown)
         #expect(try words(#""old":null,"new":"""#) == unknown + " The new text is empty.")
         #expect(try words(#""old":"","new":"one line""#) == nil)
-        #expect(try words(#""old":"a\n","new":"one line""#) == nil)
+        #expect(try words(#""old":"a\n","new":"one line\n""#) == nil)
     }
 
     /// `cleanup ~/work` can become `rm -rf ~/work`, and the card has only the first words of both.
@@ -367,8 +368,26 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         let part = "This can be a part of a longer line. What is around it is not shown."
         for new in ["rm -rf", "cleanup\nrm -rf", "rm -rf\n", ""] { #expect(words("cleanup", new) == part, "\(new.debugDescription)") }
         #expect(words("set -e\ncleanup\r", "rm -rf") == part)
-        for new in ["rm -rf\n", "rm -rf", ""] { #expect(words("cleanup\n", new) == nil, "\(new.debugDescription)") }
+        for new in ["rm -rf\n", ""] { #expect(words("cleanup\n", new) == nil, "\(new.debugDescription)") }
         #expect(words("", "rm -rf") == nil)
+    }
+
+    /// `cleanup` and below it `~/work` can become `rm -rf ~/work`, and the card has only the first of these lines. That one is
+    /// drawn also where nothing but its end changes: it is a longer one then.
+    @Test func aLineThatTheNextOneJoinsIsSaidAndDrawn() {
+        let joins = "The next line of the file, if there is one, moves up to the end of the last line here. It is not shown."
+        for (old, new, drawn) in [
+            ("cleanup\n", "rm -rf ", ["-cleanup", "+rm -rf "]), ("cleanup\n", "cleanup", ["-cleanup", "+cleanup"]),
+            ("a\ncleanup\n", "a", ["-a", "-cleanup", "+a"]), ("a\nb\n", "b\na", ["-a", " b", "+a"]), ("a\n", "a\r", ["-a", #"+a\u{D}"#]),
+            ("a\nb\nc\nd\ne\n", "a\nb\nc\nd\ne", [" b", " c", " d", "-e", "+e"]),
+        ] {
+            let diff = LineDiff(from: old, to: new)
+            #expect(rows(old, new) == drawn)
+            #expect(diff.aboutOldText == joins && diff.aboutLineEnds == "The last line no longer ends with a line break.")
+            #expect(diff.aboutLeftOut(before: diff.hunks.count) == nil)
+        }
+        // In a conversation nothing is allowed, and the words below the lines are enough.
+        #expect(LineDiff(from: "a\n", to: "a", onCard: false).hunks.isEmpty)
     }
 
     private func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }
