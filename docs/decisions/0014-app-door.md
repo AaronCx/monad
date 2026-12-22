@@ -1074,7 +1074,8 @@ once with 300 that were refused for an old door, 11 to 17 were lost while monadd
 refused body, and none when it stayed (all measured by the phone's side).
 
 The answer has no `Connection: close`, because nobody knows yet how the body will end. A connection that is cut later is
-cut without a word, which costs no other request: none can follow a body that did not end. An answer that waited for the
+cut without a word. That costs nothing to who waits for an answer before he sends the next request. One that came in one
+piece with the refused request and its body does not run, because its answer would be lost. An answer that waited for the
 end could say it, but would be lost with that cut. Only what a revoked phone gets says it, `door_changed` too: its
 connection is closed behind the body in any case, also when it was revoked while the rest of a body came.
 
@@ -1644,7 +1645,8 @@ line:
   seconds, and holds nothing of what it reads. It reads on for four connections with one kept request, and cuts a fifth
   with its answer.
 - Behind a refused body that came whole, the next request on the connection is answered, also when it came in one piece
-  with the end of the body. Nothing behind the limit is taken for a request. A revoked phone's connection ends there,
+  with the end of the body. No byte of a body is taken for a request, and a request behind a body whose connection ends
+  with it does not run, also when both came in one piece. A revoked phone's connection ends there,
   and one that stayed ends with a later revocation. A phone that sends on and reads none of its refusals loses it too.
 - A device that is revoked while the body of its request still comes gets `device_revoked`, and nothing runs; a pairing
   that was cancelled then, with the next one open, gets `pairing_failed`.
@@ -1880,6 +1882,9 @@ solve" there.
 - A body's `end` comes before Bun looks at what is behind the body, also when both came in one piece, and with a length
   as with chunks. An answer that is ended there is ended in time for the next request. `end` does not come for a body
   whose sender went away or closed his side: the request says `error`, and the socket `close`.
+- When a request, its body and the next request come in one piece, Bun hands on the next one also when the connection was
+  destroyed behind that body. When the headers came before that piece, it does not. So the listener takes no request
+  whose socket is destroyed.
 - When the peer is gone, `res.end` does nothing and `writableEnded` stays false, and once the request's body was read no
   event says so. So an answer that did not end destroys its response, which gives the "close" that the door waits for.
 - `drain` can come inside `res.write`, before that returns.

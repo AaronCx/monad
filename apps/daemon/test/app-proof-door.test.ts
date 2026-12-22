@@ -477,6 +477,41 @@ describe("the endings", () => {
     expect(String(await answer)).toStartWith("HTTP/1.1 200 OK");
   });
 
+  test("a request that came in one piece with a refused body, whose connection ends behind that, does not run", async () => {
+    const asked: string[] = [];
+    const small: AppRoute = {
+      method: "POST",
+      path: "/app/v1/small",
+      auth: "device",
+      bodyLimitBytes: 100,
+      handle: async ({ reply }) => reply.json(200, {}),
+    };
+    const listed: AppRoute = {
+      method: "GET",
+      path: "/app/v1/listed",
+      auth: "device",
+      async handle({ reply, device }) {
+        asked.push(device?.name ?? "");
+        reply.json(200, {});
+      },
+    };
+    const s = openDoor(tempHome(), { routes: [...APP_ROUTES, small, listed] });
+    const [other, lost] = [await pairedPhone(s.door, "Other"), await pairedPhone(s.door, "Lost")];
+    s.door.revoke(lost.deviceId as string, "computer");
+    const fields = { door: toBase64Url(new Uint8Array(16)) };
+    for (const refused of [
+      other.prepare("POST", "/app/v1/small", { body: "x".repeat(101), fields }), // one byte more than the route takes
+      lost.prepare("POST", "/app/v1/small", { body: "x", fields }),
+    ]) {
+      const ended = await openWith(s, Buffer.concat([refused.bytes, other.prepare("GET", "/app/v1/listed").bytes]));
+      expect(ended.status).toBe("HTTP/1.1 409");
+      await waitFor(() => ended.over, "the end behind the refused body");
+    }
+    // Whatever came with them has had its turn before this one.
+    expect((await other.send("GET", "/app/v1/listed")).status).toBe(200);
+    expect(asked).toEqual(["Other"]);
+  });
+
   test("a phone that another process revoked loses its connections once a stream of it finds that out", async () => {
     const s = openDoor(tempHome(), { keepaliveMs: 100 });
     const [other, lost] = [await pairedPhone(s.door, "Other"), await pairedPhone(s.door, "Lost")];

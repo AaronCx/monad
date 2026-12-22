@@ -279,8 +279,8 @@ export const PROVEN_BODY_TIMEOUT_MS = 30_000;
  * answer when the connection is dropped while it still sends. Then `over` runs once and hears whether the body came whole.
  *
  * If it did, `over` says whether the connection stays: URLSession has other requests in line for it, and loses them with
- * it. The headers do not say "connection: close", because nobody knows yet how the body will end. Where it does not end,
- * no other request can follow, so that connection is just dropped.
+ * it. When the headers go out nobody knows yet how the body will end, so a connection that is dropped at the limit or the
+ * timeout is dropped without a word. A client that waits for an answer before it asks again has nothing behind that body.
  *
  * res.end comes last: once it was called, Bun reads no more of a body and says that it is over. Behind the body it is not
  * too late, because Bun says "end" before it looks at what came next, also in the same piece (1.3.10 and 1.3.14).
