@@ -9,6 +9,7 @@ import SwiftUI
 @MainActor
 final class Demo {
     let app: AppModel
+    let phone: DemoPhone
     let studio: FakeMachine
     let tower: FakeMachine
     let attic: FakeMachine
@@ -81,19 +82,37 @@ final class Demo {
         ]
     }
 
-    init(pace: Duration = .milliseconds(45)) {
+    /// `patience`: how long the app waits for a computer before it says what is wrong. Nil for as long as on a real phone.
+    init(pace: Duration = .milliseconds(45), patience: Duration? = nil) {
+        phone = DemoPhone()
         studio = FakeMachine(name: "Studio", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: Self.script)
         tower = FakeMachine(name: "Tower", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02", pace: pace, script: Self.script)
         attic = FakeMachine(name: "Attic", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a03", pace: pace)
         shed = FakeMachine(name: "Shed", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04", pace: pace)
-        let network = FakeNetwork([studio, tower, attic, shed])
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), patience))
+    }
+
+    /// The app was ended, and is started again on the same phone.
+    init(again demo: Demo) {
+        (phone, studio, tower, attic, shed) = (demo.phone, demo.studio, demo.tower, demo.attic, demo.shed)
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), nil))
+    }
+
+    private static func environment(_ phone: DemoPhone, _ network: FakeNetwork, _ patience: Duration?) -> AppEnvironment {
         var environment = AppEnvironment(
-            secrets: FakeSecrets(), folder: nil, transport: { network }, newKey: { SoftwareKey() }, key: { try SoftwareKey(rawRepresentation: $0) },
+            secrets: phone.secrets, folder: nil, transport: { network }, newKey: { SoftwareKey() }, key: { try phone.approvalKey($0) },
             handle: { ($0 as? SoftwareKey)?.rawRepresentation ?? Data() }, phoneName: "Duo")
-        environment.requestKey = { handle throws(KeyMiss) in try SoftwareRequestKey(handle: handle) }
+        environment.requestKey = { handle throws(KeyMiss) in try phone.requestKey(handle) }
         environment.newRequestKey = { SoftwareRequestKey() }
-        environment.now = { Self.now }
-        app = AppModel(environment)
+        environment.now = { phone.now }
+        if let patience { environment.patience = patience }
+        return environment
+    }
+
+    /// Paired without a pairing.
+    func adopt(_ machine: FakeMachine) async {
+        let key = SoftwareKey()
+        await app.adopt(machine.device(named: "Duo", key: key), name: machine.name, key: key)
     }
 
     /// Fills the computers and pairs them.
@@ -134,10 +153,7 @@ final class Demo {
             await studio.setQueueSample(in: paused, signatures: true, held: true, rows: [(id: "signed", text: "Check the version", recorded: true)])
         }
         await app.load()
-        for machine in [studio, tower, attic] where names.contains(machine.name) {
-            let key = SoftwareKey()
-            await app.adopt(machine.device(named: "Duo", key: key), name: machine.name, key: key)
-        }
+        for machine in [studio, tower, attic] where names.contains(machine.name) { await adopt(machine) }
         await app.becomeActive()
         await settle { self.app.machines.allSatisfy { $0.reach == .online } }
         await attic.set(isReachable: false)
@@ -246,11 +262,15 @@ final class Demo {
 
     func selection(_ name: String) -> String { "\(talk(name).machine.id) \(sessions[name]!)" }
 
-    private func settle(_ isSo: () async -> Bool) async {
+    private func settle(_ isSo: () async -> Bool) async { _ = await Self.comes(isSo) }
+
+    /// False when it did not come in a long time.
+    static func comes(_ isSo: () async -> Bool) async -> Bool {
         for _ in 0..<600 {
-            if await isSo() { return }
+            if await isSo() { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
+        return false
     }
 
     private static let limits: JSONValue = [

@@ -186,6 +186,28 @@ public actor FakeMachine: Transport {
         if !isReachable { hangUp() }
     }
 
+    /// Who answers at the computer's address in the place of monadd.
+    public enum StandIn: Sendable {
+        /// Tailscale, which finds nothing behind it.
+        case tailscale
+        /// Anybody who does not have monadd's keys.
+        case somebodyElse
+    }
+    private var standIn: StandIn?
+
+    /// Nil for monadd itself again.
+    public func set(standIn: StandIn?) {
+        self.standIn = standIn
+        hangUp()
+    }
+
+    private func page(_ request: URLRequest) -> (Data, HTTPURLResponse)? {
+        guard let standIn, let url = request.url,
+            let head = HTTPURLResponse(url: url, statusCode: standIn == .tailscale ? 502 : 200, httpVersion: nil, headerFields: nil)
+        else { return nil }
+        return (Data("<html>Not monadd</html>".utf8), head)
+    }
+
     /// Ends every stream, as when the network goes away for a moment.
     public func hangUp() { hangUp { _ in true } }
 
@@ -441,6 +463,7 @@ public actor FakeMachine: Transport {
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if !isReachable { throw URLError(.cannotConnectToHost) }
+        if let page = page(request) { return page }
         let name = note(request)
         let answer = come(request, name)
         if let held, request.url?.path().hasSuffix(held.path) == true { await withCheckedContinuation { self.held?.go.append($0) } }
@@ -449,6 +472,7 @@ public actor FakeMachine: Transport {
 
     public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         if !isReachable { throw URLError(.cannotConnectToHost) }
+        if let (data, head) = page(request) { return (head, AsyncThrowingStream { $0.yield(data); $0.finish() }) }
         let name = note(request)
         var opened: AsyncThrowingStream<Data, any Error>?
         let (data, head) = come(request, name, &opened)

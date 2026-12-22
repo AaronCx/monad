@@ -5,73 +5,131 @@ import SwiftUI
 import UIKit
 
 /// The screens of the app on the computers of the demo. `-gallery export` draws all of them into pictures, in the sizes of
-/// the folded and the unfolded iPhone Duo, and ends.
+/// the folded and the unfolded iPhone Duo, and ends. With `-only 2` it draws those whose names begin with "2".
 @MainActor
 enum Gallery {
     nonisolated static let folded = CGSize(width: 466, height: 678)
     nonisolated static let unfolded = CGSize(width: 951, height: 669)
 
+    /// A screen, and what somebody does once it is there.
+    struct Stage {
+        var view: AnyView
+        var act: @MainActor () async throws -> Void = {}
+    }
+
     struct Shot {
         var name: String
-        var size = folded
-        var type: DynamicTypeSize = .large
-        var view: AnyView
+        var size: CGSize
+        var type: DynamicTypeSize
+        /// Made for each picture, right before it is drawn: whoever wants one of them does not wait for the others.
+        var stage: @MainActor () async throws -> Stage
 
-        @MainActor init(_ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, @ViewBuilder _ view: () -> some View) {
-            self.name = name
-            self.size = size
-            self.type = type
-            self.view = AnyView(view())
+        init(_ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, stage: @escaping @MainActor () async throws -> Stage) {
+            (self.name, self.size, self.type, self.stage) = (name, size, type, stage)
+        }
+
+        /// Of the demo in which much goes on.
+        init(_ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, @ViewBuilder _ view: @escaping @MainActor (Busy) -> some View) {
+            self.init(name, size: size, type: type) { Stage(view: AnyView(view(await busy.value))) }
         }
     }
 
+    /// Another step in the place of the right one would be a wrong picture, and nobody would see it.
+    struct NotReached: Error { var name: String }
+
     static func tall(_ height: CGFloat) -> CGSize { CGSize(width: folded.width, height: height) }
 
-    /// One after the other, because what is asked stays asked.
-    static func shots() async -> [Shot] {
-        let first = Demo(pace: .milliseconds(1))
-        await first.start()
-        await first.askMore()
-        await first.askLong()
-        let app = first.app
-        let upload = first.talk("upload")
+    struct Busy {
+        let demo: Demo
+        let upload: ConversationModel
+        let edits: Set<Int64>
+        let idea: NewSessionModel
+        var app: AppModel { demo.app }
+    }
+
+    /// One for all of its pictures, because what is asked stays asked.
+    private static let busy = Task { await busyDemo() }
+
+    private static func busyDemo() async -> Busy {
+        let demo = Demo(pace: .milliseconds(1))
+        await demo.start()
+        await demo.askMore()
+        await demo.askLong()
+        let upload = demo.talk("upload")
         await upload.open()
         for _ in 0..<300 where upload.questions.isEmpty || !upload.items.contains(where: { !$0.diffs.isEmpty }) { try? await Task.sleep(for: .milliseconds(10)) }
-        let edits = Set(upload.items.filter { !$0.diffs.isEmpty }.map(\.id))
-        let alone = Demo(pace: .milliseconds(1))
-        await alone.start(only: ["Studio"])
-        await alone.studio.set(isReachable: false)
-        let (new, begun) = (Demo(), Demo())
-        for demo in [new, begun] { await demo.app.becomeActive() }
-        for _ in 0..<300 where begun.app.pairing.state != .scan { try? await Task.sleep(for: .milliseconds(10)) }
-        begun.app.pairing.take(await begun.studio.openPairing())
-        for _ in 0..<300 {
-            if case .comparing = begun.app.pairing.state { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        let idea = NewSessionModel(app, machine: app.machines.first)
+        let idea = NewSessionModel(demo.app, machine: demo.app.machines.first)
         idea.text = "The map flickers when I zoom out quickly. Find out why, and fix it."
-        return [
-            Shot("01-home") { RootView(app: app) },
-            Shot("02-chat-asks") { pushed { ChatScreen(talk: upload, opened: edits) } },
-            Shot("03-chat-answer") { pushed { ChatScreen(talk: first.talk("map")) } },
-            Shot("04-needs-you", size: tall(1100)) { NavigationStack { NeedsYouScreen(app: app) { _ in } } },
-            Shot("05-long-command") { pushed { ChatScreen(talk: first.talk("clean")) } },
-            Shot("06-cut-card") { pushed { ChatScreen(talk: first.talk("notes")) } },
-            Shot("07-new-session", size: tall(1180)) { NavigationStack { NewSessionScreen(new: idea) { _ in } } },
-            Shot("08-usage", size: tall(1400)) { NavigationStack { UsageScreen(usage: UsageModel(app)) } },
-            Shot("09-no-computer") { RootView(app: new.app) },
-            Shot("10-unreachable") { RootView(app: alone.app) },
-            Shot("11-pair-scan") { NavigationStack { PairScreen(pairing: new.app.pairing) } },
-            Shot("12-pair-digits") { NavigationStack { PairScreen(pairing: begun.app.pairing) } },
-            Shot("13-unfolded-asks", size: unfolded) { RootView(app: app, selection: first.selection("upload")) },
-            Shot("14-unfolded-answer", size: unfolded) { RootView(app: app, selection: first.selection("map")) },
-            Shot("15-large-text", type: .accessibility2) { pushed { ChatScreen(talk: upload) } },
-            Shot("16-large-text-home", type: .accessibility1) { RootView(app: app) },
-            Shot("17-settings") { NavigationStack { SettingsScreen(app: app) {} } },
-            Shot("18-session") { NavigationStack { SessionScreen(talk: upload) } },
-            Shot("19-changes") { NavigationStack { ChangesScreen(changes: ChangesModel(upload)) } },
+        return Busy(demo: demo, upload: upload, edits: Set(upload.items.filter { !$0.diffs.isEmpty }.map(\.id)), idea: idea)
+    }
+
+    static var shots: [Shot] {
+        let screens = [
+            Shot("01-home") { RootView(app: $0.app) },
+            Shot("02-chat-asks") { busy in pushed { ChatScreen(talk: busy.upload, opened: busy.edits) } },
+            Shot("03-chat-answer") { busy in pushed { ChatScreen(talk: busy.demo.talk("map")) } },
+            Shot("04-needs-you", size: tall(1100)) { busy in NavigationStack { NeedsYouScreen(app: busy.app) { _ in } } },
+            Shot("05-long-command") { busy in pushed { ChatScreen(talk: busy.demo.talk("clean")) } },
+            Shot("06-cut-card") { busy in pushed { ChatScreen(talk: busy.demo.talk("notes")) } },
+            Shot("07-new-session", size: tall(1180)) { busy in NavigationStack { NewSessionScreen(new: busy.idea) { _ in } } },
+            Shot("08-usage", size: tall(1400)) { busy in NavigationStack { UsageScreen(usage: UsageModel(busy.app)) } },
+            Shot("09-no-computer", stage: {
+                let demo = Demo()
+                await demo.app.becomeActive()
+                return Stage(view: AnyView(RootView(app: demo.app)))
+            }),
+            Shot("13-unfolded-asks", size: unfolded) { RootView(app: $0.app, selection: $0.demo.selection("upload")) },
+            Shot("14-unfolded-answer", size: unfolded) { RootView(app: $0.app, selection: $0.demo.selection("map")) },
+            Shot("15-large-text", type: .accessibility2) { busy in pushed { ChatScreen(talk: busy.upload) } },
+            Shot("16-large-text-home", type: .accessibility1) { RootView(app: $0.app) },
+            Shot("17-settings") { busy in NavigationStack { SettingsScreen(app: busy.app) {} } },
+            Shot("18-session") { busy in NavigationStack { SessionScreen(talk: busy.upload) } },
+            Shot("19-changes") { busy in NavigationStack { ChangesScreen(changes: ChangesModel(busy.upload)) } },
         ]
+        let notices = [
+            notice("10-unreachable", isAway: true) { await $0.studio.set(isReachable: false) },
+            notice("31-notice-login") { await $0.studio.set(login: "somebody@example.com") },
+            notice("32-notice-somebody-else") { await $0.studio.set(standIn: .somebodyElse) },
+            notice("33-notice-no-monadd") { await $0.studio.set(standIn: .tailscale) },
+            notice("34-notice-clocks") { await $0.studio.set(clockOffset: .seconds(120)) },
+            notice("35-notice-removed") { await $0.studio.revokeAll() },
+            notice("36-notice-key-void", before: { $0.phone.loseApprovalKeys() }),
+            notice("37-notice-key-gone") { $0.phone.loseRequestKeys() },
+        ]
+        return (screens + notices + PairingStep.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
+    }
+
+    private static func pictures(of step: PairingStep) -> [Shot] {
+        func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Shot {
+            Shot(step.rawValue + end, size: size, type: type, stage: {
+                let demo = try await step.demo()
+                return Stage(view: AnyView(PairingPicture(demo: demo)), act: { try await step.reach(in: demo) })
+            })
+        }
+        let both = [shot("", folded), shot("-unfolded", unfolded)]
+        // As much as the phone shows at once, and the whole page.
+        return [.digits, .ended, .late].contains(step) ? both + [shot("-large", folded, .accessibility5), shot("-large-whole", tall(2600), .accessibility5)] : both
+    }
+
+    /// The list of a phone with one computer, from which nothing comes any more. `before`: what is so before the app starts.
+    private static func notice(
+        _ name: String, isAway: Bool = false, _ change: @escaping @MainActor (Demo) async -> Void = { _ in },
+        before: @escaping @MainActor (Demo) -> Void = { _ in }
+    ) -> Shot {
+        Shot(name, stage: {
+            let demo = Demo(pace: .milliseconds(1), patience: .milliseconds(50))
+            before(demo)
+            await demo.start(only: ["Studio"])
+            await change(demo)
+            await demo.studio.hangUp()
+            let isSaid = await Demo.comes {
+                guard let machine = demo.app.machines.first else { return false }
+                // That the line broke is said first, as if nobody answered.
+                return if case .off(_, let why) = machine.reach { why.isOutOfReach == isAway } else { machine.trouble != nil }
+            }
+            guard isSaid else { throw NotReached(name: name) }
+            return Stage(view: AnyView(RootView(app: demo.app)))
+        })
     }
 
     /// With a way back, as it is when one comes from the list.
@@ -80,16 +138,18 @@ enum Gallery {
     }
 
     /// Draws each shot in a window of its own, light and dark, and writes PNG files to the app's documents.
-    static func export() async throws -> Int {
+    static func export(only start: String) async throws -> Int {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return 0 }
         let folder = URL.documentsDirectory.appending(path: "gallery")
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var count = 0
-        for shot in await shots() {
+        for shot in shots where shot.name.hasPrefix(start) {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let isWide = shot.size.width > 600
-                let host = UIHostingController(rootView: shot.view.dynamicTypeSize(shot.type))
+                let stage = try await shot.stage()
+                // A window beside the app's own is not told that the app is in front.
+                let host = UIHostingController(rootView: stage.view.dynamicTypeSize(shot.type).environment(\.scenePhase, .active))
                 let window = UIWindow(windowScene: scene)
                 window.frame = CGRect(origin: .zero, size: shot.size)
                 window.overrideUserInterfaceStyle = style
@@ -98,6 +158,7 @@ enum Gallery {
                 window.rootViewController = host
                 window.isHidden = false
                 window.layoutIfNeeded()
+                try await stage.act()
                 // What it asks for arrives, and bars, scroll positions and fonts settle.
                 try await Task.sleep(for: .milliseconds(1500))
                 let format = UIGraphicsImageRendererFormat()
@@ -117,17 +178,43 @@ enum Gallery {
     }
 }
 
+/// The screen alone knows only the pairing, and the app has to be there as long.
+private struct PairingPicture: View {
+    let demo: Demo
+    var body: some View { NavigationStack { PairScreen(pairing: demo.app.pairing) } }
+}
+
+/// One of them on the phone itself.
+private struct ShotScreen: View {
+    let shot: Gallery.Shot
+    @State private var stage: Gallery.Stage?
+    @State private var problem: String?
+
+    var body: some View {
+        if let problem {
+            Text(problem)
+        } else if let stage {
+            stage.view.task { await attempt(stage.act) }
+        } else {
+            ProgressView().task { await attempt { stage = try await shot.stage() } }
+        }
+    }
+
+    private func attempt(_ what: @MainActor () async throws -> Void) async {
+        do { try await what() } catch { problem = "\(error)" }
+    }
+}
+
 /// For looking at the screens by hand: `-gallery 02-chat-asks`, or a list of them.
 struct GalleryScreen: View {
-    @State private var shots: [Gallery.Shot]?
-
     var body: some View {
         let wanted = UserDefaults.standard.string(forKey: "gallery")
         if wanted == "export" {
             ProgressView().task {
                 let folder = URL.documentsDirectory.appending(path: "gallery")
                 do {
-                    try Data("\(try await Gallery.export())".utf8).write(to: folder.appending(path: "done"))
+                    let count = try await Gallery.export(only: UserDefaults.standard.string(forKey: "only") ?? "")
+                    try Data("\(count)".utf8).write(to: folder.appending(path: "done"))
                 } catch {
                     // Some pictures are not all of them, so whoever waits is told.
                     try? Data("\(error)".utf8).write(to: folder.appending(path: "failed"))
@@ -136,16 +223,12 @@ struct GalleryScreen: View {
             }
         } else if wanted == "twins" {
             TwinsPage()
-        } else if let shots {
-            if let shot = shots.first(where: { $0.name == wanted }) {
-                shot.view
-            } else {
-                NavigationStack {
-                    List(shots, id: \.name) { shot in NavigationLink(shot.name) { shot.view } }.navigationTitle("Gallery")
-                }
-            }
+        } else if let shot = Gallery.shots.first(where: { $0.name == wanted }) {
+            ShotScreen(shot: shot)
         } else {
-            ProgressView().task { shots = await Gallery.shots() }
+            NavigationStack {
+                List(Gallery.shots, id: \.name) { shot in NavigationLink(shot.name) { ShotScreen(shot: shot) } }.navigationTitle("Gallery")
+            }
         }
     }
 }

@@ -225,14 +225,16 @@ import Testing
             case .clocks: (.refused(status: 401, code: "clock_differs", message: ""), nil)
             case .login: (.refused(status: 403, code: "login_refused", message: ""), nil)
             case .tooMany: (.refused(status: 429, code: "too_many_requests", message: ""), .computer(429, Between.refusal("too_many_requests")))
-            case .somebodyElse: (.stranger(status: 401), .says(401, Between.refusal("device_revoked")))
-            case .noMonadd: (.noMonadd, .says(502, Between.html))
+            case .somebodyElse: (.stranger(status: 200), nil)
+            case .noMonadd: (.noMonadd, nil)
             case .badLine: (.lineBroke, .lost)
             }
         switch reason {
         case .away: await studio.set(isReachable: false)
         case .clocks: await studio.set(clockOffset: .seconds(-90))
         case .login: await studio.set(login: "somebody@example.com")
+        case .somebodyElse: await studio.set(standIn: .somebodyElse)
+        case .noMonadd: await studio.set(standIn: .tailscale)
         default: if let reply { for request in ["GET /stream", "GET /machine"] { await between.next(request, Array(repeating: reply, count: 500)) } }
         }
         await studio.hangUp()
@@ -240,6 +242,11 @@ import Testing
         try await eventually("it says why") { machine.trouble == trouble }
         #expect(machine.stateLine == trouble.line && machine.absence == Words.of(failure, "Studio"))
         #expect(app.nothingWaits == "Studio \(reason == .away ? "cannot be reached" : "sends nothing"), so a question can still wait there.")
+        // Nobody taps anything when it is over.
+        if [.somebodyElse, .noMonadd].contains(reason) {
+            await studio.set(standIn: nil)
+            try await eventually("it is there again") { machine.reach == .online }
+        }
         await app.end()
     }
 
