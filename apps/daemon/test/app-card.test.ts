@@ -5,6 +5,15 @@ import { QUESTION_CARD_MAX_BYTES, QuestionCardSchema } from "@aaroncx/protocol";
 import { questionCard } from "../src/app/card.ts";
 import { wellFormedText } from "../src/app/http.ts";
 
+/** An array in an array in an array, so many times, around a 1: as text of two characters for each. */
+const nested = (depth: number): unknown => {
+  let value: unknown = 1;
+  for (let level = 0; level < depth; level += 1) {
+    value = [value];
+  }
+  return value;
+};
+
 /**
  * The card of a question (decision record 0014, milestone 4): what an answer would allow is on it, or it says that
  * something is not. The requests are those of claude-agent-acp 0.117.1 (tool-calls/reporters) and of monad's loop.
@@ -101,6 +110,19 @@ describe("what a card says", () => {
     expect(card({ kind: "edit", title: "Modifying a file", rawInput: { path: "config.json" } })).toMatchObject({ command: '{\n  "path": "config.json"\n}' });
     expect(card({ title: "Enter plan mode" })).toEqual({ title: "Enter plan mode", folder: FOLDER, choices });
     expect(card({ kind: "execute", title: "x", rawInput: "ls" }).command).toBe("ls");
+  });
+
+  test("arguments that are deep are written on one line, because lines for them would grow with the square of the depth", () => {
+    expect(card({ title: "x", rawInput: { a: { b: { c: 1 } } } }).command).toBe(JSON.stringify({ a: { b: { c: 1 } } }, null, 2));
+    // 40,000 is where JSON.stringify gives up, so nothing deeper gets into the log, and so into a question.
+    for (const depth of [100, 10_000, 39_000]) {
+      const started = performance.now();
+      const made = card({ name: "mcp__x__y", kind: "other", title: "y", rawInput: { a: nested(depth) } });
+      expect([made.command === `{"a":${"[".repeat(depth)}1${"]".repeat(depth)}}`, made.cut, made.missing]).toEqual([true, undefined, undefined]);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+    // Beside a command they are in the title.
+    expect(card({ kind: "execute", title: "ls", rawInput: { command: "ls", a: nested(20_000) } }).title).toEndWith(`${"]".repeat(20_000)}}`);
   });
 
   test("the choices with their kinds, in their order", () => {

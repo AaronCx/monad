@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type AnswerResult, type DeviceRecord, type DeviceStore, type Projects, type SessionManager, type SettledQuestion, settledBy } from "@aaroncx/engine";
+import { type AnswerResult, type DeviceRecord, type DeviceStore, type OpenQuestion, type Projects, type SessionManager, type SettledQuestion, settledBy } from "@aaroncx/engine";
 import {
   type Answer,
   type AnswerReceipt,
@@ -10,7 +10,7 @@ import {
   type SessionId,
   sha256Hex,
 } from "@aaroncx/protocol";
-import { questionCard } from "./card.ts";
+import { type MadeCard, questionCard } from "./card.ts";
 import type { NonceBook } from "./nonces.ts";
 import { no, type Outcome, ok } from "./writing.ts";
 
@@ -28,11 +28,24 @@ export interface AppQuestionsOptions {
  * its card showed it, once, where the phone may write, and never for good.
  */
 export class AppQuestions {
+  /** The card of every open question that was read, for as long as it is open: reading it again costs nothing. */
+  private readonly cards = new WeakMap<OpenQuestion, MadeCard>();
+
   constructor(private readonly options: AppQuestionsOptions) {}
 
   /** The keys of the open questions, oldest first. */
   open(): string[] {
     return this.options.manager.questions().map(({ key }) => key);
+  }
+
+  /** The one card of an open question, made when it is first asked for: every device, list and stream gets the same. */
+  private cardOf(question: OpenQuestion, folder: string): MadeCard {
+    let made = this.cards.get(question);
+    if (!made) {
+      made = questionCard(question.params, folder);
+      this.cards.set(question, made);
+    }
+    return made;
   }
 
   /** An open question as a device gets it, with a number of its own for it; undefined once it is settled. */
@@ -49,7 +62,7 @@ export class AppQuestions {
       sessionTitle: record.title ?? null,
       seq: question.seq,
       askedAt: question.askedAt,
-      card: questionCard(question.params, record.cwd).text,
+      card: this.cardOf(question, record.cwd).text,
       nonce: nonces.issue(deviceId, key),
     };
   }
@@ -94,8 +107,8 @@ export class AppQuestions {
     if (!projects.writable(record).writable) {
       return refuse(record.status === "closed" ? "session_closed" : "not_writable");
     }
-    // Made again from the question that waits now: an old card, or one changed on its way, answers nothing.
-    const { card, text } = questionCard(question.params, record.cwd);
+    // The card of the question that waits now: an old one, or one changed on its way, answers nothing.
+    const { card, text } = this.cardOf(question, record.cwd);
     if (sha256Hex(text) !== answer.cardSha256) {
       return refuse("card_changed");
     }

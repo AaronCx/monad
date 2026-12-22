@@ -613,8 +613,9 @@ outside the registered folders (reading is what a paired phone may do). Each has
 
 **The card** is a JSON text, and that text, byte for byte, is what the phone shows and what an answer is about.
 `questionCard` (`apps/daemon/src/app/card.ts`) makes it from the request and the session's folder alone, so the same
-question gives the same text every time. Its fields are those the phone knows, no other, because the phone allows
-nothing on a card that has a field it cannot show:
+question gives the same text every time. It is made once, when somebody first reads the question, and kept with it until
+it is settled, so a phone that lists again and again costs no more than the sending. Its fields are those the phone
+knows, no other, because the phone allows nothing on a card that has a field it cannot show:
 
 | Field | What |
 |---|---|
@@ -631,9 +632,11 @@ nothing on a card that has a field it cannot show:
 
 Texts go out exactly: an invisible or a bidirectional character stays, and the phone makes it visible. A card holds
 at most 256 KB. A larger one is cut, its texts and lists, never the id of a choice, and says `cut` and how many
-characters and entries are gone. `missing` alone says that the question holds something a card has no place for: a
-picture, a name of the tool that disagrees with itself, an option that cannot be read, half of a character, nothing to
-say at all. Neither can be allowed from a phone; both can be denied.
+characters and entries are gone. Arguments are on lines of their own down to 16 levels, and on one line past that,
+because the indentation of deep ones grows with the square of the depth. A card that cannot be made at all is one that
+says so in `missing`, and hides no other question. `missing` alone says that the question holds something a card has no
+place for: a picture, a name of the tool that disagrees with itself, an option that cannot be read, half of a character,
+nothing to say at all. Neither can be allowed from a phone; both can be denied.
 
 **The numbers.** The nonce of a question (`NonceBook`) is bound to the device, to that question and, through the signed
 text, to the machine. It lives 15 minutes, because a person reads first, and is spent by any use. No other number
@@ -652,7 +655,7 @@ holds the choice, the SHA-256 of the card and the note. In this order, in one st
    phone shows the question again rather than asking for a second fingerprint over the same number.
 3. Settled already: 200 with `{"accepted": false, "by"}`. `accepted` is true when it was this device, with this choice.
 4. `Projects.writable`, asked now: 403 `not_writable`.
-5. The card is made again from the question that waits: another SHA-256 is 409 `card_changed`.
+5. The SHA-256 is compared with that of the card of the question that waits: another one is 409 `card_changed`.
 6. The choice: not on the card, or an id that names two: 400 `choice_unknown`. Of a kind "always": 403
    `always_refused`. A yes to a card that is cut or lacks something, or a kind monad does not know: 403
    `needs_computer`. A note with a yes: 400 `invalid_request`.
@@ -708,6 +711,8 @@ nothing else.
 
 **Where this departs from the milestone's contract:**
 
+- The card is not made again for each answer: it is the one that the open question has, made once from it (above). The
+  request cannot change while it waits, and a card made twice costs twice.
 - `by` in the log is `human` for the computer, and a cancel there mostly has no `requestSeq` (above).
 - A question that is settled already is answered 200 with `accepted: false`, not refused with an error: the phone reads
   who was first from the receipt.

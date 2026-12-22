@@ -252,6 +252,76 @@ describe("the list and the machine stream", () => {
     expect((await phone.machine()).json.capabilities).toContain("questions-v1");
   });
 
+  test("a question whose arguments are absurdly deep hides no other one, and is read and answered as any", async () => {
+    const { manager, backend, phone } = await setup();
+    let deep: unknown = 1;
+    for (let level = 0; level < 20_000; level += 1) {
+      deep = [deep];
+    }
+    void backend.ask("ls");
+    const outcome = backend.ask("", { name: "mcp__x__y", kind: "other", title: "y", rawInput: { a: deep } });
+    void backend.ask("the last one");
+    const before = await machineStream(phone);
+    const started = performance.now();
+    const list = await questions(phone);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(list.map((question) => cardOf(question).command?.length)).toEqual([2, 40_007, 12]);
+    await waitFor(() => before.of("question").length === 3, "every question on the stream");
+    expect((await answer(phone, list[1] as Question, "yes")).json).toEqual({ accepted: true, by: "this" });
+    expect(await outcome).toEqual(YES);
+    expect(manager.questions()).toHaveLength(2);
+  });
+
+  test("a question whose card cannot be made is said to be there, can be denied, and hides no other one", async () => {
+    const { backend, phone, cwd } = await setup();
+    let full = false;
+    const rawInput = {
+      get command() {
+        if (full) {
+          throw new RangeError("Out of memory");
+        }
+        return "make";
+      },
+    };
+    const outcome = backend.ask("make", { rawInput });
+    full = true; // Once it is in the log.
+    void backend.ask("ls");
+    const stream = await machineStream(phone);
+    const [broken, whole] = (await questions(phone)) as [Question, Question];
+    expect(cardOf(broken)).toMatchObject({ title: "make", folder: cwd, missing: "all that it is about, because monad could not write it down" });
+    expect(cardOf(broken).choices).toHaveLength(4);
+    expect(cardOf(whole).command).toBe("ls");
+    await waitFor(() => stream.of("question").length === 2, "both on the stream");
+    expect(refusal(await answer(phone, broken, "yes"))).toEqual([403, "needs_computer"]);
+    const [again] = (await questions(phone)) as [Question];
+    expect(again.card).toBe(broken.card);
+    expect((await answer(phone, again, "no")).json).toEqual({ accepted: true, by: "this" });
+    expect(await outcome).toEqual(NO);
+  });
+
+  test("a card is made once, however often it is read", async () => {
+    const { backend, phone } = await setup();
+    let read = 0;
+    const rawInput = {
+      command: "make",
+      get description() {
+        read += 1;
+        return "why";
+      },
+    };
+    const outcome = backend.ask("make", { rawInput });
+    // The log wrote it down, once.
+    const logged = read;
+    const lists = [await questions(phone), await questions(phone)];
+    const once = read;
+    await machineStream(phone);
+    const [question] = await questions(phone);
+    expect([once > logged, read]).toEqual([true, once]);
+    expect(lists.flat().every(({ card }) => card === question?.card)).toBe(true);
+    expect((await answer(phone, question as Question, "yes")).json.accepted).toBe(true);
+    expect([await outcome, read]).toEqual([YES, once]);
+  });
+
   test("a phone that lists again and again gets new numbers for old ones; the last few work", async () => {
     const { door, backend, phone } = await setup();
     void backend.ask("one");

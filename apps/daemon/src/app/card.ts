@@ -30,6 +30,22 @@ const NEW_KEYS = ["new_string", "content", "file_text", "file_content"];
 /** What an agent says a command is for. */
 const REASON_KEYS = ["description", "command_description"];
 
+/** Levels of arguments that are written on lines of their own. */
+const LINES_MAX_DEPTH = 16;
+
+function isShallow(value: unknown, levels = LINES_MAX_DEPTH): boolean {
+  return typeof value !== "object" || value === null || (levels > 0 && Object.values(value).every((each) => isShallow(each, levels - 1)));
+}
+
+/**
+ * Arguments as JSON to read, on many lines where that is short: every level indents all that is in it, so lines for
+ * deep ones would take time and memory with the square of the depth, for a call of a few kilobytes.
+ */
+function argumentText(args: Json): string {
+  const line = JSON.stringify(args);
+  return line.length <= QUESTION_CARD_MAX_BYTES && isShallow(args) ? JSON.stringify(args, null, 2) : line;
+}
+
 /** The diffs among the content of a tool call, and what else it holds: its texts, and what is no text. */
 function readContent(content: unknown): { changes: QuestionChange[]; texts: string[]; unshown: string[] } {
   const changes: QuestionChange[] = [];
@@ -134,7 +150,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
       const { plan: _shown, ...others } = rest;
       rest = others;
     } else {
-      command = JSON.stringify(rest, null, 2);
+      command = argumentText(rest);
       rest = {};
     }
   }
@@ -245,9 +261,14 @@ function partOf(card: QuestionCard, length: number, entries: number): QuestionCa
   return { ...part, missing: [...gone, ...(missing === undefined ? [] : [head(missing, length)])].join("; ") };
 }
 
-/** A question's card: what it says, and the exact text of it that a phone shows and signs. */
-export function questionCard(params: RequestPermissionRequest, folder: string): { card: QuestionCard; text: string } {
-  const whole = wholeCard(params, folder);
+/** A card and the exact text of it that a phone shows and signs. */
+export interface MadeCard {
+  card: QuestionCard;
+  text: string;
+}
+
+/** A card that fits, whole or a part of it. */
+function fitted(whole: QuestionCard): MadeCard {
   let result = { card: whole, text: JSON.stringify(whole) };
   // Halved until it fits. The smallest step always does: 32 characters of each text, two entries of each list.
   for (let length = QUESTION_CARD_MAX_BYTES / 2, entries = 512; Buffer.byteLength(result.text) > QUESTION_CARD_MAX_BYTES && length >= 32; length /= 2) {
@@ -256,4 +277,15 @@ export function questionCard(params: RequestPermissionRequest, folder: string): 
     entries = Math.max(2, entries / 2);
   }
   return result;
+}
+
+/** A question's card. One that cannot be made, for want of memory say, is a card that says so: a no to it counts. */
+export function questionCard(params: RequestPermissionRequest, folder: string): MadeCard {
+  try {
+    return fitted(wholeCard(params, folder));
+  } catch {
+    const { choices } = choicesOf(params.options);
+    const title = text(params.toolCall.title) ?? "";
+    return fitted({ title, folder, choices, missing: "all that it is about, because monad could not write it down" });
+  }
 }
