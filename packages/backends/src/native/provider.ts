@@ -13,7 +13,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
-import { keepThinking } from "./thinking.ts";
+import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
 import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
@@ -371,7 +371,8 @@ export function idBaseUrlRefusal(spec: NativeSpec, env: Env, config = loadProvid
 }
 
 export interface NativeModel {
-  model: Exclude<LanguageModel, string>;
+  /** With what keepThinking knows, at a company's own address. */
+  model: Exclude<LanguageModel, string> & { thinking?: Thinking };
   settings: {
     contextWindow: number;
     maxOutputTokens: number;
@@ -471,6 +472,18 @@ const TOO_LONG =
 const ADDRESS = /https?:\/\/[^\s"'<>]+/gi;
 
 const causeOf = (error: unknown) => (RetryError.isInstance(error) ? error.lastError : error);
+/** All that a failure says. An error in the middle of an answer has a body too: the SDK reads it from there. */
+const toldBy = (cause: unknown) => {
+  const { responseBody, data } = Object(cause) as Partial<APICallError>;
+  return cause instanceof Error ? `${cause.message} ${responseBody} ${JSON.stringify(data)}` : String(JSON.stringify(cause));
+};
+
+/** Whether a model call failed because the chat is longer than the model takes. */
+export function isTooLong(error: unknown): boolean {
+  const cause = causeOf(error);
+  return (Object(cause) as Partial<APICallError>).statusCode === 413 || TOO_LONG.test(toldBy(cause));
+}
+
 const wordsOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : `the provider reported: ${JSON.stringify(cause)}`;
 
@@ -481,13 +494,11 @@ const wordsOf = (cause: unknown) =>
 export function providerErrorText(error: unknown, backend: string): string {
   const cause = causeOf(error);
   const [name] = backend.replace(/^native:/, "").split("/", 1);
-  // An error in the middle of an answer has these too: the SDK reads them from its body.
-  const { statusCode: status, responseBody, data } = Object(cause) as Partial<APICallError>;
-  const told = cause instanceof Error ? `${cause.message} ${responseBody} ${JSON.stringify(data)}` : JSON.stringify(cause);
+  const { statusCode: status } = Object(cause) as Partial<APICallError>;
   if (APICallError.isInstance(cause) && status === undefined) {
     return `${name} does not answer. It may be off or asleep. Try again later or choose another model.`;
   }
-  if (status === 402 || NO_MONEY.test(told)) {
+  if (status === 402 || NO_MONEY.test(toldBy(cause))) {
     return `${name} says that there is no money left on this key, or that a spending limit is reached. Add money or raise the limit there, or choose another model.`;
   }
   if (status === 401) {
@@ -496,7 +507,7 @@ export function providerErrorText(error: unknown, backend: string): string {
   if (status === 403) {
     return `${name} does not allow this request with this API key (HTTP 403). monad's log on the computer has its words.`;
   }
-  if (status === 413 || TOO_LONG.test(told)) {
+  if (isTooLong(error)) {
     return "This chat no longer fits this model. Choose a model with more room.";
   }
   return wordsOf(cause).replace(ADDRESS, "[address]");

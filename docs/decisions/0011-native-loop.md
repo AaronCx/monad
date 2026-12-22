@@ -194,11 +194,13 @@ uses them; an `openai-compatible` one gets nothing new, so a local model is aske
   nor OpenAI's name an error for sending none of it; the model loses the thread of its own thinking.
 - **In memory alone.** The log has the thinking as text, as before, and no signature and nothing sealed. After a restart
   there is none. Another provider or another model never gets any of it, and the loop's own messages do not have it.
+- **It takes room, and it goes first.** In the running turn it counts as input at its full length, also where its text is
+  empty ([context and caching](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/context-and-caching)),
+  and no message of the loop has it. So the loop counts it apart from them (Limits, below). Near the budget all of it is
+  dropped before any tool output is shortened, since a shortened output would end it too.
 
-Two limits. The estimate of a request's size knows of the thinking only by the token count of the last answer, so one
-step that thought very long can bring the next request over the window. And at Google a mark that is missing in the
-running turn is an error, so after a result was shortened in the middle of a turn a Gemini model would end that turn;
-its page has a word to send in place of a mark, which is not used.
+One limit. At Google a mark that is missing in the running turn is an error, so after the thinking was dropped in the
+middle of a turn a Gemini model would end that turn; its page has a word to send in place of a mark, which is not used.
 
 The `openai` and `anthropic` providers take only the options that their SDK knows, by its names
 (`inferenceGeo`, `serviceTier`), and leave out any other without an error: a wire name such as
@@ -504,13 +506,20 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   argument text at all counts as cut off and does not run. An answer the provider marks `interrupted`
   is an error.
 - Context: the next request's size is estimated from the provider's last count (tokens per character,
-  never below 0.25). The input budget is the window less `maxOutputTokens`. Above 90% of it, the
+  never below 0.25). Only a request without thinking says what a character is. What a model got back of its thinking in
+  the running turn is counted beside it, and is gone with the turn. The input budget is the window less `maxOutputTokens`. Above 90% of it, the
   oldest tool outputs become one line each, down to 60%, never the last two. Still over: the most of
   the model's own text per step and of each call argument that requests hold is halved, from 64,000
   characters down to 500. Still over: the last two outputs become a line too, if the person has written
   since they came; those of the running turn never do. A chat with two large outputs ended at once on a
   small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP, `context_exhausted` in
   exec). Messages are never dropped, prompts are never cut, and the log keeps everything.
+- A turn ends for its size without a request only by this model's own count, or when it is too long at 0.25. A wrong
+  number would never be corrected otherwise, and the chat would be over. The count in the log, for the first request after
+  a restart or on another model, can have thinking in it: it shortens, is taken for one token a character at the most,
+  and ends nothing. When a server refuses a request as too long, a character is taken for at least the budget divided by
+  the characters of that request. The turn has failed, and the next message finds the chat shortened. A text far denser
+  than 0.25 can take two such turns.
 - Errors: a provider's message is scrubbed and cut to 500 characters. Five failures have a sentence of monad's
   instead (`providerErrorText`): no answer, no money or a spending limit (402, and the codes and words that the
   providers' pages have for it under other statuses), a key that is refused (401), a request that the key may not make
@@ -550,8 +559,9 @@ calibration request, and the checks tools in `monad exec`.
   security change.
 - Returning the policy's reason to the model, a native backend for `monad review`, and fix-mode
   auto-allow of native allowlisted commands are later changes, each with a verify pass.
-- After a restart, a tokenizer denser than 0.25 tokens per character can make the first request
-  larger than estimated, and a server that refuses it can leave the session stuck.
+- After a restart or a change of the model, a tokenizer denser than 0.25 tokens per character can make the first request
+  larger than estimated. A server that refuses it costs the person that turn (Limits). Trying again at once with less
+  would change the flow of the loop, which waits for a benchmark result.
 - A non-sandbox `monad exec` killed with SIGKILL on a host leaves its process groups running; nothing
   reaps them. Scratch directories accumulate, in `$MONAD_HOME/scratch` and in the temp directory.
 - On Windows nothing is reaped after a crash, and what a finished call left running is not killed

@@ -79,6 +79,18 @@ class Answer {
   }
 }
 
+/** What the loop has to know of it, because none of it is in the messages: it takes room in the model's window. */
+export interface Thinking {
+  /** Whether there was any in the last request. */
+  sent: boolean;
+  /** Leaves all of it out of the next request. */
+  drop(): void;
+}
+
+/** The loop's own messages have no thought and no options. */
+const hasThought = ({ content, providerOptions }: Prompt[number]) =>
+  providerOptions !== undefined || (typeof content !== "string" && content.some(({ type }) => type === "reasoning"));
+
 /**
  * Gives a model back what it thought in the running turn, because its provider wants that with the results of its calls
  * (decision record 0011): each step as it was given, with the thinking, its signatures and the calls' own ids, none of
@@ -90,11 +102,18 @@ class Answer {
 export function keepThinking(model: Parameters<typeof wrapLanguageModel>[0]["model"]) {
   /** The last request that was answered in full: as the loop made it, and as it was sent. */
   let last: { asked: string; sent: Prompt; answer: Answer } | undefined;
+  const thinking: Thinking = {
+    sent: false,
+    drop() {
+      last = undefined;
+    },
+  };
   const wrapStream = async ({ params, model }: Wrapped) => {
     const { prompt } = params;
     const goesOn = last?.asked === JSON.stringify(prompt.slice(0, -2));
     const step = goesOn ? last?.answer.asGiven(prompt.slice(-2)) : undefined;
     const sent = last && step ? [...last.sent, ...step] : prompt;
+    thinking.sent = sent.some(hasThought);
     const { stream, ...rest } = await model.doStream({ ...params, prompt: sent, includeRawChunks: true });
     const answer = new Answer();
     let failed = false;
@@ -110,5 +129,5 @@ export function keepThinking(model: Parameters<typeof wrapLanguageModel>[0]["mod
     });
     return { ...rest, stream: stream.pipeThrough(reader) };
   };
-  return wrapLanguageModel({ model, middleware: { specificationVersion: "v4", wrapStream } });
+  return Object.assign(wrapLanguageModel({ model, middleware: { specificationVersion: "v4", wrapStream } }), { thinking });
 }

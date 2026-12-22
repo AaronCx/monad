@@ -6,7 +6,7 @@ import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
 import { cutSaid, type HistoryCall, historyName, messagesFromLog, stepMessages } from "./history.ts";
 import type { Secrets } from "./output.ts";
-import type { NativeModel } from "./provider.ts";
+import { isTooLong, type NativeModel } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
 
 /** In one step. Every delta is a row in the log, and a server need not honor maxOutputTokens. */
@@ -70,6 +70,8 @@ export interface Agent extends Pick<NativeModel, "model" | "settings"> {
   saidLimit: number;
   /** As last measured; undefined until then. */
   tokensPerChar?: number;
+  /** Whether that is from this model's own count of a request without thinking. No other may end a turn. */
+  isCounted?: boolean;
 }
 
 interface Call {
@@ -103,6 +105,8 @@ export class Turn {
   private readonly stats: TurnStats = { steps: 0, ...NO_TOKENS, stop: "running" };
   private stopped: { ending: Ending; message?: string } | undefined;
   private messages: ModelMessage[] = [];
+  /** Tokens of the next request that are in none of these: what the model gets back of its thinking in this turn. */
+  private thought = 0;
   private timeLeft: number;
   private runningSince = 0;
   private timer: Timer | undefined;
@@ -158,30 +162,40 @@ export class Turn {
     const { messages, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit, keys);
     this.messages = messages;
     resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
-    // Once this backend has its own count it keeps that: the log does not say what was cut from the messages.
+    // Once this backend has its own count it keeps that: the log does not say what was cut from the messages, nor how
+    // much of its count was thinking. Text has hardly more than a token for each character.
     if (measured !== undefined && tokensPerChar === undefined) {
-      this.measure(measured.tokens, messages.slice(0, measured.messages));
+      this.learn(Math.min(1, measured.tokens / this.charsIn(messages.slice(0, measured.messages))), false);
     }
     if (unreadable > 0) {
       onError({ message: `${unreadable} stored events could not be read; the model does not see them` });
     }
   }
 
-  /** Learns how many tokens a character is from what the provider counted. */
-  private measure(tokens: number, messages: ModelMessage[]): void {
-    this.agent.tokensPerChar = Math.max(TOKENS_PER_CHAR, tokens / (this.agent.scaffoldChars + charsOf(messages)));
+  private learn(tokensPerChar: number, isCounted: boolean): void {
+    Object.assign(this.agent, { tokensPerChar: Math.max(TOKENS_PER_CHAR, tokensPerChar), isCounted });
+  }
+
+  /** The most tokens of a request. */
+  private get budget(): number {
+    const { contextWindow, maxOutputTokens } = this.agent.settings;
+    return contextWindow - maxOutputTokens;
+  }
+
+  /** Characters of a request with these messages. */
+  private charsIn(messages: ModelMessage[]): number {
+    return this.agent.scaffoldChars + charsOf(messages);
   }
 
   /** Why no further step may start, if so. A limit is also named in the log. */
   private ending(): Ending | undefined {
-    const { limits, settings, onError } = this.agent;
+    const { limits, onError } = this.agent;
     const { steps } = this.stats;
     if (steps >= limits.maxSteps) {
       this.abort("max_steps", `the turn stopped after ${steps} model steps (the step limit)`);
     }
-    const budget = settings.contextWindow - settings.maxOutputTokens;
-    const tokens = this.stopped ? 0 : this.shrink(budget);
-    if (tokens > budget) {
+    const tokens = this.stopped ? 0 : this.shrink(this.budget);
+    if (tokens > this.budget) {
       this.abort("context", `the conversation no longer fits in the model's context window (${tokens} tokens)`);
     }
     if (this.stopped?.message !== undefined) {
@@ -191,15 +205,17 @@ export class Turn {
   }
 
   /**
-   * The size of the next request in tokens, an estimate. Near the budget the oldest tool outputs are first
-   * cut to a line each, well below it, because every such change makes the server read the prompt anew. If that
-   * is not enough, so is what the model wrote, or one answer that ran away would end the session. The last two
-   * outputs go only when the turn would end without that, and only if the person has written since they came.
+   * The size of the next request in tokens, an estimate. Near the budget the model's thinking of this turn goes
+   * first, since any change of the messages ends it too. Then the oldest tool outputs are cut to a line each, well
+   * below it, because every such change makes the server read the prompt anew. If that is not enough, so is what the
+   * model wrote, or one answer that ran away would end the session. The last two outputs go only when the turn would
+   * end without that, and only if the person has written since they came. A count that is not this model's own can be
+   * far too high, so it shortens, and what is returned is the least size there can be.
    */
   private shrink(budget: number): number {
     const { agent } = this;
-    const { scaffoldChars, elided, tokensPerChar = TOKENS_PER_CHAR } = agent;
-    const size = () => Math.ceil(tokensPerChar * (scaffoldChars + charsOf(this.messages)));
+    const { elided, isCounted, tokensPerChar = TOKENS_PER_CHAR } = agent;
+    const size = (perChar = tokensPerChar) => Math.ceil(perChar * this.charsIn(this.messages)) + this.thought;
     const shorten = (old: ToolModelMessage[]) => {
       for (const result of resultsIn(old).filter(({ toolCallId }) => !elided.has(toolCallId))) {
         if (size() <= 0.6 * budget) {
@@ -209,6 +225,10 @@ export class Turn {
         elided.add(result.toolCallId);
       }
     };
+    if (this.thought > 0 && size() > 0.9 * budget) {
+      agent.model.thinking?.drop();
+      this.thought = 0;
+    }
     if (size() > 0.9 * budget) {
       shorten(toolMessages(this.messages).slice(0, -2));
     }
@@ -219,17 +239,24 @@ export class Turn {
     if (size() > budget) {
       shorten(toolMessages(this.messages.slice(0, this.messages.findLastIndex(({ role }) => role === "user"))));
     }
-    return size();
+    return size(isCounted ? tokensPerChar : TOKENS_PER_CHAR);
   }
 
   /** One model call and the tool calls it asks for. Returns how the turn ends, if it does. */
   private async step(): Promise<Ending | undefined> {
     const { agent, messages, signal } = this;
+    const { thinking } = agent.model;
     this.stats.steps += 1;
     const { text, calls, usage, finishReason, failure } = await this.stream();
     if (usage?.inputTokens !== undefined) {
-      this.measure(usage.inputTokens, messages);
+      if (!thinking?.sent) {
+        this.learn(usage.inputTokens / this.charsIn(messages), true);
+      }
       this.count(usage, usage.inputTokens);
+    } else if (isTooLong(failure) && !thinking?.sent) {
+      // It was over the budget then, whatever the estimate said, so the next message finds it shortened.
+      const least = this.budget / this.charsIn(messages);
+      this.learn(Math.max(agent.tokensPerChar ?? 0, least), false);
     }
     agent.onStats({ ...this.stats }); // Now: the calls can run for minutes.
     const finished: HistoryCall[] = [];
@@ -238,7 +265,12 @@ export class Turn {
       const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
       finished.push({ id, name, input, result });
     }
-    messages.push(...stepMessages(text, finished, agent.saidLimit));
+    const step = stepMessages(text, finished, agent.saidLimit);
+    if (thinking && usage?.inputTokens !== undefined) {
+      const seen = this.charsIn([...messages, ...step.slice(0, 1)]) * (agent.tokensPerChar ?? TOKENS_PER_CHAR);
+      this.thought = Math.max(0, usage.inputTokens + (usage.outputTokens ?? 0) - Math.ceil(seen));
+    }
+    messages.push(...step);
     if (failure !== undefined && !signal.aborted) {
       // After a whole call there is something to go on with: local servers end streams without a finish reason.
       // Arguments that are not JSON, which come as a string, were cut off by the failure.
