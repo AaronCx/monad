@@ -53,6 +53,8 @@ final class Studio: Transport, @unchecked Sendable {
         get { lock.withLock { inside.sender } }
         set { lock.withLock { inside.sender = newValue } }
     }
+    func queue(_ next: [Turn]) { lock.withLock { turns += next } }
+
     var requests: [URLRequest] { lock.withLock { arrived } }
     /// Those that came in, opened.
     var opened: [(asked: FakeDoor.Asked, body: Data)] { lock.withLock { admitted } }

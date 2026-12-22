@@ -1,0 +1,93 @@
+import Foundation
+
+/// Brings one request to the computer, and sends it again where the computer says that this is safe (decision record 0014, "The refusals
+/// of the proof"). What an answer means is up to `MachineClient`.
+struct Courier: Sendable, KeptFromLogs {
+    /// What may happen when the request already ran and nobody heard of it. Each route says so. There is no answer that fits all of
+    /// them, so nothing stands here when a route does not.
+    enum IfItRan: Sendable {
+        /// Running twice is the same as running once: it changes nothing, or it has an id that the computer knows again.
+        case again
+        /// The person looks first.
+        case never
+    }
+
+    let line: ProvenLine
+    /// Shared with everybody who asks the same computer.
+    let door: Door
+    /// Throws when nothing may go out any more, because the pairing ended or the question was answered. Asked before every attempt.
+    var check: @Sendable () async throws(MachineFailure) -> Void = {}
+
+    /// Gives the opened body of a good answer, empty where it has none. Body and approval are the same in every attempt, to the byte, and
+    /// everything else is new.
+    func send(_ method: String, _ target: String, body: Data?, approval: Approval?, ifItRan: IfItRan) async throws(MachineFailure) -> Data {
+        guard body?.count ?? 0 <= Self.largestBody(method, target) else { throw Self.tooLarge }
+        let isNewPairing = method == "POST" && target == "/app/v1/pair"
+        let asksForDoor = method == "GET" && target == "/app/v1/machine"
+        // A pairing has its door from its first answer, and may ask nothing else.
+        if door.known == nil, !asksForDoor, case .device = line.identity.subject {
+            _ = try await send("GET", "/app/v1/machine", body: nil, approval: nil, ifItRan: .again)
+        }
+        // Each at most once, so there are three attempts at most.
+        var (hasNewDoor, isRepeated) = (false, false)
+        while true {
+            try await check()
+            let known = door.known
+            let proven: ProvenLine.Proven
+            do {
+                proven = try await line.attempt(
+                    method, target, body: body, approval: approval, door: isNewPairing ? ProofForm.noDoor : known ?? ProofForm.noDoor)
+            } catch {
+                throw isRepeated && method != "GET" && [.locked, .keyGone].contains(error) ? Self.notSure : error
+            }
+            // It is another one after `door_changed`, and after a request that named none.
+            if proven.door != known { door.learn(proven.door, insteadOf: known) }
+            guard let refusal = proven.refusal else { return proven.body }
+            switch refusal.code {
+            case "door_changed":
+                // This attempt did not run, so it is repeated whatever it does. A second one: monadd starts again and again.
+                if hasNewDoor { throw .noMonadd }
+                hasNewDoor = true
+            case "request_repeated",
+                "clock_differs" where proven.age > Self.heldUp:
+                if isRepeated || ifItRan == .never { throw Self.notSure }
+                isRepeated = true
+            default:
+                if isRepeated, method != "GET", Self.isAboutTheTry.contains(refusal.code) { throw Self.notSure }
+                throw refusal.message.map { .refused(status: proven.status, code: refusal.code, message: $0) }
+                    ?? .wordless(proven.status, code: refusal.code)
+            }
+        }
+    }
+
+    /// After this long it is not the clock of the phone that is wrong: the request was under way, and somebody can have kept it.
+    private static let heldUp = Duration.seconds(30)
+
+    /// These say why a second try did not run. The first one may have. `nonce_refused` even says that it did: the computer takes an
+    /// approval once.
+    private static let isAboutTheTry: Set<String> = ["clock_differs", "too_many_requests", "login_refused", "seal_refused", "nonce_refused"]
+
+    /// The words are not the computer's, who only knows that it had this number before.
+    private static let notSure = MachineFailure.refused(
+        status: 409, code: "request_repeated", message: "It is not certain that this arrived. Look at the session before you do it again.")
+
+    // MARK: How much
+
+    /// In bytes, before the seal. The computer refuses more without a signature, so the phone would not know who said it.
+    static func largestBody(_ method: String, _ target: String) -> Int {
+        let path = target.split(separator: "/").dropFirst(2)
+        guard method == "POST", let first = path.first else { return 64 << 10 }
+        switch (first, path.count, path.dropFirst(2).first) {
+        case ("sessions", 1, _), ("sessions", 3, "prompt"), ("sessions", 4, "permissions"): return 2 << 20
+        case ("mixed", 3, "preview"): return 300_000
+        default: return 64 << 10
+        }
+    }
+
+    /// monadd counts as JavaScript does.
+    static func check(query: String) throws(MachineFailure) {
+        if query.utf16.count > 4096 { throw tooLarge }
+    }
+
+    private static let tooLarge = MachineFailure.refused(status: 0, code: "body_too_large", message: "This is too long to send.")
+}
