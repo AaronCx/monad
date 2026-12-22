@@ -48,6 +48,8 @@ struct SealedRequest: Sendable, KeptFromLogs {
     let sentBody: Data
     /// Opens the answer.
     let exchange: SealExchange
+    /// Of the computer that it is for.
+    private let signKey: String
 
     /// `now` is the phone's clock in milliseconds since 1970. Nil when that has not 13 digits, when another field is not of its form,
     /// and when the computer's agree key is no key.
@@ -69,9 +71,25 @@ struct SealedRequest: Sendable, KeptFromLogs {
         }
         self.fields = fields
         self.exchange = exchange
+        signKey = computer.signKey
         oneOffKey = Base64URL.encode(oneOff.publicKey.x963Representation)
     }
 }
+
+// MARK: - What came back
+
+extension SealedRequest {
+    /// The keys of a stream, once its first event has shown that the computer sends it. Nil for anybody else's.
+    func keys(ofStream first: StreamProof) -> SealKeys? {
+        let stream = AnswerFields(deviceId: fields.deviceId, door: first.door, number: fields.number, answerNumber: first.answerNumber)
+        guard ProofSignature.fits(first.proof, of: stream.streamProofText, by: signKey),
+            AnswerFields.isDoorRight(asked: fields.door, answered: first.door, errorCode: nil)
+        else { return nil }
+        return exchange.keys(stream.sealText)
+    }
+}
+
+// MARK: - Keys
 
 /// The AES key and the first IV under a seal's text, which is also the additional data of all that they seal.
 struct SealKeys: Sendable, KeptFromLogs {

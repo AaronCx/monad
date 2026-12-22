@@ -36,7 +36,8 @@ struct StreamProof: Hashable, Sendable, KeptFromLogs {
 }
 
 /// Cuts the bytes of a stream at every two line feeds and changes nothing in them. `SSEParser` would pass over a comment, an `id`
-/// or an empty piece that somebody put in between. Here each is a piece, which does not open and so ends the stream.
+/// or an empty piece that somebody put in between. Here each is a piece, which does not open and so ends the stream. For
+/// `StreamOpener` alone.
 struct StreamSplitter: Sendable {
     /// A piece is longer than any that monadd sends.
     struct TooLong: Error, Equatable {}
@@ -51,9 +52,8 @@ struct StreamSplitter: Sendable {
     private var looked = 0
     private var limit = ProofLimit.firstEvent
 
-    /// Whether a piece has begun and is not all here: the phone gives it more time than the wait for the next one. Asked once
-    /// `next` gave nil.
-    var isInsidePiece: Bool { start < bytes.count }
+    /// Whether a piece behind the first event has begun and is not all here. Asked once `next` gave nil.
+    var isInsidePiece: Bool { limit != ProofLimit.firstEvent && start < bytes.count }
 
     mutating func append(_ more: Data) {
         // Once for each chunk and not for each piece, or a chunk of many small ones would be moved over and over.
@@ -83,33 +83,55 @@ struct StreamSplitter: Sendable {
     }
 }
 
-/// Opens what follows the first event of a stream, one piece after the other. Only what comes out of here may go to `SSEParser`.
-struct StreamOpener: Sendable, KeptFromLogs {
-    /// Gone after the first piece that did not open: one was left out, repeated, moved or made by somebody else.
-    private var keys: SealKeys?
-    private var index: UInt64 = 0
+/// The phone's end of one stream: the bytes go in as they come, and the texts of its events come out. Only these may go to
+/// `SSEParser`. It is an object and not a value, or a copy of it would not know that the stream is over, and it is no `Sendable`, so it
+/// stays in the task that reads.
+final class StreamOpener: KeptFromLogs {
+    /// Whoever sends is not the computer, or an event was left out, repeated, moved, changed or invented.
+    struct Ended: Error, Equatable {}
 
-    /// Nil when a field is not of its form or the status is not 200.
-    init?(_ exchange: SealExchange, _ stream: AnswerFields) {
-        guard stream.status == 200, let keys = exchange.keys(stream.sealText) else { return nil }
-        self.keys = keys
+    private enum State {
+        /// Nobody has shown anything yet.
+        case asked(SealedRequest)
+        case proven(SealKeys, next: UInt64)
+        case ended
     }
 
-    /// The text of the next event with its empty line. Nil ends the stream, and nothing opens any more.
-    mutating func open(_ piece: Data) -> Data? {
-        guard let sealed = Self.sealed(in: piece), let event = keys?.open(sealed, at: index) else {
-            keys = nil
-            return nil
+    private var splitter = StreamSplitter()
+    private var state: State
+
+    init(_ request: SealedRequest) { state = .asked(request) }
+
+    /// Whether the first event was right, and nothing was wrong since.
+    var isProven: Bool { if case .proven = state { true } else { false } }
+
+    /// From where the phone counts the time that it waits: from the last byte while this is true, because a large event takes long on
+    /// a slow line, and otherwise from the last event, or from the sending of the request. So it is false for all of the first event,
+    /// which anybody could send byte by byte. Asked once `next` gave nil.
+    var isInsidePiece: Bool { splitter.isInsidePiece }
+
+    func append(_ more: Data) { splitter.append(more) }
+
+    /// The text of the next event with its empty line, or nil until more has come. Once it threw it throws again, whatever comes.
+    func next() throws(Ended) -> Data? {
+        do {
+            if case .asked(let request) = state {
+                guard let first = try splitter.next() else { return nil }
+                guard let keys = StreamProof(first).flatMap(request.keys(ofStream:)) else { throw Ended() }
+                state = .proven(keys, next: 0)
+            }
+            guard case .proven(let keys, let index) = state else { throw Ended() }
+            guard let piece = try splitter.next() else { return nil }
+            // The splitter cut it behind its empty line.
+            guard piece.starts(with: "data: ".utf8), let sealed = Self.decoded(piece.dropFirst(6).dropLast(2)),
+                let event = keys.open(sealed, at: index)
+            else { throw Ended() }
+            state = .proven(keys, next: index + 1)
+            return event
+        } catch {
+            state = .ended
+            throw Ended()
         }
-        index += 1
-        return event
-    }
-
-    private static func sealed(in piece: Data) -> Data? {
-        let (before, behind) = ("data: ".utf8, "\n\n".utf8)
-        guard piece.count > before.count + behind.count, piece.starts(with: before), piece.suffix(behind.count).elementsEqual(behind)
-        else { return nil }
-        return decoded(piece.dropFirst(before.count).dropLast(behind.count))
     }
 
     /// As `Base64URL.decode`, but without a String of it. The largest event has 44 MB, and that way took ten times as long.

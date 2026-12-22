@@ -240,6 +240,15 @@ extension PairingParts {
         try #require(SealExchange(agreeKey: Examples.key("machineAgree"), oneOff: .init(rawRepresentation: example.bytes("oneOffPrivateKey"))))
     }
 
+    /// The request that an example answers, with that example's pair. It has another target than there, which no answer names.
+    private func asked(_ example: Example, door: String) throws -> SealedRequest? {
+        let (known, fields) = try (Examples.known(), AnswerFields(example))
+        let request = RequestFields(
+            method: "GET", target: door == ProofForm.noDoor ? "/app/v1/machine" : "/app/v1/stream", address: known.address, machineId: known.machineId,
+            deviceId: fields.deviceId, door: door, time: "1798000000000", number: fields.number)
+        return try SealedRequest(request, body: Data(), to: known, oneOff: .init(rawRepresentation: example.bytes("oneOffPrivateKey")))
+    }
+
     private func expect(_ exchange: SealExchange, _ keys: SealKeys?, of example: Example) throws {
         #expect(try exchange.secret.withUnsafeBytes { Data($0) } == example.bytes("sharedSecret"))
         #expect(try exchange.salt == example.bytes("salt"))
@@ -357,19 +366,24 @@ extension PairingParts {
         let first = try example.utf8("firstEvent")
         let proof = try #require(StreamProof(first))
         #expect(try proof.door == fields.door && proof.answerNumber == fields.answerNumber && proof.proof == example.text("proof"))
-        #expect(try fields.isStreamProven(by: Examples.key("machineSign"), proof: proof.proof))
 
         let computer = try Examples.computer()
         let (here, there) = try (onPhone(example), #require(computer.exchange(example.text("oneOffKey"))))
         for exchange in [here, there] { try expect(exchange, exchange.keys(fields.sealText), of: example) }
         // Its signature is another one each time, so the rest is compared.
         let made = try #require(computer.firstEvent(fields).flatMap(StreamProof.init))
-        #expect(made.door == proof.door && made.answerNumber == proof.answerNumber && fields.isStreamProven(by: computer.signKey, proof: made.proof))
+        #expect(made.door == proof.door && made.answerNumber == proof.answerNumber)
+        #expect(ProofSignature.fits(made.proof, of: fields.streamProofText, by: computer.signKey))
 
-        var (sealer, opener) = try (#require(StreamSealer(there, fields)), #require(StreamOpener(here, fields)))
+        var sealer = try #require(StreamSealer(there, fields))
+        let opener = try StreamOpener(#require(try asked(example, door: fields.door)))
+        opener.append(first)
+        #expect(try opener.next() == nil && opener.isProven)
         for (place, event) in try #require(example["events"]?.array).map(Example.init).enumerated() {
             #expect(try event.number("index") == place)
-            #expect(try sealer.seal(event.utf8("event")) == event.utf8("sent") && opener.open(event.utf8("sent")) == event.utf8("event"))
+            #expect(try sealer.seal(event.utf8("event")) == event.utf8("sent"))
+            try opener.append(event.utf8("sent"))
+            #expect(try opener.next() == event.utf8("event"))
             try sealed(event, of: example, here.keys(fields.sealText))
         }
         // The count has 8 bytes. These are from far behind, so they are opened in their places without what is before them.
@@ -388,53 +402,53 @@ extension PairingParts {
 
     private func refusal(ofStream example: Example) throws -> String? {
         let (fields, proof) = try (AnswerFields(example), example.text("proof"))
-        guard fields.streamProofText != nil, ProofForm.isBytes(proof, 64) else { return "form" }
-        return try fields.isStreamProven(by: Examples.key("machineSign"), proof: proof) ? nil : "proof"
+        // The phone says of all that is wrong the same: this stream is over.
+        let first = zip(StreamProof.form, [fields.door, fields.answerNumber, proof, ""]).map { $0.0 + $1 }.joined()
+        let opener = try asked(example, door: fields.door).map(StreamOpener.init)
+        opener?.append(Data(first.utf8))
+        _ = try? opener?.next()
+        guard fields.streamProofText != nil, ProofForm.isBytes(proof, 64) else {
+            #expect(opener?.isProven != true)
+            return "form"
+        }
+        let isProven = try ProofSignature.fits(proof, of: fields.streamProofText, by: Examples.key("machineSign"))
+        #expect(opener?.isProven == isProven)
+        return isProven ? nil : "proof"
     }
 
-    /// As one event, and cut out of what comes over the wire.
+    /// As one event, and as the beginning of a stream.
     private func wrongFirstEvent(_ example: Example) throws {
         let event = try example.utf8("event")
         #expect(StreamProof(event) == nil)
-        var splitter = StreamSplitter()
-        splitter.append(event)
-        let first = try? splitter.next()
-        // The first event is right where the fault is only in what comes behind it, and that opens nothing.
-        if let proof = first.flatMap(StreamProof.init) {
-            let right = try Examples.list("streams")[0]
-            #expect(try proof.proof == right.text("proof"))
-            var opener = try #require(StreamOpener(onPhone(right), AnswerFields(right)))
-            let behind = try #require(try splitter.next())
-            #expect(opener.open(behind) == nil)
+        let right = try Examples.list("streams")[0]
+        let opener = try StreamOpener(#require(try asked(right, door: right.text("door"))))
+        opener.append(event)
+        // Where only the empty line is missing it could still come.
+        if event.range(of: Data("\n\n".utf8)) == nil, event.count < ProofLimit.firstEvent {
+            #expect(try opener.next() == nil)
+        } else {
+            #expect(throws: StreamOpener.Ended()) { try opener.next() }
         }
+        #expect(!opener.isProven)
     }
 
-    /// As the pieces that the example has, and then cut out of the bytes that it is on the wire.
+    /// Piece by piece as the example has them, and cut anywhere. The right one comes behind them, and is not opened any more.
     private func wrongStreamEvents(_ example: Example) throws {
         let right = try Examples.list("streams")[0]
-        let pieces = try #require(example["sent"]?.array).map { try Data(#require($0.string).utf8) }
-        let opens = try Int(example.number("opens"))
         let events = try #require(right["events"]?.array).map(Example.init)
-
-        var opener = try #require(StreamOpener(onPhone(right), AnswerFields(right)))
-        let opened = pieces.map { opener.open($0) }
-        #expect(opened.count >= opens)
-        for (place, event) in opened.enumerated() { #expect(try event == (place < opens ? events[place].utf8("event") : nil)) }
-        // Nor does the right one, once something was wrong.
-        #expect(try opener.open(events[opens].utf8("sent")) == nil)
-
-        for size in [1, 7, 1 << 20] {
-            var splitter = StreamSplitter()
-            var opener = try #require(StreamOpener(onPhone(right), AnswerFields(right)))
-            var count = 0
-            let wire = try right.utf8("firstEvent") + pieces.reduce(Data(), +)
-            for chunk in stride(from: 0, to: wire.count, by: size).map({ wire[$0..<min($0 + size, wire.count)] }) {
-                splitter.append(chunk)
-                while let piece = try splitter.next() {
-                    if StreamProof(piece) == nil, opener.open(piece) != nil { count += 1 }
-                }
+        let opens = try Int(example.number("opens"))
+        let sent = try #require(example["sent"]?.array).map { try Data(#require($0.string).utf8) }
+        let pieces = try [right.utf8("firstEvent")] + sent + [events[opens].utf8("sent")]
+        let wire = pieces.reduce(Data(), +)
+        let cuts = [1, 7, 1 << 20].map { size in stride(from: 0, to: wire.count, by: size).map { wire[$0..<min($0 + size, wire.count)] } }
+        for chunks in [pieces] + cuts {
+            let opener = try StreamOpener(#require(try asked(right, door: right.text("door"))))
+            var (opened, isOver) = ([Data](), false)
+            for chunk in chunks {
+                opener.append(chunk)
+                do { while let event = try opener.next() { opened.append(event) } } catch { isOver = true }
             }
-            #expect(count == opens, "in chunks of \(size)")
+            #expect(try opened == events.prefix(opens).map { try $0.utf8("event") } && isOver && !opener.isProven, "in \(chunks.count) chunks")
         }
     }
 
@@ -748,7 +762,7 @@ private let morning: Int64 = 1_798_000_000_000
         bad.time += "\n"
         for body in [Data("{}".utf8), Data()] { #expect(SealedRequest(bad, body: body, to: computer.known, oneOff: .init()) == nil) }
         let exchange = right.exchange
-        #expect(exchange.open(Data(count: 20), of: answer(to: bad, status: 302)) == nil && StreamOpener(exchange, answer(to: right.fields, status: 201)) == nil)
+        #expect(exchange.open(Data(count: 20), of: answer(to: bad, status: 302)) == nil && StreamSealer(exchange, answer(to: right.fields, status: 201)) == nil)
         #expect(computer.exchange("") == nil && computer.answer(answer(to: right.fields, status: 302), body: Data(), to: exchange) == nil)
     }
 
@@ -791,8 +805,8 @@ private let morning: Int64 = 1_798_000_000_000
         _ = numbers.take(time: request.time, number: request.number, now: 1_798_000_000_000)
         let keys = try #require(sealed.exchange.keys(request.sealText))
         let all: [Any] = try [
-            request, sealed, sealed.exchange, computer.known, keys, answer, parts, link, first, fields, numbers, computer, #require(StreamOpener(sealed.exchange, answer)),
-            #require(StreamSealer(sealed.exchange, answer)), StreamSplitter.TooLong(),
+            request, sealed, sealed.exchange, computer.known, keys, answer, parts, link, first, fields, numbers, computer, StreamOpener(sealed),
+            #require(StreamSealer(sealed.exchange, answer)), StreamSplitter.TooLong(), StreamOpener.Ended(),
         ]
         let secrets: [Data] = [sealed.exchange.secret.withUnsafeBytes { Data($0) }, keys.key.withUnsafeBytes { Data($0) }, keys.iv]
         let texts = [
@@ -839,49 +853,80 @@ extension StreamSealer {
 
 @Suite struct ProofStreamTests {
     private let computer = ProofComputer()
-    private let answer = AnswerFields(
-        deviceId: "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b", door: ProofForm.random(16), number: ProofForm.random(16), answerNumber: ProofForm.random(16))
+    private let door = ProofForm.random(16)
 
-    /// Both ends of one stream.
-    private func ends() throws -> (seal: StreamSealer, open: StreamOpener) {
-        let request = RequestFields(
-            method: "GET", target: "/app/v1/stream", address: "https://studio.example.ts.net:7443", machineId: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
-            deviceId: answer.deviceId, door: answer.door, time: "1798000000000", number: answer.number)
-        let phone = try #require(SealedRequest(request, body: Data(), to: computer.known, oneOff: .init()))
-        let exchange = try #require(computer.exchange(phone.oneOffKey))
-        return try (#require(StreamSealer(exchange, answer)), #require(StreamOpener(phone.exchange, answer)))
+    private func answer(to request: SealedRequest) -> AnswerFields {
+        AnswerFields(deviceId: device, door: door, number: request.fields.number, answerNumber: ProofForm.random(16))
+    }
+
+    /// The phone's end of a stream, the bytes with which it begins, and the computer's end.
+    private func ends() throws -> (request: SealedRequest, first: Data, seal: StreamSealer) {
+        let request = try #require(SealedRequest("GET", "/app/v1/stream", body: Data(), to: computer.known, from: device, door: door, now: morning))
+        let answer = answer(to: request)
+        let exchange = try #require(computer.exchange(request.oneOffKey))
+        return try (request, #require(computer.firstEvent(answer)), #require(StreamSealer(exchange, answer)))
     }
 
     /// Only what opened goes to the reader of events, which the phone has today.
     @Test func aStreamCutAnywhere() throws {
-        var (sealer, opener) = try ends()
-        let texts = ["event: hello\ndata: {}\n\n", ": keepalive\n\n", "id: 7\ndata: Gr\u{FC}\u{DF}e\n\n", "\u{FEFF}id: 8\ndata: x\n\n"].map { Data($0.utf8) }
-        let first = try #require(computer.firstEvent(answer))
+        var (request, first, sealer) = try ends()
         #expect(first.count == ProofLimit.firstEvent)
+        let texts = ["event: hello\ndata: {}\n\n", ": keepalive\n\n", "id: 7\ndata: Gr\u{FC}\u{DF}e\n\n", "\u{FEFF}id: 8\ndata: x\n\n"].map { Data($0.utf8) }
         let pieces = try [first] + texts.map { try sealer.sent($0) }
         let wire = pieces.reduce(Data(), +)
+        let whole = pieces.indices.map { pieces[...$0].reduce(0) { $0 + $1.count } }
         for cut in 0...wire.count {
             var (splitter, got) = (StreamSplitter(), [Data]())
+            let opener = StreamOpener(request)
+            var opened: [Data] = []
             // Slices keep the places that they had, as those of a network can.
-            for chunk in [wire[..<cut], wire[cut...]] {
+            for (chunk, isFirst) in [(wire[..<cut], true), (wire[cut...], false)] {
                 splitter.append(chunk)
                 while let piece = try splitter.next() { got.append(piece) }
-                let begun = pieces.indices.contains { pieces[..<$0].reduce(0) { $0 + $1.count } == cut }
-                if chunk.startIndex == 0, chunk.endIndex == cut { #expect(splitter.isInsidePiece == !(begun || cut == wire.count)) }
+                opener.append(chunk)
+                while let event = try opener.next() { opened.append(event) }
+                guard isFirst else { continue }
+                #expect(opener.isProven == (cut >= first.count), "cut at \(cut)")
+                // Of the first event anybody can send a byte now and then, so it gets no more time.
+                let isInside = cut > first.count && !whole.contains(cut)
+                #expect(opener.isInsidePiece == isInside && splitter.isInsidePiece == isInside, "cut at \(cut)")
             }
-            #expect(got == pieces && !splitter.isInsidePiece, "cut at \(cut)")
+            #expect(got == pieces && opened == texts && opener.isProven && !opener.isInsidePiece, "cut at \(cut)")
         }
-        #expect(try answer.isStreamProven(by: computer.signKey, proof: #require(StreamProof(first)).proof))
         var parser = SSEParser()
-        let opened = pieces.dropFirst().compactMap { opener.open($0) }
-        #expect(opened == texts)
-        let events = try opened.flatMap { try parser.feed($0) }
+        let events = try texts.flatMap { try parser.feed($0) }
         #expect(events.map(\.id) == [nil, "7", "7"] && events.map(\.data) == ["{}", "Gr\u{FC}\u{DF}e", "x"])
+    }
+
+    @Test func onlyTheComputerThatWasAskedBeginsAStream() throws {
+        var (request, first, sealer) = try ends()
+        let event = try sealer.sent("id: 1\n\n")
+        let right = answer(to: request)
+        var (otherDoor, otherRequest) = (right, right)
+        (otherDoor.door, otherRequest.number) = (ProofForm.random(16), ProofForm.random(16))
+        let others = try [
+            "another computer": #require(ProofComputer().firstEvent(right)), "another door": #require(computer.firstEvent(otherDoor)),
+            "another request": #require(computer.firstEvent(otherRequest)), "no first event": event, "an empty piece": Data("\n\n".utf8),
+            "too long": Data(repeating: 0x61, count: ProofLimit.firstEvent),
+        ]
+        for (name, other) in others {
+            let opener = StreamOpener(request)
+            opener.append(other)
+            for _ in 0..<2 { #expect(throws: StreamOpener.Ended(), "\(name)") { try opener.next() } }
+            // The right one comes too late.
+            opener.append(first + event)
+            #expect(throws: StreamOpener.Ended(), "\(name)") { try opener.next() }
+            #expect(!opener.isProven, "\(name)")
+        }
+        // It comes once.
+        let opener = StreamOpener(request)
+        opener.append(first + first + event)
+        #expect(throws: StreamOpener.Ended()) { try opener.next() }
     }
 
     /// Their last characters have bits that belong to no byte. The examples have that for the door only.
     @Test func everyValueOfTheFirstEventHasItsOneSpelling() throws {
-        let first = try String(decoding: #require(computer.firstEvent(answer)), as: UTF8.self)
+        let first = try String(decoding: ends().first, as: UTF8.self)
         let right = try #require(StreamProof(Data(first.utf8)))
         for value in [right.door, right.answerNumber, right.proof] {
             let other = first.replacing(value, with: value.dropLast() + "B")
@@ -894,7 +939,7 @@ extension StreamSealer {
         // The first event has one length. One byte more is too much before an empty line comes.
         var splitter = StreamSplitter()
         splitter.append(Data(repeating: 0x61, count: ProofLimit.firstEvent - 1))
-        #expect(try splitter.next() == nil && splitter.isInsidePiece)
+        #expect(try splitter.next() == nil && !splitter.isInsidePiece)
         splitter.append(Data([0x0A]))
         for _ in 0..<2 { #expect(throws: StreamSplitter.TooLong()) { try splitter.next() } }
         splitter.append(Data([0x0A]))
@@ -941,34 +986,52 @@ extension StreamSealer {
     }
 
     @Test func anOpenerThatFailedOpensNothingMore() throws {
-        var (sealer, opener) = try ends()
+        var (request, first, sealer) = try ends()
+        let opener = StreamOpener(request)
+        opener.append(first)
         let pieces = try (0..<300).map { try sealer.sent("id: \($0)\n\n") }
-        for (place, piece) in pieces.enumerated() { #expect(opener.open(piece) == Data("id: \(place)\n\n".utf8)) }
-        #expect(opener.open(pieces[299]) == nil)
-        #expect(try opener.open(sealer.sent("x\n\n")) == nil)
-        // Nothing gets no place in the count, and neither does more than the phone reads.
-        var (other, reader) = try ends()
-        #expect(other.seal(Data()) == nil && other.seal(Data(count: ProofLimit.plain + 1)) == nil)
-        #expect(try reader.open(other.sent("y")) == Data("y".utf8))
-        for piece in ["", "\n\n", "data: \n\n", "data: A\n\n", "data: AAAA\n\n"] {
-            var (sealer, opener) = try ends()
-            #expect(opener.open(Data(piece.utf8)) == nil)
-            #expect(try opener.open(sealer.sent("z")) == nil, "after \(piece.debugDescription)")
+        for (place, piece) in pieces.enumerated() {
+            opener.append(piece)
+            #expect(try opener.next() == Data("id: \(place)\n\n".utf8) && opener.next() == nil)
         }
+        // Whoever has it under another name has the same one.
+        let same = opener
+        same.append(pieces[299])
+        #expect(throws: StreamOpener.Ended()) { try same.next() }
+        try opener.append(sealer.sent("x\n\n"))
+        #expect(throws: StreamOpener.Ended()) { try opener.next() }
+        #expect(!opener.isProven)
+
+        for piece in ["\n\n", "data: \n\n", "data: A\n\n", "data: AAAA\n\n"] {
+            var (request, first, sealer) = try ends()
+            let opener = StreamOpener(request)
+            try opener.append(first + Data(piece.utf8) + sealer.sent("z"))
+            for _ in 0..<2 { #expect(throws: StreamOpener.Ended(), "after \(piece.debugDescription)") { try opener.next() } }
+        }
+        // Nothing gets no place in the count, and neither does more than the phone reads.
+        var (asked, begin, other) = try ends()
+        #expect(other.seal(Data()) == nil && other.seal(Data(count: ProofLimit.plain + 1)) == nil)
+        let reader = StreamOpener(asked)
+        try reader.append(begin + other.sent("y"))
+        #expect(try reader.next() == Data("y".utf8))
     }
 
     @Test func theLargestEventAndAnswer() throws {
-        var (sealer, opener) = try ends()
+        var (request, first, sealer) = try ends()
         let most = Data(repeating: 0xC3, count: ProofLimit.plain)
         let sent = try sealer.sent(most)
         #expect(sent.count == ProofLimit.sealedEvent)
-        var splitter = StreamSplitter()
-        try splitter.append(#require(computer.firstEvent(answer)) + sent)
-        #expect(try splitter.next().flatMap(StreamProof.init) != nil)
-        let piece = try #require(try splitter.next())
-        #expect(opener.open(piece) == most)
+        let opener = StreamOpener(request)
+        opener.append(first + sent)
+        #expect(try opener.next() == most)
+        // And no byte more, whatever would come behind it.
+        opener.append(Data(repeating: 0x61, count: ProofLimit.sealedEvent - 1))
+        #expect(try opener.next() == nil && opener.isInsidePiece)
+        opener.append(Data([0x61]))
+        #expect(throws: StreamOpener.Ended()) { try opener.next() }
 
         let phone = try #require(SealExchange(agreeKey: computer.agreeKey, oneOff: .init()))
+        let answer = answer(to: request)
         let made = try #require(computer.answer(answer, body: most, to: phone))
         #expect(made.sentBody.count == ProofLimit.sealedAnswer && phone.open(made.sentBody, of: answer) == most)
         #expect(computer.answer(answer, body: most + [0], to: phone) == nil)
