@@ -12,7 +12,10 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     public var id: Int64 { position }
 
     public enum Content: Codable, Hashable, Sendable {
+        /// What a person said. Only monadd writes these.
         case prompt(text: String, id: String?)
+        /// What the agent says that it was told. A person said it or not.
+        case quoted(text: String)
         case agent(text: String, messageId: String?)
         case thought(text: String, messageId: String?)
         case tool(ToolCall)

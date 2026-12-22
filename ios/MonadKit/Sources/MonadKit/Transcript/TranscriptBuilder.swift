@@ -145,7 +145,8 @@ public struct TranscriptBuilder: Sendable {
                 if case .thought(let text, let current) = content, current == messageId || current == nil || messageId == nil { (text, current) } else { nil }
             }
         case .userText(let text):
-            begin(.prompt(text: text, id: nil), event)
+            // Its word for it. What a person said is an event of monadd.
+            begin(.quoted(text: text), event)
         case .tool(let patch, let isNew):
             changeTool(patch, event, isNew: isNew, find) { _ in }
         case .plan(let entries):

@@ -14,6 +14,7 @@ struct ConversationRow: View {
     var body: some View {
         switch item.row.content {
         case .prompt(let text, _): PromptBubble(text: text)
+        case .quoted: note("quote.opening", Look.quiet)
         case .agent: MarkdownView(blocks: item.blocks).foregroundStyle(Look.ink).textSelection(.enabled)
         case .thought: thought
         case .tool(let call): ToolStep(item: item, call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen)
@@ -48,6 +49,20 @@ struct ConversationRow: View {
             }
         }
         .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
+    }
+
+    /// The words of the app, and what the agent says under them, in quotes and beside a line, so that all of it is seen as such.
+    @ViewBuilder private func note(_ symbol: String, _ tint: Color) -> some View {
+        if let note = RowNote(item.row.content) {
+            VStack(alignment: .leading, spacing: Look.Gap.small) {
+                Label(note.words, systemImage: symbol).foregroundStyle(tint)
+                if let said = note.said {
+                    Said(text: said).foregroundStyle(Look.quiet).textSelection(.enabled).padding(.leading, Look.Gap.medium)
+                        .overlay(alignment: .leading) { Capsule().fill(Look.line).frame(width: 3) }
+                }
+            }
+            .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+        }
     }
 
     private func note(_ text: String, _ symbol: String, _ tint: Color) -> some View {

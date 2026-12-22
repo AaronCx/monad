@@ -23,7 +23,7 @@ private struct Story {
                 if chance(3) { cuts.append(events.count) }
                 // Some vendors count their calls from the start in each turn.
                 let name = chance(4) ? "call_\(step)" : "\(turn).\(step)"
-                switch Int.random(in: 0...9, using: &dice) {
+                switch Int.random(in: 0...10, using: &dice) {
                 case 0...2:
                     for word in 0..<Int.random(in: 1...4, using: &dice) {
                         update(["sessionUpdate": "agent_message_chunk", "messageId": .string(name), "content": ["type": "text", "text": .string(" \(word)")]])
@@ -45,6 +45,8 @@ private struct Story {
                         // An id that is used again can only be told apart when its call is announced first.
                         if chance(3), !old.hasPrefix("call_") { ask(about: old, isAnswered: !chance(2)) }
                     }
+                // An agent repeats, or invents, what it was told.
+                case 9: update(["sessionUpdate": "user_message_chunk", "content": ["type": "text", "text": .string("told \(name)")]])
                 default:
                     update(["sessionUpdate": "usage_update", "used": .integer(seq), "size": 1000])
                     update(["sessionUpdate": "available_commands_update", "availableCommands": [["name": .string(name)]]])

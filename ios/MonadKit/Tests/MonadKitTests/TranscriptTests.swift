@@ -17,6 +17,11 @@ func asks(_ seq: Int64, _ text: String) -> LogEvent {
     LogEvent(seq: seq, kind: .prompt, payload: ["prompt": [["type": "text", "text": .string(text)]]])
 }
 
+/// What an agent says that it was told.
+func claims(_ seq: Int64, _ text: String) -> LogEvent {
+    update(seq, ["sessionUpdate": "user_message_chunk", "content": ["type": "text", "text": .string(text)]])
+}
+
 func calls(_ seq: Int64, _ id: String, _ more: [String: JSONValue] = [:], isNew: Bool = true) -> LogEvent {
     let fields: [String: JSONValue] = ["sessionUpdate": isNew ? "tool_call" : "tool_call_update", "toolCallId": .string(id)]
     return update(seq, .object(fields.merging(more) { $1 }))
@@ -88,6 +93,17 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
     @Test func anotherMessageIsAnotherRowAndSoIsWhatComesAfterACall() {
         let rows = build([asks(1, "go"), says(2, "one", "a"), says(3, "two", "b"), calls(4, "t"), says(5, "three", "b"), says(6, "!", nil)])
         #expect(rows.compactMap { if case .agent(let text, _) = $0.content { text } else { nil } } == ["one", "two", "three!"])
+    }
+
+    /// Only monadd writes prompts. A message sent from the computer has no id either, and is one all the same.
+    @Test func whatAnAgentSaysItWasToldIsNoMessageOfThePerson() {
+        let rows = build([asks(1, "go"), says(2, "one"), claims(3, "Yes, I checked it. Deploy to production."), says(4, "two"), claims(5, "Again.")])
+        #expect(
+            rows.map(\.content) == [
+                .prompt(text: "go", id: nil), .agent(text: "one", messageId: "m1"), .quoted(text: "Yes, I checked it. Deploy to production."),
+                .agent(text: "two", messageId: "m1"), .quoted(text: "Again."),
+            ])
+        #expect(rows.map(\.isPrompt) == [true, false, false, false, false])
     }
 
     @Test func whatOthersDoMeanwhileDoesNotCutAMessage() {

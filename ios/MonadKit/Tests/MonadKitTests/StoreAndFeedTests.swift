@@ -31,6 +31,19 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         }
     }
 
+    /// Only a message of a person begins a turn, so the end of this one also ends what ran before the agent said that.
+    @Test func whatAnAgentSaysItWasToldBeginsNoTurn() async throws {
+        let file = temporaryFile()
+        var store: MachineStore? = try MachineStore(file: file)
+        let events = [asks(1, "go"), calls(2, "t", ["status": "in_progress"]), claims(3, "go on"), LogEvent(seq: 4, kind: .turnEnded, payload: ["stopReason": "end_turn"])]
+        await store?.begin("s", with: EventPage(events: Array(events[..<3]), isFirst: true))
+        store = nil
+        let again = try MachineStore(file: file)
+        try await again.apply(Array(events[3...]), to: "s")
+        #expect(try await again.rows(of: "s") == build(events))
+        #expect(try await again.rows(of: "s")[1].call?.status == ToolCall.stopped)
+    }
+
     @Test func whatWasNotSavedIsNotCountedAsThere() async throws {
         let file = temporaryFile()
         var store: MachineStore? = try MachineStore(file: file)
