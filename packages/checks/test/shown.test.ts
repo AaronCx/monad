@@ -454,7 +454,21 @@ test("a git repository of its own inside this one is named as not looked at", as
   put("inner/package.json", {});
   git("init", "-q", "inner");
   const [command] = withoutHashes(await planned());
-  expect(command).toEndWith(`\n    ${depends()}\n    monad did not look into the git repositories inside this one: inner/`);
+  expect(command).toEndWith(`\n    ${depends()}\n    a yes does not cover a later change in the git repositories inside this one: inner/`);
+});
+
+test("under every command stands what a yes does not cover: a folder without git or with an index that git cannot read, and a repository inside", async () => {
+  put(".monad.yml", "checks:\n  test:\n    enabled: true\n    command: make all\n");
+  const only = { profile: "full", only: ["test"] };
+  expect(await planned(only)).toEqual(["make all"]);
+  git("init", "-q", "inner");
+  put("inner/a.ts", "");
+  expect(await planned(only)).toEqual(["make all\n    a yes does not cover a later change in the git repositories inside this one: inner/"]);
+  const none = ["make all\n    a yes does not cover a later change of the files here, because git lists none"];
+  put(".git/index", "no index");
+  expect(await planned(only)).toEqual(none);
+  rmSync(join(dir, ".git"), { recursive: true });
+  expect(await planned(only)).toEqual(none);
 });
 
 // monadd reads in its only thread, and each file alone may be of 4 MiB.
@@ -498,8 +512,8 @@ test("the shell that .npmrc names, and what else decides beside the script, is n
 test("where git lists no files, the text says that it cannot name them", async () => {
   rmSync(join(dir, ".git"), { recursive: true });
   put(".monad.yml", "checks:\n  build:\n    enabled: true\n");
-  const cannot = "monad cannot say what else decides what it runs, because git lists no files here";
-  expect(withoutHashes(await planned())).toEqual([`bun run build\n    build: ${mark("build")}\n    ${MORE}\n    ${cannot}\n    ${depends()}`]);
+  const cannot = "a yes does not cover a later change of the files here, because git lists none";
+  expect(withoutHashes(await planned())).toEqual([`bun run build\n    build: ${mark("build")}\n    ${MORE}\n    ${depends()}\n    ${cannot}`]);
 });
 
 // Reading either would not end, and monadd reads in its only thread.

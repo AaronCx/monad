@@ -203,9 +203,8 @@ async function runnerFiles(cwd: string, manifest: string | undefined, project: P
  * of them after the question is another command. The nearest package.json is among them, whose scripts can be shown but
  * not all else that it says.
  */
-async function decidingFiles(cwd: string, manifest: string | undefined): Promise<string[]> {
-  const project = await projectFiles(cwd);
-  const { files, links } = await runnerFiles(cwd, manifest, project ?? new Map());
+async function decidingFiles(cwd: string, manifest: string | undefined, project: ProjectState): Promise<string[]> {
+  const { files, links } = await runnerFiles(cwd, manifest, project);
   if (files.length > MAX_FILES) {
     throw new Error(`more than ${MAX_FILES} files decide what a runner starts`);
   }
@@ -219,11 +218,15 @@ async function decidingFiles(cwd: string, manifest: string | undefined): Promise
     }
     hash.update(JSON.stringify([file, sha256(bytes)]));
   }
+  return files.length === 0 ? [] : [`what it runs can also depend on ${someOf(files)}, not shown here in full (SHA-256 of all: ${hash.digest("hex")})`];
+}
+
+/** Where a yes says nothing of a change that comes after it, because git does not say which files there are. */
+function notCovered(project: ProjectState | undefined): string[] {
   const inside = [...(project ?? [])].filter(([, is]) => is === FOLDER).map(([file]) => file);
   return [
-    ...(project === undefined ? ["monad cannot say what else decides what it runs, because git lists no files here"] : []),
-    ...(files.length === 0 ? [] : [`what it runs can also depend on ${someOf(files)}, not shown here in full (SHA-256 of all: ${hash.digest("hex")})`]),
-    ...(inside.length === 0 ? [] : [`monad did not look into the git repositories inside this one: ${someOf(inside.sort())}`]),
+    ...(project === undefined ? ["a yes does not cover a later change of the files here, because git lists none"] : []),
+    ...(inside.length === 0 ? [] : [`a yes does not cover a later change in the git repositories inside this one: ${someOf(inside.sort())}`]),
   ];
 }
 
@@ -250,16 +253,18 @@ export function changedSince(before: ProjectState, now: ProjectState): string | 
 /**
  * A command as a person is shown it: its line, and under it the scripts of package.json that it runs. Which those are
  * monad says in one case alone: `<runner> run <name>`, with a plain name and nothing there that could make the runner
- * take something else. In every other case it says that it cannot tell. It throws where one of the files cannot be
- * read, or they are too many, and the command does not start then.
+ * take something else. In every other case it says that it cannot tell. Last comes what a yes does not cover, but not
+ * for a run in a folder made for it alone, which is no project. It throws where one of the files cannot be read, or
+ * they are too many, and the command does not start then.
  */
 async function shownCommand(argv: readonly string[], options: RunOptions): Promise<string> {
   const { place } = options;
   const cwd = whereItIs(options.cwd);
   const line = argv.map(shownWord).join(" ") + (place === undefined ? "" : ` (in ${place})`);
+  const project = place === undefined ? await projectFiles(cwd) : new Map<string, string>();
   const [program = "", first = "", name = ""] = argv;
   if (NO_SCRIPT.has(`${program} ${first}`) || AUDITS.has(argv.join(" ")) || !wordsIn(argv.join(" ")).some((word) => RUNNERS.has(word))) {
-    return line;
+    return [line, ...notCovered(project)].join("\n    ");
   }
   const manifest = manifestAbove(cwd);
   const plain = first === "run" && argv.length === 3 && PLAIN_NAME.test(name) && Object.hasOwn(SCRIPT_RUNNERS, program) && !canBeReplaced(program, { ...options, cwd });
@@ -276,7 +281,7 @@ async function shownCommand(argv: readonly string[], options: RunOptions): Promi
       under.push("these can start more scripts of a package.json, which monad does not show");
     }
   }
-  return [line, ...under, ...(await decidingFiles(cwd, manifest))].join("\n    ");
+  return [line, ...under, ...(await decidingFiles(cwd, manifest, project ?? new Map())), ...notCovered(project)].join("\n    ");
 }
 
 /** A runner that starts nothing, and the commands it was given, as they are shown. */
