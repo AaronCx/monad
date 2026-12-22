@@ -424,15 +424,39 @@ actor Line {
     }
 
     /// The word that it is unlocked can come while a try is under way that still finds it locked. Nobody says it a second time.
-    @Test func unlockingWhileItTriesIsNotMissed() async throws {
+    @Test(arguments: [false, true]) func unlockingWhileItTriesIsNotMissed(comesBack: Bool) async throws {
         await line.refuse(with: .locked)
         await line.hold(true)
         let (stream, seen) = await stream()
         try await opens(1)
-        await stream.retryNow()
+        if comesBack { await stream.retryNow() } else { await stream.phoneUnlocked() }
         await line.hold(false)
         try await opens(2)
         try await eventually("a connection") { await seen.items == [.opened] }
+        await stream.stop()
+    }
+
+    /// Only what waits for the key has a reason to go on when the phone is unlocked. Any other pause was for another reason, and that one is
+    /// still there.
+    @Test func unlockingEndsTheWaitForTheKeyAndNoOther() async throws {
+        let many = MachineFailure.refused(status: 429, code: "too_many_requests", message: "")
+        await line.refuse(with: .locked, many)
+        let (stream, seen) = await stream()
+        try await opens(1)
+        try await restsForLong()
+        await stream.phoneUnlocked()
+        try await opens(2)
+        try await eventually("too many") { await seen.items == [.locked, .lost(many, retryIn: .seconds(60))] }
+        await stream.phoneUnlocked()
+        try await pass(.seconds(59))
+        #expect(await line.opened.count == 2)
+        clock.advance(by: .seconds(1))
+        try await opens(3)
+        try await eventually("a connection") { await seen.items.last == .opened }
+        // One that is there stays.
+        await stream.phoneUnlocked()
+        try await pass(.seconds(10))
+        #expect(await line.opened.count == 3)
         await stream.stop()
     }
 

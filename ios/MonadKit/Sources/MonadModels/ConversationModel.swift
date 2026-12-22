@@ -286,6 +286,8 @@ public final class ConversationModel: Identifiable {
         await close()
     }
 
+    func phoneUnlocked() async { await feed?.phoneUnlocked() }
+
     func networkChanged() async {
         guard machine.reach != .unpaired else { return }
         await feed?.retryNow()

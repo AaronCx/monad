@@ -46,6 +46,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
     private var loop: Task<Void, Never>?
     /// Before the next try for a page. The stream, which has pauses of its own, begins after the pages.
     private var pause: Task<Void, any Error>?
+    private var waitsForKey = false
     private var failures = 0
     /// How often somebody said that there is a reason to try again now.
     private var calls = 0
@@ -104,6 +105,13 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
         (failures, calls) = (0, calls + 1)
         pause?.cancel()
         await stream?.retryNow()
+    }
+
+    /// Ends the pause of a phone that was locked, and no other one.
+    public func phoneUnlocked() async {
+        calls += 1
+        if waitsForKey { pause?.cancel() }
+        await stream?.phoneUnlocked()
     }
 
     /// Gets what is before the rows that the screen has. No rows at the beginning of the session.
@@ -266,20 +274,20 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
                     failures += 1
                     out.yield(.disconnected(failure, retryIn: wait))
                 }
-                await rest(wait)
+                await rest(wait, forKey: failure == .locked)
             }
         }
         return nil
     }
 
     /// Until the time is over, or somebody has a reason not to wait.
-    private func rest(_ time: Duration) async {
+    private func rest(_ time: Duration, forKey isForKey: Bool = false) async {
         // Whoever stopped it before this found no pause to end.
         if isStopped { return }
         let sleep = Task { [clock] in try await clock.sleep(for: time) }
-        pause = sleep
+        (pause, waitsForKey) = (sleep, isForKey)
         _ = await sleep.result
-        pause = nil
+        (pause, waitsForKey) = (nil, false)
     }
 
     private func take(_ event: ServerSentEvent) {

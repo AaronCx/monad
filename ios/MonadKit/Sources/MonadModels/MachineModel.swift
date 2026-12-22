@@ -123,8 +123,8 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var rereading: Task<Void, Never>?
     /// What happened while everything was read anew: it is newer than what was read.
     @ObservationIgnored private var meanwhile: [MachineEvent] = []
-    /// The last try did not go out, because the phone was locked.
-    @ObservationIgnored private var waitsForKey = false
+    /// How often the phone was unlocked.
+    @ObservationIgnored private var unlocks = 0
     @ObservationIgnored private var stream: ReconnectingStream<ContinuousClock>?
     @ObservationIgnored private var next: String?
     /// The last session of the last page that was read. Of those behind it nothing is known but what is on the phone. Nil where
@@ -165,8 +165,14 @@ public final class MachineModel: Identifiable {
         connect()
     }
 
-    /// Whoever did not wait for that has made his try already.
-    func phoneUnlocked() async { if isOn, waitsForKey { await networkChanged() } }
+    /// Only what waits for the key goes on. The streams and the conversations know that of themselves: each of them signs on its own, and the
+    /// key can work again between two of them.
+    func phoneUnlocked() async {
+        unlocks += 1
+        if missed == .locked { readAgainNow() }
+        await stream?.phoneUnlocked()
+        for conversation in conversations.values { await conversation.model?.phoneUnlocked() }
+    }
 
     private func connect() {
         guard isOn, loop == nil, reach != .unpaired, !ended else { return }
@@ -196,16 +202,19 @@ public final class MachineModel: Identifiable {
 
     /// No reason to wait for the next try, whichever it is, and one after a refusal for good.
     private func tryNow() async {
-        waitsForKey = false
         guard loop != nil else { return connect() }
         giveUpReading()
-        if rereading != nil {
-            rereading?.cancel()
-            // What was refused before says nothing of this one.
-            (rereading, missed) = (nil, nil)
-            readAgain()
-        }
+        readAgainNow()
         await stream?.retryNow()
+    }
+
+    /// Ends the pause before the next reading, where there is one.
+    private func readAgainNow() {
+        guard rereading != nil else { return }
+        rereading?.cancel()
+        // What was refused before says nothing of this one.
+        (rereading, missed) = (nil, nil)
+        readAgain()
     }
 
     /// For good: nothing of it goes on, and its file can be opened by another one or be deleted.
@@ -259,7 +268,6 @@ public final class MachineModel: Identifiable {
                 break
             // That is of this phone. What is known of the computer stays as it was, also when a line broke right before.
             case .locked:
-                waitsForKey = true
                 streamClosed()
                 losing?.cancel()
                 losing = nil
@@ -357,6 +365,7 @@ public final class MachineModel: Identifiable {
     }
 
     private func read(again: Bool) async -> Bool {
+        let before = unlocks
         // What was verified in this connection stays so while the rest is read again.
         if !again { queueVerification = nil }
         meanwhile = []
@@ -408,13 +417,14 @@ public final class MachineModel: Identifiable {
             return true
         } catch {
             guard !Task.isCancelled else { return false }
-            missed = error
+            // Whoever unlocked the phone meanwhile does not say so again.
+            missed = error == .locked && unlocks != before ? nil : error
             // While its stream is open, a computer that answers with a refusal is there all the same.
             switch error {
             case .refused, .unreadable, .notConfirmed, .notThrough, .stranger: if !isStreamOpen { lose(error) }
             case .unreachable, .unpaired, .removed, .keyGone: lose(error)
             // That is of this phone and says nothing of the computer.
-            case .locked: waitsForKey = true
+            case .locked: break
             }
             return false
         }

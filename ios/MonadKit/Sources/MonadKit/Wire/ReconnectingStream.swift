@@ -61,7 +61,7 @@ public enum StreamItem: Equatable, Sendable {
     /// What comes next does not get through on a stream, and another one would begin with the same. So there will be none, and what is
     /// missing has to be read in another way. Only a stream that goes by numbers says this.
     case slow
-    /// The phone is locked, so nothing goes out until somebody unlocks it and `retryNow` says so. That tells nothing about the computer.
+    /// The phone is locked, so nothing goes out until somebody unlocks it and `phoneUnlocked` or `retryNow` says so. That tells nothing about the computer.
     case locked
     /// There will be none.
     case ended(MachineFailure)
@@ -91,6 +91,7 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
     private var loop: Task<Void, Never>?
     private var reading: Task<End, Never>?
     private var pause: Task<Void, any Error>?
+    private var waitsForKey = false
     private var watch: Task<Void, Never>?
     private var lastSign: C.Instant
     /// Since when an event comes that is not whole yet.
@@ -142,7 +143,7 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
         out.finish()
     }
 
-    /// The network changed, the phone was unlocked or the app is back on screen: no reason to wait for the next try. A connection that
+    /// The network changed or the app is back on screen: no reason to wait for the next try. A connection that
     /// looks open can be dead then, and has to show a sign of life sooner.
     public func retryNow() {
         (failures, calls) = (0, calls + 1)
@@ -150,6 +151,12 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
         guard let reading else { return }
         patience = min(silence, .seconds(20))
         watchOver(reading)
+    }
+
+    /// Ends the pause of a phone that was locked, and no other one.
+    public func phoneUnlocked() {
+        calls += 1
+        if waitsForKey { pause?.cancel() }
     }
 
     private func run() async {
@@ -185,9 +192,9 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
                 out.yield(.lost(failure, retryIn: wait))
             }
             let sleep = Task { [clock] in try await clock.sleep(for: wait) }
-            pause = sleep
+            (pause, waitsForKey) = (sleep, failure == .locked)
             _ = await sleep.result
-            pause = nil
+            (pause, waitsForKey) = (nil, false)
         }
         out.finish()
     }

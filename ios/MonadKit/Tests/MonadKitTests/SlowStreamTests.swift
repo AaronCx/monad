@@ -420,7 +420,7 @@ import Testing
     }
 
     /// While the phone is locked no page can be asked for, and that is no loss. The same at the beginning, where there is nothing yet.
-    @Test(arguments: [true, false]) func aLockedPhoneWaitsWithItsPages(isKnown: Bool) async throws {
+    @Test(arguments: [true, false], [true, false]) func aLockedPhoneWaitsWithItsPages(isKnown: Bool, comesBack: Bool) async throws {
         await writePages()
         if isKnown { await store.begin("s", with: Self.known) }
         await machine.refuse(with: .locked, .locked)
@@ -435,7 +435,7 @@ import Testing
             clock.advance(by: .seconds(86_400))
             try await Task.sleep(for: .milliseconds(10))
             #expect(await machine.asked.count == count)
-            await feed.retryNow()
+            if comesBack { await feed.retryNow() } else { await feed.phoneUnlocked() }
         }
         try await eventually("a stream behind them") { await line.opened.last == "13" }
         #expect(await !seen.items.contains { if case .disconnected = $0 { true } else { false } })
@@ -443,14 +443,29 @@ import Testing
     }
 
     /// Unlocked while a page is asked for that still finds the phone locked.
-    @Test func unlockingWhileAPageIsAskedForIsNotMissed() async throws {
+    @Test(arguments: [true, false]) func unlockingWhileAPageIsAskedForIsNotMissed(comesBack: Bool) async throws {
         await writePages()
         await machine.refuse(with: .locked)
         await machine.hold(true)
         let (feed, seen) = await feed()
         try await eventually("asked") { await machine.asked.count == 1 }
-        await feed.retryNow()
+        if comesBack { await feed.retryNow() } else { await feed.phoneUnlocked() }
         await machine.hold(false)
+        try await opens("13")
+        try await leave(feed, seen)
+    }
+
+    /// A page that was refused for another reason waits as long as before, whatever happens to the lock.
+    @Test func unlockingEndsNoOtherPauseBeforeAPage() async throws {
+        await writePages()
+        await machine.refuse(with: .refused(status: 429, code: "too_many_requests", message: ""))
+        let (feed, seen) = await feed()
+        try await eventually("a pause") { clock.longestSleep > .seconds(1) }
+        await feed.phoneUnlocked()
+        clock.advance(by: .seconds(59))
+        try await Task.sleep(for: .milliseconds(10))
+        #expect(await machine.asked.count == 1)
+        clock.advance(by: .seconds(1))
         try await opens("13")
         try await leave(feed, seen)
     }

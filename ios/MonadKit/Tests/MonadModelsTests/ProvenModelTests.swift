@@ -7,9 +7,12 @@ import Testing
 
 /// A phone that somebody locks and unlocks. Its request key signs only while it is unlocked, and never again when it is gone.
 private final class PhoneLock: Sendable {
-    private let state = Mutex<(miss: KeyMiss?, tries: Int)>((nil, 0))
+    private let state = Mutex<(miss: KeyMiss?, only: String?, tries: Int, meanwhile: (@Sendable () -> Void)?)>((nil, nil, 0, nil))
 
-    func set(_ miss: KeyMiss?) { state.withLock { $0 = (miss, 0) } }
+    /// `only`: the others sign, because the key works again by the time that they come.
+    func set(_ miss: KeyMiss?, only: String? = nil) { state.withLock { $0 = (miss, only, 0, nil) } }
+    /// Runs while the next one signs, and is over before it hears that it could not.
+    func meanwhile(_ what: @escaping @Sendable () -> Void) { state.withLock { $0.meanwhile = what } }
     /// Since it was last set.
     var tries: Int { state.withLock { $0.tries } }
     var miss: KeyMiss? { state.withLock { $0.miss } }
@@ -21,10 +24,13 @@ private final class PhoneLock: Sendable {
         var publicKey: Data { key.publicKey }
 
         func signature(for data: Data) throws(KeyMiss) -> Data {
-            let miss = lock.state.withLock { state -> KeyMiss? in
+            let (miss, meanwhile) = lock.state.withLock { state -> (KeyMiss?, (@Sendable () -> Void)?) in
+                if let only = state.only, !String(decoding: data, as: UTF8.self).contains(only) { return (nil, nil) }
                 state.tries += 1
-                return state.miss
+                defer { state.meanwhile = nil }
+                return (state.miss, state.meanwhile)
             }
+            meanwhile?()
             if let miss { throw miss }
             return try key.signature(for: data)
         }
@@ -166,6 +172,85 @@ private struct ConfirmedKey: DeviceKey {
         await leave(screen)
     }
 
+    /// The streams stay open, and only what is asked for in that moment gets nowhere. That says nothing of the computer, and it is asked for
+    /// again once the key works. The word of that can be faster than the failure.
+    @Test(arguments: [false, true]) func aListThatMetTheLockedKeyIsReadOnceItWorks(isFaster: Bool) async throws {
+        let lock = PhoneLock()
+        let screen = try await screen(lock: lock)
+        let (app, machine) = (screen.app, screen.machine)
+        #expect(machine.knowsQuestions)
+        lock.set(.locked)
+        if isFaster {
+            lock.meanwhile {
+                let isTold = DispatchSemaphore(value: 0)
+                Task { @MainActor in
+                    lock.set(nil)
+                    await app.phoneUnlocked()
+                    isTold.signal()
+                }
+                _ = isTold.wait(timeout: .now() + 10)
+            }
+        }
+        await machine.refresh()
+        #expect(machine.reach == .online)
+        if !isFaster {
+            #expect(!machine.knowsQuestions)
+            // Longer than it is patient, and many times as long as its pauses.
+            try await Task.sleep(for: .milliseconds(80))
+            #expect(machine.reach == .online && lock.tries == 1)
+            lock.set(nil)
+            await app.phoneUnlocked()
+        }
+        try await eventually("read") { machine.knowsQuestions }
+        #expect(machine.reach == .online)
+        await leave(screen)
+    }
+
+    /// The conversation signs first, and a moment later the key works again, for the computer's own stream. So only the conversation waits.
+    @Test func aConversationThatAloneMetTheLockedKeyGoesOn() async throws {
+        let lock = PhoneLock()
+        let screen = try await screen(lock: lock)
+        let (studio, app, machine, talk) = (screen.studio, screen.app, screen.machine, screen.talk)
+        lock.set(.locked, only: "/sessions/\(screen.session)/events")
+        let streams = await screen.count("GET /stream")
+        await studio.hangUp()
+        try await eventually("the computer is back, and the conversation waits") {
+            let isBack = await screen.count("GET /stream") > streams
+            return isBack && machine.reach == .online && lock.tries == 1
+        }
+        lock.set(nil)
+        await app.phoneUnlocked()
+        try await eventually("live") { talk.link == .live }
+        await studio.work(on: "news", in: screen.session)
+        try await eventually("news") { talk.items.contains { if case .prompt(let text, _) = $0.row.content { text == "news" } else { false } } }
+        #expect(await screen.count("GET /stream") == streams + 1)
+        await leave(screen)
+    }
+
+    /// Whoever unlocks the phone ends the wait for the key. A minute that the computer wants for itself is another matter, also right after.
+    @Test func unlockingEndsNoOtherPause() async throws {
+        let lock = PhoneLock()
+        let screen = try await screen(lock: lock)
+        let (studio, app, machine, talk) = (screen.studio, screen.app, screen.machine, screen.talk)
+        lock.set(.locked)
+        await studio.hangUp()
+        try await eventually("both streams tried") { lock.tries == 2 }
+        lock.set(nil)
+        await app.phoneUnlocked()
+        try await eventually("back") { machine.reach == .online && talk.link == .live }
+        await studio.refuse("GET /stream", 429, "too_many_requests")
+        try await loseTheLine(screen)
+        try await eventually("both are refused") { if case .off(_, .refused(_, "too_many_requests", _)) = machine.reach { true } else { false } }
+        func asked() async -> [Int] { [await screen.count("GET /stream"), await screen.count("GET /sessions/\(screen.session)/events")] }
+        let before = await asked()
+        await app.phoneUnlocked()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(await asked() == before)
+        await app.becomeActive()
+        try await eventually("back again") { machine.reach == .online && talk.link == .live }
+        await leave(screen)
+    }
+
     /// It was locked before the first of all requests.
     @Test func anAppThatStartsWhileThePhoneIsLockedWaits() async throws {
         let (studio, lock) = (FakeMachine(name: "Studio"), PhoneLock())
@@ -243,6 +328,8 @@ private struct ConfirmedKey: DeviceKey {
         await studio.refuse("GET /permissions", 429, "too_many_requests")
         await machine.refresh()
         let before = await screen.count("GET /permissions")
+        // It does not wait for the key of this phone.
+        await app.phoneUnlocked()
         try await Task.sleep(for: .milliseconds(80))
         #expect(await screen.count("GET /permissions") == before)
         #expect(!machine.knowsQuestions && machine.reach == .online)
