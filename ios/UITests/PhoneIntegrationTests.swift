@@ -9,8 +9,7 @@ final class PhoneIntegrationTests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
     private func start(_ more: [String] = []) {
-        app.launchArguments = ["-demo", "YES", "-quick", "YES"] + more
-        app.launch()
+        launchDemo(app, more)
         XCTAssert(app.staticTexts[upload].waitForExistence(timeout: 20))
     }
 
