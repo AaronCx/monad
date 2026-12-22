@@ -13,10 +13,17 @@ DATA=$(xcrun simctl get_app_container "$UDID" "$ID" data)
 rm -rf "$DATA/Documents/gallery"
 xcrun simctl launch "$UDID" "$ID" -gallery export
 for _ in $(seq 1 900); do
-  [[ -f "$DATA/Documents/gallery/done" ]] && break
+  [[ -f "$DATA/Documents/gallery/done" || -f "$DATA/Documents/gallery/failed" ]] && break
   sleep 1
 done
-[[ -f "$DATA/Documents/gallery/done" ]] || { echo "the gallery did not finish; the last picture: $(cat "$DATA/Documents/gallery/progress" 2>/dev/null || echo none)" >&2; mkdir -p "$OUT"; cp "$DATA"/Documents/gallery/*.png "$OUT"/ 2>/dev/null; exit 1; }
-echo "$(cat "$DATA/Documents/gallery/done") pictures"
 mkdir -p "$OUT"
-cp "$DATA"/Documents/gallery/*.png "$OUT"/
+cp "$DATA"/Documents/gallery/*.png "$OUT"/ 2>/dev/null || true
+if [[ ! -f "$DATA/Documents/gallery/done" ]]; then
+  echo "the gallery did not finish; the last picture: $(cat "$DATA/Documents/gallery/progress" 2>/dev/null || echo none)" >&2
+  cat "$DATA/Documents/gallery/failed" >&2 2>/dev/null || true
+  exit 1
+fi
+said=$(cat "$DATA/Documents/gallery/done")
+there=$(find "$DATA/Documents/gallery" -name '*.png' | wc -l | tr -d ' ')
+echo "$said pictures"
+[[ "$there" -gt 0 && "$said" == "$there" ]] || { echo "$there files are there" >&2; exit 1; }

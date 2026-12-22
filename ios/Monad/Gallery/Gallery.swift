@@ -101,7 +101,8 @@ enum Gallery {
                 let image = UIGraphicsImageRenderer(size: shot.size, format: format).image { _ in
                     window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
                 }
-                try image.pngData()?.write(to: folder.appending(path: "\(shot.name)-\(style == .dark ? "dark" : "light").png"))
+                guard let png = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                try png.write(to: folder.appending(path: "\(shot.name)-\(style == .dark ? "dark" : "light").png"))
                 window.isHidden = true
                 count += 1
                 // How far it is, for whoever waits for it.
@@ -120,8 +121,13 @@ struct GalleryScreen: View {
         let wanted = UserDefaults.standard.string(forKey: "gallery")
         if wanted == "export" {
             ProgressView().task {
-                let count = try? await Gallery.export()
-                try? Data("\(count ?? 0)".utf8).write(to: URL.documentsDirectory.appending(path: "gallery/done"))
+                let folder = URL.documentsDirectory.appending(path: "gallery")
+                do {
+                    try Data("\(try await Gallery.export())".utf8).write(to: folder.appending(path: "done"))
+                } catch {
+                    // Some pictures are not all of them, so whoever waits is told.
+                    try? Data("\(error)".utf8).write(to: folder.appending(path: "failed"))
+                }
                 exit(0)
             }
         } else if wanted == "twins" {
