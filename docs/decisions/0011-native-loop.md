@@ -126,7 +126,20 @@ error, not a default), and quotes no value in an error. Its shape:
 Defaults: a context window of 32,768 tokens for `openai-compatible`, 200,000 for `anthropic`,
 128,000 for `openai`; `maxOutputTokens` the smaller of 8,192 and half the window. `contextWindow`
 must match the server's context size (`llama-server -c`, Ollama `num_ctx`). An `openai-compatible`
-server gets `providerOptions` in its request body as they are.
+server gets `providerOptions` in its request body as they are. What monad writes into a request itself
+is refused there when the file is read, for every provider: `model`, `messages`, `input`, `prompt`,
+`system`, `instructions`, `tools`, `tool_choice`, `functions`, `function_call`, `stream` and
+`stream_options`, and the token limits, for which `maxOutputTokens` is the setting (without case, `_`
+and `-`, so `toolChoice` too). Over the body they would send other text, or ask another model, than the
+session shows. A mixed turn sends the same options (record 0015).
+
+The `openai` and `anthropic` providers take only the options that their SDK knows, by its names
+(`inferenceGeo`, `serviceTier`), and leave out any other without an error: a wire name such as
+`inference_geo`, or an option for a gateway behind that provider's `baseURL`. An ordinary session runs all
+the same, so check a privacy setting there. monadd says so in its log when it starts, a mixed destination
+with such an option is not offered, and a gateway that needs options of its own belongs under
+`openai-compatible`. A `providers.json` that monad refuses is in that log too, since a
+phone's list of models only goes empty.
 
 ## What it shares with a vendor session
 
@@ -378,8 +391,12 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
 - Step size: at most 4 MiB per step, counting text, thoughts and arguments, 1 KiB per call and 16
   characters per streamed part. Every delta is a row in the log and a server need not honor
   `maxOutputTokens`. A step over it fails the turn, and none of its calls run.
-- Retries: the SDK retries a failed request twice (408, 409, 429 and 5xx; a 410 or 400 is final). A
-  stream that fails after it started is not retried. After a failure the turn goes on only if a whole
+- Retries: the SDK retries a failed request twice (408, 409, 429, 5xx, and a connection that fails
+  before any answer; a 410 or 400 is final). A stream that fails after it started is not retried. Each
+  model call has a connection of its own (`keepalive: false` in `nativeProviderFetch`): on one kept
+  open from an earlier call, the fetch of Bun 1.3.10 sends the POST again by itself when it drops,
+  also after the answer began, and the loop glued both answers together. Bun 1.3.14 no longer does
+  (both measured on a raw socket, which `one-post.test.ts` keeps watching). After a failure the turn goes on only if a whole
   call (arguments that parse as JSON) had arrived; the failure is then logged. A call with no
   argument text at all counts as cut off and does not run. An answer the provider marks `interrupted`
   is an error.

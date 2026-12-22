@@ -1,7 +1,8 @@
 # Mixed-model sessions
 
 Use the CLI or an opted-in paired app to switch models and hand an answer from one model to another.
-Every turn names a destination and a role. The session ID stays the same, and the record identifies
+Every turn names a destination and a role. [Decision record 0015](decisions/0015-mixed-sessions.md)
+says what goes where, what is never shared, and why. The session ID stays the same, and the record identifies
 the destination, configured backend, role, and provider-reported token counts for each finished turn.
 
 ## Configure destinations on the daemon host
@@ -24,6 +25,75 @@ Use the native provider's supported API key configuration for hosted APIs. A hos
 in the same map. A configured gateway key goes to that configured endpoint. The destination map
 is loaded on the first discovery, preview or turn and stays fixed until the daemon restarts. This path works with
 a direct API, so a gateway and gateway account are optional.
+
+Each alias is judged on its own. One that cannot be used (no key for its provider, a name with a dot,
+an address without https) stops neither the other aliases nor ordinary native sessions.
+`monad mixed destinations` lists it under `unavailable` with the reason. A phone sees only the
+aliases that work. Names have 1 to 64 letters, digits, `-` and `_`, and start with a letter or a digit.
+
+A configured API key never goes along in a turn's text: an instruction, excerpt or role that holds one
+is refused, and one in an answer is replaced by `[redacted]`. Only a placeholder is left alone, such
+as the `ollama` or `not-needed` that a local server is given: letters in one case, under 16 and
+without `sk-`, for a provider whose address is on this computer. A password of that kind for a local
+server is not protected. For a provider on another machine every key is, a placeholder too, so leave
+out the key of a gateway that wants none.
+
+A Monad from before mixed sessions refuses a `providers.json` with `mixedModels` whole, so its native
+sessions do not start. Take the map out before you go back to one.
+
+### Options for one model
+
+A turn sends the `providerOptions` that `models` has for its model, as an ordinary native session
+does, so a privacy or routing setting of a gateway holds here too:
+
+```json
+{
+  "models": {
+    "openai-compatible/review-model": {
+      "maxOutputTokens": 4096,
+      "providerOptions": { "store": false, "provider": { "data_collection": "deny" } }
+    }
+  }
+}
+```
+
+An OpenAI-compatible endpoint gets the options in its request body as they are. The `openai` and
+`anthropic` providers take the options their SDK knows, by its names (`store`, `inferenceGeo`), and
+leave out any other, such as `inference_geo` or a gateway's `provider`. A model with one that would be
+left out is not offered as a mixed destination, and the reason lists the names that its provider
+takes. Only the names at the top are compared. An option with a known name that the chosen model does
+not take is left out by the SDK, and monadd's log says so; a wrong name inside an option is not
+noticed. The preview does not show the options.
+
+Two more kinds are refused. A name that Monad writes into the request itself (`model`, `messages`,
+`input`, `prompt`, `system`, `instructions`, `tools`, `tool_choice`, `functions`, `function_call`,
+`stream`, `stream_options` and the token limits) is an error when the file is read, for ordinary
+sessions too. A model whose options have `models`, `fallbacks`, `context_window_fallbacks`,
+`content_policy_fallbacks`, `route`, `preset`, `mcpServers`, `container`, `plugins`,
+`web_search_options`, `thread`, `previous_response_id` or `conversation` cannot be a mixed
+destination: another model could answer, or tools or an earlier conversation could join a call that
+you previewed without them. Ordinary sessions keep those. The list has the names that Monad knows. A
+gateway can have others, so check each option that you give it.
+
+### Limits of a turn
+
+| Limit | Value |
+|---|---|
+| Output tokens | The model's `maxOutputTokens` in `models`, else 2,048 (or half of a smaller `contextWindow`). A model that thinks uses them for its thoughts too. An Anthropic thinking budget comes on top. |
+| Time | 120 seconds from the request to the whole answer. |
+| Answer | 24,000 characters, in at most 1 MiB from the endpoint. |
+| Instruction, and shared text | 24,000 characters each. |
+
+An answer cut at the token limit is kept with the outcome `max_tokens` and cannot be shared. The
+other limits fail the turn. For a slower model or a longer answer, use an ordinary
+[native session](../README.md#the-native-loop).
+
+A failed turn says why, in Monad's own words: the endpoint refused the credentials, could not be
+reached, has a certificate that is not trusted, answered an HTTP status, or broke the connection (it
+may then have the text); no answer came in time; or the model wrote no text before its limit. A reason
+that Monad does not know is named as that, with the error's code. The endpoint's own message is never
+shown, since it can name private machines or quote the prompt. The reason is in the reply and in
+`monad mixed show`.
 
 ### Optional loopback fleet endpoint
 
@@ -71,7 +141,8 @@ unavailable, you can still read the session and stop a running turn. Registering
 again requires a fresh preview for any previously prepared handoff.
 
 Use `monad mixed destinations` to see the configured choices before sending. The catalog does
-not contact model endpoints, so it cannot report live availability. It shows the first hop and
+not contact model endpoints, so `unavailable` names only what the configuration rules out, not a
+server that is down. It shows the first hop and
 any host-configured pool or machine label.
 
 Use `monad mixed turn <id> --confirm --to <name> --role <name>` from an interactive
@@ -115,7 +186,8 @@ If the entire instruction or excerpt is itself an option such as `--confirm`, us
 input. The argument parser refuses option names as values.
 
 If a connection drops during a send, check `mixed show` before deciding whether to send
-another turn. An interrupted turn is recorded as failed and stays out of the shareable answers.
+another turn. An interrupted turn is recorded as failed, with the note that the endpoint may have the
+text, and stays out of the shareable answers.
 
 While a terminal turn is waiting for a reply, Ctrl-C requests a stop for that turn only.
 The CLI uses the prompt number from its own submission. It never guesses from the latest
@@ -181,6 +253,10 @@ ownership check on every app session request. The computer's master interface is
 and can open a mixed session by its full ID. Pairing records, ordinary sessions, their listings
 and search use the original store. Share only text you want that destination to receive.
 Gateway behavior and retention are controlled by the configured gateway.
+
+The host keeps every transcript, failed turns included. No command deletes one yet, and revoking a
+device leaves its transcripts in place. They live in `mixed-models/sessions.db` in the state directory.
+`monad mixed list` leaves out the sessions that a phone made.
 
 Mixed sessions have text replies and transcript replay through `mixed show` and the opt-in app API.
 Live ACP attach, workspace tools and subscription-agent collaboration are outside this path.

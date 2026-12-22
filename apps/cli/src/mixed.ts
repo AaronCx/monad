@@ -247,7 +247,7 @@ async function readTurnStream(response: Response, receipt: TurnReceipt) {
   }
   if (final.type === "error") {
     if (final.status === 503 && final.routeUnavailable) throw new Error(MIXED_ROUTE_UNAVAILABLE);
-    throw new Error(`mixed turn failed (HTTP ${final.status})`);
+    throw new Error(`mixed turn failed (HTTP ${final.status})${final.reason ? `: ${displayMixedLine(final.reason)}` : ""}`);
   }
   return final.result;
 }
@@ -347,7 +347,8 @@ export async function cmdMixed(
     if (!catalog.success) {
       throw new Error("monadd did not return a mixed destination catalog");
     }
-    console.log(mixedJson({ destinations: catalog.data.destinations.map(describeDestination) }));
+    const { destinations, unavailable } = catalog.data;
+    console.log(mixedJson({ destinations: destinations.map(describeDestination), unavailable }));
     return;
   }
   if (command === "list") {

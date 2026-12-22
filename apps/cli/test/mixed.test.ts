@@ -519,6 +519,13 @@ test("mixed streamed confirmation reports the known route failure", async () => 
   expect(removeInterrupt).toHaveBeenCalledTimes(1);
 });
 
+test("an interactive turn that fails says why", async () => {
+  const { terminal } = fakeTerminal(undefined);
+  const reason = "no answer within 120 seconds";
+  const { connection } = fakeConnection(() => streamedReply([frameLine(startedFrame), frameLine({ type: "error", status: 502, reason })]));
+  await expect(cmdMixed(turn, connection, stdin(), terminal)).rejects.toThrow(`mixed turn failed (HTTP 502): ${reason}`);
+});
+
 test("an interrupt during discovery withdraws the turn before sending it", async () => {
   const { terminal, pressCtrlC, removeInterrupt } = fakeTerminal(undefined);
   const { connection, requests } = fakeConnection(Response.json({ stopReason: "end_turn" }));
@@ -595,6 +602,18 @@ test("mixed destinations labels first hops and safely prints model names", async
     expect(json).toContain("\\u001b");
     expect(json).toContain("can relay");
     expect(JSON.parse(json).destinations[0]).toMatchObject({ firstHop: "loopback", model: destination.model });
+  } finally {
+    output.mockRestore();
+  }
+});
+
+test("mixed destinations lists what cannot be used with its reason", async () => {
+  const unavailable = [{ name: "hosted", reason: "native:openai needs an API key" }, { reason: "it holds a configured API key" }];
+  const { connection } = fakeConnection(Response.json({ destinations: [destination], unavailable }));
+  const output = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await cmdMixed(["destinations"], connection);
+    expect(JSON.parse(output.mock.calls[0]?.[0]).unavailable).toEqual(unavailable);
   } finally {
     output.mockRestore();
   }

@@ -184,8 +184,8 @@ in the transaction of the prompt's append or of the queue's insert), the queue (
 past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
 private SQLite locks in `session-runners/` under the daemon's state directory, even with `--db`.
 Startup can distinguish a released runner from another process with the same ID (decision record 0014,
-"Writing"). The locks require a private local filesystem. A missing or replaced file cannot establish
-a runner's exit. A copy of the database on another computer cannot prove it either.
+"Writing"). The locks require a private local filesystem. A missing or replaced file says nothing, and
+neither does a copy of the database on another computer: the pid then decides.
 
 A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
 table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
@@ -311,7 +311,7 @@ of a plain http model server on loopback, or a native session that uses it does 
 
 ## Mixed-model text sessions
 
-The opt-in [mixed path](mixed-sessions.md) stores its ordered log in `mixed-models/sessions.db`
+The opt-in [mixed path](mixed-sessions.md) (decision record 0015) stores its ordered log in `mixed-models/sessions.db`
 inside the state directory (`MONAD_HOME`). The host control routes under `/v1/mixed` and the
 opt-in app routes under `/app/v1/mixed` use `MixedSessions`. Its store has separate ownership
 and project tables. The store checks the ownership table before migration or indexing
@@ -382,6 +382,7 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   created by that device appear. Every mixed POST requires the device signature, including
   session creation, `/<id>/preview`, `/<id>/confirm` and `/<id>/cancel`. A confirmation covers
   the digest of the preview bytes and a one-use reference. Cancellation names a prompt number.
+  Decision record 0014, "Mixed sessions", has the signed fields and the preview's larger body.
 
 A route declares the kind of each parameter of its path (a session id is a UUID, checked before the
 handler; the path is never decoded) and the schema of its query (a parameter it does not know, or one
@@ -456,7 +457,8 @@ it listens, monadd reads every `procs.json` and sends SIGKILL to each recorded g
 `ps -o lstart=` reports as started within 2 s of the record, so a reused pid is never killed; then
 it removes the files. POSIX only, and only with `/bin/ps`. It skips the reaping while the pid that
 `monadd.json` names is alive: that monadd's sessions are live. The files then stay for a later
-start. A pid that another process took after a crash also counts as alive, so then the reaping
+start. So they do when `monadd.json` cannot be read; the sessions themselves are still recovered then,
+each by its own runner's lock or pid. A pid that another process took after a crash also counts as alive, so then the reaping
 waits too. Recovering an individual session's status never authorizes reaping a process group.
 
 One monadd per `MONAD_HOME`. Nothing refuses a second one on another port, but the two share the

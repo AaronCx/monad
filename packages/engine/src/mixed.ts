@@ -118,6 +118,13 @@ export class MixedRouteUnavailable extends MixedSessionError {
   }
 }
 
+/** A call that gave no answer. The reason is one of monad's own sentences, never an endpoint's words. */
+export class MixedDestinationFailed extends MixedSessionError {
+  constructor(readonly reason: string) {
+    super(502, `mixed destination failed: ${reason}`);
+  }
+}
+
 interface MixedSessionOptions {
   projects?: Pick<Projects, "usableById">;
   pid?: number;
@@ -495,7 +502,10 @@ export class MixedSessions {
       } catch (error) {
         checkPairing();
         if (!abort.signal.aborted) {
-          if (error instanceof MixedProjectUnavailable || error instanceof MixedRouteUnavailable) {
+          if (
+            error instanceof MixedProjectUnavailable || error instanceof MixedRouteUnavailable ||
+            error instanceof MixedDestinationFailed
+          ) {
             this.finish(id, started.seq, "error", { message: error.message, _meta: completedMeta });
             throw error;
           }
@@ -572,7 +582,8 @@ export class MixedSessions {
       [MIXED_TURN_META_KEY]: { ...parsed.data._meta[MIXED_TURN_META_KEY], promptSeq: last.seq },
     } : undefined;
     try {
-      this.store.append(id, "error", { message: "mixed turn interrupted", _meta: meta }, () => {
+      // Nobody knows any more how far its call had come.
+      this.store.append(id, "error", { message: "mixed turn interrupted; the endpoint may have the text", _meta: meta }, () => {
         if (!this.store.transitionTurn(id, runner, null) || this.latestEvent(id) !== (last?.seq ?? 0)) {
           throw new MixedSessionError(409, "the mixed session changed during recovery");
         }

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { throws } from "node:assert/strict";
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
@@ -6,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createMixedResolver } from "@aaroncx/backends/native";
+import { loadProvidersConfig } from "../../../packages/backends/src/native/provider.ts";
 import { DeviceStore, mintDeviceToken, MixedSessions, Projects, SessionManager, SessionStore } from "@aaroncx/engine";
 import {
   MIXED_STREAM_TYPE,
@@ -29,7 +31,7 @@ const FLEET = "http://127.0.0.1:2/v1";
 const FLEET_MODEL = "fleet-exact-fixture";
 const GATEWAY_MODEL = "gateway-fixture";
 const GATEWAY = "https://gateway.example/v1";
-const MODEL_OPTIONS = { messages: ["unexpected configured override"], tools: ["unexpected tool"] };
+const MODEL_OPTIONS = { store: false, metadata: { purpose: "fixture" } };
 
 interface ModelRequest {
   url: string;
@@ -108,7 +110,7 @@ beforeEach(() => {
   reply = () => result(DRAFT);
   sessions = open();
   handle = createControlHandler({
-    manager, mixed: () => sessions, mixedDestinations: () => resolver.list(), version: "test", startedAt: new Date(), requestShutdown: () => {},
+    manager, mixed: () => sessions, mixedDestinations: () => resolver.list(), mixedUnavailable: () => resolver.unavailable(), version: "test", startedAt: new Date(), requestShutdown: () => {},
   });
 });
 
@@ -170,6 +172,106 @@ function sent(request: ModelRequest): unknown {
   expect(request.body.providerOptions).toBeUndefined();
   return JSON.parse(messages[0]!.content);
 }
+
+test("a turn sends the options its model is configured with, whatever the provider", async () => {
+  const privacy = { store: false, provider: { data_collection: "deny", allow_fallbacks: false } };
+  writeConfig({
+    providers: {
+      "openai-compatible": { baseURL: GATEWAY, apiKey: GATEWAY_KEY },
+      openai: { apiKey: HOSTED_KEY },
+      anthropic: { apiKey: HOSTED_KEY },
+    },
+    mixedModels: {
+      gateway: `native:openai-compatible/${GATEWAY_MODEL}`,
+      hosted: "native:openai/hosted-fixture",
+      critic: "native:anthropic/claude-fixture",
+      plain: `native:openai-compatible/local-fixture@${LOCAL}`,
+    },
+    models: {
+      [`openai-compatible/${GATEWAY_MODEL}`]: { providerOptions: privacy },
+      "openai/hosted-fixture": { providerOptions: { store: false, serviceTier: "default" } },
+      "anthropic/claude-fixture": { providerOptions: { inferenceGeo: "us", metadata: { userId: "fixture-user" } } },
+    },
+  });
+  const id = await start();
+  for (const destination of ["gateway", "hosted", "critic", "plain"]) await turn(id, { ...draft, destination });
+  const own = ["model", "max_tokens", "messages"];
+  const options = requests.map(({ body }) => Object.fromEntries(Object.entries(body).filter(([name]) => !own.includes(name))));
+  expect(options).toEqual([
+    privacy,
+    { store: false, service_tier: "default" },
+    { inference_geo: "us", metadata: { user_id: "fixture-user" } },
+    {},
+  ]);
+  expect(requests.map(({ body }) => body.model)).toEqual([GATEWAY_MODEL, "hosted-fixture", "claude-fixture", "local-fixture"]);
+});
+
+test.each([
+  "models", "fallbacks", "context_window_fallbacks", "content_policy_fallbacks", "route", "preset",
+  "mcpServers", "container", "plugins", "web_search_options",
+  "thread", "previous_response_id", "conversation",
+])(
+  "an alias whose options could bring in %s is not offered, and an ordinary session keeps them",
+  async (name) => {
+    writeConfig({
+      mixedModels: {
+        chosen: `native:openai-compatible/${FLEET_MODEL}@${FLEET}`,
+        local: `native:openai-compatible/local-fixture@${LOCAL}`,
+      },
+      models: { [`openai-compatible/${FLEET_MODEL}`]: { providerOptions: { [name]: ["another-model"] } } },
+    });
+    const id = await start();
+    expect((await turn(id, { ...draft, destination: "chosen" })).status).toBe(503);
+    expect(resolver.list().map((destination) => destination.name)).toEqual(["local"]);
+    expect(requests).toHaveLength(0);
+    expect(loadProvidersConfig({ MONAD_HOME: dir }).models).toBeDefined();
+  },
+);
+
+test("an alias whose provider would leave out one of its options is not offered, and the reason has the names it takes", async () => {
+  const models = {
+    "openai/gateway": { store: false, provider: { data_collection: "deny" } },
+    "openai/wire": { service_tier: "flex" },
+    "openai/fine": { store: false, serviceTier: "flex" },
+    "anthropic/wire": { inference_geo: "us" },
+    "anthropic/fine": { inferenceGeo: "us" },
+  };
+  writeConfig({
+    providers: { openai: { apiKey: HOSTED_KEY, baseURL: GATEWAY }, anthropic: { apiKey: HOSTED_KEY } },
+    mixedModels: Object.fromEntries(Object.keys(models).map((id) => [id.replace("/", "-"), `native:${id}`])),
+    models: Object.fromEntries(Object.entries(models).map(([id, providerOptions]) => [id, { providerOptions }])),
+  });
+  expect(resolver.list().map(({ name }) => name)).toEqual(["openai-fine", "anthropic-fine"]);
+  const reason = (provider: string, name: string) =>
+    expect.stringMatching(new RegExp(`^the ${provider} provider leaves out 1 of its model's providerOptions: it takes only .*\\b${name}\\b`));
+  expect(resolver.unavailable()).toEqual([
+    { name: "openai-gateway", reason: reason("openai", "store") },
+    { name: "openai-wire", reason: reason("openai", "serviceTier") },
+    { name: "anthropic-wire", reason: reason("anthropic", "inferenceGeo") },
+  ]);
+  expect((await turn(await start(), { ...draft, destination: "anthropic-wire" })).status).toBe(503);
+  expect(requests).toHaveLength(0);
+});
+
+test("an option that the chosen model does not take is a line in the log, without the text of the turn", async () => {
+  writeConfig({
+    providers: { openai: { apiKey: HOSTED_KEY } },
+    mixedModels: { hosted: "native:openai/gpt-4o" },
+    models: { "openai/gpt-4o": { providerOptions: { store: false, serviceTier: "flex" } } },
+  });
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const id = await start();
+    expect((await turn(id, { ...draft, destination: "hosted" })).status).toBe(200);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.body.service_tier).toBeUndefined();
+    const lines = log.mock.calls.map(([line]) => String(line));
+    expect(lines).toEqual([expect.stringMatching(/^monad mixed: openai\/gpt-4o: .*serviceTier/)]);
+    expect(lines.join()).not.toContain(draft.text);
+  } finally {
+    log.mockRestore();
+  }
+});
 
 function registerProject() {
   const root = join(dir, "private-folder");
@@ -326,21 +428,157 @@ test.each([draft, review])("missing or invalid token counts never hide a success
 
 test("an unusable chat answer still fails when its usage is malformed", async () => {
   const id = await start();
-  for (const message of [
-    { role: "assistant", content: { text: "wrong content shape" } },
-    { role: "assistant", content: "a proposed action", tool_calls: [
+  for (const [message, reason] of [
+    [{ role: "assistant", content: { text: "wrong content shape" } }, "the endpoint's answer could not be read"],
+    [{ role: "assistant", content: "a proposed action", tool_calls: [
       { id: "fixture", type: "function", function: { name: "unavailable", arguments: "{}" } },
-    ] },
-  ]) {
+    ] }, "the model did not answer with text alone"],
+  ] as const) {
     reply = () => Response.json({
       id: "fixture", choices: [{ index: 0, message, finish_reason: "stop" }],
       usage: { prompt_tokens: "unknown", completion_tokens: 2 },
     });
     const { body } = await control("POST", `/v1/mixed/${id}/turn`, draft, []);
-    expect(body).toEqual({ type: "error", status: 502 });
+    expect(body).toEqual({ type: "error", status: 502, reason });
     expect(sessions.show(id).events.at(-1)?.kind).toBe("error");
   }
   expect(requests).toHaveLength(2);
+});
+
+test("a failed turn says why in monad's own words, in the reply and on the record", async () => {
+  const secret = "private words of the endpoint";
+  const cases: Array<[() => Response | Promise<Response>, string]> = [
+    [() => new Response(secret, { status: 401 }), "the endpoint refused the credentials (HTTP 401)"],
+    [() => new Response(secret, { status: 403 }), "the endpoint refused the credentials (HTTP 403)"],
+    [() => new Response(secret, { status: 500 }), "the endpoint answered HTTP 500"],
+    [() => new Response(secret), "the endpoint's answer could not be read"],
+    [() => result("  "), "the model answered without any text"],
+    [() => result("", "length"), "the model used its limit of 2048 output tokens before it wrote any text"],
+    [() => result("half", "content_filter"), "the provider or its model refused to answer"],
+    [() => result("x".repeat(24_001)), "the answer is longer than 24000 characters"],
+    [() => result("x".repeat(1024 * 1024)), "the endpoint sent more than 1 MiB"],
+  ];
+  const id = await start();
+  for (const [answer, reason] of cases) {
+    reply = answer;
+    const error = `mixed destination failed: ${reason}`;
+    expect(await turn(id, draft)).toEqual({ status: 502, body: { error } });
+    expect(sessions.show(id).events.at(-1)).toMatchObject({ kind: "error", payload: { message: error } });
+  }
+  expect(JSON.stringify(sessions.show(id))).not.toContain(secret);
+  expect(requests).toHaveLength(cases.length);
+  writeConfig({
+    providers: { openai: { apiKey: HOSTED_KEY } },
+    mixedModels: { hosted: "native:openai/hosted-fixture" },
+    models: { "openai/hosted-fixture": { providerOptions: { serviceTier: "fixture" } } },
+  });
+  sessions = open();
+  expect((await turn(id, review)).body.error).toBe("mixed destination failed: the provider does not take the providerOptions of this model");
+  expect(requests).toHaveLength(cases.length);
+});
+
+test.each([
+  ["DEPTH_ZERO_SELF_SIGNED_CERT", "the endpoint's certificate is not trusted (DEPTH_ZERO_SELF_SIGNED_CERT)"],
+  ["ERR_TLS_CERT_ALTNAME_INVALID", "the endpoint's certificate is not trusted (ERR_TLS_CERT_ALTNAME_INVALID)"],
+  ["ENETUNREACH", "the call failed for a reason that monad does not know (ENETUNREACH)"],
+  ["private words", "the call failed for a reason that monad does not know"],
+  [undefined, "the call failed for a reason that monad does not know"],
+])("a call that fails with the code %s says so, without the error's own words", async (code, reason) => {
+  reply = () => { throw Object.assign(new Error("private words"), { code }); };
+  const id = await start();
+  const error = `mixed destination failed: ${reason}`;
+  expect(await turn(id, draft)).toEqual({ status: 502, body: { error } });
+  expect(sessions.show(id).events.at(-1)).toMatchObject({ kind: "error", payload: { message: error } });
+  expect(requests).toHaveLength(1);
+});
+
+test("a turn ends when its time is over, and says so", async () => {
+  const never = Promise.withResolvers<Response>();
+  const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => never.promise });
+  try {
+    writeConfig({ mixedModels: { local: `native:openai-compatible/m@http://127.0.0.1:${silent.port}/v1` } });
+    sessions = new MixedSessions(store, createMixedResolver({ MONAD_HOME: dir }, undefined, 200));
+    const id = await start();
+    const error = "mixed destination failed: no answer within 0.2 seconds";
+    expect(await turn(id, draft)).toEqual({ status: 502, body: { error } });
+    expect(sessions.show(id).session.status).toBe("idle");
+  } finally {
+    never.resolve(new Response("late")); // On Bun 1.3.10 a server with an open request never stops.
+    await silent.stop(true);
+  }
+});
+
+test("an endpoint that nobody serves, and one that redirects, are told apart", async () => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.redirect("http://127.0.0.1:1/", 307) });
+  const model = `native:openai-compatible/m@http://127.0.0.1:${server.port}/v1`;
+  writeConfig({ mixedModels: { local: model } });
+  sessions = new MixedSessions(store, createMixedResolver({ MONAD_HOME: dir }));
+  const id = await start();
+  expect((await turn(id, draft)).body.error).toEndWith(": the endpoint answered with a redirect, which monad never follows");
+  await server.stop(true);
+  expect((await turn(id, draft)).body.error).toEndWith(": the endpoint could not be reached");
+});
+
+test("a turn asks for the output tokens its model is configured with, and for 2,048 without", async () => {
+  writeConfig({
+    mixedModels: {
+      local: `native:openai-compatible/local-fixture@${LOCAL}`,
+      long: `native:openai-compatible/long-fixture@${LOCAL}`,
+      small: `native:openai-compatible/small-fixture@${LOCAL}`,
+    },
+    models: {
+      "openai-compatible/long-fixture": { maxOutputTokens: 6000 },
+      "openai-compatible/small-fixture": { contextWindow: 1000 },
+    },
+  });
+  const id = await start();
+  for (const destination of ["local", "long", "small"]) await turn(id, { ...draft, destination });
+  expect(requests.map(({ body }) => body.max_tokens)).toEqual([2048, 6000, 500]);
+});
+
+test("a placeholder key that is an ordinary word blocks and hides nothing, and a real one still does", async () => {
+  for (const word of ["ollama", "EMPTY", "Placeholder", "not-needed", "x"]) {
+    writeConfig({
+      providers: { "openai-compatible": { baseURL: LOCAL, apiKey: word }, openai: { apiKey: HOSTED_KEY } },
+      mixedModels: { [word]: "native:openai-compatible/local-fixture" },
+    });
+    sessions = open();
+    const id = await start();
+    const text = `How do I start ${word}?`;
+    reply = () => result(`Run ${word} serve, not ${HOSTED_KEY}.`);
+    const answer = await turn(id, { destination: word, role: word, text });
+    expect(answer.body.text).toBe(`Run ${word} serve, not [redacted].`);
+    expect(sent(requests.at(-1)!)).toEqual({ role: word, instruction: text });
+    expect(requests.at(-1)?.authorization).toBe(`Bearer ${word}`);
+    expect((await turn(id, { ...draft, destination: word, text: HOSTED_KEY })).status).toBe(400);
+  }
+  for (const key of ["zx17", "aBcDefGh", "pass1234", "correcthorsebatterystaple", "sk-hgfdkjtrewq"]) {
+    writeConfig({
+      providers: { "openai-compatible": { baseURL: LOCAL, apiKey: key } },
+      mixedModels: { local: "native:openai-compatible/local-fixture" },
+    });
+    sessions = open();
+    expect((await turn(await start(), { ...draft, text: `Use ${key}.` })).body.error).toBe("mixed input contains a configured API key");
+  }
+});
+
+test.each([
+  ["openai-compatible", { baseURL: GATEWAY }],
+  ["openai", {}], // The vendor's own address.
+  ["anthropic", { baseURL: GATEWAY }],
+])("a key of %s that goes to another machine is a secret also when it looks like a word", async (provider, entry) => {
+  const key = "qwzxvkjhpltrnm";
+  writeConfig({
+    providers: { [provider]: { ...entry, apiKey: key } },
+    mixedModels: { local: `native:openai-compatible/local-fixture@${LOCAL}`, [key]: `native:openai-compatible/other@${LOCAL}` },
+  });
+  sessions = open();
+  const id = await start();
+  expect((await turn(id, { ...draft, text: `Use ${key}.` })).body.error).toBe("mixed input contains a configured API key");
+  reply = () => result(`Use ${key}.`);
+  expect((await turn(id, draft)).body.text).toBe("Use [redacted].");
+  expect(resolver.unavailable()).toEqual([{ name: undefined, reason: "it holds a configured API key" }]);
+  expect(requests).toHaveLength(1);
 });
 
 test("redaction cannot expand a successful answer beyond the preview and receipt limit", async () => {
@@ -437,7 +675,7 @@ test("unknown destinations, endpoint injection, cross-session and unsuccessful r
   reply = () => result("Incomplete response.", "length");
   const truncated = (await turn(id, draft)).body as MixedTurnResult;
   reply = () => Response.json({ error: { message: "private provider failure body" } }, { status: 503 });
-  expect(await turn(id, draft)).toEqual({ status: 502, body: { error: "mixed destination failed" } });
+  expect(await turn(id, draft)).toEqual({ status: 502, body: { error: "mixed destination failed: the endpoint answered HTTP 503" } });
   const failed = sessions.show(id).events.at(-1)!;
   expect(JSON.stringify(failed)).not.toContain("private provider failure body");
   expect(requests).toHaveLength(3);
@@ -539,6 +777,106 @@ test("a second handle in this process cannot recover a live claim", async () => 
   }
 });
 
+test("a turn that runs in another process is read, never recovered, cancelled or doubled, and keeps its answer", async () => {
+  const id = await start();
+  // The claims of this process would hide the check of the other one's pid: a second Bun runs the turn.
+  const other = Bun.spawn([process.execPath, "--no-env-file", "--no-install", "-e", `
+    import { MixedSessions, SessionStore } from "@aaroncx/engine";
+    const store = new SessionStore({ dbPath: process.env.DB, mixed: true });
+    const info = { name: "local", model: "m", backend: "native:openai-compatible/m", transport: "loopback" };
+    const answer = async () => {
+      console.log("sent");
+      for await (const _ of process.stdin) break;
+      return { stopReason: "end_turn", text: "from the other process" };
+    };
+    const sessions = new MixedSessions(store, Object.assign(() => ({ info, prepare: () => answer }), { list: () => [info] }));
+    await sessions.turn(process.env.ID, { destination: "local", role: "drafter", text: "over there" });
+    store.close();
+    process.exit(0);
+  `], {
+    cwd: import.meta.dir,
+    env: { ...process.env, DB: join(dir, "mixed.db"), ID: id, MONAD_HOME: dir },
+    stdin: "pipe", stdout: "pipe", stderr: "inherit",
+  });
+  try {
+    const { value } = await other.stdout.getReader().read();
+    expect(new TextDecoder().decode(value)).toStartWith("sent");
+    sessions.recover();
+    expect(sessions.show(id).session).toEqual({ id, status: "running" });
+    expect(sessions.hostSessions().sessions).toMatchObject([{ id, status: "running" }]);
+    expect((await turn(id, draft)).status).toBe(409);
+    expect((await control("POST", `/v1/mixed/${id}/preview`, draft)).status).toBe(409);
+    expect((await control("POST", `/v1/mixed/${id}/cancel`)).status).toBe(409);
+    expect(sessions.show(id).events.map(({ kind }) => kind)).toEqual(["session_created", "prompt"]);
+    expect(requests).toHaveLength(0);
+    other.stdin.write("answer\n");
+    await other.stdin.end();
+    expect(await other.exited).toBe(0);
+    const { session, events } = sessions.show(id);
+    expect(session.status).toBe("idle");
+    expect(events.at(-1)).toMatchObject({ kind: "turn_ended", payload: { text: "from the other process" } });
+  } finally {
+    other.kill("SIGKILL");
+    await other.exited;
+  }
+}, 30_000);
+
+test("every end of a turn names its own prompt", async () => {
+  const id = await start();
+  const paused = Promise.withResolvers<Response>();
+  closing = async () => paused.resolve(result("late"));
+  const answers = [() => result(DRAFT), () => result("half", "length"), () => new Response("", { status: 500 }), () => paused.promise];
+  for (const [index, answer] of answers.entries()) {
+    reply = answer;
+    const running = turn(id, draft);
+    if (index === answers.length - 1) {
+      await waitFor(() => requests.length === answers.length, "the held call");
+      sessions.cancel(id);
+      paused.resolve(result("late"));
+    }
+    await running;
+  }
+  const ends = sessions.show(id).events.slice(1);
+  expect(ends.map(({ kind }) => kind)).toEqual(["prompt", "turn_ended", "prompt", "turn_ended", "prompt", "error", "prompt", "turn_ended"]);
+  for (let at = 0; at < ends.length; at += 2) {
+    expect(ends[at + 1]?.payload).toMatchObject({ _meta: { "monad.mixed": { promptSeq: ends[at]?.seq } } });
+  }
+});
+
+test("an answer is dropped when its prompt is no longer the last word of the log", async () => {
+  const id = await start();
+  const paused = Promise.withResolvers<Response>();
+  closing = async () => paused.resolve(result("late"));
+  reply = () => paused.promise;
+  const running = sessions.turn(id, draft);
+  await waitFor(() => requests.length === 1, "the held call");
+  // As another daemon would that took the session over and gave it back.
+  store.append(id, "mixed_cancelled", null);
+  paused.resolve(result("an answer to nothing"));
+  await expect(running).rejects.toThrow("ownership changed");
+  expect(sessions.show(id).session.status).toBe("idle");
+  const { events } = sessions.show(id);
+  expect(events.map(({ kind }) => kind)).toEqual(["session_created", "prompt", "mixed_cancelled", "error"]);
+  expect(JSON.stringify(events)).not.toContain("an answer to nothing");
+});
+
+test("the mixed database has no search index, and the ordinary one has", async () => {
+  await sessions.turn(await start(), draft);
+  const ordinary = join(dir, "ordinary.db");
+  new SessionStore({ dbPath: ordinary }).close();
+  const tables = (path: string) => {
+    const db = new Database(path, { readonly: true });
+    try {
+      return db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(({ name }) => name);
+    } finally {
+      db.close();
+    }
+  };
+  const index = ["search_fts", "session_repos", "index_state"];
+  expect(tables(ordinary)).toEqual(expect.arrayContaining(index));
+  expect(tables(join(dir, "mixed.db")).filter((name) => index.includes(name) || name.startsWith("search"))).toEqual([]);
+});
+
 test.each(["show", "appEvents"] as const)("%s reads the status and turn events from one snapshot", async (method) => {
   const { id } = sessions.start("phone");
   const other = new SessionStore({ dbPath: join(dir, "mixed.db"), mixed: true });
@@ -589,7 +927,7 @@ test("an interrupted prompt stays attributed and unshareable without replay or c
   expect(session.status).toBe("idle");
   expect(events.filter(({ kind }) => kind === "error")).toHaveLength(1);
   expect(events.at(-1)?.payload).toEqual({
-    message: "mixed turn interrupted", _meta: { "monad.mixed": { ...meta, promptSeq: prompt.seq } },
+    message: "mixed turn interrupted; the endpoint may have the text", _meta: { "monad.mixed": { ...meta, promptSeq: prompt.seq } },
   });
   expect(() => sessions.preview(id, { ...review, shareTurn: events.at(-1)!.seq })).toThrow("successful answer");
   expect(requests).toHaveLength(1);
@@ -783,7 +1121,7 @@ test.each(["reserved", "unavailable"])("fleet 503 (%s) makes one attempt and lea
   const failure = await turn(id, {
     destination: "fleet", role: "reviewer", text: "Review the draft.", shareTurn: selected.body.turnId,
   });
-  expect(failure).toEqual({ status: 502, body: { error: "mixed destination failed" } });
+  expect(failure).toEqual({ status: 502, body: { error: "mixed destination failed: the endpoint answered HTTP 503" } });
   const failed = sessions.show(id).events.at(-1)!;
   expect(failed.kind).toBe("error");
   expect((await turn(id, { ...review, shareTurn: failed.seq })).status).toBe(400);
@@ -955,6 +1293,57 @@ test("destination discovery offers safe configured names without contacting a pr
     ] },
   });
   expect(requests).toHaveLength(0);
+});
+
+test("each alias that cannot be used is listed for the owner with its reason, and the others work", async () => {
+  writeConfig({
+    providers: { anthropic: { apiKey: HOSTED_KEY } },
+    mixedModels: {
+      local: `native:openai-compatible/local-fixture@${LOCAL}`,
+      keyless: "native:openai/hosted-fixture",
+      vendor: "claude-acp",
+      plain: "native:openai-compatible/m@http://192.0.2.1/v1",
+      shape: { backend: `native:openai-compatible/m@${FLEET}`, scope: { kind: "cluster", label: "x" } },
+      number: 7,
+      "gpt-5.1": `native:openai-compatible/m@${LOCAL}`,
+      [HOSTED_KEY]: `native:openai-compatible/m@${LOCAL}`,
+      leaking: `native:openai-compatible/${HOSTED_KEY}@${LOCAL}`,
+    },
+  });
+  const { status, body } = await control("GET", "/v1/mixed/destinations");
+  expect(status).toBe(200);
+  expect(MixedCatalogSchema.parse(body).destinations.map(({ name }) => name)).toEqual(["local"]);
+  const shape = "its value must be a native model id, or an object with a backend and a scope";
+  const keyHeld = "it holds a configured API key";
+  expect(body.unavailable).toEqual([
+    { name: "keyless", reason: expect.stringContaining("native:openai needs an API key: set OPENAI_API_KEY") },
+    { name: "vendor", reason: "it does not name a native model (native:<provider>/<model>)" },
+    { name: "plain", reason: "its endpoint needs https or a loopback address" },
+    { name: "shape", reason: shape },
+    { name: "number", reason: shape },
+    // The names may be anything here, a key included: these are not repeated.
+    { reason: "a name has 1 to 64 letters, digits, - and _, and starts with a letter or a digit" },
+    { reason: keyHeld },
+    { name: "leaking", reason: keyHeld },
+  ]);
+  expect(JSON.stringify(body)).not.toContain(HOSTED_KEY);
+  const id = await start();
+  const refused = await turn(id, { ...draft, destination: "vendor" });
+  expect(refused).toEqual({ status: 503, body: { error: `selected mixed destination is unavailable: ${body.unavailable[1].reason}` } });
+  expect((await turn(id, draft)).status).toBe(200);
+});
+
+test("a map of aliases that is no map, and a file that cannot be read, say so", async () => {
+  writeConfig({ mixedModels: ["native:openai/m"] });
+  expect((await control("GET", "/v1/mixed/destinations")).body).toEqual({
+    destinations: [], unavailable: [{ reason: "mixedModels must map names to native models" }],
+  });
+  resolver = createMixedResolver({ MONAD_HOME: dir }, fetchFixture);
+  writeConfig({ mixedModel: { secret: HOSTED_KEY } });
+  const { status, body } = await control("GET", "/v1/mixed/destinations");
+  expect(status).toBe(503);
+  expect(body.error).toStartWith("mixed destination configuration is unavailable: ");
+  expect(body.error).toEndWith("has settings monad does not understand: the top level (unrecognized_keys)");
 });
 
 test("preview shows the exact submitted text and selected answer before requiring one confirmation", async () => {

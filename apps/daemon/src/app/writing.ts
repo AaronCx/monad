@@ -402,8 +402,8 @@ export class AppWriting {
     if (!record) {
       return no("not_found");
     }
-    if (record.status === "closed") {
-      return this.summary(id); // Nothing runs there, and a cancel must not make it look open again.
+    if (record.status === "closed" && !this.options.manager.inTurn(id)) {
+      return this.summary(id); // Nothing runs there. Another monadd can close a session whose turn runs here.
     }
     this.options.devices.audit("session_cancelled", { deviceId: device.id, detail: { sessionId: id } });
     await this.options.manager.cancel(id);

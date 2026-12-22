@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { MixedRouteUnavailable, MixedSessionError, type MixedSessions, oneLine, runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
+import { MixedDestinationFailed, MixedRouteUnavailable, MixedSessionError, type MixedSessions, oneLine, runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
 import {
   type DaemonStatus,
   type ListSessionsResponse,
   type MixedDestinationInfo,
   type MixedTurnStreamLine,
+  type MixedUnavailable,
   EmptyBodySchema,
   MIXED_STREAM_TYPE,
   MixedCancelSchema,
@@ -34,6 +35,8 @@ export interface ControlDeps {
   manager: SessionManager;
   mixed?: () => MixedSessions;
   mixedDestinations?: () => MixedDestinationInfo[];
+  /** The aliases that cannot be used, each with its reason. Never for a phone. */
+  mixedUnavailable?: () => MixedUnavailable[];
   version: string;
   startedAt: Date;
   /** Starts the daemon's graceful shutdown (main.ts). Must not throw. */
@@ -265,6 +268,7 @@ async function sendMixedTurn(
       type: "error",
       status: error instanceof MixedSessionError ? error.status : 500,
       ...(error instanceof MixedRouteUnavailable && { routeUnavailable: true as const }),
+      ...(error instanceof MixedDestinationFailed && { reason: error.reason }),
     }),
   );
   if (res.destroyed || res.writableEnded) return;
@@ -398,9 +402,12 @@ export function createControlHandler(deps: ControlDeps) {
         return;
       }
       try {
-        sendJson(res, 200, { destinations: deps.mixedDestinations() });
-      } catch {
-        sendJson(res, 503, { error: "mixed destination configuration is unavailable" });
+        const destinations = deps.mixedDestinations();
+        const unavailable = deps.mixedUnavailable?.() ?? [];
+        sendJson(res, 200, { destinations, ...(unavailable.length > 0 && { unavailable }) });
+      } catch (error) {
+        const known = error instanceof MixedSessionError;
+        sendJson(res, 503, { error: known ? error.message : "mixed destination configuration is unavailable" });
       }
       return;
     }

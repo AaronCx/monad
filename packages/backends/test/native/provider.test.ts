@@ -60,6 +60,15 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       "native:openai-compatible/qwen",
       "native:anthropic/claude-x",
     ]);
+    // A mistake in the mixed destinations is theirs alone.
+    for (const mixedModels of [{ "gpt-5.1": "native:openai/m", "my model": 7 }, [], "native:openai/m", null]) {
+      write({
+        providers: { "openai-compatible": { baseURL: "http://127.0.0.1:8080/v1" } },
+        models: { "openai-compatible/qwen": {} },
+        mixedModels,
+      });
+      expect(configuredNativeBackends(env)).toEqual([{ id: "native:openai-compatible/qwen", model: "qwen" }]);
+    }
     // None without the file, and none with one that cannot be read.
     write("{");
     expect(configuredNativeBackends(env)).toEqual([]);
@@ -100,6 +109,23 @@ describe("providers.json", () => {
     const message = thrown(() => loadProvidersConfig(env));
     expect(message).toStartWith(`${file()} has settings monad does not understand: ${where}`);
     expect(message).not.toContain(SECRET);
+  });
+
+  test("a provider option that would replace what monad sends is refused, however it is spelled", () => {
+    const refusal = (options: object) => {
+      write({ models: { [`openai-compatible/${SECRET}`]: { providerOptions: { top_k: 20, ...options } } } });
+      return thrown(() => loadProvidersConfig(env));
+    };
+    const start = `${file()} has settings monad does not understand: models.<name>.providerOptions.`;
+    for (const name of [
+      "model", "Model", "messages", "input", "prompt", "system", "instructions", "tools", "tool_choice", "toolChoice",
+      "functions", "function_call", "stream", "stream_options",
+    ]) {
+      expect(refusal({ [name]: SECRET })).toBe(`${start}${name} (monad sets this itself)`);
+    }
+    for (const name of ["max_tokens", "max_completion_tokens", "maxCompletionTokens"]) {
+      expect(refusal({ [name]: 1 })).toBe(`${start}${name} (use the model's maxOutputTokens)`);
+    }
   });
 
   test("broken JSON is an error without its content", () => {

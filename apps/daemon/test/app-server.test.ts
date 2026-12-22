@@ -164,6 +164,20 @@ describe("what exists on the app listener", () => {
     ]);
   });
 
+  test("exactly seven more with the opt-in to mixed sessions, each with its authentication and body limit", () => {
+    const routes = createAppMixedRoutes(() => { throw new Error("no sessions here"); }, () => []);
+    // What a phone may do is decision record 0014's, "Mixed sessions": a change here is a change there.
+    expect(routes.map(({ method, path, auth, bodyLimitBytes }) => `${method} ${path} ${auth} ${bodyLimitBytes ?? "64 KiB"}`)).toEqual([
+      "GET /app/v1/mixed/destinations device 64 KiB",
+      "GET /app/v1/mixed device 64 KiB",
+      "POST /app/v1/mixed device+signature 64 KiB",
+      "GET /app/v1/mixed/:id device 64 KiB",
+      "POST /app/v1/mixed/:id/preview device+signature 300000",
+      "POST /app/v1/mixed/:id/confirm device+signature 64 KiB",
+      "POST /app/v1/mixed/:id/cancel device+signature 64 KiB",
+    ]);
+  });
+
   test("everything else is 404 without saying more, for a paired device too", async () => {
     const s = setup();
     const phone = await pairedPhone(s);

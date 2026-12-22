@@ -241,8 +241,9 @@ function param(ctx: RouteContext, name: string): string {
 }
 
 /**
- * Every route of the app listener, and the only ones: anything else is 404 (decision record 0014). The
- * master listener's /v1/app routes are not here and cannot be reached from this listener.
+ * Every route of the app listener, and the only ones: anything else is 404 (decision record 0014). The routes of
+ * mixed.ts join them only when the owner opts in. The master listener's /v1/app routes are not here and cannot be
+ * reached from this listener.
  */
 export const APP_ROUTES: readonly AppRoute[] = [
   {

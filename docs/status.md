@@ -1,7 +1,10 @@
 # monad status
 
-The dated notes below record the individual milestones. For the current source tree, see the
-[project guide](../README.md) and the [iPhone guide](../ios/README.md).
+Updated 2026-12-21: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
+landed, and so have mixed sessions. Its general screens are in this source tree, and questions on the phone are next. The R1
+brief and the app's brief are the plans; this file is where the work stands: what landed, the numbers, open blockers,
+and every reading of a brief that had to be chosen.
+For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
 
 # The phone app
 
@@ -12,17 +15,92 @@ R3. Decision record 0014 has the design of the door and the keys.
 |---|---|---|
 | 1, titles and search | `app/titles-search` | merged (PR #47) |
 | 2, the door and the keys | `app/door` | merged (PR #51): see below |
-| 3a, reading | `app/sessions` | reviewed, its findings fixed and checked again: see below |
-| 3b, writing | `app/writing` | reviewed twice, its findings fixed and checked again: see below |
+| 3a, reading | `app/sessions` | merged (PR #53): see below |
+| 3b, writing | `app/writing` | merged (PR #55): see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
-| 6b, the screens | `app/screens` | ordinary and opt-in mixed screens in this source tree, used on simulators, not on a phone yet |
-| 4 | | the computer tells which waiting messages have a signature, and the phone shows it; answers to permission questions need host support |
-| 5 | | model changes, usage and file changes need host support |
-| 7 to 10 | | planned |
+| 6b, the screens | `feat/ios-screens` | ordinary and opt-in mixed screens (PR #54), used on simulators, not on a phone yet: see below |
+| Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
+| 4, questions and signed answers | | not started. PR #61 only lets a phone read which waiting messages have a signature on record; no route lists a question or takes an answer |
+| 5 | | not started: model changes, usage and file changes need host support |
+| 7 to 10 | | not started |
+
+## Mixed sessions, and the fixes of 2026-12-20 and 21
+
+The owner decided on 2026-12-20 that the app switches models inside one session and lets models work together on
+chosen text. Decision record 0015 has the design, 0014 its routes on the phone's door, `docs/mixed-sessions.md` how to
+use it.
+
+| Merged | What |
+|---|---|
+| PR #56 | Mixed sessions: `monad mixed`, a database of their own, seven opt-in routes for a phone (`mixed-v1`), a screen in the app |
+| PR #57 | `monad run` opens with the monad banner in a terminal |
+| PR #58 | A test of a cancel while the model is set again no longer depends on timing |
+| PR #59 | A session is idle again once its last held question is answered between turns |
+| PR #60 | A crashed session is recovered also when another process has its monadd's process ID (runner locks) |
+| PR #61 | `queue-signatures-v1`: whether a waiting message was signed |
+
+A review of these six by agents that did not write them (2026-12-21) found five defects of bar A: four in the code and
+a missing decision. All are fixed on `fix/mixed-and-recovery`, the four each with a test that failed before it:
+
+| Finding | What became of it |
+|---|---|
+| A model call was sent twice when a kept connection dropped (Bun 1.3.10), in mixed turns and, since Unit 4, in the native loop, which glued both answers together | A connection per call |
+| A mixed turn dropped the `providerOptions` of its model, privacy settings included | Sent as in an ordinary session; names that would replace what monad sends are refused when the file is read |
+| Neither 0014 nor any other record allowed the phone's mixed routes | Records 0015 and 0014, and a test that lists the routes |
+| A crashed session stayed running for good when its lock was missing or changed, or the volume had another device number after a restart | The lock answers held, released or unknown, and unknown leaves the decision to the process ID |
+| A cancel did not reach the turn of this monadd once another one had written the session's row | It does, and the other's claim stays |
+
+Of the lesser ones, fixed there too: reasons for a failed turn and for a destination that cannot be used; the model's
+own output limit, and both limits documented; one bad alias no longer stops ordinary native sessions; a key that is
+an ordinary word; four rules that no test watched; the write lock at every open of a database; an unreadable
+`monadd.json`; an empty `NO_COLOR`.
+
+Two more agents reviewed those fixes. They found one more defect of bar A: a cancel, also the phone's, did not reach
+the turn of this monadd once another one had closed its session. It does now, and the session stays closed. The eleven
+lesser ones are fixed there too:
+
+- In the engine: a message and the claim of its turn go into the log in one step, so a crash between them no longer
+  leaves a message that counts as sent and never ran; a question, or a turn that ends well, no longer takes the claim
+  of another live monadd; a cancel clears a dead monadd's session also while a mode is switched; three rules that no
+  test watched.
+- In mixed turns: a failure says that the endpoint may have the text also for a broken Anthropic answer and after a
+  crash, and names a certificate that is not trusted; only a key that stays on this computer can pass for a
+  placeholder; six more options that reach beyond the preview are refused, and so is one that the provider's SDK would
+  leave out.
+- monadd's log says at its start why it refuses `providers.json`, and which options are left out. This file said that
+  the scoreboard was not on main.
+
+### Mixed sessions: left for later
+
+| Place | What |
+|---|---|
+| 6b, the monadd and the phone together | The preview does not name the host the text goes to, so an alias of `openai` or `anthropic` with its own `baseURL` reads like the vendor. The phone refuses a preview with a field it does not know |
+| 6b, the same change | When a server reports that another model answered, nobody is told. The phone's transcript needs a line for it |
+| 6b, before the first build for a person | The owner's `monad mixed list` leaves out the sessions that phones made, also after a revocation, and no command deletes a transcript. Show them with the phone's name, add a delete, and offer it when a phone is revoked |
+
+### Limits that remain
+
+- No turn has gone to a real provider, a gateway or a paired iPhone: the tests use fake ones.
+- The opt-in is for the computer, not per phone, and `providers.json` is read once: a change needs a restart of monadd.
+- A `providers.json` whose `providerOptions` name what monad sets itself (`max_tokens`, `tools`) worked before
+  `fix/mixed-and-recovery` and is refused after it: no native session starts until it is corrected. The error and
+  monadd's log name the option.
+- An ordinary session still runs with an option that the SDK of `openai` or `anthropic` leaves out; only the log says
+  so. A mixed destination is refused for a name that its SDK does not know; what the model itself does not take is left
+  out there too, with a line in the log. monad knows the options of gateways by name, so one that it does not know can still bring another model into a
+  mixed turn (decision record 0015).
+- The ordinary native loop still repeats a request that failed before any answer, twice, by the SDK's retries: also
+  one whose connection dropped after the server had read it (decision record 0011). Mixed turns do not.
+- Two monadds on one state directory stay unsupported. When a cancelled or failed turn ends beside another monadd's on
+  the same session, the queue is still held, which is the safe side, and a question of such a turn does not show in
+  the session's status.
+- CI on main: `6ad40d8` (PR #43) is green on Ubuntu, Windows and macOS. On `e618a9e` before it, one test timed out on
+  macOS after 60 s (`vendor-startup-git.test.ts`), and its repeats got no runner.
 
 ## Milestone 3b: writing
 
-Built 2026-12-17 on `app/writing`, from `1602c05` (reading, milestone 3a). A paired phone writes: it starts a session
+Built 2026-12-17 on `app/writing`, from `1602c05` (reading, milestone 3a), merged the same day as PR #55. A paired phone
+writes: it starts a session
 in a folder the computer registered, in its own copy of one, or as a plain chat, with Claude or a native backend
 that `providers.json` configures, a model and an effort; it sends messages, which wait in a queue during a turn and
 never run twice; it takes a waiting one back, cancels a turn and closes a session. The computer registers the
@@ -165,7 +243,9 @@ crash if another process had taken its runner's ID. A cancel did nothing. New tu
 questions can now identify the runner by a [local lock](decisions/0014-app-door.md#writing-milestone-3b).
 Once that lock is released, restart records the interruption and holds the queue. A cancel
 can clear the stale status without contacting the new process. Older rows still use the process
-ID alone. An unavailable or changed lock is inconclusive and leaves the session alone.
+ID alone. (Until `fix/mixed-and-recovery` an unavailable or changed lock left the session alone, dead
+process or not, and the lock's identity held the device number, which macOS can change at a restart.
+Now such a lock leaves the decision to the process ID, and the device number is not in it.)
 
 ### Tests
 
@@ -180,11 +260,12 @@ New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packag
   ones: a cancel that came before the vendor had the message was lost, and gc took a copy whose commits were on no
   branch or whose changes git was told not to see. Both are fixed, each with a test that failed before; those two
   fixes have had no other reader.
-- Milestone 4 follow-up (bar B, 2026-12-21). A paired client can now request
+- Bar B, 2026-12-21 (PR #61, not milestone 4 itself). A paired client can now request
   [signature records](decisions/0014-app-door.md#writing-milestone-3b) to identify a waiting message
   that cannot start in fix mode. The phone shows this for each message under **Waiting messages**, and says
   that it does not know where an older host does not tell. Other holds, including cancellation, remain possible.
-- Never run on Windows or Linux; CI will tell. A Windows short name is tested on a fake file system only.
+- On Windows and Linux only CI has run it (green on all three at the merge, `7d3c856`). A Windows short name is tested
+  on a fake file system only.
 - Never run with the real `claude-agent-acp`: its config options are those the research read in 0.117.1, played by
   the fake agent.
 - A phone's change of model or effort during a session, questions on the machine stream, and the native model lists
@@ -198,8 +279,8 @@ New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packag
 
 ## Milestone 3a: reading
 
-Built 2026-12-17 on `app/sessions`, from main `a20673c`, and reviewed the same day by an agent that did not write
-it (2 findings of bar A, 7 of bar B; "Review" below). A third agent checked the fixes: both A are closed, and it
+Built 2026-12-17 on `app/sessions`, from main `a20673c`, merged the same day as PR #53, and reviewed before that by an
+agent that did not write it (2 findings of bar A, 7 of bar B; "Review" below). A third agent checked the fixes: both A are closed, and it
 found 2 more of bar B, which are written down where they belong. A paired phone reads: the list
 of sessions with a last line, the context, open questions and a state each; a session's log in pages from the end,
 with the words of a message joined; a session's log as a stream from any number, without a gap or a double
@@ -308,11 +389,10 @@ is open for milestone 10, whose bar is a conversation of 20,000 rows.
 ### Limits that remain
 
 - Reviewed once; the fixes of that review were not reviewed again.
-- Never run on Windows or Linux; CI will tell.
+- On Windows and Linux only CI has run it.
 - Never run through the real `tailscale serve`, and never read by the phone's own code: the shapes were checked
   against its field names only.
-- `project` and `writable` wait for milestone 3b, `model` and `effort` of Claude sessions for milestone 5, and
-  questions on the machine stream for milestone 4.
+- Questions on the machine stream wait for milestone 4, a change of model or effort from the phone for milestone 5.
 - A session that was running when monadd died still reads `running` (done in milestone 3b: idle at the next start).
 - The pages and the stream give a phone with a token every session whole, tool output included: that is D4's line.
 
@@ -470,8 +550,8 @@ acted on, and every fix came with a test that failed before it.
 ### Limits that remain
 
 - Reviewed, not yet re-reviewed after the fixes of the review.
-- Never run on Windows: the taken-port tests rely on `EADDRINUSE` from a second bind under Bun there, and
-  the test-mode refusal by `HOME` is skipped on win32. CI will tell.
+- On Windows only CI has run it. The taken-port tests rely on `EADDRINUSE` from a second bind under Bun there, and
+  the test-mode refusal by `HOME` is skipped on win32.
 - Never run through the real `tailscale serve`: the Host it passes on, its `Tailscale-User-Login` and
   `Tailscale-Funnel-Request` headers, and whether the stream passes without delay (the milestone's last
   "done when") are unchecked. So are `tailscale serve --https=7443 off` and the certificate wait.
@@ -485,8 +565,6 @@ acted on, and every fix came with a test that failed before it.
 
 ### Human steps
 
-- Before the pull request: a last look at the fixes of the review, then the pull request based on main, green on
-  Ubuntu, macOS and Windows.
 - To use it: stop the running monadd with the CLI installed now (`monad daemon stop`), install the new
   binaries, then `monad device expose` on the computer. It names the machine and asks; only the owner
   answers. Only the owner, never an agent, types the digits of a pairing on a real monadd.
@@ -506,8 +584,127 @@ acted on, and every fix came with a test that failed before it.
 | 2, Windows | `r1/windows` | done (PR #40), see below |
 | 3, `bunx` resolving a binary the PR committed | `r1/bunx` | done (PR #41), see below |
 | 4, the native loop | `r1/native-loop` | done (PR #42), see below |
-| 5, the scoreboard | `r1/bench` | not started |
-| 6, the improvement loop | `r1/exp-*` | not started |
+| 5, the scoreboard | `r1/bench` | done (PR #43), see below |
+| 6, the improvement loop | `r1/exp-*` | experiment 1 run and dropped (`bench/JOURNAL.md`); two more to come |
+
+## Unit 5: the scoreboard
+
+Done on 2026-12-21 (PR #43). `bench/` runs monad's native loop and five other harnesses on Terminal-Bench 2.1 through
+Harbor, with the same model, settings, time cap and token count for each. It runs on local models
+only: there is no `bench/budget.json`, so no paid API was called. `bench/README.md` says how a run
+works and how a trial ends, `bench/harnesses.md` how each harness is set up, `bench/JOURNAL.md` holds
+the rule that judges a change. Decision record 0010 says why monad runs as an installed agent and not
+over ACP.
+
+### The baseline
+
+Run `2026-12-16`, 432 trials from 2026-12-17 to 2026-12-20: six harnesses, 24 dev tasks, three trials each. `bench/REPORT.md` has
+the table with intervals, times, errors and void tries.
+
+| Harness | Passed | Median tokens per task | Median time per task |
+|---|---|---|---|
+| monad-native `2f0311c91` | 29 of 72 (40.3%) | 80,698 | 171 s |
+| terminus-2 2.0.0 | 42 of 72 (58.3%) | 121,598 | 665 s |
+| mini-swe-agent 2.4.6 | 41 of 72 (56.9%) | 177,204 | 215 s |
+| pi 1.10.0 | 36 of 72 (50.0%) | 182,344 | 217 s |
+| opencode 1.19.6 | 31 of 72 (43.1%) | 192,519 | 249 s |
+| codex 0.177.4 | 27 of 72 (37.5%) | 161,247 | 176 s |
+
+- Every trial has a valid result. 7 tries were void and made again.
+- **codex's number is not fair.** Our configuration had not told it that the model takes only text; 7 of its trials ended because it sent a
+  picture. `bench/results/2026-12-16.note.md` and `bench/harnesses.md` have the details, and the setting that should mend it.
+- Only terminus-2's lead over monad-native is more than a hint (11 tasks better, 1 worse, two-sided p = 0.02, not corrected for five
+  comparisons).
+- **Why monad's trials fail**, from the transcripts of both baseline builds (2 runs, 84 failed trials): 39 end because one answer ran into the
+  limit of 10,000 output tokens without a tool call, on 13 tasks; 34 run out of time, nearly all of it spent in generating; 11 end by
+  themselves with a wrong result. None ran out of context. The other harnesses meet the same limit less often: mini-swe-agent hardly ever.
+- Experiment 1 of Unit 6 (go on after a cut answer) ran right after it and was dropped by the rule: `bench/JOURNAL.md`.
+
+### The model
+
+Model L is **Qwen3.8-27B, the UD-IQ3_S build, at medium reasoning effort**, served by llama.cpp b13171
+on a 16 GB NVIDIA card in another machine, through an SSH tunnel: 49,152 tokens of context with a
+q8_0 cache, one slot, 10,000 output tokens a request, and the sampling its vendor names for agent
+work. `bench/models/qwen3.8-27b-ud-iq3-s.json` holds the settings.
+
+It was picked on 2026-12-16 with 12 coding tasks written for that purpose, none from Terminal-Bench,
+in a small agent loop of their own with 900 s a task. Five configurations of four models had one trial
+on six tasks; the best three had two trials on all 12:
+
+| Configuration | Passed | Stopped by the time limit |
+|---|---|---|
+| Qwen3.8-27B, low effort | 16 of 24 | 6 |
+| **Qwen3.8-27B, medium effort** | **15 of 24** | **1** |
+| Bonsai, medium effort | 11 of 24 | 3 |
+
+No gap between them is larger than chance. The tie break was written down before the run: fewest
+trials stopped by time. The context is 48K because opencode and codex spend 7,000 to 9,000 tokens
+before a task begins. At that size the server read a prompt of 40,805 tokens at 1,539 tokens/s, wrote
+68 tokens/s, and took 40,801 of the next turn's 41,700 tokens from its cache.
+
+### Gates
+
+On the development Mac, after the merge with main `e618a9e`: `bun run lint` ok (394 files), `tsc -p bench` ok, all test files of `bench/`
+269 pass, 0 fail. The whole suite of main at `e618a9e`: 2,374 pass, 18 skip, 0 fail. CI runs all of it.
+
+### CI on three OSes
+
+PR #43 has the numbers of its last run.
+
+### What landed
+
+- **The suites.** Terminal-Bench 2.1 (digest pinned in every row), split once with seed 20261213 by
+  difficulty: 25 dev and 64 holdout tasks. A test recomputes the split. `check-task-ids.ts` fails CI
+  when a task id appears in `packages/`, `apps/` or the adapter.
+- **The adapter**, `bench/harbor_monad/agent.py`: copies a compiled monad of one commit into the task's
+  container and runs `monad exec --policy sandbox` there.
+- **The runner**, `bench/run.ts`: one trial at a time, harnesses take turns on every task, images come
+  and go in batches of three tasks, and the same command goes on after a stop. `--server-cmd` is for a
+  model server on a machine that its owner sometimes needs.
+- **The proxy**, `bench/proxy.ts`: counts every token from the server's answers, sets the model,
+  settings and output limit on every request, and passes on only the fields on a list.
+- **What counts as a fair try** is decided without looking at whether the tests passed
+  (`bench/collect.ts`). A try is void, whatever its result, when the model server was taken away
+  during it or this machine was too busy.
+- **The report and the verdict**: `bench/report.ts` (pass rate with an interval from resampling whole
+  tasks) and `bench/compare.ts` (the keep rule: better on average, p < 0.05 in a paired sign-flip test
+  over tasks, and at most 25% more median tokens).
+
+### How it was verified
+
+- Each part was built by one agent and reviewed by others that had not written it, with a recheck after
+  the fixes. The runner was fuzzed: 103 generated histories of outages, voids, stops and restarts, with
+  no finding on the last version.
+- The path through Harbor was proven on its public hello-world task with the real binary and a scripted
+  server, on a glibc and on an Alpine image, and all five other harnesses were recorded there.
+- That the effort setting means the same on `/v1/chat/completions` and `/v1/responses`, which only codex
+  uses, was checked against the real server.
+- A try-out with the real model on 2026-12-16, one task and one trial for each of the six harnesses, found that the model's chat template
+  refused the system messages that codex sends late in a conversation. The served template was changed (`bench/harnesses.md`), and codex
+  then passed that task.
+- The verdict of experiment 1 and the numbers above were computed a second time from the rows by a script that shares no code with
+  `compare.ts` and `report.ts`.
+
+### Deferred, each with its place
+
+- **On Windows a server command outlives the runner** (the guard ends only the shell). Before any run
+  on Windows. The runner is a Mac.
+- `bench/status.ts` trusts a stale process id after a `kill -9`, and its time to go leaves out waits. No
+  row changes.
+- Docker on Linux as the runner's host is not tried: it has no `host.docker.internal` by default.
+- codex: tell it that the model takes only text (`features.view_image = false`), try it on one task, before the next run that includes it.
+- Paid endpoints: they need a `bench/budget.json` written by a person, and code that counts the money.
+- ACP as a second row ("monad over ACP"): decision 0010.
+
+### Limits that remain
+
+- One dev task and 7 holdout tasks ask for 8 GB of memory, and Docker on this Mac has 7.75 GiB. They are
+  left out for every harness, by that rule alone, and the report names the dev task.
+- A harness is compared with others only inside one run. The packages it depends on are resolved at
+  install time, so a row is comparable to rows of the same weeks, not of next year.
+- monad stops itself 60 seconds before the cap, to end with a complete summary. The others use them.
+- Three trials on 25 tasks see large effects only: a change that adds 10 points is kept in about a third
+  of runs (`bench/JOURNAL.md`).
 
 ## The phone app
 
@@ -533,13 +730,15 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
 - The host supports pairing, ordinary session reading and writing, and the opt-in
   [mixed workflow](mixed-sessions.md#paired-app). The remaining screens for milestones 4 and 5
   use demo fixtures. Simulator coverage does not establish live host or provider compatibility.
+- It speaks the routes of decision record 0014 and those of milestones 4 and 5, which do not exist in monadd
+  yet. When it was built monadd had none past the pairing, so nothing here had talked to a real monadd.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.
 
 ## Titles and search (after Unit 4, branch `app/titles-search`)
 
 Phase 1 of monad Link, written in October and never merged, brought onto today's main: sessions have
 titles, know which repositories they worked in, and can be searched. Decision record 0012 has the rules.
-It is the first part of what a phone app needs. Its route, `GET /app/v1/search`, came with reading.
+It is the first part of what a phone app needs; the phone's route for the search came with milestone 3a.
 
 - The 14 commits of `feat/link-1-index` as they were, plus the store's part of three later fixes to the order of
   search results (hits per session, what was said before tool calls, any word when no row has all).
@@ -2601,11 +2800,6 @@ None.
 
 ## Human steps
 
-- **Reprovision the vendor tree before using a monad built from this commit on.** This Mac's
-  `~/.monad/vendor` holds adapter 0.70.0, which a compiled `monadd` now refuses. Together with
-  installing the new binaries:
-  `mkdir -p ~/.monad/vendor && cd ~/.monad/vendor && bun add @agentclientprotocol/claude-agent-acp@0.117.1`.
-  It was left alone because the binaries installed today still need 0.70.0.
 - Decide whether review and fix sessions should get the project's `CLAUDE.md` or the user's own
   MCP servers back. Keeping a pull request's hooks and servers out currently costs both.
 - Zed: open the agent panel with `monad` configured as an agent server and send one prompt.
@@ -2698,8 +2892,8 @@ None.
   built from Unit 2 on.** The new `monad daemon stop` asks over `POST /v1/shutdown`; an older
   monadd has no such route and answers 404, and the new CLI then refuses to signal it and prints
   its pid. Run `monad daemon stop` before replacing the binaries; if that was missed, end the old
-  monadd with `kill <pid>`, which it takes as a graceful shutdown. The vendor tree step above
-  still applies to every installed monad: a compiled `monadd` runs adapter 0.117.1 only.
+  monadd with `kill <pid>`, which it takes as a graceful shutdown. A compiled `monadd` runs adapter
+  0.117.1 only, from `vendor/` in the state directory (decision record 0005).
 - **Before using `monad run --backend`, stop a monadd started before Unit 4** (`monad daemon
   stop`). An older monadd ignores the backend and opens a Claude session; the new CLI then stops
   without sending the prompt, and the old monadd keeps an idle session from the attempt.
