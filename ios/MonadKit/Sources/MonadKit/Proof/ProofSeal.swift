@@ -72,7 +72,8 @@ struct SealKeys: Sendable, KeptFromLogs {
     func seal(_ plain: Data, at index: UInt64 = 0) -> Data? {
         guard !plain.isEmpty, let nonce = nonce(index), let box = try? AES.GCM.seal(plain, using: key, nonce: nonce, authenticating: text)
         else { return nil }
-        return box.ciphertext + box.tag
+        // The cipher text is a part of the box, and its first index is not 0.
+        return Data(box.ciphertext) + box.tag
     }
 
     /// Nil for what was not sealed under these keys at this place, whatever is wrong with it, and for a seal of nothing.

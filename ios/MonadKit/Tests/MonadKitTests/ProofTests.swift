@@ -651,6 +651,8 @@ extension PairingParts {
         let two = try (0..<2).map { _ in try #require(SealedRequest(request, body: Data("{}".utf8), agreeKey: computer.agreeKey)) }
         #expect(two[0].oneOffKey != two[1].oneOffKey && two[0].sentBody != two[1].sentBody)
         #expect(two.allSatisfy { ProofForm.isPublicKey($0.oneOffKey) && $0.sentBody.count == 18 })
+        // Whoever cuts them counts from 0.
+        #expect(two.allSatisfy { $0.sentBody.startIndex == 0 })
     }
 
     @Test func nothingIsNeitherSealedNorOpened() throws {
