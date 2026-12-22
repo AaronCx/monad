@@ -64,6 +64,8 @@ actor Between: Transport {
         case says(Int, String)
         /// The computer gets the request, and the phone never gets the answer.
         case lost
+        /// Nothing comes, until whoever asked gives up.
+        case silence
     }
 
     static let html = "<html>Bad Gateway</html>"
@@ -101,6 +103,9 @@ actor Between: Transport {
         case .lost:
             _ = try await machine.send(request)
             throw URLError(.networkConnectionLost)
+        case .silence:
+            try await Task.sleep(for: .seconds(60))
+            throw URLError(.timedOut)
         case nil: return try await machine.send(request)
         }
     }
@@ -110,6 +115,9 @@ actor Between: Transport {
         case .says(let status, let body):
             return (head(request, status), AsyncThrowingStream { $0.yield(Data(body.utf8)); $0.finish() })
         case .lost: throw URLError(.networkConnectionLost)
+        case .silence:
+            try await Task.sleep(for: .seconds(60))
+            throw URLError(.timedOut)
         case nil:
             let (head, frames) = try await machine.open(request)
             let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
@@ -502,6 +510,46 @@ actor Between: Transport {
             return await between.count("GET /sessions") == asked + 3
         }
         #expect(machine.queueConnection == connection)
+        await app.end()
+    }
+
+    /// Its answer can be from before the break, and what happened in the break is in no stream.
+    @Test func aRefreshFromBeforeTheBreakIsNotTheNews() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        await studio.ask(["title": "first", "folder": "/w", "choices": []], in: session)
+        try await eventually("a question") { machine.questions.count == 1 }
+        await studio.hold("/permissions")
+        async let refreshed: Void = machine.refresh()
+        try await eventually("the list is on its way") { await studio.isHolding }
+        await studio.set(isReachable: false)
+        await studio.answerAtTheComputer(machine.questions[0].key, yes: false)
+        await studio.ask(["title": "second", "folder": "/w", "choices": []], in: session)
+        await studio.set(isReachable: true)
+        try await eventually("a new stream") { await studio.requests.count { $0 == "GET /stream" } == 2 }
+        await studio.letGo()
+        await refreshed
+        let open = await studio.open().map(\.key)
+        try await eventually("what is open there") { machine.reach == .online && machine.questions.map(\.key) == open }
+        await app.end()
+    }
+
+    /// The news of the new connection do not wait for an answer that may never come.
+    @Test func aRefreshWithoutAnAnswerDoesNotHoldTheNextConnection() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        await between.next("GET /permissions", .silence)
+        async let refreshed: Void = machine.refresh()
+        try await eventually("it is asked") { await between.count("GET /permissions") == 2 }
+        await studio.hangUp()
+        try await eventually("a new stream") { await between.count("GET /stream") == 2 }
+        await studio.ask(["title": "x", "folder": "/w", "choices": []], in: session)
+        try await eventually("the question") { app.questions.count == 1 && machine.queueConnection != nil }
+        await refreshed
+        #expect(machine.reach == .online)
         await app.end()
     }
 

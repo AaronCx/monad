@@ -204,6 +204,12 @@ public final class MachineModel: Identifiable {
                 isStreamOpen = true
                 // The new stream names each queue that has messages. One that emptied meanwhile it does not name.
                 heldQueues = [:]
+                // What was asked before the break can be answered as it was then, or never.
+                if let refreshing {
+                    refreshing.cancel()
+                    _ = await refreshing.value
+                    if Task.isCancelled { break }
+                }
                 // What changes while this is read waits in the stream, so it is applied after.
                 await refresh()
                 // A refresh shared across a reconnect can already have verified this pairing.
