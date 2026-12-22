@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { plannedCommands, runChecks, setGitVersion } from "../src/index";
-import { onlyShown } from "../src/shown";
+import { changedSince, plannedCommands, projectState, runChecks, setGitVersion } from "../src/index";
+import { onlyShown, recordCommands } from "../src/shown";
 
 /**
  * What a person is shown before run_checks starts anything in an interactive
@@ -40,9 +40,12 @@ const left = (name: string): boolean => existsSync(join(marks, name));
 const planned = (args: Record<string, unknown> = { profile: "full" }) =>
   plannedCommands({ cwd: dir, sessionId: "s", trust: "trusted" }, args);
 
+/** What says no to every command that is not one of `shown`. */
+const asShown = (shown: string[]) => onlyShown(async (command) => (shown.includes(command) ? undefined : "nobody allowed this command as it is now"));
+
 /** Runs `command` as the build, but only when it is one of `shown`, and says what the check says. */
 async function buildOf(command: string, shown: string[]): Promise<string | undefined> {
-  const { run } = onlyShown((each) => shown.includes(each));
+  const { run } = asShown(shown);
   const config = { checks: { build: { enabled: true, severity: "fail" as const, command } } };
   return (await runChecks({ cwd: dir, files: [], config, profile: "full", only: ["build"], run })).checks[0]?.summary;
 }
@@ -139,6 +142,137 @@ test("a package.json that bun may read otherwise than monad is named by its hash
   expect(withoutHashes(await planned({ profile: "full", only: ["build"] }))).toEqual([`bun run build\n    build: echo 1\n    ${depends()}`]);
 });
 
+/** What a card says under this command, but for the files that decide as well. */
+async function under(command: string, cwd = dir): Promise<string[]> {
+  const { run, commands } = recordCommands();
+  await run(command.split(" "), { cwd });
+  return commands.flatMap((each) => each.split("\n    ").slice(1)).filter((line) => !line.startsWith("what it runs"));
+}
+
+test("a script is shown for `<runner> run` and a plain name alone", async () => {
+  const names = ["build", "a:b", ":a", "_x", "a.b", "1", "a-b"];
+  // Of these a runner takes some for a file, an option, a folder or a pattern, whatever script has the same name.
+  const others = ["./build.sh", "./build", "../up/build", ".", "..", ".hidden", "-s", "--if-present", "sub/build", "/^build$/", "b*", "b\u00fcild"];
+  put("package.json", { scripts: Object.fromEntries([...names, ...others].map((name) => [name, "echo shown"])) });
+  for (const runner of ["bun", "npm", "yarn"]) {
+    for (const name of names) {
+      expect([runner, name, await under(`${runner} run ${name}`)]).toEqual([runner, name, [`${name}: echo shown`]]);
+    }
+    for (const name of others) {
+      expect([runner, name, await under(`${runner} run ${name}`)]).toEqual([runner, name, [CANNOT_TELL]]);
+    }
+  }
+  // pnpm 12 installs first. The others are no runner by its plain name, or say more than the name.
+  for (const command of ["pnpm run build", "BUN run build", "./bun run build", "bin/npm run build", "npm.cmd run build", "npm run build x", "npm build", "yarn build"]) {
+    expect([command, await under(command)]).toEqual([command, [CANNOT_TELL]]);
+  }
+}, 60_000);
+
+test("a script is not shown where a file can put another script or shell in its place", async () => {
+  put("package.json", { scripts: { build: "echo shown" } });
+  const shells = ["sh", "bash", "zsh"].map((shell) => `node_modules/.bin/${shell}`);
+  const places: Record<string, string[]> = {
+    bun: ["bunfig.toml", ...shells],
+    npm: [".npmrc", ".corepack.env", ...shells],
+    yarn: [".yarnrc", ".yarnrc.yml", ".env.yarn", ".npmrc", ".corepack.env", ...shells],
+  };
+  put(".gitignore", "node_modules\n");
+  for (const [runner, files] of Object.entries(places)) {
+    for (const file of files) {
+      expect([runner, await under(`${runner} run build`)]).toEqual([runner, ["build: echo shown"]]);
+      put(file, "");
+      expect([runner, file, await under(`${runner} run build`)]).toEqual([runner, file, [CANNOT_TELL]]);
+      rmSync(join(dir, file));
+    }
+  }
+  // Also from a folder below, whose runner looks upwards.
+  put("node_modules/.bin/sh", "");
+  put("deep/package.json", { scripts: { build: "echo shown" } });
+  expect(await under("npm run build", join(dir, "deep"))).toEqual([CANNOT_TELL]);
+}, 60_000);
+
+test("of npm's audits only the plain one starts no script", async () => {
+  for (const command of ["npm audit", "npm audit --json", "bun audit"]) {
+    expect([command, await under(command)]).toEqual([command, []]);
+  }
+  for (const command of ["npm audit fix", "npm audit fix --force", "npm audit signatures", "npm audit --fix"]) {
+    expect([command, await under(command)]).toEqual([command, [CANNOT_TELL]]);
+  }
+});
+
+/** What one change of the project makes of its state since the question. */
+const CHANGES: Array<[what: string, change: () => void, changed: string | undefined]> = [
+  ["another text of the same length, with its times set back", () => {
+    put("src/a.ts", "export const a = 2;\n");
+    utimesSync(join(dir, "src/a.ts"), 1, 1);
+  }, "src/a.ts"],
+  ["another file in its place", () => {
+    put("new.ts", "export const a = 1;\n");
+    renameSync(join(dir, "new.ts"), join(dir, "src/a.ts"));
+  }, "src/a.ts"],
+  ["a new file, and one that is gone", () => {
+    put("src/b.ts", "");
+    rmSync(join(dir, "leave.ts"));
+  }, "leave.ts, src/b.ts"],
+  ["many", () => {
+    for (let i = 0; i < 8; i += 1) {
+      put(`many/${i}`, "");
+    }
+  }, "many/0, many/1, many/2, many/3, many/4 and 3 more"],
+  ["a file that git ignores", () => put("dist/out.js", "2"), undefined],
+  ["the nearest package.json, also where git ignores it", () => put("dist/package.json", { name: "z" }), "package.json"],
+  ["a repository inside this one", () => put("inner/a.ts", "2"), undefined],
+  ["a file that is only read, also by git", () => {
+    readFileSync(join(dir, "src/a.ts"));
+    git("status");
+    git("diff", "HEAD");
+  }, undefined],
+];
+
+for (const [what, change, changed] of CHANGES) {
+  test(`the state of the project since the question: ${what}`, async () => {
+    put(".gitignore", "dist\n");
+    put("src/a.ts", "export const a = 1;\n");
+    utimesSync(join(dir, "src/a.ts"), 1, 1);
+    put("dist/out.js", "1");
+    put("dist/package.json", { name: "y" });
+    git("init", "-q", "inner");
+    put("inner/a.ts", "1");
+    git("add", ".gitignore", "src");
+    const from = what.startsWith("the nearest") ? join(dir, "dist") : dir;
+    const before = await projectState(from, []);
+    expect(changedSince(before, await projectState(from, []))).toBeUndefined();
+    change();
+    expect(changedSince(before, await projectState(from, []))).toBe(changed);
+  });
+}
+
+test.skipIf(process.platform === "win32")("the state of the project has links and permissions, and what a link hides of a runner's files", async () => {
+  put(".gitignore", "one\ntwo\n");
+  put("one/package.json", {});
+  put("two/package.json", { name: "two" });
+  symlinkSync("one", join(dir, "sub"), "dir");
+  const states = [await projectState(dir, [])];
+  put("one/package.json", { name: "one" });
+  states.push(await projectState(dir, []));
+  link("sub", "two");
+  states.push(await projectState(dir, []));
+  chmodSync(join(dir, "leave.ts"), 0o755);
+  states.push(await projectState(dir, []));
+  expect(states.slice(1).map((state, index) => changedSince(states[index] as (typeof states)[number], state))).toEqual(["sub/package.json", "sub, sub/package.json", "leave.ts"]);
+});
+
+test("the state of the project leaves out the folders that it is told to", async () => {
+  const beside = [`${join(dir, "home", ".monad")}/`, join(dir, "home", ".claude.json")];
+  const before = await projectState(dir, beside);
+  put("home/.monad/monad.db", "1");
+  put("home/.claude.json", "1");
+  put("home/.claude.json.backup", "1");
+  expect(changedSince(before, await projectState(dir, beside))).toBeUndefined();
+  put("home/.monad.yml", "");
+  expect(changedSince(before, await projectState(dir, beside))).toBe("home/.monad.yml");
+});
+
 /** Every way to have a script of `sub` run from the top. The first two are the same option, on the two sides of `run`. */
 const ELSEWHERE = [
   "bun --cwd=sub run build",
@@ -201,7 +335,7 @@ const BEHIND_THE_CARD: Array<[what: string, command: string, before: () => void,
       `${command}, another way to start a runner`,
       command,
       () => put("package.json", manifest({ build: "echo harmless" })),
-      [command.startsWith("BUN") ? "build: echo harmless" : CANNOT_TELL, depends()],
+      [CANNOT_TELL, depends()],
       () => put("package.json", manifest({ build: mark("late") })),
     ],
   ),
@@ -283,11 +417,10 @@ test.skipIf(process.platform === "win32")("no more is read than a limit for all 
 
 test("the shell that .npmrc names, and what else decides beside the script, is named and held to as well", async () => {
   put(".monad.yml", "checks:\n  build:\n    enabled: true\n    command: npm run build\n");
-  const under = `npm run build\n    build: ${mark("build")}\n    ${MORE}`;
-  expect(withoutHashes(await planned())).toEqual([`${under}\n    ${depends()}`]);
+  expect(withoutHashes(await planned())).toEqual([`npm run build\n    build: ${mark("build")}\n    ${MORE}\n    ${depends()}`]);
   put(".npmrc", "script-shell=/bin/sh\n");
   const plans = [await planned()];
-  expect(withoutHashes(plans[0] ?? [])).toEqual([`${under}\n    ${depends(".npmrc, package.json")}`]);
+  expect(withoutHashes(plans[0] ?? [])).toEqual([`npm run build\n    ${CANNOT_TELL}\n    ${depends(".npmrc, package.json")}`]);
   put(".npmrc", "script-shell=./another\n");
   plans.push(await planned());
   expect(plans[1]).not.toEqual(plans[0]);
@@ -318,7 +451,7 @@ test.skipIf(process.platform === "win32")("a package.json that is no file is not
     expect(await planned()).toEqual([]);
     const on = { enabled: true, severity: "fail" as const };
     const config = { checks: { typecheck: on, build: on, test: on } };
-    const { checks } = await runChecks({ cwd: dir, files: [], config, profile: "full", only: ["typecheck", "build", "test"], run: onlyShown(() => true).run });
+    const { checks } = await runChecks({ cwd: dir, files: [], config, profile: "full", only: ["typecheck", "build", "test"], run: onlyShown(async () => undefined).run });
     expect(checks.map(({ summary }) => summary)).toEqual([
       "Type check skipped: no type checker detected",
       `Build command failed to execute: ${join(dir, "package.json")} is not a regular file`,
@@ -344,7 +477,7 @@ test("a run starts what was shown and nothing else, also when it changed meanwhi
   put(".monad.yml", "checks:\n  build:\n    enabled: true\n  test:\n    enabled: true\n");
   const shown = await planned();
   const config = { checks: { build: { enabled: true, severity: "fail" as const }, test: { enabled: true, severity: "fail" as const } } };
-  const held = onlyShown((command) => shown.includes(command));
+  const held = asShown(shown);
   const run = () => runChecks({ cwd: dir, files: [], config, profile: "full", only: ["build", "test"], run: held.run });
   put("package.json", { name: "x", scripts: { build: mark("another"), test: mark("test") } });
   const { checks } = await run();
@@ -354,7 +487,7 @@ test("a run starts what was shown and nothing else, also when it changed meanwhi
     ["test", "fail"],
   ]);
   expect(checks[0]?.summary).toBe(NOT_AS_SHOWN);
-  expect(withoutHashes(held.refused)).toEqual([
+  expect(withoutHashes([...held.refused.values()].flat())).toEqual([
     `bun run build\n    build: ${mark("another")}\n    ${MORE}\n    ${depends()}`,
     `bun run test\n    test: ${mark("test")}\n    ${MORE}\n    ${depends()}`,
   ]);

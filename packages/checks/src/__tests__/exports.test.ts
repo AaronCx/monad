@@ -91,6 +91,8 @@ describe("Engine public exports", () => {
       "createChecksMcpServer",
       // What a person is shown before an interactive run, decision record 0007.
       "plannedCommands",
+      "projectState",
+      "changedSince",
       "formatChecksTable",
       "formatChecksMarkdown",
       "describeFinding",

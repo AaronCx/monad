@@ -64,6 +64,8 @@ export { readSmallFile } from "./manifest";
 // Session-bound MCP surface and shared rendering
 export { createChecksMcpServer, plannedCommands } from "./mcp";
 export type { ChecksMcpBinding, ChecksMcpServer } from "./mcp";
+export { changedSince, projectState } from "./shown";
+export type { ProjectState, RefusalOf } from "./shown";
 export {
   formatChecksTable,
   formatChecksMarkdown,

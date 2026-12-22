@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   type PromptRequest,
   type PromptResponse,
@@ -19,7 +21,7 @@ import type {
   SessionRecord,
   TrustLevel,
 } from "@aaroncx/protocol";
-import { plannedCommands } from "@aaroncx/checks";
+import { changedSince, plannedCommands, type ProjectState, projectState, type RefusalOf } from "@aaroncx/checks";
 import {
   PROMPT_DEVICE_META_KEY,
   PROMPT_ID_META_KEY,
@@ -34,9 +36,11 @@ import {
   lexicalPath,
   resolvePhysicalPath,
 } from "./containment.ts";
+import { monadStateDir } from "./paths.ts";
 import {
   type Answerer,
   type AnswerResult,
+  type ChecksPlan,
   checksNeedLeave,
   editedExecAllowlistInputs,
   execAllowlistFromManifest,
@@ -496,10 +500,10 @@ export class SessionManager {
   private readonly env: Record<string, string | undefined>;
   private readonly containment: ContainmentHost | undefined;
   /**
-   * The commands of monad-checks that were allowed where checksNeedLeave, as a person is shown them. Each may start
-   * once, and none after the turn that asked (finishTurn).
+   * The runs of monad-checks that were allowed where checksNeedLeave. Each of their commands may start once, and none
+   * after the turn that asked (finishTurn).
    */
-  private readonly checksAllowed = new Map<SessionId, string[]>();
+  private readonly checksAllowed = new Map<SessionId, ChecksPlan[]>();
   /** Each session's watchers (watch). Not in the live map: they outlive its backend and its close. */
   private readonly watchers = new Map<SessionId, Set<(event: EventRecord) => void>>();
   /** Observers of every session (observe). */
@@ -581,9 +585,13 @@ export class SessionManager {
             };
           },
           checks: {
-            plan: (id, args) => plannedCommands(checksBinding(this.mustGet(id)), args),
-            allow: (id, commands) => {
-              this.checksAllowed.set(id, [...(this.checksAllowed.get(id) ?? []), ...commands]);
+            plan: async (id, args) => {
+              // The project first, so that a change while the commands are put together counts as one after the question.
+              const project = await this.projectNow(id);
+              return { project, commands: await plannedCommands(checksBinding(this.mustGet(id)), args) };
+            },
+            allow: (id, plan) => {
+              this.checksAllowed.set(id, [...(this.checksAllowed.get(id) ?? []), plan]);
             },
           },
           beforeEditGrant: async (id) => {
@@ -602,18 +610,38 @@ export class SessionManager {
     this.policy = createPolicy(hooks);
   }
 
+  /** The files of a session's project, but not what monad and Claude Code write for themselves, should it hold that. */
+  private projectNow(id: SessionId): Promise<ProjectState> {
+    const claude = join(homedir(), ".claude");
+    return projectState(this.mustGet(id).cwd, [`${monadStateDir(this.env)}/`, `${claude}/`, `${claude}.json`]);
+  }
+
   /**
-   * Whether a command of a session's monad-checks may start: where checksNeedLeave, only one that was allowed as it is
-   * now (decision record 0007), which this uses up. Undefined elsewhere, where the tool runs as it is.
+   * What may start of one run of a session's monad-checks: where checksNeedLeave, only a command that was allowed as
+   * it is now (decision record 0007), which this uses up, and nothing where a file changed since. The files are
+   * looked at once, before the first command, because the commands that a person allowed may write some. Undefined
+   * elsewhere, where the tool runs as it is.
    */
-  checksAllowance(id: SessionId): ((command: string) => boolean) | undefined {
+  checksRun(id: SessionId): RefusalOf | undefined {
     if (!checksNeedLeave(this.mustGet(id))) {
       return undefined;
     }
-    return (command) => {
-      const allowed = this.checksAllowed.get(id) ?? [];
-      const at = allowed.indexOf(command);
-      return at !== -1 && allowed.splice(at, 1).length > 0;
+    let looked: Array<{ plan: ChecksPlan; changed?: string }> | undefined;
+    return async (command) => {
+      if (looked === undefined) {
+        const now = await this.projectNow(id);
+        looked = (this.checksAllowed.get(id) ?? []).map((plan) => ({ plan, changed: changedSince(plan.project, now) }));
+      }
+      // The turn can have ended since.
+      const allowed = looked.find(
+        ({ plan, changed }) => changed === undefined && plan.commands.includes(command) && this.checksAllowed.get(id)?.includes(plan),
+      )?.plan;
+      if (allowed !== undefined) {
+        allowed.commands.splice(allowed.commands.indexOf(command), 1);
+        return undefined;
+      }
+      const changed = looked.every((each) => each.changed !== undefined) ? looked.at(-1)?.changed : undefined;
+      return changed === undefined ? "nobody allowed this command as it is now" : `a file changed after the yes: ${changed}`;
     };
   }
 

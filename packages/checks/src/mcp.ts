@@ -20,7 +20,7 @@ import { detectDefaultBranch, diffBetween } from "./git/diff";
 import { requireUntrustedGit, tryRunGit } from "./git/run";
 import type { CommandRunner } from "./exec";
 import { formatChecksMarkdown } from "./render";
-import { onlyShown, recordCommands } from "./shown";
+import { onlyShown, recordCommands, type RefusalOf } from "./shown";
 import type { ChangedFile, CheckRunResults, CheckType, PipelineConfig } from "./types";
 
 /**
@@ -72,12 +72,12 @@ export interface ChecksMcpBinding {
    */
   configRef?: string;
   /**
-   * Whether this command was allowed, as plannedCommands words it, asked right
+   * Why a command, as plannedCommands words it, may not start, asked right
    * before run_checks starts it. The daemon sets it for an interactive session
    * and for a fix session of trusted code. Absent starts whatever the configuration names, at the binding's
-   * trust level.
+   * trust level. For one run.
    */
-  allowed?: (command: string) => boolean;
+  refusalOf?: RefusalOf;
 }
 
 export interface ChecksMcpServer {
@@ -348,14 +348,11 @@ async function callTool(
   }
   switch (name) {
     case "run_checks": {
-      const held = binding.allowed && onlyShown(binding.allowed);
+      const held = binding.refusalOf && onlyShown(binding.refusalOf);
       const { results, trust, asked, profile, dropped } = await runSession(binding, args, held?.run);
-      const notes: string[] = [];
-      if (held && held.refused.length > 0) {
-        notes.push(
-          `monad did not start these, because nobody was asked about them as they are now:\n${held.refused.join("\n")}\nCall run_checks again to have them asked about.`,
-        );
-      }
+      const notes = [...(held?.refused ?? [])].map(
+        ([why, commands]) => `monad did not start these, because ${why}:\n${commands.join("\n")}\nCall run_checks again to have them asked about.`,
+      );
       if (trust === "untrusted") {
         const downgraded = asked === "full" ? " (your requested full profile was downgraded)" : "";
         notes.push(

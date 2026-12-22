@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -131,7 +131,7 @@ test("a person sees the exact commands and their folder on the card, and a yes r
   expect(card.missing).toBeUndefined();
   expect(card.reason).toBeUndefined();
   expect(first).toContain("Build passed");
-  expect(again).toContain("monad did not start these, because nobody was asked about them as they are now");
+  expect(again).toContain("monad did not start these, because nobody allowed this command as it is now");
   expect(again).not.toContain("Build passed");
 });
 
@@ -168,6 +168,50 @@ test("a script that changes between the question and the run does not run", asyn
   expect(answer).toContain("Call run_checks again");
   // Nor does the other one, because it is in the same file.
   expect([left("another"), left("build"), left("test")]).toEqual([false, false, false]);
+});
+
+test("nothing starts once any file of the project changed after the yes, which the answer names, and another yes runs it", async () => {
+  let answers: string[] = [];
+  const questions = await turn("interactive", "allow-once", async (asks, id) => {
+    await asks(asking());
+    // What the scripts start, which no card shows.
+    const at = join(repo, "leave.ts");
+    writeFileSync(at, readFileSync(at, "utf8").replaceAll("marks", "MARKS"));
+    answers = [await call(id, FULL)];
+    writeFileSync(at, readFileSync(at, "utf8").replaceAll("MARKS", "marks"));
+    answers.push(await call(id, FULL));
+    await asks(asking());
+    answers.push(await call(id, FULL));
+  });
+  expect(questions).toHaveLength(2);
+  const changed = "monad did not start these, because a file changed after the yes: leave.ts";
+  expect(answers.map((answer) => [answer.includes(changed), answer.includes("Build passed")])).toEqual([[true, false], [true, false], [false, true]]);
+  expect(answers[0]).toContain("Build command could not start: a file changed after the yes: leave.ts");
+});
+
+test("what a command that was allowed writes keeps none of the others of its run from starting", async () => {
+  writeFileSync(join(repo, "leave.ts"), `const name = process.argv[2];\nfor (const file of ["written.ts", "${root}/marks/" + name]) require("node:fs").writeFileSync(file, name);\n`);
+  let answer = "";
+  await turn("interactive", "allow-once", async (asks, id) => {
+    await asks(asking());
+    answer = await call(id, FULL);
+  });
+  expect(answer).not.toContain("monad did not start these");
+  expect([left("build"), left("test"), readFileSync(join(repo, "written.ts"), "utf8")]).toEqual([true, true, "test"]);
+});
+
+test("what monad writes for itself inside the project is no change of it", async () => {
+  mkdirSync(join(root, "monad-home"));
+  // The repository is the folder above the session's, which holds monad's own as well.
+  await removeDir(join(repo, ".git"));
+  expect(Bun.spawnSync(["git", "init", "-q", root]).exitCode).toBe(0);
+  let answer = "";
+  await turn("interactive", "allow-once", async (asks, id) => {
+    await asks(asking());
+    writeFileSync(join(root, "monad-home", "monad.db"), "x");
+    answer = await call(id, FULL);
+  });
+  expect(answer).toContain("Build passed");
 });
 
 test("in fix mode, nor does what another agent wrote into package.json while the question was open", async () => {

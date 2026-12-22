@@ -6,7 +6,7 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
-import { readSmallFile } from "@aaroncx/checks";
+import { type ProjectState, readSmallFile } from "@aaroncx/checks";
 import {
   COMMANDS_META_KEY,
   deviceLabel,
@@ -1995,12 +1995,18 @@ export interface ModeAwarePolicyOptions {
   checks?: ChecksConsent;
 }
 
+/** What a run of the checks would start, as a person is shown it, and the project as it was when they were asked. */
+export interface ChecksPlan {
+  commands: string[];
+  project: ProjectState;
+}
+
 /** What monad's own checks tool would start, and what a person said yes to. */
 export interface ChecksConsent {
-  /** The commands that run_checks with these arguments would start now, as a person is shown them. */
-  plan(sessionId: SessionId, args: Record<string, unknown> | undefined): Promise<string[]>;
-  /** These were allowed, once each. No other command of the tool may start where checksNeedLeave. */
-  allow(sessionId: SessionId, commands: readonly string[]): void;
+  /** What run_checks with these arguments would start now. */
+  plan(sessionId: SessionId, args: Record<string, unknown> | undefined): Promise<ChecksPlan>;
+  /** Its commands were allowed, once each, for the project as it was. No other may start where checksNeedLeave. */
+  allow(sessionId: SessionId, plan: ChecksPlan): void;
 }
 
 /**
@@ -2126,18 +2132,18 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     const by = byForMode(context.mode);
     const preparing = { sessionId, cancelled: false };
     this.preparing.add(preparing);
-    let commands: string[] | undefined;
+    let plan: ChecksPlan | undefined;
     try {
-      commands = await this.checks?.plan(sessionId, isRecord(rawInput) ? rawInput : undefined);
+      plan = await this.checks?.plan(sessionId, isRecord(rawInput) ? rawInput : undefined);
     } catch {
       // The run fails for the same reason, and tells the agent. It can start nothing: no command was allowed.
-      commands = [];
+      plan = { commands: [], project: new Map() };
     } finally {
       this.preparing.delete(preparing);
     }
     let asked = params;
-    if (!commands?.every((command) => isAllowedInFix(command, context))) {
-      const text = `in ${context.cwd}:\n${commands?.join("\n") ?? "monad cannot tell which commands"}`;
+    if (!plan?.commands.every((command) => isAllowedInFix(command, context))) {
+      const text = `in ${context.cwd}:\n${plan?.commands.join("\n") ?? "monad cannot tell which commands"}`;
       asked = {
         ...params,
         options: params.options.filter(({ kind }) => kind === "allow_once" || kind === "reject_once"),
@@ -2153,13 +2159,13 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
       return CANCELLED;
     }
     if (asked === params) {
-      this.checks?.allow(sessionId, commands ?? []);
+      plan && this.checks?.allow(sessionId, plan);
       return this.respond(sessionId, params, logged, by, "allow_once");
     }
     const response = await this.interactive.open(sessionId, asked, client, logged, signal);
     const { outcome } = response;
     if (outcome.outcome === "selected" && asked.options.find(({ optionId }) => optionId === outcome.optionId)?.kind === "allow_once") {
-      this.checks?.allow(sessionId, commands ?? []);
+      plan && this.checks?.allow(sessionId, plan);
     }
     return response;
   }

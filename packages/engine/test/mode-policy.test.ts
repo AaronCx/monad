@@ -595,14 +595,18 @@ describe("ModeAwarePermissionPolicy", () => {
   /** What a run of the checks would start, and the commands that a person has allowed. */
   function consent(plan: () => Promise<string[]>): ChecksConsent & { asked: unknown[]; allowed: string[] } {
     const [asked, allowed]: [unknown[], string[]] = [[], []];
+    const project = new Map([["a.ts", "file 1"]]);
     return {
       asked,
       allowed,
-      plan: (_id, args) => {
+      plan: async (_id, args) => {
         asked.push(args);
-        return plan();
+        return { commands: await plan(), project };
       },
-      allow: (_id, commands) => allowed.push(...commands),
+      allow: (_id, plan) => {
+        expect(plan.commands.length === 0 || plan.project === project).toBe(true);
+        allowed.push(...plan.commands);
+      },
     };
   }
 
