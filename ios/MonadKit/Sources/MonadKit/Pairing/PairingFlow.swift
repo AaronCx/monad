@@ -27,12 +27,6 @@ public enum PairingAnswer: Hashable, Sendable {
     case keyGone
 }
 
-/// What the approval key signed: the headers `Monad-Nonce` and `Monad-Signature`.
-public struct PairingApproval: Hashable, Sendable {
-    public let nonce: String
-    public let signature: String
-}
-
 /// Why a code ended on this phone. Each has a name of its own, so that the screen can say what to do now.
 public enum PairingEnd: Hashable, Sendable, CaseIterable {
     /// The four digits did not fit three times.
@@ -178,7 +172,7 @@ public struct PairingFlow: Sendable {
         case deleteItem(number: Int)
         // These give `answered`. The second one is signed by the approval key too when it has an approval.
         case askPair(PairingItem, number: Int)
-        case askToken(PairingItem, PairingApproval?, number: Int)
+        case askToken(PairingItem, Approval?, number: Int)
         /// Gives `approved`.
         case approve(PairingItem, nonce: String, number: Int)
         /// Gives `pauseIsOver`.
@@ -229,7 +223,7 @@ public struct PairingFlow: Sendable {
         case item(PairingItem)
         case random(PairingItem)
         case entry(PairingItem, digits: String)
-        case approvalOut(PairingItem, PairingApproval)
+        case approvalOut(PairingItem, Approval)
         case record(PairingRecord)
         case answer(Question)
         case finger(nonce: String)
@@ -534,7 +528,7 @@ public struct PairingFlow: Sendable {
         return [.askToken(item, nil, number: wait(for: .answer(.token)))]
     }
 
-    private mutating func send(_ approval: PairingApproval) -> [Effect] {
+    private mutating func send(_ approval: Approval) -> [Effect] {
         guard let item else { return [] }
         current = .finishing(isLate: isLate)
         return [.askToken(item, approval, number: wait(for: .answer(.tokenWithApproval)))]
@@ -640,7 +634,7 @@ public struct PairingFlow: Sendable {
         guard let item else { return [] }
         switch finger {
         case .signed(let signature):
-            let approval = PairingApproval(nonce: nonce, signature: signature)
+            let approval = Approval(nonce: nonce, signature: signature)
             // The mark is there since the first one.
             if item.approvalWentOut { return send(approval) }
             current = .storingApproval
@@ -655,11 +649,6 @@ public struct PairingFlow: Sendable {
 }
 
 // MARK: - Kept from logs
-
-extension PairingApproval: CustomStringConvertible, CustomReflectable {
-    public var description: String { "PairingApproval" }
-    public var customMirror: Mirror { Mirror(self, children: [:]) }
-}
 
 extension PairingFlow: CustomStringConvertible, CustomReflectable {
     public var description: String { "PairingFlow" }
@@ -689,7 +678,7 @@ extension PairingFlow.State: CustomStringConvertible, CustomReflectable {
     public var customMirror: Mirror { Mirror(self, children: [:]) }
 }
 
-/// Without the signature, as `PairingApproval`.
+/// Without the signature, as `Approval`.
 extension PairingFlow.Finger: CustomStringConvertible, CustomReflectable {
     public var description: String {
         switch self {

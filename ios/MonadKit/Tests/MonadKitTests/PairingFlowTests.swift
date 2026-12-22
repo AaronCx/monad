@@ -265,7 +265,7 @@ private struct Phone {
     var paired: [String: String] = [:]
     var hasNoKeys: PairingFlow.MadeKeys?
     /// The approvals that went out, and the time for which a waking was asked.
-    var approvals: [PairingApproval] = []
+    var approvals: [Approval] = []
     var wake: Int64?
     /// After how many effects the app ends, and which write fails.
     var effects = 0
@@ -513,7 +513,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         let signature = phone.dice.text(64)
         phone.finger(.signed(signature))
         #expect(phone.flow.state == .finishing(isLate: false) && phone.news() == ["approval", "ask with approval"])
-        #expect(phone.approvals == [PairingApproval(nonce: nonce, signature: signature)])
+        #expect(phone.approvals == [Approval(nonce: nonce, signature: signature)])
         let device = phone.dice.id()
         phone.answer(.paired(deviceId: device))
         #expect(phone.flow.state == .done(name: "studio") && phone.news() == ["record", "mark", "delete"])
