@@ -24,7 +24,7 @@ let store: SessionStore;
 let manager: SessionManager;
 let server: Server;
 /** What the agent does in the turn that runs. */
-let agent: (asks: (params: RequestPermissionRequest) => Promise<string>, id: string) => Promise<void>;
+let agent: (asks: (params: RequestPermissionRequest) => Promise<string>, id: string, says: (text: string) => void) => Promise<void>;
 
 const mark = (name: string): string => `bun leave.ts ${name}`;
 const left = (name: string): boolean => existsSync(join(root, "marks", name));
@@ -69,10 +69,14 @@ beforeEach(() => {
     env: { MONAD_HOME: join(root, "monad-home") },
     createBackend: async ({ id }, hooks): Promise<SessionBackend> => ({
       prompt: async () => {
-        await agent(async (params) => {
-          const { outcome } = await hooks.requestPermission({ ...params, sessionId: id });
-          return outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
-        }, id);
+        await agent(
+          async (params) => {
+            const { outcome } = await hooks.requestPermission({ ...params, sessionId: id });
+            return outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
+          },
+          id,
+          (text) => hooks.onUpdate({ sessionId: id, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } }),
+        );
         return { stopReason: "end_turn" };
       },
       cancel: async () => {},
@@ -346,10 +350,11 @@ test("a turn that outlasts the close of its session takes nothing from the one t
     if ("asked" in change) manager.answerQuestion(change.asked.key, "allow-once", { kind: "computer" });
   });
   const [allowed, late, over] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-  agent = async (asks) => {
+  agent = async (asks, _id, says) => {
     await asks(asking());
     allowed.resolve();
     await late.promise;
+    says("the end of a call that was cut off"); // As monad's own loop does.
   };
   const first = say(id);
   await allowed.promise;

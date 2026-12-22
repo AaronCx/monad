@@ -2312,7 +2312,9 @@ export class SessionManager {
       const record = { ...this.mustGet(id), ...runsOn };
       const hooks: BackendHooks = {
         onUpdate: (params) => {
-          this.appendAndPublish(id, "update", withoutRefusedCommands(record.backend, params));
+          if (!this.replaced(session)) {
+            this.appendAndPublish(id, "update", withoutRefusedCommands(record.backend, params));
+          }
         },
         requestPermission: (params, signal) => {
           const live = this.live.get(id);
