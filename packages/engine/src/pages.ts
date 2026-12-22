@@ -1,11 +1,11 @@
-import type { SessionId } from "@aaroncx/protocol";
+import { ANSWER_MAX_BYTES, type SessionId } from "@aaroncx/protocol";
 import { LOG_READ_BATCH, type LoggedEvent } from "./store.ts";
 import { type LogSummary, SUPERSEDED_UPDATE_KINDS, sessionUpdateOf, textChunkOf, updateKindOf } from "./summary.ts";
 
 /**
  * Pages of a session's log for a reader that goes back from the end (decision record 0014, milestone 3a):
  * the phone's chat. The streamed words of one message are joined into one event, and a page starts where a
- * turn does, so that nothing on a page is the half of anything.
+ * turn does, so that nothing on a page is the half of anything. No page is larger than an answer to the phone may be.
  */
 
 /** About how much one page holds before it may start inside a turn: the bytes of its events' JSON. */
@@ -28,7 +28,7 @@ export interface PagedEvent {
   sessionId: SessionId;
   ts: string;
   kind: string;
-  /** Absent for a row that cannot be read: its number is still there. */
+  /** Absent for a row that cannot be read, and for an event that no answer can hold: its number is still there. */
   payload?: unknown;
 }
 
@@ -63,6 +63,19 @@ export function isSuperseded(event: Pick<LoggedEvent, "seq" | "kind" | "payload"
   return false;
 }
 
+/**
+ * An event as an answer has it whose list of events may have `room` bytes, and what it takes of them: its JSON, so
+ * escapes count as they are sent, and the comma behind it. One that does not fit even alone goes without its payload.
+ */
+export function fitEvent<E extends { payload?: unknown }>(event: E, room: number): { event: E; bytes: number } {
+  const bytes = Buffer.byteLength(JSON.stringify(event)) + 1;
+  if (bytes <= room || event.payload === undefined) {
+    return { event, bytes };
+  }
+  const { payload: _payload, ...rest } = event;
+  return fitEvent(rest as E, room);
+}
+
 function paged(event: LoggedEvent): PagedEvent {
   const { seq, sessionId, ts, kind, payload } = event;
   return payload === undefined ? { seq, sessionId, ts, kind } : { seq, sessionId, ts, kind, payload };
@@ -75,7 +88,6 @@ interface Run {
   texts: string[];
   first: LoggedEvent;
   last: LoggedEvent;
-  size: number;
 }
 
 /** The chunks of one run as one event: the first one's payload with all the text, numbered by the last. */
@@ -113,7 +125,7 @@ export function joinLog(events: LoggedEvent[], summary: LogSummary | undefined):
     }
     end();
     if (chunk) {
-      run = { kind: chunk.kind, messageId: chunk.messageId, texts: [chunk.text], first: event, last: event, size: 0 };
+      run = { kind: chunk.kind, messageId: chunk.messageId, texts: [chunk.text], first: event, last: event };
     } else if (!isSuperseded(event, summary)) {
       out.push(paged(event));
     }
@@ -149,7 +161,8 @@ function toolCallOf(event: PagedEvent): { id: string; starts: boolean } | undefi
  * page would hold more than PAGE_BYTES or PAGE_EVENTS is cut where none of its tool calls has events on both
  * sides (or past PAGE_HARD_FACTOR times the limits, wherever), and between two events, so never inside a
  * message: the page then starts inside the turn. A page of smaller turns starts at a prompt, and holds about
- * `limit` events and the rest of one turn.
+ * `limit` events and the rest of one turn. Before all of this comes the most that an answer may have
+ * (ANSWER_MAX_BYTES): the page ends before the event with which it would be larger, wherever that is.
  */
 export function readEventPage(
   reader: PageReader,
@@ -157,7 +170,10 @@ export function readEventPage(
   options: { before?: number; limit: number },
 ): EventPage {
   const summary = reader.summaryOf(sessionId);
+  const room = ANSWER_MAX_BYTES - Buffer.byteLength(JSON.stringify({ events: [], isFirst: false, startsInTurn: false }));
   const taken: PagedEvent[] = [];
+  /** What the taken events have of the room. */
+  let held = 0;
   /** Tool calls on the page whose start is not on it yet. */
   const open = new Set<string>();
   /** What the page holds of the turn it goes back into: since the last prompt it took, or its end. */
@@ -166,24 +182,31 @@ export function readEventPage(
   let ending: { isFirst: boolean; startsInTurn: boolean } | undefined;
 
   /** Takes the next older event, or ends the page before it. True when the page is complete. */
-  const take = (event: PagedEvent, size: number): boolean => {
+  const take = (whole: PagedEvent): boolean => {
+    // A prompt was taken when there were enough: the turn starts there.
+    if (enough) {
+      ending = { isFirst: false, startsInTurn: false };
+      return true;
+    }
+    const { event, bytes } = fitEvent(whole, room);
     if (taken.length > 0) {
-      // A prompt was taken when there were enough: the turn starts there.
-      if (enough) {
-        ending = { isFirst: false, startsInTurn: false };
+      if (held + bytes > room) {
+        ending = { isFirst: false, startsInTurn: turn.events > 0 };
         return true;
       }
       // Only a turn this large may be cut, and only where none of its tool calls is cut; past four times that,
       // anywhere between two events, for a tool call whose start never comes.
-      const tooLarge = turn.bytes + size > PAGE_BYTES || turn.events >= PAGE_EVENTS;
-      const far = turn.bytes + size > PAGE_HARD_FACTOR * PAGE_BYTES || turn.events >= PAGE_HARD_FACTOR * PAGE_EVENTS;
+      const tooLarge = turn.bytes + bytes > PAGE_BYTES || turn.events >= PAGE_EVENTS;
+      const far = turn.bytes + bytes > PAGE_HARD_FACTOR * PAGE_BYTES || turn.events >= PAGE_HARD_FACTOR * PAGE_EVENTS;
       if (tooLarge && turn.events > 0 && (open.size === 0 || far)) {
         ending = { isFirst: false, startsInTurn: true };
         return true;
       }
     }
     taken.push(event);
-    const call = toolCallOf(event);
+    held += bytes;
+    // Of the event as the log has it: a tool call stays whole also when a part of it goes without its payload.
+    const call = toolCallOf(whole);
     if (call?.starts) {
       open.delete(call.id);
     } else if (call) {
@@ -195,7 +218,7 @@ export function readEventPage(
       turn = { bytes: 0, events: 0 };
       open.clear();
     } else {
-      turn = { bytes: turn.bytes + size, events: turn.events + 1 };
+      turn = { bytes: turn.bytes + bytes, events: turn.events + 1 };
     }
     return false;
   };
@@ -207,7 +230,7 @@ export function readEventPage(
     }
     const done = run;
     run = undefined;
-    return take(joined(done, done.texts.reverse(), false), done.size);
+    return take(joined(done, done.texts.reverse(), false));
   };
 
   let cursor = options.before ?? Number.MAX_SAFE_INTEGER;
@@ -218,17 +241,16 @@ export function readEventPage(
       if (chunk && run && run.kind === chunk.kind && run.messageId === chunk.messageId) {
         run.texts.push(chunk.text);
         run.first = row;
-        run.size += chunk.text.length;
         continue;
       }
       if (endRun()) {
         break walk;
       }
       if (chunk) {
-        run = { kind: chunk.kind, messageId: chunk.messageId, texts: [chunk.text], first: row, last: row, size: row.size + 100 };
+        run = { kind: chunk.kind, messageId: chunk.messageId, texts: [chunk.text], first: row, last: row };
         continue;
       }
-      if (!isSuperseded(row, summary) && take(paged(row), row.size + 100)) {
+      if (!isSuperseded(row, summary) && take(paged(row))) {
         break walk;
       }
     }
