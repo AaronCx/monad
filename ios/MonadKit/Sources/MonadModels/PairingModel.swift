@@ -115,7 +115,7 @@ public final class PairingModel {
                 problem = "The computer has not got them yet. Type them there, and then try again."
                 return
             }
-            guard let client = MachineClient(credentials, key: pending.key, transport: app.environment.transport()) else { throw MachineFailure.unreadable("address") }
+            guard let client = MachineClient(credentials, key: pending.key, requestKey: nil, transport: app.environment.transport()) else { throw MachineFailure.unreadable("address") }
             let name: String
             do throws(MachineFailure) {
                 name = try await client.machine().name

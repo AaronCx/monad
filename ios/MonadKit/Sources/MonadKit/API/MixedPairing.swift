@@ -32,7 +32,7 @@ import Observation
 
     public func save(_ credentials: Credentials, key: SecureEnclaveKey, using transport: any Transport) throws {
         guard !storageBlocked, client == nil else { throw Failure.storage }
-        guard let candidate = MachineClient(credentials, key: key, transport: transport) else { throw Failure.address }
+        guard let candidate = MachineClient(credentials, key: key, requestKey: nil, transport: transport) else { throw Failure.address }
         try store.write(JSONEncoder().encode(Saved(credentials: credentials, keyHandle: key.handle)), as: item)
         activate(candidate)
     }
@@ -53,7 +53,7 @@ import Observation
             throw .storage
         }
         guard let key = try? openKey(saved.keyHandle) else { throw .keyUnavailable }
-        guard let candidate = MachineClient(saved.credentials, key: key, transport: transport) else { throw .address }
+        guard let candidate = MachineClient(saved.credentials, key: key, requestKey: nil, transport: transport) else { throw .address }
         if retry {
             let began = generation
             do {

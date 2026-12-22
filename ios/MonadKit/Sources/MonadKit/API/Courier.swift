@@ -27,7 +27,7 @@ struct Courier: Sendable, KeptFromLogs {
     /// Gives the opened body of a good answer, empty where it has none. Body and approval are the same in every attempt, to the byte, and
     /// everything else is new.
     func send(_ method: String, _ target: String, body: Data?, approval: Approval?, ifItRan: IfItRan) async throws(MachineFailure) -> Data {
-        guard body?.count ?? 0 <= Self.largestBody(method, target) else { throw Self.tooLarge }
+        if let body { try Self.check(body: body, method, target) }
         let isNewPairing = method == "POST" && target == "/app/v1/pair"
         if method != "GET" || target != Self.machine { try await askForDoor() }
         var tries = Tries(ifItRan)
@@ -170,6 +170,10 @@ struct Courier: Sendable, KeptFromLogs {
         case ("mixed", 3, "preview"): return 300_000
         default: return 64 << 10
         }
+    }
+
+    static func check(body: Data, _ method: String, _ target: String) throws(MachineFailure) {
+        if body.count > largestBody(method, target) { throw tooLarge }
     }
 
     /// monadd counts as JavaScript does.

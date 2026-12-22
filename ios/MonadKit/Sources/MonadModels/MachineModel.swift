@@ -137,7 +137,8 @@ public final class MachineModel: Identifiable {
         let key = try? environment.key(saved.key)
         isKeyGone = key == nil
         let transport = environment.transport()
-        guard let client = MachineClient(saved.credentials, key: key ?? VoidKey(), transport: transport) else { return nil }
+        let requestKey = saved.credentials.proof.map { KeptRequestKey(handle: $0.requestKey, find: environment.requestKey) }
+        guard let client = MachineClient(saved.credentials, key: key ?? VoidKey(), requestKey: requestKey, transport: transport) else { return nil }
         id = saved.credentials.machineId
         ownName = saved.name
         host = URL(string: saved.credentials.address)?.host()?.split(separator: ".").first.map(String.init) ?? ""
@@ -502,7 +503,8 @@ public final class MachineModel: Identifiable {
     private func apply(_ event: MachineEvent) {
         switch event {
         case .hello(let machineId):
-            if machineId != id { lose(.unpaired) }
+            // With a proof it can be no other machine.
+            if machineId != id, !pairedClient.isProven { lose(.unpaired) }
         case .session(let summary):
             put(summary)
         case .sessionGone(let id):

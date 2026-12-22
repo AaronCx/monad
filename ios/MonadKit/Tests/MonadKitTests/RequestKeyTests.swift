@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 
 @testable import MonadKit
@@ -36,5 +37,30 @@ import Testing
         #expect(ProofSignature.fits(signature, of: "text", by: Base64URL.encode(key.publicKey)))
         #expect(!ProofSignature.fits(signature, of: "texT", by: Base64URL.encode(key.publicKey)))
         #expect(throws: KeyMiss.gone) { try SoftwareRequestKey(handle: Data([1])) }
+    }
+
+    /// An app can start while its phone is locked. The key is opened when it has to sign, and once.
+    @Test func aKeyIsOpenedWhenItHasToSign() throws {
+        let key = SoftwareRequestKey()
+        let opened = Mutex<(count: Int, miss: KeyMiss?)>((0, .locked))
+        let kept = KeptRequestKey(handle: key.handle) { handle throws(KeyMiss) in
+            let miss = opened.withLock { state -> KeyMiss? in
+                state.count += 1
+                return state.miss
+            }
+            if let miss { throw miss }
+            return try SoftwareRequestKey(handle: handle)
+        }
+        #expect(opened.withLock { $0.count } == 0 && kept.handle == key.handle)
+        #expect(throws: KeyMiss.locked) { try kept.signature(for: Data()) }
+        opened.withLock { $0.miss = nil }
+        for _ in 0..<3 {
+            let signature = try Base64URL.encode(kept.signature(for: Data("text".utf8)))
+            #expect(ProofSignature.fits(signature, of: "text", by: Base64URL.encode(key.publicKey)))
+        }
+        #expect(opened.withLock { $0.count } == 2 && kept.publicKey == key.publicKey)
+        let gone = KeptRequestKey(handle: Data([1])) { handle throws(KeyMiss) in try SoftwareRequestKey(handle: handle) }
+        #expect(throws: KeyMiss.gone) { try gone.signature(for: Data()) }
+        #expect(gone.publicKey.isEmpty)
     }
 }

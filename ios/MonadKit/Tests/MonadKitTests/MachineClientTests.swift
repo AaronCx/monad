@@ -5,21 +5,48 @@ import Testing
 @testable import MonadKit
 
 /// Answers requests from a list, and remembers them.
+///
+/// To one with a proof the computer itself says what is on the list, sealed and signed, and the request is remembered with its body out of
+/// the seal. An answer that begins with "<" is a page of somebody else at its address.
 final class Counter: Transport, @unchecked Sendable {
+    private static let requestKey = SoftwareRequestKey()
+
     private let lock = NSLock()
     private var answers: [(Int, String)]
     private var seen: [URLRequest] = []
+    private var door = FakeDoor(ProofComputer(), address: "https://mac.example.ts.net:7332", machineId: MachineClientTests.machine)
+
+    /// Of a phone that this computer knows.
+    var credentials: Credentials {
+        let proof = Credentials.Proof(
+            signKey: door.computer.signKey, agreeKey: door.computer.agreeKey, door: door.id, requestKey: Self.requestKey.handle)
+        return Credentials(machineId: door.machineId, address: door.address, deviceId: MachineClientTests.device, proof: proof)
+    }
 
     init(_ answers: (Int, String)...) { self.answers = answers }
 
     var requests: [URLRequest] { lock.withLock { seen } }
 
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (status, body) = lock.withLock {
-            seen.append(request)
-            return answers.isEmpty ? (500, "") : answers.removeFirst()
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try lock.withLock { try answer(request) } }
+
+    private func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        var (request, asked): (URLRequest, FakeDoor.Asked?) = (request, nil)
+        if request.value(forHTTPHeaderField: ProofHeader.proof.rawValue) != nil {
+            let phone = FakeDoor.Sender(requestKey: Base64URL.encode(Self.requestKey.publicKey))
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            switch door.admit(request, now: now, { $0 == MachineClientTests.device ? phone : nil }) {
+            case .refused(let data, let head):
+                Issue.record("not let in: \(String(decoding: data, as: UTF8.self))")
+                return (data, head)
+            case .admitted(let one, let body):
+                asked = one
+                request.httpBody = body.isEmpty ? nil : body
+            }
         }
+        seen.append(request)
+        let (status, body) = answers.isEmpty ? (500, "") : answers.removeFirst()
         if status == 0 { throw URLError(.cannotConnectToHost) }
+        if let asked, !body.hasPrefix("<") { return door.answer(asked, status: status, body: Data(body.utf8)) }
         return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
@@ -43,9 +70,8 @@ final class Counter: Transport, @unchecked Sendable {
 
     let key = SoftwareKey()
 
-    private func client(_ transport: some Transport) throws -> MachineClient {
-        let credentials = Credentials(machineId: Self.machine, address: "https://mac.example.ts.net:7332", deviceId: Self.device, token: "mnd_secret")
-        return try #require(MachineClient(credentials, key: key, transport: transport))
+    private func client(_ counter: Counter) throws -> MachineClient {
+        try #require(MachineClient(counter.credentials, key: key, transport: counter))
     }
 
     private func queueResponse(_ prompts: String = "", session: String = MachineClientTests.queueSession, held: Bool = false) -> String {
@@ -153,14 +179,14 @@ final class Counter: Transport, @unchecked Sendable {
     @Test func refusedQueueDoesNotExposeResponseTextOrFallBack() async throws {
         let counter = Counter(
             (403, #"{"error":{"code":"private queue text","message":"private queue text"}}"#),
-            (401, #"{"error":{"code":"unauthorized","message":"private queue text"}}"#)
+            (401, #"{"error":{"code":"device_revoked","message":"private queue text"}}"#)
         )
         let client = try client(counter)
         await #expect(throws: MachineFailure.refused(status: 403, code: "http_403", message: HTTPURLResponse.localizedString(forStatusCode: 403))) {
             try await client.queue(in: Self.queueSession, signatures: true)
         }
         #expect(counter.requests.count == 1)
-        await #expect(throws: MachineFailure.unpaired) {
+        await #expect(throws: MachineFailure.removed) {
             try await client.queue(in: Self.queueSession, signatures: true)
         }
         #expect(counter.requests.count == 2)
@@ -174,7 +200,7 @@ final class Counter: Transport, @unchecked Sendable {
         await #expect(throws: MachineFailure.refused(status: 404, code: "not_found", message: words)) {
             try await client.queue(in: Self.queueSession, signatures: false)
         }
-        await #expect(throws: MachineFailure.refused(status: 404, code: "http_404", message: words)) {
+        await #expect(throws: MachineFailure.stranger(status: 404)) {
             try await client.queue(in: Self.queueSession, signatures: false)
         }
     }
@@ -301,14 +327,14 @@ final class Counter: Transport, @unchecked Sendable {
 
     @Test func mixedReadsClassifyFailures() async throws {
         let client = try client(Counter(
-            (401, #"{"error":{"code":"unauthorized","message":"Device revoked."}}"#),
+            (401, #"{"error":{"code":"device_revoked","message":"Device revoked."}}"#),
             (503, #"{"error":{"code":"unavailable","message":"Try again."}}"#)
         ))
         do {
             _ = try await client.mixedSessionPage()
             Issue.record("Expected the revoked pairing to fail")
         } catch {
-            #expect(error == .unpaired)
+            #expect(error == .removed)
             #expect(error.isFinal)
         }
         do {
@@ -505,21 +531,26 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try await client.mixedEvents(in: "s1").session.activePrompt == 11)
     }
 
-    @Test func asksWithTheTokenAndReadsWhatItDoesNotKnow() async throws {
+    @Test func asksWithAProofAndReadsWhatItDoesNotKnow() async throws {
         let counter = Counter((200, #"{"sessions":[\#(Self.session)],"next":"c2"}"#))
         let page = try await client(counter).sessions(after: "a+b&c=d/\u{FC}", limit: 20)
         #expect(page.next == "c2")
         #expect(page.sessions.first?.state.rawValue == "a_new_state")
         let request = try #require(counter.requests.first)
-        #expect(request.url?.absoluteString == "https://mac.example.ts.net:7332/app/v1/sessions?cursor=a%2Bb%26c%3Dd/%C3%BC&limit=20")
-        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer mnd_secret")
+        #expect(request.url?.absoluteString == "https://mac.example.ts.net:7332/app/v1/sessions?cursor=a%2Bb%26c%3Dd%2F%C3%BC&limit=20")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
         #expect(request.value(forHTTPHeaderField: "Monad-Signature") == nil)
     }
 
     @Test func anIdCannotLeaveItsPlaceInThePath() async throws {
         let counter = Counter((200, #"{"events":[],"isFirst":true}"#))
         _ = try await client(counter).events(of: "../../v1/shutdown?x#y\u{FC}", before: 9)
-        #expect(counter.requests[0].url?.absoluteString.hasPrefix("https://mac.example.ts.net:7332/app/v1/sessions/%2E%2E%2F%2E%2E%2Fv1%2Fshutdown%3Fx%23y%C3%BC/events?before=9") == true)
+        #expect(counter.requests[0].url?.absoluteString.hasPrefix("https://mac.example.ts.net:7332/app/v1/sessions/..%2F..%2Fv1%2Fshutdown%3Fx%23y%C3%BC/events?before=9") == true)
+        // Where nothing else is behind it, it would be another place for whoever reads the path, so it goes nowhere.
+        for id in ["..", ".", ""] {
+            await #expect(throws: MachineFailure.self) { try await client(counter).session(id) }
+        }
+        #expect(counter.requests.count == 1)
     }
 
     @Test func startingASessionIsSignedWithEverythingInIt() async throws {
@@ -694,31 +725,58 @@ final class Counter: Transport, @unchecked Sendable {
         }
     }
 
-    /// The number of a question is for one signature. After a lost answer, or a long time, it takes a new one.
+    /// The number of a question is for one signature. After a lost answer, or a long time, it takes a new one, and that comes with a new list
+    /// of the questions: `challenge` has none for them. So the question still waits when it is answered again.
     @Test func aNumberIsUsedOnce() async throws {
         let card = #"{"title":"x","folder":"/w","choices":[{"id":"y","name":"Yes","kind":"allow_once"}]}"#
         let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: card, nonce: Self.nonce)
-        let challenge = (200, #"{"nonce":"\#(Self.other)"}"#)
+        func list(_ change: (inout Question) -> Void = { _ in }) throws -> (Int, String) {
+            var question = question
+            question.nonce = Self.other
+            change(&question)
+            return (200, String(decoding: try JSONEncoder().encode(["questions": [question]]), as: UTF8.self))
+        }
         let receipt = (200, #"{"accepted":true,"by":"this"}"#)
-        let old = (401, #"{"error":{"code":"signature_invalid","message":"x"}}"#)
-        let lost = Counter((0, ""), challenge, receipt)
+        let old = (401, #"{"error":{"code":"nonce_refused","message":"x"}}"#)
+        let yes = try #require(question.readCard().allowOnce)
+        let answer = "POST /app/v1/sessions/s/permissions/q"
+        func asked(_ counter: Counter) -> [String] { counter.requests.map { "\($0.httpMethod!) \($0.url!.path())" } }
+
+        let lost = Counter((0, ""), try list(), receipt)
         let client = try client(lost)
-        await #expect(throws: MachineFailure.self) { try await client.answer(question, with: question.readCard().allowOnce!) }
-        #expect(try await client.answer(question, with: question.readCard().allowOnce!).accepted)
+        await #expect(throws: MachineFailure.self) { try await client.answer(question, with: yes) }
+        #expect(try await client.answer(question, with: yes).accepted)
+        #expect(asked(lost) == [answer, "GET /app/v1/permissions", answer])
         _ = try verified(lost.requests[0], nonce: Self.nonce)
         _ = try verified(lost.requests[2], nonce: Self.other)
-        let late = Counter(old, challenge, receipt)
-        #expect(try await self.client(late).answer(question, with: question.readCard().allowOnce!).accepted)
+
+        // One that is too old is no reason to ask for a finger again: whoever answers looks at the question once more. It does not mean that
+        // the phone is not paired either.
+        let late = Counter(old, try list(), receipt)
+        let again = try self.client(late)
+        let refused = MachineFailure.refused(status: 401, code: "nonce_refused", message: "x")
+        await #expect(throws: refused) { try await again.answer(question, with: yes) }
+        #expect(!refused.isFinal && !refused.mayHaveRun)
+        #expect(asked(late) == [answer])
+        #expect(try await again.answer(question, with: yes).accepted)
         _ = try verified(late.requests[2], nonce: Self.other)
-        // Not for ever, and it does not mean that the phone is not paired.
-        let again = try self.client(Counter(old, challenge, old))
-        let yes = try question.readCard().allowOnce!
-        do {
-            _ = try await again.answer(question, with: yes)
-            Issue.record("accepted")
-        } catch {
-            #expect(error == .refused(status: 401, code: "signature_invalid", message: "x"))
-            #expect(!error.isFinal)
+
+        // Nothing goes out for a question that is another one by now, or has no number that was not used.
+        let none = [
+            (200, #"{"questions":[]}"#), try list { $0.card = card.replacing("Yes", with: "Oh yes") }, try list { $0.sessionId = "s2" },
+            try list { $0.nonce = nil }, try list { $0.nonce = Self.nonce },
+        ]
+        for one in none {
+            let counter = Counter((0, ""), one)
+            let client = try self.client(counter)
+            await #expect(throws: MachineFailure.self) { try await client.answer(question, with: yes) }
+            do {
+                _ = try await client.answer(question, with: yes)
+                Issue.record("accepted")
+            } catch {
+                #expect(error == .refused(status: 0, code: "question_gone", message: "This question changed or does not wait any more."))
+            }
+            #expect(asked(counter) == [answer, "GET /app/v1/permissions"])
         }
     }
 
@@ -732,15 +790,22 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(list.questions.map(\.key) == ["q"] && list.unreadable == ["", "new"])
     }
 
-    @Test func noTextHasTheToken() throws {
-        let credentials = Credentials(machineId: "m", address: "https://mac.example.ts.net:7332", deviceId: "d", token: "mnd_secret")
+    @Test func noTextHasTheTokenOrAKey() throws {
+        let token = Credentials(machineId: "m", address: "https://mac.example.ts.net:7332", deviceId: "d", token: "mnd_secret")
+        let counter = Counter()
+        let proof = try #require(counter.credentials.proof)
+        let keys = [proof.signKey, proof.agreeKey, proof.door, Base64URL.encode(proof.requestKey), proof.requestKey.base64EncodedString()]
         let link = try #require(PairingLink(PairingLinkTests.good))
-        let secret = Base64URL.encode(link.secret)
-        let things: [(Any, String)] = [(credentials, "mnd_secret"), (try #require(MachineClient(credentials, key: key, transport: Counter())), "mnd_secret"), (link, secret)]
+        let things: [(Any, [String])] = [
+            (token, ["mnd_secret"]), (try #require(MachineClient(token, key: key, transport: counter)), ["mnd_secret"]), (link, [Base64URL.encode(link.secret)]),
+            (counter.credentials, keys), (proof, keys), (try client(counter), keys),
+        ]
         for (thing, hidden) in things {
             var dumped = ""
             dump(thing, to: &dumped)
-            for text in ["\(thing)", String(describing: thing), String(reflecting: thing), dumped] { #expect(!text.contains(hidden) && !text.contains("32 bytes"), "\(text)") }
+            for text in ["\(thing)", String(describing: thing), String(reflecting: thing), dumped] {
+                #expect(!hidden.contains { text.contains($0) } && !text.contains("\(proof.requestKey.count) bytes") && !text.contains("32 bytes"), "\(text)")
+            }
         }
     }
 
@@ -763,16 +828,16 @@ final class Counter: Transport, @unchecked Sendable {
     @Test func refusalsSayWhatToDo() async throws {
         let refusal = #"{"error":{"code":"login_refused","message":"Another person."}}"#
         let client = try client(
-            Counter((401, refusal.replacing("login_refused", with: "unauthorized")), (401, "<html>"), (403, refusal), (502, "<html>"), (0, ""), (200, "[]")))
+            Counter((401, refusal.replacing("login_refused", with: "device_revoked")), (401, "<html>"), (403, refusal), (502, "<html>"), (0, ""), (200, "[]")))
         func failure() async -> MachineFailure? {
             do {
                 _ = try await client.projects()
                 return nil
             } catch { return error }
         }
-        #expect(await failure() == .unpaired)
+        #expect(await failure() == .removed)
         // Only monadd can say that, and not whatever else answers at its address.
-        guard case .refused(401, "http_401", _)? = await failure() else { Issue.record("not refused"); return }
+        #expect(await failure() == .stranger(status: 401))
         #expect(await failure() == .refused(status: 403, code: "login_refused", message: "Another person."))
         // Tailscale answers with a page of its own when monadd is not running.
         #expect(await failure() == .noMonadd)
@@ -789,20 +854,21 @@ final class Counter: Transport, @unchecked Sendable {
         final class Heard { var all: [String] = [] }
         let heard = Heard()
         func refusal(_ code: String) -> String { #"{"error":{"code":"\#(code)","message":"x"}}"# }
-        let client = try client(Counter((403, refusal("login_refused")), (404, "<html>"), (401, refusal("unauthorized"))))
+        let client = try client(Counter((403, refusal("login_refused")), (404, "<html>"), (401, refusal("device_revoked"))))
             .whilePaired(onRefusal: { heard.all.append("wide \($0)") }) { true }
             .whilePaired(onRefusal: { heard.all.append("narrow \($0)") }) { true }
         for _ in 0..<2 {
             _ = try? await client.projects()
             #expect(heard.all.isEmpty)
         }
-        await #expect(throws: MachineFailure.unpaired) { try await client.projects() }
-        #expect(heard.all == ["wide unpaired", "narrow unpaired"])
+        await #expect(throws: MachineFailure.removed) { try await client.projects() }
+        #expect(heard.all == ["wide removed", "narrow removed"])
     }
 
     @Test func anotherMachineAtTheSameAddressIsNotThisOne() async throws {
         let info = #"{"id":"00000000-0000-4000-8000-000000000000","name":"x","platform":"darwin","version":"1","capabilities":[]}"#
-        await #expect(throws: MachineFailure.unpaired) { try await client(Counter((200, info))).machine() }
+        // It has shown that it is the one of the pairing, so its answer is wrong and not the pairing.
+        await #expect(throws: MachineFailure.unreadable("another machine's id")) { try await client(Counter((200, info))).machine() }
     }
 
     @Test func aPersonWhoDoesNotConfirmSendsNothing() async throws {
@@ -812,13 +878,12 @@ final class Counter: Transport, @unchecked Sendable {
             func signature(for _: Data, reason _: String) async throws -> Data { throw CancellationError() }
         }
         let counter = Counter((200, #"{"nonce":"\#(Self.nonce)"}"#))
-        let credentials = Credentials(machineId: Self.machine, address: "https://mac.example.ts.net:7332", deviceId: Self.device, token: "t")
-        let client = try #require(MachineClient(credentials, key: Unwilling(), transport: counter))
+        let client = try #require(MachineClient(counter.credentials, key: Unwilling(), transport: counter))
         await #expect(throws: MachineFailure.self) { try await client.start(NewSession(projectId: nil, backend: "x", prompt: NewPrompt(text: "x"))) }
         #expect(counter.requests.count == 1)
         // It can leave, though: its key may be void.
         let leaving = Counter((200, "{}"))
-        try await #require(MachineClient(credentials, key: Unwilling(), transport: leaving)).removeThisDevice()
+        try await #require(MachineClient(leaving.credentials, key: Unwilling(), transport: leaving)).removeThisDevice()
         #expect(leaving.requests.map { "\($0.httpMethod!) \($0.url!.path())" } == ["DELETE /app/v1/device"])
     }
 
@@ -1021,9 +1086,107 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try subject(String(x.prefix(86)) + "\n\u{301}" + x) == x.prefix(86) + "...")
     }
 
-    @Test func aTokenGoesToNoOtherKindOfAddress() {
+    @Test func nothingGoesToAnotherKindOfAddress() throws {
         for address in ["http://mac.example.ts.net:7332", "https://mac.example.ts.net", "https://mac.example.ts.net:443", "https://mac.example.ts.net:7332/x", ""] {
             #expect(MachineClient(Credentials(machineId: "", address: address, deviceId: "", token: "t"), key: key, transport: Counter()) == nil)
+            let counter = Counter()
+            let proof = try #require(counter.credentials.proof)
+            #expect(MachineClient(Credentials(machineId: Self.machine, address: address, deviceId: Self.device, proof: proof), key: key, transport: counter) == nil)
         }
+    }
+}
+
+/// What still goes on as before, as long as the computer gives out tokens.
+@Suite struct MachineClientTokenTests {
+    let key = SoftwareKey()
+
+    private func client(_ counter: Counter) throws -> MachineClient {
+        let credentials = Credentials(
+            machineId: MachineClientTests.machine, address: "https://mac.example.ts.net:7332", deviceId: MachineClientTests.device, token: "mnd_secret")
+        return try #require(MachineClient(credentials, key: key, transport: counter))
+    }
+
+    @Test func asksWithTheTokenAndReadsWhatItDoesNotKnow() async throws {
+        let counter = Counter((200, #"{"sessions":[\#(MachineClientTests.session)],"next":"c2"}"#))
+        let page = try await client(counter).sessions(after: "a+b&c=d/\u{FC}", limit: 20)
+        #expect(page.next == "c2")
+        #expect(page.sessions.first?.state.rawValue == "a_new_state")
+        let request = try #require(counter.requests.first)
+        #expect(request.url?.absoluteString == "https://mac.example.ts.net:7332/app/v1/sessions?cursor=a%2Bb%26c%3Dd%2F%C3%BC&limit=20")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer mnd_secret")
+        #expect(request.value(forHTTPHeaderField: "Monad-Signature") == nil)
+    }
+
+    /// The number of a question is for one signature. After a lost answer, or a long time, it takes a new one.
+    @Test func aNumberIsUsedOnce() async throws {
+        let card = #"{"title":"x","folder":"/w","choices":[{"id":"y","name":"Yes","kind":"allow_once"}]}"#
+        let question = Question(key: "q", sessionId: "s", seq: 1, askedAt: "", card: card, nonce: MachineClientTests.nonce)
+        let challenge = (200, #"{"nonce":"\#(MachineClientTests.other)"}"#)
+        let receipt = (200, #"{"accepted":true,"by":"this"}"#)
+        let old = (401, #"{"error":{"code":"signature_invalid","message":"x"}}"#)
+        let lost = Counter((0, ""), challenge, receipt)
+        let phone = try client(lost)
+        await #expect(throws: MachineFailure.self) { try await phone.answer(question, with: question.readCard().allowOnce!) }
+        #expect(try await phone.answer(question, with: question.readCard().allowOnce!).accepted)
+        #expect(lost.requests[0].value(forHTTPHeaderField: "Monad-Nonce") == MachineClientTests.nonce)
+        #expect(lost.requests[2].value(forHTTPHeaderField: "Monad-Nonce") == MachineClientTests.other)
+        let late = Counter(old, challenge, receipt)
+        #expect(try await client(late).answer(question, with: question.readCard().allowOnce!).accepted)
+        #expect(late.requests[2].value(forHTTPHeaderField: "Monad-Nonce") == MachineClientTests.other)
+        // Not for ever, and it does not mean that the phone is not paired.
+        let again = try client(Counter(old, challenge, old))
+        let yes = try question.readCard().allowOnce!
+        do {
+            _ = try await again.answer(question, with: yes)
+            Issue.record("accepted")
+        } catch {
+            #expect(error == .refused(status: 401, code: "signature_invalid", message: "x"))
+            #expect(!error.isFinal)
+        }
+    }
+
+    @Test func refusalsSayWhatToDo() async throws {
+        let refusal = #"{"error":{"code":"login_refused","message":"Another person."}}"#
+        let client = try client(
+            Counter((401, refusal.replacing("login_refused", with: "unauthorized")), (401, "<html>"), (403, refusal), (502, "<html>"), (0, ""), (200, "[]")))
+        func failure() async -> MachineFailure? {
+            do {
+                _ = try await client.projects()
+                return nil
+            } catch { return error }
+        }
+        #expect(await failure() == .unpaired)
+        // Only monadd can say that, and not whatever else answers at its address.
+        guard case .refused(401, "http_401", _)? = await failure() else { Issue.record("not refused"); return }
+        #expect(await failure() == .refused(status: 403, code: "login_refused", message: "Another person."))
+        // Tailscale answers with a page of its own when monadd is not running.
+        #expect(await failure() == .noMonadd)
+        #expect(!MachineFailure.noMonadd.isFinal)
+        guard case .unreachable(let why)? = await failure(), case .unreadable? = await failure() else {
+            Issue.record("other failures")
+            return
+        }
+        #expect(MachineFailure.unreachable(why) != .noMonadd)
+    }
+
+    /// Who hears that a pairing is over hears why, also through a narrower view of it. Other refusals are none of that.
+    @MainActor @Test func theEndOfAPairingIsSaidWithItsReason() async throws {
+        final class Heard { var all: [String] = [] }
+        let heard = Heard()
+        func refusal(_ code: String) -> String { #"{"error":{"code":"\#(code)","message":"x"}}"# }
+        let client = try client(Counter((403, refusal("login_refused")), (404, "<html>"), (401, refusal("unauthorized"))))
+            .whilePaired(onRefusal: { heard.all.append("wide \($0)") }) { true }
+            .whilePaired(onRefusal: { heard.all.append("narrow \($0)") }) { true }
+        for _ in 0..<2 {
+            _ = try? await client.projects()
+            #expect(heard.all.isEmpty)
+        }
+        await #expect(throws: MachineFailure.unpaired) { try await client.projects() }
+        #expect(heard.all == ["wide unpaired", "narrow unpaired"])
+    }
+
+    @Test func anotherMachineAtTheSameAddressIsNotThisOne() async throws {
+        let info = #"{"id":"00000000-0000-4000-8000-000000000000","name":"x","platform":"darwin","version":"1","capabilities":[]}"#
+        await #expect(throws: MachineFailure.unpaired) { try await client(Counter((200, info))).machine() }
     }
 }

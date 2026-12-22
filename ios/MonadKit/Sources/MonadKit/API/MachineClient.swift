@@ -7,20 +7,45 @@ public struct Credentials: Codable, Hashable, Sendable {
     public var machineId: String
     public var address: String
     public var deviceId: String
-    public var token: String
+    /// Nil where there is a proof. One of the two is there.
+    public private(set) var token: String?
+    public private(set) var proof: Proof?
+
+    /// What stands in the place of a token (decision record 0014, "Proof on both sides"). None of it goes over the wire.
+    public struct Proof: Codable, Hashable, Sendable {
+        /// The computer's two keys, from the code.
+        public let signKey: String
+        public let agreeKey: String
+        /// The opening of its door that this phone heard of last.
+        public let door: String
+        /// The handle of the key that signs this phone's requests.
+        public let requestKey: Data
+    }
 
     public init(machineId: String, address: String, deviceId: String, token: String) {
-        self.machineId = machineId
-        self.address = address
-        self.deviceId = deviceId
-        self.token = token
+        (self.machineId, self.address, self.deviceId, self.token) = (machineId, address, deviceId, token)
+    }
+
+    public init(machineId: String, address: String, deviceId: String, proof: Proof) {
+        (self.machineId, self.address, self.deviceId, self.proof) = (machineId, address, deviceId, proof)
+    }
+
+    public init(_ record: PairingRecord) {
+        self.init(
+            machineId: record.machineId, address: record.address, deviceId: record.deviceId,
+            proof: Proof(signKey: record.signKey, agreeKey: record.agreeKey, door: record.door, requestKey: record.requestKey))
     }
 }
 
 extension Credentials: CustomStringConvertible, CustomReflectable {
-    /// Without the token, so that no message and no log has it by accident.
+    /// Without the token and the handle, so that no message and no log has them by accident.
     public var description: String { "Credentials(machine \(machineId), device \(deviceId))" }
     public var customMirror: Mirror { Mirror(self, children: ["machineId": machineId, "address": address, "deviceId": deviceId]) }
+}
+
+extension Credentials.Proof: CustomStringConvertible, CustomReflectable {
+    public var description: String { "Proof" }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
 }
 
 /// Numbers that a signature was made for. monadd takes each once.
@@ -116,15 +141,22 @@ public struct MixedPreview: Sendable, CustomStringConvertible, CustomReflectable
     public var customMirror: Mirror { Mirror(self, children: ["sessionId": sessionId]) }
 }
 
-/// One machine's app API. Requests that start something or allow something are signed by the phone's key.
+/// One machine's app API. Requests that start something or allow something are signed by the phone's key, after a finger.
 public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectable {
+    /// How the computer knows this phone, and this phone the computer.
+    private enum Way: Sendable {
+        /// By a token, and by its address.
+        case token(String, any Transport)
+        /// Both prove it, with every request and every answer.
+        case proof(Courier)
+    }
+
     public let machineId: String
-    private let base: URL
+    private let address: String
     /// What the computer calls this phone in its log. A name can belong to several.
     public let deviceId: String
-    private let token: String
+    private let way: Way
     private let key: any DeviceKey
-    private let transport: any Transport
     private let used = UsedNonces()
     private var stillPaired: (@MainActor @Sendable () -> Bool)?
     /// Called with the failure that ends the pairing.
@@ -134,24 +166,36 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// Set for a message, a start and a removal, which can go on without the phone. What the computer says of it counts also
     /// when the pairing was refused meanwhile, because it answers this very one.
     private var readsReceipt = false
-    /// Called with true right before a signed request itself goes out, and with false when the computer turned it away over its
-    /// number and it needs another one. The request for a number starts nothing, whatever becomes of it.
+    /// Called with true right before the request itself goes out, and with false when the computer said that it did not run and it goes out
+    /// anew. The requests for a number and for a door start nothing, whatever becomes of them.
     private var onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)?
 
     /// Without the token.
     public var description: String { "MachineClient(\(machineId))" }
-    public var customMirror: Mirror { Mirror(self, children: ["machineId": machineId, "base": base]) }
+    public var customMirror: Mirror { Mirror(self, children: ["machineId": machineId, "address": address]) }
 
-    /// Nil when the address is not one that a token may go to.
-    public init?(_ credentials: Credentials, key: any DeviceKey, transport: any Transport) {
-        guard let address = MachineAddress(credentials.address) else { return nil }
+    /// Nil when the address is not one that a token may go to. `requestKey` is the one that the credentials name, and nil where they have
+    /// a token.
+    public init?(_ credentials: Credentials, key: any DeviceKey, requestKey: (any RequestKey)?, transport: any Transport) {
+        guard MachineAddress(credentials.address) != nil else { return nil }
         machineId = credentials.machineId
-        base = address.url
+        address = credentials.address
         deviceId = credentials.deviceId
-        token = credentials.token
         self.key = key
-        self.transport = transport
+        if let proof = credentials.proof, let requestKey {
+            let computer = KnownComputer(
+                address: credentials.address, machineId: credentials.machineId, signKey: proof.signKey, agreeKey: proof.agreeKey)
+            let identity = ProofIdentity(computer, .device(credentials.deviceId), requestKey: requestKey)
+            way = .proof(Courier(line: ProvenLine(identity: identity, transport: transport), door: Door(proof.door)))
+        } else if let token = credentials.token {
+            way = .token(token, transport)
+        } else {
+            return nil
+        }
     }
+
+    /// Nobody but the computer of the pairing can say anything then.
+    public var isProven: Bool { if case .proof = way { true } else { false } }
 
     /// A view can outlive the pairing that opened it, even during a biometric prompt.
     /// Narrow this copy only. A caller cannot remove a check already attached to the client.
@@ -174,23 +218,13 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return copy
     }
 
-    /// Only an actual refusal from this pairing can invalidate it. A stale view also throws
-    /// "unpaired" locally, but must never invalidate a pairing the person has since restored.
-    private func refuse(_ status: Int, _ body: Data) async throws(MachineFailure) -> Never {
-        let failure = MachineFailure.refusal(status, body)
-        // While a request carries a token, its 401 is all that a computer says to a phone that it removed.
-        if failure.isRemoval || failure == .unpaired { await onRefusal?(failure) }
-        if !readsReceipt { try await checkPairing() }
-        throw failure
-    }
-
     private func checkPairing(sending: Bool = false) async throws(MachineFailure) {
         guard stillPaired != nil || stillPending != nil || stillReviewed != nil else { return }
         let failure = await MainActor.run { () -> MachineFailure? in
             if stillPaired?() == false { return .unpaired }
             // The answer itself may settle the question before its receipt arrives.
             if sending, stillPending?() == false {
-                return .refused(status: 0, code: "card_changed", message: "This question changed or does not wait any more.")
+                return Self.cardChanged
             }
             if sending, stillReviewed?() == false { return .notConfirmed("Review the outgoing message again.") }
             return nil
@@ -201,32 +235,33 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     // MARK: Reading
 
     public func machine() async throws(MachineFailure) -> MachineInfo {
-        let info: MachineInfo = try await get("machine")
-        // A certificate says which name answered, and this which machine: an address can move to another one.
-        guard info.id == machineId else { throw .unpaired }
+        let info: MachineInfo = try await get(["machine"])
+        // A certificate says which name answered, and this which machine: an address can move to another one. An answer with a proof can
+        // be of no other machine.
+        guard info.id == machineId else { throw isProven ? .unreadable("another machine's id") : .unpaired }
         return info
     }
 
     public func projects() async throws(MachineFailure) -> [Project] {
         struct List: Decodable { var projects: [Project] }
-        let list: List = try await get("projects")
+        let list: List = try await get(["projects"])
         return list.projects
     }
 
     public func sessions(after cursor: String? = nil, limit: Int = 50) async throws(MachineFailure) -> SessionPage {
-        try await get("sessions", ["cursor": cursor, "limit": String(limit)])
+        try await get(["sessions"], ["cursor": cursor, "limit": String(limit)])
     }
 
     /// One session, also one that is on no page that was loaded.
     public func session(_ id: String) async throws(MachineFailure) -> SessionSummary {
-        try await get("sessions/\(segment(id))")
+        try await get(["sessions", id])
     }
 
     /// The messages waiting to run in this session, in the machine's queue order.
     public func queue(in session: String, signatures: Bool) async throws(MachineFailure) -> WaitingQueue {
         guard UUID(uuidString: session) != nil else { throw .unreadable("Invalid waiting queue session.") }
         do {
-            let wire: JSONValue = try await get("sessions/\(segment(session))/queue", ["signatures": signatures ? "true" : nil])
+            let wire: JSONValue = try await get(["sessions", session, "queue"], ["signatures": signatures ? "true" : nil])
             return try WaitingQueue.read(wire, session: session, signatures: signatures)
         } catch .refused(let status, let code, _) {
             // The code says who answered and why. The words can have a message in them, and so can what has not the form of a code.
@@ -242,39 +277,46 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// The events before a number, or the newest ones without one. At least `limit` of them, if there are as many,
     /// because a page starts where a turn does.
     public func events(of session: String, before seq: Int64? = nil, limit: Int = 300) async throws(MachineFailure) -> EventPage {
-        try await get("sessions/\(segment(session))/events", ["before": seq.map { String($0) } ?? "end", "limit": String(limit)])
+        try await get(["sessions", session, "events"], ["before": seq.map { String($0) } ?? "end", "limit": String(limit)])
     }
 
     public func questions() async throws(MachineFailure) -> QuestionList {
-        try await get("permissions")
+        try await get(["permissions"])
     }
 
     public func options(of session: String) async throws(MachineFailure) -> SessionOptions {
-        try await get("sessions/\(segment(session))/options")
+        try await get(["sessions", session, "options"])
     }
 
     public func search(_ query: String, limit: Int = 30) async throws(MachineFailure) -> [SearchHit] {
         struct List: Decodable { var hits: [SearchHit] }
-        let list: List = try await get("search", ["q": query, "limit": String(limit)])
+        guard isProven else {
+            let list: List = try await get(["search"], ["q": query, "limit": String(limit)])
+            return list.hits
+        }
+        try Courier.check(query: query)
+        // The words are in the body, because a target is not sealed.
+        let words: JSONValue = ["q": .string(query), "limit": .integer(Int64(limit))]
+        let list: List = try await plain("POST", ["search"], words, ifItRan: .nothing)
         return list.hits
     }
 
     /// Days as "2026-12-16", both included.
     public func usage(from: String, to: String) async throws(MachineFailure) -> Usage {
-        try await get("usage", ["from": from, "to": to])
+        try await get(["usage"], ["from": from, "to": to])
     }
 
     public func limits() async throws(MachineFailure) -> Limits {
-        try await get("limits")
+        try await get(["limits"])
     }
 
     public func changes(of session: String) async throws(MachineFailure) -> ChangeList {
-        try await get("sessions/\(segment(session))/changes")
+        try await get(["sessions", session, "changes"])
     }
 
     /// Both sides of one file. `refused` with "changes_moved" when the list has changed since: get it again.
     public func contents(of index: Int, in list: ChangeList, of session: String) async throws(MachineFailure) -> FileContents {
-        try await get("sessions/\(segment(session))/changes/\(index)", ["version": list.version])
+        try await get(["sessions", session, "changes", String(index)], ["version": list.version])
     }
 
     // MARK: Writing
@@ -286,49 +328,57 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         var scoped = self
         scoped.readsReceipt = true
         scoped.onSending = onSending
-        return try await scoped.signed("POST", "sessions", session, reason: "Start a session")
+        return try await scoped.signed("POST", ["sessions"], session, ifItRan: .again, reason: "Start a session")
     }
 
-    /// `isSigned` for a session in fix mode, where a message alone can change files. `onSending` is for that one, as with a start:
-    /// without a signature it goes out at once.
+    /// `isSigned` for a session in fix mode, where a message alone can change files. `onSending` as with a start.
     public func send(
         _ prompt: NewPrompt, to session: String, isSigned: Bool, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> PromptReceipt {
-        let path = "sessions/\(segment(session))/prompt"
+        let path = ["sessions", session, "prompt"]
         var scoped = self
         scoped.readsReceipt = true
         scoped.onSending = onSending
         return isSigned
-            ? try await scoped.signed("POST", path, prompt, reason: "Send to a session that changes files by itself")
-            : try await scoped.plain("POST", path, prompt)
+            ? try await scoped.signed("POST", path, prompt, ifItRan: .again, reason: "Send to a session that changes files by itself")
+            : try await scoped.plain("POST", path, prompt, ifItRan: .again)
     }
 
-    public func cancel(_ session: String) async throws(MachineFailure) {
-        let _: Empty = try await plain("POST", "sessions/\(segment(session))/cancel", Empty())
+    /// `turn`: the number that its message has in the log. Only that turn ends then, and a stop that comes again finds no other one.
+    /// Gives the session as it is after it, where the computer says that.
+    @discardableResult
+    public func cancel(_ session: String, turn: Int64? = nil) async throws(MachineFailure) -> SessionSummary? {
+        let path = ["sessions", session, "cancel"]
+        guard isProven else {
+            let _: Empty = try await plain("POST", path, Empty(), ifItRan: .never)
+            return nil
+        }
+        guard let turn else { return try await plain("POST", path, Empty(), ifItRan: .never) }
+        return try await plain("POST", path, ["promptSeq": turn], ifItRan: .again)
     }
 
     public func close(_ session: String) async throws(MachineFailure) {
-        let _: Empty = try await plain("POST", "sessions/\(segment(session))/close", Empty())
+        let _: Empty = try await plain("POST", ["sessions", session, "close"], Empty(), ifItRan: .again)
     }
 
     public func withdraw(prompt id: String, from session: String) async throws(MachineFailure) {
-        let _: Empty = try await plain("DELETE", "sessions/\(segment(session))/queue/\(segment(id))", nil as Empty?)
+        let _: Empty = try await plain("DELETE", ["sessions", session, "queue", id], nil as Empty?, ifItRan: .again)
     }
 
     public func rename(_ session: String, to title: String?) async throws(MachineFailure) -> SessionSummary {
-        try await plain("PATCH", "sessions/\(segment(session))", ["title": title.map(JSONValue.string) ?? .null])
+        try await plain("PATCH", ["sessions", session], ["title": title.map(JSONValue.string) ?? .null], ifItRan: .again)
     }
 
     public func mark(_ session: String, pinned: Bool? = nil, archived: Bool? = nil) async throws(MachineFailure) -> SessionSummary {
         var change: [String: JSONValue] = [:]
         change["pinned"] = pinned.map(JSONValue.bool)
         change["archived"] = archived.map(JSONValue.bool)
-        return try await plain("PATCH", "sessions/\(segment(session))", change)
+        return try await plain("PATCH", ["sessions", session], change, ifItRan: .again)
     }
 
     public func choose(model: String?, effort: String?, in session: String) async throws(MachineFailure) -> SessionOptions {
         struct Choice: Encodable { var model: String?; var effort: String? }
-        return try await plain("PUT", "sessions/\(segment(session))/options", Choice(model: model, effort: effort))
+        return try await plain("PUT", ["sessions", session, "options"], Choice(model: model, effort: effort), ifItRan: .again)
     }
 
     /// Answers a question with one of the choices of its card. "Always" is for the computer, so it is refused here already.
@@ -350,9 +400,27 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         scoped.stillPending = ifPending
         scoped.onSending = onSending
         return try await scoped.signed(
-            "POST", "sessions/\(segment(question.sessionId))/permissions/\(segment(question.key))", answer, nonce: question.nonce,
-            reason: Self.reason(isYes, card, machine))
+            "POST", ["sessions", question.sessionId, "permissions", question.key], answer, nonce: try await number(for: question),
+            ifItRan: .again, reason: Self.reason(isYes, card, machine))
     }
+
+    /// The one that came with the question, which is good once. Another one comes only with a new list of the questions, and only while the
+    /// same card waits.
+    private func number(for question: Question) async throws(MachineFailure) -> String? {
+        guard isProven else { return question.nonce }
+        if let nonce = question.nonce, used.use(nonce) { return nonce }
+        let list = try await questions()
+        let same = list.questions.first {
+            $0.key == question.key && $0.sessionId == question.sessionId && $0.card.utf8.elementsEqual(question.card.utf8)
+        }
+        guard let nonce = same?.nonce, used.use(nonce) else {
+            throw .refused(status: 0, code: "question_gone", message: "This question changed or does not wait any more.")
+        }
+        return nonce
+    }
+
+    private static let cardChanged = MachineFailure.refused(
+        status: 0, code: "card_changed", message: "This question changed or does not wait any more.")
 
     /// What the phone asks to confirm says what it is about, in case the card is not the one that the person thinks.
     static func reason(_ isYes: Bool, _ card: QuestionCard, _ machine: String?) -> String {
@@ -381,19 +449,23 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     public func removeThisDevice() async throws(MachineFailure) {
         var scoped = self
         scoped.readsReceipt = true
-        let _: Empty = try await scoped.plain("DELETE", "device", nil as Empty?)
+        do {
+            let _: Empty = try await scoped.plain("DELETE", ["device"], nil as Empty?, ifItRan: .again)
+        } catch .removed {
+            // An earlier try did it, or somebody at the computer.
+        }
     }
 
     // MARK: Mixed sessions
 
     public func mixedDestinations() async throws(MachineFailure) -> [MixedDestination] {
         struct List: Decodable { let destinations: [MixedDestination] }
-        let list: List = try await get("mixed/destinations")
+        let list: List = try await get(["mixed", "destinations"])
         return list.destinations
     }
 
     public func mixedSessionPage(before cursor: String? = nil) async throws(MachineFailure) -> MixedSessionPage {
-        try await get("mixed", ["before": cursor])
+        try await get(["mixed"], ["before": cursor])
     }
 
     public func mixedSessions() async throws(MachineFailure) -> [MixedSessionSummary] {
@@ -401,11 +473,11 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     }
 
     public func mixedEvents(in session: String, before seq: Int64? = nil) async throws(MachineFailure) -> MixedEventPage {
-        try await get("mixed/\(segment(session))", ["before": seq.map(String.init)])
+        try await get(["mixed", session], ["before": seq.map(String.init)])
     }
 
     public func mixedEvents(in session: String, after seq: Int64) async throws(MachineFailure) -> MixedEventPage {
-        try await get("mixed/\(segment(session))", ["after": String(seq)])
+        try await get(["mixed", session], ["after": String(seq)])
     }
 
     public func startMixedSession(projectId: String? = nil) async throws(MachineFailure) -> String {
@@ -417,7 +489,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let reason = projectId.map { "Start a mixed session for project \(Self.mixedReasonLabel($0))" } ?? "Start a mixed session"
         var scoped = self
         scoped.readsReceipt = true
-        let created: Created = try await scoped.signed("POST", "mixed", Start(projectId: projectId), reason: reason)
+        let created: Created = try await scoped.signed("POST", ["mixed"], Start(projectId: projectId), ifItRan: .never, reason: reason)
         guard created.projectId == projectId else {
             throw .unreadable("The computer did not confirm the mixed session's project.")
         }
@@ -426,7 +498,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     public func previewMixedTurn(_ turn: MixedTurn, in session: String) async throws(MachineFailure) -> MixedPreview {
         let data = try await signedData(
-            "POST", "mixed/\(segment(session))/preview", turn, reason: "Prepare a mixed turn preview")
+            "POST", ["mixed", session, "preview"], turn, ifItRan: .nothing, reason: "Prepare a mixed turn preview")
         let wire = try MixedPreview.Wire.read(data, for: turn)
         return MixedPreview(wire, digest: SHA256.hex(data), sessionId: session, machineId: machineId, deviceId: deviceId)
     }
@@ -455,8 +527,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         scoped.readsReceipt = true
         scoped.stillReviewed = ifCurrent
         return try await scoped.signed(
-            "POST", "mixed/\(segment(preview.sessionId))/confirm", ["confirmation": confirmation, "previewSha256": preview.previewSha256],
-            reason: "Send mixed turn to \(name) (\(route.transport.rawValue), \(backend) / \(model)\(scope))")
+            "POST", ["mixed", preview.sessionId, "confirm"], ["confirmation": confirmation, "previewSha256": preview.previewSha256],
+            ifItRan: .never, reason: "Send mixed turn to \(name) (\(route.transport.rawValue), \(backend) / \(model)\(scope))")
     }
 
     private static func mixedReasonLabel(_ label: String) -> String {
@@ -465,18 +537,18 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     public func cancelMixedTurn(promptSeq: Int64, in session: String) async throws(MachineFailure) {
         let _: Empty = try await signed(
-            "POST", "mixed/\(segment(session))/cancel", ["promptSeq": promptSeq], reason: "Cancel a mixed turn")
+            "POST", ["mixed", session, "cancel"], ["promptSeq": promptSeq], ifItRan: .again, reason: "Cancel a mixed turn")
     }
 
     // MARK: Streams
 
     /// Opens an event stream for a ReconnectingStream. `lastId` is where the last one got to.
     public func openEvents(of session: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
-        try await open("sessions/\(segment(session))/events", ["after": String(seq)])
+        try await open(["sessions", session, "events"], ["after": String(seq)])
     }
 
     public func openMachineStream() async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
-        try await open("stream")
+        try await open(["stream"])
     }
 
     // MARK: How
@@ -485,24 +557,140 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     private struct Challenge: Decodable { var nonce: String }
 
-    private func segment(_ id: String) -> String {
-        id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.intersection(.init(charactersIn: "\0"..."\u{7F}")).union(["-", "_"])) ?? ""
+    /// Path and query as they are signed and sent.
+    private func target(_ path: [String], _ query: KeyValuePairs<String, String?> = [:]) throws(MachineFailure) -> String {
+        let pairs = query.compactMap { name, value in value.map { (name: name, value: $0) } }
+        guard let target = ProofForm.target(["app", "v1"] + path, query: pairs) else {
+            throw .refused(status: 0, code: "invalid_request", message: "This app made a request that cannot be sent.")
+        }
+        return target
     }
 
-    func request(_ method: String, _ path: String, _ query: KeyValuePairs<String, String?> = [:], body: Data? = nil) -> URLRequest {
-        var parts = URLComponents()
-        parts.percentEncodedPath = "/app/v1/\(path)"
-        let items = query.compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
-        if !items.isEmpty {
-            parts.queryItems = items
-            // URLComponents leaves "+" alone in a query, and a server reads it as a space.
-            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacing("+", with: "%2B")
+    private func get<T: Decodable>(_ path: [String], _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> T {
+        try read(try await ask("GET", target(path, query), nil, ifItRan: .nothing))
+    }
+
+    private func plain<T: Decodable>(
+        _ method: String, _ path: [String], _ body: (some Encodable)?, ifItRan: Courier.IfItRan
+    ) async throws(MachineFailure) -> T {
+        try read(try await ask(method, target(path), encode(body), ifItRan: ifItRan))
+    }
+
+    private func signed<T: Decodable>(
+        _ method: String, _ path: [String], _ body: some Encodable, nonce: String? = nil, ifItRan: Courier.IfItRan, reason: String
+    ) async throws(MachineFailure) -> T {
+        try read(try await signedData(method, path, body, nonce: nonce, ifItRan: ifItRan, reason: reason))
+    }
+
+    /// `known`: the number that came with a question. All others are asked for here.
+    private func signedData(
+        _ method: String, _ path: [String], _ body: some Encodable, nonce known: String? = nil, ifItRan: Courier.IfItRan, reason: String
+    ) async throws(MachineFailure) -> Data {
+        let target = try target(path)
+        let body = try encode(body) ?? Data()
+        // Nobody should confirm what cannot go out.
+        if isProven { try Courier.check(body: body, method, target) }
+        func confirmed(_ nonce: String) async throws(MachineFailure) -> Data {
+            let fields = SignedRequestFields(method: method, target: target, machineId: machineId, subjectId: deviceId, nonce: nonce, body: body)
+            try await checkPairing(sending: true)
+            let signature: String
+            do { signature = try await key.sign(fields, reason: reason) } catch { throw .notConfirmed(error.localizedDescription) }
+            return try await ask(method, target, body, approval: Approval(nonce: nonce, signature: signature), ifItRan: ifItRan)
         }
+        guard isProven else {
+            // A number that came with a question can be used up or too old by now. Then the person is asked once more, over a
+            // new one.
+            if let known, used.use(known) {
+                do {
+                    return try await confirmed(known)
+                } catch .refused(_, MachineFailure.signatureInvalid, _) {
+                    await onSending?(false)
+                }
+            }
+            return try await confirmed(number())
+        }
+        // Whoever answers a question looks at it again when its number is not good any more.
+        if let known { return try await confirmed(known) }
+        do {
+            return try await confirmed(number())
+        } catch .refused(_, "nonce_refused", _) {
+            // It took too long, or monadd was started again and forgot its numbers. The courier passes this on only when nothing can have
+            // run, so the person can confirm the same once more.
+            await onSending?(false)
+            return try await confirmed(number())
+        }
+    }
+
+    private func number() async throws(MachineFailure) -> String {
+        var asking = self
+        asking.onSending = nil
+        let challenge: Challenge = try await asking.plain("POST", ["challenge"], nil as Empty?, ifItRan: .nothing)
+        return challenge.nonce
+    }
+
+    private func open(_ path: [String], _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
+        try await checkPairing()
+        let target = try target(path, query)
+        switch way {
+        case .token(let token, let transport): return try await open(target, token, transport)
+        case .proof(let courier):
+            let parts = checked(courier).open(target)
+            return AsyncThrowingStream { [self] in
+                var reader = parts.makeAsyncIterator()
+                do {
+                    let part = try await reader.next()
+                    if part == .proven { try await checkPairing() }
+                    return part
+                } catch let failure as MachineFailure where failure.isRemoval {
+                    await onRefusal?(failure)
+                    throw failure
+                }
+            }
+        }
+    }
+
+    private func checked(_ courier: Courier) -> Courier {
+        var courier = courier
+        // The first one may have settled the question itself, and then the second one hears what became of it.
+        courier.check = { isRepeat async throws(MachineFailure) in try await checkPairing(sending: !isRepeat) }
+        courier.onSending = { [onSending] isOut in await onSending?(isOut) }
+        return courier
+    }
+
+    /// The body of a good answer.
+    private func ask(
+        _ method: String, _ target: String, _ body: Data?, approval: Approval? = nil, ifItRan: Courier.IfItRan
+    ) async throws(MachineFailure) -> Data {
+        let data: Data
+        switch way {
+        case .token(let token, let transport): data = try await reply(to: request(method, target, body, approval, token), transport)
+        case .proof(let courier):
+            do {
+                data = try await checked(courier).send(method, target, body: body, approval: approval, ifItRan: ifItRan)
+            } catch {
+                // Whoever asked may be gone by now, and it is true all the same.
+                if error.isRemoval { await onRefusal?(error) }
+                if case .unreachable = error { throw error }
+                if !readsReceipt { try await checkPairing() }
+                throw error
+            }
+        }
+        if !readsReceipt { try await checkPairing() }
+        return data
+    }
+
+    // MARK: With a token
+
+    private func request(_ method: String, _ target: String, _ body: Data?, _ approval: Approval?, _ token: String) -> URLRequest {
         // Both parts are made of characters that a URL can hold.
-        var request = URLRequest(url: parts.url(relativeTo: base)!.absoluteURL, timeoutInterval: 20)
+        var request = URLRequest(url: URL(string: address + target)!, timeoutInterval: 20)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let approval {
+            request.setValue(approval.nonce, forHTTPHeaderField: "Monad-Nonce")
+            request.setValue(approval.signature, forHTTPHeaderField: "Monad-Signature")
+        }
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -510,58 +698,21 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return request
     }
 
-    private func get<T: Decodable>(_ path: String, _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> T {
-        try read(try await reply(to: request("GET", path, query)))
-    }
-
-    private func plain<T: Decodable>(_ method: String, _ path: String, _ body: (some Encodable)?) async throws(MachineFailure) -> T {
-        try read(try await reply(to: request(method, path, body: try encode(body))))
-    }
-
-    private func signed<T: Decodable>(
-        _ method: String, _ path: String, _ body: (some Encodable)?, nonce known: String? = nil, reason: String
-    ) async throws(MachineFailure) -> T {
-        try read(try await signedData(method, path, body, nonce: known, reason: reason))
-    }
-
-    private func signedData(
-        _ method: String, _ path: String, _ body: (some Encodable)?, nonce known: String? = nil, reason: String
-    ) async throws(MachineFailure) -> Data {
-        // A number that came with a question can be used up or too old by now. Then the person is asked once more, over a
-        // new one.
-        if let known, used.use(known) {
-            do {
-                return try await signedData(method, path, body, with: known, reason: reason)
-            } catch .refused(_, MachineFailure.signatureInvalid, _) {
-                await onSending?(false)
-            }
-        }
-        let challenge: Challenge = try await plain("POST", "challenge", nil as Empty?)
-        return try await signedData(method, path, body, with: challenge.nonce, reason: reason)
-    }
-
-    private func signedData(
-        _ method: String, _ path: String, _ body: (some Encodable)?, with nonce: String, reason: String
-    ) async throws(MachineFailure) -> Data {
-        var request = request(method, path, body: try encode(body))
-        let url = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
-        let target = (url?.percentEncodedPath ?? "") + (url?.percentEncodedQuery.map { "?\($0)" } ?? "")
-        let fields = SignedRequestFields(
-            method: method, target: target, machineId: machineId, subjectId: deviceId, nonce: nonce, body: request.httpBody ?? Data())
+    private func reply(to request: URLRequest, _ transport: any Transport) async throws(MachineFailure) -> Data {
         try await checkPairing(sending: true)
-        do {
-            request.setValue(try await key.sign(fields, reason: reason), forHTTPHeaderField: "Monad-Signature")
-        } catch {
-            throw .notConfirmed(error.localizedDescription)
-        }
-        request.setValue(nonce, forHTTPHeaderField: "Monad-Nonce")
         await onSending?(true)
-        return try await reply(to: request)
+        let (data, head): (Data, HTTPURLResponse)
+        do {
+            (data, head) = try await transport.send(request)
+        } catch {
+            throw .unreachable(error.localizedDescription)
+        }
+        guard (200..<300).contains(head.statusCode) else { try await refuse(head.statusCode, data) }
+        return data
     }
 
-    private func open(_ path: String, _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
-        try await checkPairing()
-        var request = request("GET", path, query)
+    private func open(_ target: String, _ token: String, _ transport: any Transport) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
+        var request = request("GET", target, nil, nil, token)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         // monadd gives a sign of life every 15 seconds.
         request.timeoutInterval = 60
@@ -587,19 +738,17 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return .unproven(body)
     }
 
-    private func reply(to request: URLRequest) async throws(MachineFailure) -> Data {
-        try await checkPairing(sending: true)
-        let data: Data
-        let head: HTTPURLResponse
-        do {
-            (data, head) = try await transport.send(request)
-        } catch {
-            throw .unreachable(error.localizedDescription)
-        }
-        guard (200..<300).contains(head.statusCode) else { try await refuse(head.statusCode, data) }
+    /// Only an actual refusal from this pairing can invalidate it. A stale view also throws
+    /// "unpaired" locally, but must never invalidate a pairing the person has since restored.
+    private func refuse(_ status: Int, _ body: Data) async throws(MachineFailure) -> Never {
+        let failure = MachineFailure.refusal(status, body)
+        // While a request carries a token, its 401 is all that a computer says to a phone that it removed.
+        if failure == .unpaired { await onRefusal?(failure) }
         if !readsReceipt { try await checkPairing() }
-        return data
+        throw failure
     }
+
+    // MARK: Bodies
 
     private func encode(_ body: (some Encodable)?) throws(MachineFailure) -> Data? {
         guard let body else { return nil }

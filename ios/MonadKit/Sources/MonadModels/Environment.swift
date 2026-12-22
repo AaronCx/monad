@@ -12,6 +12,8 @@ public struct AppEnvironment: Sendable {
     /// A key from what was kept of it.
     public var key: @Sendable (_ handle: Data) throws -> any DeviceKey
     public var handle: @Sendable (_ key: any DeviceKey) -> Data
+    /// The key that signs the requests to one computer, from what was kept of it.
+    public var requestKey: @Sendable (_ handle: Data) throws(KeyMiss) -> any RequestKey = { handle throws(KeyMiss) in try SecureEnclaveRequestKey(handle: handle) }
     public var phoneName: String
     public var backoff = Backoff()
     /// How long a computer can be silent before it counts as out of reach. A short break is none.

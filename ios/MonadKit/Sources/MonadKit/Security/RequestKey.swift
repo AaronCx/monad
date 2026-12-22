@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Security
+import Synchronization
 
 /// Why the request key did not sign.
 public enum KeyMiss: Error, Hashable, Sendable {
@@ -53,6 +54,28 @@ public struct SecureEnclaveRequestKey: RequestKey {
 
     private static func use(_ work: () throws -> Data) throws(KeyMiss) -> Data {
         try KeyMiss.telling(work) { _ = try sign(Data(), with: Self().handle) }
+    }
+}
+
+/// A key that is known by its handle and opened when it has to sign. An app can start while its phone is locked, and whether the key is
+/// still there is not known then.
+public final class KeptRequestKey: RequestKey {
+    public let handle: Data
+    private let find: @Sendable (Data) throws(KeyMiss) -> any RequestKey
+    private let found = Mutex<(any RequestKey)?>(nil)
+
+    public init(handle: Data, find: @escaping @Sendable (Data) throws(KeyMiss) -> any RequestKey) { (self.handle, self.find) = (handle, find) }
+
+    /// Empty while it cannot be opened. Only a pairing has to name it, and that has the key itself.
+    public var publicKey: Data { (try? key())?.publicKey ?? Data() }
+
+    public func signature(for data: Data) throws(KeyMiss) -> Data { try key().signature(for: data) }
+
+    private func key() throws(KeyMiss) -> any RequestKey {
+        if let known = found.withLock({ $0 }) { return known }
+        let key = try find(handle)
+        found.withLock { $0 = key }
+        return key
     }
 }
 

@@ -127,7 +127,7 @@ import Testing
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.httpBody = body
-            request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+            request.setValue("Bearer \(credentials.token ?? "")", forHTTPHeaderField: "Authorization")
             return request
         }
 
