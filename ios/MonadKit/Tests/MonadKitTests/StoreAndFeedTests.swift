@@ -546,6 +546,70 @@ private actor Machine: SessionSource {
         #expect(try await store.rows(of: "s", limit: 1000) == expected)
     }
 
+    /// A machine that is not there. One that is silent keeps whoever asks until he gives up.
+    private actor Away: SessionSource {
+        private(set) var asked = 0
+        let isSilent: Bool
+        init(isSilent: Bool = false) { self.isSilent = isSilent }
+
+        func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage {
+            asked += 1
+            if isSilent { try? await Task.sleep(for: .seconds(300)) }
+            throw .unreachable("")
+        }
+        func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> { throw .unreachable("") }
+    }
+
+    /// Of a conversation that is not on the phone, so it begins with its first page.
+    private func feed(from away: Away, _ clock: ManualClock) async throws -> (SessionFeed<ManualClock>, Collector<SessionFeed<ManualClock>.News>) {
+        var backoff = Backoff()
+        backoff.random = { 1 }
+        let feed = SessionFeed(session: "s", source: away, store: try MachineStore(), clock: clock, backoff: backoff)
+        let seen = Collector(feed.news)
+        await feed.start()
+        return (feed, seen)
+    }
+
+    /// Leaves it while time stands still, so whoever waits for the end of a pause does not get away.
+    private func leave(_ feed: SessionFeed<ManualClock>, _ seen: Collector<SessionFeed<ManualClock>.News>, _ clock: ManualClock) async throws {
+        let leaving = Task { await feed.stop() }
+        try await eventually("the end") { await seen.isOver }
+        #expect(clock.sleeping == 0)
+        // Else one that is kept would keep all the tests.
+        clock.advance(by: .seconds(60))
+        await leaving.value
+    }
+
+    /// As with a stream that broke: the next try is now, and the one after it comes soon.
+    @Test func doesNotWaitForTheFirstPageWhenTheNetworkIsBack() async throws {
+        let clock = ManualClock()
+        let (feed, seen) = try await feed(from: Away(), clock)
+        func waits() async -> [Duration] {
+            await seen.items.compactMap { if case .disconnected(_, let wait) = $0 { wait } else { nil } }
+        }
+        for (count, wait) in [(1, Duration.milliseconds(500)), (2, .seconds(1)), (3, .seconds(2))] {
+            try await eventually("loss \(count)") { await waits().count == count }
+            try await eventually("a pause") { clock.sleeping > 0 }
+            clock.advance(by: wait)
+        }
+        try await eventually("loss 4") { await waits().count == 4 }
+        try await eventually("a pause") { clock.sleeping > 0 }
+        await feed.retryNow()
+        try await eventually("asked at once") { await waits().count == 5 }
+        #expect(await waits() == [0.5, 1, 2, 4, 0.5].map { Duration.seconds($0) })
+        try await leave(feed, seen, clock)
+    }
+
+    @Test(arguments: [true, false]) func leavingDoesNotWaitForTheFirstPage(isSilent: Bool) async throws {
+        let clock = ManualClock()
+        let away = Away(isSilent: isSilent)
+        let (feed, seen) = try await feed(from: away, clock)
+        try await eventually("asked, or in the pause after it") { isSilent ? await away.asked == 1 : clock.sleeping > 0 }
+        try await leave(feed, seen, clock)
+        #expect(await seen.items.count == (isSilent ? 0 : 1))
+        #expect(await away.asked == 1)
+    }
+
     @Test func saysWhenASessionIsGone() async throws {
         struct Gone: SessionSource {
             func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage { throw .refused(status: 404, code: "not_found", message: "") }

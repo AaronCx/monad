@@ -41,6 +41,9 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
 
     private var stream: ReconnectingStream<C>?
     private var loop: Task<Void, Never>?
+    /// Before the next try for the first page. The stream, which has pauses of its own, begins after that page.
+    private var pause: Task<Void, any Error>?
+    private var failures = 0
     private var flushing: Task<Void, Never>?
     private var waiting: [LogEvent] = []
     private var last: Task<Void, Never>?
@@ -82,6 +85,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
     public func stop() async {
         isStopped = true
         loop?.cancel()
+        pause?.cancel()
         flushing?.cancel()
         await stream?.stop()
         await loop?.value
@@ -92,6 +96,8 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
 
     /// The network changed or the app is on screen again.
     public func retryNow() async {
+        failures = 0
+        pause?.cancel()
         await stream?.retryNow()
     }
 
@@ -175,7 +181,7 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             await tellState()
             return place.cursor
         }
-        var failures = 0
+        failures = 0
         while !Task.isCancelled {
             do {
                 let page = try await source.events(of: session, before: nil, limit: 300)
@@ -186,6 +192,8 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
                 await tellState()
                 return page.events.last?.seq ?? 0
             } catch {
+                // Who stopped it meanwhile found no pause to end.
+                if isStopped { return nil }
                 let failure = error
                 if failure.isFinal {
                     out.yield(.ended(failure))
@@ -194,7 +202,10 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
                 let wait = backoff.delay(afterFailures: failures)
                 failures += 1
                 out.yield(.disconnected(failure, retryIn: wait))
-                try? await clock.sleep(for: wait)
+                let sleep = Task { [clock] in try await clock.sleep(for: wait) }
+                pause = sleep
+                _ = await sleep.result
+                pause = nil
             }
         }
         return nil

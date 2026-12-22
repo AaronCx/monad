@@ -188,6 +188,28 @@ import Testing
         await app.end()
     }
 
+    /// Nothing of a conversation is on the phone, and its first page was refused. Whoever signed in and comes back, or taps "Try
+    /// again", does not wait until the pause is over.
+    @Test(arguments: [true, false]) func aConversationThatHasNothingYetIsAskedForAtOnce(taps: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("ask", [.say("answer")])])
+        let (app, machine, between) = try await appWithSomethingBetween(studio, pause: .seconds(60))
+        let page = "GET /sessions/\(session)/events"
+        await between.next(page, .says(403, Between.refusal("login_refused")))
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("refused") { if case .lost = talk.link { talk.isLoginRefused } else { false } }
+        #expect(talk.isEmpty)
+        #expect(await between.count(page) == 1)
+        if taps { await app.networkChanged() } else {
+            await app.becomeInactive()
+            await app.becomeActive()
+        }
+        try await eventually("live") { talk.link == .live && talk.items.count == 2 }
+        await talk.close()
+        await app.end()
+    }
+
     /// Something else has the address for a while. What it says is not of the computer, so it is no reason to stop asking.
     @Test(arguments: [(404, Between.html), (401, "")]) func aPageOfSomebodyElseDoesNotEndTheStream(status: Int, page: String) async throws {
         let studio = FakeMachine(name: "Studio")
