@@ -449,6 +449,58 @@ final class DemoTests: XCTestCase {
         XCTAssert(result.label.hasPrefix("0 alike of "), result.label)
     }
 
+    /// The next question takes the place of the one before it. A finger that taps twice must not answer both.
+    func testASecondTapDoesNotAnswerTheNextQuestion() {
+        start(["-asks", "row", "-pause", "4"])
+        open("Warm the tile cache")
+        XCTAssert(sees("echo first") && sees("3 more after this one"))
+        let deny = app.buttons["Deny"].firstMatch
+        XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        tapTwice(deny)
+        XCTAssert(sees("2 more after this one"), "the first tap did nothing, or the second one answered too")
+        XCTAssert(text("echo second").exists)
+        waitUntilItCanBeAllowed("the second one")
+        tapTwice(allow)
+        XCTAssert(sees("1 more after this one"), "the first tap did nothing, or the second one answered too")
+        XCTAssert(text("echo third").exists)
+        // It is no dead end: a moment later the same place works again.
+        XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        deny.tap()
+        XCTAssert(sees("echo fourth") && !text("after this one").exists)
+    }
+
+    /// The same in the list of all questions, where every card below moves up.
+    func testASecondTapDoesNotAnswerTheNextQuestionOfTheList() {
+        start(["-asks", "row", "-pause", "4"])
+        let all = app.buttons.matching(NSPredicate(format: "label CONTAINS '5 questions wait for you'")).firstMatch
+        XCTAssert(all.waitForExistence(timeout: 15))
+        all.tap()
+        XCTAssert(sees("bun test packages/upload"))
+        let deny = app.buttons["Deny"].firstMatch
+        XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        // This card is taller than the others, and what is below it moves elsewhere. The four behind it are all alike.
+        deny.tap()
+        XCTAssert(text("bun test packages/upload").waitForNonExistence(timeout: 10))
+        XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        tapTwice(deny)
+        XCTAssert(text("echo first").waitForNonExistence(timeout: 10), "the first tap did nothing")
+        // By now a second answer would have taken the next card away.
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssert(text("echo second").exists, "the second tap answered the next one")
+    }
+
+    /// As fast as a finger does it, at one place. The button of the next question has to be there then, or this shows nothing.
+    private func tapTwice(_ button: XCUIElement) {
+        let (frame, window) = (button.frame, app.windows.firstMatch)
+        let place = CGPoint(x: frame.midX, y: frame.midY)
+        let finger = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.x - window.frame.minX, dy: place.y - window.frame.minY))
+        finger.doubleTap()
+        finger.tap()
+        XCTAssert(app.buttons["Deny"].firstMatch.waitForExistence(timeout: 10))
+        let buttons = app.buttons.matching(NSPredicate(format: "label IN {'Deny', 'Allow once', 'Read on'}")).allElementsBoundByIndex
+        XCTAssert(buttons.contains { $0.exists && $0.frame.contains(place) }, "the taps went beside the buttons of the next question")
+    }
+
     /// While the card is open, the same question comes with a second change to the same file.
     func testAChangeThatComesLaterIsShownAndReadAnew() {
         start(["-asks", "changes", "-pause", "4"])
