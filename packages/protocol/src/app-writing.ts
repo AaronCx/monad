@@ -152,14 +152,33 @@ export const ModelChoiceSchema = z.strictObject({
 });
 export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
 
-export const BackendStateSchema = z.enum(["ready", "not_signed_in", "unreachable", "unknown"]);
+/**
+ * How a backend stands: signed in and able to start; its vendor's login is missing; its program, or the model it
+ * needs, is not set up on the computer; its program or its model server does not answer; or monadd does not know,
+ * because it has not asked yet or got no clear answer. A session may be started with a "ready" one and with an
+ * "unknown" one, whose start says what is wrong.
+ */
+export const BackendStateSchema = z.enum(["ready", "not_signed_in", "not_installed", "unreachable", "unknown"]);
+export type BackendState = z.infer<typeof BackendStateSchema>;
 
-/** A backend this monadd offers, in GET /app/v1/machine. MachineInfo.Backend in the phone's code. */
+/**
+ * A backend of this monadd, in GET /app/v1/machine. MachineInfo.Backend in the phone's code. A reader takes the
+ * fields of harness-v1 as optional: an older monadd sends none. machine-examples.json has whole answers.
+ */
 export const MachineBackendSchema = z.strictObject({
-  /** As a session names it: "claude-acp", "native:openai-compatible/qwen". */
+  /**
+   * As a session names it: "claude-acp", "native:openai-compatible/qwen". Alone, "native" is monad's own loop where it
+   * has no model: no session can name that.
+   */
   id: z.string(),
   name: z.string(),
   state: BackendStateSchema,
+  /** harness-v1: what does the work, "claude-code" or "monad" (decision record 0016). Several backends can share one. */
+  harness: z.strictObject({ id: z.string(), name: z.string() }).optional(),
+  /** harness-v1: why it is not ready and what to do, in at most two sentences, as plain text. No path, address or account. */
+  hint: z.string().optional(),
+  /** harness-v1: of the harness, where monadd starts the version it was checked against. */
+  version: z.string().optional(),
   /** Absent where they are not known without starting one. */
   models: z.array(ModelChoiceSchema).optional(),
 });

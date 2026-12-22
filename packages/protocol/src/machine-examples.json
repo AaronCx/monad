@@ -1,0 +1,148 @@
+{
+  "note": "Answers of GET /app/v1/machine from a monadd with harness-v1 (decision record 0016), for the tests of both sides: monadd's test builds each list of backends from the states it is named after, and the app reads the whole answer. Model lists are short on purpose.",
+  "examples": [
+    {
+      "name": "Claude is ready, and monad's own loop has no model",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "models": [
+              { "id": "opus", "name": "Opus", "efforts": ["low", "high"] },
+              { "id": "sonnet", "name": "Sonnet" }
+            ]
+          },
+          {
+            "id": "native",
+            "name": "monad",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "No model is set up for monad's own loop on this computer. Name one in providers.json."
+          }
+        ]
+      }
+    },
+    {
+      "name": "Claude is not signed in, and one of two models has a server that does not answer",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "linux",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "not_signed_in",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "hint": "Claude Code is not signed in. On the computer run: monad harness",
+            "version": "2.1.341"
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "unreachable",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "The model server on the computer does not answer. Start it there.",
+            "models": [{ "id": "qwen", "name": "qwen" }]
+          },
+          {
+            "id": "native:openai/gpt-x",
+            "name": "gpt-x",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "gpt-x", "name": "gpt-x" }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Claude is not installed, and providers.json cannot be used",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "win32",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "not_installed",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "hint": "Claude Code is not set up for monad. On the computer run: monad harness"
+          },
+          {
+            "id": "native",
+            "name": "monad",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "monad cannot read its providers.json. On the computer run: monad harness"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Claude Code does not start",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "unreachable",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "hint": "Claude Code does not start. On the computer run: monad harness",
+            "version": "2.1.341"
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing is known yet, as in the first answer after monadd started",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "unknown",
+            "harness": { "id": "claude-code", "name": "Claude Code" }
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "unknown",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }]
+          }
+        ]
+      }
+    }
+  ]
+}

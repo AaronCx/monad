@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
+  BackendStateSchema,
   MachineBackendSchema,
   MachineResponseSchema,
   NewPromptSchema,
@@ -37,7 +39,8 @@ test("only the opt-in queue shape carries a signature record for each waiting me
 /** Each field of a Swift type: true when it is not optional there, so it must be there and not null. */
 const SWIFT: Record<string, Record<string, boolean>> = {
   Project: { id: true, name: true, branch: false, hasChanges: false, lastSessionAt: false },
-  Backend: { id: true, name: true, state: true, models: false },
+  // The app skips harness, hint and version until its build that shows them.
+  Backend: { id: true, name: true, state: true, models: false, harness: false, hint: false, version: false },
   ModelChoice: { id: true, name: true, description: false, efforts: false },
   PromptReceipt: { id: true, state: true },
 };
@@ -86,6 +89,23 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
     expectSwiftReads("PromptReceipt", PromptReceiptSchema.parse({ id: "m1", state: "queued" }));
     expect(QueueSchema.parse({ sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: true, prompts: [] }).held).toBe(true);
     expect(QueueNewsSchema.safeParse({ sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: false, prompts: [{ id: "m1", queuedAt: "t" }] }).success).toBe(true);
+  });
+
+  test("the examples of harness-v1, which the app's own tests read too", () => {
+    const { examples } = JSON.parse(readFileSync(new URL("../src/machine-examples.json", import.meta.url), "utf8")) as {
+      examples: Array<{ name: string; answer: unknown }>;
+    };
+    const states = new Set<string>();
+    for (const { name, answer } of examples) {
+      const { backends = [], ...machine } = MachineResponseSchema.parse(answer);
+      expect<unknown>({ name, answer: { ...machine, backends } }).toEqual({ name, answer });
+      expect(backends[0]?.id).toBe("claude-acp");
+      for (const backend of backends) {
+        expectSwiftReads("Backend", backend);
+        states.add(backend.state);
+      }
+    }
+    expect([...states].sort()).toEqual([...BackendStateSchema.options].sort());
   });
 
   test("what the phone sends: its encoder sorts keys and leaves a nil optional out", () => {
