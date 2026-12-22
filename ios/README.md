@@ -83,11 +83,11 @@ stands nowhere else, like where a link leads, so it is as exact as a path. Sever
 numbers, and a row without one goes on from above.
 
 **Signs.** Only the reason is prose, with its hidden characters written out and signs like the closing quote
-made plain. In all the rest every blank is a small dot and every tab an arrow: `~/ build` is two folders,
-`~/build` is one. What shows nothing or can be taken for something else is written out, like `\u{200B}`, a
-space without a width. Where a text really has these characters, the card shows `\u{5C}u{200B}`. `\u{D}` is a
-carriage return: after a backslash in a script it makes the next line a command of its own. A hyphen is
-always one of the text.
+made plain. In all the rest of what a yes is about every blank is a small dot and every tab an arrow: `~/
+build` is two folders, `~/build` is one. What shows nothing or can be taken for something else is written out,
+like `\u{200B}`, a space without a width. Where a text really has these characters, the card shows
+`\u{5C}u{200B}`. `\u{D}` is a carriage return: after a backslash in a script it makes the next line a command
+of its own. A hyphen is always one of the text.
 
 These stay: Latin letters with their usual accents, words that can only be of another alphabet, East Asian
 text, and emoji of one character. Long dashes, curly quotes, wide commas, colons and round brackets, flags,
@@ -107,9 +107,10 @@ What stays can still be alike for somebody who does not read the script: Latin l
 below, Chinese characters and Korean syllables with one more short stroke, and some Japanese letters.
 
 **A change.** An agent sends a part of a file, and nothing says where that begins and ends. So the card says
-when it can be a part of longer lines, unless its first line stays and both texts end with a line break, or
-the computer sent whole lines of the file. The numbers count from the start of the part. The card also says how
-many lines are not shown, what happens to the last line break, and when the old text is not known.
+that it can be a part of longer lines, unless the computer sent whole lines of the file. A line that comes to
+the beginning or the end of the part, or leaves it, is drawn as another one, because what is around it in the
+file is then another text. The numbers count from the start of the part. The card also says how many lines are
+not shown, what can happen to the last line break, and when the old text is not known.
 
 Until the app has been tried with a real computer, answer its permission questions there.
 

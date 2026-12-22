@@ -896,7 +896,7 @@ phone, Markdown, diffs and colours; and, as a second part, what each screen know
 the screens, the Keychain, the camera and the lock. `ios/README.md` says what is where, and which rules it
 keeps. It was seen on a simulator with the computers of its demo, and not on a phone yet.
 
-- Tested with `swift test` on a Mac, without a simulator: 421 tests. The stream is cut at every byte. A
+- Tested with `swift test` on a Mac, without a simulator: 423 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
   and 500 made-up sessions give the same rows by four random ways each: live, in pages, and with the app
   ended between. The signatures are checked with the vectors that monadd is tested with, and the rows
@@ -911,10 +911,11 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
   stay as they are can be left out of the card, which then says how many.
 - Two texts that differ must not look the same on a card. Two readers who wrote none of it looked for such pairs and
   for changes that a card does not tell. Characters drawn alike are now written out, every blank is a dot, and a bar stands
-  beside the title and the reason, which the agent can have written. A card says when a change can be a part of longer lines
-  of the file, at its beginning too. `ios/README.md` names what can still be alike. The computer does not widen a change to
-  whole lines yet. The phone knows the field for it, `"whole": true`, and until a computer sends that, the card can only say
-  that something may be missing.
+  beside the title and the reason, which the agent can have written. A card says of each part of a file that it can be a part
+  of longer lines, and a line that is drawn as staying is the same line of the file afterwards, whatever is around the part
+  (a test tries them all for short texts). `ios/README.md` names what can still be alike. The computer does not widen a
+  change to whole lines yet. The phone knows the field for it, `"whole": true`, and until a computer sends that, the card
+  can only say that something may be missing.
 - What a card asks and whether it can be allowed is tested with 74 cards as monadd makes them, one for each tool of Claude's
   adapter and of its own loop. Plans, deletes, moves and edits without a diff can be allowed from the phone since then.
 - A conversation could open empty, or lose its last lines, when the keyboard came up: the screen went to the end in

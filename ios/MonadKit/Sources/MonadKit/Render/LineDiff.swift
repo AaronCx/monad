@@ -28,8 +28,11 @@ public struct LineDiff: Hashable, Sendable {
     private let isOldKnown: Bool
     /// The numbers are not those of the file: of the lines before the old text nothing is known.
     private let countsAnew: Bool
-    /// The old text can begin or end within a line of the file, or the line after it can move up to its last one. Only on a card.
+    /// An agent chooses how much of a file it sends, and nothing says where that begins and ends: both can be within a line of
+    /// the file, and the line after it can move up. Only on a card, and not where the computer sent whole lines.
     private let isPart: Bool
+    /// Claude's Edit then takes the line end right behind the old text as well. Others leave it.
+    private let canTakeNextEnd: Bool
     public private(set) var added = 0
     public private(set) var removed = 0
     /// Every line end gets a carriage return, or every one loses it, and no line here shows that. Never on a card.
@@ -55,6 +58,9 @@ public struct LineDiff: Hashable, Sendable {
         isOldKnown = old != nil
         countsAnew = old?.isEmpty == false && skipped == 0
         let (olds, news) = (Self.lines(old ?? ""), Self.lines(new))
+        let isPart = onCard && !isWhole && !olds.isEmpty
+        self.isPart = isPart
+        canTakeNextEnd = isPart && news.isEmpty && olds.last?.end == Source.End.none
         // A carriage return before a line feed is a character of its line like others: after a backslash it makes two commands
         // of one. Only in a conversation is it left out, where every line has it and keeps it.
         let (was, will) = (Set(olds.map(\.end)), Set(news.map(\.end)))
@@ -69,8 +75,11 @@ public struct LineDiff: Hashable, Sendable {
         // the same thousand letters.
         var numbers: [Source: Int] = [:]
         func numbered(_ lines: [(source: Source, end: Source.End)]) -> [(text: Substring, number: Int)] {
-            lines.map { line in
+            lines.enumerated().map { index, line in
                 var source = line.source
+                // The first line can go on before a part and the last one behind it. In another place it is another line of the
+                // file, also with the same text, and none that stays.
+                if isPart { (source.isFirst, source.isOpen) = (index == 0, line.end == .none) }
                 if dropsReturns, line.end == .returnAndFeed { source.text = Substring(source.text.unicodeScalars.dropLast()) }
                 let next = numbers.count
                 let number = numbers[source, default: next]
@@ -79,16 +88,11 @@ public struct LineDiff: Hashable, Sendable {
             }
         }
         let before = numbered(olds)
-        var after = numbered(news)
-        // The next line of the file joins this one, or the rest of its own line leaves it. So it is another one, also with the
-        // same text, and no line that is left out.
-        if onCard, !isWhole, lastEnd != nil { after[after.count - 1].number = -1 }
+        let after = numbered(news)
         var start = 0
         while start < before.count, start < after.count, before[start].number == after[start].number { start += 1 }
         var end = 0
         while end < before.count - start, end < after.count - start, before[before.count - 1 - end].number == after[after.count - 1 - end].number { end += 1 }
-        // Where the first line is the same and both texts end with a line end, nothing around the change is touched.
-        isPart = onCard && !isWhole && !olds.isEmpty && (start == 0 || [olds, news].contains { $0.last.map { $0.end == .none } ?? true })
         let gone = Array(before[start..<(before.count - end)])
         let come = Array(after[start..<(after.count - end)])
 
@@ -117,8 +121,8 @@ public struct LineDiff: Hashable, Sendable {
 
     /// For a card, above the lines. An empty old text is a known one.
     public var aboutOldText: String? {
-        // An agent chooses how much of a file it sends, and nothing says where that begins and ends. With `./old` and its line end
-        // for nothing, the line `rm -rf ./old` takes the next one, and that can be `~/work`.
+        // With `./old` and its line end for nothing, the line `rm -rf ./old` takes the next one, and that can be `~/work`. And
+        // where the first line stays, it can be the end of a comment.
         let part = isPart ? "This can be a part of longer lines. What is before and after it in the file is not shown." : nil
         let numbers = countsAnew && !hunks.isEmpty ? "The numbers count from the start of this part, not of the file." : nil
         let unknown = isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
@@ -142,7 +146,10 @@ public struct LineDiff: Hashable, Sendable {
     public var aboutLineEnds: String? {
         if isConverted { return "The line ends change too." }
         // Behind a part the line of the file can go on, or end there before and after. So nothing is said of that line.
-        if isEndOpen { return isPart ? "This part ends without a line break." : "The last line does not end with a line break." }
+        if isEndOpen {
+            if !isPart { return "The last line does not end with a line break." }
+            return "This part ends without a line break.\(canTakeNextEnd ? " One right behind it can go too, and then the next line moves up." : "")"
+        }
         let end = isPart ? "This part" : "The last line"
         return lastEnd.map { $0 ? "\(end) now ends with a line break." : "\(end) no longer ends with a line break." }
     }
@@ -151,9 +158,13 @@ public struct LineDiff: Hashable, Sendable {
     private struct Source: Hashable {
         enum End { case none, feed, returnAndFeed }
         var text: Substring
+        /// Of a part on a card: the first line, and one without a line end.
+        var isFirst = false
+        var isOpen = false
 
         static func == (a: Source, b: Source) -> Bool {
-            a.text.utf8.withContiguousStorageIfAvailable { a in
+            guard a.isFirst == b.isFirst, a.isOpen == b.isOpen else { return false }
+            return a.text.utf8.withContiguousStorageIfAvailable { a in
                 b.text.utf8.withContiguousStorageIfAvailable { b in
                     a.count == b.count && (a.isEmpty || memcmp(a.baseAddress!, b.baseAddress!, a.count) == 0)
                 }

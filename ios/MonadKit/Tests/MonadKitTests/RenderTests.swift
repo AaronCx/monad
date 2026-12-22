@@ -376,11 +376,28 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(isPart("./old\nset -e\n", "set -e\n"))
         // The next line can move up, also where the first one stays.
         #expect(isPart("set -e\ncleanup\n", "set -e\nrm -rf "))
-        // Here nothing around it is touched, and here nothing is around it.
-        for (old, new) in [
-            ("set -e\ncleanup\n", "set -e\nrm -rf\n"), ("set -e\ncleanup\n", "set -e\n"), ("set -e\n", "set -e\nrm -rf\n"),
-            ("", "rm -rf"), (nil, "rm -rf"),
-        ] { #expect(!isPart(old, new), "\(new.debugDescription)") }
+        // Also where nothing around it is touched: after `# cd /tmp/x` a new `rm -rf *` runs somewhere else.
+        for (old, new) in [("cd /tmp/x\nls\n", "cd /tmp/x\nrm -rf *\n"), ("set -e\ncleanup\n", "set -e\n"), ("set -e\n", "set -e\nrm -rf\n")] {
+            #expect(isPart(old, new), "\(new.debugDescription)")
+        }
+        // Nothing is around a whole file.
+        for old in [nil, ""] { #expect(!isPart(old, "rm -rf")) }
+    }
+
+    /// The first line of a part can go on before it and the last one behind it, and a line in the middle cannot. So a line that
+    /// changes its place between them is another one after the yes, also with the same text, and is not drawn as one that stays.
+    @Test func aLineAtTheEdgeOfAPartIsTheSameOnlyThere() {
+        // `# rm -rf ~/work` becomes `# done:`, and then a command.
+        #expect(rows("rm -rf ~/work\n", "done:\nrm -rf ~/work\n") == ["-rm -rf ~/work", "+done:", "+rm -rf ~/work"])
+        #expect(rows("done:\nrm -rf ~/work\n", "rm -rf ~/work\n") == ["-done:", "-rm -rf ~/work", "+rm -rf ~/work"])
+        // `rm -rf ./build` takes the `~/work` that stood behind the sign, and loses the `/tmp` behind it.
+        #expect(rows("rm -rf ./build\n#", "rm -rf ./build") == ["-rm -rf ./build", "-#", "+rm -rf ./build"])
+        #expect(rows("rm -rf ./build", "rm -rf ./build\nls\n") == ["-rm -rf ./build", "+rm -rf ./build", "+ls"])
+        // At the same edge it goes on as before.
+        #expect(rows("set -e\nls", "set -e\npwd\nls") == [" set -e", "+pwd", " ls"])
+        // Whole lines have nothing before or behind them.
+        func whole(_ old: String, _ new: String) -> [String] { shown(LineDiff(from: old, to: new, isWhole: true)).flatMap(\.self) }
+        #expect(whole("rm -rf ~/work\n", "done:\nrm -rf ~/work\n") == ["+done:", " rm -rf ~/work"])
     }
 
     /// The end of the last line decides what the rest of a line, or the next one, becomes a part of. So that line is drawn also
@@ -389,7 +406,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         let (goes, comes) = ("This part no longer ends with a line break.", "This part now ends with a line break.")
         for (old, new, drawn) in [
             ("cleanup\n", "rm -rf ", ["-cleanup", "+rm -rf "]), ("cleanup\n", "cleanup", ["-cleanup", "+cleanup"]),
-            ("a\ncleanup\n", "a", ["-a", "-cleanup", "+a"]), ("a\nb\n", "b\na", ["-a", " b", "+a"]), ("a\n", "a\r", ["-a", #"+a\u{D}"#]),
+            ("a\nb\n", "b\na", ["-a", "-b", "+b", "+a"]), ("a\n", "a\r", ["-a", #"+a\u{D}"#]),
             ("a\nb\nc\nd\ne\n", "a\nb\nc\nd\ne", [" b", " c", " d", "-e", "+e"]),
         ] {
             for (from, to, end, drawn) in [(old, new, goes, drawn), (old.replacing(/\n$/, with: ""), new + "\n", comes, drawn)] {
@@ -399,8 +416,37 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
                 #expect(diff.aboutLeftOut(before: diff.hunks.count) == nil)
             }
         }
+        // Where the last line goes, the one before it can stay, and does so only with its end.
+        #expect(rows("a\ncleanup\n", "a") == ["-a", "-cleanup", "+a"] && rows("a\ncleanup", "a\n") == [" a", "-cleanup"])
         // In a conversation nothing is allowed, and the words below the lines are enough.
         #expect(LineDiff(from: "a\n", to: "a", onCard: false).hunks.isEmpty)
+    }
+
+    /// With all that can be before and behind a part in the file: a line that is drawn as one that stays is the same line of
+    /// the file after the change.
+    @Test func whatIsDrawnAsStayingStays() {
+        var texts = [""]
+        for _ in 0..<4 { texts += texts.flatMap { text in ["a", "#", "\n"].map { text + $0 } } }
+        texts = Array(Set(texts)).sorted()
+        func lines(_ text: String) -> [Substring] { text.split(separator: "\n", omittingEmptySubsequences: false) }
+        var stays = 0
+        for old in texts where !old.isEmpty {
+            for new in texts {
+                let same = LineDiff(from: old, to: new, context: 100).hunks.flatMap(\.lines).filter { $0.kind == .same }
+                for before in ["", "#", "a\n", "a\n#"] {
+                    for behind in ["", "#", "\n", "\n#"] {
+                        let (was, will) = (lines(before + old + behind), lines(before + new + behind))
+                        let skipped = lines(before).count - 1
+                        for line in same {
+                            stays += 1
+                            if let from = line.old, let to = line.new, was[skipped + from - 1] == will[skipped + to - 1] { continue }
+                            Issue.record("\(old.debugDescription) to \(new.debugDescription) between \(before.debugDescription) and \(behind.debugDescription)")
+                        }
+                    }
+                }
+            }
+        }
+        #expect(stays > 5000)
     }
 
     static let numbers = "The numbers count from the start of this part, not of the file."
@@ -411,7 +457,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             for (old, new) in [("a\nb\n", "a\nc\n"), ("a\n", "b\n"), ("a", "")] {
                 #expect(LineDiff(from: old, to: new, isWhole: isWhole).aboutOldText?.hasSuffix(Self.numbers) == true, "\(old.debugDescription)")
             }
-            #expect(LineDiff(from: "a\nb\n", to: "a\nc\n", isWhole: isWhole).aboutOldText == Self.numbers)
+            #expect(LineDiff(from: "a\nb\n", to: "a\nc\n", isWhole: isWhole).aboutOldText == (isWhole ? "" : "\(Self.part) ") + Self.numbers)
             // Nothing is before a new file, and here no line has a number.
             for old in [nil, ""] { #expect(LineDiff(from: old, to: "a\n", isWhole: isWhole).aboutOldText?.contains(Self.numbers) != true) }
         }
@@ -548,7 +594,9 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         // Where it had none before and has none now, the sentence above the lines does not say that: it can stand there for the
         // beginning alone. So it is said here, also where nothing comes for it.
         for (old, new) in [("make test", "make check"), ("a\nb", "a\nc"), ("a\nb", "")] {
-            #expect(words(old, new) == "This part ends without a line break.")
+            // Claude's Edit also takes the line break right behind a text that goes without another in its place. Others leave it.
+            let next = new.isEmpty ? " One right behind it can go too, and then the next line moves up." : ""
+            #expect(words(old, new) == "This part ends without a line break.\(next)")
             // Whole lines without one at the end are the last ones of the file.
             #expect(words(old, new, isWhole: true) == "The last line does not end with a line break.")
         }
@@ -590,7 +638,8 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         let new = (0..<1500).map { "\(same)\($0 + 750)" }.joined(separator: "\n")
         let started = ContinuousClock.now
         let diff = LineDiff(from: old, to: new)
-        #expect((diff.added, diff.removed) == (750, 750))
+        // The first of the new ones and the last of the old ones have the same text elsewhere, but not at that edge.
+        #expect((diff.added, diff.removed) == (752, 752))
         #expect(ContinuousClock.now - started < .seconds(5))
     }
 
