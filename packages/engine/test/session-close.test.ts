@@ -47,11 +47,12 @@ function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdown
     reopens: false,
     die: () => {},
   };
-  const seen = { starts: 0, running: 0, closes: 0, messages: 0, written: 0 };
+  const seen = { starts: 0, running: 0, closes: 0, messages: 0, written: 0, hooks: [] as BackendHooks[] };
   /** The start under way, or the last one. */
   let started: Promise<unknown> = Promise.resolve();
   const start = async (hooks: BackendHooks, signal: AbortSignal): Promise<SessionBackend> => {
     seen.starts += 1;
+    seen.hooks.push(hooks);
     vendor.reopens = false;
     const aborted = new Promise<never>((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error("ACP connection closed")), { once: true }),
@@ -370,9 +371,10 @@ describe("the close of a session", () => {
     await manager.close(id);
     expect(log).toEqual([expect.stringContaining(`50 ms into the close of session ${id}`)]);
     go();
-    await settled(monad, id);
-    await until(() => seen.running === 0, "the end of the late vendor");
-    expect(seen).toMatchObject({ starts: 2, closes: 2, messages: 0 }); // The one that died, and the late one.
+    await until(() => seen.closes === 2, "the end of the late vendor"); // The one that died was closed before.
+    await Bun.sleep(20);
+    expect(seen).toMatchObject({ starts: 2, running: 0, messages: 0 });
+    expect(kinds(monad, id).slice(-3)).toEqual(["prompt", "turn_ended", "closed"]);
   });
 });
 
@@ -466,17 +468,93 @@ describe("a session that is opened again after its close gave up on a start", ()
     }
   }
 
-  test("keeps the mode that its vendor was opened for", async () => {
+  test.each(["in place", "with its vendor opened again"])("takes no mode that the closed one was asked for, %s", async (how) => {
+    const { monad, id, end } = await hangs(message);
+    const { manager, vendor, seen, store } = monad;
+    const switched = manager.setMode(id, "fix").catch((error: unknown) => error);
+    await manager.close(id);
+    const { turn } = await openAgain(monad, id);
+    const asks = now(monad, id);
+    vendor.reopens = how !== "in place";
+    await end("comes");
+    expect(await switched).toMatchObject({ code: "session_closed" });
+    expect([now(monad, id), store.get(id)?.mode, seen.running]).toEqual([asks, "interactive", 1]);
+    manager.answerQuestion(manager.questions()[0]?.key ?? "", "allow", { kind: "computer" });
+    expect(await turn).toEqual({ stopReason: "end_turn" });
+  });
+
+  // Whoever is told that a switch failed must not find the other mode there afterwards, least of all that of a fix.
+  test.each([["interactive", "fix"], ["fix", "review"]] as const)("is in the mode from before a switch that had not ended: %s, not %s", async (before, asked) => {
+    let switched: Promise<unknown> = Promise.resolve();
     const switches: Leaves = ({ manager, vendor }, id) => {
       vendor.reopens = true;
-      manager.setMode(id, "review").catch(() => {});
+      switched = manager.setMode(id, asked).catch((error: unknown) => error);
     };
-    const { monad, id, end } = await hangs(switches, "fix");
-    await monad.manager.close(id);
-    void monad.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "read it" }] }).catch(() => {});
-    await until(() => monad.seen.messages === 1, "the new vendor");
-    expect(monad.store.get(id)?.mode).toBe("review");
+    const { monad, id, end } = await hangs(switches, before);
+    const { manager, seen, store } = monad;
+    expect(store.get(id)?.mode).toBe(asked);
+    await manager.close(id);
+    expect(store.get(id)?.mode).toBe(before);
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "read it" }] }).catch(() => {});
+    await until(() => seen.messages === 1, "the new vendor");
+    // The old switch hangs still, and is not in the way of another one.
+    expect((await manager.setMode(id, "review")).mode).toBe("review");
     await end("comes");
-    expect(monad.store.get(id)?.mode).toBe("review");
+    expect(await switched).toMatchObject({ code: "session_closed" });
+    expect([store.get(id)?.mode, seen.running]).toEqual(["review", 1]);
+  });
+
+  test("has no question that the vendor of the closed one asked on its way out", async () => {
+    const dir = newDir();
+    const monad = open(dir);
+    const { manager, seen, vendor } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted" });
+    const { passed, open: exit } = gate();
+    vendor.closing = passed;
+    const closing = manager.close(id);
+    await until(() => seen.closes === 1, "the end of the vendor");
+    const answer = seen.hooks[0]?.requestPermission({ sessionId: id, toolCall: { toolCallId: "late" }, options: [] });
+    expect(manager.openQuestions(id)).toBe(1);
+    exit();
+    await closing;
+    expect(await answer).toEqual({ outcome: { outcome: "cancelled" } });
+    expect([manager.openQuestions(id), kinds(monad, id).at(-1)]).toEqual([0, "closed"]);
+  });
+
+  /** What a vendor can tell the manager at any time. A hook without a line here fails the test: say what it does then. */
+  const HOOKS: { [name in keyof Required<BackendHooks>]: ((hooks: BackendHooks, id: string) => unknown) | "only reads" } = {
+    onUpdate: (hooks, id) => hooks.onUpdate({ sessionId: id, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "late" } } }),
+    requestPermission: (hooks, id) => hooks.requestPermission({ sessionId: id, toolCall: { toolCallId: "late" }, options: [] }),
+    setAgentSessionId: (hooks) => hooks.setAgentSessionId("late"),
+    onError: (hooks) => hooks.onError({ message: "late" }),
+    onVendorModeChange: (hooks) => hooks.onVendorModeChange("auto"),
+    replayLog: "only reads",
+    noteOffer: (hooks) => hooks.noteOffer?.({ models: [{ id: "late", name: "Late" }] }),
+  };
+  test("hears nothing from the vendor of the closed one, whatever it calls", async () => {
+    const dir = newDir();
+    const monad = open(dir);
+    const { manager, seen, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted" });
+    await manager.close(id);
+    const hooks = seen.hooks[0] as BackendHooks;
+    const all = () => [store.replay(id), store.get(id), store.writing.catalog(id), store.writing.catalog("claude-acp"), manager.openQuestions(id), manager.activeBackends()];
+    const say = async () => {
+      expect(Object.keys(hooks).sort()).toEqual(Object.keys(HOOKS).sort());
+      for (const [name, call] of Object.entries(HOOKS)) {
+        const before = all();
+        for (let time = 0; call !== "only reads" && time < 6; time += 1) {
+          const answer = await call(hooks, id);
+          expect([name, answer]).toEqual([name, name === "requestPermission" ? { outcome: { outcome: "cancelled" } } : undefined]);
+          await Bun.sleep(1);
+        }
+        expect([name, ...all()]).toEqual([name, ...before]);
+      }
+    };
+    await say();
+    const { turn } = await openAgain(monad, id);
+    await say();
+    manager.answerQuestion(manager.questions()[0]?.key ?? "", "allow", { kind: "computer" });
+    expect(await turn).toEqual({ stopReason: "end_turn" });
   });
 });

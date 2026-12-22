@@ -126,13 +126,17 @@ export interface PermissionPolicy {
    * caller (the backend's client handler) returns it to the vendor agent.
    * `signal` aborts when nobody waits for the answer any more, because the
    * agent took the request back or its process ended: the question is then
-   * settled as cancelled at once.
+   * settled as cancelled at once. `over` aborts when the session was closed,
+   * once cancel has settled what was open: what monad still prepares then
+   * ends as cancelled and logs nothing, because a session that was opened
+   * again has the same id.
    */
   request(
     sessionId: SessionId,
     params: RequestPermissionRequest,
     client: PermissionClient | undefined,
     signal?: AbortSignal,
+    over?: AbortSignal,
   ): Promise<RequestPermissionResponse>;
 
   /**
@@ -953,6 +957,21 @@ const MONAD_CHECKS_TOOL_NAMES = new Set(["run_checks", "list_checks", "check_con
  * what stops a shell call from being mistaken for a checks call.
  */
 const MCP_TOOL_CALL_KINDS = new Set(["other", "fetch"]);
+/** What the policy of a session in review or fix mode says of a request. */
+function verdictOf(params: RequestPermissionRequest, context: PolicySessionContext) {
+  return context.mode === "review"
+    ? decideReviewPermission(params)
+    : decideFixPermission(params, {
+        worktree: context.cwd,
+        // Frozen on the record at fix-mode entry, never recomputed from
+        // the worktree the agent is editing (decision record 0009).
+        // All three fields default to the denying answer.
+        trust: context.trust ?? "untrusted",
+        execAllowlist: context.execAllowlist ?? [],
+        execAllowlistInputsEdited: context.execAllowlistInputsEdited ?? true,
+      });
+}
+
 /** The by-stamp for a decision a policy made in the given mode. */
 function byForMode(
   mode: SessionMode,
@@ -2050,62 +2069,46 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     params: RequestPermissionRequest,
     client: PermissionClient | undefined,
     signal?: AbortSignal,
+    over?: AbortSignal,
   ): Promise<RequestPermissionResponse> {
     if (permissionToolNameTrusted(params) === RUN_CHECKS_TOOL) {
       const context = this.resolveContext(sessionId);
       if (context && checksNeedLeave(context) && isOwnChecksTool(params, context)) {
-        return await this.askAboutChecks(sessionId, params, context, client, signal);
+        return await this.askAboutChecks(sessionId, params, context, client, signal, over);
       }
     }
     const logged = toBeLogged(params);
-    this.hooks.persistRequested(sessionId, params, logged);
     const context = this.resolveContext(sessionId);
     const mode = context?.mode ?? "interactive";
     const native = context?.backendKind === "native";
-    if (isOwnChecksTool(params, context)) {
+    const own = isOwnChecksTool(params, context);
+    const verdict = own || !context || mode === "interactive" ? undefined : verdictOf(params, context);
+    let failed: string | undefined;
+    if (mode === "fix" && verdict?.kind === "allow" && this.beforeEditGrant && isEditKind(params)) {
+      failed = await this.beforeEditGrant(sessionId).then(
+        () => undefined,
+        (error: unknown) => `could not prepare the fix branch, so the edit was not granted: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      // Before the request is logged, because nobody can log an answer to it once the session is closed.
+      if (over?.aborted) {
+        return CANCELLED;
+      }
+    }
+    this.hooks.persistRequested(sessionId, params, logged);
+    const by = byForMode(mode);
+    if (own) {
       // Monad's own tools: these start nothing, or need no leave (checksNeedLeave).
-      return this.respond(sessionId, params, logged, byForMode(mode), "allow_once");
+      return this.respond(sessionId, params, logged, by, "allow_once");
     }
-    if (context && mode !== "interactive") {
-      const verdict =
-        mode === "review"
-          ? decideReviewPermission(params)
-          : decideFixPermission(params, {
-              worktree: context.cwd,
-              // Frozen on the record at fix-mode entry, never recomputed from
-              // the worktree the agent is editing (decision record 0009).
-              // All three fields default to the denying answer.
-              trust: context.trust ?? "untrusted",
-              execAllowlist: context.execAllowlist ?? [],
-              execAllowlistInputsEdited: context.execAllowlistInputsEdited ?? true,
-            });
-      const by = mode === "review" ? ("policy:review" as const) : ("policy:fix" as const);
-      if (verdict.kind === "allow") {
-        if (mode === "fix" && this.beforeEditGrant && isEditKind(params)) {
-          try {
-            await this.beforeEditGrant(sessionId);
-          } catch (error) {
-            return this.respond(sessionId, params, logged, by, "reject_once", undefined, [
-              "could not prepare the fix branch, so the edit was not granted:",
-              error instanceof Error ? error.message : String(error),
-            ].join(" "));
-          }
-        }
-        return this.respond(sessionId, params, logged, by, "allow_once");
-      }
-      if (verdict.kind === "reject") {
-        return this.respond(
-          sessionId,
-          params,
-          logged,
-          by,
-          "reject_once",
-          verdict.preferOptionIds,
-          verdict.message,
-        );
-      }
-      // forward: fall through to the interactive path below.
+    if (verdict?.kind === "allow") {
+      return failed === undefined
+        ? this.respond(sessionId, params, logged, by, "allow_once")
+        : this.respond(sessionId, params, logged, by, "reject_once", undefined, failed);
     }
+    if (verdict?.kind === "reject") {
+      return this.respond(sessionId, params, logged, by, "reject_once", verdict.preferOptionIds, verdict.message);
+    }
+    // Forwarded, or in interactive mode: a person is asked below.
     if (native && mode === "interactive" && isReadInside(params, context.cwd)) {
       // The native loop asks about every read, a vendor about none in its
       // working directory; asking the human here would tell the two apart.
@@ -2127,6 +2130,7 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     context: PolicySessionContext,
     client: PermissionClient | undefined,
     signal?: AbortSignal,
+    over?: AbortSignal,
   ): Promise<RequestPermissionResponse> {
     const { rawInput } = params.toolCall;
     const by = byForMode(context.mode);
@@ -2140,6 +2144,9 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
       plan = { commands: [], project: new Map() };
     } finally {
       this.preparing.delete(preparing);
+    }
+    if (over?.aborted) {
+      return CANCELLED;
     }
     let asked = params;
     if (!plan?.commands.every((command) => isAllowedInFix(command, context))) {

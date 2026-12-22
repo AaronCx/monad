@@ -53,6 +53,8 @@ function open(dbPath: string, options: { idleEndMs?: number; pid?: number } = {}
     switching: undefined as Promise<void> | undefined,
     /** Its close waits for it. */
     closing: undefined as Promise<void> | undefined,
+    /** A cancel waits for it. */
+    cancelling: undefined as Promise<void> | undefined,
     /** Whether the vendor that runs now has to be opened again. */
     reopens: false,
     /** Ends the vendor that runs now, as a crash does. */
@@ -101,7 +103,7 @@ function open(dbPath: string, options: { idleEndMs?: number; pid?: number } = {}
           seen.turns.push({ text, on, end: (stopReason = "end_turn") => resolve({ stopReason }) });
           return await promise;
         },
-        cancel: async () => {},
+        cancel: async () => await vendor.cancelling,
         close: async () => {
           seen.closed += 1;
           await vendor.closing;
@@ -574,6 +576,59 @@ describe("another model beside what else happens to the vendor", () => {
       expect(modelsOf(monad)).toEqual(["say p1: sonnet"]);
     });
   }
+
+  test("chosen during a switch that ends after the session was closed and opened again: the queue there still waits", async () => {
+    const monad = await refusedOnce("interactive");
+    const { manager, seen, vendor, id } = monad;
+    const gate = Promise.withResolvers<void>();
+    vendor.switching = gate.promise;
+    const switched = manager.setMode(id, "review").catch((error: unknown) => error);
+    await until(() => seen.modes.length === 1, "the switch");
+    manager.setOptions(id, claude("sonnet"), phone);
+    await manager.close(id);
+
+    const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "again" }] });
+    await until(() => seen.turns.length === 1, "the new turn");
+    manager.submit(id, message("p2"));
+    seen.turns[0]?.end("max_tokens");
+    await turn;
+    expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p2"] });
+    gate.reject(new Error("ACP connection closed"));
+    expect(await switched).toMatchObject({ message: "ACP connection closed" });
+    expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p2"] }, 1]);
+  });
+
+  test("a cancel that ends after the session was closed and opened again says nothing of the one that is there", async () => {
+    const monad = open(newDb());
+    const { manager, seen, vendor, changes } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const gate = Promise.withResolvers<void>();
+    vendor.cancelling = gate.promise;
+    const cancelled = manager.cancel(id);
+    await manager.close(id);
+    const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "again" }] });
+    await until(() => seen.turns.length === 1, "the new turn");
+    seen.turns[0]?.end();
+    await turn;
+    const before = [changes.length, monad.store.get(id)];
+    gate.resolve();
+    await cancelled;
+    expect([changes.length, monad.store.get(id)]).toEqual(before);
+  });
+
+  test("a switch that fails leaves the mode that another monadd set meanwhile", async () => {
+    const monad = open(newDb());
+    const { manager, seen, store, vendor } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo", trust: "trusted" });
+    const gate = Promise.withResolvers<void>();
+    vendor.switching = gate.promise;
+    const switched = manager.setMode(id, "fix").catch((error: Error) => error.message);
+    await until(() => seen.modes.length === 1, "the switch");
+    store.setMode(id, "review");
+    gate.reject(new Error("vendor refused"));
+    expect(await switched).toBe("vendor refused");
+    expect(store.get(id)?.mode).toBe("review");
+  });
 
   test("a switch of the mode sends no message that a model chosen before it did not send", async () => {
     const monad = await refusedOnce("fix");
