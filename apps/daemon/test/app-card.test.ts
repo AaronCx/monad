@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { QUESTION_CARD_MAX_BYTES, QuestionCardSchema, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
 import { questionCard } from "@aaroncx/engine";
 import { wellFormedText } from "../src/app/http.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /** An array in an array in an array, so many times, around a 1: as text of two characters for each. */
 const nested = (depth: number): unknown => {
@@ -205,7 +206,7 @@ describe("where the files of a call lead, which its paths do not say", () => {
     symlinkSync(join(folder, "src"), join(folder, "alias"), "junction");
     symlinkSync(join(root, "gone"), join(folder, "dangling"), "junction");
   });
-  afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  afterAll(() => removeDir(root));
 
   test("a link is in the title with where it leads, out of the folder or within it; a file that is where it says is not", () => {
     const [asked, real] = [join("docs", ".zshrc"), join(root, "home", ".zshrc")];

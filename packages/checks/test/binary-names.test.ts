@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkSecrets } from "../src/checks/secrets";
 import { diffBetween } from "../src/index";
 import type { CheckContext, SecretCheckConfig } from "../src/types";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * A pull request names its files, so a name that says "binary" (`.lock`,
@@ -74,8 +75,8 @@ beforeEach(() => {
   git("init", "-q", "-b", "main");
 });
 
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+afterEach(async () => {
+  await removeDir(dir);
 });
 
 test.each([

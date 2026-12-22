@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { diffBetween, fingerprint, runChecks } from "../src/index";
 import type { PipelineConfig, TrustLevel } from "../src/index";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * What silences a finding is the repository's to say, never the untrusted
@@ -57,8 +58,8 @@ beforeEach(() => {
   git("init", "-q", "-b", "main");
 });
 
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+afterEach(async () => {
+  await removeDir(dir);
 });
 
 /** What the secrets check says of the pull request `pr` on top of `base`. */

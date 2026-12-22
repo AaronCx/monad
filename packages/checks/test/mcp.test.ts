@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createChecksMcpServer, type ChecksMcpServer } from "../src/mcp";
 import { setGitVersion, type CheckRunResults } from "../src/index";
 import { makeFixtureRepo, type FixtureRepo } from "./fixtures/make-repo";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * The checks MCP server, driven exactly like the daemon mounts it: a
@@ -109,7 +110,7 @@ afterAll(async () => {
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
   });
-  rmSync(repo.dir, { recursive: true, force: true });
+  await removeDir(repo.dir);
 });
 
 describe("auth and transport edges", () => {

@@ -234,6 +234,15 @@ export class DeviceStore {
     return row ? { ...rowToDevice(row), requestKey: row.request_key } : undefined;
   }
 
+  /** Whether the device that this id stands for, or stood for, was revoked: its own id, or that of its pairing. */
+  wasRevoked(requestId: string): boolean {
+    return (
+      this.db
+        .query("SELECT 1 FROM app_devices WHERE revoked_at IS NOT NULL AND (id = $id OR pairing_id = $id)")
+        .get({ id: requestId }) !== null
+    );
+  }
+
   /** The devices that are paired now, oldest first. */
   active(): DeviceRecord[] {
     return this.db

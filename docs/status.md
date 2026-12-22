@@ -414,8 +414,8 @@ Measured on the development Mac, one test file at a time, beside other work.
 - The door (`apps/daemon/src/app/`): the claim of a request, the memory of its number and the seal of its body
   (`proof.ts`); every answer, signed and sealed, through one object (`reply.ts`); streams whose first event is the
   proof and whose events are sealed one by one (`stream.ts`); the pairing with a number from each side and two codes
-  (`pairing.ts`); twelve checks in one order (`server.ts`). A refusal of a known phone lets its body finish, and a
-  phone that is revoked hears it.
+  (`pairing.ts`); twelve checks in one order (`server.ts`). A refusal of a known phone goes out behind
+  its body and leaves the connection to the next request, and a phone that is revoked hears it.
 - `GET /app/v1/search` is a `POST`. A phone's cancel can name the turn that it means.
 - The command line: the link has the computer's keys, so its code is larger; `monad device pair` shows four digits for
   the phone once the six fitted, and says what to do on the phone when a pairing ends without one; `expose` refuses a
