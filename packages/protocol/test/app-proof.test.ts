@@ -51,6 +51,7 @@ import {
   proofFits,
   proofPairingDigits,
   proofPairingLink,
+  publicKeyOf,
   QuestionListSchema,
   REQUEST_NUMBERS_MAX,
   REQUEST_PROOF_DOMAIN,
@@ -153,6 +154,7 @@ describe("the vectors (app-vectors.json, proof)", () => {
     expect(keys.note).toContain("Never use one for anything but a test");
     for (const key of [keys.approval, keys.request, keys.machineSign, keys.machineAgree, keys.other]) {
       expect(proofFits(key.publicKey, "x", signProof(privateKeyObject(key), "x"))).toBe(true);
+      expect(publicKeyOf(privateKeyObject(key))).toBe(key.publicKey);
     }
   });
 

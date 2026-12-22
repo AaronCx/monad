@@ -235,7 +235,7 @@ function publicKeyObject(publicKey: string): KeyObject {
 }
 
 /** The public key that belongs to a private one, X9.63 uncompressed as base64url. */
-function publicKeyOf(privateKey: KeyObject): string {
+export function publicKeyOf(privateKey: KeyObject): string {
   const spki = createPublicKey(privateKey).export({ format: "der", type: "spki" });
   return toBase64Url(spki.subarray(SPKI_P256_PREFIX.length));
 }
