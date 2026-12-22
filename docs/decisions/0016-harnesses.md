@@ -26,7 +26,8 @@ somebody who sits far from the computer, and how does that person learn that one
   leave a person on the road guessing.
 - **Nobody waits for a vendor.** The state is asked for in the background and kept.
 - **What is wrong is said twice.** The phone gets a `hint`, the computer's own person also a `detail`, with the paths,
-  addresses and commands that a phone never gets.
+  addresses and commands that this list never gives a phone. The error of a turn that failed is another matter: it is in
+  the session's log, which the phone reads, and can name both (record 0011, "Another model").
 
 ## What a row needs before it may be offered
 
@@ -58,7 +59,9 @@ version is its version.
 **Each model that `providers.json` names is in the list,** also one that cannot run. A session's own start judges that, so
 the reason is the same: a missing key or address, a subscription's token, a key that would go out in the clear, a proxy in
 between. Such an entry has no `models`, so no session is offered it. A name that is not `<provider>/<model>`, a misspelled
-provider's among them, is only counted, in an entry with the id `native`: somebody may have put a key there.
+provider's among them, is only counted, in an entry with the id `native`: somebody may have put a key there. So is a model
+that cannot run and whose name looks like a key (`sk-`), an address (`://`) or a path behind its provider. One that can run
+keeps such a name, because some servers call a model by its file, and a phone could not choose it otherwise.
 
 A word of the vendor's that monad does not know is `unknown`, and an app takes a state that it does not know for one that
 cannot be chosen.

@@ -87,7 +87,9 @@ id has a base URL keeps its model, because `providers.json` says nothing about t
 session started, the session goes on with the old one until its model changes or monadd starts again. From then on the
 new address gets the whole conversation, with the key that the file has for it. Nothing refuses that and nothing warns:
 the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
-neither see nor name an address. Who does not want an old conversation at a new server closes the session first.
+name no address. It can read one: the list of harnesses (record 0016) has none, but the error of a turn that failed says
+which address did not answer, or where `providers.json` is, and that error is in the session's log. No key is in it.
+Who does not want an old conversation at a new server closes the session first.
 
 The store needed no migration: `sessions.backend` was already a text column. Creating a session is
 strict (`BackendIdSchema`); reading one back is lenient (`StoredBackendIdSchema`), so a row naming a

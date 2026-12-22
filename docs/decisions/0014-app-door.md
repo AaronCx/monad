@@ -180,7 +180,7 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `GET /v1/projects` | The registered folders, with their paths and whether each is usable now (milestone 3b) |
 | `POST /v1/projects` | `{"path", "name"?}`: registers a folder (milestone 3b); 400 `folder_refused` with the reason |
 | `DELETE /v1/projects/:id` | Takes one off the list (milestone 3b) |
-| `GET /v1/harness` | The phone's list of backends after a new look at each, with the paths and addresses that no phone gets (record 0016) |
+| `GET /v1/harness` | The phone's list of backends after a new look at each, with the paths and addresses that its own answer leaves out (record 0016) |
 
 Their errors have the control API's shape plus a code: `{"error":"...","code":"..."}`.
 
@@ -573,7 +573,9 @@ session that another monadd closed, one that it could write to before), and a de
 phone reads, so a request that nobody had approved could stop any work, and every question with it, as often as it
 came. `POST .../close {}` is refused (`not_writable`) where the phone may not write; closing a closed session changes
 nothing. A close refuses messages (`session_closed`) from the moment it begins, while the vendor still exits, and a
-turn that ends after it leaves the session closed. It answers the summary too.
+turn that ends after it leaves the session closed. A vendor that still starts for a message, or is opened again for one,
+is ended as well before the close is answered, and that message is sent to none: its turn ends with an error. It answers
+the summary too.
 
 **Model and effort.** Kept on the record (`sessions.model`, `sessions.effort`) and set again at every start and wake
 of the backend, before any prompt. For Claude, through the vendor's own config options: `session/set_config_option`
@@ -586,8 +588,11 @@ back. What the vendor offers is kept in `backend_catalog`, twice, because the se
 `availableModels` in a repository's `.claude/settings.json` leaves out every other model there, in each of monad's
 modes. The adapter reads that by itself, though no session loads the file (record 0007, "What a project brings"). Under the session's id it is what this session can change to. Under the backend's id it is the machine's list of
 Claude's models for a start in any folder (`backends[].models`, the efforts of each model the vendor named while it
-was current). A chat, whose folder has no settings, replaces that list. Any other session only adds to it, so a
-repository takes no model from the others; a model that is gone for good leaves the list with the next chat. A start in
+was current). A chat, whose folder has no settings, replaces that list. Any other session of a trusted folder only adds to
+it, so a repository takes no model from the others; a model that is gone for good leaves the list with the next chat. A
+session that is not trusted, such as the review of a pull request, puts no model on the list and changes no name there,
+because its folder's settings can call a model anything (`availableModels`, `modelOverrides`): it only teaches the efforts
+of a model whose efforts nobody knew yet, and without a list it makes none. A start in
 a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native
 session runs the model of its id and has no effort; a start that names another is refused.
 
@@ -2007,10 +2012,12 @@ solve" there.
   signature, for another session and with a mode that changes in between, a revoked device's start in flight),
   `app-writing-monadd.test.ts` (a real monadd and the fake agent: the idle end and the wake, a crash in a turn with a
   queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
-  phone's field names).
+  phone's field names). A close while the vendor starts or is opened again: `packages/engine/test/session-close.test.ts`,
+  `app-writing-monadd.test.ts`, and with the pinned Claude Code `packages/backends/test/vendor-close.test.ts`.
 - `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
-  and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too), `packages/backends/test/session-model.test.ts`
+  and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too; what a
+  repository that is not trusted adds to the list for starts), `packages/backends/test/session-model.test.ts`
   (what the vendor gets, an effort given back, a list that changed, a vendor that died), `vendor-harness.test.ts` (the
   pinned Claude Code on another model, and in a folder whose settings leave models out), `vendor-asks.test.ts` (it still
   asks for every call on another model and effort, also in a process that starts with them), `native/model-change.test.ts` (the
