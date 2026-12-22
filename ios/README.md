@@ -72,7 +72,8 @@ In the demo, read the whole action and location before deciding. Use **Read on**
 cards. In a command, a path or a line of a change, `\u{200B}` represents a zero-width space. If
 the text actually contains the characters `\u{200B}`, the card shows `\u{5C}u{200B}`. The
 `\u{5C}` represents the literal backslash. This display leaves the original card and the
-choice unchanged.
+choice unchanged. Only the title and the reason, which stand in quotes, are shown as the agent
+wrote them, with just the hidden characters written out: they are what it says about the action.
 
 Everything else that can be taken for another character is written the same way. That includes
 signs outside ASCII such as long dashes and curly quotes, letters of another alphabet in a word
@@ -80,17 +81,19 @@ that could be a Latin one, digits of other scripts, and an accent that is stored
 letter. Letters with their usual accents stay as they are, as do words that can only be of another
 alphabet, East Asian text and emoji. The short list of what stays is in `Render/Exact.swift`.
 
-Every blank is drawn as a small dot and every tab as an arrow, also where a line ends or goes on
-below: `~/ build` is two folders, `~/build` is one, and a blank after a backslash ends a command.
+Every blank is a small dot and every tab an arrow, also where a line ends or goes on below:
+`~/ build` is two folders, `~/build` is one, and a blank after a backslash ends a command.
 A dot or an arrow of the text itself is written out. A long word goes on below without a hyphen,
 so a hyphen is always one of the text.
 
 A path, a folder, a tool or a name has a word of the app before it, and a line break in one is
 written out, `\u{A}`: none of them can pass for a line of the card. Several paths have numbers.
+Without a command or a change, the card says what kind of action the agent calls it.
 
-A carriage return is written out, `\u{D}`, on every line that has one: after a backslash in a script it
-makes the next line a command of its own. In a command of several lines each has a number, and a
-long line goes on without one. Where lines of a change are not shown, the card says how many.
+A carriage return is written out, `\u{D}`, on every line that has one: after a backslash in a
+script it makes the next line a command of its own. In a command of several lines each has a
+number, and a long line goes on without one. Where lines of a change are not shown, the card says
+how many, and it says when the last line of a new file does not end with a line break.
 
 Answer ordinary requests on the computer until the host supports phone answers.
 
