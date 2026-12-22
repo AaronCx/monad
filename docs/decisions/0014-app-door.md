@@ -1631,7 +1631,8 @@ and by `device-pair.test.ts` and `device-expose.test.ts` of the command line:
   nonce that monadd did not give, or before these digits over one that it did, neither. `confirmed` has a fresh nonce
   each time, the ninth pushes out the first, and none works after 60 seconds. `paired` comes as often as it is asked,
   and never after the device was revoked. When the first one is lost, it still comes after each of these: monadd started
-  again, the five minutes and the one more are over, the next pairing is open. The phone is then paired once.
+  again, the five minutes and the one more are over, the next pairing is open. The phone is then paired once. A request
+  that began before there was a device, and whose body ends when the next pairing is open, gets it too.
 - Digits typed before `reveal` has come get `phone_not_ready`, and three tries are left. Somebody in between with keys
   of his own ends with other digits on the two sides, and the computer shows no four.
 - The four digits are in the answer of `confirm` to six that fit, and in no other answer, no refusal, no log and no

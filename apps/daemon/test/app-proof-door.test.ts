@@ -825,6 +825,25 @@ describe("the pairing", () => {
     expect(next.door.devices.activeCount()).toBe(1);
   });
 
+  test("so does a question from before there was a device, whose body ends when the next pairing is open", async () => {
+    const { door } = openDoor(tempHome());
+    const { id, link, port } = await openPairing(door);
+    const phone = phoneAt(port);
+    await phone.pair(link);
+    expect((await phone.collect()).json).toEqual({ status: "waiting" });
+    await waitFor(() => door.connections.count(id) === 0, "the end of the first question");
+    const request = phone.prepare("POST", "/app/v1/pair/token", { body: { pairingId: id, reveal: phone.reveal } });
+    const rest = Promise.withResolvers<void>();
+    const answer = phone.deliver(request, { hold: { at: request.headBytes, until: rest.promise } });
+    await waitFor(() => door.connections.count(id) === 1, "the request");
+    expect(door.pairings.confirm(id, phone.digits()).ok).toBe(true);
+    const made = (await phone.collect()).json;
+    expect(made).toEqual({ status: "paired", deviceId: phone.deviceId });
+    await openPairing(door);
+    rest.resolve();
+    expect((await answer).json).toEqual(made);
+  });
+
   test("one that was cancelled is refused signed, also while its body still came, until the next one opens", async () => {
     const { door } = openDoor(tempHome());
     const { id, link, port } = await openPairing(door);

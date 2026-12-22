@@ -115,7 +115,9 @@ export function createAppServer(options: AppServerOptions): AppServer {
       };
     }
     const phone = services.pairings.phoneOf(id);
-    return phone && { ...phone, refusal: () => services.pairings.refusal(id) };
+    // Another request can make the device while the body of this one still comes. The id then stands for that, also when
+    // the pairing is not there any more.
+    return phone && { ...phone, refusal: () => (services.devices.byRequestId(id) ? undefined : services.pairings.refusal(id)) };
   }
 
   /** Everything that a request is answered with once its sender is known. `limit` is for its body out of the seal. */
