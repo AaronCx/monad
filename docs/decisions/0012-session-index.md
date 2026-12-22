@@ -60,4 +60,4 @@ and a search over what was said. None of this is in the log as such, and the log
   without its list of parts does that in every version tried, one with empty blocks in 3.53.0.
 - When the inner tables of FTS5 are damaged as tables, or its settings are, SQLite cannot remove them, and there is no
   search with that file. Nothing else is affected.
-- The routes for titles and for the search (`GET /app/v1/search`) are in `docs/architecture.md`.
+- There is no route for the search yet. The route for titles is in `docs/architecture.md`.
