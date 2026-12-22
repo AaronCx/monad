@@ -114,8 +114,8 @@ export class Reply {
    * URLSession closes a connection itself when a whole answer comes before its body is out, and other requests in line
    * for that connection are lost with it. So the connection stays when the body came whole.
    *
-   * It ends, and the answer says so, when the body did not come whole, behind one in chunks, because Bun takes trailers
-   * for the next request, and for a phone that was revoked.
+   * It ends, and the answer says so, when such a body did not come whole, when it came in chunks, because Bun takes
+   * trailers for the next request, and when the phone was revoked.
    */
   refuse(code: AppErrorCode, headers: Record<string, string> = {}): void {
     const { req, res, proven } = this;

@@ -275,7 +275,8 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
   `Retry-After` instead of its 401. A request whose proof fits never asks the limiter, so a flood cannot lock the phone
   out. The burst is audited once.
 - Revoking a device (`DELETE /v1/app/devices/:id`, or `DELETE /app/v1/device` by itself) drops its nonces, and at once
-  ends its streams and answers its requests in flight with a signed `device_revoked` ("A request in flight"). What it
+  ends its streams and answers its requests in flight with a signed `device_revoked`, one whose body still comes behind
+  that body ("A request in flight"). What it
   was sent before and has not read has five seconds more to go out. Then every connection is closed whose last request
   was its own, also where monadd is done with the answer: it cannot tell what of that the phone has read. One on which
   anybody else's request came since stays, because `tailscale serve` sends the requests of all down the same ones. One
@@ -285,7 +286,8 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
   computer), so nothing waits for that.
 - A stream checks its device again at every sign of life, so a revocation by any other way ends it within 15
   seconds, and from there on all is as above. A phone without an open stream keeps the connections it has: nothing tells
-  monadd of that revocation. It gets only refusals on them, and one ends behind the first body that is refused on it.
+  monadd of that revocation. It gets only refusals on them, and one ends behind the first body that is refused on it before it was
+  read.
 - A device holds at most 2 machine streams and 4 streams of sessions' logs (milestone 3a); one more is
   refused with 429 `too_many_streams`, and the open ones stay. In milestone 2 a fifth stream ended the oldest;
   the refusal keeps a flood of new streams from pushing out the ones a phone reads, and a phone that left
@@ -1079,8 +1081,8 @@ connections and none.
 
 It also measured the app's own code with a monadd that had just started again: 60 requests at once, half of them `POST`,
 12 starts, so 720 requests in a run (Bun 1.3.14). 17 and 21 were lost when monadd closed the connection behind each
-refused body, 0 to 11 when it kept that but sent the refusal early, and none in four runs with a first version of the
-refusal behind the body. For the version that is here, monadd's side sent 1,000 `POST` requests with `URLSession` on
+refused body, 0 to 11 when it kept that but sent the refusal early, and none in six runs with the refusal behind the
+body, as it is here. monadd's side also sent 1,000 `POST` requests with `URLSession` on
 macOS, 60 or 100 at once and half of them refused: 6 connections each time, and none lost. (Early: 7 to 15 connections,
 and 5 of 180 lost.)
 
@@ -1092,8 +1094,9 @@ the connection ends, because more is on its way. The app keeps to the limits its
 
 The answer is made when it goes out. A phone that this monadd revoked meanwhile hears `device_revoked` then, unless it
 named another door: from that it takes nothing but `door_changed` (step 5). The connection of a revoked phone ends
-behind the body in any case, and its answer says so. When the database cannot say whether it was revoked, it counts as
-revoked for that.
+behind such a body, and its answer says so. When the database cannot say whether it was revoked, it counts as revoked
+for that. A body that was taken and is refused by the second look of step 6, because another process revoked the phone
+meanwhile, does not end it: the phone gets only refusals there.
 
 The refusal of a body in chunks says it too, and its connection ends in the same way. Bun takes trailers behind the
 chunks for the next request and answers that with a 400 of its own, unsigned, which a proxy could hand to whoever asks
@@ -1121,7 +1124,9 @@ and 30 seconds at most, but nothing of the body is kept from there on.) Only the
 gets the answer of its route. When the door closes or monadd stops, its connection is closed without an answer and never
 with `device_revoked`: every phone with a request in flight would otherwise read, signed, that it was removed. When the
 last device is revoked, both are true, and the revocation comes first: its requests in flight get `device_revoked`, and
-the door closes once these answers are out.
+the door closes once these answers are out. Not so when app-keys.json was exchanged or lost and a pairing is opened with
+other keys: the phones of the old ones are revoked, the door closes at once, and a request whose body still comes gets no
+answer.
 
 ### An answer
 
@@ -1613,8 +1618,9 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
   change or add anything, use a request twice, or leave one event out of a stream that goes on.
 - **Who kept a request can make monadd work.** Its headers fit for as long as monadd knows the phone's keys, also those
   of a phone that was revoked. So monadd reads up to 2 MiB of a body that it refuses, for 30 seconds at most, and throws
-  them away, on eight connections of that phone at a time. That costs no memory. While he holds all eight, a refusal of
-  the phone itself goes out at once, and it can lose that and what is in line for its connection. Each refusal is also
+  them away, on eight connections of that phone at a time, and on eight more with a kept request of its pairing. That
+  costs no memory. While he holds the first eight, a refusal of the phone itself goes out at once, and it can lose that
+  and what is in line for its connection. Each refusal is also
   computed, about 0.1 ms on the development Mac (measured, without HTTP), and no limit counts those: a program that
   sends thousands a second keeps monadd's thread busy.
 - **A paired phone that asks for much and reads nothing.** monadd holds each answer until the phone took it, or took
@@ -1684,8 +1690,8 @@ line:
   whose connection ends with it does not run, also when both came in one piece. A revoked phone's connection ends there.
   One that stayed ends with a later revocation, when this monadd made it or a stream of the phone finds it out. A phone
   that sends on and reads none of its refusals loses it too.
-- A device that is revoked while the body of its request still comes gets `device_revoked`, also when that request was
-  refused for something else, but not in the place of `door_changed`, and nothing runs; a pairing that was cancelled
+- A device that this monadd revokes while the body of its request still comes gets `device_revoked`, also when that
+  request was refused for something else, but not in the place of `door_changed`, and nothing runs; a pairing that was cancelled
   then, with the next one open, gets `pairing_failed`.
 - A device that was revoked, and one with another login, that know an older door get `door_changed` first and then the
   refusal. A request that was refused for its login does not run afterwards with the right one.
