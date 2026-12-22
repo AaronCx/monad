@@ -629,6 +629,8 @@ can name one, and `SessionManager.setOptions` checks once more that the harness,
 ended: never during a turn, with a question held or asked, or with a queue that goes on by itself, and never a
 native session's, whose background commands live in monadd. The session stays live, its clients and watchers stay,
 and its next message starts the vendor again, only once the old one has exited, with its model and effort set again.
+A process that ended by itself between two messages, in a crash say, is replaced in the same way by the next message.
+One that ends while it is asked for a model has refused nothing: that turn fails, and says that the connection closed.
 
 **After a crash.** At start, before it serves anything, monadd makes every session that the last monadd left
 `running` or `waiting_for_permission` idle, with one `error` event that says so (`{"message", "interrupted": <the

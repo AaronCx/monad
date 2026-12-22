@@ -178,6 +178,8 @@ export interface SessionBackend {
    * Optional: absent means a backend that has nothing to choose.
    */
   useOptions?(options: RunOptions): void;
+  /** Whether its process is gone: the next prompt starts another backend. Absent for one without a process. */
+  readonly ended?: boolean;
   prompt(params: PromptRequest): Promise<PromptResponse>;
   cancel(): Promise<void>;
   close(): Promise<void>;
@@ -2071,6 +2073,9 @@ export class SessionManager {
   /** `runsOn` is what the turn that needs the backend runs on, which can have changed on the record since. */
   private async ensureBackend(id: SessionId, runsOn?: RunOptions): Promise<SessionBackend> {
     const session = this.ensureLive(id);
+    if (session.backend?.ended) {
+      await this.dropBackend(id); // It died between two prompts. A new one restores the vendor's session.
+    }
     if (session.backend) {
       return session.backend;
     }

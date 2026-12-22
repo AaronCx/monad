@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
-import { type BackendHooks, SessionManager, SessionOptionError, SessionStore } from "@aaroncx/engine";
+import { type BackendHooks, type SessionBackend, SessionManager, SessionOptionError, SessionStore } from "@aaroncx/engine";
 import { createBackendFactory, createClaudeBackend } from "../src/index.ts";
 
 /**
@@ -53,13 +53,19 @@ function logged(file: string): Logged[] {
 
 function setup(dir: string, store: SessionStore, ...flags: string[]) {
   const log = join(dir, "vendor.jsonl");
+  const start = createClaudeBackend({ command: [process.execPath, FIXTURE, `--log=${log}`, ...flags] });
+  const backends: SessionBackend[] = [];
   const manager = new SessionManager({
     store,
     idleEndMs: 0,
-    createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE, `--log=${log}`, ...flags] }),
+    createBackend: async (...args) => {
+      const backend = await start(...args);
+      backends.push(backend);
+      return backend;
+    },
   });
   cleanups.push(() => manager.shutdown());
-  return { manager, log };
+  return { manager, log, backends };
 }
 
 function fileStore(dir: string): SessionStore {
@@ -229,6 +235,50 @@ describe("Claude's model and effort", () => {
       ["while-it-runs", "sonnet"],
       ["as-it-starts", "opus"],
     ]);
+  }, 60_000);
+
+  test("a vendor whose process died is started again for the next message, and no model is blamed for it", async () => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager, log, backends } = setup(dir, store);
+    const { id } = await manager.create({ cwd: dir, model: "opus" });
+    const prompts = () => logged(log).filter((call) => call.method === "session/prompt") as Array<Logged & { text: string }>;
+    const dies = async () => {
+      process.kill(prompts().at(-1)?.pid as number, "SIGKILL");
+      while (!backends.at(-1)?.ended) {
+        await Bun.sleep(5);
+      }
+    };
+    await manager.prompt(id, say(id, "one"));
+    await dies();
+    manager.setOptions(id, { backend: "claude-acp", model: "sonnet" });
+    await manager.prompt(id, say(id, "two"));
+    await dies();
+    await manager.prompt(id, say(id, "three"));
+    expect(prompts().map(({ text, model }) => [text, model])).toEqual([
+      ["one", "opus"],
+      ["two", "sonnet"],
+      ["three", "sonnet"],
+    ]);
+    expect(new Set(prompts().map(({ pid }) => pid)).size).toBe(3);
+    // Each new process has the conversation of the last one.
+    expect(logged(log).filter((call) => call.method === "session/load")).toHaveLength(2);
+    expect(store.replay(id).filter(({ kind }) => kind === "error")).toEqual([]);
+  }, 60_000);
+
+  test("a vendor that dies as it is asked for a model is not said to have refused it", async () => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager } = setup(dir, store, "--exit-at-config=haiku");
+    const { id } = await manager.create({ cwd: dir, model: "opus" });
+    manager.setOptions(id, { backend: "claude-acp", model: "haiku" });
+    const failed = Promise.withResolvers<unknown>();
+    manager.watch(id, store.newestSeq(id), ({ kind, payload }) => {
+      if (kind === "error") failed.resolve(payload);
+    });
+    manager.submit(id, { promptId: "p1", text: "one" });
+    expect(await failed.promise).toEqual({ message: "ACP connection closed" });
+    expect(manager.queue(id)).toEqual({ held: false, prompts: [] });
   }, 60_000);
 
   test("a cancel while they are set again keeps the message from the vendor", async () => {

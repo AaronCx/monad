@@ -117,6 +117,7 @@
  * session/set_config_option refuses a value the option does not offer, and
  * answers with every option. --no-config-options leaves them out;
  * --ignore-config-values answers set_config_option and keeps the old value.
+ * --exit-at-config=<value> ends the process when it is asked for that value.
  * A prompt containing "fake-agent:switch-model=<model>" switches the
  * session's model on the vendor's own, as the adapter can after a refusal or
  * a model-list refresh, and says so with config_option_update.
@@ -892,6 +893,9 @@ const app = agent({ name: "fake-agent" })
     const { sessionId, configId } = ctx.params;
     const value = "value" in ctx.params ? ctx.params.value : undefined;
     log({ method: "session/set_config_option", sessionId, configId, value });
+    if (value !== undefined && value === flagValue("exit-at-config")) {
+      process.exit(3);
+    }
     const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
     const offered = configId === "model" ? models() : configId === "effort" ? efforts(config.model) : [];
     if (noConfigOptions || typeof value !== "string" || !offered.includes(value)) {

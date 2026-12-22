@@ -397,6 +397,10 @@ export class AcpClientBackend implements SessionBackend {
     return backend;
   }
 
+  get ended(): boolean {
+    return this.exited.signal.aborted;
+  }
+
   /** The vendor's initialize response, verbatim. */
   get initializeResponse(): InitializeResponse {
     return this.init;
@@ -559,6 +563,9 @@ export class AcpClientBackend implements SessionBackend {
             value,
           });
         } catch (error) {
+          if (!(error instanceof RequestError)) {
+            throw error; // No answer: its process ended, and another model would not help.
+          }
           throw new SessionOptionError(name, `the vendor refused ${name} "${value}": ${errorMessage(error)}`);
         }
         this.configOptions = response.configOptions ?? this.configOptions;
