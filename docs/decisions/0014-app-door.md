@@ -477,7 +477,7 @@ message included. The body is a strict `NewSession`: an extra field (a path, a c
 server) is refused. `projectId` absent or null is a plain chat in a new empty folder,
 `$MONAD_HOME/worktrees/chat/<session>` (under the worktrees root, where a native session's file tools may work and a
 session is untrusted). `backend` must be one the machine offers: `claude-acp`, or `native:<provider>/<model>` for
-each model `providers.json` names whose provider it configures, never with a base URL, so a phone never names an
+each model `providers.json` names and that could run (record 0016), never with a base URL, so a phone never names an
 address. `mode` is `interactive`, or `fix` together with `ownCopy` in a registered folder; anything else is
 `mode_refused`. A model or effort that the backend is known not to offer is refused before anything is made
 (`model_unavailable`, `effort_unavailable`); for Claude what it is known to offer is what it said when it last

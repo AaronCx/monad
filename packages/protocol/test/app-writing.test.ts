@@ -96,7 +96,7 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
     expect(QueueNewsSchema.safeParse({ sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: false, prompts: [{ id: "m1", queuedAt: "t" }] }).success).toBe(true);
   });
 
-  test("the examples of harness-v1, which the app's own tests read too", () => {
+  test("the examples of harness-v1, which the app's own tests are to read too", () => {
     const { examples } = JSON.parse(readFileSync(new URL("../src/machine-examples.json", import.meta.url), "utf8")) as {
       examples: Array<{ name: string; answer: unknown }>;
     };

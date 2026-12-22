@@ -59,7 +59,8 @@ beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "monad-cli-harness-"));
   const home = join(root, "home");
   mkdirSync(home, { mode: 0o700 });
-  writeFileSync(join(home, "providers.json"), "{", { mode: 0o600 });
+  // A base URL is missing for the first, and the second is spelled wrong.
+  writeFileSync(join(home, "providers.json"), JSON.stringify({ models: { "openai-compatible/qwen": {}, "opanai/gpt-x": {} } }), { mode: 0o600 });
   daemon = await bootDaemon(home, { MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --auth-status=authenticated` });
 });
 afterAll(async () => {
@@ -81,14 +82,17 @@ async function monad(...args: string[]) {
 }
 
 test("the command itself", async () => {
+  const file = join(daemon.home, "providers.json");
   expect(await monad("harness")).toEqual({
     code: 0,
     stdout: [
-      "HARNESS      BACKEND     STATE          VERSION",
-      "Claude Code  claude-acp  ready",
-      "monad        native      not installed",
+      "HARNESS      BACKEND                        STATE          VERSION",
+      "Claude Code  claude-acp                     ready",
+      "monad        native:openai-compatible/qwen  not installed",
+      "monad        native                         not installed",
       "",
-      `monad: ${join(daemon.home, "providers.json")} is not valid JSON`,
+      `monad: native:openai-compatible needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file}`,
+      `monad: 1 of the names under "models" in ${file} cannot be used. A name is "<provider>/<model>", without an address, and the providers are openai-compatible, anthropic, openai`,
       "",
     ].join("\n"),
     stderr: "",

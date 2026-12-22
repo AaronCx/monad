@@ -46,9 +46,9 @@ PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native a
 sessions work without the Claude adapter.
 
 Run `monad harness` to see what sessions can run on here: Claude Code, and each model that
-`~/.monad/providers.json` sets up for monad's [own loop](#the-native-loop). It says whether Claude Code
-is installed and signed in and whether a local model server listens, and prints the command or the
-reason for what is missing. It starts Claude Code to ask, and costs no model request.
+`~/.monad/providers.json` names for monad's [own loop](#the-native-loop). It says whether Claude Code
+is installed and signed in, whether a model has the key or address it needs and whether a local model
+server listens, and prints the command or the reason for what is missing. It starts Claude Code to ask, and costs no model request.
 
 ## Start a coding session
 

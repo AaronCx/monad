@@ -1,5 +1,5 @@
 {
-  "note": "Answers of GET /app/v1/machine from a monadd with harness-v1 (decision record 0016), for the tests of both sides: monadd's test builds each list of backends from the states it is named after, and the app reads the whole answer. Model lists are short on purpose.",
+  "note": "Answers of GET /app/v1/machine from a monadd with harness-v1 (decision record 0016), for the tests of both sides: monadd's test builds each list of backends from the states it is named after, and the app's are to read the whole answer. Model lists are short on purpose.",
   "examples": [
     {
       "name": "Claude is ready, and monad's own loop has no model",
@@ -88,6 +88,46 @@
             "state": "not_installed",
             "harness": { "id": "monad", "name": "monad" },
             "hint": "monad cannot read its providers.json. On the computer run: monad harness"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a model without its key and a name that is none, beside a model that works",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "linux",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341"
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }]
+          },
+          {
+            "id": "native:openai/gpt-x",
+            "name": "gpt-x",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "monad cannot use this model as it is set up. On the computer run: monad harness"
+          },
+          {
+            "id": "native",
+            "name": "monad",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "providers.json names a model in a way that monad does not know. On the computer run: monad harness"
           }
         ]
       }

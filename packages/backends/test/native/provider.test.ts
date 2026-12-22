@@ -9,6 +9,7 @@ import {
   idBaseUrlRefusal,
   isListening,
   loadProvidersConfig,
+  type NativeSetup,
   type NativeSpec,
   nativeSetup,
   providerErrorText,
@@ -44,6 +45,8 @@ afterEach(async () => {
 });
 
 describe("the native backends a phone may start (decision record 0014)", () => {
+  const usable = (setup: NativeSetup) => setup.models.flatMap(({ id, wrong }) => (wrong ? [] : [id]));
+
   test("each model providers.json names whose provider it configures, by an id without a base URL", () => {
     write({
       providers: { "openai-compatible": { baseURL: "http://127.0.0.1:8080/v1" } },
@@ -51,15 +54,13 @@ describe("the native backends a phone may start (decision record 0014)", () => {
         "openai-compatible/qwen": { contextWindow: 32_768 },
         "openai-compatible/x@http://192.0.2.1/v1": {},
         "anthropic/claude-x": {},
-        "bogus/m": {},
-        "no-slash": {},
       },
     });
     const models = [{ id: "native:openai-compatible/qwen", model: "qwen" }];
     const localServer = "http://127.0.0.1:8080/v1";
-    expect(nativeSetup(env)).toEqual({ models, localServer });
+    expect(usable(nativeSetup(env))).toEqual(["native:openai-compatible/qwen"]);
     // A key in the environment configures its provider.
-    expect(nativeSetup({ ...env, ANTHROPIC_API_KEY: "sk-test" }).models.map(({ id }) => id)).toEqual([
+    expect(usable(nativeSetup({ ...env, ANTHROPIC_API_KEY: "sk-test" }))).toEqual([
       "native:openai-compatible/qwen",
       "native:anthropic/claude-x",
     ]);
@@ -72,15 +73,64 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       });
       expect(nativeSetup(env)).toEqual({ models, localServer });
     }
-    // None without the file, and none with one that cannot be read, which says why.
+  });
+
+  test("why nothing runs: the file cannot be read, names no model, or names one in a way that is none", () => {
     write("{");
-    expect(nativeSetup(env)).toEqual({ models: [], problem: `${file()} is not valid JSON` });
+    const unread = "monad cannot read its providers.json. On the computer run: monad harness";
+    expect(nativeSetup(env)).toEqual({ models: [], wrong: { hint: unread, detail: `${file()} is not valid JSON` } });
     write({ providers: { openai: { apikey: SECRET } } });
-    const { models: none, problem } = nativeSetup(env);
-    expect([none, problem]).toEqual([[], expect.stringContaining("providers.openai (unrecognized_keys)")]);
-    expect(problem).not.toContain(SECRET);
+    const { models, wrong } = nativeSetup(env);
+    expect([models, wrong?.detail]).toEqual([[], expect.stringContaining("providers.openai (unrecognized_keys)")]);
+    expect(wrong?.detail).not.toContain(SECRET);
+
+    const form = '"<provider>/<model>", without an address, and the providers are openai-compatible, anthropic, openai';
+    const nothing = {
+      hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
+      detail: `no model is set up for monad's own loop. Name one under "models" in ${file()}: ${form}`,
+    };
+    write({ providers: { openai: { apiKey: SECRET } } });
+    expect(nativeSetup(env)).toEqual({ models: [], wrong: nothing });
     rmSync(file());
-    expect(nativeSetup(env)).toEqual({ models: [] });
+    expect(nativeSetup(env)).toEqual({ models: [], wrong: nothing });
+
+    // Beside a good one too. The names themselves are not said: a key can be in the wrong place.
+    write({
+      providers: { openai: { apiKey: SECRET } },
+      models: { "openai/gpt-x": {}, "opanai/gpt-y": {}, [SECRET]: {}, "openai-compatible/x@http://192.0.2.1/v1": {} },
+    });
+    expect(nativeSetup(env)).toEqual({
+      models: [{ id: "native:openai/gpt-x", model: "gpt-x" }],
+      wrong: {
+        hint: "providers.json names a model in a way that monad does not know. On the computer run: monad harness",
+        detail: `3 of the names under "models" in ${file()} cannot be used. A name is ${form}`,
+      },
+    });
+  });
+
+  test("a model that is named and cannot run stays, with the reason that a session's start would give", () => {
+    const hint = "monad cannot use this model as it is set up. On the computer run: monad harness";
+    const cases: Array<[string, unknown, string]> = [
+      ["openai-compatible/qwen", {}, `needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file()}`],
+      ["openai/gpt-x", {}, `needs an API key: set OPENAI_API_KEY in the environment monadd was started from, or add providers.openai.apiKey to ${file()}`],
+      ["anthropic/claude-x", { anthropic: { apiKey: " " } }, "needs an API key: set ANTHROPIC_API_KEY"],
+      ["anthropic/claude-x", { anthropic: { apiKey: `sk-ant-oat01-${SECRET}` } }, "subscription token"],
+      ["openai/gpt-x", { openai: { apiKey: SECRET, baseURL: "http://192.0.2.1/v1" } }, "over plain http"],
+    ];
+    for (const [name, providers, why] of cases) {
+      // Beside one that works.
+      write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" }, ...(providers as object) }, models: { "openai-compatible/good": {}, [name]: {} } });
+      if (name === "openai-compatible/qwen") {
+        write({ models: { [name]: {} } });
+      }
+      const { models, wrong } = nativeSetup(env);
+      const last = models.at(-1);
+      expect(last).toEqual({ id: `native:${name}`, model: name.split("/")[1] as string, wrong: { hint, detail: expect.stringContaining(why) } });
+      expect(last?.wrong?.detail).not.toContain(SECRET);
+      expect(thrown(() => buildNativeModel(spec(name), loadProvidersConfig(env), env, { idBaseUrl: "any" }))).toBe(last?.wrong?.detail as string);
+      expect(wrong).toBeUndefined();
+      expect(usable({ models })).toEqual(name === "openai-compatible/qwen" ? [] : ["native:openai-compatible/good"]);
+    }
   });
 
   test("a server on another computer is not one that monad looks for", () => {

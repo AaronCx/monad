@@ -299,6 +299,9 @@ export class AppWriting {
     const model = body.model ?? undefined;
     const effort = body.effort ?? undefined;
     if (spec.kind === "native") {
+      if (offer.models === undefined) {
+        return "backend_unavailable"; // As providers.json is now, no session could run on it.
+      }
       if (model !== undefined && model !== spec.model) {
         return "model_unavailable";
       }

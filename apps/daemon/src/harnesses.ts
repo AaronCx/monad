@@ -11,26 +11,22 @@ import { type HarnessEntry, type MachineBackend, parseBackendId } from "@aaroncx
 export function harnessList(claude: HarnessLook, native: NativeSetup, server?: HarnessLook): HarnessEntry[] {
   const { id, name } = HARNESSES["claude-acp"];
   const loop: MachineBackend["harness"] = { ...HARNESSES.native };
-  const first: HarnessEntry = { id: "claude-acp", name: "Claude", harness: { id, name }, ...claude };
-  if (native.models.length === 0) {
-    // No session can name this id, so a start on it is refused like one on a backend that does not exist.
-    const nothing: HarnessEntry = { id: "native", name: HARNESSES.native.name, harness: loop, state: "not_installed" };
-    const { problem } = native;
-    return [
-      first,
-      problem === undefined
-        ? { ...nothing, hint: "No model is set up for monad's own loop on this computer. Name one in providers.json." }
-        : { ...nothing, hint: "monad cannot read its providers.json. On the computer run: monad harness", detail: problem },
-    ];
+  const list: HarnessEntry[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
+  for (const { id, model, wrong } of native.models) {
+    if (wrong) {
+      // Without `models`, so that it is offered to nobody.
+      list.push({ id, name: model, harness: loop, state: "not_installed", ...wrong });
+      continue;
+    }
+    const spec = parseBackendId(id);
+    const look = server && spec?.kind === "native" && spec.provider === "openai-compatible" ? server : { state: "ready" as const };
+    list.push({ id, name: model, harness: loop, models: [{ id: model, name: model }], ...look });
   }
-  return [
-    first,
-    ...native.models.map(({ id, model }): HarnessEntry => {
-      const spec = parseBackendId(id);
-      const look = server && spec?.kind === "native" && spec.provider === "openai-compatible" ? server : { state: "ready" as const };
-      return { id, name: model, harness: loop, models: [{ id: model, name: model }], ...look };
-    }),
-  ];
+  if (native.wrong) {
+    // No session can name this id, so a start on it is refused like one on a backend that does not exist.
+    list.push({ id: "native", name: HARNESSES.native.name, harness: loop, state: "not_installed", ...native.wrong });
+  }
+  return list;
 }
 
 /**

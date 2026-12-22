@@ -51,15 +51,21 @@ version is its version.
 | `ready` | Signed in, or needs no login | The model is in `providers.json`, and the server, where it is on this computer, listens | yes |
 | `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet | yes |
 | `not_signed_in` | It says so | never | no |
-| `not_installed` | The pinned version is not there, or no Node.js for it | No model is set up, or `providers.json` cannot be used | no |
+| `not_installed` | The pinned version is not there, or no Node.js for it | The model has no key or no address, or none that monad sends it to; no model is named, or in a way that is none; `providers.json` cannot be used | no |
 | `unreachable` | It does not start, or ends before it answers | Nothing listens at the server's address on this computer | no |
+
+**Each model that `providers.json` names is in the list,** also one that cannot run. A session's own start judges that, so
+the reason is the same: a missing key or address, a subscription's token, a key that would go out in the clear, a proxy in
+between. Such an entry has no `models`, so no session is offered it. A name that is not `<provider>/<model>`, a misspelled
+provider's among them, is only counted, in an entry with the id `native`: somebody may have put a key there.
 
 A word of the vendor's that monad does not know is `unknown`, and an app takes a state that it does not know for one that
 cannot be chosen.
 
 **The state is advice.** monadd never refuses a start because of it. It can be five minutes old, the person may have signed
 in since, and a start that fails says itself what is wrong. What monadd does refuse is a backend that is not in the list,
-and `native`, the id of the loop's entry while no model is set up: it names nothing that could run.
+`native`, which names nothing that could run, and a model of the loop that cannot run as `providers.json` is at that
+moment: that is read for each request, so it is never old.
 
 ## How it is asked
 
@@ -99,7 +105,8 @@ Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, be
 
 All three are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
 takes the first entry it can use. The phone sends nothing new. Whole answers are in
-`packages/protocol/src/machine-examples.json`, which monadd's tests build and the app's tests read.
+`packages/protocol/src/machine-examples.json`, which monadd's tests build. The app's
+tests are to read them too, with the app's own pull request for this list; until then nothing there does.
 
 `GET /v1/harness`, on the master listener, answers `{"backends":[...]}` after a new look: the same entries with `detail`.
 
@@ -128,7 +135,8 @@ takes the first entry it can use. The phone sends nothing new. Whole answers are
 
 `packages/backends/test/harness.test.ts` (every state from a fake adapter; no account, path or address in a hint; the
 environment and the folder it starts in; an end while it is asked), `vendor-harness.test.ts` (the pinned program),
-`native/factory.test.ts` and `native/provider.test.ts` (an id without a row, the loop's models and its server),
+`native/factory.test.ts` and `native/provider.test.ts` (an id without a row, the loop's models, each reason why one cannot
+run, and its server),
 `packages/protocol/test/app-writing.test.ts` (the examples), `apps/daemon/test/harnesses.test.ts` (the examples as monadd
 makes them, what is kept and for how long), `harnesses-monadd.test.ts` (a real monadd and a phone: what is said to whom, and
 the log), `apps/cli/test/harness.test.ts`.

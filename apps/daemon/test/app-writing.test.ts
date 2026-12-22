@@ -123,7 +123,12 @@ function open(root: string, s?: Pick<Setup, "backends" | "gate">): Setup {
     manager,
     store,
     env,
-    harnesses: () => harnessList({ state: "unknown" }, { models: [{ id: "native:openai-compatible/qwen", model: "qwen" }] }),
+    harnesses: () => harnessList({ state: "unknown" }, {
+        models: [
+          { id: "native:openai-compatible/qwen", model: "qwen" },
+          { id: "native:openai/no-key", model: "no-key", wrong: { hint: "", detail: "" } },
+        ],
+      }),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,
@@ -242,6 +247,8 @@ describe("starting a session", () => {
       [{ mode: "plan" }, 400, "mode_refused"],
       [{ backend: "native:openai-compatible/qwen@http://127.0.0.1:9/v1" }, 400, "backend_unavailable"],
       [{ backend: "native:openai-compatible/llama" }, 400, "backend_unavailable"],
+      // Named in providers.json, but no session could run on it.
+      [{ backend: "native:openai/no-key" }, 400, "backend_unavailable"],
       [{ backend: "codex-acp" }, 400, "backend_unavailable"],
       [{ backend: "native:openai-compatible/qwen", model: "llama" }, 400, "model_unavailable"],
       [{ backend: "native:openai-compatible/qwen", effort: "high" }, 400, "effort_unavailable"],

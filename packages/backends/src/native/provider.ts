@@ -152,50 +152,72 @@ export function providersNotes(env: Env): string[] {
   return [...new Set(notes)].map((note) => `${providersPath(env)}: ${note}`);
 }
 
+/** Why nothing runs: a sentence for a phone, and for the person at the computer the words with the path. */
+interface Wrong {
+  hint: string;
+  detail: string;
+}
+
 /** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
 export interface NativeSetup {
-  models: Array<{ id: string; model: string }>;
+  /** The models that providers.json names, with what is wrong where no session could run on one. */
+  models: Array<{ id: string; model: string; wrong?: Wrong }>;
   /** The base URL of the openai-compatible models, where that server is on this computer. */
   localServer?: string;
-  /** Why providers.json cannot be used. It says where the file is, and quotes nothing of it. */
-  problem?: string;
+  /** What is wrong with the file: it names no model, or one in no way that monad knows, or it cannot be used. */
+  wrong?: Wrong;
 }
 
 /**
  * The native backends a phone may start a session with (decision record 0014): each model that providers.json
- * names whose provider it configures (openai-compatible with a base URL, the others with a key here or in the
- * environment), by an id without a base URL, so the requests go where the file says. A phone never names an
- * address. Unreadable or missing file: none.
+ * names, by an id without a base URL, so the requests go where the file says. A phone never names an address. A
+ * session's own start says whether one can run: it needs a base URL or a key, here or in the environment. A name that
+ * is none is only counted: somebody may have put a key there.
  */
 export function nativeSetup(env: Env): NativeSetup {
+  const path = providersPath(env);
+  const look = "On the computer run: monad harness";
   let config: ProvidersConfig;
   try {
     config = loadProvidersConfig(env);
   } catch (error) {
-    return { models: [], problem: (error as Error).message };
+    return { models: [], wrong: { hint: `monad cannot read its providers.json. ${look}`, detail: (error as Error).message } };
   }
-  const found: NativeSetup["models"] = [];
-  for (const key of Object.keys(config.models ?? {})) {
-    const slash = key.indexOf("/");
-    const provider = NativeProviderSchema.safeParse(key.slice(0, slash)).data;
-    if (slash === -1 || provider === undefined) {
-      continue;
-    }
-    const id = `native:${key}`;
+  const names = Object.keys(config.models ?? {});
+  const models = names.flatMap((name): NativeSetup["models"] => {
+    const id = `native:${name}`;
     const spec = parseBackendId(id);
     if (spec?.kind !== "native" || spec.baseURL !== undefined) {
-      continue;
+      return [];
     }
-    const configured =
-      provider === "openai-compatible"
-        ? config.providers?.["openai-compatible"]?.baseURL !== undefined
-        : keysOf(provider, config, env).length > 0;
-    if (configured) {
-      found.push({ id, model: spec.model });
+    try {
+      buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
+      return [{ id, model: spec.model }];
+    } catch (error) {
+      const wrong = { hint: `monad cannot use this model as it is set up. ${look}`, detail: (error as Error).message };
+      return [{ id, model: spec.model, wrong }];
     }
-  }
+  });
+  const form = `"<provider>/<model>", without an address, and the providers are ${NATIVE_PROVIDERS.join(", ")}`;
+  const unnamed = names.length - models.length;
+  const wrong =
+    names.length === 0
+      ? {
+          hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
+          detail: `no model is set up for monad's own loop. Name one under "models" in ${path}: ${form}`,
+        }
+      : unnamed > 0
+        ? {
+            hint: `providers.json names a model in a way that monad does not know. ${look}`,
+            detail: `${unnamed} of the names under "models" in ${path} cannot be used. A name is ${form}`,
+          }
+        : undefined;
   const server = config.providers?.["openai-compatible"]?.baseURL;
-  return { models: found, ...(server !== undefined && isLoopbackUrl(server) ? { localServer: server } : {}) };
+  return {
+    models,
+    ...(server !== undefined && isLoopbackUrl(server) ? { localServer: server } : {}),
+    ...(wrong ? { wrong } : {}),
+  };
 }
 
 /** A server on this computer takes or refuses a connection at once; Windows tries for 2 s before it says so. */

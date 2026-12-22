@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AcpHarness, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
-import type { NativeSetup } from "@aaroncx/backends/native";
+import { type NativeSetup, nativeSetup } from "@aaroncx/backends/native";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { type MachineResponse, MachineResponseSchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -22,6 +22,7 @@ const QWEN = { id: "native:openai-compatible/qwen", model: "qwen" };
 const GPT = { id: "native:openai/gpt-x", model: "gpt-x" };
 const localServer = "http://127.0.0.1:8080/v1";
 const LOCAL: NativeSetup = { models: [QWEN], localServer };
+const NONE: NativeSetup = { models: [], wrong: { hint: "", detail: "" } };
 
 /** What monad says of Claude Code when its program gives this answer, or is not there. */
 function claude(answer: string | Error): Promise<HarnessLook> {
@@ -70,8 +71,18 @@ describe("what a phone gets", () => {
 
   test("the shared examples are what monadd answers, and nothing in it is for this computer alone", async () => {
     const missing = new Error(`no program at ${dir}`);
+    const file = join(dir, "providers.json");
+    const from = (content: string) => {
+      writeFileSync(file, content, { mode: 0o600 });
+      return nativeSetup({ MONAD_HOME: dir });
+    };
     const made: Record<string, Parameters<typeof harnessList>> = {
-      "Claude is ready, and monad's own loop has no model": [await claude("authenticated"), { models: [] }],
+      "Claude is ready, and monad's own loop has no model": [await claude("authenticated"), from("{}")],
+      "a model without its key and a name that is none, beside a model that works": [
+        await claude("authenticated"),
+        from(JSON.stringify({ providers: { "openai-compatible": { baseURL: localServer } }, models: { "openai-compatible/qwen": {}, "openai/gpt-x": {}, "gpt-y": {} } })),
+        { state: "ready" },
+      ],
       "Claude is not signed in, and one of two models has a server that does not answer": [
         await claude("unauthenticated"),
         { models: [QWEN, GPT], localServer },
@@ -79,7 +90,7 @@ describe("what a phone gets", () => {
       ],
       "Claude is not installed, and providers.json cannot be used": [
         await claude(missing),
-        { models: [], problem: `${join(dir, "providers.json")} is not valid JSON` },
+        from("{"),
       ],
       "Claude Code does not start": [await claude("ends"), LOCAL, { state: "ready" }],
       "nothing is known yet, as in the first answer after monadd started": [{ state: "unknown" }, LOCAL, { state: "unknown" }],
@@ -118,9 +129,14 @@ describe("what a phone gets", () => {
         }
       }
       // While the person at the computer is told where and what.
-      expect(harnessList(...(made["Claude is not installed, and providers.json cannot be used"] as Parameters<typeof harnessList>)).map(({ detail }) => detail)).toEqual([
-        missing.message,
-        `${join(dir, "providers.json")} is not valid JSON`,
+      const details = (name: string) => harnessList(...(made[name] as Parameters<typeof harnessList>)).map(({ detail }) => detail);
+      expect(details("Claude is not installed, and providers.json cannot be used")).toEqual([missing.message, `${file} is not valid JSON`]);
+      expect(details("Claude is ready, and monad's own loop has no model")).toEqual([undefined, expect.stringContaining(file)]);
+      expect(details("a model without its key and a name that is none, beside a model that works")).toEqual([
+        undefined,
+        undefined,
+        expect.stringContaining(`providers.openai.apiKey to ${file}`),
+        expect.stringContaining(`1 of the names under "models" in ${file}`),
       ]);
     } finally {
       await door.close();
@@ -148,7 +164,7 @@ describe("what was seen is kept", () => {
 
   test("a request is answered at once with what is known, and one look runs at a time", async () => {
     const { look, begun, end } = looks();
-    const harnesses = new Harnesses({ lookAtClaude: look, native: () => ({ models: [] }), isListening: async () => true });
+    const harnesses = new Harnesses({ lookAtClaude: look, native: () => NONE, isListening: async () => true });
     expect([states(harnesses), states(harnesses)]).toEqual([
       ["unknown", "not_installed"],
       ["unknown", "not_installed"],
@@ -178,7 +194,7 @@ describe("what was seen is kept", () => {
 
   test("the computer's own person gets a new look, which phones see too", async () => {
     const { look, begun, end } = looks();
-    const harnesses = new Harnesses({ lookAtClaude: look, native: () => ({ models: [] }), isListening: async () => true });
+    const harnesses = new Harnesses({ lookAtClaude: look, native: () => NONE, isListening: async () => true });
     harnesses.list();
     await end({ state: "not_signed_in" });
     const looking = harnesses.look();
@@ -216,7 +232,7 @@ describe("what was seen is kept", () => {
     // One on another computer is never asked, and none without a model for it.
     native = { models: [QWEN] };
     expect(states(harnesses)).toEqual(["ready", "ready"]);
-    native = { models: [], localServer };
+    native = { ...NONE, localServer };
     expect(states(harnesses)).toEqual(["ready", "not_installed"]);
     expect(asked).toEqual([localServer, localServer, other]);
   });
@@ -232,7 +248,7 @@ describe("what was seen is kept", () => {
             resolve({ state: "unknown" });
           });
         }),
-      native: () => ({ models: [] }),
+      native: () => NONE,
       isListening: async () => true,
     });
     harnesses.list();

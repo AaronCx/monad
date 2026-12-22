@@ -101,7 +101,9 @@ async function setup() {
     manager,
     store,
     env,
-    harnesses: () => harnessList({ state: "ready" }, { models: native }),
+    // One that monad cannot use as it is set up is offered to no session.
+    harnesses: () =>
+      harnessList({ state: "ready" }, { models: [...native, { id: `${LOCAL}/broken`, model: "broken", wrong: { hint: "", detail: "" } }] }),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,
@@ -345,6 +347,7 @@ describe("no change", () => {
       [claude, { model: "haiku", effort: "low" }, "effort_unavailable"],
       // Of another provider, whose server would get the conversation.
       [native, { model: "gpt" }, "model_unavailable"],
+      [native, { model: "broken" }, "model_unavailable"],
       [native, { model: "openai/gpt" }, "model_unavailable"],
       [native, { model: "qwen@http://127.0.0.1:9/v1" }, "model_unavailable"],
       [native, { model: "opus" }, "model_unavailable"],
