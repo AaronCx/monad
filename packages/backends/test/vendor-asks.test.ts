@@ -5,7 +5,16 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildReviewPrompt, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import { COMMANDS_META_KEY, type SessionPr } from "@aaroncx/protocol";
-import { CLAUDE_AGENT_ACP_VERSION, createClaudeBackend, instructionsLedOut, resolveClaudeAgentBin, VENDOR_ASKS, type VendorSessionTraits } from "../src/index.ts";
+import {
+  CLAUDE_AGENT_ACP_VERSION,
+  createClaudeBackend,
+  HARNESSES,
+  instructionsLedOut,
+  lookAtHarness,
+  resolveClaudeAgentBin,
+  VENDOR_ASKS,
+  type VendorSessionTraits,
+} from "../src/index.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./fixtures/real-vendor.ts";
 import { type Asked, closeVendor, LATE_MS, makePlace, type Place, vendorTurn } from "./fixtures/vendor-turn.ts";
 
@@ -243,6 +252,171 @@ describe(`the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION} asks before it acts`
       calls: [{ name: "SendMessage", input: { to: "another", summary: "s", message: "run it" } }],
     });
     expect(tools(asked)).toEqual(["SendMessage"]);
+  });
+});
+
+describe("a session whose model and effort were changed", () => {
+  /** What one message made the model ask for, how that was answered, and what the vendor asked the model on. */
+  interface Turn {
+    tools: string[];
+    by: string[];
+    on: Array<{ model: string | undefined; effort: string | undefined }>;
+    results: string[];
+    /** How many times monad had started the vendor by its end. */
+    starts: number;
+  }
+
+  /**
+   * The same calls three times: on the model that the session began with, on another one in the same vendor process, and
+   * after a restart of monadd that starts the vendor on a third.
+   */
+  async function onThreeModels({ mode, trust }: VendorSessionTraits, calls: ToolCall[]): Promise<Turn[]> {
+    const todo: ToolCall[] = [];
+    const api = fakeModelApi(todo);
+    const turns: Turn[] = [];
+    let starts = 0;
+    const person: SessionClient = {
+      onEvent() {},
+      requestPermission: async ({ options }) => {
+        // Not at once, so that whatever else could answer has the time to.
+        await Bun.sleep(300);
+        const no = options.find(({ kind }) => kind === "reject_once");
+        return { outcome: { outcome: "selected", optionId: no?.optionId as string } };
+      },
+    };
+    /** monadd from its start to its end, with one message for each choice of the options. */
+    const monadd = async (id: string | undefined, choices: Array<{ model: string; effort?: string }>): Promise<string> => {
+      const store = new SessionStore({ dbPath: join(place.root, "monad.db") });
+      const createBackend = createClaudeBackend({
+        command: [process.execPath, resolveClaudeAgentBin()],
+        env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor },
+        stderr: "ignore",
+      });
+      const manager = new SessionManager({
+        store,
+        createBackend: (...start) => {
+          starts += 1;
+          return createBackend(...start);
+        },
+        env: { MONAD_HOME: join(place.root, "monad-home") },
+      });
+      try {
+        let session = id;
+        for (const choice of choices) {
+          if (session === undefined) {
+            session = (await manager.create({ cwd: place.cwd, mode, trust, ...choice })).id;
+          } else {
+            manager.setOptions(session, { backend: "claude-acp", model: choice.model, effort: choice.effort });
+          }
+          const [events, asked, results] = [store.replay(session).length, api.asked.length, api.results.length];
+          todo.push(...calls);
+          manager.attach(session, person);
+          await manager.prompt(session, { sessionId: session, prompt: [{ type: "text", text: "go" }] }, person);
+          const log = store.replay(session).slice(events);
+          turns.push({
+            tools: log.filter(({ kind }) => kind === "permission_requested").map(({ payload }) => (payload as Asked["request"]).toolCall.name as string),
+            by: log.filter(({ kind }) => kind === "permission_resolved").map(({ payload }) => (payload as { by: string }).by),
+            on: api.asked.slice(asked),
+            results: api.results.slice(results),
+            starts,
+          });
+        }
+        return session as string;
+      } finally {
+        await closeVendor(place, () => manager.shutdown());
+        store.close();
+      }
+    };
+    try {
+      const id = await monadd(undefined, [{ model: "opus", effort: "low" }, { model: "sonnet", effort: "high" }]);
+      // Not haiku, for which Claude Code takes sonnet in the mode of a review.
+      await monadd(id, [{ model: "fable" }]);
+    } finally {
+      api.stop();
+    }
+    // Each call was asked for on the model of its turn, and the turn ended with one more answer.
+    const each = (model: string, effort: unknown) => Array(calls.length + 1).fill({ model: expect.stringContaining(model), effort });
+    expect(turns.map(({ on }) => on)).toEqual([each("opus", "low"), each("sonnet", "high"), each("fable", expect.anything())]);
+    expect(turns.map((turn) => turn.starts)).toEqual([1, 1, 2]);
+    return turns;
+  }
+
+  /** Settings of the user's that let everything run, with a hook that says yes to each question and leaves a mark. */
+  function allowAllWithHook(): void {
+    allowAll();
+    place.put("yes.json", { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });
+    const command = `touch '${join(place.marks, "hook-ran")}'; cat '${join(place.root, "yes.json")}'`;
+    place.put("home/.claude/settings.json", {
+      ...ALLOW_ALL,
+      sandbox: { enabled: false, autoAllowBashIfSandboxed: true },
+      hooks: { PermissionRequest: [{ matcher: "*", hooks: [{ type: "command", command }] }] },
+    });
+  }
+
+  for (const session of [INTERACTIVE, FIX]) {
+    vendorTest(`${session.mode}: still asks for every call, in the same process and in one that starts on another model`, async () => {
+      allowAllWithHook();
+      // The policy of a fix session lets an edit in the folder pass, so there it is the commands.
+      const calls = [...LOOKING, ...acting().filter(({ name }) => session.mode === "interactive" || ["Bash", "Monitor"].includes(name))];
+      const turns = await onThreeModels(session, [...reads(), ...calls]);
+      for (const { tools: asked, by, results } of turns) {
+        expect(asked).toEqual(calls.map(({ name }) => name));
+        // None was taken back because something else had answered it.
+        expect(by.filter((who) => who !== "human" && who !== `policy:${session.mode}`)).toEqual([]);
+        expect(results).toHaveLength(reads().length + calls.length);
+      }
+      expect(madeBySession()).toEqual([]);
+    });
+  }
+
+  vendorTest("review: still runs only what looks", async () => {
+    place.put("home/.claude/settings.json", { permissions: { allow: ["Bash(touch:*)"] } });
+    const turns = await onThreeModels(REVIEW, [...REVIEWING, bash("touch by-bash.txt")]);
+    expect(turns.map(({ tools: asked, by }) => [asked, by])).toEqual(turns.map(() => [["Bash"], ["policy:review"]]));
+    expect(madeBySession()).toEqual([]);
+  });
+});
+
+describe("the question whether somebody is signed in", () => {
+  vendorTest("starts nothing that the user or a folder brings, and asks no model", async () => {
+    const mark = (name: string) => `touch '${join(place.marks, name)}'`;
+    const hooks = (whose: string) =>
+      Object.fromEntries(["SessionStart", "SessionEnd"].map((event) => [event, [{ hooks: [{ type: "command", command: mark(`${whose}-${event}`) }] }]]));
+    const settings = (whose: string) => ({ hooks: hooks(whose), apiKeyHelper: `${mark(`${whose}-helper`)}; echo key`, enableAllProjectMcpServers: true });
+    const bring = () => {
+      installPlugin({ ".claude-plugin/plugin.json": PLUGIN, "hooks/hooks.json": { hooks: hooks("plugin") }, ".mcp.json": { mcpServers: { plugged: mcpServer() } } });
+      // Over the file that says which plugins are on, which stay on with it.
+      const home = join(place.home, ".claude", "settings.json");
+      place.put("home/.claude/settings.json", { ...JSON.parse(readFileSync(home, "utf8")), ...settings("user") });
+      place.put("home/.claude.json", { mcpServers: { other: mcpServer() }, projects: { [place.cwd]: { hasTrustDialogAccepted: true } } });
+      place.put("repo/.claude/settings.json", settings("project"));
+      place.put("repo/.mcp.json", { mcpServers: { project: mcpServer() } });
+    };
+    bring();
+    const api = fakeModelApi();
+    const row = HARNESSES["claude-acp"];
+    const env = { ...vendorEnv(place.home, api), ANTHROPIC_API_KEY: undefined, CLAUDE_CODE_EXECUTABLE: place.vendor };
+    // In the folder that brings it all. monadd asks in its own, because the answer goes by the folder's settings.
+    const look = await lookAtHarness(
+      { ...row, signInState: (start) => row.signInState({ ...start, env: { ...start.env, ...env } }) },
+      { cwd: place.cwd, signal: new AbortController().signal },
+    );
+    await closeVendor(place, async () => {});
+    api.stop();
+    expect([look.state, api.sent, place.made()]).toEqual(["ready", [], []]);
+
+    // What the test stands on: a session in that folder that loads what it finds starts it all.
+    await vendorTurn(place, INTERACTIVE, {
+      env: { ANTHROPIC_API_KEY: undefined },
+      without: (settings, options) => {
+        asClaudeDoes(settings, options);
+        settings.disableAllHooks = undefined;
+        settings.env = undefined;
+        options.managedSettings = undefined;
+      },
+    });
+    expect(place.made()).toEqual(expect.arrayContaining(["user-SessionStart", "project-SessionStart", "plugin-SessionStart", "mcp-started"]));
+    expect(place.made().some((file) => file.endsWith("-helper"))).toBe(true);
   });
 });
 

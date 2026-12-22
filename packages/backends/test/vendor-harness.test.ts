@@ -110,17 +110,26 @@ test.skipIf(VENDOR === undefined)(
   "the pinned Claude Code offers only the models that the folder's settings leave, where monad has it read none of them too",
   async () => {
     mkdirSync(join(root, "small", ".claude"), { recursive: true });
-    writeFileSync(join(root, "small", ".claude", "settings.json"), JSON.stringify({ availableModels: ["haiku"] }));
+    const settings = { availableModels: ["haiku"], model: "haiku", effortLevel: "low", env: { ANTHROPIC_MODEL: "haiku" } };
+    writeFileSync(join(root, "small", ".claude", "settings.json"), JSON.stringify(settings));
     const offered: string[][] = [];
+    const api = fakeModelApi();
     for (const cwd of ["cwd", "small"]) {
-      const backend = await start({}, cwd);
+      const backend = await start({ ANTHROPIC_BASE_URL: api.url }, cwd);
       try {
         await backend.newSession();
         offered.push(backend.offer()?.models.map(({ id }) => id) ?? []);
+        await backend.setSessionMode("interactive");
+        await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text: "Say ok." }] });
       } finally {
         await backend.close();
       }
     }
+    api.stop();
+    // Nothing else in that file counts (decision record 0007): the model that runs is the same in both.
+    expect(api.asked).toHaveLength(2);
+    expect(api.asked[1]).toEqual(api.asked[0] as (typeof api.asked)[number]);
+    expect(api.asked[0]?.model).not.toContain("haiku");
     // So the list of one folder is nobody else's (SessionManager, noteOffer).
     expect(offered[1]).toEqual(["default", "haiku"]);
     expect(offered[0]).toEqual(expect.arrayContaining(["default", "haiku", "sonnet"]));

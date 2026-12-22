@@ -624,7 +624,8 @@ the file anew, so one that the owner has changed there since holds from then on 
   conversation, because each turn is built from the log (record 0011). A person can also type `/model` or `/effort`
   to Claude. MEASURED: the adapter tells of the other model a moment after that turn, so a message sent at once still
   runs on what was typed, and from the next one on monad sets the chosen model again. Of a typed effort it tells
-  nothing: the messages after it ran on it, and no client shows that.
+  nothing: the messages after it ran on it, and no client shows that. And in a review Claude Code takes Sonnet where
+  Haiku was chosen, by a rule of its own for its plan mode.
 - *What stays as it was.* A change of the model starts no vendor process and takes no setting back: Claude asks monad
   before it acts as before (record 0007), in the same process, and in one that starts again with the other model.
 - *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts: Claude
@@ -2011,7 +2012,8 @@ solve" there.
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
   and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too), `packages/backends/test/session-model.test.ts`
   (what the vendor gets, an effort given back, a list that changed, a vendor that died), `vendor-harness.test.ts` (the
-  pinned Claude Code on another model, and in a folder whose settings leave models out), `native/model-change.test.ts` (the
+  pinned Claude Code on another model, and in a folder whose settings leave models out), `vendor-asks.test.ts` (it still
+  asks for every call on another model and effort, also in a process that starts with them), `native/model-change.test.ts` (the
   whole conversation for the next model of the loop, its key, an address that changed, its background commands),
   `apps/daemon/test/app-options.test.ts` (both routes: what is offered, every refusal, two phones, the limit, the log and
   the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart,
