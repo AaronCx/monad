@@ -72,6 +72,14 @@ extension RequestFields {
     }
 }
 
+extension RequestProofFields {
+    fileprivate init(_ example: Example) throws {
+        try self.init(
+            request: RequestFields(example), oneOffKey: example.text("oneOffKey"), approvalNonce: example.text("approvalNonce"),
+            approvalSignature: example.text("approvalSignature"), bodySha256: example.text("bodySha256"))
+    }
+}
+
 extension AnswerFields {
     /// A stream has no status among its fields.
     fileprivate init(_ example: Example) throws {
@@ -191,14 +199,8 @@ extension PairingParts {
 
     // MARK: Requests
 
-    private func proofFields(_ example: Example) throws -> RequestProofFields {
-        try RequestProofFields(
-            request: RequestFields(example), oneOffKey: example.text("oneOffKey"), approvalNonce: example.text("approvalNonce"),
-            approvalSignature: example.text("approvalSignature"), bodySha256: example.text("bodySha256"))
-    }
-
     private func request(_ example: Example) throws {
-        let fields = try proofFields(example)
+        let fields = try RequestProofFields(example)
         let text = try #require(fields.text)
         #expect(try text.utf8.elementsEqual(example.text("text").utf8))
         #expect(text.split(separator: "\n", omittingEmptySubsequences: false).count == 13)
@@ -209,7 +211,7 @@ extension PairingParts {
 
     /// As monadd reads it: the proof from the headers alone, and then whether the body is the one that they name.
     private func refusal(ofRequest example: Example) throws -> String? {
-        let (fields, proof, sent) = try (proofFields(example), example.text("proof"), example.bytes("sentBody"))
+        let (fields, proof, sent) = try (RequestProofFields(example), example.text("proof"), example.bytes("sentBody"))
         guard fields.text != nil, ProofForm.isBytes(proof, 64) else { return "form" }
         guard try fields.isProven(by: Examples.key("request"), proof: proof) else { return "proof" }
         return SHA256.hex(sent) == fields.bodySha256 ? nil : "body"
@@ -285,7 +287,7 @@ extension PairingParts {
         #expect(try SHA256.hex(Examples.named(name, in: "seals").utf8("body")) == example.text("bodySha256"))
         #expect(try approvalFields(example).text?.utf8.elementsEqual(example.text("text").utf8) == true)
         #expect(try refusal(ofApproval: example) == nil)
-        let request = try proofFields(Examples.named(name, in: "requests"))
+        let request = try RequestProofFields(Examples.named(name, in: "requests"))
         #expect(try request.approvalNonce == example.text("nonce") && request.approvalSignature == example.text("signature"))
     }
 
@@ -593,6 +595,45 @@ extension PairingParts {
         #expect(!isText("GET", "/app/v1/machine", "") && !isText("GET", "/app/v1/stream", door + "\n"))
     }
 
+    /// With a line break in one of the two the text would have a line more.
+    @Test func anApprovalHasBothOfItsHalvesInTheirForm() throws {
+        let right = try RequestProofFields(Examples.named("signed by the approval key too", in: "requests"))
+        #expect(right.text != nil)
+        let (nonce, signature) = try (#require(Base64URL.decode(right.approvalNonce)), #require(Base64URL.decode(right.approvalSignature)))
+        let der = try P256.Signing.ECDSASignature(rawRepresentation: signature).derRepresentation
+        for bad in [nonce.dropLast(), nonce + [0]].map(Base64URL.encode) + [right.approvalNonce + "\n", "", ProofForm.noApproval] {
+            var fields = right
+            fields.approvalNonce = bad
+            #expect(fields.text == nil, "the nonce \(bad.debugDescription)")
+        }
+        for bad in [signature.dropLast(), signature + [0], der].map(Base64URL.encode) + [right.approvalSignature + "\n", "", ProofForm.noApproval] {
+            var fields = right
+            fields.approvalSignature = bad
+            #expect(fields.text == nil, "the signature \(bad.debugDescription)")
+        }
+    }
+
+    /// One too many is somebody else's answer that counts, and one too few is an answer of the computer that does not.
+    @Test func onlyTheStatusesOfAnAnswerHaveATextAndAllOfThem() throws {
+        var answer = try AnswerFields(Examples.named("200", in: "answers"))
+        let right = Set(200...299).union(400...599)
+        for status in 0...700 {
+            answer.status = status
+            #expect((answer.sealText != nil) == right.contains(status), "\(status)")
+            #expect((answer.proofText(sentBody: Data()) != nil) == right.contains(status), "\(status)")
+            #expect((answer.streamProofText != nil) == (status == 200), "\(status)")
+        }
+    }
+
+    /// A number that comes twice is refused, and whoever can guess `reveal` can look for six digits that fit.
+    @Test(arguments: [16, 32]) func randomBytesAreNewEachTimeAndInEveryPlace(_ count: Int) {
+        let all = (0..<1000).map { _ in ProofForm.random(count) }
+        #expect(Set(all).count == 1000 && all.allSatisfy { ProofForm.isBytes($0, count) })
+        let bytes = all.compactMap(Base64URL.decode)
+        // About 250 of the 256 come up in so many.
+        for place in 0..<count { #expect(Set(bytes.map { $0[place] }).count > 200, "place \(place)") }
+    }
+
     @Test func noTwoKindsOfTextAreTheSameBytes() throws {
         let request = try RequestFields(Examples.named("without a body", in: "requests"))
         let answer = try AnswerFields(Examples.named("200", in: "answers"))
@@ -805,6 +846,17 @@ extension StreamSealer {
         #expect(opened == texts)
         let events = try opened.flatMap { try parser.feed($0) }
         #expect(events.map(\.id) == [nil, "7", "7"] && events.map(\.data) == ["{}", "Gr\u{FC}\u{DF}e", "x"])
+    }
+
+    /// Their last characters have bits that belong to no byte. The examples have that for the door only.
+    @Test func everyValueOfTheFirstEventHasItsOneSpelling() throws {
+        let first = try String(decoding: #require(computer.firstEvent(answer)), as: UTF8.self)
+        let right = try #require(StreamProof(Data(first.utf8)))
+        for value in [right.door, right.answerNumber, right.proof] {
+            let other = first.replacing(value, with: value.dropLast() + "B")
+            #expect(other != first && other.utf8.count == ProofLimit.firstEvent)
+            #expect(StreamProof(Data(other.utf8)) == nil, "\(value)")
+        }
     }
 
     @Test func aPieceIsNeverLongerThanItMayBe() throws {
