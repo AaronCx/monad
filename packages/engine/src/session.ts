@@ -337,8 +337,11 @@ interface LiveSession {
   cancelled?: boolean;
   /** ...unless a person sent or took back a message after the cancel. */
   actedAfterCancel?: boolean;
-  /** A person denied a question of the running turn and said what to do instead: that goes on, also when the denial ended it. */
-  deniedWithWords?: boolean;
+  /**
+   * The message in which a person who denied a question of the running turn said what to do instead: while it waits,
+   * the queue goes on, also when the denial ended the turn.
+   */
+  wordsWithDenial?: string;
 }
 
 export interface SessionManagerOptions {
@@ -1086,7 +1089,9 @@ export class SessionManager {
       if (decides) {
         this.releaseHold(id, false);
         session.actedAfterCancel = session.cancelled === true;
-        session.deniedWithWords ||= prompt.withDenial === true;
+        if (prompt.withDenial) {
+          session.wordsWithDenial = prompt.promptId;
+        }
       }
       this.changed({ sessionId: id, kind: "queue" });
       if (!session.promptLock.held) {
@@ -1193,7 +1198,7 @@ export class SessionManager {
       session.vendorModeRestores = undefined;
       session.cancelled = false;
       session.actedAfterCancel = false;
-      session.deniedWithWords = false;
+      session.wordsWithDenial = undefined;
       clearTimeout(session.idleTimer);
       append();
       this.setStatus(id, "running");
@@ -1245,7 +1250,7 @@ export class SessionManager {
    * ended well (end_turn) and nobody cancelled it, so a message that arrives meanwhile goes behind it. A turn that
    * failed, or ended otherwise without a cancel, holds a queue that has messages: it waits for a person. A cancelled
    * turn holds it too, unless a person sent or took back a message after the cancel, which is the person deciding.
-   * So is a denial with words: a turn that the agent ends over it does not hold them.
+   * So is a denial with words: a turn that the agent ends over it does not hold them, unless they were taken back.
    * Never throws: it runs where a turn ends.
    */
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
@@ -1258,8 +1263,9 @@ export class SessionManager {
       const writing = this.store.writing;
       if (writing.queueLength(id) > 0) {
         const decided = session.cancelled === true && session.actedAfterCancel === true;
-        const holds =
-          ended === "failed" || (session.cancelled ? !decided : ended !== "ok" && session.deniedWithWords !== true);
+        const words = session.wordsWithDenial;
+        const wordsWait = words !== undefined && writing.promptRow(id, words)?.state === "queued";
+        const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok" && !wordsWait);
         if (holds || writing.held(id)) {
           this.holdQueue(id);
         } else if (this.startNext(id, session)) {

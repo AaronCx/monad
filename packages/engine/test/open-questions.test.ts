@@ -385,6 +385,40 @@ describe("the words that go with a denial", () => {
     expect(manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p3" }] });
   });
 
+  test.each([
+    ["taken back", (manager: SessionManager, id: string) => manager.withdraw(id, "note-1")],
+    ["gone with the device that sent them", (manager: SessionManager) => void manager.withdrawDevice("device-1")],
+  ])("let nothing else go on once they are %s", async (_name, goAway) => {
+    const { manager, id, question, turns, prompts } = await setup();
+    manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-2" });
+    await Bun.sleep(1);
+    void question(ask("rm"));
+    manager.answerQuestion(manager.questions()[0]?.key as string, "no", PHONE);
+    manager.submit(id, { ...words, withDenial: true });
+    manager.submit(id, { promptId: "p2", text: "something else", deviceId: "device-2" });
+    goAway(manager, id);
+    void question(ask("rm again"));
+    manager.answerQuestion(manager.questions()[0]?.key as string, "no", PHONE);
+    turns[0]?.("cancelled");
+    await Bun.sleep(1);
+    expect([prompts, manager.queue(id)]).toMatchObject([["clean up"], { held: true, prompts: [{ promptId: "p2" }] }]);
+  });
+
+  test("go on after another denial in the same turn, without words: they are still what the person wants instead", async () => {
+    const { manager, id, question, turns, prompts } = await setup();
+    manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });
+    await Bun.sleep(1);
+    void question(ask("one"));
+    void question(ask("two"));
+    const [one, two] = manager.questions().map(({ key }) => key);
+    manager.answerQuestion(one as string, "no", PHONE);
+    manager.submit(id, { ...words, withDenial: true });
+    manager.answerQuestion(two as string, "no", PHONE);
+    turns[0]?.("cancelled");
+    await Bun.sleep(1);
+    expect([prompts, manager.queue(id).held]).toEqual([["clean up", "use the trash"], false]);
+  });
+
   test("wait for the person when the turn is cancelled after them", async () => {
     const { manager, id, question, prompts } = await setup();
     manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });

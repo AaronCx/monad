@@ -678,7 +678,8 @@ on its way.
 **A denial with words.** The note goes to the session as a message of that device, as if it had sent it signed: with an
 id of its own, exactly once, behind the messages that wait already, also in fix mode. An agent can end its turn over a
 denial (`claude-agent-acp` does for a plan), and a turn that ends so holds the queue; not after a denial with words,
-which are the person's decision about how to go on. A cancel after it still holds. When its words could not go, the whole
+which are the person's decision about how to go on, for as long as they wait: once they are taken back, the end of the turn
+holds the rest as any other. A cancel after it still holds. When its words could not go, the whole
 answer is refused (step 6), so that the person knows before anything is denied, and can deny without them. If monad
 fails to write them down after the denial, the answer is 500, and the audit has both.
 
