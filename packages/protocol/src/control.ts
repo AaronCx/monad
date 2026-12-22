@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MachineBackendSchema } from "./app-writing.ts";
 import { StoredBackendIdSchema } from "./backend.ts";
 import { EventRecordSchema } from "./events.ts";
 import {
@@ -36,6 +37,17 @@ export const DaemonStatusSchema = z.object({
   activeBackends: z.array(ActiveBackendSchema),
 });
 export type DaemonStatus = z.infer<typeof DaemonStatusSchema>;
+
+/**
+ * An entry of the list of harnesses as the computer's own person sees it: `detail` says why a harness is not ready with
+ * the paths, addresses and commands that no phone gets.
+ */
+export const HarnessEntrySchema = z.object({ ...MachineBackendSchema.shape, detail: z.string().optional() });
+export type HarnessEntry = z.infer<typeof HarnessEntrySchema>;
+
+/** Response of GET /v1/harness, which looks at every harness before it answers. */
+export const ListHarnessesResponseSchema = z.object({ backends: z.array(HarnessEntrySchema) });
+export type ListHarnessesResponse = z.infer<typeof ListHarnessesResponseSchema>;
 
 /**
  * Contents of ~/.monad/monadd.json, written by the daemon on startup and

@@ -20,6 +20,7 @@ import {
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
+import { harnessList } from "../src/harnesses.ts";
 import { type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
@@ -122,7 +123,7 @@ function open(root: string, s?: Pick<Setup, "backends" | "gate">): Setup {
     manager,
     store,
     env,
-    nativeBackends: () => [{ id: "native:openai-compatible/qwen", model: "qwen" }],
+    harnesses: () => harnessList({ state: "unknown" }, { models: [{ id: "native:openai-compatible/qwen", model: "qwen" }] }),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,

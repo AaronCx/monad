@@ -2,6 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { MixedDestinationFailed, MixedRouteUnavailable, MixedSessionError, type MixedSessions, oneLine, runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
 import {
   type DaemonStatus,
+  type HarnessEntry,
+  type ListHarnessesResponse,
   type ListSessionsResponse,
   type MixedDestinationInfo,
   type MixedTurnStreamLine,
@@ -37,6 +39,8 @@ export interface ControlDeps {
   mixedDestinations?: () => MixedDestinationInfo[];
   /** The aliases that cannot be used, each with its reason. Never for a phone. */
   mixedUnavailable?: () => MixedUnavailable[];
+  /** The list of harnesses after a new look at each (harnesses.ts). */
+  harnesses?: () => Promise<HarnessEntry[]>;
   version: string;
   startedAt: Date;
   /** Starts the daemon's graceful shutdown (main.ts). Must not throw. */
@@ -449,6 +453,13 @@ export function createControlHandler(deps: ControlDeps) {
     if (pathname === "/v1/sessions") {
       const body: ListSessionsResponse = { sessions: deps.manager.list() };
       sendJson(res, 200, body);
+      return;
+    }
+    if (pathname === "/v1/harness" && deps.harnesses) {
+      deps.harnesses().then(
+        (backends) => sendJson(res, 200, { backends } satisfies ListHarnessesResponse),
+        (error: unknown) => sendJson(res, 500, { error: errorMessage(error) }),
+      );
       return;
     }
     if (pathname === "/v1/status") {

@@ -19,6 +19,7 @@ import {
 import {
   type AppErrorCode,
   CANCELS_PER_MINUTE,
+  type HarnessEntry,
   type MachineBackend,
   type ModelChoice,
   type NewPrompt,
@@ -48,8 +49,8 @@ export interface AppWritingOptions {
   projects: Projects;
   devices: DeviceStore;
   sessions: AppSessions;
-  /** The native backends providers.json configures, by id (main.ts reads it); none by default. */
-  nativeBackends?: () => Array<{ id: string; model: string }>;
+  /** The list of harnesses as far as it is known now. It is asked in every start, so it never waits. */
+  harnesses: () => HarnessEntry[];
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
 }
@@ -101,14 +102,20 @@ export class AppWriting {
     });
   }
 
-  /** The backends this monadd starts sessions with: Claude, and the native ones providers.json configures. */
+  /**
+   * The harnesses as a phone gets them. Field by field, because the detail of an entry says paths and addresses. What
+   * Claude offers of models is what it said when it last started.
+   */
   backends(): MachineBackend[] {
-    const claude: MachineBackend = { id: "claude-acp", name: "Claude", state: "unknown" };
-    const models = choices(this.options.store.writing.catalog("claude-acp"));
-    const native = (this.options.nativeBackends?.() ?? []).map(
-      ({ id, model }): MachineBackend => ({ id, name: model, state: "ready", models: [{ id: model, name: model }] }),
-    );
-    return [models ? { ...claude, models } : claude, ...native];
+    return this.options.harnesses().map(({ id, name, state, harness, hint, version, models }) => ({
+      id,
+      name,
+      state,
+      harness,
+      hint,
+      version,
+      models: models ?? choices(this.options.store.writing.catalog(id)),
+    }));
   }
 
   /** GET /app/v1/projects: the registered folders that are usable now, without their paths. */
@@ -272,7 +279,10 @@ export class AppWriting {
     return no(code);
   }
 
-  /** Why the backend, model or effort a start names is not one this monadd offers; undefined when it is. */
+  /**
+   * Why the backend, model or effort a start names is not one this monadd offers; undefined when it is. How a harness
+   * stands is no reason: that can be old, the person may have signed in since, and the start itself says what is wrong.
+   */
   private offerRefusal(body: NewSession): AppErrorCode | undefined {
     const offer = this.backends().find((backend) => backend.id === body.backend);
     const spec = parseBackendId(body.backend);

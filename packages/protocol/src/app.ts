@@ -36,6 +36,8 @@ export const APP_CAPABILITIES = [
   "projects-v1",
   // The optional signature flag on a queue GET.
   "queue-signatures-v1",
+  // In a backend of the machine's answer: harness, hint, version and the state not_installed (decision record 0016).
+  "harness-v1",
   // Milestone 4: the open questions, a signed answer to one, and both on the machine stream.
   "questions-v1",
 ] as const;
