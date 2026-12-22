@@ -1,5 +1,5 @@
-import type { BackendSpec, SessionMode } from "@aaroncx/protocol";
-import { CLAUDE_HARNESS } from "./claude.ts";
+import type { BackendSpec, BackendState, SessionMode } from "@aaroncx/protocol";
+import { BACKEND_CMD_ENV, CLAUDE_HARNESS, defaultChildEnv } from "./claude.ts";
 
 /** What does the work in a session: a vendor's own program, or monad's own loop (decision record 0016). */
 export interface Harness {
@@ -8,16 +8,23 @@ export interface Harness {
   name: string;
 }
 
+type Env = Record<string, string | undefined>;
+
 /** A vendor's program that monad starts and speaks ACP with. */
 export interface AcpHarness extends Harness {
   /** The one version that monad was checked against, and starts. */
   version: string;
   /** The command line that starts it. Throws, and says how to set it up, where it is not installed. */
-  command: (env: Record<string, string | undefined>) => string[];
+  command: (env: Env) => string[];
   /** The vendor's own mode under each of monad's. One that lets the vendor decide by itself may not be here. */
   modes: Record<SessionMode, string>;
   /** The ids of the vendor's session options for the model and the effort. */
   options: Record<"model" | "effort", string>;
+  /**
+   * Starts it to ask whether it is signed in, and gives ACP's word for the answer, undefined where it has none. It may
+   * cost no model request and open no login, and what it learns of the account stays in it.
+   */
+  signInState: (start: { command: string[]; cwd: string; env: Env; signal: AbortSignal }) => Promise<string | undefined>;
 }
 
 /**
@@ -28,3 +35,74 @@ export const HARNESSES = {
   "claude-acp": CLAUDE_HARNESS,
   native: { id: "monad", name: "monad" },
 } satisfies Record<BackendSpec["kind"], Harness>;
+
+/** How a harness stands now. */
+export interface HarnessLook {
+  state: BackendState;
+  /** For a phone, where there is something to do: at most two sentences of monad's own, no path, address or account. */
+  hint?: string;
+  /** For the person at this computer: why, with the paths and commands. No phone gets it. */
+  detail?: string;
+  version?: string;
+}
+
+/** The real adapter took 0.5 to 1 s on a Mac mini, and it gives Claude Code 5 s to answer. */
+const LOOK_LIMIT_MS = 30_000;
+
+/** What a word of ACP's `auth/status` means here. ACP takes any that is not known for "unknown". */
+function stateOf(word: string | undefined): BackendState {
+  switch (word) {
+    case "authenticated":
+    case "not_required":
+      return "ready";
+    case "unauthenticated":
+      return "not_signed_in";
+    default:
+      return "unknown";
+  }
+}
+
+/**
+ * Starts a vendor's program to see whether a session could run on it now. `cwd` is a folder of monad's own, since the
+ * vendor would read the settings of a project. The program gets the environment that a session's gets, so that it finds
+ * the same login. Never throws.
+ */
+export async function lookAtHarness(
+  harness: AcpHarness,
+  options: { cwd: string; signal: AbortSignal; env?: Env; limitMs?: number },
+): Promise<HarnessLook> {
+  const { cwd, signal, env = process.env, limitMs = LOOK_LIMIT_MS } = options;
+  let command: string[];
+  try {
+    command = harness.command(env);
+  } catch (error) {
+    const hint = `${harness.name} is not set up for monad. On the computer run: monad harness`;
+    return { state: "not_installed", hint, detail: error instanceof Error ? error.message : String(error) };
+  }
+  // Nobody knows the version of a program that someone put in its place.
+  const version = env[BACKEND_CMD_ENV]?.trim() ? {} : { version: harness.version };
+  const limit = AbortSignal.timeout(limitMs);
+  try {
+    const word = await harness.signInState({
+      command,
+      cwd,
+      env: defaultChildEnv({}, process.platform, env),
+      signal: AbortSignal.any([signal, limit]),
+    });
+    const state = stateOf(word);
+    return state === "not_signed_in"
+      ? { state, hint: `${harness.name} is not signed in. On the computer run: monad harness`, ...version }
+      : { state, ...version };
+  } catch {
+    if (signal.aborted || limit.aborted) {
+      return { state: "unknown", ...version };
+    }
+    // What the program said is not here: it can name the account.
+    return {
+      state: "unreachable",
+      hint: `${harness.name} does not start. On the computer run: monad harness`,
+      detail: `${command.join(" ")} did not start, or ended before it answered.`,
+      ...version,
+    };
+  }
+}

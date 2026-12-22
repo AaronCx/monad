@@ -3,6 +3,7 @@ import {
   type AnyMessage,
   client,
   type ClientConnection,
+  type InitializeRequest,
   type InitializeResponse,
   type McpServer,
   methods,
@@ -10,6 +11,7 @@ import {
   PROTOCOL_VERSION,
   type PromptRequest,
   type PromptResponse,
+  RequestError,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
@@ -204,6 +206,76 @@ export interface AcpClientBackendOptions {
 
 const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
 
+type VendorProcess = Subprocess<"pipe", "pipe", "inherit" | "ignore">;
+
+function spawnVendor(options: Pick<AcpClientBackendOptions, "command" | "cwd" | "env" | "stderr">): VendorProcess {
+  return Bun.spawn(options.command, {
+    cwd: options.cwd,
+    env: options.env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: options.stderr ?? "inherit",
+    // monadd runs detached with no console on Windows, where every console
+    // child would otherwise get a window of its own.
+    windowsHide: true,
+  });
+}
+
+/** Ends the process, with SIGKILL after a grace period, and waits until it is gone. */
+async function endVendor(proc: VendorProcess): Promise<void> {
+  proc.kill();
+  const killTimer = setTimeout(() => {
+    proc.kill("SIGKILL");
+  }, HOW_LONG_TO_WAIT_FOR_EXIT_MS);
+  try {
+    await proc.exited;
+  } finally {
+    clearTimeout(killTimer);
+  }
+}
+
+const INITIALIZE: InitializeRequest = {
+  protocolVersion: PROTOCOL_VERSION,
+  // M1: the agent performs its own file and shell operations in cwd;
+  // monad exposes no client-side fs or terminal to it.
+  clientCapabilities: {
+    fs: { readTextFile: false, writeTextFile: false },
+    terminal: false,
+  },
+};
+
+/**
+ * Asks a vendor's agent, in a process of its own, whether it is signed in: ACP's `auth/status`, which costs no model
+ * request and opens no login. Gives the vendor's word for it, or undefined where it has none. The answer names the
+ * account too, and so may stderr: nothing but that word leaves this function, not even into the log. Rejects when the
+ * process does not start, and when it ends, or `signal` ends it, before it answered.
+ */
+export async function askAuthStatus(
+  options: Pick<AcpClientBackendOptions, "command" | "cwd" | "env"> & { signal: AbortSignal },
+): Promise<string | undefined> {
+  options.signal.throwIfAborted();
+  const proc = spawnVendor({ ...options, stderr: "ignore" });
+  const connection = client({ name: "monad-daemon" }).connect(ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout));
+  const stop = () => connection.close();
+  options.signal.addEventListener("abort", stop, { once: true });
+  try {
+    const { agentCapabilities } = await connection.agent.request(methods.agent.initialize, INITIALIZE);
+    if (!agentCapabilities?.auth?.status) {
+      return undefined;
+    }
+    return (await connection.agent.request(methods.agent.auth.status, {})).state;
+  } catch (error) {
+    if (error instanceof RequestError) {
+      return undefined;
+    }
+    throw error;
+  } finally {
+    options.signal.removeEventListener("abort", stop);
+    connection.close();
+    await endVendor(proc);
+  }
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -232,7 +304,7 @@ function selectValues(option: SessionConfigOption): Array<{ value: string; name:
  */
 export class AcpClientBackend implements SessionBackend {
   private readonly options: AcpClientBackendOptions;
-  private readonly proc: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
+  private readonly proc: VendorProcess;
   private connection!: ClientConnection;
   private init!: InitializeResponse;
   private vendorSessionId?: string;
@@ -269,10 +341,7 @@ export class AcpClientBackend implements SessionBackend {
   /** The model and effort the session keeps (applyOptions): set again before every prompt where the vendor left them. */
   private wantedOptions?: { model?: string; effort?: string };
 
-  private constructor(
-    options: AcpClientBackendOptions,
-    proc: Subprocess<"pipe", "pipe", "inherit" | "ignore">,
-  ) {
+  private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
     this.options = options;
     this.proc = proc;
     proc.exited.then(
@@ -284,16 +353,7 @@ export class AcpClientBackend implements SessionBackend {
   /** Spawns the vendor agent, connects, and runs initialize. */
   static async start(options: AcpClientBackendOptions): Promise<AcpClientBackend> {
     options.signal?.throwIfAborted();
-    const proc = Bun.spawn(options.command, {
-      cwd: options.cwd,
-      env: options.env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: options.stderr ?? "inherit",
-      // monadd runs detached with no console on Windows, where every console
-      // child would otherwise get a window of its own.
-      windowsHide: true,
-    });
+    const proc = spawnVendor(options);
     const backend = new AcpClientBackend(options, proc);
     const { writable, readable } = ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout);
     const noting = new TransformStream<AnyMessage, AnyMessage>({ transform: (message, out) => out.enqueue(withSent(message)) });
@@ -308,15 +368,7 @@ export class AcpClientBackend implements SessionBackend {
       .connect(stream);
     options.signal?.addEventListener("abort", () => backend.connection.close(), { once: true });
     try {
-      backend.init = await backend.connection.agent.request(methods.agent.initialize, {
-        protocolVersion: PROTOCOL_VERSION,
-        // M1: the agent performs its own file and shell operations in cwd;
-        // monad exposes no client-side fs or terminal to it.
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-        },
-      });
+      backend.init = await backend.connection.agent.request(methods.agent.initialize, INITIALIZE);
     } catch (error) {
       await backend.close().catch(() => {});
       throw error;
@@ -558,15 +610,7 @@ export class AcpClientBackend implements SessionBackend {
 
   private async stop(): Promise<void> {
     this.connection?.close();
-    this.proc.kill();
-    const killTimer = setTimeout(() => {
-      this.proc.kill("SIGKILL");
-    }, HOW_LONG_TO_WAIT_FOR_EXIT_MS);
-    try {
-      await this.proc.exited;
-    } finally {
-      clearTimeout(killTimer);
-    }
+    await endVendor(this.proc);
   }
 
   private handleUpdate(params: SessionNotification): void {

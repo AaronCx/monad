@@ -123,9 +123,17 @@
  * "fake-agent:hold-next-config" reports the next option change in this
  * session but holds the response until session/cancel.
  *
- *   --log=<file>   append one JSON line per process start, session/new,
- *                  session/load, session/set_config_option, session/prompt
- *                  and session/cancel to <file>, with the pid: the daemon
+ *   --auth-status=<state>  advertise `auth.status` and answer auth/status with
+ *                  that state. Like claude-agent-acp 0.117.1 it names the
+ *                  account in the answer and in an auth/status_update before
+ *                  it, and, unlike it, on stderr. "fails" answers with an
+ *                  error that names it, "exits" ends the process instead.
+ *                  --hold=auth/status answers late or never
+ *   --log=<file>   append one JSON line per process start, auth/status,
+ *                  session/new, session/load, session/set_config_option,
+ *                  session/prompt and session/cancel to <file>, with the
+ *                  pid, the folder and the names of the environment's
+ *                  variables at the start: the daemon
  *                  tests read which vendor process saw what, also in a
  *                  session folder that is a git repository.
  */
@@ -171,6 +179,9 @@ const staleModeReports = Number(flagValue("stale-mode-reports") ?? "0");
 const turnContinuesMs = Number(flagValue("turn-continues-ms") ?? "0");
 let setModeCalls = 0;
 
+const authStatus = flagValue("auth-status");
+/** The account that no part of monad may say. */
+const ACCOUNT = "person@account.example";
 const [heldMethod, heldForMs] = flagValue("hold")?.split(":") ?? [];
 const logFile = flagValue("log");
 
@@ -185,7 +196,7 @@ function log(entry: Record<string, unknown>): void {
     // Logging must never break the protocol flow.
   }
 }
-log({ method: "start" });
+log({ method: "start", cwd: process.cwd(), env: Object.keys(process.env).sort() });
 
 const MODELS = ["default", "opus", "sonnet", "haiku"];
 const efforts = (model: string) => (model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
@@ -803,8 +814,23 @@ const app = agent({ name: "fake-agent" })
         // The real vendor advertises { http: true, sse: true } (spike 0a);
         // --no-mcp-http exercises the daemon's skip-injection path.
         ...(noMcpHttp ? {} : { mcpCapabilities: { http: true, sse: true } }),
+        ...(authStatus === undefined ? {} : { auth: { status: {} } }),
       },
     };
+  })
+  .onRequest(methods.agent.auth.status, async (ctx) => {
+    log({ method: "auth/status" });
+    console.error(`signed in as ${ACCOUNT}`);
+    await holdIfAsked("auth/status");
+    if (authStatus === undefined || authStatus === "fails") {
+      throw RequestError.internalError(undefined, `cannot read the login of ${ACCOUNT}`);
+    }
+    if (authStatus === "exits") {
+      process.exit(3);
+    }
+    const answer = { state: authStatus, accounts: [{ label: ACCOUNT, active: true }] };
+    await ctx.client.notify(methods.client.auth.statusUpdate, answer);
+    return answer;
   })
   .onRequest(methods.agent.session.new, async (ctx) => {
     const sessionId = `fake-vendor-${crypto.randomUUID()}`;

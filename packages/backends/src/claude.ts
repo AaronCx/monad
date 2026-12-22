@@ -5,7 +5,7 @@ import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
 import { monadStateDir, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
-import { AcpClientBackend } from "./acp-client.ts";
+import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness } from "./harness.ts";
 
 /**
@@ -550,6 +550,8 @@ export const CLAUDE_HARNESS: AcpHarness = {
    */
   modes: { interactive: "default", review: "plan", fix: "default" },
   options: { model: "model", effort: "effort" },
+  // The adapter runs `claude auth status` for it, which reads the login and sends nothing.
+  signInState: askAuthStatus,
 };
 
 /**
