@@ -358,12 +358,14 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     const { id } = s.projects.add(s.app);
     expect(first.project?.id).toBe(id);
     const trusted = await s.started({ projectId: id });
+    // Picked while it is registered, it is the registered folder. `monad project remove` says so.
+    const meanwhile = await s.started({ folder });
     const computers = s.manager.createRecord({ cwd: s.app });
-    expect(s.store.get(trusted.id)?.trust).toBe("trusted");
+    expect([trusted, meanwhile].map((each) => s.store.get(each.id)?.trust)).toEqual(["trusted", "trusted"]);
     s.projects.remove(id);
     const second = await s.started({ folder });
-    const writable = async () => await Promise.all([first.id, second.id, trusted.id, computers.id].map(async (each) => (await s.summary(each)).writable));
-    expect(await writable()).toEqual([true, true, false, false]);
+    const writable = async () => await Promise.all([first.id, second.id, trusted.id, meanwhile.id, computers.id].map(async (each) => (await s.summary(each)).writable));
+    expect(await writable()).toEqual([true, true, false, false, false]);
     for (const shut of [trusted.id, computers.id]) {
       expect(refusal(await s.say(shut, "go on"))).toEqual([403, "not_writable"]);
       expect(promptsOf(s.store, shut)).toBe(shut === trusted.id ? 1 : 0);

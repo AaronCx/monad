@@ -176,9 +176,12 @@ function table(folders: readonly ListedFolder[]): string[] {
   );
 }
 
-/** The area in which a phone can still pick a folder that is registered no more. */
-function areaHolding(path: string, folders: readonly ListedFolder[]): ListedFolder | undefined {
-  return folders.find((area) => area.kind === "area" && path.startsWith(area.path + sep) && !path.slice(area.path.length + 1).split(sep).some(isClosedName));
+/** The area in which a phone can still pick a folder that is registered no more. Not one that is gone, or whose folder is. */
+function areaHolding({ path, usable }: ListedFolder, folders: readonly ListedFolder[]): ListedFolder | undefined {
+  if (usable === false) {
+    return undefined;
+  }
+  return folders.find((area) => area.kind === "area" && area.usable !== false && path.startsWith(area.path + sep) && !path.slice(area.path.length + 1).split(sep).some(isClosedName));
 }
 
 export async function runProject(argv: string[], control: ProjectControl, terminal: Terminal): Promise<number> {
@@ -221,12 +224,12 @@ export async function runProject(argv: string[], control: ProjectControl, termin
         throw new Error(`no registered folder or area is called ${displayText(target)} (see monad project list)`);
       }
       const removed = await control.remove(chosen.id);
-      const area = areaHolding(removed.path, folders);
+      const area = areaHolding(chosen, folders);
       terminal.write(
         chosen.kind === "area"
           ? `Removed ${displayText(removed.name)}. Phones can no longer pick a folder in it, nor write to sessions they started in a folder picked there, unless another area holds that folder or it is registered.\n`
           : `Removed ${displayText(removed.name)}. Its sessions go on; phones can no longer write to them` +
-              `${area ? `, but for those they started by picking the folder. A phone can still pick it, because the area ${displayText(area.name)} holds it` : ""}.\n`,
+              `${area ? `, but for those they started there while it was not registered. A phone can still pick it, because the area ${displayText(area.name)} holds it` : ""}.\n`,
       );
       return 0;
     }

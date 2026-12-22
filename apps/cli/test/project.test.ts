@@ -131,8 +131,14 @@ describe("monad project", () => {
     const gone = "Its sessions go on; phones can no longer write to them";
     // Where each is so: app-folders.test.ts of the daemon.
     expect(await run(fake, "remove", "app")).toBe(
-      `Removed app. ${gone}, but for those they started by picking the folder. A phone can still pick it, because the area Developer holds it.\n`,
+      `Removed app. ${gone}, but for those they started there while it was not registered. A phone can still pick it, because the area Developer holds it.\n`,
     );
+    // Nobody can pick a folder that is gone, nor one in an area that is.
+    for (const [area, folder] of [[true, false], [false, true]]) {
+      const listed = (id: string, path: string, kind: "area" | "folder", usable?: boolean) => ({ id, name: id, path, addedAt: "2026-12-17T00:00:00.000Z", kind, usable });
+      const there = control([listed("work", work, "area", area), listed("app", app, "folder", folder)]);
+      expect(await run(there, "remove", "app")).toBe(`Removed app. ${gone}.\n`);
+    }
     await run(fake, "add", hidden, "--name", "hidden");
     expect(await run(fake, "remove", "hidden")).toBe(`Removed hidden. ${gone}.\n`);
     // One name for both is asked about, and the id tells them apart.
