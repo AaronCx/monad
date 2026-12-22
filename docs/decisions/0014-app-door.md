@@ -613,7 +613,7 @@ session that is not trusted, such as the review of a pull request, puts no model
 because its folder's settings can call a model anything (`availableModels`, `modelOverrides`): it only teaches the efforts
 of a model whose efforts nobody knew yet, never that a model has none, and without a list it makes none. It teaches at
 all because a session in its own copy, which the app asks for unless told otherwise, is not trusted either. One in a
-picked folder adds nothing either, once there is a list: a stranger's settings could name a model as another there. A start in
+picked folder is never a copy, and teaches nothing: what it is offered is only in its own list. A start in
 a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native
 session runs the model of its id and has no effort; a start that names another is refused.
 

@@ -2371,23 +2371,23 @@ export class SessionManager {
             // A vendor names the efforts of its current model only, none too: those of the others are kept from before.
             const before = writing.catalog(record.backend) as BackendOffer | undefined;
             const known = Array.isArray(before?.models) ? before.models : [];
-            const kind = writing.origin(id)?.kind;
-            // The settings of a picked folder can be a stranger's, and name one model as another in a list for every
-            // folder. They only count while there is no list yet.
-            if (isPicked(kind) && known.length > 0) {
-              return;
-            }
             const models = offer.models.map((model) => {
               const efforts = model.efforts ?? known.find((each) => each.id === model.id)?.efforts;
               return efforts === undefined ? model : { ...model, efforts };
             });
             // The list for starts is for every folder. A chat's has no settings, so what is not offered there is gone.
             // Any other session takes no model off the list, and leaves its order.
+            const kind = writing.origin(id)?.kind;
             const chat = kind === "chat";
             if (!chat && record.trust !== "trusted") {
-              // The settings of its folder can be a stranger's, and name a model as they like: only efforts are learned. Not
-              // that there are none, which would refuse each effort for that model everywhere: they can run another one
-              // under its name.
+              // The settings of its folder can be a stranger's, and name a model as they like, so it names none for others.
+              // Only efforts are learned, because a copy of the person's own folder is not trusted either. A picked folder,
+              // which is never a copy, teaches nothing.
+              if (isPicked(kind)) {
+                return;
+              }
+              // Not that there are none, which would refuse each effort for that model everywhere: such settings can run
+              // another one under its name.
               const taught = known.map((each) => {
                 const efforts = each.efforts ?? models.find((model) => model.id === each.id)?.efforts;
                 return efforts === undefined || efforts.length === 0 ? each : { ...each, efforts };
