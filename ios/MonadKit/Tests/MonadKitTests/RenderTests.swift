@@ -600,10 +600,15 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             // Whole lines without one at the end are the last ones of the file.
             #expect(words(old, new, isWhole: true) == "The last line does not end with a line break.")
         }
+        // With `only here` and its line break gone, `# only here` takes the `exit 0` of the next line into the comment.
+        for old in ["a\nb\n", "a\r\n", "\n"] {
+            #expect(words(old, "") == "The line break at the end of this part goes too. Where the part begins within a line, the next line moves up.")
+            #expect(words(old, "", isWhole: true) == nil)
+        }
         // The list of changes has whole files too.
         #expect(LineDiff(from: "a", to: "a\n", onCard: false).aboutLineEnds == "The last line now ends with a line break.")
         // Of the others nothing is said: they are on the card.
-        for (old, new) in [("a\nb\n", "a\r\nb\r\n"), ("a\nb\nc\n", "a\nb\r\nd\n"), ("a\nb\n", ""), ("", "a\n"), (nil, "a\r\n"), (nil, "")] {
+        for (old, new) in [("a\nb\n", "a\r\nb\r\n"), ("a\nb\nc\n", "a\nb\r\nd\n"), ("", "a\n"), (nil, "a\r\n"), (nil, "")] {
             #expect(words(old, new) == nil, "\(new.debugDescription)")
         }
         // What is added to a new file later goes on in its last line, or begins one of its own.

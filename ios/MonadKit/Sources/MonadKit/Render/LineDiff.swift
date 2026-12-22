@@ -31,8 +31,8 @@ public struct LineDiff: Hashable, Sendable {
     /// An agent chooses how much of a file it sends, and nothing says where that begins and ends: both can be within a line of
     /// the file, and the line after it can move up. Only on a card, and not where the computer sent whole lines.
     private let isPart: Bool
-    /// Claude's Edit then takes the line end right behind the old text as well. Others leave it.
-    private let canTakeNextEnd: Bool
+    /// A part of a file that goes and has nothing in its place.
+    private let isGone: Bool
     public private(set) var added = 0
     public private(set) var removed = 0
     /// Every line end gets a carriage return, or every one loses it, and no line here shows that. Never on a card.
@@ -60,7 +60,7 @@ public struct LineDiff: Hashable, Sendable {
         let (olds, news) = (Self.lines(old ?? ""), Self.lines(new))
         let isPart = onCard && !isWhole && !olds.isEmpty
         self.isPart = isPart
-        canTakeNextEnd = isPart && news.isEmpty && olds.last?.end == Source.End.none
+        isGone = isPart && news.isEmpty
         // A carriage return before a line feed is a character of its line like others: after a backslash it makes two commands
         // of one. Only in a conversation is it left out, where every line has it and keeps it.
         let (was, will) = (Set(olds.map(\.end)), Set(news.map(\.end)))
@@ -148,8 +148,10 @@ public struct LineDiff: Hashable, Sendable {
         // Behind a part the line of the file can go on, or end there before and after. So nothing is said of that line.
         if isEndOpen {
             if !isPart { return "The last line does not end with a line break." }
-            return "This part ends without a line break.\(canTakeNextEnd ? " One right behind it can go too, and then the next line moves up." : "")"
+            // Claude's Edit then takes the line end right behind the old text as well. Others leave it.
+            return "This part ends without a line break.\(isGone ? " One right behind it can go too, and then the next line moves up." : "")"
         }
+        if isGone { return "The line break at the end of this part goes too. Where the part begins within a line, the next line moves up." }
         let end = isPart ? "This part" : "The last line"
         return lastEnd.map { $0 ? "\(end) now ends with a line break." : "\(end) no longer ends with a line break." }
     }

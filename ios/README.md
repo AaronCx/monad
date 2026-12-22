@@ -107,10 +107,10 @@ What stays can still be alike for somebody who does not read the script: Latin l
 below, Chinese characters and Korean syllables with one more short stroke, and some Japanese letters.
 
 **A change.** An agent sends a part of a file, and nothing says where that begins and ends. So the card says
-that it can be a part of longer lines, unless the computer sent whole lines of the file. A line that comes to
-the beginning or the end of the part, or leaves it, is drawn as another one, because what is around it in the
-file is then another text. The numbers count from the start of the part. The card also says how many lines are
-not shown, what can happen to the last line break, and when the old text is not known.
+that it can be a part of longer lines, unless the computer sent whole lines of the file. The first line of the
+part can go on before it, and a last line without a line break can go on behind it. A line that comes to such
+a place, or leaves it, is drawn as another one. The numbers count from the start of the part. The card also
+says how many lines are not shown, what can happen to the last line break, and when the old text is not known.
 
 Until the app has been tried with a real computer, answer its permission questions there.
 
