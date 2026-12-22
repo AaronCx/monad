@@ -69,14 +69,25 @@ it cannot use:
 - One that can run keeps its name, also a path, because some servers call a model by its file and a phone could not choose
   it otherwise. But not one that looks like a key: a provider that needs no key takes one in the place of a name without an
   error. It is counted in the entry `native`, `monad harness` says so without printing it, and a session at the computer
-  can still name it.
+  can still name it. Such a session shows the name to the phone, in the list of sessions and in its options.
 - A name that is not `<provider>/<model>`, a misspelled provider's among them, is only counted there too, on both sides.
 
-A key is known by what it begins with (`sk-`, `gsk_`, `AIza`, `xai-`, `hf_`, `ghp_`, `github_pat_`, `nvapi-`, `pplx-`,
-`sk_live_`, a token of three parts, `Bearer`, `key=`, the login of an address), also behind a slash or a colon, or percent
-encoded. Names of models begin with some of these too, `sk-telecom` and `pplx-70b-online`, so behind the prefix there has to
-be a piece that is no word: 12 letters and digits mixed, or 20 letters. A key of another vendor, or a password without a
-prefix, is not found that way.
+A name that has a configured key in it, from `providers.json` or the environment, is not shown, however that key
+begins. Two kinds are not looked for, because they are in many a name and protect nothing: one of fewer than 8 characters,
+and a plain word such as `ollama` for a server on this computer.
+
+Any other key is known by what it begins with (`sk-`, `csk-`, `gsk_`, `AIza`, `xai-`, `hf_`, `ghp_`, `github_pat_`,
+`nvapi-`, `pplx-`, `sk_live_`, a token of three parts, `Bearer`, `api-key:`, `key=`, the login of an address with `://`),
+also behind a slash or a colon. Names of models begin with some of these too, `sk-telecom` and `pplx-70b-online`, so behind
+a vendor's prefix there has to be a piece that is no word: 12 letters and digits mixed, or 20 letters. Both kinds are also
+found percent encoded, once or twice, and with characters in them that nobody sees.
+
+What is not caught, if nobody configured it: a key of another vendor, one that is 32 hex digits and no more, a password
+without a prefix, and a login without the `://` before it, because `name:tag@sha256:...` is how a model is named too.
+
+The names in `mixedModels` (record 0015) go by the same rule, that of the destination and that of its model: one that
+looks like a key is in no list, and the reason beside it does not have it. The label of a destination's scope is shown as
+the owner wrote it, unless a configured key is in it.
 
 A word of the vendor's that monad does not know is `unknown`, and an app takes a state that it does not know for one that
 cannot be chosen.

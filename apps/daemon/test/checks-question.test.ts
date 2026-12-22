@@ -4,8 +4,9 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deriveMountToken, type OpenQuestion, questionCard, type SessionBackend, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
-import { NOBODY_TO_ASK_META_KEY, type SessionMode } from "@aaroncx/protocol";
+import { plannedCommands } from "@aaroncx/checks";
+import { checksBinding, deriveMountToken, type OpenQuestion, questionCard, type SessionBackend, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { NOBODY_TO_ASK_META_KEY, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { mcpToolRequest } from "../../../packages/engine/test/fixtures/claude-agent-acp-0.117.1.ts";
@@ -25,6 +26,9 @@ let manager: SessionManager;
 let server: Server;
 /** What the agent does in the turn that runs. */
 let agent: (asks: (params: RequestPermissionRequest) => Promise<string>, id: string, says: (text: string) => void) => Promise<void>;
+
+/** What the agent still asks as its process is told to end. */
+let lastWords: (asks: (params: RequestPermissionRequest) => Promise<unknown>) => void;
 
 const mark = (name: string): string => `bun leave.ts ${name}`;
 const left = (name: string): boolean => existsSync(join(root, "marks", name));
@@ -64,6 +68,7 @@ beforeEach(() => {
   writeFileSync(join(repo, ".monad.yml"), "checks:\n  build:\n    enabled: true\n  test:\n    enabled: true\n");
   scripts(mark("build"));
   store = new SessionStore({ dbPath: ":memory:" });
+  lastWords = () => {};
   manager = new SessionManager({
     store,
     env: { MONAD_HOME: join(root, "monad-home") },
@@ -80,7 +85,7 @@ beforeEach(() => {
         return { stopReason: "end_turn" };
       },
       cancel: async () => {},
-      close: async () => {},
+      close: async () => lastWords((params) => hooks.requestPermission({ ...params, sessionId: id })),
     }),
   });
   const route = createMcpRoute({ manager, daemonToken: DAEMON_TOKEN });
@@ -379,4 +384,61 @@ test("a turn that outlasts the close of its session takes nothing from the one t
   expect([left("build"), left("test")]).toEqual([true, true]);
   const kinds = store.replay(id).map(({ kind }) => kind);
   expect(kinds.slice(kinds.indexOf("closed"))).toEqual(["closed", "prompt", "permission_requested", "permission_resolved", "turn_ended"]);
+});
+
+test("a question that monad still puts together as its session is closed is in no log, not that of the next one either", async () => {
+  const { id } = await manager.create({ cwd: repo, mode: "interactive", trust: "trusted" });
+  let answer: Promise<unknown> = Promise.resolve();
+  lastWords = (asks) => {
+    answer = asks(asking());
+  };
+  await manager.close(id); // Which files there are takes longer.
+  const over = Promise.withResolvers<void>();
+  agent = async () => over.promise;
+  const next = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "run the checks" }] });
+  expect(await answer).toEqual({ outcome: { outcome: "cancelled" } });
+  over.resolve();
+  await next;
+  expect(store.replay(id).map(({ kind }) => kind)).toEqual(["session_created", "closed", "prompt", "turn_ended"]);
+});
+
+test("a run of the checks that began before the close uses no yes of the session that is opened again", async () => {
+  const { id } = await manager.create({ cwd: repo, mode: "interactive", trust: "trusted" });
+  const before = manager.checksRun(id);
+  await manager.close(id);
+  const answers: unknown[] = [];
+  const stop = manager.observeQuestions((change) => {
+    if ("asked" in change) manager.answerQuestion(change.asked.key, "allow-once", { kind: "computer" });
+  });
+  agent = async (asks) => {
+    await asks(asking());
+    const [command = ""] = await plannedCommands(checksBinding(store.get(id) as SessionRecord), FULL);
+    answers.push(await before?.(command), await manager.checksRun(id)?.(command));
+  };
+  await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "run the checks" }] });
+  stop();
+  expect(answers).toEqual(["nobody allowed this command as it is now", undefined]);
+});
+
+test("a run of the checks that goes on after the close uses no yes from before it", async () => {
+  const { id } = await manager.create({ cwd: repo, mode: "interactive", trust: "trusted" });
+  const stop = manager.observeQuestions((change) => {
+    if ("asked" in change) manager.answerQuestion(change.asked.key, "allow-once", { kind: "computer" });
+  });
+  const [allowed, over] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let during: ReturnType<SessionManager["checksRun"]>;
+  agent = async (asks) => {
+    await asks(asking());
+    during = manager.checksRun(id);
+    allowed.resolve();
+    await over.promise; // A turn that no close ends.
+  };
+  const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "run the checks" }] });
+  await allowed.promise;
+  const [command = ""] = await plannedCommands(checksBinding(store.get(id) as SessionRecord), FULL);
+  await manager.close(id);
+  stop();
+  expect(await during?.(command)).toBe("nobody allowed this command as it is now");
+  over.resolve();
+  await turn;
 });

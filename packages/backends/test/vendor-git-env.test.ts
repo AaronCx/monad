@@ -224,6 +224,11 @@ describe("on git older than 2.38", () => {
   });
 });
 
+test("a start that was given up already asks git nothing", async () => {
+  const closed = vendorGitEnv("untrusted", repo.main, process.env, false, AbortSignal.abort(new Error("closed")));
+  expect(await closed.catch((error: Error) => error.message)).toBe("closed");
+});
+
 // The vendor runs the git its own PATH finds first, and monad picks that PATH:
 // on Linux /usr/bin/git, an old distribution's, whatever git monadd's PATH has.
 describe("an old git first on the vendor's PATH alone", () => {

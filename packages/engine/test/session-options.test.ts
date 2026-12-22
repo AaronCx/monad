@@ -54,6 +54,8 @@ function open(dbPath: string, options: { idleEndMs?: number; pid?: number } = {}
     switching: undefined as Promise<void> | undefined,
     /** Its close waits for it. */
     closing: undefined as Promise<void> | undefined,
+    /** A cancel waits for it. */
+    cancelling: undefined as Promise<void> | undefined,
     /** Whether the vendor that runs now has to be opened again. */
     reopens: false,
     /** Ends the vendor that runs now, as a crash does. */
@@ -102,7 +104,7 @@ function open(dbPath: string, options: { idleEndMs?: number; pid?: number } = {}
           seen.turns.push({ text, on, end: (stopReason = "end_turn") => resolve({ stopReason }) });
           return await promise;
         },
-        cancel: async () => {},
+        cancel: async () => await vendor.cancelling,
         close: async () => {
           seen.closed += 1;
           await vendor.closing;
@@ -602,6 +604,59 @@ describe("another model beside what else happens to the vendor", () => {
     });
   }
 
+  test("chosen during a switch that ends after the session was closed and opened again: the queue there still waits", async () => {
+    const monad = await refusedOnce("interactive");
+    const { manager, seen, vendor, id } = monad;
+    const gate = Promise.withResolvers<void>();
+    vendor.switching = gate.promise;
+    const switched = manager.setMode(id, "review").catch((error: unknown) => error);
+    await until(() => seen.modes.length === 1, "the switch");
+    manager.setOptions(id, claude("sonnet"), phone);
+    await manager.close(id);
+
+    const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "again" }] });
+    await until(() => seen.turns.length === 1, "the new turn");
+    manager.submit(id, message("p2"));
+    seen.turns[0]?.end("max_tokens");
+    await turn;
+    expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p2"] });
+    gate.reject(new Error("ACP connection closed"));
+    expect(await switched).toMatchObject({ message: "ACP connection closed" });
+    expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p2"] }, 1]);
+  });
+
+  test("a cancel that ends after the session was closed and opened again says nothing of the one that is there", async () => {
+    const monad = open(newDb());
+    const { manager, seen, vendor, changes } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const gate = Promise.withResolvers<void>();
+    vendor.cancelling = gate.promise;
+    const cancelled = manager.cancel(id);
+    await manager.close(id);
+    const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "again" }] });
+    await until(() => seen.turns.length === 1, "the new turn");
+    seen.turns[0]?.end();
+    await turn;
+    const before = [changes.length, monad.store.get(id)];
+    gate.resolve();
+    await cancelled;
+    expect([changes.length, monad.store.get(id)]).toEqual(before);
+  });
+
+  test("a switch that fails leaves the mode that another monadd set meanwhile", async () => {
+    const monad = open(newDb());
+    const { manager, seen, store, vendor } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo", trust: "trusted" });
+    const gate = Promise.withResolvers<void>();
+    vendor.switching = gate.promise;
+    const switched = manager.setMode(id, "fix").catch((error: Error) => error.message);
+    await until(() => seen.modes.length === 1, "the switch");
+    store.setMode(id, "review");
+    gate.reject(new Error("vendor refused"));
+    expect(await switched).toBe("vendor refused");
+    expect(store.get(id)?.mode).toBe("review");
+  });
+
   test("a switch of the mode sends no message that a model chosen before it did not send", async () => {
     const monad = await refusedOnce("fix");
     const { manager, seen, id } = monad;
@@ -698,7 +753,7 @@ describe("the list of models for a start in any folder", () => {
   const model = (id: string, more: { name?: string; description?: string; efforts?: string[] } = {}) => ({ id, name: id, ...more });
 
   /** Starts a session whose vendor offers `models`, and gives the list as it is then. */
-  async function listAfter(store: SessionStore, trust: "trusted" | "untrusted", models: Array<ReturnType<typeof model>>, chat = false) {
+  async function listAfter(store: SessionStore, trust: "trusted" | "untrusted", models: Array<ReturnType<typeof model>>, kind?: "chat" | "copy") {
     const manager = new SessionManager({
       store,
       idleEndMs: 0,
@@ -708,8 +763,8 @@ describe("the list of models for a start in any folder", () => {
       },
     });
     const { id } = manager.createRecord({ cwd: "/tmp/repo", trust });
-    if (chat) {
-      store.writing.setOrigin({ sessionId: id, path: "/tmp/repo", kind: "chat" });
+    if (kind) {
+      store.writing.setOrigin({ sessionId: id, path: "/tmp/repo", kind });
     }
     await manager.activate(id);
     await manager.shutdown();
@@ -718,7 +773,7 @@ describe("the list of models for a start in any folder", () => {
     return (store.writing.catalog("claude-acp") as { models: unknown } | undefined)?.models;
   }
 
-  test("a repository that is not trusted neither makes it nor puts a name on it, and still teaches an effort, but not that there is none", async () => {
+  test("a stranger's folder changes nothing on it, and a copy of the person's own teaches an effort, but not that there is none", async () => {
     const store = new SessionStore({ dbPath: ":memory:" });
     closers.push(() => store.close());
     // Such settings can also run another model under the name of one, which has no effort then (modelOverrides).
@@ -729,15 +784,17 @@ describe("the list of models for a start in any folder", () => {
       model("fable", { efforts: [] }),
     ];
     expect(await listAfter(store, "untrusted", named)).toBeUndefined();
+    expect(await listAfter(store, "untrusted", named, "copy")).toBeUndefined();
 
     const own = [model("opus"), model("haiku", { efforts: ["default"] }), model("fable")];
-    expect(await listAfter(store, "trusted", own, true)).toEqual(own);
+    expect(await listAfter(store, "trusted", own, "chat")).toEqual(own);
+    expect(await listAfter(store, "untrusted", named)).toEqual(own);
     const taught = [model("opus", { efforts: ["low"] }), model("haiku", { efforts: ["default"] }), model("fable")];
-    expect(await listAfter(store, "untrusted", named)).toEqual(taught);
+    expect(await listAfter(store, "untrusted", named, "copy")).toEqual(taught);
 
     // The settings of a trusted folder are the person's own. What they add goes with the next chat.
     expect(await listAfter(store, "trusted", [model("sonnet")])).toEqual([...taught, model("sonnet")]);
-    expect(await listAfter(store, "trusted", own, true)).toEqual(taught);
+    expect(await listAfter(store, "trusted", own, "chat")).toEqual(taught);
     // A trusted one says of a model that it has none.
     expect(await listAfter(store, "trusted", [model("fable", { efforts: [] })])).toEqual([...taught.slice(0, 2), model("fable", { efforts: [] })]);
   });

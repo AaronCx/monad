@@ -116,7 +116,10 @@ export { requireUntrustedGit, setGitVersion };
 interface LocalGit {
   /** In milliseconds. CHECKOUT_LIMIT_MS by default, or MONAD_CHECKOUT_LIMIT_MS, for tests. */
   timeout?: number;
+  /** Ends the wait at once, also where a kill does not end that git, on a network drive that is gone say. */
   signal?: AbortSignal;
+  /** It may fetch an object that the repository misses, within its limit. */
+  mayFetch?: boolean;
 }
 
 /** How long git may take to write or remove all files of a copy, or to look at each: a large one on a slow disk needs minutes. */
@@ -133,7 +136,7 @@ const BOOKKEEPING_LIMIT_MS = 10_000;
  */
 async function git(args: string[], cwd: string, keepFilters = false, local?: LocalGit): Promise<string> {
   const argv = [...SAFE_GIT_ARGS, ...args];
-  const env = { ...process.env, ...(await safeGitEnv(cwd, process.env, { keepFilters, signal: local?.signal })), ...(local && NO_REMOTE) };
+  const env = { ...process.env, ...(await safeGitEnv(cwd, process.env, { keepFilters, signal: local?.signal })), ...(local && !local.mayFetch && NO_REMOTE) };
   const timeout = local?.timeout ?? (Number(process.env.MONAD_CHECKOUT_LIMIT_MS) || CHECKOUT_LIMIT_MS);
   const ends = local && ({ timeout, signal: local.signal, killSignal: "SIGKILL" } as const);
   return await new Promise((resolvePromise, rejectPromise) => {
@@ -271,17 +274,20 @@ export async function resolveBaseSha(input: {
  *
  * Undefined covers both "the commit has no such file" and "git could not
  * answer", deliberately: every caller treats an unreadable file as the empty,
- * most restrictive input, so a failure here can only narrow permissions.
+ * most restrictive input, so a failure here can only narrow permissions. It is
+ * also what comes of a git that `signal` ended. A caller that keeps what it
+ * gets looks at the signal first.
  */
 export async function readFileAtRef(
   cwd: string,
   ref: string,
   path: string,
+  signal: AbortSignal,
 ): Promise<string | undefined> {
   if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]{0,254}$/.test(ref) || ref.includes("..")) {
     return undefined;
   }
-  return await tryGit(["show", `${ref}:${path}`], cwd);
+  return await tryGit(["show", `${ref}:${path}`], cwd, { signal, mayFetch: true });
 }
 
 export interface InstallWorktreeDepsInput {

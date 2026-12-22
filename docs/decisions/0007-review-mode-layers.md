@@ -628,11 +628,11 @@ index there, so the same fields are compared; not measured. A difference that is
 more.
 
 monad works the commands out by itself, by the run itself with a runner that starts nothing
-(`plannedCommands`), so the question cannot name another command than the run would. Right before the
-run starts a program it makes that text again and starts it only when a yes was for exactly that text
-(`onlyShown`, `SessionManager.checksRun`). Each yes is used up by its run, and gone at the end of
-the turn. What does not match does not start, and the result names it. A call that never asked, by
-whoever has the mount's token, therefore starts nothing either.
+(`plannedCommands`), so the question cannot name another command than the run would. Right before the run
+starts a program it makes that text again and starts it only when a yes was for exactly that text
+(`onlyShown`, `SessionManager.checksRun`). Each yes is used up by its run, and gone at the end of the
+turn and as the session is closed. What does not match does not start, and the result names it. A call
+that never asked, by whoever has the mount's token, therefore starts nothing either.
 
 How each reaches the policy, and what it does there:
 

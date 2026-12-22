@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
@@ -47,11 +47,12 @@ function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdown
     reopens: false,
     die: () => {},
   };
-  const seen = { starts: 0, running: 0, closes: 0, messages: 0, written: 0 };
+  const seen = { starts: 0, running: 0, closes: 0, messages: 0, written: 0, hooks: [] as BackendHooks[] };
   /** The start under way, or the last one. */
   let started: Promise<unknown> = Promise.resolve();
   const start = async (hooks: BackendHooks, signal: AbortSignal): Promise<SessionBackend> => {
     seen.starts += 1;
+    seen.hooks.push(hooks);
     vendor.reopens = false;
     const aborted = new Promise<never>((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error("ACP connection closed")), { once: true }),
@@ -370,9 +371,10 @@ describe("the close of a session", () => {
     await manager.close(id);
     expect(log).toEqual([expect.stringContaining(`50 ms into the close of session ${id}`)]);
     go();
-    await settled(monad, id);
-    await until(() => seen.running === 0, "the end of the late vendor");
-    expect(seen).toMatchObject({ starts: 2, closes: 2, messages: 0 }); // The one that died, and the late one.
+    await until(() => seen.closes === 2, "the end of the late vendor"); // The one that died was closed before.
+    await Bun.sleep(20);
+    expect(seen).toMatchObject({ starts: 2, running: 0, messages: 0 });
+    expect(kinds(monad, id).slice(-3)).toEqual(["prompt", "turn_ended", "closed"]);
   });
 });
 
@@ -466,17 +468,156 @@ describe("a session that is opened again after its close gave up on a start", ()
     }
   }
 
-  test("keeps the mode that its vendor was opened for", async () => {
+  test.each(["in place", "with its vendor opened again"])("takes no mode that the closed one was asked for, %s", async (how) => {
+    const { monad, id, end } = await hangs(message);
+    const { manager, vendor, seen, store } = monad;
+    const switched = manager.setMode(id, "fix").catch((error: unknown) => error);
+    await manager.close(id);
+    const { turn } = await openAgain(monad, id);
+    const asks = now(monad, id);
+    vendor.reopens = how !== "in place";
+    await end("comes");
+    expect(await switched).toMatchObject({ code: "session_closed" });
+    expect([now(monad, id), store.get(id)?.mode, seen.running]).toEqual([asks, "interactive", 1]);
+    manager.answerQuestion(manager.questions()[0]?.key ?? "", "allow", { kind: "computer" });
+    expect(await turn).toEqual({ stopReason: "end_turn" });
+  });
+
+  // Whoever is told that a switch failed must not find the other mode there afterwards, least of all that of a fix.
+  test.each([["interactive", "fix"], ["fix", "review"]] as const)("is in the mode from before a switch that had not ended: %s, not %s", async (before, asked) => {
+    let switched: Promise<unknown> = Promise.resolve();
     const switches: Leaves = ({ manager, vendor }, id) => {
       vendor.reopens = true;
-      manager.setMode(id, "review").catch(() => {});
+      switched = manager.setMode(id, asked).catch((error: unknown) => error);
     };
-    const { monad, id, end } = await hangs(switches, "fix");
-    await monad.manager.close(id);
-    void monad.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "read it" }] }).catch(() => {});
-    await until(() => monad.seen.messages === 1, "the new vendor");
-    expect(monad.store.get(id)?.mode).toBe("review");
+    const { monad, id, end } = await hangs(switches, before);
+    const { manager, seen, store } = monad;
+    expect(store.get(id)?.mode).toBe(asked);
+    await manager.close(id);
+    expect(store.get(id)?.mode).toBe(before);
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "read it" }] }).catch(() => {});
+    await until(() => seen.messages === 1, "the new vendor");
+    // The old switch hangs still, and is not in the way of another one.
+    expect((await manager.setMode(id, "review")).mode).toBe("review");
     await end("comes");
-    expect(monad.store.get(id)?.mode).toBe("review");
+    expect(await switched).toMatchObject({ code: "session_closed" });
+    expect([store.get(id)?.mode, seen.running]).toEqual(["review", 1]);
+  });
+
+  test("has no question that the vendor of the closed one asked on its way out", async () => {
+    const dir = newDir();
+    const monad = open(dir);
+    const { manager, seen, vendor } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted" });
+    const { passed, open: exit } = gate();
+    vendor.closing = passed;
+    const closing = manager.close(id);
+    await until(() => seen.closes === 1, "the end of the vendor");
+    const answer = seen.hooks[0]?.requestPermission({ sessionId: id, toolCall: { toolCallId: "late" }, options: [] });
+    expect(manager.openQuestions(id)).toBe(1);
+    exit();
+    await closing;
+    expect(await answer).toEqual({ outcome: { outcome: "cancelled" } });
+    expect([manager.openQuestions(id), kinds(monad, id).at(-1)]).toEqual([0, "closed"]);
+  });
+
+  /** What a vendor can tell the manager at any time. A hook without a line here fails the test: say what it does then. */
+  const HOOKS: { [name in keyof Required<BackendHooks>]: ((hooks: BackendHooks, id: string) => unknown) | "only reads" } = {
+    onUpdate: (hooks, id) => hooks.onUpdate({ sessionId: id, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "late" } } }),
+    requestPermission: (hooks, id) => hooks.requestPermission({ sessionId: id, toolCall: { toolCallId: "late" }, options: [] }),
+    setAgentSessionId: (hooks) => hooks.setAgentSessionId("late"),
+    onError: (hooks) => hooks.onError({ message: "late" }),
+    onVendorModeChange: (hooks) => hooks.onVendorModeChange("auto"),
+    replayLog: "only reads",
+    noteOffer: (hooks) => hooks.noteOffer?.({ models: [{ id: "late", name: "Late" }] }),
+  };
+  test("hears nothing from the vendor of the closed one, whatever it calls", async () => {
+    const dir = newDir();
+    const monad = open(dir);
+    const { manager, seen, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted" });
+    await manager.close(id);
+    const hooks = seen.hooks[0] as BackendHooks;
+    const all = () => [store.replay(id), store.get(id), store.writing.catalog(id), store.writing.catalog("claude-acp"), manager.openQuestions(id), manager.activeBackends()];
+    const say = async () => {
+      expect(Object.keys(hooks).sort()).toEqual(Object.keys(HOOKS).sort());
+      for (const [name, call] of Object.entries(HOOKS)) {
+        const before = all();
+        for (let time = 0; call !== "only reads" && time < 6; time += 1) {
+          const answer = await call(hooks, id);
+          expect([name, answer]).toEqual([name, name === "requestPermission" ? { outcome: { outcome: "cancelled" } } : undefined]);
+          await Bun.sleep(1);
+        }
+        expect([name, ...all()]).toEqual([name, ...before]);
+      }
+    };
+    await say();
+    const { turn } = await openAgain(monad, id);
+    await say();
+    manager.answerQuestion(manager.questions()[0]?.key ?? "", "allow", { kind: "computer" });
+    expect(await turn).toEqual({ stopReason: "end_turn" });
+  });
+});
+
+/** A trusted session with a base takes the commands of a fix from the package.json there, which git gives. */
+describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs", () => {
+  async function slowGit() {
+    const dir = newDir();
+    const git = (...args: string[]) => {
+      const { stdout, exitCode } = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir });
+      expect(exitCode).toBe(0);
+      return stdout.toString().trim();
+    };
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
+    git("init", "-q");
+    git("add", "package.json");
+    git("commit", "-q", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const real = Bun.which("git");
+    // It ends with its folder, so none of it outlives the test.
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ntouch "${dir}/asked"\nwhile [ -e "${dir}/asked" ] && [ ! -e "${dir}/go" ]; do sleep 0.02; done\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    closers.push(() => {
+      process.env.PATH = path;
+      writeFileSync(join(dir, "go"), "");
+    });
+    return { dir, base, asked: () => existsSync(join(dir, "asked")), go: () => writeFileSync(join(dir, "go"), "") };
+  }
+
+  test("does nothing to the session that is opened after the close", async () => {
+    const { dir, base, asked, go } = await slowGit();
+    const monad = open(dir);
+    const { manager, seen, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
+    const switched = manager.setMode(id, "fix").catch((error: unknown) => error);
+    await until(asked, "git");
+    await manager.close(id);
+    expect(await switched).toMatchObject({ code: "session_closed" }); // It does not wait for git.
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "write it" }] }).catch(() => {});
+    await until(() => seen.messages === 1, "the new vendor");
+    go();
+    await Bun.sleep(200);
+    expect([store.get(id)?.mode, store.get(id)?.execAllowlist, manager.openQuestions(id)]).toEqual(["interactive", undefined, 1]);
+  });
+
+  test("ends at its limit with nothing changed, and works once git answers", async () => {
+    const { dir, base, go } = await slowGit();
+    const monad = open(dir);
+    const { manager, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
+    const real = AbortSignal.timeout;
+    const limits = spyOn(AbortSignal, "timeout").mockImplementation(() => real.call(AbortSignal, 50));
+    closers.push(() => limits.mockRestore());
+    expect(await manager.setMode(id, "fix").catch((error: Error) => error.message)).toContain("git did not answer within 10 seconds");
+    expect(limits.mock.calls).toEqual([[10_000]]);
+    limits.mockRestore();
+    expect(store.get(id)).toMatchObject({ mode: "interactive" });
+    expect(store.get(id)?.execAllowlist).toBeUndefined(); // An empty list would hold for good.
+    go();
+    const again = open(dir);
+    expect((await again.manager.setMode(id, "fix")).execAllowlist).toContain("bun run test");
   });
 });

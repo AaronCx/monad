@@ -341,7 +341,8 @@ export class AppWriting {
   private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, code: AppErrorCode): Promise<Outcome<SessionSummary>> {
     const { manager, store } = this.options;
     store.writing.failStart(device.id, body.prompt.id, code);
-    if (manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
+    // "session_closed" is for the session as it was started: the computer can have opened it again since.
+    if (code !== "session_closed" && manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
       await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
     }
     return no(code);

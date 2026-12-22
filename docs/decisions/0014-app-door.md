@@ -604,11 +604,20 @@ nothing. A close refuses messages (`session_closed`) from the moment it begins, 
 turn that ends after it leaves the session closed. A vendor that still starts for a message, or is opened again for one,
 is ended as well, and that message is sent to none. The close waits for such a start at most 10 seconds. Then it is
 answered all the same, and a vendor that comes later is ended as it comes, without a message. The turn that waited ends
-with an error, or with `turn_ended` and `cancelled` where its vendor had started in that very moment or another monadd
-closed the session. After those 10 seconds its end can stand behind `closed` in the log, and once the computer has
-opened the session again it is not written at all: nothing that is left of the closed one touches the log, the status,
-the mode or the allowed checks of the one that came after it. A second close while one runs is that one. A close answers
-the summary too.
+with an error, or with `turn_ended` and `cancelled` where its vendor had started in that very moment, where another monadd
+closed the session, or where it had not ended after those 10 seconds. A second close while one runs is that one. A close
+answers the summary too.
+
+**After its own close monadd writes nothing of a session until the computer opens it again.** (Where another monadd
+closed it, the end of a turn that runs here can still stand behind `closed`.) From its first use to its close a session
+is one `LiveSession` in monadd, and when it is opened again it is another one with the same id. The close marks the old
+one as over in the step that forgets it, and whatever waited meanwhile asks for that mark before it goes on, not for
+the id: a start, a turn, a cancel, a switch of the mode, a call of the vendor, a question that monad still puts
+together, a run of the checks, a review. So nothing that is left of a closed session touches the log, the status, the
+mode, the questions, the queue or the allowed checks of the one that came after it. A switch of the mode that had not
+ended when the session was closed fails, and the session has the mode from before it. A switch to fix that waits for
+the scripts of the pull request's base, from git, gives up after 10 seconds and changes nothing. A start of a phone
+that is answered `session_closed` closes nothing any more, because the computer can have opened the session again.
 
 **Model and effort.** Kept on the record (`sessions.model`, `sessions.effort`) and set again at every start and wake
 of the backend, before any prompt. For Claude, through the vendor's own config options: `session/set_config_option`
@@ -623,11 +632,14 @@ modes. The adapter reads that by itself, though no session loads the file (recor
 Claude's models for a start in any folder (`backends[].models`, the efforts of each model the vendor named while it
 was current). A chat, whose folder has no settings, replaces that list. Any other session of a trusted folder only adds to
 it, so a repository takes no model from the others; a model that is gone for good leaves the list with the next chat. A
-session that is not trusted, such as the review of a pull request, puts no model on the list and changes no name there,
-because its folder's settings can call a model anything (`availableModels`, `modelOverrides`): it only teaches the efforts
-of a model whose efforts nobody knew yet, never that a model has none, and without a list it makes none. It teaches at
-all because a session in its own copy, which the app asks for unless told otherwise, is not trusted either. One in a
-picked folder is never a copy, and teaches nothing: what it is offered is only in its own list. A start in
+session that is not trusted, such as the review of a pull request, changes nothing on the list, because its folder's
+settings can call a model anything (`availableModels`, `modelOverrides`) and name any effort: with one that a stranger's
+folder had taught, a chat's start with another effort was refused. The exception is a session in its own copy of a
+registered folder, which the app asks for unless told otherwise. It is not trusted either, but its settings come from the
+person's own project, and monad knows it by what it wrote down when it made the copy (`writing.origin`). An agent works in
+that copy, so it only teaches the efforts of a model, never a name, a model or that one has no effort. Where the project's
+settings leave out an effort, a chat's start with that one is refused until a chat has asked the vendor. A session in a
+picked folder is never a copy: what it is offered is only in its own list. A start in
 a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native
 session runs the model of its id and has no effort; a start that names another is refused.
 
