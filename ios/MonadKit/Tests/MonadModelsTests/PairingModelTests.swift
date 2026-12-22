@@ -74,9 +74,11 @@ private final class PartlyLocked: SecretStore, @unchecked Sendable {
     struct Locked: Error {}
     let next = FakeSecrets()
     private let lock = NSLock()
-    private var unread: Set<String> = [], unwritten: Set<String> = []
+    private var unread: Set<String> = [], unwritten: Set<String> = [], undeleted: Set<String> = []
 
-    func set(unread: Set<String> = [], unwritten: Set<String> = []) { lock.withLock { (self.unread, self.unwritten) = (unread, unwritten) } }
+    func set(unread: Set<String> = [], unwritten: Set<String> = [], undeleted: Set<String> = []) {
+        lock.withLock { (self.unread, self.unwritten, self.undeleted) = (unread, unwritten, undeleted) }
+    }
     func read(_ name: String) throws -> Data? {
         if lock.withLock({ unread.contains(name) }) { throw Locked() }
         return try next.read(name)
@@ -85,7 +87,10 @@ private final class PartlyLocked: SecretStore, @unchecked Sendable {
         if lock.withLock({ unwritten.contains(name) }) { throw Locked() }
         try next.write(data, as: name)
     }
-    func delete(_ name: String) throws { try next.delete(name) }
+    func delete(_ name: String) throws {
+        if lock.withLock({ undeleted.contains(name) }) { throw Locked() }
+        try next.delete(name)
+    }
 }
 
 extension AppEnvironment {
@@ -810,7 +815,8 @@ private struct After: Transport {
         await app.end()
     }
 
-    /// The mark of a code goes before its item. Without the mark the same code would begin anew, with three more entries.
+    /// The mark of a code goes before its item. Without the mark the same code would begin anew, with three more entries. What the Keychain
+    /// does not do now is done when the app is there again.
     @Test func whileTheEndOfACodeIsNotWrittenItsItemStays() async throws {
         let (studio, secrets) = (FakeMachine(name: "Studio"), PartlyLocked())
         let app = try await phone(with: studio) { $0.secrets = secrets }
@@ -821,10 +827,14 @@ private struct After: Transport {
         await app.becomeActive()
         try await Task.sleep(for: .milliseconds(20))
         #expect(app.pairing.state == .scan && secrets.next.has("pairing") && !secrets.next.has("ended-pairings"))
+        secrets.set(undeleted: ["pairing"])
+        await app.becomeActive()
+        try await eventually("the mark") { secrets.next.has("ended-pairings") }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(secrets.next.has("pairing"))
         secrets.set()
         await app.becomeActive()
-        try await eventually("written") { !secrets.next.has("pairing") }
-        #expect(secrets.next.has("ended-pairings"))
+        try await eventually("deleted") { !secrets.next.has("pairing") }
         await app.end()
     }
 
@@ -1054,9 +1064,14 @@ private struct After: Transport {
 
     /// The answer to the approval is lost, and the five minutes go by. "This phone keeps asking" is only said while it does.
     @Test func whatIsSaidWhenItIsLate() async throws {
-        let (studio, clock) = (FakeMachine(name: "Studio"), Hands())
+        let (studio, clock, asked) = (FakeMachine(name: "Studio"), Hands(), Counted())
         let app = try await phone(with: studio) {
-            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { await studio.set(isReachable: false) } }
+            $0.key = { handle in
+                SlowKey(key: try SoftwareKey(rawRepresentation: handle)) {
+                    await asked.add()
+                    if await asked.count == 1 { await studio.set(isReachable: false) } else { throw AskingKey.Cancelled() }
+                }
+            }
             $0.now = { clock.time }
         }
         let (pairing, host) = (app.pairing, "studio.example.ts.net")
@@ -1073,11 +1088,15 @@ private struct After: Transport {
         await studio.set(isReachable: true)
         try await eventually("held") { pairing.isHeld }
         #expect(pairing.state == .finishing(isLate: true) && pairing.tap == "Try again" && pairing.problem?.contains("Tailscale account") == true)
-        let asked = await studio.requests.count
+        let requests = await studio.requests.count
         try await Task.sleep(for: .milliseconds(20))
-        #expect(await studio.requests.count == asked)
+        #expect(await studio.requests.count == requests)
         #expect(pairing.lateWords == PairingWords.late(host, isAsking: false))
         #expect(pairing.lateWords?.contains("keeps") == false && pairing.lateWords?.contains("monad device list") == true)
+        // The approval did not arrive, so the finger is asked for once more, and that gets a no.
+        pairing.tryAgain()
+        try await eventually("not confirmed") { pairing.state == .confirming(isLate: true) && pairing.isHeld }
+        #expect(pairing.tap == "Confirm" && pairing.lateWords == PairingWords.late(host, isAsking: false))
         await app.end()
     }
 
