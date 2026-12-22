@@ -1295,9 +1295,11 @@ export class SessionManager {
   private putBack(id: SessionId, session: LiveSession, message: SubmittedPrompt, refused: RunOptions, error: SessionOptionError): boolean {
     const record = this.mustGet(id);
     const goesOn = this.decides(record, false) && !isDeepStrictEqual(runOptions(record), refused);
+    // A model that has no effort leaves none to choose. Naming a model, the same one too, always helps.
+    const other = error.option === "effort" ? "another effort or a model" : "another model";
     const next = this.decides(record, false)
-      ? `The message waits: choose another ${error.option}, and it is sent.`
-      : `The message waits: choose another ${error.option} and send a message, and both are sent.`;
+      ? `The message waits: choose ${other}, and it is sent.`
+      : `The message waits: choose ${other} and send a message, and both are sent.`;
     const payload = { message: goesOn ? error.message : `${error.message}. ${next}`, refused: error.option };
     this.appendAndPublish(id, "error", payload, () => {
       this.store.writing.requeue(id, message);
@@ -2125,7 +2127,7 @@ export class SessionManager {
         replayLog: () => this.store.replayKinds(id, ["prompt", "update"]),
         noteOffer: (offer) => {
           try {
-            // A vendor names the efforts of its current model only: those of the others are kept from before.
+            // A vendor names the efforts of its current model only, none too: those of the others are kept from before.
             const before = this.store.writing.catalog(record.backend) as BackendOffer | undefined;
             const known = new Map((Array.isArray(before?.models) ? before.models : []).map((model) => [model.id, model.efforts]));
             const models = offer.models.map((model) => {

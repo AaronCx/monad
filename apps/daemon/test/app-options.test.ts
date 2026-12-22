@@ -228,6 +228,11 @@ describe("a change", () => {
     expect(await options({ model: "haiku" })).toEqual({ model: "haiku" });
     const summary = (await phone.send("GET", `/app/v1/sessions/${id}`)).json;
     expect(summary).toMatchObject({ model: "haiku", effort: null });
+    // The session's own model, named again, loses an effort that it is known not to have, and only then.
+    const lost = await s.session({ model: "sonnet", effort: "high" });
+    expect((await put(phone, lost, { model: "sonnet" })).json).toEqual({ models: CLAUDE, model: "sonnet" });
+    const unknown = await s.session({ model: "haiku", effort: "high" });
+    expect((await put(phone, unknown, { model: "haiku" })).json).toEqual({ models: CLAUDE, model: "haiku", effort: "high" });
     // Where no model was chosen, the vendor runs its own, so any effort it named may do.
     const plain = await s.session();
     expect((await put(phone, plain, { effort: "high" })).json).toEqual({ models: CLAUDE, effort: "high" });

@@ -157,7 +157,7 @@ export type Project = z.infer<typeof ProjectSchema>;
 export const ProjectListSchema = z.strictObject({ projects: z.array(ProjectSchema) });
 export type ProjectList = z.infer<typeof ProjectListSchema>;
 
-/** A model a backend offers, with its efforts where they are known. ModelChoice in the phone's code. */
+/** A model a backend offers, with its efforts where they are known: an empty list is none. ModelChoice in the phone's code. */
 export const ModelChoiceSchema = z.strictObject({
   id: z.string(),
   name: z.string(),

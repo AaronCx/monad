@@ -124,6 +124,8 @@
  * --drop-model=<model> offers that one no more, and
  * "fake-agent:drop-model=<model>" drops it while the vendor runs, and says
  * so the same way.
+ * "fake-agent:drop-effort" offers no effort any more, for any model: the
+ * option is gone, as the adapter leaves it out for a model that has none.
  * "fake-agent:hold-next-config" reports the next option change in this
  * session but holds the response until session/cancel.
  *
@@ -208,7 +210,8 @@ log({ method: "start", cwd: process.cwd(), env: Object.keys(process.env).sort() 
 
 const dropped = new Set([flagValue("drop-model")]);
 const models = () => ["default", "opus", "sonnet", "haiku"].filter((model) => !dropped.has(model));
-const efforts = (model: string) => (model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
+let noEffort = false;
+const efforts = (model: string) => (noEffort ? [] : model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
 /** Each session's model and effort. */
 const configBySession = new Map<string, { model: string; effort: string }>();
 
@@ -236,7 +239,7 @@ function configOptions(sessionId: string) {
         currentValue: config.effort,
         options: efforts(config.model).map((value) => ({ value, name: value })),
       },
-    ],
+    ].filter(({ id }) => id !== "effort" || !noEffort),
   };
 }
 
@@ -973,6 +976,11 @@ const app = agent({ name: "fake-agent" })
     log({ method: "session/prompt", sessionId: ctx.params.sessionId, text: promptText(ctx.params), ...config });
     if (promptText(ctx.params).includes("fake-agent:hold-next-config")) {
       holdNextConfig.add(ctx.params.sessionId);
+    }
+    if (promptText(ctx.params).includes("fake-agent:drop-effort")) {
+      noEffort = true;
+      const { configOptions: options = [] } = configOptions(ctx.params.sessionId);
+      await notifyUpdate(ctx.client, ctx.params.sessionId, { sessionUpdate: "config_option_update", configOptions: options });
     }
     const drop = /fake-agent:drop-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
     dropped.add(drop);

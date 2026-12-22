@@ -170,6 +170,38 @@ test("a chat with Claude: chosen while its process sleeps, kept over a restart, 
   ]);
 });
 
+test("a model that has no effort any more: the message waits, and naming the model sends it", async () => {
+  const phone = await pairedPhone(await boot());
+  const id = await chat(phone, { backend: "claude-acp", model: "opus", effort: "high" }, "one");
+  const effortsOf = async (model: string) => {
+    const { json } = await phone.send("GET", `/app/v1/sessions/${id}/options`);
+    return SessionOptionsSchema.parse(json).models.find((choice) => choice.id === model)?.efforts;
+  };
+  expect(await effortsOf("opus")).toContain("high");
+  // The vendor says so in this turn.
+  await say(phone, id, "second", "fake-agent:drop-effort");
+  await waitFor(() => vendorRan().length === 2, "the second message", 60_000);
+  await idle(phone, id);
+  await say(phone, id, "third", "three");
+  const queue = async () => (await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json;
+  await waitFor(async () => (await queue()).held, "the refusal", 60_000);
+  const { events } = (await phone.send("GET", `/app/v1/sessions/${id}/events?before=end`)).json;
+  expect(events.at(-1)?.payload).toEqual({
+    message: 'the vendor does not offer effort "high" (offered: none). The message waits: choose another effort or a model, and it is sent.',
+    refused: "effort",
+  });
+  // No effort is offered any more, so none can be chosen that would be refused again.
+  expect(await effortsOf("opus")).toEqual([]);
+  for (const effort of ["low", "default"]) {
+    const { status, json } = await phone.send("PUT", `/app/v1/sessions/${id}/options`, { body: { effort } });
+    expect([status, json.error.code]).toEqual([400, "effort_unavailable"]);
+  }
+  expect(await options(phone, id, { model: "opus" })).toEqual({ models: ["default", "opus", "sonnet", "haiku"], model: "opus" });
+  await waitFor(() => vendorRan().length === 3, "the message that waited", 60_000);
+  expect(vendorRan().at(-1)?.slice(0, 2)).toEqual(["three", "opus"]);
+  await idle(phone, id);
+});
+
 test("a chat with monad's own loop: the next model has the whole conversation, also after a restart", async () => {
   let phone = await pairedPhone(await boot());
   const id = await chat(phone, { backend: "native:openai-compatible/qwen", model: "qwen" }, "one");

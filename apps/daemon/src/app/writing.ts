@@ -456,8 +456,9 @@ export class AppWriting {
   /**
    * PUT /app/v1/sessions/:id/options: another model or effort from the next message on. Only what is offered now, and
    * never another harness or provider. An effort that the new model is not known to have goes back to the vendor's
-   * own, so that a change of the model alone never brings the next message to a refusal. No vendor is asked: one that
-   * refuses the choice says so as the next message starts, which then waits for another choice.
+   * own, so that a change of the model alone never brings the next message to a refusal. So does one that the session's
+   * own model has lost, when that model is named again. No vendor is asked: one that refuses the choice says so as the
+   * next message starts, which then waits for another choice.
    */
   setOptions(device: DeviceRecord, id: SessionId, change: ChangeOptions): Outcome<SessionOptions> {
     const { manager, projects, devices } = this.options;
@@ -483,8 +484,9 @@ export class AppWriting {
     if (change.effort !== undefined && !efforts.includes(change.effort)) {
       return no("effort_unavailable");
     }
-    const kept = model === now.model || (now.effort !== undefined && efforts.includes(now.effort)) ? now.effort : undefined;
-    const effort = change.effort ?? kept;
+    // Where nobody knows what the model has, the session's own model keeps the effort that it runs with.
+    const keeps = now.effort !== undefined && (chosen?.efforts?.includes(now.effort) ?? model === now.model);
+    const effort = change.effort ?? (keeps ? now.effort : undefined);
     if (model === now.model && effort === now.effort) {
       return ok(now);
     }

@@ -596,7 +596,10 @@ export class AcpClientBackend implements SessionBackend {
     }
   }
 
-  /** What the vendor offers of models and efforts, from its config options: the efforts of its current model. */
+  /**
+   * What the vendor offers of models and efforts, from its config options: the efforts of its current model, which has
+   * none where the vendor has no option for them.
+   */
   offer(): BackendOffer | undefined {
     const { options: ids } = this.options.harness;
     const model = this.configOptions?.find((option) => option.id === ids.model);
@@ -605,13 +608,13 @@ export class AcpClientBackend implements SessionBackend {
       return undefined;
     }
     const effort = this.configOptions?.find((option) => option.id === ids.effort);
-    const efforts = effort && selectValues(effort)?.map((entry) => entry.value);
+    const efforts = (effort && selectValues(effort))?.map((entry) => entry.value) ?? [];
     return {
       models: models.map((entry) => ({
         id: entry.value,
         name: entry.name,
         ...(entry.description === undefined ? {} : { description: entry.description }),
-        ...(efforts && entry.value === model.currentValue ? { efforts } : {}),
+        ...(entry.value === model.currentValue ? { efforts } : {}),
       })),
     };
   }

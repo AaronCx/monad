@@ -597,7 +597,9 @@ can name one, and `SessionManager.setOptions` checks once more that the harness,
 - *The effort.* An effort that the model is not known to have is `effort_unavailable`. When only the model changes, the
   effort stays where the new model has it too and otherwise goes back to the vendor's own, which the answer shows. The
   vendor tells the efforts of a model only once that model ran here, so the first change to a model can lose the effort,
-  and the list has the efforts of that model after its first message. Read the options again then.
+  and the list has the efforts of that model after its first message. Read the options again then. Absent `efforts` are
+  not known yet, or the loop's, and an empty list is a model that has none. A session whose own model has lost its effort
+  has it back at the vendor's own once that model is named again: there may be no other model to name.
 - *When it holds.* From the next message on. A turn keeps the model with which it began, also when the vendor of that turn
   is still starting. **A message that waits runs with what holds when it starts,** not with what held when it was sent:
   who changes the model while messages wait means them too, and a queue where each message has a model of its own would be
@@ -611,7 +613,7 @@ can name one, and `SessionManager.setOptions` checks once more that the harness,
 - *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts. That message
   never reached the vendor, so a phone's message is not lost. An error event says the vendor's reason and what to do, with
   `"refused":"model"` or `"effort"`, and in the same transaction the message goes back to the front of the queue, which is
-  held. Choosing another model sends it; in fix mode a signed message is needed too, since the change is not signed, and
+  held. Choosing another model sends it, and for a refused effort another effort or any model does; in fix mode a signed message is needed too, since the change is not signed, and
   the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`, of which the vendor
   got the second. Until it starts again a repeat of the message answers `queued`, and it can be taken back. When
   somebody chose another model while the vendor was still starting, the message goes on by itself. This is for the vendor's
