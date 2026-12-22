@@ -67,12 +67,12 @@ export class AppSessions {
   }
 
   /** The summary of one listing: what a list, the machine stream and PATCH answer with. */
-  summaryOf(listing: SessionListing, usable = this.projects.usable()): SessionSummary {
+  summaryOf(listing: SessionListing, look = this.projects.look()): SessionSummary {
     const backend = parseBackendId(listing.backend);
     // The one answer to whether a phone may write to it (Projects.writable), asked now, as every write asks it;
-    // a list reads the usable folders once for all its summaries.
+    // a list looks at the folders once for all its summaries.
     const record = this.store.get(listing.id);
-    const { writable, project } = record ? this.projects.writable(record, usable) : { writable: false, project: undefined };
+    const { writable, project } = record ? this.projects.writable(record, look) : { writable: false, project: undefined };
     const openQuestions = this.manager.openQuestions(listing.id);
     const { summary } = listing;
     let state: SessionState;
@@ -122,19 +122,19 @@ export class AppSessions {
     const listings = this.store.listSessions({ archived: query.archived ?? false, after, limit: limit + 1 });
     const page = listings.slice(0, limit);
     const last = page.at(-1);
-    const usable = this.projects.usable();
+    const look = this.projects.look();
     return {
-      sessions: page.map((listing) => this.summaryOf(listing, usable)),
+      sessions: page.map((listing) => this.summaryOf(listing, look)),
       next: listings.length > limit && last ? cursorOf(last) : null,
     };
   }
 
   /** What the machine stream starts with: the newest sessions that are not archived. */
   newest(): SessionSummary[] {
-    const usable = this.projects.usable();
+    const look = this.projects.look();
     return this.store
       .listSessions({ archived: false, limit: MACHINE_STREAM_SESSIONS })
-      .map((listing) => this.summaryOf(listing, usable));
+      .map((listing) => this.summaryOf(listing, look));
   }
 
   /** GET /app/v1/sessions/:id/events?before=. Undefined for a session that does not exist. */

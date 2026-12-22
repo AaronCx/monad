@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path, { join } from "node:path";
-import type { SessionRecord } from "@aaroncx/protocol";
+import type { FolderRef, SessionRecord } from "@aaroncx/protocol";
 import {
   branchOf,
   branchSlug,
   chatFolder,
   copyBranchName,
   createOwnCopy,
+  type FolderHost,
   gcWorktrees,
   hasChanges,
   NO_REMOTE,
@@ -24,7 +25,8 @@ import {
  * The registered folders a phone may write to (decision record 0014, milestone 3b): taken by their real path, the
  * top of a git repository, never home, a root or monad's own state; which sessions a phone may write to; the own
  * copy of a folder and what gc does with one. Nothing of a repository's config, hooks, fsmonitor, textconv or
- * filters ever runs.
+ * filters ever runs. And the areas, below which a phone picks a folder: what it sees of one, what it can start in, and
+ * which sessions that opens.
  */
 
 let dirs: string[] = [];
@@ -189,6 +191,8 @@ describe("registering a folder", () => {
       lstat: (given: string) => ({
         isDirectory: () => disk.has(given) || given.endsWith("\\.git"),
         isFile: () => false,
+        uid: 0,
+        dev: 0,
       }),
     };
     const { store } = setup();
@@ -231,6 +235,254 @@ describe("who may write", () => {
     const moved = record(store, folder);
     store.writing.setOrigin({ sessionId: moved.id, kind: "chat", path: chatPath });
     expect(projects.writable(moved).writable).toBe(false);
+  });
+});
+
+test("Windows has no areas yet", async () => {
+  const { store } = setup();
+  const home = "C:\\Users\\someone";
+  const folder = { isDirectory: () => true, isFile: () => false, uid: 0, dev: 0 };
+  const projects = new Projects(store, { path: path.win32, home, env: { MONAD_HOME: `${home}\\.monad` }, realpath: (given) => given, lstat: () => folder });
+  await expect(projects.addArea(`${home}\\work`)).rejects.toThrow(`${home}\\work cannot be registered: monad has no areas on Windows yet`);
+  // Nor one that was named before, by a database that came from another computer.
+  store.writing.addProject(`${home}\\work`, "work", "areas");
+  expect(projects.look().areas).toEqual([]);
+});
+
+describe.skipIf(process.platform === "win32")("an area, and the folders that a phone picks in it", () => {
+  /** An area with a repository, a folder of repositories and a plain one; `host` stands in for what the disk says. */
+  async function area(host: FolderHost = {}) {
+    const s = setup();
+    const work = join(s.root, "work");
+    for (const at of ["github/app", "github/monad"]) {
+      mkdirSync(join(work, at, ".git"), { recursive: true });
+    }
+    mkdirSync(join(work, "notes", "deep"), { recursive: true });
+    const projects = new Projects(s.store, { env: s.env, home: join(s.root, "home"), ...host });
+    const { id } = await projects.addArea(work);
+    const ref = (...names: string[]): FolderRef => ({ areaId: id, path: names });
+    /** A session as a phone starts one in a folder that it picked, last used on that day of the month. */
+    const startOn = (day: number, ...names: string[]) => {
+      const picked = projects.pick(ref(...names));
+      if (picked === undefined || !("kind" in picked)) {
+        throw new Error(`${names.join("/")} is not there to pick`);
+      }
+      const session = record(s.store, picked.path, { trust: "untrusted", updatedAt: `2026-12-0${day}T00:00:00.000Z` });
+      const projectId = s.store.writing.folderId(picked.path);
+      s.store.writing.setOrigin({ sessionId: session.id, kind: picked.kind, path: picked.path, projectId });
+      return { session, projectId };
+    };
+    const start = (...names: string[]) => startOn(1, ...names);
+    return { ...s, work, projects, id, ref, start, startOn };
+  }
+  const names = async (projects: Projects, ref: FolderRef) => (await projects.level(ref, 100))?.folders.map(({ name }) => name);
+
+  test("is named by its real path, and the same folder again keeps its id; it is no registered folder", async () => {
+    const { root, work, projects, id, store } = await area();
+    symlinkSync(work, join(root, "link"));
+    expect(await projects.addArea(join(root, "link"), "Mine")).toMatchObject({ id, name: "Mine", path: work });
+    // What an older monadd reads of this database has nothing of it.
+    expect([projects.all(), store.writing.projects(), projects.usableById(id)]).toEqual([[], [], undefined]);
+    expect(projects.remove(id)).toMatchObject({ id, name: "Mine" });
+    expect([projects.areas(), projects.remove(id)]).toEqual([[], undefined]);
+    expect((await projects.addArea(work)).id).toBe(id);
+    // A repository can be both, with an id for each.
+    git(work, "init", "-q");
+    const registered = projects.add(work);
+    expect(registered.id).not.toBe(id);
+    projects.remove(registered.id);
+    expect(projects.areas()).toMatchObject([{ id }]);
+  });
+
+  test("is refused, in these words", async () => {
+    const { root, work, env, projects } = await area();
+    const why = async (at: string, of = projects) => {
+      const said = await of.addArea(at).then(
+        () => "nothing against it",
+        (error: Error) => error.message,
+      );
+      return said.replace(`${at} cannot be registered: `, "");
+    };
+    writeFileSync(join(root, "file"), "");
+    const homes = join(root, "homes");
+    for (const at of ["homes/me/.monad/worktrees", "work/.config/deep", "work/node_modules/deep"]) {
+      mkdirSync(join(root, at), { recursive: true });
+    }
+    expect(await why(join(root, "missing"))).toBe("it does not exist");
+    expect(await why(join(root, "file"))).toBe("it is not a folder");
+    expect(await why("/")).toBe("it is the root of a file system");
+    expect(await why(join(root, "home"))).toBe("it is the home folder, or holds it");
+    expect(await why(root)).toBe("it is the home folder, or holds it");
+    expect(await why(env.MONAD_HOME)).toBe("it is inside monad's state directory, or holds it");
+    const elsewhere = new Projects(stores[0] as SessionStore, { home: work, env: { MONAD_HOME: join(homes, "me", ".monad") } });
+    expect(await why(homes, elsewhere)).toBe("it is inside monad's state directory, or holds it");
+    expect(await why(join(homes, "me", ".monad", "worktrees"), elsewhere)).toBe("it is inside monad's state directory, or holds it");
+    for (const at of [".config", ".config/deep", "node_modules", "node_modules/deep"]) {
+      expect(await why(join(work, at))).toBe("it is a hidden folder or one of packages, or in one");
+    }
+    const saying = (change: { uid?: number; dev?: number }) =>
+      new Projects(stores[0] as SessionStore, { env, home: join(root, "home"), lstat: (at) => Object.assign(lstatSync(at), at === work ? change : {}) });
+    expect(await why(work, saying({ uid: 987654 }))).toBe("it belongs to another user");
+    expect(await why(work, saying({ dev: 987654 }))).toBe("it is on another disk than the home folder");
+    // Nor does one stay an area that has become such a folder since.
+    expect([saying({}), saying({ uid: 987654 }), saying({ dev: 987654 })].map((of) => of.look().areas.length)).toEqual([1, 0, 0]);
+    if (process.getuid?.() !== 0) {
+      mkdirSync(join(root, "shut"), { mode: 0o000 });
+      const said = await why(join(root, "shut"));
+      chmodSync(join(root, "shut"), 0o700);
+      expect(said).toBe("monad cannot read it. On a Mac, allow it under System Settings, Privacy & Security, Files and Folders");
+    }
+    await expect(projects.addArea("work")).rejects.toThrow("absolute path");
+    await expect(projects.addArea(`${work}/github/..`)).rejects.toThrow('without "." or ".."');
+  });
+
+  test("shows one level by name, repositories first, and nothing that a phone cannot pick", async () => {
+    const { root, work, projects, ref } = await area();
+    const app = projects.add(join(work, "github", "app"));
+    mkdirSync(join(root, "outside", ".git"), { recursive: true });
+    for (const at of [".hidden", "node_modules", "back\\slash", "two\nlines", " blank ", "Zoo", "tree"]) {
+      mkdirSync(join(work, at));
+    }
+    writeFileSync(join(work, "tree", ".git"), "gitdir: /nowhere\n"); // A worktree's.
+    writeFileSync(join(work, "file"), "");
+    symlinkSync(join(root, "outside"), join(work, "out"));
+    symlinkSync(join(work, "notes"), join(work, "in"));
+    symlinkSync("/nowhere", join(work, "dangling"));
+    expect(await projects.level(ref(), 100)).toEqual({
+      folders: [
+        { name: "tree", repository: true, projectId: null },
+        { name: " blank ", repository: false, projectId: null },
+        { name: "github", repository: false, projectId: null },
+        { name: "notes", repository: false, projectId: null },
+        { name: "Zoo", repository: false, projectId: null },
+      ],
+      more: false,
+    });
+    expect(await projects.level(ref("github"), 100)).toEqual({
+      folders: [
+        { name: "app", repository: true, projectId: app.id },
+        { name: "monad", repository: true, projectId: null },
+      ],
+      more: false,
+    });
+    expect(await projects.level(ref("github"), 1)).toEqual({ folders: [{ name: "app", repository: true, projectId: app.id }], more: true });
+    expect(await projects.level(ref("notes", "deep"), 100)).toEqual({ folders: [], more: false });
+  });
+
+  test("gives nothing for what is not shown, neither to look into nor to start in", async () => {
+    const { root, work, projects, ref, id } = await area();
+    for (const at of [".hidden/app", "node_modules/app", "notes/.git/app"]) {
+      mkdirSync(join(work, at), { recursive: true });
+    }
+    writeFileSync(join(work, "file"), "");
+    mkdirSync(join(root, "outside"));
+    symlinkSync(join(root, "outside"), join(work, "out"));
+    symlinkSync(join(work, "github"), join(work, "in"));
+    const bad = [
+      ["missing"], [".hidden"], [".hidden", "app"], ["node_modules"], ["node_modules", "app"], ["notes", ".git"], ["notes", ".git", "app"],
+      ["file"], ["out"], ["in"], ["in", "app"], [".."], ["github", "..", "notes"], ["."], ["", "github"], ["github/app"], ["github\\app"],
+      ["/etc"], ["notes\0"], ["n\ud800tes"], ["GitHub"],
+    ];
+    for (const names of bad) {
+      expect({ names, level: await projects.level(ref(...names), 10), pick: projects.pick(ref(...names)) }).toEqual({ names, level: undefined, pick: undefined });
+    }
+    // The area itself is looked into, and never started in.
+    expect([await projects.level(ref(), 10), projects.pick(ref())]).toEqual([expect.any(Object), undefined]);
+    for (const areaId of [crypto.randomUUID(), projects.add(join(work, "github", "app")).id]) {
+      expect([await projects.level({ areaId, path: ["github"] }, 10), projects.pick({ areaId, path: ["github"] })]).toEqual([undefined, undefined]);
+    }
+    projects.remove(id);
+    expect([await projects.level(ref("github"), 10), projects.pick(ref("github"))]).toEqual([undefined, undefined]);
+  });
+
+  test("keeps out the folders of another user and of another disk, and what is below them", async () => {
+    let change: { uid?: number; dev?: number } = {};
+    const changed = (at: string) => at.endsWith("/github") || at.endsWith("/deep");
+    const { projects, ref } = await area({ lstat: (at) => Object.assign(lstatSync(at), changed(at) ? change : {}) });
+    expect([await names(projects, ref()), await names(projects, ref("notes"))]).toEqual([["github", "notes"], ["deep"]]);
+    expect(projects.pick(ref("github", "app"))).toMatchObject({ kind: "repository" });
+    for (change of [{ uid: 987654 }, { dev: 987654 }]) {
+      expect([await names(projects, ref()), await names(projects, ref("notes"))]).toEqual([["notes"], []]);
+      expect(projects.pick(ref("github", "app"))).toBeUndefined();
+      expect([await projects.level(ref("github"), 10), projects.pick(ref("notes", "deep"))]).toEqual([undefined, undefined]);
+    }
+  });
+
+  test("a pick opens its own session and no other: not the computer's, not one of before", async () => {
+    const { work, projects, ref, start, store, id } = await area();
+    const app = join(work, "github", "app");
+    const old = record(store, app); // A phone started it directly in the folder while that was registered, and it is trusted.
+    const registered = projects.add(app);
+    expect(projects.pick(ref("github", "app"))).toEqual(registered);
+    expect(projects.writable(old).writable).toBe(true);
+    projects.remove(registered.id);
+    expect(projects.writable(old).writable).toBe(false);
+    const { session, projectId } = start("github", "app");
+    expect(projectId).toBe(registered.id);
+    expect(projects.writable(session)).toEqual({ writable: true, project: { id: projectId, name: "app" } });
+    expect(projects.writable(old).writable).toBe(false);
+    // Whatever the computer made of it since: it is no longer what the phone picked.
+    for (const more of [{ mode: "fix" }, { mode: "review" }, { trust: "trusted" }, { status: "closed" }] as const) {
+      expect({ more, ...projects.writable({ ...session, ...more }) }).toEqual({ more, writable: false });
+    }
+    // The area taken away shuts it, a registration opens it, and in fix mode that does not either.
+    projects.remove(id);
+    expect(projects.writable(session)).toEqual({ writable: false });
+    projects.add(app, "App");
+    expect(projects.writable(session)).toMatchObject({ writable: true, project: { id: projectId, name: "App" } });
+    expect(projects.writable({ ...session, mode: "fix" }).writable).toBe(false);
+  });
+
+  test("a folder keeps the id of its first pick when it is registered, and the area that comes back opens its sessions", async () => {
+    const { work, projects, start, id } = await area();
+    const first = start("notes");
+    const again = start("notes");
+    expect(again.projectId).toBe(first.projectId);
+    projects.remove(id);
+    expect(projects.writable(first.session).writable).toBe(false);
+    expect((await projects.addArea(work)).id).toBe(id);
+    expect(projects.writable(first.session)).toEqual({ writable: true, project: { id: first.projectId, name: "notes" } });
+    git(join(work, "notes"), "init", "-q");
+    expect(projects.add(join(work, "notes")).id).toBe(first.projectId);
+    // The folder became a link to another one of the area: it is not what was picked.
+    renameSync(join(work, "notes"), join(work, "moved"));
+    symlinkSync(join(work, "moved"), join(work, "notes"));
+    expect(projects.writable(first.session).writable).toBe(false);
+  });
+
+  test("the last picks, newest first, without the registered ones and without what cannot be picked now", async () => {
+    const { work, projects, startOn, id } = await area();
+    for (const [index, names] of [["notes"], ["github", "app"], ["github", "monad"], ["github"], ["notes"]].entries()) {
+      startOn(index + 1, ...names);
+    }
+    const recent = (limit = 10) => projects.recent(limit, projects.look()).map(({ path: names, repository }) => [names.join("/"), repository]);
+    expect(recent()).toEqual([["notes", false], ["github", false], ["github/monad", true], ["github/app", true]]);
+    expect(projects.recent(1, projects.look())).toEqual([{ areaId: id, path: ["notes"], repository: false, lastSessionAt: "2026-12-05T00:00:00.000Z" }]);
+    projects.add(join(work, "github", "app"));
+    rmSync(join(work, "notes"), { recursive: true });
+    expect(recent()).toEqual([["github", false], ["github/monad", true]]);
+    projects.remove(id);
+    expect(recent()).toEqual([]);
+  });
+
+  test("a list of sessions looks at the folder that they share once", async () => {
+    const looks: string[] = [];
+    const { work, projects, start } = await area({
+      lstat: (at) => {
+        looks.push(at);
+        return lstatSync(at);
+      },
+    });
+    const sessions = Array.from({ length: 30 }, () => start("github", "app").session);
+    const looksFor = (some: SessionRecord[]) => {
+      looks.length = 0;
+      const look = projects.look();
+      expect(some.every((session) => projects.writable(session, look).writable)).toBe(true);
+      return looks.filter((at) => at === join(work, "github", "app")).length;
+    };
+    const one = looksFor(sessions.slice(0, 1));
+    expect(one).toBeGreaterThan(0);
+    expect(looksFor(sessions)).toBe(one);
   });
 });
 

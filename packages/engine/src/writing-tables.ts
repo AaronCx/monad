@@ -8,8 +8,10 @@ import type { SessionId } from "@aaroncx/protocol";
  *
  * - `projects`: the folders the computer registered (`monad project add`), by their real path. A removed one keeps
  *   its row with `removed_at`, so that adding the same folder again gives it its id back.
+ * - `areas`: the same for the folders below which a phone may pick one (`monad project add --area`). Not a column of
+ *   `projects`: an older monadd would take an area for a registered folder.
  * - `session_origins`: the folders monadd made for a session, a copy of a registered folder or the folder of a
- *   plain chat, by real path.
+ *   plain chat, and those that a phone picked for one, by real path.
  * - `app_prompts`: every message id a phone sent, with the SHA-256 of its text and whether it waits, was sent or
  *   was taken back. A prompt event that carries an id writes its row in its own transaction (SessionStore.append).
  * - `prompt_queue`: the messages that wait for a turn to end, in order.
@@ -29,14 +31,23 @@ export interface ProjectRow {
   addedAt: string;
 }
 
-export type OriginKind = "copy" | "chat";
+/** The two lists of folders that the computer keeps. */
+export type FolderList = "projects" | "areas";
+
+/** What a folder that a phone picked was when its session started: the top of a repository, or any other folder. */
+export type PickedKind = "repository" | "folder";
+export type OriginKind = "copy" | "chat" | PickedKind;
+
+export function isPicked(kind: string | undefined): kind is PickedKind {
+  return kind === "repository" || kind === "folder";
+}
 
 export interface SessionOrigin {
   sessionId: SessionId;
   kind: OriginKind;
-  /** The real path monadd made. */
+  /** The real path monadd made, or a phone picked. */
   path: string;
-  /** The registered folder a copy was made from. */
+  /** The registered folder a copy was made from, or a picked folder's own id (folderId). */
   projectId?: string;
   branch?: string;
   madeAt: string;
@@ -111,6 +122,13 @@ export class WritingTables {
         added_at TEXT NOT NULL,
         removed_at TEXT
       );
+      CREATE TABLE IF NOT EXISTS areas (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        removed_at TEXT
+      );
       CREATE TABLE IF NOT EXISTS session_origins (
         session_id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
@@ -166,54 +184,70 @@ export class WritingTables {
     return this.db.transaction(work)();
   }
 
-  // ------------------------------------------------------------ projects
+  // ------------------------------------------------------------ projects and areas
 
   /** Adds a folder by its real path, or gives a removed one with that path its id back. */
-  addProject(path: string, name: string): ProjectRow {
+  addProject(path: string, name: string, list: FolderList = "projects"): ProjectRow {
     const now = new Date().toISOString();
     return this.atomically(() => {
       const known = this.db
-        .query<{ id: string; added_at: string }, { path: string }>("SELECT id, added_at FROM projects WHERE path = $path")
+        .query<{ id: string; added_at: string }, { path: string }>(`SELECT id, added_at FROM ${list} WHERE path = $path`)
         .get({ path });
       if (known) {
         // Re-registration reuses the id. Give it a distinct start even within one clock tick.
         const next = known.added_at >= now ? new Date(Date.parse(known.added_at) + 1).toISOString() : now;
         this.db
-          .query("UPDATE projects SET name = $name, removed_at = NULL, added_at = CASE WHEN removed_at IS NULL THEN added_at ELSE $now END WHERE id = $id")
+          .query(`UPDATE ${list} SET name = $name, removed_at = NULL, added_at = CASE WHEN removed_at IS NULL THEN added_at ELSE $now END WHERE id = $id`)
           .run({ id: known.id, name, now: next });
-        return this.project(known.id) as ProjectRow;
+        return this.project(known.id, list) as ProjectRow;
       }
-      const id = crypto.randomUUID();
-      this.db.query("INSERT INTO projects (id, path, name, added_at) VALUES ($id, $path, $name, $now)").run({ id, path, name, now });
+      // An area can be a registered folder too, so it has an id of its own.
+      const id = list === "projects" ? this.folderId(path) : crypto.randomUUID();
+      this.db.query(`INSERT INTO ${list} (id, path, name, added_at) VALUES ($id, $path, $name, $now)`).run({ id, path, name, now });
       return { id, name, path, addedAt: now };
     });
   }
 
+  /**
+   * The one id that a folder has for good: from the list, also when it was taken off it, or from the first time that a
+   * phone picked it. Otherwise a new one, which its caller writes down in the same transaction.
+   */
+  folderId(path: string): string {
+    const known = this.db
+      .query<{ id: string }, { path: string }>(
+        `SELECT id FROM projects WHERE path = $path
+         UNION ALL SELECT project_id FROM session_origins WHERE path = $path AND kind IN ('repository', 'folder')
+         LIMIT 1`,
+      )
+      .get({ path });
+    return known?.id ?? crypto.randomUUID();
+  }
+
   /** A registered folder; undefined for an unknown or removed one. */
-  project(id: string): ProjectRow | undefined {
+  project(id: string, list: FolderList = "projects"): ProjectRow | undefined {
     const row = this.db
       .query<{ id: string; name: string; path: string; added_at: string }, { id: string }>(
-        "SELECT id, name, path, added_at FROM projects WHERE id = $id AND removed_at IS NULL",
+        `SELECT id, name, path, added_at FROM ${list} WHERE id = $id AND removed_at IS NULL`,
       )
       .get({ id });
     return row ? { id: row.id, name: row.name, path: row.path, addedAt: row.added_at } : undefined;
   }
 
   /** The registered folders, by name. */
-  projects(): ProjectRow[] {
+  projects(list: FolderList = "projects"): ProjectRow[] {
     return this.db
       .query<{ id: string; name: string; path: string; added_at: string }, []>(
-        "SELECT id, name, path, added_at FROM projects WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE, id",
+        `SELECT id, name, path, added_at FROM ${list} WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE, id`,
       )
       .all()
       .map((row) => ({ id: row.id, name: row.name, path: row.path, addedAt: row.added_at }));
   }
 
   /** Removes a folder from the list; undefined when it was not in it. Its sessions stay as they are. */
-  removeProject(id: string): ProjectRow | undefined {
-    const project = this.project(id);
+  removeProject(id: string, list: FolderList = "projects"): ProjectRow | undefined {
+    const project = this.project(id, list);
     if (project) {
-      this.db.query("UPDATE projects SET removed_at = $now WHERE id = $id").run({ id, now: new Date().toISOString() });
+      this.db.query(`UPDATE ${list} SET removed_at = $now WHERE id = $id`).run({ id, now: new Date().toISOString() });
     }
     return project;
   }
@@ -243,7 +277,7 @@ export class WritingTables {
         { sessionId: string }
       >("SELECT * FROM session_origins WHERE session_id = $sessionId")
       .get({ sessionId });
-    if (!row || (row.kind !== "copy" && row.kind !== "chat")) {
+    if (!row || (row.kind !== "copy" && row.kind !== "chat" && !isPicked(row.kind))) {
       return undefined;
     }
     return {
@@ -264,6 +298,16 @@ export class WritingTables {
          WHERE o.session_id = $sessionId AND o.kind = 'copy'`,
       )
       .get({ sessionId })?.path;
+  }
+
+  /** The folders that phones picked, by real path, with the newest activity of such a session in each: newest first. */
+  pickedFolders(): Array<{ path: string; lastSessionAt: string }> {
+    return this.db
+      .query<{ path: string; lastSessionAt: string }, []>(
+        `SELECT o.path, MAX(s.updated_at) AS lastSessionAt FROM session_origins o JOIN sessions s ON s.id = o.session_id
+         WHERE o.kind IN ('repository', 'folder') GROUP BY o.path ORDER BY lastSessionAt DESC, o.path`,
+      )
+      .all();
   }
 
   /** The newest activity of the sessions a folder holds: those monadd made from it, and those opened in it. */

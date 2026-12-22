@@ -21,6 +21,9 @@ export const QUEUE_MAX = 20;
 export const WRITE_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 /** Changes of a model or an effort by one device within a minute (PUT /app/v1/sessions/:id/options); one more is refused. */
 export const OPTION_CHANGES_PER_MINUTE = 10;
+/** The folders of one level of an area that a phone gets, and the picked ones that it gets with its projects. */
+export const FOLDER_LEVEL_MAX = 5000;
+export const RECENT_FOLDERS_MAX = 10;
 
 /** The machine stream's event when the queue of a session changed (QueueNewsSchema). */
 export const MACHINE_STREAM_QUEUE = "queue";
@@ -42,6 +45,16 @@ export const PROMPT_ID_META_KEY = "monad.sh/promptId";
 export const PROMPT_DEVICE_META_KEY = "monad.sh/device";
 
 // ---------------------------------------------------------------- bodies
+
+/**
+ * A folder of an area (`monad project add <folder> --area`), as a phone names it: the area's id and the names on the way
+ * to it, never a path. Without a name it is the area itself.
+ */
+export const FolderRefSchema = z.strictObject({
+  areaId: ProjectIdSchema,
+  path: z.array(z.string().min(1).max(255)).max(32),
+});
+export type FolderRef = z.infer<typeof FolderRefSchema>;
 
 const PromptTextSchema = z
   .string()
@@ -156,6 +169,19 @@ export type Project = z.infer<typeof ProjectSchema>;
 
 export const ProjectListSchema = z.strictObject({ projects: z.array(ProjectSchema) });
 export type ProjectList = z.infer<typeof ProjectListSchema>;
+
+/** POST /app/v1/folders: one level of an area, repositories first. FolderLevel in the phone's code. */
+export const FolderLevelSchema = z.strictObject({
+  /** `projectId` where the folder is a registered one. A name goes back as it came. */
+  folders: z.array(z.strictObject({ name: z.string(), repository: z.boolean(), projectId: z.string().nullable() })),
+  /** There are more than FOLDER_LEVEL_MAX. */
+  more: z.boolean(),
+});
+export type FolderLevel = z.infer<typeof FolderLevelSchema>;
+
+/** A folder that a phone picked and can still pick, in GET /app/v1/projects. RecentFolder in the phone's code. */
+export const RecentFolderSchema = FolderRefSchema.extend({ repository: z.boolean(), lastSessionAt: z.string() });
+export type RecentFolder = z.infer<typeof RecentFolderSchema>;
 
 /** A model a backend offers, with its efforts where they are known: an empty list is none. ModelChoice in the phone's code. */
 export const ModelChoiceSchema = z.strictObject({

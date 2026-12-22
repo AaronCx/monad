@@ -187,9 +187,10 @@ behind (or older than the index generation in `PRAGMA user_version`) is caught u
 through the same code path.
 
 The phone's writing (decision record 0014, "Writing") keeps tables of its own in the same database, on the store's
-own handle (`packages/engine/src/writing-tables.ts`): the registered folders (`projects`), the folders monadd made
-for a session (`session_origins`), every message id a phone sent with the hash of its text (`app_prompts`, written
-in the transaction of the prompt's append or of the queue's insert), the queue (`prompt_queue`), the starts
+own handle (`packages/engine/src/writing-tables.ts`): the registered folders (`projects`), the areas below which a
+phone may pick a folder (`areas`), the folders that monadd made or a phone picked for a session (`session_origins`),
+every message id a phone sent with the hash of its text (`app_prompts`, written in the transaction of the prompt's
+append or of the queue's insert), the queue (`prompt_queue`), the starts
 (`app_starts`) and what a backend offers, in all and in each session (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
 `runner_pid` (the process that set the session running or waiting) of `sessions`. A monad that predates them reads
 past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
