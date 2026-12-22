@@ -2,13 +2,14 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { NONCE_HEADER, PROOF_ERRORS, type ProofErrorCode, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import { DeviceConnections } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
-import { endWhenTaken, errorBody } from "../src/app/http.ts";
+import { dropUnlessRead, endWhenTaken, errorBody } from "../src/app/http.ts";
 import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { Reply } from "../src/app/reply.ts";
@@ -309,6 +310,26 @@ describe("DeviceConnections", () => {
     expect(ended).toEqual(["a1 revoked", "b1 closed"]);
     expect(connections.count()).toBe(0);
   });
+
+  test("a revocation drops the connections whose last request was the device's, a moment later, and no other", async () => {
+    const connections = new DeviceConnections(20);
+    const dropped: string[] = [];
+    const connection = (name: string) => ({ remotePort: 1, destroy: () => dropped.push(name) }) as unknown as Socket;
+    const [own, gone, handedOn, busy, later] = ["own", "gone", "handed on", "busy", "later"].map(connection) as [Socket, Socket, Socket, Socket, Socket];
+    for (const socket of [own, gone, handedOn, busy]) {
+      connections.answered(socket, "lost");
+    }
+    connections.answered(handedOn, "other");
+    Object.assign(gone, { remotePort: undefined });
+    connections.endDevice("lost", "revoked");
+    expect(dropped).toEqual([]);
+    // All in this step, so before the moment is over: a request of anybody comes on one, and the answer to one that was
+    // in flight goes out on another.
+    connections.asked(busy);
+    connections.answered(later, "lost");
+    await waitUntil(() => dropped.length >= 2, 20_000);
+    expect(dropped).toEqual(["own", "later"]);
+  });
 });
 
 describe("an answer that its phone takes slowly", () => {
@@ -345,6 +366,16 @@ describe("an answer that its phone takes slowly", () => {
       clock.mockRestore();
     }
   });
+
+  test("loses its connection a moment after the revocation, and one that is out does not: another phone can be there", async () => {
+    const [out, unread] = [waiting(), waiting()];
+    // In this order: the first is looked at before the second is cut.
+    dropUnlessRead(out.req, out.out);
+    dropUnlessRead(unread.req, unread.out);
+    out.res.take(10);
+    await waitUntil(() => unread.res.destroyed, 30_000);
+    expect(out.res.destroyed).toBe(false);
+  }, 60_000);
 });
 
 describe("test mode", () => {

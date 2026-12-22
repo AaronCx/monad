@@ -38,7 +38,7 @@ export interface AppServerOptions {
   door: OpenDoor;
   testMode: boolean;
   limiter: FailureLimiter;
-  /** Each device's requests in flight, so a revocation can refuse them. */
+  /** Each device's requests in flight, so a revocation can refuse them, and the connections that it used last. */
   connections: DeviceConnections;
   /** The answer goes to a phone that is no longer paired, so the listener must not close before it is out. */
   onLastAnswer: (reply: Reply) => void;
@@ -122,7 +122,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
 
   /** Everything that a request is answered with once its sender is known. `limit` is for its body out of the seal. */
   function sealedReply(req: IncomingMessage, res: ServerResponse, { fields }: Claim, exchange: SealExchange, limit: number): Reply {
-    return new Reply(req, res, {
+    const reply = new Reply(req, res, {
       fields,
       exchange,
       door,
@@ -130,6 +130,9 @@ export function createAppServer(options: AppServerOptions): AppServer {
       bodyLimit: limit + SEAL_OVERHEAD_BYTES,
       bodyTimeoutMs: options.provenTimeoutMs,
     });
+    const { socket } = req;
+    reply.onSent(() => options.connections.answered(socket, fields.deviceId));
+    return reply;
   }
 
   /**
@@ -406,6 +409,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
   }
 
   const server = createServer((req, res) => {
+    options.connections.asked(req.socket);
     dispatch(req, res).catch((error: unknown) => {
       logFailure(error);
       sendError(res, "internal");

@@ -450,16 +450,19 @@ describe("the endings", () => {
     });
     const words = "x".repeat(16 * 1024 * 1024);
     const page = watched("/app/v1/page", async ({ reply }) => reply.json(200, words));
+    // The system's buffers take the rest of this one, and of a small answer all, so monadd is done with both.
+    const part = watched("/app/v1/part", async ({ reply }) => reply.json(200, words.slice(0, 500_000)));
+    const word = watched("/app/v1/word", async ({ reply }) => reply.json(200, "x"));
     const log = watched("/app/v1/log", async ({ reply, device, services }) => services.openLogStream(reply, device as DeviceRecord, id, 0));
-    const s = openDoor(tempHome(), { routes: [...APP_ROUTES, page, log] });
+    const s = openDoor(tempHome(), { routes: [...APP_ROUTES, page, part, word, log] });
     const { id } = await s.manager.create({ cwd: s.home });
     for (let index = 0; index < 200; index += 1) {
       s.manager.appendEvent(id, "update", { sessionId: id, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "y".repeat(30_000) } } });
     }
-    const lost = await pairedPhone(s.door, "Lost");
     const other = await pairedPhone(s.door, "Other");
+    const lost = await pairedPhone(s.door, "Lost");
     /** A connection of its own. One that does not read stops at the first bytes. */
-    const open = async (phone: TestPhone, target: string, reads: boolean) => {
+    const open = async (request: { bytes: Buffer }, reads: boolean) => {
       const socket = connect(s.door.port as number, "127.0.0.1");
       cleanups.push(() => {
         socket.destroy();
@@ -477,7 +480,7 @@ describe("the endings", () => {
           got.over = true;
         });
       }
-      socket.write(phone.prepare("GET", target).bytes);
+      socket.write(request.bytes);
       await waitFor(() => got.size > 0, "the first bytes");
       return got;
     };
@@ -488,29 +491,58 @@ describe("the endings", () => {
       });
       got.socket.resume();
     };
-    const unread = await open(lost, "/app/v1/page", false);
-    await open(lost, "/app/v1/log", false);
-    const kept = await open(other, "/app/v1/page", false);
-    // This one reads, so its stream ends as it should. `tailscale serve` then has the connection for any phone's requests.
-    const shared = await open(lost, "/app/v1/stream", true);
+    const get = (phone: TestPhone, path: string) => phone.prepare("GET", `/app/v1/${path}`);
+    const unread = await open(get(lost, "page"), false);
+    await open(get(lost, "log"), false);
+    await open(get(lost, "part"), false);
+    await open(get(lost, "word"), false);
+    // A question about its pairing came under the id of that.
+    const link = lost.link as ProofPairingLink;
+    const paired = await open(lost.prepare("POST", "/app/v1/pair", { body: lost.pairRequest(link) }), false);
+    const kept = await open(get(other, "page"), false);
+    const keptWord = await open(get(other, "word"), false);
+    // `tailscale serve` sends the requests of all phones down the same connections. What another one has open is its own.
+    const shared = await open(get(lost, "word"), true);
+    shared.end = "";
+    shared.socket.write(get(other, "stream").bytes);
+    await waitFor(() => shared.end.includes("text/event-stream"), "the stream of the other phone");
+    // This one reads, so its stream ends as it should.
+    const stream = await open(get(lost, "stream"), true);
+    expect(closed).toEqual([]);
     s.door.revoke(lost.deviceId as string, "computer");
-    await waitFor(() => shared.end.endsWith("\r\n0\r\n\r\n"), "the end of the stream");
-    const askThere = async (): Promise<void> => {
-      shared.end = "";
-      shared.socket.write(other.prepare("GET", "/app/v1/machine").bytes);
-      await waitFor(() => shared.end.includes("HTTP/1.1 200 OK"), "an answer to the other phone");
-    };
-    await waitFor(async () => {
-      await askThere();
-      return closed.length === 2;
-    }, "both connections to be cut", 30_000);
-    expect(closed.toSorted()).toEqual(["Lost /app/v1/log", "Lost /app/v1/page"]);
-    await askThere();
+    await waitFor(() => stream.end.endsWith("\r\n0\r\n\r\n"), "the end of the stream");
+    await waitFor(() => closed.length === 4, "the connections to be cut", 30_000);
+    expect(closed.toSorted()).toEqual(["Lost /app/v1/log", "Lost /app/v1/page", "Lost /app/v1/part", "Lost /app/v1/word"]);
     readOn(unread);
-    await waitFor(() => unread.over, "the end of what was cut");
+    readOn(paired);
+    await waitFor(() => unread.over && paired.over && stream.over, "the end of what was cut");
     expect(unread.size).toBeLessThan(words.length);
+    const before = shared.size;
+    await s.manager.create({ cwd: s.home });
+    await waitFor(() => shared.size > before, "news on the stream of the other phone");
     readOn(kept);
     await waitFor(() => kept.size > words.length, "the whole page of the other phone");
+    readOn(keptWord);
+    keptWord.size = 0;
+    keptWord.socket.write(get(other, "word").bytes);
+    await waitFor(() => keptWord.size > 0, "an answer on the other phone's connection");
+  });
+
+  test("a connection whose other side went away is not remembered", async () => {
+    const s = openDoor(tempHome());
+    const phone = await pairedPhone(s.door);
+    const { idle } = s.door.connections as unknown as { idle: Map<unknown, string> };
+    // Bun says nowhere that such a one is gone, so nothing would ever take it out again.
+    for (let index = 0; index < 20; index += 1) {
+      const socket = connect(s.door.port as number, "127.0.0.1");
+      socket.write(phone.prepare(index % 2 === 0 ? "GET" : "POST", "/app/v1/none", index % 2 === 0 ? {} : { body: "x" }).bytes);
+      await new Promise((resolve) => socket.once("data", resolve));
+      socket.destroy();
+    }
+    await waitFor(async () => {
+      expect((await phone.machine()).status).toBe(200);
+      return idle.size <= 2; // Those that the phone itself keeps.
+    }, "the connections to be forgotten");
   });
 
   test("a monadd that stops cuts a request and a stream, and says nothing of a removal", async () => {

@@ -1,14 +1,23 @@
+import type { Socket } from "node:net";
+import { LAST_READ_MS } from "./http.ts";
+
 /** Why a connection ends: its device was revoked, or the door closes for everybody. */
 export type EndReason = "revoked" | "closed";
 type End = (why: EndReason) => void;
 
 /**
  * What each device has open right now: requests from their proof on to their answer, and event streams. A pairing's
- * requests are here under its id. Revoking a device ends all of them at once (decision record 0014); monadd cannot see a
- * phone go away, because its connection ends at `tailscale serve` on this same computer, so nothing else would.
+ * requests are here under its id. Revoking a device ends all of them at once (decision record 0014), and a moment later
+ * the connections that they came on; monadd cannot see a phone go away, because its connection ends at `tailscale serve`
+ * on this same computer, so nothing else would.
  */
 export class DeviceConnections {
   private readonly byDevice = new Map<string, Set<End>>();
+  /** The connections without a request, and whose request each of them had last. */
+  private readonly idle = new Map<Socket, string>();
+
+  /** `lastReadMs` is for tests. */
+  constructor(private readonly lastReadMs = LAST_READ_MS) {}
 
   /** Registers how to end one connection; returns how to forget it. */
   track(deviceId: string, end: End): () => void {
@@ -27,11 +36,43 @@ export class DeviceConnections {
     };
   }
 
+  /** A request came on this connection, whoever's it is. */
+  asked(socket: Socket): void {
+    this.idle.delete(socket);
+  }
+
+  /**
+   * The answer to a request of `deviceId` is out. That is all that Bun says: its phone may have read nothing of it, when
+   * the system's buffers had room for the rest. So a revocation has to find this connection, which carries nothing.
+   */
+  answered(socket: Socket, deviceId: string): void {
+    this.idle.set(socket, deviceId);
+    for (const kept of this.idle.keys()) {
+      // Behind an answer Bun says nowhere that the other side went away. Its port is gone then (1.3.10 and 1.3.14).
+      if (kept.remotePort === undefined) {
+        this.idle.delete(kept);
+      }
+    }
+  }
+
   endDevice(deviceId: string, why: EndReason): void {
     const ends = this.byDevice.get(deviceId);
     this.byDevice.delete(deviceId);
     for (const end of ends ?? []) {
       end(why);
+    }
+    if (why === "revoked") {
+      setTimeout(() => this.dropIdle(deviceId), this.lastReadMs).unref?.();
+    }
+  }
+
+  /** Not one that another phone's request came on since: `tailscale serve` sends those of all down the same ones. */
+  private dropIdle(deviceId: string): void {
+    for (const [socket, lastId] of this.idle) {
+      if (lastId === deviceId) {
+        this.idle.delete(socket);
+        socket.destroy();
+      }
     }
   }
 
