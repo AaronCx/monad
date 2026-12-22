@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -8,7 +8,7 @@ import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { NONCE_HEADER, PROOF_ERRORS, type ProofErrorCode, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import { DeviceConnections } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
-import { errorBody } from "../src/app/http.ts";
+import { endWhenTaken, errorBody } from "../src/app/http.ts";
 import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { Reply } from "../src/app/reply.ts";
@@ -308,6 +308,42 @@ describe("DeviceConnections", () => {
     connections.endAll("closed");
     expect(ended).toEqual(["a1 revoked", "b1 closed"]);
     expect(connections.count()).toBe(0);
+  });
+});
+
+describe("an answer that its phone takes slowly", () => {
+  /** An answer of which ten bytes wait. */
+  const waiting = () => {
+    const res = new FakeResponse();
+    res.writableLength = 10;
+    const req = { socket: { destroy: () => {} } } as unknown as IncomingMessage;
+    return { req, res, out: res as unknown as ServerResponse };
+  };
+
+  test("goes on for as long as some of it is taken now and then, and is cut when nothing was for too long", () => {
+    let now = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const { req, res, out } = waiting();
+      endWhenTaken(req, out, undefined, 1000);
+      for (let taken = 1; taken <= 10; taken += 1) {
+        // A look at which nothing was taken since the last one, and then one at which something was.
+        now += 900;
+        res.take(0);
+        expect({ taken, destroyed: res.destroyed, ended: res.writableEnded }).toEqual({ taken, destroyed: false, ended: false });
+        now += 900;
+        res.take(1);
+      }
+      expect({ destroyed: res.destroyed, ended: res.writableEnded }).toEqual({ destroyed: false, ended: true });
+
+      const stalled = waiting();
+      endWhenTaken(stalled.req, stalled.out, undefined, 1000);
+      now += 1001;
+      stalled.res.take(0);
+      expect({ destroyed: stalled.res.destroyed, ended: stalled.res.writableEnded }).toEqual({ destroyed: true, ended: false });
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 
