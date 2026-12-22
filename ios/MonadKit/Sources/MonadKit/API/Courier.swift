@@ -8,7 +8,7 @@ struct Courier: Sendable, KeptFromLogs {
     enum IfItRan: Sendable {
         /// Running twice is the same as running once: it changes nothing, or it has an id that the computer knows again.
         case again
-        /// The person looks first.
+        /// The person looks first. Only a door that was opened again is no reason to ask the person.
         case never
     }
 
@@ -54,6 +54,9 @@ struct Courier: Sendable, KeptFromLogs {
                 // This attempt did not run, so it is repeated whatever it does, at the door that the answer names. When that one is closed
                 // too, monadd starts again and again. Unless another call had heard of the one that is open now: then the answer before
                 // this one was only late.
+                // The same bytes can have run at the door before all the same, when somebody passed them on twice and monadd started again
+                // in between. The contract accepts that for every route, or the person would be asked after each start of monadd. It does
+                // little: a message has its id, an approval is good once, and a cancel finds no turn from before that start.
                 if told == nil {
                     other = door.known
                 } else if proven.door == other {

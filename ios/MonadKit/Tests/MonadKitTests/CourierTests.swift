@@ -34,10 +34,18 @@ private typealias Turns = Studio.Turns
         var mayHaveRun = false
         /// What comes when it may run twice, where that is something else.
         var otherwise: MachineFailure??
+        /// It does although its route says that it may not.
+        var runsTwice = false
         var testDescription: String { what }
     }
 
     private static let held = Turns.after(seconds: 31, Turns.after(seconds: 60))
+    /// Somebody passes it on twice, and monadd starts again between the two.
+    private static let passedOnBehindANewDoor: Studio.Turn = { studio, request in
+        _ = studio.answer(request)
+        studio.door.openAnew()
+        return studio.answer(request)
+    }
     private static let rows: [Row] = [
         Row(what: "a good answer", turns: [Turns.answers], failure: nil, again: 1, never: 1),
         Row(what: "no answer", turns: [Turns.fails(.timedOut, arrives: true)], failure: .unreachable(URLError(.timedOut).localizedDescription), again: 1, never: 1, mayHaveRun: true),
@@ -55,6 +63,8 @@ private typealias Turns = Studio.Turns
         Row(what: "held up, then passed on twice", turns: [held, Turns.passedOnTwice], failure: notSure, again: 2, never: 1, mayHaveRun: true),
         Row(what: "a new door, then passed on twice", turns: [Turns.opensAnew, Turns.passedOnTwice], failure: notSure, again: 3, never: 2, mayHaveRun: true, otherwise: .some(nil)),
         Row(what: "passed on twice, then a new door", turns: [Turns.passedOnTwice, Turns.opensAnew], failure: notSure, again: 3, never: 1, mayHaveRun: true, otherwise: .some(nil)),
+        // The answer is the one that comes after every start of monadd, so nobody can tell.
+        Row(what: "passed on twice, the second time behind a new door", turns: [passedOnBehindANewDoor], failure: nil, again: 2, never: 2, runsTwice: true),
         Row(what: "too many", turns: [Turns.refuses(429, "too_many_requests")], failure: refused(429, "too_many_requests"), again: 1, never: 1),
         Row(what: "another login", turns: [Turns.refuses(403, "login_refused")], failure: refused(403, "login_refused"), again: 1, never: 1),
         Row(what: "a refusal", turns: [Turns.refuses(404, "not_found")], failure: refused(404, "not_found"), again: 1, never: 1),
@@ -70,6 +80,7 @@ private typealias Turns = Studio.Turns
         #expect(came == failure.map { .failure($0) } ?? .success(Data("{}".utf8)))
         #expect(studio.requests.count == (ifItRan == .again ? row.again : row.never))
         if let failure { #expect(failure.mayHaveRun == row.mayHaveRun) }
+        if ifItRan == .never { #expect(row.runsTwice ? studio.opened.count == 2 : studio.opened.count < 2) }
     }
 
     /// Only the clock that nobody sets decides whose fault it is.
