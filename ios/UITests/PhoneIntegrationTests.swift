@@ -288,7 +288,8 @@ final class PhoneIntegrationTests: XCTestCase {
         press(review)
         let refusal = app.staticTexts["mixed.outcome"].firstMatch
         XCTAssert(refusal.waitForExistence(timeout: 10), "nothing says why there is no preview")
-        XCTAssert(review.isHittable, "the page moved away from the button")
+        // The keyboard goes away with the tap, and the page comes to rest after it.
+        XCTAssert(review.wait(for: \.isHittable, toEqual: true, timeout: 5), "the page moved away from the button")
         XCTAssert(refusal.wait(for: \.isHittable, toEqual: true, timeout: 5), "the reason is out of sight")
         XCTAssert(refusal.label.contains("role"), refusal.label)
 
