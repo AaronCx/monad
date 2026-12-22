@@ -145,8 +145,9 @@ every command, file change and foreign tool: ask rules, the user's sandbox setti
 `disableAllHooks` go with the session in the settings tier above the user's and the project's, so
 no allow rule or hook of theirs answers in monad's place. No plugin is loaded there either, because
 one can bring a language server, a program that starts with no question. A review keeps the vendor's own
-idea of what only reads, because its policy refuses every command that asks; there the user's allow
-rules, hooks and plugins still count, and a rule for `npm test` runs the pull request's code. Only a plain
+idea of what only reads, because its policy refuses every command that asks. It loads no plugin either,
+and of the user's rules only those that deny or ask count there, which monad reads from the user's
+settings file and sends along; the user's hooks still run. Only a plain
 interactive session in the user's own directory (trusted, no pull request) that the computer started
 lets the vendor load that directory's own settings and `.mcp.json`. Every other session loads the
 user's settings only, so a pull request cannot bring hooks or MCP servers into its own review, and
@@ -247,7 +248,13 @@ every request:
 - `/mcp/<sessionId>` (M2): that session's monad-checks tools over Streamable HTTP. This is the
   one route the daemon token does NOT open. It takes only that session's derived mount token,
   `HMAC-SHA256(daemonToken, "mcp-mount:" + sessionId)`, because the credential is handed to the
-  vendor agent and must not be monad's master one (decision record 0009).
+  vendor agent and must not be monad's master one (decision record 0009). In an interactive session a
+  `run_checks` that would start a command of the repository is a question first, with the exact commands,
+  and the mount starts only commands that a yes was for (decision record 0007).
+
+A message that the vendor or its adapter would act on by itself, with no tool call and so no question
+(`/plugin`, `/config`, `/mcp` and more), is refused in `SessionManager`, where every message of every client
+passes, before anything is sent (`packages/engine/src/vendor-commands.ts`, decision record 0007).
 
 Attach semantics: `session/load` replays the log to the calling connection in seq order
 (`update` events verbatim, `prompt` events as `user_message_chunk` updates), then the
@@ -469,7 +476,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
 monadd serves a native session with the shell environment reduced to a short list of variables
 (no token, no key), kills a session's background processes when the session closes, and offers
 its model the three `monad-checks` tools, which call the session's own mount with its derived
-mount token. Every tool call goes through the session's permission policy, one at a time.
+mount token. Every tool call goes through the session's permission policy, one at a time. A client that
+cancels a question because it has nobody to ask says so in the answer (`_meta["monad.sh/nobodyToAsk"]`), and
+the log, the other windows and the model hear that reason.
 
 Each native session has a private scratch directory, `$MONAD_HOME/scratch/<sessionId>` (0700),
 for command output. Background logs stay there for the session's life; nothing deletes the

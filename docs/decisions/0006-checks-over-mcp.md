@@ -260,7 +260,9 @@ under those options was not run; the stdio case was (probe S9e).
 5. Still true in default mode, and plan mode now asks as well. MEASURED: the default-mode options
    are above (probe S5); plan mode offers only allow-once and reject (probe S6b). RULE: monad
    answers a recognized checks call with allow_once in every mode and never selects an
-   allow_always option (policy.ts, ModeAwarePermissionPolicy.request and selectPolicyOption).
+   allow_always option (policy.ts, ModeAwarePermissionPolicy.request and selectPolicyOption). (Since
+   2026-12-22 not in an interactive session when the call would start a command of the repository: a
+   person is asked, decision 0007, "monad's own checks".)
    Where 0.117.1 would persist an allow_always answer was not re-read.
 6. Still true. MEASURED, probe S5: `server/discover`, the GET answered 405 and
    `notifications/initialized` were all tolerated by a stateless server.

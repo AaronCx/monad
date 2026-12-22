@@ -518,7 +518,9 @@ and the device as `_meta["monad.sh/device"]`; the vendor gets neither. Table `ap
 SHA-256 of its text and what became of it, in the transaction of the prompt's append or of the queue's insert, so a
 repeat never runs twice, also after a restart: it answers `started`, `queued` or `withdrawn`, and another text under
 the same id is `prompt_id_reused`. A repeat of an id the session has is answered also where the phone may no longer
-write; a new one needs `writable`.
+write; a new one needs `writable`. A message to Claude that begins with a command which acts without a question, as
+`/plugin` and `/config` do, is `command_refused` (400), and nothing of it is kept (decision record 0007, "Messages that act
+without a question"). The first message of a new session gets that before a folder is made.
 
 **The queue.** A message during a turn waits in table `prompt_queue`, at most 20 per session (`queue_full`). When a
 turn ends with `end_turn` and nobody cancelled it, the oldest message starts in the same step, so a message that
@@ -543,8 +545,9 @@ and a repeat of its id answers `withdrawn`.
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
 says every change of a queue at once, as `queue` with `{sessionId, held, prompts: [{id, queuedAt}]}`, also for every
 queue that has messages when a stream opens, so a phone sees a held queue there and asks for the texts; the stream
-of a log shows a message only once it starts, as its prompt. A close takes every waiting message back. The ACP path
-does not queue: a second prompt during a turn is refused as before.
+of a log shows a message only once it starts, as its prompt. A close takes every waiting message back. A message that
+waited since before monadd knew `command_refused` is taken back at its turn, with an error in the log, and the queue goes
+on. The ACP path does not queue: a second prompt during a turn is refused as before.
 
 **Reading signature records.** A paired client that sees `queue-signatures-v1` in the machine's capabilities
 can request `GET /app/v1/sessions/:id/queue?signatures=true`. This returns the same fields, oldest first, with
@@ -745,7 +748,8 @@ holds the choice, the SHA-256 of the card and the note. In this order, in one st
 6. The choice: not on the card, or an id that names two: 400 `choice_unknown`. Of a kind "always": 403
    `always_refused`. A yes to a card that is cut or lacks something, or a kind monad does not know: 403
    `needs_computer`. A note with a yes: 400 `invalid_request`. A note that cannot become a message, because 20 wait
-   (409 `queue_full`) or the session is being closed (409 `session_closed`): the whole answer is refused. A yes when a
+   (409 `queue_full`), the session is being closed (409 `session_closed`) or its words are a command that monad does not
+   send (400 `command_refused`): the whole answer is refused. A yes when a
    file of the card is somewhere else by now: 409 `card_changed`, and the next list has the new card. A no counts then too.
 7. The audit (`question_answered`: device, session, question, its number in the log, choice, kind, the card's hash),
    then the policy. An answer that changed nothing is in the audit too (`answer_refused`, with why). Those refused in

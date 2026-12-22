@@ -37,7 +37,12 @@ What a user of monad will notice:
 - More questions than before: one for each `ls`, each `git status`, each search (`grep`, `find`, `rg`) and each helper
   agent, also at the phone. A question offers Yes and No, and no "don't ask again".
 - With nobody there the work stops: a fix session without a client waits at its first `ls` or `grep`, and `monad run -p`
-  with piped input cancels every question and still ends with exit code 0.
+  with piped input cancels every question, says on stderr what did not run, and exits with 4. `monad attach` does too.
+- An interactive session asks before monad's own checks start a command of the repository, and shows the commands.
+- Messages that act without a question are refused in every Claude session: `/plugin`, `/marketplace`,
+  `/remote-control`, `/mcp`, `/config`, `/settings`, `/output-style`, `/autocompact` and more, also where they would only
+  show something, and the prompts of MCP servers.
+- A review loads no plugin, and an allow rule of the user's lets nothing run there. Deny and ask rules still hold.
 - The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A hook that
   guarded something has to become a rule in `permissions.deny`, which still refuses. A slash command or skill with shell
   text in it ends with a message.
@@ -49,9 +54,12 @@ What a user of monad will notice:
 - The card of Claude's Monitor tool shows its command as a command. A card names the folder a command starts in, whatever
   an earlier `cd` did, and says so when it may be a git worktree of that folder.
 
-Open, for the owner: a review keeps its options, so an allow rule such as `Bash(npm test:*)` and a plugin's language server
-run code of a pull request there; and a session started on the computer in the user's own folder runs the programs that the
-project's settings name. Both are in 0007's residuals, with what was measured.
+An attack on the first version found the last four, and they were closed on the same branch: a run of the checks that
+started a changed script with no question, messages that installed a plugin or changed settings, a review that ran a pull
+request's code by an allow rule or a plugin, and an exit code of 0 for a run in which nothing ran.
+
+Open, for the owner: a session started on the computer in the user's own folder runs the programs that the project's
+settings name. It is in 0007's residuals, with what was measured.
 
 ## Milestone 4: questions from anywhere
 

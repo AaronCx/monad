@@ -6,7 +6,12 @@ asking a model anything. They run in three places, all from the same functions:
 - `monad checks` in a repo, with no daemon and no session (this document).
 - the `monad review <pr>` playbook, diff-scoped to the PR inside its own worktree.
 - the `monad-checks` MCP server injected into every session, so the agent can call `run_checks`
-  itself (decision record 0006).
+  itself (decision record 0006). In an interactive session, a call that would start a command of the
+  repository (`build`, `test`, `lint`, `typecheck`, or the audit of `dependencies`) is a question to a
+  person first. It shows the exact commands and their folder, what a package script stands for
+  included, and a yes is for one run. monad works them out from its own configuration, and looks again
+  before each one starts: a command that is not as it was shown does not run, and the result says so.
+  Checks that only read run with no question. A review and fix mode ask nobody about their checks.
 
 ## monad checks
 
@@ -218,7 +223,7 @@ monad's review reads attacker-controlled text: the diff, the PR title, and the P
 the model. A sufficiently clever PR can influence what the review SAYS. The prompt template
 fences those regions and tells the model they are data under review, never instructions, but
 that is a speed bump rather than a defense. The policy layer, plus the trust boundary above, is
-what stops a PR from making monad DO anything. One limit on the policy layer: shell commands the
-vendor agent classifies as read-only run without monad being asked at all (decision record
-0009). In an untrusted session every command the vendor asks to run needs a human, so an
+what stops a PR from making monad DO anything. One limit on the policy layer: in a review, shell
+commands the vendor agent classifies as read-only run without monad being asked at all (decision
+record 0009). In an untrusted session every command the vendor asks to run needs a human, so an
 untrusted fix session runs no test, linter or other command it asks about unattended.

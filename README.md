@@ -75,15 +75,27 @@ and monad has no switch for it:
   servers. A plugin can start a program that nothing asks about.
 - A slash command or skill with shell text in it (`` !`...` ``) stops with a message instead of
   running it.
+- monad's own checks ask too when they would start a command of the repository, its build, tests,
+  linter or type checker. The question shows the exact commands and their folder, and a yes is for
+  that one run. When one of them has changed by then, it does not run. In fix mode they run
+  without a question.
 
-`monad run -p` with piped input has nobody to ask: every question is cancelled, for an `ls` too,
-and the command still ends with exit code 0. Look for "cancelling the permission request" in its
-output.
+Some messages act with no question at all, so monad refuses them in every Claude session, from the
+terminal, the phone and an editor alike, with "This command works only in Claude's own terminal.":
+`/plugin`, `/marketplace`, `/remote-control`, `/mcp`, `/config`, `/settings`, `/output-style`,
+`/autocompact`, `/reload-plugins`, `/heapdump`, `/insights` and a few more. They are refused also
+when they would only show something, and so are the prompts of your MCP servers. Use them in `claude`
+itself.
+
+`monad run -p` with piped input has nobody to ask: every question is cancelled, for an `ls` too.
+Then one line on stderr says what did not run, and the exit code is 4. That goes for `monad attach`
+as well.
 
 A review does not ask you. monad refuses every command that Claude Code asks about there. Claude
-Code runs two kinds without a word to monad: those it takes for reading, and those your own allow
-rules cover. A rule such as `Bash(npm test:*)` therefore runs a pull request's own code in a
-review, also a stranger's. Your plugins and hooks run in a review as well.
+Code runs those it takes for reading, such as `ls` and `git diff`, without a word to monad, and
+nothing else: your allow rules count for nothing in a review, your `permissions.deny` and
+`permissions.ask` still do, and your plugins are off. When monad cannot read the rules in your
+`~/.claude/settings.json`, no review starts. Your hooks do run in a review.
 
 A session you start in your own folder on the computer loads the project's Claude Code
 configuration, as `claude` does there, and that can run programs of the project's with no
@@ -213,7 +225,8 @@ and removed keys warn by name rather than being silently dropped. See [Checks](d
 hook recipe, what non-JS repos get, and the extension points for new linters and type checkers.
 
 Ordinary vendor sessions get the `monad-checks` MCP server. The native loop in `monadd` exposes
-three tools that call the same server. Mixed turns and `monad exec` have no checks tools.
+three tools that call the same server. In an interactive session a run that would start a command
+of the repository asks you first. Mixed turns and `monad exec` have no checks tools.
 
 ## Mixed-model sessions
 
@@ -376,8 +389,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
   what the review SAYS. The prompt fences those regions and tells the model they are data under
   review rather than instructions, but that is a speed bump, not a defense. What stops a PR from
   making monad DO anything is the policy layer plus the trust boundary above: an untrusted PR
-  cannot supply a command, a prompt, or an install. One limit on the policy layer: shell
-  commands the vendor agent classifies as read-only run without monad being asked at all
+  cannot supply a command, a prompt, or an install. One limit on the policy layer: in a review,
+  shell commands the vendor agent classifies as read-only run without monad being asked at all
   (decision record 0009). A native session asks about every command.
 - Review quality is the agent's. monad scopes the diff, runs the deterministic checks, shapes
   the prompt, and enforces policy; the judgment in the report is the model's, and the report is
