@@ -29,6 +29,14 @@ final class WaitingMessagesTests: XCTestCase {
             let button = app.buttons[id].firstMatch
             XCTAssert(button.waitForExistence(timeout: 10))
             XCTAssert(button.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            // The keyboard can move the page so far that the button is half under the top edge, and a tap there goes to the sheet.
+            let bar = app.navigationBars["Session"].firstMatch
+            let top = bar.exists ? bar.frame.maxY : app.frame.minY + 82
+            if id == "session.waiting", button.frame.minY < top {
+                let from = app.textFields["session.name"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: top - button.frame.minY + 20)), withVelocity: .slow, thenHoldForDuration: 0.1)
+                XCTAssertGreaterThanOrEqual(button.frame.minY, top, "the button is still under the top edge")
+            }
             button.tap()
         }
         XCTAssert(app.navigationBars["Waiting messages"].waitForExistence(timeout: 10))
