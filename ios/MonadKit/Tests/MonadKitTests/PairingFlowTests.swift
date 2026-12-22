@@ -238,8 +238,8 @@ private func expectNoSecret(of item: PairingItem, in thing: Any) {
 
 // MARK: - The flow
 
-/// Does at once what the flow wants of the Keychain, and writes down all that it wants. What goes to the computer, to the finger or
-/// to the clock waits for the test.
+/// Does what the flow wants of the Keychain, one after the other, and writes down all that it wants. It does it at once, unless the
+/// test wants something to happen in between. What goes to the computer, to the finger or to the clock waits for the test.
 private struct Phone {
     let shelf = Shelf()
     var flow = PairingFlow(takesAnyHost: false)
@@ -247,6 +247,14 @@ private struct Phone {
     var dice: Dice
     /// What was done, in its order.
     var log: [String] = []
+    /// What the flow wants and nobody has done yet, with the time when it wanted it.
+    var rest: [(effect: PairingFlow.Effect, at: Int64)] = []
+    /// Each effect waits for `step`.
+    var isByHand = false
+    /// The four digits whose entry is not written yet. Only `enter` says them.
+    var typed: String?
+    /// The numbers of the questions that went out since the app was started.
+    var asked: [Int] = []
     /// What waits for an answer from outside.
     var open: PairingFlow.Effect?
     /// The item as the Keychain has it.
@@ -274,47 +282,45 @@ private struct Phone {
 
     mutating func send(_ event: PairingFlow.Event) {
         let run = effects
-        var rest = flow.on(event, now: now)
-        look()
-        while !rest.isEmpty {
-            let effect = rest.removeFirst()
-            look(at: effect)
-            let result = perform(effect)
-            effects += 1
+        tell(event)
+        while !isByHand, !rest.isEmpty {
+            let result = doTheNext()
             if run < endsAfter, effects >= endsAfter {
                 // What went to somebody else still has to come there.
                 guard open != nil else { return start() }
                 isEnding = true
             }
-            guard let result else { continue }
-            rest += flow.on(result, now: now)
-            look()
+            if let result { tell(result) }
         }
     }
 
-    private mutating func look(at effect: PairingFlow.Effect? = nil) {
-        guard var watch else { return }
-        if let effect {
-            watch.look(at: effect, item: item, ended: ended, now: now, state: flow.state)
-        } else {
-            watch.look(at: flow, item: item, now: now, isAsking: isAsking)
-        }
-        self.watch = watch
+    /// Does the next effect by hand.
+    mutating func step() { if let result = doTheNext() { tell(result) } }
+
+    /// Does by hand all that waits, and what comes of it.
+    mutating func finish() { while !rest.isEmpty { step() } }
+
+    private mutating func tell(_ event: PairingFlow.Event) {
+        rest += flow.on(event, now: now).map { ($0, now) }
+        watch?.look(at: flow, item: item, now: now, open: open, isIdle: rest.isEmpty)
+    }
+
+    private mutating func doTheNext() -> PairingFlow.Event? {
+        let ((effect, at), ended) = (rest.removeFirst(), ended)
+        watch?.look(at: effect, item: item, ended: ended, now: at, state: flow.state, open: open)
+        effects += 1
+        return perform(effect)
     }
 
     /// The app is started, or it was ended and is started again: nothing is left but the Keychain.
     mutating func start() {
         (flow, open, wake, isEnding) = (PairingFlow(takesAnyHost: false), nil, nil, false)
+        (rest, typed, asked) = ([], nil, [])
         watch?.appWasStarted()
         send(.returned)
     }
 
-    var isAsking: Bool {
-        switch open {
-        case .askPair, .askToken: true
-        default: false
-        }
-    }
+    var isAsking: Bool { open?.asksFor != nil }
 
     private mutating func isWritten(_ data: () throws -> Data, as name: String) -> Bool {
         writes += 1
@@ -335,6 +341,11 @@ private struct Phone {
             return .made(hasNoKeys ?? .keys(try! dice.keys(), replacing: paired[machineId]), number: number)
         case .writeItem(let next, let number):
             let isDone = isWritten(next.data, as: PairingItem.name)
+            if next.entries > (item?.entries ?? 0) {
+                // The flow compares it as soon as it hears that it is written. An entry that was not written says nothing.
+                if isDone { watch?.fitted = typed == next.doneDigits ? next.text : nil }
+                typed = nil
+            }
             if isDone { item = next }
             log.append(next.approvalWentOut ? "approval" : next.entries > 0 ? "entry \(next.entries)" : next.random != nil ? "random" : "item")
             return .wrote(isDone, number: number)
@@ -353,11 +364,13 @@ private struct Phone {
             if isDone { item = nil } else { log.append("fails:") }
             log.append("delete")
             return .wrote(isDone, number: number)
-        case .askPair: log.append("ask pair")
-        case .askToken(_, nil, _): log.append("ask token")
-        case .askToken(_, let approval?, _):
-            log.append("ask with approval")
-            approvals.append(approval)
+        case .askPair(_, let number):
+            log.append("ask pair")
+            asked.append(number)
+        case .askToken(_, let approval, let number):
+            log.append(approval == nil ? "ask token" : "ask with approval")
+            approvals += approval.map { [$0] } ?? []
+            asked.append(number)
         case .approve: log.append("finger")
         case .pause(let time, _): log.append("pause \(time.components.seconds)")
         case .wake(let at):
@@ -400,6 +413,16 @@ private struct Phone {
     mutating func news() -> [String] {
         defer { log = [] }
         return log
+    }
+}
+
+extension PairingFlow.Effect {
+    /// The code of a question to the computer.
+    fileprivate var asksFor: String? {
+        switch self {
+        case .askPair(let item, _), .askToken(let item, _, _): item.text
+        default: nil
+        }
     }
 }
 
@@ -1011,6 +1034,85 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         #expect(phone.flow.state == .scan && phone.flow.notice == .keychain && phone.news() == ["keys", "mark", "fails:", "item", "delete"] && phone.item == nil)
     }
 
+    // MARK: While something is written
+
+    /// The one that is being written has no mark yet, so nothing can take its place.
+    @Test func anotherCodeIsNotTakenWhileOneIsWritten() throws {
+        for place in [Place?.none, .comparing] {
+            var phone = try place.map { try Phone.at($0) } ?? Phone(seed: 6)
+            if place == nil { phone.start() }
+            _ = phone.news()
+            let (first, other) = (try link(&phone.dice), try link(&phone.dice))
+            phone.isByHand = true
+            phone.send(.read(first))
+            phone.step()
+            // The mark of the one before it, and then its own item.
+            for effect in place == nil ? ["item"] : ["mark", "item"] {
+                phone.send(.read(other))
+                #expect(phone.flow.state == .storing && phone.rest.count == 1, "\(effect)")
+                phone.step()
+                #expect(phone.log.last == effect)
+            }
+            phone.finish()
+            #expect(phone.flow.state == .asking && phone.news() == ["keys"] + (place == nil ? [] : ["mark"]) + ["item", "ask pair"])
+            #expect(phone.item?.text == first && !phone.ended.has(first) && !phone.ended.has(other))
+            // It is still there to be read.
+            phone.send(.read(other))
+            phone.finish()
+            #expect(phone.item?.text == other && phone.ended.has(first) && phone.news() == ["keys", "mark", "item", "ask pair"])
+        }
+    }
+
+    /// The app is there and the phone is unlocked, so it is told twice.
+    @Test func theKeychainIsBelievedOnceAtTheStart() throws {
+        var phone = try Phone.at(.revealing)
+        phone.isByHand = true
+        phone.start()
+        phone.send(.returned)
+        phone.finish()
+        #expect(phone.flow.state == .revealing && phone.news() == ["read", "read", "ask token"])
+    }
+
+    /// Whether the computer is paired already belongs to the code for which it was asked, and so do the keys.
+    @Test(arguments: [false, true]) func theKeysOfOneCodeAreForNoOther(_ isFirstPaired: Bool) throws {
+        var phone = Phone(seed: 8)
+        phone.start()
+        let (first, second) = (try link(&phone.dice), try link(&phone.dice))
+        phone.paired = [try #require(ProofLink(isFirstPaired ? first : second)).machineId: "Studio"]
+        _ = phone.news()
+        phone.isByHand = true
+        phone.send(.read(first))
+        phone.send(.read(second))
+        phone.finish()
+        #expect(phone.flow.state == (isFirstPaired ? .asking : .replace(name: "Studio")))
+        #expect(phone.item?.text == (isFirstPaired ? second : nil) && phone.news() == (isFirstPaired ? ["keys", "keys", "item", "ask pair"] : ["keys", "keys"]))
+    }
+
+    @Test func anEntryWhileAnotherOneIsWrittenIsNone() throws {
+        var phone = try Phone.at(.comparing)
+        phone.isByHand = true
+        phone.send(.entered(phone.wrongDigits))
+        phone.send(.entered(try #require(phone.item?.doneDigits)))
+        phone.finish()
+        #expect(phone.flow.state == .comparing(digits: phone.item?.digits ?? "", triesLeft: 2) && phone.flow.trouble == .wrongDigits)
+        #expect(phone.item?.entries == 1 && phone.news() == ["entry 1"])
+    }
+
+    @Test func whoComesBackWhileSomethingIsWrittenDisturbsNothing() throws {
+        var phone = try Phone.at(.comparing)
+        let other = try link(&phone.dice)
+        phone.isByHand = true
+        phone.send(.read(other))
+        // Until the item of the other one is written.
+        for _ in 0..<3 {
+            phone.send(.returned)
+            #expect(phone.rest.count == 1)
+            phone.step()
+        }
+        phone.finish()
+        #expect(phone.flow.state == .asking && phone.item?.text == other && phone.news() == ["keys", "mark", "item", "ask pair"])
+    }
+
     @Test func aNewCodeAfterTheFirstIsPaired() throws {
         var phone = try Phone.at(.finishing)
         phone.answer(.paired(deviceId: phone.dice.id()))
@@ -1124,7 +1226,7 @@ private struct Watch {
 
     /// Every code of which an item was written.
     var codes: [String: Seen] = [:]
-    /// The code whose four digits fitted since the app was started.
+    /// The code whose four digits fitted since the app was started. Whoever writes the entry says it.
     var fitted: String?
     /// The last one that came after that.
     var nonce: String?
@@ -1138,13 +1240,17 @@ private struct Watch {
 
     private func isOver(_ item: PairingItem, _ now: Int64) -> Bool { now < item.readAt || now - item.readAt >= 300_000 }
 
-    mutating func look(at effect: PairingFlow.Effect, item: PairingItem?, ended: EndedCodes, now: Int64, state: PairingFlow.State) {
+    /// `now` is when the flow wanted it.
+    mutating func look(
+        at effect: PairingFlow.Effect, item: PairingItem?, ended: EndedCodes, now: Int64, state: PairingFlow.State, open: PairingFlow.Effect?
+    ) {
         if case .comparing = state {
             switch effect {
             case .askPair, .askToken, .approve, .pause: expect(false, "\(effect) while the digits are shown")
             default: break
             }
         }
+        if let code = effect.asksFor { expect(open?.asksFor != code, "asked twice at once") }
         /// What is asked is what is stored, but for a door that could not be written.
         func isStored(_ asked: PairingItem) -> Bool { item.map { asked.door.flatMap($0.with(door:)) ?? $0 } == asked }
         switch effect {
@@ -1183,13 +1289,22 @@ private struct Watch {
         }
     }
 
-    mutating func look(at flow: PairingFlow, item: PairingItem?, now: Int64, isAsking: Bool) {
+    /// `isIdle` says that all the flow wanted was done, but for what is `open`.
+    mutating func look(at flow: PairingFlow, item: PairingItem?, now: Int64, open: PairingFlow.Effect?, isIdle: Bool) {
         if let item, codes[item.text] == nil { codes[item.text] = Seen() }
         if case .comparing(let digits, let left) = flow.state {
             expect(item.map { !isOver($0, now) && $0.digits == digits && $0.entries == 3 - left && left > 0 } == true, "the digits of a code that is over")
-            expect(!isAsking, "asked while the digits are shown")
+            expect(open?.asksFor == nil, "asked while the digits are shown")
         }
         if case .confirming = flow.state { expect(item.map { $0.approvalWentOut || fitted == $0.text } == true, "went on without the four") }
+        // Then an answer has to come, or a finger, or the end of a pause, or the person.
+        if isIdle {
+            switch flow.state {
+            case .opening, .scan, .replace, .comparing, .done: break
+            case .storing, .storingApproval: expect(false, "nobody writes, \(flow.state)")
+            default: expect(open != nil || flow.isHeld, "nothing goes on, \(flow.state)")
+            }
+        }
         happened["\(flow.state)".prefix { $0 != "(" }.description, default: 0] += 1
         if let notice = flow.notice { happened["\(notice)", default: 0] += 1 }
         if let trouble = flow.trouble { happened["\(trouble)", default: 0] += 1 }
@@ -1197,8 +1312,9 @@ private struct Watch {
 }
 
 extension Phone {
-    /// One thing that happens. Most of them lead on.
+    /// One thing that happens. Most of them lead on. What the flow wants waits meanwhile.
     fileprivate mutating func anything(_ codes: [String]) {
+        if !rest.isEmpty, dice.chance(60) { return step() }
         let isHelpful = dice.chance(75)
         if dice.chance(3) { shelf.isClosed.toggle() }
         if shelf.isClosed, dice.chance(30) { shelf.isClosed = false }
@@ -1229,12 +1345,10 @@ extension Phone {
     }
 
     private mutating func enter(isRight: Bool) {
-        let digits = isRight ? item?.doneDigits ?? "" : wrongDigits
-        guard case .comparing = flow.state, let item else { return send(.entered(digits)) }
-        // The flow goes on at once when they fit, so this is said before. An entry that was not written says nothing.
-        if isRight { watch?.fitted = item.text }
+        let (digits, before) = (isRight ? item?.doneDigits ?? "" : wrongDigits, rest.count)
         send(.entered(digits))
-        if case .comparing = flow.state { watch?.fitted = nil }
+        // One that comes while another one is written is none.
+        if typed == nil, rest.count > before, case .writeItem = rest[before].effect { typed = digits }
     }
 
     private mutating func somethingElse(_ codes: [String]) {
@@ -1247,7 +1361,8 @@ extension Phone {
         let answer = answers.randomElement(using: &dice)!
         switch Int.random(in: 0..<11, using: &dice) {
         case 0, 1, 2:
-            if isAsking { say(answer) } else { send(.answered(answer, door: dice.text(16), number: Int.random(in: 0...5, using: &dice))) }
+            // Without an open question, once more to one that had its answer.
+            if isAsking { say(answer) } else { send(.answered(answer, door: dice.text(16), number: asked.randomElement(using: &dice) ?? 0)) }
         case 3: if case .approve = open { finger([.notConfirmed, .keyGone].randomElement(using: &dice)!) }
         case 4: send(.computerShowsNoCode)
         case 5: enter(isRight: false)
@@ -1262,17 +1377,18 @@ extension Phone {
 
 @Suite struct PairingInAnyOrderTests {
     /// Nothing is asked while the digits are shown, no approval before the four fitted, no second `random`, no `reveal` before
-    /// `random` is stored, never a fourth entry, nothing with a code that is over, and no code twice: `Watch` has them all.
+    /// `random` is stored, never a fourth entry, nothing with a code that is over, and no code twice: `Watch` has them all. Whatever the
+    /// flow wants is done later, one after the other, and anything can happen before.
     @Test(arguments: 0..<4) func whatAlwaysHolds(_ part: Int) throws {
         var happened: [String: Int] = [:]
         for seed in 0..<100 {
             var phone = Phone(seed: UInt64(part * 1000 + seed + 1))
-            phone.watch = Watch()
+            (phone.watch, phone.isByHand) = (Watch(), true)
             let codes = try (0..<6).map { _ in try link(&phone.dice) }
             // Two of them lead to a computer that is paired already.
             for code in codes.prefix(2) { phone.paired[try #require(ProofLink(code)).machineId] = "Studio" }
             phone.start()
-            for _ in 0..<120 {
+            for _ in 0..<250 {
                 phone.anything(codes)
                 if let wrong = phone.watch?.wrong, !wrong.isEmpty { Issue.record("seed \(part * 1000 + seed + 1): \(wrong), \(phone.log.suffix(12))"); return }
             }
