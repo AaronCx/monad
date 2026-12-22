@@ -163,6 +163,10 @@ public struct ToolPatch: Hashable, Sendable {
         public static let execute = Kind(rawValue: "execute")
         public static let search = Kind(rawValue: "search")
         public static let fetch = Kind(rawValue: "fetch")
+        public static let delete = Kind(rawValue: "delete")
+        public static let move = Kind(rawValue: "move")
+        public static let think = Kind(rawValue: "think")
+        public static let switchMode = Kind(rawValue: "switch_mode")
         public static let other = Kind(rawValue: "other")
     }
 
@@ -213,6 +217,9 @@ public struct FileChange: Codable, Hashable, Sendable {
     public var new: String
     /// How many lines of the file come before both texts, when its beginning is left out.
     public var skipped: Int?
+    /// True where monadd read the file: it has the old text, and both texts are whole lines of it, the next one included where
+    /// that would move up. On a card nothing else than true is known. It is read all the same, so that such a card can be denied.
+    public var whole: JSONValue?
 
     public init(path: String, old: String?, new: String, skipped: Int? = nil) {
         self.path = path

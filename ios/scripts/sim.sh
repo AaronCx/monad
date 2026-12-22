@@ -7,7 +7,7 @@
 # SDK of the selected Xcode: an image can carry a newer one for another Xcode,
 # and a device cannot be made on it ("Incompatible device").
 set -euo pipefail
-DEVICE="${1:-iPhone 17}"
+DEVICE="${1:-iPhone Duo}"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
 RUNTIMES=$(xcrun simctl list runtimes -j)
 if ! CHOSEN=$(python3 -I -c '

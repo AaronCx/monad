@@ -1,0 +1,662 @@
+import Foundation
+import MonadKit
+import Observation
+
+/// One conversation on screen.
+@Observable @MainActor
+public final class ConversationModel: Identifiable {
+    /// A message that is not in the log yet.
+    public struct Outgoing: Identifiable, Equatable, Codable, Sendable {
+        public enum State: Equatable, Codable, Sendable {
+            case sending
+            /// On the computer, and any moment in the conversation.
+            case sent
+            /// On the computer. The queue may be held after a stop, failure or restart.
+            case queued
+            /// Taken back while another draft was in the field. Restoring this starts no work.
+            case withdrawn
+            /// It is not on the computer.
+            case failed(String)
+            /// It is on the computer or not, and only the computer can say.
+            case unsure(String)
+        }
+
+        public var prompt: NewPrompt
+        public var state: State
+        /// The newest event that was known when it was first sent: it can only come after that one. Nil from an earlier version.
+        var after: Int64?
+        public var id: String { prompt.id }
+    }
+
+    /// A message whose text is in the field again, or was. Sent unchanged, it is the same message, so it cannot run twice.
+    private struct Taken: Equatable, Codable {
+        var prompt: NewPrompt
+        /// As in `Outgoing`.
+        var after: Int64?
+        /// The computer could not be asked for it.
+        var mayRun: Bool
+    }
+
+    /// What the computer says when it is asked to give a message back.
+    private enum Answer {
+        /// It did, and it would not take the same message again.
+        case back
+        /// It is in the log, at this place.
+        case started(Int64)
+        /// It does not wait there, and it is not in the log.
+        case absent(isClosed: Bool)
+        /// It can be there or not. With why, when it may still wait as it did before.
+        case unknown(MachineFailure?)
+    }
+
+    /// What the phone keeps of messages that are not in the log yet.
+    private struct Kept: Codable {
+        var outbox: [Outgoing]
+        var taken: [Taken]
+
+        init(outbox: [Outgoing], taken: [Taken]) { (self.outbox, self.taken) = (outbox, taken) }
+
+        init(_ data: Data) {
+            let decoder = JSONDecoder()
+            // An earlier version of the app kept the list alone.
+            self = (try? decoder.decode(Self.self, from: data)) ?? Kept(outbox: (try? decoder.decode([Outgoing].self, from: data)) ?? [], taken: [])
+        }
+    }
+
+    public enum Link: Equatable, Sendable {
+        case connecting, live
+        case lost(String)
+        /// The session is gone, or the phone is not paired any more.
+        case ended(String)
+    }
+
+    public let session: String
+    public let machine: MachineModel
+    public nonisolated var id: String { session }
+    /// This phone, as the log of its computer has it.
+    public var deviceId: String { machine.client.deviceId }
+
+    public private(set) var items: [ConversationItem] = []
+    public private(set) var link = Link.connecting
+    /// Nothing is known yet, not even an old copy.
+    public private(set) var isEmpty = true
+    public private(set) var isAtStart = false
+    public private(set) var isAtEnd = true
+    public private(set) var context: ContextUse?
+    public private(set) var commands: [SlashCommand] = []
+    public private(set) var outbox: [Outgoing] = [] {
+        didSet { if outbox != oldValue { keepOutbox() } }
+    }
+    public private(set) var options: SessionOptions?
+    public private(set) var problem: String?
+    /// What is written and not sent. It survives the end of the app.
+    public var draft = "" {
+        didSet { if !draft.utf8.elementsEqual(oldValue.utf8), isDraftLoaded { keepDraft() } }
+    }
+
+    private let backoff: Backoff
+    private let renderer = Renderer()
+    @ObservationIgnored private var window = TranscriptWindow()
+    @ObservationIgnored private var rendered: [Int64: ConversationItem] = [:]
+    @ObservationIgnored private var feed: SessionFeed<ContinuousClock>?
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var stopping: Task<Void, Never>?
+    @ObservationIgnored private var keeping: Task<Void, Never>?
+    @ObservationIgnored private var isDraftLoaded = false
+    private var taken: [Taken] = [] {
+        didSet { if taken != oldValue { keepOutbox() } }
+    }
+    /// The requests to give a message back that are under way.
+    @ObservationIgnored private var asks: [String: Task<Answer, Never>] = [:]
+    /// Where the newest row began that ever came. What is before it does not come with the news any more.
+    @ObservationIgnored private var newest: Int64 = 0
+    /// Messages that the computer is asked to give back.
+    public private(set) var withdrawing: Set<String> = []
+    @ObservationIgnored private var isEnded = false
+    @ObservationIgnored private var isLoadingOlder = false
+    /// How many screens show it. When the phone is folded or unfolded, the new one is there before the old one goes.
+    private var screens = 0
+    private(set) var queueRevision = UUID()
+
+    func queueChanged() {
+        queueRevision = UUID()
+        Task { await checkQueued() }
+    }
+
+    var canReadQueue: Bool {
+        screens > 0 && !isEnded && link == .live && summary?.id == session && summary?.state != .closed
+    }
+
+    init(session: String, machine: MachineModel, backoff: Backoff) {
+        self.session = session
+        self.machine = machine
+        self.backoff = backoff
+    }
+
+    public var summary: SessionSummary? { machine.summary(of: session) }
+    /// None while the computer is out of reach: they could not be answered.
+    public var questions: [QuestionItem] { machine.reach.isHopeful ? machine.questionItems.filter { $0.question.sessionId == session } : [] }
+
+    /// A message can be sent: it goes out now, or when the turn ends.
+    public var isWorking: Bool { [.running, .waiting].contains(summary?.state) }
+    /// A message alone can change files there, so it is signed.
+    public var isSigned: Bool { summary?.mode == .fix }
+    /// Who decides what the agent may do there, in as few words as a row has room for.
+    public var permissions: String {
+        switch summary?.mode {
+        case .interactive: "Asks"
+        case .fix: "Fixes by itself"
+        case .review: "Read only"
+        case let mode: mode?.rawValue ?? ""
+        }
+    }
+    /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. In
+    /// fix mode only one that was signed starts, and taking one back starts none.
+    public var heldNotice: String? {
+        let count = machine.heldMessages(in: session)
+        guard count > 0, canSend else { return nil }
+        return switch (isSigned, count) {
+        case (true, 1): "1 message waits here. If it was signed, sending starts it first."
+        case (true, _): "\(count) messages wait here. If they were signed, sending starts them first."
+        case (false, 1): "1 message waits here. Sending can start it first."
+        case (false, _): "\(count) messages wait here. Sending a message or taking one back can start them."
+        }
+    }
+
+    // MARK: On screen
+
+    /// Each `open` goes with a `close`.
+    public func open() async {
+        screens += 1
+        guard loop == nil else { return }
+        if !isDraftLoaded {
+            let kept = (try? await machine.store.draft(for: session)) ?? ""
+            let sent = (try? await machine.store.outbox(for: session)).map(Kept.init)
+            if !isDraftLoaded {
+                if draft.isEmpty { draft = kept }
+                // What was on its way when the app ended may have arrived or not.
+                outbox = (sent?.outbox ?? []).map { message in
+                    switch message.state {
+                    case .queued, .withdrawn: message
+                    default: Outgoing(prompt: message.prompt, state: .unsure(Self.unsure), after: message.after)
+                    }
+                } + outbox
+                taken = (sent?.taken ?? []) + taken
+                isDraftLoaded = true
+            }
+        }
+        await resumeFeed()
+    }
+
+    /// Retry after an explicit pairing check. The same screens may still be open on an unfolded phone.
+    ///
+    /// `isRenewal`: the computer refused the last feed for good and can refuse this one too. Whoever reads further up stays
+    /// there until it takes the connection.
+    func resumeFeed(isRenewal: Bool = false) async {
+        guard screens > 0, !isEnded, loop == nil else { return }
+        await stopping?.value
+        // What is known is enough to begin with, and is asked for again once the feed is connected. A computer that sleeps
+        // does not answer for a long time, and what the phone has of the conversation would not be shown until then.
+        if machine.reach != .unpaired, summary == nil { await machine.find(session) }
+        // The session lookup can itself be the first request the computer refuses.
+        if machine.reach == .unpaired {
+            // The saved conversation remains readable. Do not create a feed or probe the computer.
+            let rows = (try? await machine.store.rows(of: session, limit: window.limit)) ?? []
+            guard screens > 0, !isEnded, loop == nil, machine.reach == .unpaired else { return }
+            link = .ended(Words.of(.unpaired, machine.name))
+            if !rows.isEmpty { await take(.reset(rows)) }
+            return
+        }
+        guard loop == nil, screens > 0, !isEnded else { return }
+        link = .connecting
+        let feed = SessionFeed(session: session, source: machine.client, store: machine.store, clock: ContinuousClock(), backoff: backoff)
+        self.feed = feed
+        loop = Task {
+            await feed.start()
+            var held: [TranscriptRow]?
+            for await news in feed.news {
+                guard self.feed === feed else { return }
+                if isRenewal, link != .live, !window.isAtEnd, case .reset(let rows) = news {
+                    held = rows
+                    continue
+                }
+                if news == .connected, let rows = held {
+                    held = nil
+                    await take(.reset(rows))
+                    guard self.feed === feed else { return }
+                }
+                await take(news)
+            }
+        }
+    }
+
+    /// A refusal for good ends the feed, but what caused it can be put right. The old feed stays until somebody asks again,
+    /// because older rows are read with it.
+    func renewFeed() async {
+        guard case .ended = link, machine.reach != .unpaired else { return }
+        stopFeed()
+        await resumeFeed(isRenewal: true)
+    }
+
+    private func stopFeed() {
+        guard let feed else { return }
+        loop?.cancel()
+        (self.feed, loop) = (nil, nil)
+        stopping = Task { await feed.stop() }
+    }
+
+    func pairingRefused() {
+        stopFeed()
+        link = .ended(Words.of(.unpaired, machine.name))
+    }
+
+    public func close() async {
+        screens = max(0, screens - 1)
+        guard screens == 0 else { return }
+        queueRevision = UUID()
+        stopFeed()
+        link = .connecting
+        await stopping?.value
+    }
+
+    /// Its computer is gone from this phone, or is another one now.
+    func end() async {
+        isEnded = true
+        screens = 0
+        keeping?.cancel()
+        if isDraftLoaded { try? await machine.store.save(draft: draft, for: session) }
+        await close()
+    }
+
+    func networkChanged() async {
+        guard machine.reach != .unpaired else { return }
+        await feed?.retryNow()
+        // Not waited for: after this one the other computers are asked, and one that sleeps does not answer for a long time.
+        Task {
+            await renewFeed()
+            await machine.find(session)
+        }
+    }
+
+    private static let unsure = "Not sure whether it arrived."
+    private static let started = "This message has started already, so it cannot be taken back."
+    /// A message cannot go out before it is known whether it has to be signed.
+    public var canSend: Bool {
+        !isEnded && machine.reach != .unpaired && summary?.writable == true && !(isSigned && machine.isKeyGone)
+    }
+
+    /// Why nothing can be sent, for where one writes. Nil when it can.
+    public var whyNotSend: String? {
+        if canSend { return nil }
+        if machine.isKeyGone { return "This phone has no key any more. Pair it again to write here." }
+        if machine.reach == .unpaired { return "\(machine.name) refused this pairing. Check your Tailscale login, then retry on the list of sessions." }
+        return "\(machine.name) has not said yet what this session is, so nothing can be sent."
+    }
+
+    private func take(_ news: SessionFeed<ContinuousClock>.News) async {
+        switch news {
+        case .reset(let rows):
+            let items = await renderer.render(Array(rows.suffix(window.limit)))
+            window = TranscriptWindow(newest: rows)
+            rendered = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+            show()
+            arrived(rows)
+            isEmpty = false
+            let hasStart = (try? await machine.store.place(of: session)?.hasStart) ?? false
+            // A complete cache can still contain earlier rows outside this window.
+            isAtStart = rows.count < window.limit && (hasStart || machine.reach == .unpaired)
+        case .rows(let rows):
+            let items = await renderer.render(rows)
+            let first = window.rows.first?.position
+            window.update(rows)
+            if window.rows.count == window.limit, window.rows.first?.position != first { isAtStart = false }
+            for item in items { rendered[item.id] = item }
+            show()
+            arrived(rows)
+        case .context(let now): context = now
+        case .commands(let now): commands = now
+        case .turn: Task { await machine.find(session) }
+        case .connected:
+            link = .live
+            problem = nil
+            Task { await machine.find(session) }
+            Task {
+                await askForTaken()
+                await checkQueued()
+            }
+        case .disconnected(let failure, _):
+            queueRevision = UUID()
+            link = .lost(Words.of(failure, machine.name))
+        case .ended(let failure): link = .ended(Words.of(failure, machine.name))
+        }
+    }
+
+    private func show() {
+        let now = window.rows.compactMap { rendered[$0.position] }
+        rendered = Dictionary(uniqueKeysWithValues: now.map { ($0.id, $0) })
+        items = now
+        isAtEnd = window.isAtEnd
+    }
+
+    /// Rows before the first one. The screen asks when one gets near it. Rows at the end go for them when there are many, so
+    /// for someone who is at the end only as many come as a screen may need to be full.
+    public func loadOlder(isAtTheEnd: Bool = false) async {
+        guard let first = window.rows.first?.position, !isAtStart, !isLoadingOlder, !isAtTheEnd || window.rows.count < 40 else { return }
+        isLoadingOlder = true
+        defer { isLoadingOlder = false }
+        do {
+            // Leave room for the visible rows and the scroll anchor when prepending a full page.
+            let limit = window.limit / 2
+            let rows: [TranscriptRow]
+            let gone: Set<Int64>
+            if let feed {
+                let older = try await feed.older(than: first, limit: limit)
+                (rows, gone) = (older.rows, older.gone)
+            } else if machine.reach == .unpaired {
+                rows = try await machine.store.rows(of: session, before: first, limit: limit)
+                gone = []
+            } else { return }
+            let items = await renderer.render(rows)
+            // The window can be another one by now.
+            guard window.rows.first?.position == first else { return }
+            if rows.isEmpty || (machine.reach == .unpaired && rows.count < limit) { isAtStart = true }
+            window.extend(withOlder: rows, insteadOf: gone)
+            for item in items { rendered[item.id] = item }
+            show()
+        } catch let failure as MachineFailure {
+            problem = Words.of(failure, machine.name)
+        } catch {}
+    }
+
+    /// Back to the newest rows, after a look at old ones.
+    public func jumpToEnd() async {
+        guard !window.isAtEnd, let rows = try? await machine.store.rows(of: session, limit: window.limit) else { return }
+        let items = await renderer.render(rows)
+        window = TranscriptWindow(newest: rows)
+        rendered = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        isAtStart = false
+        show()
+    }
+
+    // MARK: Writing
+
+    public func send() async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, canSend else { return }
+        problem = nil
+        let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
+        let one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
+        outbox.append(one)
+        taken.removeAll { !$0.mayRun || $0.prompt.id == one.id }
+        draft = ""
+        // What was taken back must not run beside what is said instead of it.
+        for other in taken { await settle(other) }
+        guard let same, same.mayRun else { return await deliver(one, wasUnsure: false) }
+        switch await askBack(one.id, after: one.after) {
+        case .back:
+            // The computer would not take it again, so this is a new one.
+            let other = new(text)
+            outbox = outbox.map { $0.id == one.id ? other : $0 }
+            await deliver(other, wasUnsure: false)
+        case .started(let seq): startedBefore(one.id, at: seq)
+        case .absent: await deliver(one, wasUnsure: false)
+        case .unknown: await deliver(one, wasUnsure: true)
+        }
+    }
+
+    private func new(_ text: String) -> Outgoing { Outgoing(prompt: NewPrompt(text: text), state: .sending, after: summary?.lastSeq) }
+
+    /// The same message, with the same id: if it did arrive, it is not said twice.
+    public func sendAgain(_ id: String) async {
+        guard canSend, !withdrawing.contains(id), let one = outbox.first(where: { $0.id == id }) else { return }
+        let wasUnsure: Bool
+        switch one.state {
+        case .failed: wasUnsure = false
+        case .unsure: wasUnsure = true
+        case .sending, .sent, .queued, .withdrawn: return
+        }
+        problem = nil
+        set(.sending, of: id)
+        await deliver(one, wasUnsure: wasUnsure)
+    }
+
+    /// Said until the computer can be asked, or until the message is in the conversation.
+    public var takenNotice: String? {
+        switch taken.count(where: \.mayRun) {
+        case 0: nil
+        case 1: "The message you took back may have arrived and may still run. Sent again unchanged, it runs only once."
+        case let count: "\(count) messages you took back may have arrived and may still run. Sent again unchanged, each runs only once."
+        }
+    }
+
+    /// Takes a message back. Its text is in the field again, unless something else is there.
+    public func takeBack(_ id: String) async {
+        guard let one = outbox.first(where: { $0.id == id }), withdrawing.insert(id).inserted else { return }
+        defer { withdrawing.remove(id) }
+        problem = nil
+        switch one.state {
+        case .sending, .sent: return
+        case .withdrawn: restore(one)
+        case .failed: if draft.isEmpty { giveBack(one, mayRun: false) }
+        case .queued, .unsure:
+            guard one.state == .queued || draft.isEmpty else { return }
+            switch await askBack(id, after: one.after) {
+            case .back: restore(one)
+            case .started(let seq):
+                // In the conversation it can be seen.
+                guard outbox.contains(where: { $0.id == id }) else { return }
+                problem = Self.started
+                if !letGo(id, startedAt: seq) { set(.sent, of: id) }
+            case .absent: giveBack(one, mayRun: false)
+            // One that waits for sure keeps its place, so that it can be tried again.
+            case .unknown(let why?) where one.state == .queued: problem = Words.of(why, machine.name)
+            case .unknown: giveBack(one, mayRun: true)
+            }
+        }
+    }
+
+    /// The computer is back, and can be asked for what was taken back without it.
+    private func askForTaken() async {
+        for one in taken where one.mayRun {
+            // In a queue that waits for a person, taking one back can start the others, and nobody does anything now. In fix mode
+            // it starts none. The computer says which it is, and without its answer nothing is done.
+            do {
+                if try await machine.client.session(session).mode != .fix {
+                    let queue = try await machine.client.queue(in: session, signatures: false)
+                    if queue.held, queue.prompts.count > 1, queue.prompts.contains(where: { $0.id == one.prompt.id }) { continue }
+                }
+            } catch .refused(404, _, _) {
+                // An older computer cannot say what waits.
+            } catch { continue }
+            // By now it can have been sent again.
+            if taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
+        }
+    }
+
+    /// A message leaves the queue also when somebody else takes it back or closes the session, and nothing in the conversation
+    /// says so. One that has just started comes with the news.
+    private func checkQueued() async {
+        let waiting = outbox.filter { $0.state == .queued }
+        guard screens > 0, !waiting.isEmpty, let queue = try? await machine.client.queue(in: session, signatures: false) else { return }
+        for one in waiting where !queue.prompts.contains(where: { $0.id == one.id }) {
+            switch await lookUp(one.id, after: one.after) {
+            case .started(let seq): _ = letGo(one.id, startedAt: seq)
+            case .absent where outbox.contains(one): set(.failed("This message does not wait on \(machine.name) any more."), of: one.id)
+            case .back, .absent, .unknown: break
+            }
+        }
+    }
+
+    private func settle(_ one: Taken) async {
+        let answer = await askBack(one.prompt.id, after: one.after)
+        guard let index = taken.firstIndex(where: { $0.prompt.id == one.prompt.id }) else { return }
+        switch answer {
+        case .back: taken.remove(at: index)
+        case .started(let seq) where seq <= newest:
+            taken.remove(at: index)
+            problem = "The message you took back has started already."
+        case .absent: taken[index].mayRun = false
+        // One that has just started comes with the news.
+        case .started, .unknown: break
+        }
+    }
+
+    /// Asks the computer to give a message back. Who asks while that is under way gets the same answer.
+    private func askBack(_ id: String, after: Int64?) async -> Answer {
+        if let ask = asks[id] { return await ask.value }
+        let ask = Task { await withdraw(id, after: after) }
+        asks[id] = ask
+        defer { asks[id] = nil }
+        return await ask.value
+    }
+
+    private func withdraw(_ id: String, after: Int64?) async -> Answer {
+        do {
+            try await machine.client.withdraw(prompt: id, from: session)
+            return .back
+        } catch {
+            switch error {
+            // It does not wait there: it has started, or it never came.
+            case .refused(404, _, _), .refused(409, "not_queued", _): return await lookUp(id, after: after)
+            case .refused(403, "not_writable", _):
+                // It can still wait there, unless the session is closed: what waited then never runs.
+                switch await lookUp(id, after: after) {
+                case .absent(isClosed: false), .unknown: return .unknown(error)
+                case let answer: return answer
+                }
+            default: return .unknown(error)
+            }
+        }
+    }
+
+    /// Whether a message is in the log of the computer. Not every row of it was on this phone, so it is read back to where the
+    /// message was sent.
+    private func lookUp(_ id: String, after: Int64?) async -> Answer {
+        var isClosed = false
+        var before: Int64?
+        while true {
+            let page: EventPage
+            do { page = try await machine.client.events(of: session, before: before) }
+            catch .refused(404, _, _) { return .absent(isClosed: true) }
+            catch { return .unknown(nil) }
+            if let event = page.events.first(where: { $0.kind == .prompt && $0.payload["_meta"]?["monad.sh/promptId"]?.string == id }) {
+                return .started(event.seq)
+            }
+            isClosed = isClosed || page.events.contains { $0.kind == .closed }
+            guard !page.isFirst, let first = page.events.first?.seq, first > after ?? 0, first < before ?? .max else {
+                return .absent(isClosed: isClosed)
+            }
+            before = first
+        }
+    }
+
+    /// Lets go of a message that is older than the rows that came: the news do not bring it any more.
+    private func letGo(_ id: String, startedAt seq: Int64) -> Bool {
+        guard seq <= newest, outbox.contains(where: { $0.id == id }) else { return false }
+        outbox.removeAll { $0.id == id }
+        return true
+    }
+
+    /// For the same message once more: it is on its way into the conversation, or was said long ago.
+    private func startedBefore(_ id: String, at seq: Int64) {
+        if letGo(id, startedAt: seq) { problem = "This message has started already, so it was not sent again." } else { set(.sent, of: id) }
+    }
+
+    /// For a message that the computer did not take back. While something else is in the field, it keeps its place.
+    private func giveBack(_ one: Outgoing, mayRun: Bool) {
+        guard outbox.contains(where: { $0.id == one.id }) else { return }
+        guard draft.isEmpty else {
+            set(mayRun ? .unsure(Self.unsure) : .failed("This message is not on \(machine.name)."), of: one.id)
+            return
+        }
+        taken.append(Taken(prompt: one.prompt, after: one.after, mayRun: mayRun))
+        draft = one.prompt.text
+        outbox.removeAll { $0.id == one.id }
+    }
+
+    private func restore(_ one: Outgoing) {
+        guard outbox.contains(where: { $0.id == one.id }) else { return }
+        guard draft.isEmpty else { set(.withdrawn, of: one.id); return }
+        draft = one.prompt.text
+        outbox.removeAll { $0.id == one.id }
+    }
+
+    /// `wasUnsure`: an earlier try can have arrived, whatever becomes of this one.
+    private func deliver(_ one: Outgoing, wasUnsure: Bool) async {
+        do {
+            let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned)
+            // It can be in the log already.
+            guard receipt.id == one.id else { set(.unsure(Self.unsure), of: one.id); return }
+            switch receipt.state {
+            case .queued:
+                set(.queued, of: one.id)
+                // It can have left the queue again before this was read, and then the news of that are over.
+                await checkQueued()
+            case .started: set(.sent, of: one.id)
+            case .withdrawn:
+                restore(one)
+                problem = "This message was taken back. Send it again only if you want a new turn."
+            default: set(.unsure(Self.unsure), of: one.id)
+            }
+            // The same message once more can have started long ago.
+            if receipt.state == .started, wasUnsure, case .started(let seq) = await lookUp(one.id, after: one.after) {
+                startedBefore(one.id, at: seq)
+            }
+        } catch {
+            let why = Words.of(error, machine.name)
+            let isUnsure = switch error {
+            case .unreachable, .unreadable, .refused(500..., _, _): true
+            case .unpaired, .refused, .unsigned: wasUnsure
+            }
+            if isUnsure, case .unsigned = error {
+                // That nothing was sent is true of this try alone.
+                set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
+            } else {
+                set(isUnsure ? .unsure("\(Self.unsure) \(why)") : .failed(why), of: one.id)
+            }
+        }
+    }
+
+    private func set(_ state: Outgoing.State, of id: String) {
+        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+        outbox[index].state = state
+    }
+
+    private func arrived(_ rows: [TranscriptRow]) {
+        newest = max(newest, rows.last?.position ?? 0)
+        let said = Set(rows.compactMap { row in if case .prompt(_, let id) = row.content { id } else { nil } })
+        if problem == Self.started, outbox.contains(where: { said.contains($0.id) }) { problem = nil }
+        outbox.removeAll { said.contains($0.id) }
+        // Whoever sees it there and says the same again means it.
+        taken.removeAll { said.contains($0.prompt.id) }
+    }
+
+    /// Not with every letter.
+    private func keepDraft() {
+        keeping?.cancel()
+        keeping = Task { [draft, session, store = machine.store] in
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { try? await store.save(draft: draft, for: session) }
+        }
+    }
+
+    /// At once, because leaving a conversation must not lose a message.
+    private func keepOutbox() {
+        guard isDraftLoaded else { return }
+        let data = outbox.isEmpty && taken.isEmpty ? nil : try? JSONEncoder().encode(Kept(outbox: outbox, taken: taken))
+        Task { [session, store = machine.store] in try? await store.save(outbox: data, for: session) }
+    }
+
+    public func stop() async {
+        do { try await machine.client.cancel(session) } catch { problem = Words.of(error, machine.name) }
+    }
+
+    public func loadOptions() async {
+        guard machine.reach != .unpaired else { return }
+        if let found = try? await machine.client.options(of: session) { options = found }
+    }
+
+    public func choose(model: String? = nil, effort: String? = nil) async {
+        do { options = try await machine.client.choose(model: model, effort: effort, in: session) } catch { problem = Words.of(error, machine.name) }
+    }
+}

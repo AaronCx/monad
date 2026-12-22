@@ -2,9 +2,10 @@
 
 Updated 2026-12-22: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
-every open question and answer it. The phone's general screens, the one for questions among them, are being built. The
-R1 brief and the app's brief are the plans; this file is where the work stands: what landed, the numbers, open
-blockers, and every reading of a brief that had to be chosen.
+every open question and answer it. The phone's general screens, the one for questions among them, are in this source
+tree, and were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands:
+what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
+For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
 
 # The phone app
 
@@ -18,10 +19,11 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 3a, reading | `app/sessions` | merged (PR #53): see below |
 | 3b, writing | `app/writing` | merged (PR #55): see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
-| 6b, the screens | `feat/ios-screens` | in work (PR #54), built and tested on simulators |
+| 6b, the screens | `feat/ios-screens` | ordinary and opt-in mixed screens (PR #54), used on simulators, not on a phone yet: see below |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
-| 4, questions from anywhere | `app/questions` | done on the computer's side, reviewed twice and checked twice more, its findings fixed: see below. Its screen comes with 6b, and so does showing which waiting messages have a signature on record (PR #61) |
-| 5, 7 to 10 | | not started |
+| 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a phone and a computer have not answered a question together yet |
+| 5 | | not started: model changes, usage and file changes need host support |
+| 7 to 10 | | not started |
 
 ## Claude asks before it acts (2026-12-22)
 
@@ -58,7 +60,7 @@ before and every paired phone: a phone lists the open ones, reads each as a card
 over exactly that card. The first answer counts, wherever it comes from, and the others are told whose it was. A
 denial can carry words, which are the session's next message. Decision record 0014, section "Questions", has the
 design as built, the signed fields, who is named how, and the departures. The phone's screen for it comes with the
-others (PR #54); nothing under `ios/` changed here.
+others (PR #54); nothing under `ios/` changed for this milestone.
 
 ### Gates
 
@@ -471,8 +473,8 @@ New: `packages/engine/test/session-writing.test.ts`, `projects.test.ts`; `packag
   fixes have had no other reader.
 - Bar B, 2026-12-21 (PR #61, not milestone 4 itself). A paired client can now request
   [signature records](decisions/0014-app-door.md#writing-milestone-3b) to identify a waiting message
-  that cannot start in fix mode. The ordinary phone UI still needs to show this per message and keep
-  status unknown on older hosts. Other holds, including cancellation, remain possible.
+  that cannot start in fix mode. The phone shows this for each message under **Waiting messages**, and says
+  that it does not know where an older host does not tell. Other holds, including cancellation, remain possible.
 - On Windows and Linux only CI has run it (green on all three at the merge, `7d3c856`). A Windows short name is tested
   on a fake file system only.
 - Never run with the real `claude-agent-acp`: its config options are those the research read in 0.117.1, played by
@@ -914,24 +916,43 @@ PR #43 has the numbers of its last run.
 - Three trials on 25 tasks see large effects only: a change that adds 10 points is kept in about a third
   of runs (`bench/JOURNAL.md`).
 
-## The phone app: its engine (branch `app/kit`)
+## The phone app
 
 `ios/MonadKit` is everything of the iPhone app that has no screen: the event stream that opens itself again,
 the client of the app API with its signed requests, pairing, the rows of a conversation, the copy on the
-phone, Markdown, diffs and colours. `ios/README.md` says what is where, and which rules it keeps. The
-app on main has screens for pairing and mixed sessions; the general ones are PR #54.
+phone, Markdown, diffs and colours; and, as a second part, what each screen knows and does. `ios/Monad` has
+the screens, the Keychain, the camera and the lock. `ios/README.md` says what is where, and which rules it
+keeps. It was seen on a simulator with the computers of its demo, and not on a phone yet.
 
-- Tested with `swift test` on a Mac, without a simulator: 136 tests. The stream is cut at every byte. A
+- Tested with `swift test` on a Mac, without a simulator: 435 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
   and 500 made-up sessions give the same rows by four random ways each: live, in pages, and with the app
   ended between. The signatures are checked with the vectors that monadd is tested with, and the rows
   with two conversations as claude-agent-acp 0.117.1 sent them.
 - Reviewed three times by agents that did not write it. First 6 high, 10 medium and 12 low findings, none
   of them in the signing itself; then 6 medium and 8 low ones over the fixes; then three small ones, with
-  the review of the screens. All are fixed with tests but one: a card with the same field twice is read as
-  its first one. monadd writes none.
-- It speaks the routes of decision record 0014 and those of milestones 4 and 5, which do not exist in monadd
-  yet. When it was built monadd had none past the pairing, so nothing here had talked to a real monadd.
+  the review of the screens. The original review also flagged repeated JSON keys. The client now
+  rejects ambiguous cards and mixed previews before confirmation.
+- A question can be allowed when all of its card was on screen, which is measured, and a moment after that.
+  UI tests (`make uitest`, and the workflow "Look") look for it with the keyboard up, with very large letters,
+  on a phone that lies, with a long command, and when the card changes while it is open. Lines of a change that
+  stay as they are can be left out of the card, which then says how many.
+- Two texts that differ must not look the same on a card. Two readers who wrote none of it looked for such pairs and
+  for changes that a card does not tell. Characters drawn alike are now written out, every blank is a dot, and a bar stands
+  beside the title and the reason, which the agent can have written. A card says of each part of a file that it can be a part
+  of longer lines, and a line that is drawn as staying is the same line of the file afterwards, whatever is around the part
+  (a test tries them all for short texts). `ios/README.md` names what can still be alike. The computer does not widen a
+  change to whole lines yet. The phone knows the field for it, `"whole": true`, and until a computer sends that, the card
+  can only say that something may be missing.
+- What a card asks and whether it can be allowed is tested with 74 cards as monadd makes them, one for each tool of Claude's
+  adapter and of its own loop. Plans, deletes, moves and edits without a diff can be allowed from the phone since then.
+- A conversation could open empty, or lose its last lines, when the keyboard came up: the screen went to the end in
+  the same moment as the system did, so the room below counted twice. Measured on iOS 27.1 and 27.2, and a test holds it.
+- The host supports pairing, ordinary session reading and writing, permission questions, and the opt-in
+  [mixed workflow](mixed-sessions.md#paired-app). The screens for milestone 5 use demo fixtures.
+  Simulator coverage does not establish live host or provider compatibility.
+- It speaks the routes of decision record 0014 and those of milestone 5, which do not exist in monadd yet.
+  Nothing here has talked to a real monadd: next is a question that a phone and a computer answer together.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.
 
 ## Titles and search (after Unit 4, branch `app/titles-search`)

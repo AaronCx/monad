@@ -27,6 +27,17 @@ public struct MixedDestination: Codable, Hashable, Sendable, Identifiable {
     public let configuredScope: ConfiguredScope?
 
     public var id: String { name }
+
+    /// The alias can survive a configuration change. Bind a selection to every displayed route field.
+    public func matches(_ other: Self) -> Bool {
+        guard name.utf8.elementsEqual(other.name.utf8), backend.utf8.elementsEqual(other.backend.utf8),
+            model.utf8.elementsEqual(other.model.utf8), transport == other.transport else { return false }
+        switch (configuredScope, other.configuredScope) {
+        case (nil, nil): return true
+        case (let previous?, let next?): return previous.kind == next.kind && previous.label.utf8.elementsEqual(next.label.utf8)
+        default: return false
+        }
+    }
 }
 
 public struct MixedProject: Decodable, Hashable, Sendable, Identifiable {

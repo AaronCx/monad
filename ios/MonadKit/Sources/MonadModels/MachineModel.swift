@@ -1,0 +1,780 @@
+import Foundation
+import MonadKit
+import Observation
+
+/// A question, with its card read.
+public struct QuestionItem: Identifiable, Equatable, Sendable {
+    public let question: Question
+    /// Nil when this version of the app cannot read it.
+    public let card: QuestionCard?
+    public let machineId: String
+    public let machine: String
+    public let session: String
+    public let id: ID
+
+    /// Swift strings can compare equal with different bytes. The signed card uses the bytes.
+    /// A fresh nonce for the very same question does not change what the person saw.
+    public struct ID: Hashable, Sendable {
+        fileprivate let pairing: UUID
+        private let session, key, card, computer: Data
+        private let sequence: Int64
+
+        init(_ question: Question, pairing: UUID, computer: String) {
+            self.pairing = pairing
+            self.computer = Data(computer.utf8)
+            session = Data(question.sessionId.utf8)
+            key = Data(question.key.utf8)
+            card = Data(question.card.utf8)
+            sequence = question.seq
+        }
+    }
+}
+
+/// One computer: whether it can be reached, its sessions and its open questions, as they change.
+@Observable @MainActor
+public final class MachineModel: Identifiable {
+    public enum Reach: Equatable, Sendable {
+        case connecting
+        case online
+        /// Since when, as far as this phone knows, and why.
+        case off(since: Date?, MachineFailure)
+        case unpaired
+
+        public var isOnline: Bool { self == .online }
+        /// Nothing speaks against it.
+        public var isHopeful: Bool { self == .online || self == .connecting }
+    }
+
+    public let id: String
+    private var ownName: String
+    /// Set when another computer of this phone has the same name.
+    var isNamesake = false
+    /// Set when the first part of the address is the same as well, as it can be with computers of two tailnets.
+    var isTwin = false
+    @ObservationIgnored var renamed: () -> Void = {}
+    @ObservationIgnored var onRefusal: () -> Void = {}
+    private let host: String
+    public var name: String { isTwin ? "\(nameWithHost) \u{B7} \(id.suffix(8))" : nameWithHost }
+    var nameWithHost: String { isNamesake ? "\(ownName) (\(host))" : ownName }
+    var plainName: String { ownName }
+    /// The phone has no key for it any more, so it can only look, until it is paired again.
+    public let isKeyGone: Bool
+    public private(set) var reach = Reach.connecting
+    private(set) var accessGeneration = UUID()
+    /// A reconnect has no queue event for a queue that emptied while we were away.
+    private var machineFeedOpen = false
+    /// The stream is open, though not everything may have been read since.
+    @ObservationIgnored private var isStreamOpen = false
+    private var queueVerification: UUID?
+    var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
+    /// How many messages are in each queue that waits for a person.
+    private var heldQueues: [String: Int] = [:]
+    /// Zero also when it is not known.
+    func heldMessages(in session: String) -> Int { machineFeedOpen ? heldQueues[session] ?? 0 : 0 }
+    private(set) var mixedGeneration = UUID()
+    private var ended = false
+    /// Newest first.
+    public private(set) var sessions: [SessionSummary] = []
+    public private(set) var questions: [Question] = []
+    /// The computer gave its list of them since the app came on screen, and was not asked for it in vain since. A short break
+    /// of the line changes nothing.
+    private(set) var knowsQuestions = false
+    /// How many it asks that this version of the app cannot read. News that one was answered do not say that it was one of these,
+    /// so they count until the list is read again.
+    private(set) var unreadableQuestions = 0
+    public private(set) var info: MachineInfo?
+    public private(set) var projects: [Project] = []
+    public private(set) var hasMore = false
+
+    private let pairedClient: MachineClient
+    /// Requests, including stream reconnects, belong to one uninterrupted pairing.
+    public var client: MachineClient {
+        let generation = accessGeneration
+        return pairedClient.whilePaired(onRefusal: { [weak self] in self?.refusedPairing() }) { [weak self] in
+            guard let self else { return false }
+            return !ended && reach != .unpaired && generation == accessGeneration
+        }
+    }
+    /// Local removal can explicitly ask a computer that refused the pairing to revoke it too.
+    func removeThisDevice() async throws(MachineFailure) {
+        guard !ended else { throw .unpaired }
+        if isTakenOff { return }
+        try await (reach == .unpaired ? pairedClient : client).removeThisDevice()
+        // The computer has revoked access even if the phone cannot update the Keychain yet.
+        isTakenOff = true
+        refusedPairing()
+    }
+    @ObservationIgnored private var isTakenOff = false
+    let store: MachineStore
+    private let environment: AppEnvironment
+    private let transport: any Transport
+    /// The app wants news of it. The loop can have ended by itself all the same, after a refusal for good.
+    @ObservationIgnored private var isOn = false
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var losing: Task<Void, Never>?
+    @ObservationIgnored private var lastFailure: MachineFailure?
+    /// Whether all of it came.
+    @ObservationIgnored private var refreshing: Task<Bool, Never>?
+    /// Reads again what did not come, for as long as the stream is open.
+    @ObservationIgnored private var rereading: Task<Void, Never>?
+    /// What happened while everything was read anew: it is newer than what was read.
+    @ObservationIgnored private var meanwhile: [MachineEvent] = []
+    @ObservationIgnored private var stream: ReconnectingStream<ContinuousClock>?
+    @ObservationIgnored private var next: String?
+    /// The last session of the last page that was read. Of those behind it nothing is known but what is on the phone. Nil where
+    /// something on that page could not be read, because then nobody knows where it ended.
+    @ObservationIgnored private var oldest: SessionSummary?
+    /// Goes up with every page that came. The end of the list asks for the next one each time, also where one brought nothing new.
+    public private(set) var pages = 0
+    /// When something was last heard of a session. A page that was asked for before that is older.
+    @ObservationIgnored private var heard: [String: Int] = [:]
+    @ObservationIgnored private var hearings = 0
+    @ObservationIgnored private var lastSeen: Date?
+    /// A view asks for one while it is drawn, so it must not be told when they change.
+    @ObservationIgnored private var conversations: [String: Weak] = [:]
+    private struct Weak { weak var model: ConversationModel? }
+
+    init?(_ saved: SavedMachine, store: MachineStore, environment: AppEnvironment) {
+        let key = try? environment.key(saved.key)
+        isKeyGone = key == nil
+        let transport = environment.transport()
+        guard let client = MachineClient(saved.credentials, key: key ?? VoidKey(), transport: transport) else { return nil }
+        id = saved.credentials.machineId
+        ownName = saved.name
+        host = URL(string: saved.credentials.address)?.host()?.split(separator: ".").first.map(String.init) ?? ""
+        pairedClient = client
+        self.store = store
+        self.transport = transport
+        self.environment = environment
+    }
+
+    public var now: Date { environment.now() }
+
+    // MARK: Staying in touch
+
+    /// Shows what the phone has, and then what the computer says, for as long as the app is on screen.
+    public func start() {
+        isOn = true
+        connect()
+    }
+
+    private func connect() {
+        guard isOn, loop == nil, reach != .unpaired, !ended else { return }
+        knowsQuestions = false
+        loop = Task { await run() }
+    }
+
+    public func stop() async {
+        isOn = false
+        streamClosed()
+        queueVerification = nil
+        let loop = loop
+        self.loop = nil
+        loop?.cancel()
+        refreshing?.cancel()
+        losing?.cancel()
+        losing = nil
+        await stream?.stop()
+        await loop?.value
+    }
+
+    public func networkChanged() async {
+        guard reach != .unpaired, !ended else { return }
+        await tryNow()
+        for conversation in conversations.values { await conversation.model?.networkChanged() }
+    }
+
+    /// No reason to wait for the next try, whichever it is, and one after a refusal for good.
+    private func tryNow() async {
+        guard loop != nil else { return connect() }
+        giveUpReading()
+        if rereading != nil {
+            rereading?.cancel()
+            rereading = nil
+            readAgain()
+        }
+        await stream?.retryNow()
+    }
+
+    /// For good: nothing of it goes on, and its file can be opened by another one or be deleted.
+    func end() async {
+        ended = true
+        accessGeneration = UUID()
+        mixedGeneration = UUID()
+        await stop()
+        for conversation in conversations.values { await conversation.model?.end() }
+        (transport as? NetworkTransport)?.close()
+        await store.close()
+    }
+
+    private func run() async {
+        if sessions.isEmpty, let known = try? await store.sessions() { sessions = known.filter { !$0.archived } }
+        guard !Task.isCancelled, reach != .unpaired, !ended else { return }
+        let stream = ReconnectingStream(after: nil, clock: ContinuousClock(), backoff: environment.backoff) { [weak self, client] _ in
+            // While the loop below waits for what it asked when the last connection was new, it has not heard that it broke.
+            await self?.giveUpReading()
+            return try await client.openMachineStream()
+        }
+        self.stream = stream
+        if Task.isCancelled { return }
+        await stream.start()
+        for await item in stream.items {
+            if Task.isCancelled || reach == .unpaired { break }
+            switch item {
+            case .opened:
+                isStreamOpen = true
+                // The new stream names each queue that has messages. One that emptied meanwhile it does not name.
+                heldQueues = [:]
+                // What was asked before the break can be answered as it was then, or never.
+                if let refreshing {
+                    refreshing.cancel()
+                    _ = await refreshing.value
+                    if Task.isCancelled { break }
+                }
+                // What changes while this is read waits in the stream, so it is applied after.
+                await refresh()
+                // A refresh shared across a reconnect can already have verified this pairing.
+                // Always give the new feed a fresh read identity, even in that case.
+                if !Task.isCancelled, !ended, reach != .unpaired {
+                    if queueVerification != nil { queueVerification = UUID() }
+                    machineFeedOpen = true
+                }
+            case .event(let event):
+                guard let event = try? MachineEvent(event) else {
+                    if event.name == "question" { unreadableQuestions += 1 }
+                    continue
+                }
+                await take(event)
+            case .lost(let failure, _), .ended(let failure):
+                streamClosed()
+                lose(failure)
+            }
+        }
+        // It ended by itself, so there can be another one.
+        if !Task.isCancelled { (loop, self.stream) = (nil, nil) }
+    }
+
+    private func streamClosed() {
+        (isStreamOpen, machineFeedOpen) = (false, false)
+        rereading?.cancel()
+        rereading = nil
+    }
+
+    private func lose(_ failure: MachineFailure) {
+        guard !ended, reach != .unpaired else { return }
+        lastFailure = failure
+        if failure == .unpaired {
+            streamClosed()
+            queueVerification = nil
+            losing?.cancel()
+            losing = nil
+            accessGeneration = UUID()
+            mixedGeneration = UUID()
+            reach = .unpaired
+            questions = []
+            lastSettlement = nil
+            notice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(.unpaired, name))" : nil
+            outstandingAnswers = 0
+            onRefusal()
+            for entry in conversations.values { entry.model?.pairingRefused() }
+            if let stream { Task { await stream.stop() } }
+        } else if reach.isHopeful {
+            // Most breaks are over before anyone has to know. It counts from the first try that failed.
+            reach = .connecting
+            if losing != nil { return }
+            losing = Task { [patience = environment.patience] in
+                try? await Task.sleep(for: patience)
+                if Task.isCancelled { return }
+                losing = nil
+                if let lastFailure { reach = .off(since: lastSeen, lastFailure) }
+            }
+        } else {
+            reach = .off(since: lastSeen, failure)
+        }
+    }
+
+    private func found() {
+        guard !ended, reach != .unpaired else { return }
+        losing?.cancel()
+        losing = nil
+        (reach, lastSeen) = (.online, environment.now())
+    }
+
+    /// Everything anew. Who asks while that is under way gets the same.
+    public func refresh() async { _ = await readAll() }
+
+    /// Whether all of it came.
+    private func readAll() async -> Bool {
+        let isRead = await readOnce()
+        if !isRead { readAgain() } else if isOn, !isStreamOpen { await tryNow() }
+        guard isStreamOpen else { return isRead }
+        // A conversation can have been refused for good as well. The news of the computer do not wait for it.
+        for conversation in conversations.values { Task { await conversation.model?.renewFeed() } }
+        return isRead
+    }
+
+    /// An answer that has not come by now can be one that never comes. Whoever waits for it goes on, and it is asked for again.
+    private func giveUpReading() { if isStreamOpen { refreshing?.cancel() } }
+
+    private func readOnce(again: Bool = false) async -> Bool {
+        guard !ended, reach != .unpaired else { return false }
+        if let refreshing { return await refreshing.value }
+        let task = Task { await read(again: again) }
+        refreshing = task
+        return await task.value
+    }
+
+    /// Nothing else would ask before the next connection. Not in the loop of the stream, or its events would wait.
+    private func readAgain() {
+        guard isStreamOpen, rereading == nil else { return }
+        knowsQuestions = false
+        rereading = Task { [backoff = environment.backoff] in
+            var failures = 0
+            repeat {
+                try? await Task.sleep(for: backoff.delay(afterFailures: failures))
+                failures += 1
+                if Task.isCancelled { return }
+            } while await !readOnce(again: true)
+        }
+    }
+
+    private func read(again: Bool) async -> Bool {
+        // What was verified in this connection stays so while the rest is read again.
+        if !again { queueVerification = nil }
+        meanwhile = []
+        // Another one can start while this one only saves what it read.
+        var isReading = true
+        defer { if isReading { refreshing = nil } }
+        do {
+            let info = try await client.machine()
+            guard !Task.isCancelled, !ended, reach != .unpaired else { return false }
+            if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
+            self.info = info
+            // The feed and the verified machine info suffice. The list of questions may fail separately.
+            if queueVerification == nil { queueVerification = UUID() }
+            if !info.name.isEmpty, info.name != ownName {
+                ownName = info.name
+                renamed()
+            }
+            let page = try await client.sessions()
+            // A host that has session reading and writing may not have the questions route yet.
+            let list: QuestionList?
+            do {
+                list = try await client.questions()
+            } catch .refused(404, "not_found", _) {
+                list = nil
+            }
+            guard !Task.isCancelled, !ended, reach != .unpaired else { return false }
+            (next, hasMore) = (page.next, page.next != nil)
+            pages += 1
+            // Those on later pages stay as they were. One of them can have been archived too, so one that is open is asked for.
+            let gone = missing(in: page, after: nil)
+            for (session, conversation) in conversations where conversation.model != nil && !page.sessions.contains(where: { $0.id == session }) {
+                Task { await find(session, again: true) }
+            }
+            page.sessions.forEach(put)
+            drop(gone)
+            questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
+            knowsQuestions = true
+            unreadableQuestions = list?.unreadable ?? 0
+            // Without its stream nothing would come after this, so then it is not said to be online.
+            if isStreamOpen || !isOn { found() }
+            (refreshing, isReading) = (nil, false)
+            rereading?.cancel()
+            rereading = nil
+            // Without a pause between them, or something newer would come in between and lose.
+            let later = meanwhile
+            later.forEach(apply)
+            try? await store.save(page.sessions + archived(gone))
+            for event in later { await keep(event) }
+            return true
+        } catch {
+            guard !Task.isCancelled else { return false }
+            // While its stream is open, a computer that answers with a refusal is there all the same.
+            switch error {
+            case .refused, .unreadable, .unsigned: if !isStreamOpen { lose(error) }
+            case .unreachable, .unpaired: lose(error)
+            }
+            return false
+        }
+    }
+
+    public func loadMore() async {
+        guard let cursor = next else { return }
+        let (before, asked) = (oldest, hearings)
+        guard let page = try? await client.sessions(after: cursor) else { return }
+        func isOlder(_ session: SessionSummary) -> Bool { heard[session.id] ?? 0 <= asked }
+        let gone = missing(in: page, after: before).filter { before != nil && isOlder($0) }
+        let news = page.sessions.filter(isOlder)
+        (next, hasMore) = (page.next, page.next != nil)
+        news.forEach(put)
+        drop(gone)
+        try? await store.save(news + archived(gone))
+        pages += 1
+    }
+
+    /// A session that was archived while the phone could not hear of it is only missing where the list had it.
+    /// `before`: the last one of the page before. The list goes by their time, and by their names where that is the same.
+    private func missing(in page: SessionPage, after before: SessionSummary?) -> [SessionSummary] {
+        let (ids, last) = (Set(page.sessions.map(\.id)), page.sessions.last)
+        // One that cannot be read is there all the same.
+        oldest = page.unreadable == 0 ? last : nil
+        if page.unreadable > 0 { return [] }
+        func isBehind(_ one: SessionSummary, _ other: SessionSummary) -> Bool { (one.lastActiveAt, one.id) < (other.lastActiveAt, other.id) }
+        return sessions.filter { known in
+            !ids.contains(known.id) && before.map { isBehind(known, $0) } ?? true && (page.next == nil || last.map { !isBehind(known, $0) } ?? false)
+        }
+    }
+
+    /// The conversation of one that is open goes on with what is known until the computer has said what it is now.
+    private func drop(_ gone: [SessionSummary]) {
+        for session in gone where conversations[session.id]?.model != nil { others[session.id] = session }
+        sessions.removeAll { known in gone.contains { $0.id == known.id } }
+    }
+
+    /// So that they are not on the list at the next start.
+    private func archived(_ gone: [SessionSummary]) -> [SessionSummary] {
+        gone.map { session in
+            var session = session
+            session.archived = true
+            return session
+        }
+    }
+
+    func refusedPairing() { lose(.unpaired) }
+
+    /// A network change alone cannot restore a refused pairing. Check the machine identity on an explicit retry.
+    func retryPairing() async -> Bool {
+        guard reach == .unpaired, !ended else { return false }
+        let generation = accessGeneration
+        guard let verified = try? await pairedClient.machine(), !Task.isCancelled, !ended,
+            generation == accessGeneration, reach == .unpaired else { return false }
+        accessGeneration = UUID()
+        info = verified
+        notice = nil
+        reach = .connecting
+        await refresh()
+        guard !ended, reach != .unpaired else { return false }
+        for entry in conversations.values { await entry.model?.resumeFeed() }
+        return !ended && reach != .unpaired
+    }
+
+    private func take(_ event: MachineEvent) async {
+        found()
+        if case .queue(let session, let held, let count) = event {
+            heldQueues[session] = held == true ? count : nil
+            conversations[session]?.model?.queueChanged()
+            return
+        }
+        if refreshing != nil { meanwhile.append(event) }
+        apply(event)
+        await keep(event)
+    }
+
+    private func keep(_ event: MachineEvent) async {
+        switch event {
+        case .session(let summary): try? await store.save([summary])
+        case .sessionGone(let id):
+            if let known = others[id] { await keep(known) } else if conversations[id]?.model == nil { try? await store.forget(session: id) }
+        default: break
+        }
+    }
+
+    /// An archived one that is open is still read. At the next start it is not on the list.
+    private func keep(_ session: SessionSummary) async {
+        if session.archived, conversations[session.id]?.model == nil {
+            try? await store.forget(session: session.id)
+        } else {
+            try? await store.save([session])
+        }
+    }
+
+    private func apply(_ event: MachineEvent) {
+        switch event {
+        case .hello(let machineId):
+            if machineId != id { lose(.unpaired) }
+        case .session(let summary):
+            put(summary)
+        case .sessionGone(let id):
+            // It is archived, and that is all: its agent goes on, and what it asks still waits for a person.
+            hear(id)
+            conversations[id]?.model?.queueChanged()
+            if var summary = summary(of: id) {
+                summary.archived = true
+                put(summary)
+            }
+            // The computer waits a moment before it tells what changed, and then it tells no more of this one.
+            if conversations[id]?.model != nil { Task { await find(id, again: true) } }
+        case .question(let question):
+            questions.removeAll { $0.key == question.key }
+            questions.append(question)
+            questions.sort { $0.seq < $1.seq }
+        case .questionSettled(let key, let by):
+            if let question = questions.first(where: { $0.key == key }) {
+                lastSettlement = (identity(question), by)
+            }
+            questions.removeAll { $0.key == key }
+        case .queue, .other:
+            break
+        }
+    }
+
+    private func hear(_ session: String) {
+        hearings += 1
+        heard[session] = hearings
+    }
+
+    private func put(_ summary: SessionSummary) {
+        hear(summary.id)
+        // One that is archived while it is open is still known.
+        if others[summary.id] != nil || summary.archived { others[summary.id] = summary }
+        var all = sessions.filter { $0.id != summary.id }
+        if !summary.archived { all.append(summary) }
+        sessions = sorted(all)
+    }
+
+    /// News can have come after a reply was written. So only what was asked for is taken from it, unless it is newer. It is saved
+    /// here, because without the stream no news of it come.
+    private func accept(_ reply: SessionSummary, for change: (inout SessionSummary) -> Void) async {
+        var now = reply
+        if let known = summary(of: reply.id), known.lastSeq >= reply.lastSeq {
+            now = known
+            change(&now)
+        }
+        put(now)
+        await keep(now)
+    }
+
+    private func sorted(_ sessions: [SessionSummary]) -> [SessionSummary] {
+        sessions.filter { !$0.archived }.sorted { ($0.pinned ? 1 : 0, $0.lastActiveAt, $0.id) > ($1.pinned ? 1 : 0, $1.lastActiveAt, $1.id) }
+    }
+
+    // MARK: Questions
+
+    /// `by` as the computer said it. Nil when nobody answered.
+    @ObservationIgnored private var lastSettlement: (id: QuestionItem.ID, by: String?)?
+    @ObservationIgnored private var outstandingAnswers = 0
+    /// What was answered from here, unless it is known that the answer did not arrive. The computer can have taken it.
+    @ObservationIgnored private var tried: Set<QuestionItem.ID> = []
+
+    private func identity(_ question: Question) -> QuestionItem.ID {
+        QuestionItem.ID(question, pairing: accessGeneration, computer: name)
+    }
+
+    public var questionItems: [QuestionItem] {
+        questions.map { question in
+            QuestionItem(
+                question: question, card: try? question.readCard(), machineId: id, machine: name,
+                session: question.sessionTitle ?? sessions.first { $0.id == question.sessionId }?.title ?? "A session",
+                id: identity(question))
+        }
+    }
+
+    /// What an answer did not do. The card that it was for can be gone by then, so it is said elsewhere too.
+    public private(set) var notice: String?
+    public func forgetNotice() { notice = nil }
+
+    /// The question is as it was on screen, as far as this phone knows, also when its computer is out of reach.
+    private func isOpen(_ item: QuestionItem) -> Bool {
+        !ended && item.machineId == id && item.machine == name && questions.contains { $0.key == item.question.key && identity($0) == item.id }
+    }
+
+    private func pending(_ item: QuestionItem) -> Bool { reach.isHopeful && isOpen(item) }
+
+    /// The receipt says it, and the news of it can still be on their way.
+    private func settle(_ item: QuestionItem, by: String?) {
+        guard pending(item) else { return }
+        let event = MachineEvent.questionSettled(key: item.question.key, by: by)
+        if refreshing != nil { meanwhile.append(event) }
+        apply(event)
+    }
+
+    /// Says yes or no to what is on the card. Nil when it went through, or when nothing of the question is left and `notice`
+    /// says why. A note is kept nowhere, so whoever wrote one is told when it did not go out.
+    public func answer(_ item: QuestionItem, yes: Bool, note: String? = nil) async -> String? {
+        let isRetry = tried.contains(item.id)
+        /// Whoever reads that nothing was sent would not look whether the earlier try was taken.
+        let notThisTry = "This try\(note == nil ? " was" : " and its note were") not sent, but an earlier one may have arrived. Check the conversation."
+        guard item.id.pairing == accessGeneration else {
+            if isRetry {
+                notice = "\(item.session): The pairing with \(name) changed. \(notThisTry)"
+            } else if note != nil { notice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
+            return nil
+        }
+        func unsent(_ why: String) -> String { note == nil ? why : "\(Self.sentence(why)) Your note was not sent." }
+        let noteInDoubt = note == nil ? "" : " Your note may not have arrived."
+        /// That the pairing was refused meanwhile has been said, and not what became of the note.
+        func addNote() { if let said = notice { notice = said + noteInDoubt } }
+        /// `by` as the computer said it.
+        func settled(by: String?) -> String {
+            let didNotCount = "so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
+            guard let by else {
+                let why = "\(item.session): the agent took this question back or stopped,"
+                return isRetry ? "\(why) so none of your answers counted.\(note == nil ? "" : " Your note was not sent.")" : "\(why) \(didNotCount)"
+            }
+            // Another phone can have the same name, so the name of this one means something only when it did try.
+            if by == "this" || isRetry && by == DeviceName.clean(environment.phoneName) {
+                return "\(item.session): This was answered already, perhaps by your first try. Check the conversation.\(noteInDoubt)"
+            }
+            let who = "\(item.session): this was answered already \(by == "computer" || by == "human" ? "on \(name)" : "by \(by)")"
+            return isRetry ? "\(who). Your first try may not have counted. Check the conversation.\(noteInDoubt)" : "\(who), \(didNotCount)"
+        }
+        /// What is said when the question is over. Nil when that is not known, or when it only has another card now.
+        var end: String? {
+            if let lastSettlement, lastSettlement.id == item.id { return settled(by: lastSettlement.by) }
+            guard isRetry, !questions.contains(where: { $0.key == item.question.key }) else { return nil }
+            // Everything was read anew since, and it was not there. The first try can have done it, or somebody else, or the agent.
+            return "\(item.session): this question does not wait any more. Your first try may have counted. Check the conversation.\(noteInDoubt)"
+        }
+        /// The question still waits, and only its computer is not there.
+        func notSent() -> String {
+            let why = if case .off(_, let failure) = reach { failure } else { lastFailure ?? .unreachable("") }
+            let what = isRetry ? notThisTry : "Nothing was sent.\(note == nil ? "" : " Your note was not sent either.")"
+            return "\(item.session): \(Self.sentence(Words.of(why, name))) \(what)"
+        }
+        notice = nil
+        if isKeyGone {
+            notice = unsent("This phone has no key for \(name) any more. Pair it again.")
+            return notice
+        }
+        guard isOpen(item) else {
+            notice = end ?? unsent("\(item.session): this question changed or does not wait any more on \(name). Check the current question.")
+            return nil
+        }
+        guard reach.isHopeful else {
+            notice = notSent()
+            return nil
+        }
+        guard let choice = yes ? item.card?.allowOnce : item.card?.reject else {
+            notice = unsent("This question has to be answered on \(name).")
+            return notice
+        }
+        tried.insert(item.id)
+        outstandingAnswers += 1
+        defer { if item.id.pairing == accessGeneration { outstandingAnswers -= 1 } }
+        do {
+            let receipt = try await client.answer(item.question, with: choice, note: note, machine: name) { [weak self] in
+                self?.pending(item) == true
+            }
+            guard item.id.pairing == accessGeneration else { return nil }
+            settle(item, by: receipt.by)
+            if receipt.accepted { return nil }
+            notice = settled(by: receipt.by)
+            return nil
+        } catch {
+            if !isRetry, !Self.mayHaveArrived(error) { tried.remove(item.id) }
+            guard item.id.pairing == accessGeneration else {
+                addNote()
+                return nil
+            }
+            // Someone may have answered meanwhile, and then the question is another one or gone.
+            if case .refused(_, "card_changed", _) = error, let end {
+                notice = end
+                return nil
+            }
+            // Refused by this phone while the question is as it was: the connection went while the person confirmed.
+            if case .refused(0, "card_changed", _) = error, isOpen(item) {
+                notice = notSent()
+                return pending(item) ? notice : nil
+            }
+            let isRead = if case .refused = error { await readAll() } else { false }
+            guard item.id.pairing == accessGeneration else {
+                addNote()
+                return nil
+            }
+            var words = Words.of(error, name)
+            if Self.mayHaveArrived(error) {
+                words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
+            } else if isRetry, case .unsigned = error {
+                words = "Not confirmed. \(notThisTry)"
+            } else if case .refused = error, let end {
+                // This one did not count, and the question is over all the same.
+                notice = end
+                return nil
+            } else if isRetry, !isRead {
+                // Only a new list says that the question still waits, and so that no earlier try counted. Why this one was turned
+                // away is left out: "answer once more" is wrong then, and with very large letters the card needs the room.
+                words = notThisTry
+            } else { words = unsent(words) }
+            notice = "\(item.session): \(words)"
+            if pending(item) { return words }
+            return nil
+        }
+    }
+
+    /// The words of monadd itself end without a full stop.
+    static func sentence(_ words: String) -> String { words.hasSuffix(".") || words.hasSuffix("?") ? words : "\(words)." }
+
+    /// What was sent can have done its work, although no answer came or none that says so.
+    private static func mayHaveArrived(_ failure: MachineFailure) -> Bool {
+        switch failure {
+        case .unreachable, .unreadable: true
+        case .refused(let status, _, _): status >= 500
+        case .unpaired, .unsigned: false
+        }
+    }
+
+    // MARK: Sessions
+
+    /// Sessions that are on no page that was loaded: from a search, or archived.
+    private var others: [String: SessionSummary] = [:]
+
+    public func summary(of session: String) -> SessionSummary? { sessions.first { $0.id == session } ?? others[session] }
+
+    /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing
+    /// of an archived one, so that is asked for again. `again`: also of one that is on the list, where that can be old.
+    func find(_ session: String, again: Bool = false) async {
+        guard again || !sessions.contains(where: { $0.id == session }), let found = try? await client.session(session) else { return }
+        // Two can be under way, and the earlier answer can come last.
+        guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return }
+        others[session] = found
+        guard sessions.contains(where: { $0.id == session }) else { return }
+        put(found)
+        try? await store.save([found])
+    }
+
+    /// The same one for as long as someone has it, so that two screens of it are never two connections.
+    public func conversation(_ session: String) -> ConversationModel {
+        if let known = conversations[session]?.model { return known }
+        conversations = conversations.filter { $0.value.model != nil }
+        let model = ConversationModel(session: session, machine: self, backoff: environment.backoff)
+        conversations[session] = Weak(model: model)
+        return model
+    }
+
+    public func loadProjects() async {
+        if let found = try? await client.projects() { projects = found }
+    }
+
+    /// The session, or why not. `onSending` is called when the start itself goes out.
+    public func start(
+        _ new: NewSession, onSending: @escaping @MainActor @Sendable () -> Void
+    ) async -> Result<SessionSummary, MachineFailure> {
+        do {
+            let summary = try await client.start(new, onSending: onSending)
+            put(summary)
+            return .success(summary)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func mark(_ session: String, pinned: Bool? = nil, archived: Bool? = nil) async -> String? {
+        do {
+            let reply = try await client.mark(session, pinned: pinned, archived: archived)
+            await accept(reply) { known in
+                if pinned != nil { known.pinned = reply.pinned }
+                if archived != nil { known.archived = reply.archived }
+            }
+            return nil
+        } catch { return Words.of(error, name) }
+    }
+
+    public func rename(_ session: String, to title: String) async -> String? {
+        do {
+            let reply = try await client.rename(session, to: title.isEmpty ? nil : title)
+            await accept(reply) { $0.title = reply.title }
+            return nil
+        } catch { return Words.of(error, name) }
+    }
+}
