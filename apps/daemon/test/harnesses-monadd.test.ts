@@ -93,6 +93,8 @@ test("a phone learns what is wrong, and only the computer learns where", async (
     { mode: 0o600 },
   );
   const phone = await pairedPhone(running);
+  // Before any phone asked for the list.
+  await waitFor(() => asked().some(({ method }) => method === "auth/status"), "the look that begins with the app listener");
   let text = "";
   const machine = async () => {
     const { json } = await phone.machine();
@@ -152,11 +154,16 @@ test("a phone learns what is wrong, and only the computer learns where", async (
 });
 
 test("monadd ends while a vendor does not answer, and leaves no program behind", async () => {
-  // It says nothing, and goes on when monadd is gone and its stdin is closed.
+  // It says nothing, and goes on when monadd is gone and its stdin is closed. So does a program that it started.
   const hangs = join(root, "hangs.ts");
   writeFileSync(
     hangs,
-    `require("node:fs").appendFileSync(${JSON.stringify(vendorLog())}, JSON.stringify({ pid: process.pid, method: "start" }) + "\\n");
+    `const pids = [process.pid];
+if (process.argv[2] !== "child") {
+  pids.push(Bun.spawn([process.execPath, import.meta.path, "child"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).pid);
+  const lines = pids.map((pid) => JSON.stringify({ pid, method: "start" }) + "\\n");
+  require("node:fs").appendFileSync(${JSON.stringify(vendorLog())}, lines.join(""));
+}
 setInterval(() => {}, 60_000);
 `,
   );
@@ -172,5 +179,7 @@ setInterval(() => {}, 60_000);
   await answer;
   await control(running, "/v1/shutdown", "POST");
   expect(await running.proc.exited).toBe(0);
-  expect(asked().filter(({ pid }) => alive(pid))).toEqual([]);
+  expect(asked()).toHaveLength(2);
+  // Killed, and gone once the system has taken it away.
+  await waitFor(() => asked().every(({ pid }) => !alive(pid)), "the end of both");
 });

@@ -132,6 +132,10 @@
  *                  it, and, unlike it, on stderr. "fails" answers with an
  *                  error that names it, "exits" ends the process instead.
  *                  --hold=auth/status answers late or never
+ *   --auth-child   auth/status starts a program first, as claude-agent-acp
+ *                  0.117.1 does ("claude auth status", and what that starts),
+ *                  logged as "child" with its pid. It ignores SIGTERM and
+ *                  runs on for two minutes, also when this process ends
  *   --log=<file>   append one JSON line per process start, auth/status,
  *                  session/new, session/load, session/set_config_option,
  *                  session/prompt and session/cancel to <file>, with the
@@ -823,6 +827,11 @@ const app = agent({ name: "fake-agent" })
     };
   })
   .onRequest(methods.agent.auth.status, async (ctx) => {
+    if (process.argv.includes("--auth-child")) {
+      const code = "process.on('SIGTERM', () => {}); setTimeout(() => process.exit(), 120_000)";
+      const child = Bun.spawn([process.execPath, "-e", code], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      log({ method: "child", pid: child.pid });
+    }
     log({ method: "auth/status" });
     console.error(`signed in as ${ACCOUNT}`);
     await holdIfAsked("auth/status");

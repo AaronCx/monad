@@ -139,6 +139,34 @@ test("when monadd stops, the look ends, and its program with it", async () => {
   expect(asked()).toHaveLength(2);
 });
 
+test.each([
+  ["hangs until monadd stops", ["--hold=auth/status"]],
+  ["has answered", []],
+])("a program that %s takes along what it started", async (_name, flags) => {
+  const stop = new AbortController();
+  const looking = look(fake("--auth-status=authenticated", "--auth-child", ...flags), { signal: stop.signal });
+  if (flags.length > 0) {
+    while (!(await Bun.file(logFile()).exists()) || asked().length < 3) {
+      await Bun.sleep(10);
+    }
+    stop.abort();
+  }
+  await looking;
+  expect(asked().map(({ method }) => method)).toEqual(["start", "child", "auth/status"]);
+  const alive = () => [asked()[0]?.pid as number, asked()[1]?.pid as number].filter((pid) => !isGone(pid));
+  try {
+    // Killed, and gone once the system has taken it away.
+    for (let waited = 0; waited < 20_000 && alive().length > 0; waited += 20) {
+      await Bun.sleep(20);
+    }
+    expect(alive()).toEqual([]);
+  } finally {
+    for (const pid of alive()) {
+      process.kill(pid, "SIGKILL");
+    }
+  }
+}, 60_000);
+
 test("it gets the environment of a session, and no version is claimed for a program put in its place", async () => {
   const env = {
     HOME: dir,

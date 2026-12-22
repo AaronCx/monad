@@ -163,11 +163,17 @@ describe("what was seen is kept", () => {
     expect([states(harnesses)[0], begun()]).toEqual(["ready", 2]);
     await end({ state: "not_signed_in" });
     expect(states(harnesses)[0]).toBe("not_signed_in");
-    // Anything else for half a minute: somebody may be putting it right.
+    // What is wrong for half a minute: somebody may be putting it right.
     at(329);
     expect([states(harnesses)[0], begun()]).toEqual(["not_signed_in", 2]);
     at(330);
     expect([states(harnesses)[0], begun()]).toEqual(["not_signed_in", 3]);
+    // One that said nothing is not asked again so soon: it may hang each time.
+    await end({ state: "unknown" });
+    at(629);
+    expect([states(harnesses)[0], begun()]).toEqual(["unknown", 3]);
+    at(630);
+    expect([states(harnesses)[0], begun()]).toEqual(["unknown", 4]);
   });
 
   test("the computer's own person gets a new look, which phones see too", async () => {

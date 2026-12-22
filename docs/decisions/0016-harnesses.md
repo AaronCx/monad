@@ -78,9 +78,14 @@ on this computer is looked at. One elsewhere, a hosted one among them, would lea
 its models are `ready` once they are configured.
 
 **When.** The first look begins with the app listener, so a computer that nobody paired asks nothing. After that a request
-of a phone starts a new look when the last is too old, and gets the old answer: after 5 minutes when it was good, after 30
-seconds otherwise, because somebody may be putting it right just then. One look runs at a time. `monad harness` waits for a
-new one. When monadd ends, it ends the program that it is asking.
+of a phone starts a new look when the last is too old, and gets the old answer: after 30 seconds when something was wrong,
+because somebody may be putting it right just then, and after 5 minutes when it was good or said nothing clear. One look
+runs at a time. `monad harness` waits for a new one.
+
+**How it ends.** The adapter starts Claude Code for the answer, and that starts the keychain's program, which can wait for
+somebody at the computer. So a look, and the end of monadd during one, ends the adapter and everything it started: outside
+Windows it leads a process group, which is killed whole, and on Windows its process tree is, as with the loop's shell
+commands (record 0011). On Windows what the adapter started is not found any more if the adapter ended by itself before.
 
 ## What the phone gets
 

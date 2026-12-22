@@ -27,6 +27,7 @@ import {
 } from "@aaroncx/engine";
 import { type SessionId, type SessionMode, UNREAD_META_KEY } from "@aaroncx/protocol";
 import type { AcpHarness } from "./harness.ts";
+import { signalTree } from "./process-tree.ts";
 
 /** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
 const SENT_META_KEY = "monad.sh/sent";
@@ -209,7 +210,9 @@ const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
 
 type VendorProcess = Subprocess<"pipe", "pipe", "inherit" | "ignore">;
 
-function spawnVendor(options: Pick<AcpClientBackendOptions, "command" | "cwd" | "env" | "stderr">): VendorProcess {
+function spawnVendor(
+  options: Pick<AcpClientBackendOptions, "command" | "cwd" | "env" | "stderr"> & { detached?: boolean },
+): VendorProcess {
   return Bun.spawn(options.command, {
     cwd: options.cwd,
     env: options.env,
@@ -219,14 +222,18 @@ function spawnVendor(options: Pick<AcpClientBackendOptions, "command" | "cwd" | 
     // monadd runs detached with no console on Windows, where every console
     // child would otherwise get a window of its own.
     windowsHide: true,
+    detached: options.detached ?? false,
   });
 }
 
 /** Ends the process, with SIGKILL after a grace period, and waits until it is gone. */
-async function endVendor(proc: VendorProcess): Promise<void> {
-  proc.kill();
+async function endVendor(
+  proc: VendorProcess,
+  kill: (signal: "SIGTERM" | "SIGKILL") => void = (signal) => proc.kill(signal),
+): Promise<void> {
+  kill("SIGTERM");
   const killTimer = setTimeout(() => {
-    proc.kill("SIGKILL");
+    kill("SIGKILL");
   }, HOW_LONG_TO_WAIT_FOR_EXIT_MS);
   try {
     await proc.exited;
@@ -250,14 +257,23 @@ const INITIALIZE: InitializeRequest = {
  * request and opens no login. Gives the vendor's word for it, or undefined where it has none. The answer names the
  * account too, and so may stderr: nothing but that word leaves this function, not even into the log. Rejects when the
  * process does not start, and when it ends, or `signal` ends it, before it answered.
+ *
+ * The agent starts programs of its own for the answer (Claude Code, which starts the keychain's), and one of them can
+ * hang. They end with it: it leads a process group for that, and on Windows, which has none, its tree is ended before
+ * it can go alone.
  */
 export async function askAuthStatus(
   options: Pick<AcpClientBackendOptions, "command" | "cwd" | "env"> & { signal: AbortSignal },
 ): Promise<string | undefined> {
   options.signal.throwIfAborted();
-  const proc = spawnVendor({ ...options, stderr: "ignore" });
+  // Not on Windows: there it would have no console, and each program it starts a window.
+  const proc = spawnVendor({ ...options, stderr: "ignore", detached: process.platform !== "win32" });
   const connection = client({ name: "monad-daemon" }).connect(ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout));
-  const stop = () => connection.close();
+  const kill = (signal: "SIGTERM" | "SIGKILL") => signalTree(proc, signal);
+  const stop = () => {
+    kill("SIGTERM");
+    connection.close();
+  };
   options.signal.addEventListener("abort", stop, { once: true });
   try {
     const { agentCapabilities } = await connection.agent.request(methods.agent.initialize, INITIALIZE);
@@ -272,8 +288,10 @@ export async function askAuthStatus(
     throw error;
   } finally {
     options.signal.removeEventListener("abort", stop);
+    const ended = endVendor(proc, kill);
     connection.close();
-    await endVendor(proc);
+    await ended;
+    kill("SIGKILL"); // What is left of its group did not end with it.
   }
 }
 

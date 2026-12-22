@@ -33,9 +33,12 @@ export function harnessList(claude: HarnessLook, native: NativeSetup, server?: H
   ];
 }
 
-/** How long a look counts. What is wrong is often being put right while somebody waits for it. */
-const READY_FOR_MS = 5 * 60_000;
-const OTHERWISE_FOR_MS = 30_000;
+/**
+ * How long a look counts. What is wrong is often being put right while somebody waits for it. A program that gave no
+ * clear answer can hang each time it is asked, and a session may be started with it all the same.
+ */
+const LOOK_COUNTS_MS = 5 * 60_000;
+const WRONG_COUNTS_MS = 30_000;
 
 /** What was last seen of a program or a server. */
 class Kept {
@@ -57,7 +60,8 @@ class Kept {
   fresh(): Promise<HarnessLook> {
     this.looking ??= this.look().then((seen) => {
       this.seen = seen;
-      this.until = Date.now() + (seen.state === "ready" ? READY_FOR_MS : OTHERWISE_FOR_MS);
+      const wrong = seen.state !== "ready" && seen.state !== "unknown";
+      this.until = Date.now() + (wrong ? WRONG_COUNTS_MS : LOOK_COUNTS_MS);
       this.looking = undefined;
       return seen;
     });
