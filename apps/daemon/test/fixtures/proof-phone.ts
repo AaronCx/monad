@@ -901,7 +901,10 @@ export class TestPhone {
         connection.close();
       }
     });
-    const ended = answer.ended.then(() => begun.reject(new Error("no answer: the stream ended before its first event was whole")));
+    const ended = answer.ended.then(() => {
+      connection.close();
+      begun.reject(new Error("no answer: the stream ended before its first event was whole"));
+    });
     await begun.promise;
     if (options.unsigned) {
       connection.close();

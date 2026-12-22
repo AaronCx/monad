@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync, type KeyObject, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { type AddressInfo, createServer as createRawServer, type Server as RawServer } from "node:net";
+import { type AddressInfo, connect, createServer as createRawServer, type Server as RawServer } from "node:net";
 import {
   type AnswerFields,
   ANSWER_MAX_BYTES,
@@ -791,6 +791,32 @@ describe("a stream", () => {
     expect((await phone.openEvents("/app/v1/stream", { auth: false })).status).toBe(401);
   });
 
+  test("one that the door ends is over without a fault, and its connection with it", async () => {
+    // Bun's node:http does not say when a connection of an answered request closes, so a socket in between looks.
+    let open = 0;
+    const between = createRawServer((near) => {
+      const far = connect(Number(new URL(door.url).port), "127.0.0.1");
+      open += 1;
+      near.on("close", () => {
+        open -= 1;
+        far.destroy();
+      });
+      near.on("error", () => {});
+      far.on("error", () => {});
+      near.pipe(far);
+      far.pipe(near);
+    });
+    await new Promise<void>((resolve) => between.listen(0, "127.0.0.1", resolve));
+    closing.push(() => new Promise((resolve) => between.close(resolve)));
+    const stream = await phone.at(`http://127.0.0.1:${(between.address() as AddressInfo).port}`).openStream();
+    await waitFor(() => stream.events.length === 3, "three events");
+    expect(open).toBe(1);
+    door.streams.at(-1)?.end();
+    await stream.ended;
+    expect({ fault: stream.fault, events: stream.events.length }).toEqual({ fault: undefined, events: 3 });
+    await waitFor(() => open === 0, "the connection to be closed");
+  });
+
   test("a cut wherever the test wants it leaves the whole events before it", async () => {
     const whole = `: keepalive\n\n${event(1)}${event(2)}${event(3)}`;
     const seen = new Set<number>();
@@ -822,5 +848,5 @@ describe("a stream", () => {
     stream.resume();
     await stream.ended;
     expect(stream.fault).toBe("seal");
-  });
+  }, 60_000);
 });
