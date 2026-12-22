@@ -1248,6 +1248,60 @@
         "reason": "Monad-Nonce and Monad-Signature come together"
       },
       {
+        "name": "an approval's nonce of 31 bytes",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalNonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fg"
+        },
+        "refusedBy": "form",
+        "reason": "an approval's nonce is 32 bytes"
+      },
+      {
+        "name": "an approval's nonce of 33 bytes",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalNonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-A"
+        },
+        "refusedBy": "form",
+        "reason": "an approval's nonce is 32 bytes"
+      },
+      {
+        "name": "an approval's nonce with a line feed behind it",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalNonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8\n"
+        },
+        "refusedBy": "form",
+        "reason": "nothing is behind it: a decoder that skips a line feed would take two spellings for one nonce"
+      },
+      {
+        "name": "an approval's signature of 63 bytes",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalSignature": "gZWZS4fQqRspLxbLAYlI9fpWf8SzyJ8h5n-AGnJ1xMwzYHfghXej2BtiSAn-Qnm5btY1i0St0pJsKdY6XAoA"
+        },
+        "refusedBy": "form",
+        "reason": "a signature is 64 bytes: r, then s"
+      },
+      {
+        "name": "an approval's signature in DER",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalSignature": "MEUCIQCBlZlLh9CpGykvFssBiUj1-lZ_xLPInyHmf4AacnXEzAIgM2B34IV3o9gbYkgJ_kJ5uW7WNYtErdKSbCnWOlwKAD8"
+        },
+        "refusedBy": "form",
+        "reason": "a signature is 64 bytes: r, then s"
+      },
+      {
+        "name": "an approval's signature with a line feed behind it",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalSignature": "gZWZS4fQqRspLxbLAYlI9fpWf8SzyJ8h5n-AGnJ1xMwzYHfghXej2BtiSAn-Qnm5btY1i0St0pJsKdY6XAoAPw\n"
+        },
+        "refusedBy": "form",
+        "reason": "nothing is behind it: a decoder that skips a line feed would take two spellings for one signature"
+      },
+      {
         "name": "another nonce of the approval",
         "of": "signed by the approval key too",
         "change": {
@@ -2144,6 +2198,42 @@
         "reason": "monadd redirects nobody"
       },
       {
+        "name": "the last status before 200",
+        "of": "200",
+        "change": {
+          "status": 199
+        },
+        "refusedBy": "form",
+        "reason": "a status is 200 to 299 or 400 to 599"
+      },
+      {
+        "name": "the first status behind 299",
+        "of": "200",
+        "change": {
+          "status": 300
+        },
+        "refusedBy": "form",
+        "reason": "monadd redirects nobody"
+      },
+      {
+        "name": "a redirect for good",
+        "of": "200",
+        "change": {
+          "status": 308
+        },
+        "refusedBy": "form",
+        "reason": "monadd redirects nobody"
+      },
+      {
+        "name": "the last status before 400",
+        "of": "200",
+        "change": {
+          "status": 399
+        },
+        "refusedBy": "form",
+        "reason": "a status is 200 to 299 or 400 to 599"
+      },
+      {
         "name": "another status",
         "of": "200",
         "change": {
@@ -2767,6 +2857,46 @@
         ],
         "opens": 0,
         "reason": "a sealed event has these bytes and no others"
+      },
+      {
+        "name": "an id in its first six bytes",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "id: 1\nKA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n",
+          "data: q188qeAOKfGqN4UEc3afMpRtEEXwBws1h3sNXSv67Mn6TlVvtn8ZwF92CT3nzSSp80XOZZwPpuiXp3GioDELhsniAy1246i8MYIwoMwH2toEWMUTqjGFNdG5aNarSiiM6Gd7sWuy8lB_e4tHEcozEh7RIC-bAjmXKZl0cDybZzhVy5vEg9OWFpoazS5Cy0SdumB50Qb1PgvVqJz0APK96x-g-GcfGwhq7Imyms_XfyvdI7G3\n\n"
+        ],
+        "opens": 1,
+        "reason": "a sealed event begins with 'data: ' to the byte: what is sealed behind these six is right and in its place"
+      },
+      {
+        "name": "a comment in its first six bytes",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          ": abcdKA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n",
+          "data: q188qeAOKfGqN4UEc3afMpRtEEXwBws1h3sNXSv67Mn6TlVvtn8ZwF92CT3nzSSp80XOZZwPpuiXp3GioDELhsniAy1246i8MYIwoMwH2toEWMUTqjGFNdG5aNarSiiM6Gd7sWuy8lB_e4tHEcozEh7RIC-bAjmXKZl0cDybZzhVy5vEg9OWFpoazS5Cy0SdumB50Qb1PgvVqJz0APK96x-g-GcfGwhq7Imyms_XfyvdI7G3\n\n"
+        ],
+        "opens": 1,
+        "reason": "a sealed event begins with 'data: ' to the byte: what is sealed behind these six is right and in its place"
+      },
+      {
+        "name": "a capital letter in its first six bytes",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "Data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n",
+          "data: q188qeAOKfGqN4UEc3afMpRtEEXwBws1h3sNXSv67Mn6TlVvtn8ZwF92CT3nzSSp80XOZZwPpuiXp3GioDELhsniAy1246i8MYIwoMwH2toEWMUTqjGFNdG5aNarSiiM6Gd7sWuy8lB_e4tHEcozEh7RIC-bAjmXKZl0cDybZzhVy5vEg9OWFpoazS5Cy0SdumB50Qb1PgvVqJz0APK96x-g-GcfGwhq7Imyms_XfyvdI7G3\n\n"
+        ],
+        "opens": 1,
+        "reason": "a sealed event begins with 'data: ' to the byte: what is sealed behind these six is right and in its place"
+      },
+      {
+        "name": "a tab for the space in its first six bytes",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "data:\tKA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n",
+          "data: q188qeAOKfGqN4UEc3afMpRtEEXwBws1h3sNXSv67Mn6TlVvtn8ZwF92CT3nzSSp80XOZZwPpuiXp3GioDELhsniAy1246i8MYIwoMwH2toEWMUTqjGFNdG5aNarSiiM6Gd7sWuy8lB_e4tHEcozEh7RIC-bAjmXKZl0cDybZzhVy5vEg9OWFpoazS5Cy0SdumB50Qb1PgvVqJz0APK96x-g-GcfGwhq7Imyms_XfyvdI7G3\n\n"
+        ],
+        "opens": 1,
+        "reason": "a sealed event begins with 'data: ' to the byte: what is sealed behind these six is right and in its place"
       },
       {
         "name": "padding",

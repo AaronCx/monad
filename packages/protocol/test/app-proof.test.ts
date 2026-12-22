@@ -23,6 +23,7 @@ import {
   KEY_HEADER,
   machineExchange,
   NewPromptSchema,
+  NO_APPROVAL,
   NONCE_HEADER,
   NUMBER_HEADER,
   openAnswer,
@@ -220,6 +221,22 @@ describe("the vectors (app-vectors.json, proof)", () => {
       expect(covered(vectors.wrongDigits, [field])).toEqual({ [field]: "form" });
     }
     expect(covered(vectors.wrongDone, ["done"])).toEqual({ done: "done" });
+  });
+
+  test("hold both limits of a status, and the wrong forms of an approval", () => {
+    const statuses = vectors.wrongAnswers.flatMap((w) => (w.refusedBy === "form" && "status" in w.change ? [Number(w.change.status)] : []));
+    expect(statuses.sort((a, b) => a - b)).toEqual([99, 199, 300, 307, 308, 399, 600]);
+    const answer = vectors.answers[0] as Answer;
+    // The statuses beside them have their form, and the signature is over another one.
+    expect([200, 299, 400, 599].map((status) => ofAnswer({ ...answer, status }))).toEqual(["ok", "proof", "proof", "proof"]);
+    const lengths = (field: "approvalNonce" | "approvalSignature") =>
+      vectors.wrongRequests
+        .filter((w) => w.refusedBy === "form" && Object.keys(w.change).join() === field && w.change[field] !== NO_APPROVAL)
+        .map((w) => [Buffer.from(String(w.change[field]), "base64url").length, String(w.change[field]).endsWith("\n")]);
+    expect(lengths("approvalNonce")).toEqual([[31, false], [33, false], [32, true]]);
+    const [short, der, behind] = lengths("approvalSignature");
+    expect([short, behind]).toEqual([[63, false], [64, true]]);
+    expect(der?.[0]).toBeGreaterThan(64);
   });
 });
 
@@ -645,6 +662,15 @@ describe("a stream", () => {
     expect(opened.map((event) => event !== undefined)).toEqual(wrong.sent.map((_, i) => i < wrong.opens));
     // Nor does the right one, once something was wrong.
     expect(open(stream.events[wrong.opens]?.sent ?? "")).toBeUndefined();
+  });
+
+  test("the examples with six other bytes in front hold a right seal, in its place", () => {
+    const others = vectors.wrongStreamEvents.filter((wrong) => wrong.name.endsWith("in its first six bytes"));
+    expect(others.map((wrong) => wrong.sent[1]?.slice(0, 6))).toEqual(["id: 1\n", ": abcd", "Data: ", "data:\t"]);
+    for (const { sent } of others) {
+      const open = streamOpener(onPhone(stream).exchange, stream);
+      expect(sent.map((piece) => open(`data: ${piece.slice(6)}`))).toEqual(stream.events.map((e) => e.event));
+    }
   });
 
   test("counts in 8 bytes, big-endian, as the examples from far behind say", async () => {

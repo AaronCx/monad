@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type AddressInfo, connect, type Socket } from "node:net";
 import {
@@ -95,6 +96,9 @@ const claimOf = ({ fields }: Made, headers: Array<[string, string]>, line: { met
 /** The request's line and headers as text, announcing `length` bytes of body. */
 const headOf = ({ fields, headers }: Made, length: number): string =>
   `${fields.method} ${fields.target} HTTP/1.1\r\nHost: monad-test.example:7443\r\n${headers.map(([name, value]) => `${name}: ${value}\r\n`).join("")}${length === 0 ? "" : `Content-Length: ${length}\r\n`}\r\n`;
+
+/** A request of app-vectors.json. */
+type Example = RequestProofFields & { name: string; proof: string };
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -278,6 +282,31 @@ describe("the claim of a request", () => {
       [[NONCE_HEADER, ""], [SIGNATURE_HEADER, ""]],
     ] as Array<Array<[string, string]>>) {
       expect({ wrong, fields: withThese(...wrong) }).toEqual({ wrong, fields: undefined });
+    }
+  });
+
+  test("the shared examples of a request are read as they say", () => {
+    const proof = JSON.parse(readFileSync(new URL("../../../packages/protocol/src/app-vectors.json", import.meta.url), "utf8")).proof;
+    const requests: Example[] = proof.requests;
+    const read = (r: Example): string => {
+      const rawHeaders = [
+        ...headersOf(r, r.proof),
+        ...(r.approvalNonce === "-" ? [] : [[NONCE_HEADER, r.approvalNonce]]),
+        ...(r.approvalSignature === "-" ? [] : [[SIGNATURE_HEADER, r.approvalSignature]]),
+      ].flat();
+      const claim = readClaim({ method: r.method, target: r.target, rawHeaders }, { address: r.address, machineId: r.machineId });
+      if (!claim) {
+        return "form";
+      }
+      return claimFits(claim, proof.testKeys.request.publicKey) ? "ok" : "proof";
+    };
+    for (const r of requests) {
+      expect({ name: r.name, read: read(r) }).toEqual({ name: r.name, read: "ok" });
+    }
+    for (const { name, of, change, refusedBy } of proof.wrongRequests as Array<{ name: string; of: string; change: Partial<Example>; refusedBy: string }>) {
+      const wrong = { ...(requests.find((r) => r.name === of) as Example), ...change };
+      // Another body is found later, by its hash: the headers of these are right.
+      expect({ name, read: read(wrong) }).toEqual({ name, read: refusedBy === "body" ? "ok" : refusedBy });
     }
   });
 
