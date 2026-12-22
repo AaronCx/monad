@@ -601,6 +601,21 @@ describe("a waiting message, judged again as it starts", () => {
     await until(() => backends[2]?.turns.length === 1, "the computer's prompt");
   });
 
+  test("a message that is taken back once its vendor started leaves the queue of another device to go on", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"), { laterStartMs: 50 });
+    const revoked = new Set<string | undefined>();
+    manager.gateQueue((_record, { deviceId }) => (revoked.has(deviceId) ? "withdraw" : "start"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    Object.assign(backends[0] as Backend, { ended: true });
+    manager.submit(id, message("p1"));
+    manager.submit(id, message("p2", "say p2", "device-2"));
+    revoked.add("device-1");
+    await until(() => backends[1]?.turns.length === 1 || manager.queue(id).held, "the other device's message");
+    expect(backends[1]?.turns.map(({ params }) => params.prompt)).toEqual([[{ type: "text", text: "say p2" }]]);
+    expect(manager.queue(id)).toEqual({ held: false, prompts: [] });
+    expect(store.replayKinds(id, ["prompt", "turn_ended"]).map(({ kind }) => kind)).toEqual(["prompt", "turn_ended", "prompt"]);
+  });
+
   test("a command that acts without a question neither starts nor waits, whoever sends it, and changes nothing", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/repo" });

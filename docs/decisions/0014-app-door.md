@@ -561,7 +561,8 @@ somebody at the computer can change while the vendor ends or starts, and a look 
 session while that process ends drops the message with its turn, and the event then does not say that it waits. A
 revoked device's waiting messages are taken back in the step of the revocation, before it answers, and one that
 still comes up at its turn is taken back then: the machine stream says each as a change of the queue, and a repeat of
-its id answers `withdrawn`.
+its id answers `withdrawn`. One whose vendor was already starting is not sent, its turn ends as `cancelled`, and what
+other devices sent goes on.
 
 `GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
