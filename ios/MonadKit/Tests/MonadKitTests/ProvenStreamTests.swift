@@ -288,7 +288,7 @@ private typealias Turns = Studio.Turns
     @Test func aStreamIsAskedForOnlyWhilePaired() async throws {
         let studio = Studio(Turns.opensAnew)
         var courier = courier(studio)
-        courier.check = { () async throws(MachineFailure) in if !studio.requests.isEmpty { throw .unpaired } }
+        courier.check = { _ async throws(MachineFailure) in if !studio.requests.isEmpty { throw .unpaired } }
         let came = await all(courier.open(Self.target))
         #expect(came.failure == .unpaired && studio.requests.count == 1)
     }

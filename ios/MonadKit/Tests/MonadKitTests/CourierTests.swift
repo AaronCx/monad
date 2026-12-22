@@ -17,8 +17,9 @@ private typealias Turns = Studio.Turns
 
     private func send(
         _ courier: Courier, _ method: String = "POST", _ target: String = prompt, body: Data? = Data("{}".utf8), approval: Approval? = nil,
-        ifItRan: Courier.IfItRan = .again
+        ifItRan: Courier.IfItRan? = nil
     ) async -> Result<Data, MachineFailure> {
+        let ifItRan = ifItRan ?? (method == "GET" ? .nothing : .again)
         do { return .success(try await courier.send(method, target, body: body, approval: approval, ifItRan: ifItRan)) } catch { return .failure(error) }
     }
 
@@ -71,14 +72,18 @@ private typealias Turns = Studio.Turns
         Row(what: "a fault there", turns: [Turns.refuses(500, "internal")], failure: refused(500, "internal"), again: 1, never: 1, mayHaveRun: true),
     ]
 
-    @Test(arguments: rows, [Courier.IfItRan.again, .never])
+    private static let unanswered = MachineFailure.unreachable(URLError(.networkConnectionLost).localizedDescription)
+
+    @Test(arguments: rows, [Courier.IfItRan.nothing, .again, .never])
     private func everyKindOfAnswer(_ row: Row, _ ifItRan: Courier.IfItRan) async {
         let studio = Studio()
         studio.queue(row.turns)
         let came = await send(courier(studio), ifItRan: ifItRan)
-        let failure = if ifItRan == .again, let otherwise = row.otherwise { otherwise } else { row.failure }
+        var failure = if ifItRan != .never, let otherwise = row.otherwise { otherwise } else { row.failure }
+        // Nothing is left behind that somebody would have to look at.
+        if ifItRan == .nothing, failure == Self.notSure { failure = Self.unanswered }
         #expect(came == failure.map { .failure($0) } ?? .success(Data("{}".utf8)))
-        #expect(studio.requests.count == (ifItRan == .again ? row.again : row.never))
+        #expect(studio.requests.count == (ifItRan == .never ? row.never : row.again))
         if let failure { #expect(failure.mayHaveRun == row.mayHaveRun) }
         if ifItRan == .never { #expect(row.runsTwice ? studio.opened.count == 2 : studio.opened.count < 2) }
     }
@@ -129,14 +134,17 @@ private typealias Turns = Studio.Turns
 
     /// The first one may have run, so what is said of the second one alone is not the whole truth.
     @Test func aRefusedRepeatDoesNotSayThatNothingRan() async {
-        let codes = ["nonce_refused": 401, "too_many_requests": 429, "login_refused": 403, "clock_differs": 401, "seal_refused": 400]
+        let codes = ["nonce_refused": 401, "too_many_requests": 429, "login_refused": 403, "clock_differs": 401, "seal_refused": 400, "too_many_cancels": 429]
         for (code, status) in codes {
             #expect(await send(courier(Studio(Turns.passedOnTwice, Turns.refuses(status, code)))) == .failure(Self.notSure), "\(code)")
             #expect(await send(courier(Studio(Self.held, Turns.refuses(status, code)))) == .failure(Self.notSure), "\(code)")
-            // Nothing ran for a door that was closed, and a GET changes nothing.
+            // Nothing ran for a door that was closed, and whoever only reads leaves nothing behind.
             #expect(await send(courier(Studio(Turns.opensAnew, Turns.refuses(status, code)))) == .failure(Self.refused(status, code)), "\(code)")
-            let read = courier(Studio(Turns.passedOnTwice, Turns.refuses(status, code)))
-            #expect(await send(read, "GET", "/app/v1/projects", body: nil) == .failure(Self.refused(status, code)), "\(code)")
+            for (method, target) in [("GET", "/app/v1/projects"), ("POST", "/app/v1/search")] {
+                let read = courier(Studio(Turns.passedOnTwice, Turns.refuses(status, code)))
+                let came = await send(read, method, target, body: method == "GET" ? nil : Data("{}".utf8), ifItRan: .nothing)
+                #expect(came == .failure(Self.refused(status, code)), "\(code)")
+            }
         }
         // What the routes say is about the thing itself, so it holds for both.
         #expect(await send(courier(Studio(Turns.passedOnTwice, Turns.refuses(404, "not_found")))) == .failure(Self.refused(404, "not_found")))
@@ -148,9 +156,7 @@ private typealias Turns = Studio.Turns
         for turns in [[Turns.passedOnTwice, Turns.passedOnTwice], [Self.held, Self.held], [Self.held, Turns.passedOnTwice]] {
             let studio = Studio()
             studio.queue(turns)
-            #expect(
-                await send(courier(studio), "GET", "/app/v1/projects", body: nil)
-                    == .failure(.unreachable(URLError(.networkConnectionLost).localizedDescription)))
+            #expect(await send(courier(studio), "GET", "/app/v1/projects", body: nil) == .failure(Self.unanswered))
             #expect(studio.requests.count == 2)
         }
     }
@@ -196,7 +202,7 @@ private typealias Turns = Studio.Turns
                     return answer
                 }
                 var courier = courier(studio)
-                courier.check = { () async throws(MachineFailure) in if end != late, !studio.requests.isEmpty { throw end } }
+                courier.check = { _ async throws(MachineFailure) in if end != late, !studio.requests.isEmpty { throw end } }
                 let came = await send(courier, method, method == "GET" ? "/app/v1/projects" : Self.prompt, body: method == "GET" ? nil : Data("{}".utf8))
                 return (came, studio.requests.count)
             }
@@ -228,17 +234,45 @@ private typealias Turns = Studio.Turns
     @Test func everyAttemptIsAskedForFirst() async {
         for (after, count, failure) in [(0, 0, MachineFailure.unpaired), (1, 1, .unpaired), (2, 2, Self.notSure)] {
             let studio = Studio(Turns.opensAnew, Turns.passedOnTwice)
-            let asked = Mutex(0)
+            let asked = Mutex<[Bool]>([])
             var courier = courier(studio)
-            courier.check = { () async throws(MachineFailure) in
+            courier.check = { isRepeat async throws(MachineFailure) in
                 let isOver = asked.withLock { asked in
-                    asked += 1
-                    return asked > after
+                    asked.append(isRepeat)
+                    return asked.count > after
                 }
                 if isOver { throw .unpaired }
             }
             #expect(await send(courier) == .failure(failure))
-            #expect(studio.requests.count == count && asked.withLock { $0 } == after + 1)
+            // Only after the third one can something have run.
+            #expect(studio.requests.count == count && asked.withLock { $0 } == Array([false, false, true].prefix(after + 1)))
+        }
+    }
+
+    /// Whoever has to know whether something may have run hears it from here, and not from the failure alone: with a door that nobody
+    /// knows, or that is a new one each time, nothing did.
+    @Test func whetherItMayHaveRunIsSaid() async {
+        let sequences: [(turns: [Studio.Turn], isDoorKnown: Bool, said: [Bool], failure: MachineFailure?)] = [
+            ([], true, [true], nil),
+            ([Turns.fails(.timedOut)], true, [true], .unreachable(URLError(.timedOut).localizedDescription)),
+            ([Turns.fails(.timedOut)], false, [], .unreachable(URLError(.timedOut).localizedDescription)),
+            ([Turns.stranger(503)], false, [], .noMonadd),
+            ([], false, [true], nil),
+            ([Turns.opensAnew], true, [true, false, true], nil),
+            ([Turns.opensAnew, Turns.opensAnew], true, [true, false, true, false], .noMonadd),
+            ([Turns.opensAnew, Turns.fails(.timedOut)], true, [true, false, true], .unreachable(URLError(.timedOut).localizedDescription)),
+            // A door that closed later says nothing of what ran before.
+            ([Turns.passedOnTwice, Turns.opensAnew], true, [true, true, true], nil),
+            ([Turns.passedOnTwice, Turns.opensAnew, Turns.opensAnew], true, [true, true, true], .noMonadd),
+        ]
+        for (index, one) in sequences.enumerated() {
+            let studio = Studio()
+            studio.queue(one.turns)
+            let said = Mutex<[Bool]>([])
+            var courier = courier(studio, Door(one.isDoorKnown ? studio.door.id : nil))
+            courier.onSending = { isOut in said.withLock { $0.append(isOut) } }
+            #expect(await send(courier) == one.failure.map { .failure($0) } ?? .success(Data("{}".utf8)), "\(index)")
+            #expect(said.withLock { $0 } == one.said, "\(index)")
         }
     }
 
@@ -291,7 +325,7 @@ private typealias Turns = Studio.Turns
         studio.queue([
             { studio, request in
                 studio.queue([Turns.opensAnew])
-                _ = try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .again)
+                _ = try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .nothing)
                 second.withLock { $0 = studio.door.id }
                 #expect(door.known == studio.door.id)
                 studio.door.openAnew()
@@ -314,7 +348,7 @@ private typealias Turns = Studio.Turns
                 if isLate { studio.door.openAnew() }
                 let late = studio.answer(request)
                 studio.queue([Turns.opensAnew])
-                _ = try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .again)
+                _ = try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .nothing)
                 if !isLate { studio.door.openAnew() }
                 // The one that was late asks at the door of the other call too, before that is closed as well.
                 studio.queue((isLate ? [Turns.answers] : []) + Array(repeating: Turns.opensAnew, count: 3))
@@ -337,7 +371,7 @@ private typealias Turns = Studio.Turns
                 studio.door.openAnew()
                 let late = studio.answer(request)
                 studio.queue([Turns.opensAnew])
-                _ = try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .again)
+                _ = try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .nothing)
                 newest.withLock { $0 = studio.door.id }
                 #expect(door.known == studio.door.id)
                 return late

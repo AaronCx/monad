@@ -6,7 +6,9 @@ struct Courier: Sendable, KeptFromLogs {
     /// What may happen when the request already ran and nobody heard of it. Each route says so. There is no answer that fits all of
     /// them, so nothing stands here when a route does not.
     enum IfItRan: Sendable {
-        /// Running twice is the same as running once: it changes nothing, or it has an id that the computer knows again.
+        /// It changes nothing there, so it goes out again, and nobody has to look what became of it.
+        case nothing
+        /// Running twice is the same as running once: it ends in the same, or it has an id that the computer knows again.
         case again
         /// The person looks first. Only a door that was opened again is no reason to ask the person.
         case never
@@ -16,8 +18,11 @@ struct Courier: Sendable, KeptFromLogs {
     /// Shared with everybody who asks the same computer.
     let door: Door
     /// Throws when nothing may go out any more, because the pairing ended or the question was answered. Asked before every attempt. Its
-    /// reason is given back only while nothing can have run.
-    var check: @Sendable () async throws(MachineFailure) -> Void = {}
+    /// reason is given back only while nothing can have run. With true when something can have: a question can be answered by that then.
+    var check: @Sendable (_ isRepeat: Bool) async throws(MachineFailure) -> Void = { _ in }
+    /// Called with true right before an attempt goes out, and with false when the computer said that nothing ran of all that went out so
+    /// far. The question for the door is none of it.
+    var onSending: @Sendable (_ isOut: Bool) async -> Void = { _ in }
 
     /// Gives the opened body of a good answer, empty where it has none. Body and approval are the same in every attempt, to the byte, and
     /// everything else is new.
@@ -25,7 +30,7 @@ struct Courier: Sendable, KeptFromLogs {
         guard body?.count ?? 0 <= Self.largestBody(method, target) else { throw Self.tooLarge }
         let isNewPairing = method == "POST" && target == "/app/v1/pair"
         if method != "GET" || target != Self.machine { try await askForDoor() }
-        var tries = Tries(isRead: method == "GET", ifItRan: ifItRan)
+        var tries = Tries(ifItRan)
         while true {
             let reply = try await tries.next(for: self) { door throws(MachineFailure) in
                 .answer(try await line.attempt(method, target, body: body, approval: approval, door: isNewPairing ? ProofForm.noDoor : door))
@@ -45,7 +50,7 @@ struct Courier: Sendable, KeptFromLogs {
     private actor Opening {
         private let courier: Courier
         private let target: String
-        private var tries = Tries(isRead: true, ifItRan: .again)
+        private var tries = Tries(.nothing)
         private var isSent = false
         private var stream: ProvenStream?
 
@@ -72,20 +77,21 @@ struct Courier: Sendable, KeptFromLogs {
     /// A pairing has its door from its first answer, and may ask nothing else.
     private func askForDoor() async throws(MachineFailure) {
         guard door.known == nil, case .device = line.identity.subject else { return }
-        _ = try await send("GET", Self.machine, body: nil, approval: nil, ifItRan: .again)
+        var asking = self
+        asking.onSending = { _ in }
+        _ = try await asking.send("GET", Self.machine, body: nil, approval: nil, ifItRan: .nothing)
     }
 
     /// The attempts of one call, and what the computer said to them.
     private struct Tries {
-        /// It changes nothing there.
-        let isRead: Bool
         let ifItRan: IfItRan
+        var isRead: Bool { ifItRan == .nothing }
         /// The door that `door_changed` named to this call, and the one that another call had heard of by then.
         private var (told, other): (String?, String?) = (nil, nil)
         /// One repeat, one new door, and that other one: four attempts at most.
         private var isRepeated = false
 
-        init(isRead: Bool, ifItRan: IfItRan) { (self.isRead, self.ifItRan) = (isRead, ifItRan) }
+        init(_ ifItRan: IfItRan) { self.ifItRan = ifItRan }
 
         /// Makes one attempt. Gives what came of it, and nil when the computer said that another one has to follow.
         mutating func next(
@@ -94,7 +100,8 @@ struct Courier: Sendable, KeptFromLogs {
             let known: String?
             let reply: ProvenLine.Reply
             do {
-                try await courier.check()
+                try await courier.check(isRepeated)
+                await courier.onSending(true)
                 known = courier.door.known
                 reply = try await attempt(told ?? known ?? ProofForm.noDoor)
             } catch {
@@ -114,6 +121,7 @@ struct Courier: Sendable, KeptFromLogs {
                 // The same bytes can have run at the door before all the same, when somebody passed them on twice and monadd started again
                 // in between. The contract accepts that for every route, or the person would be asked after each start of monadd. It does
                 // little: a message has its id, an approval is good once, and a cancel finds no turn from before that start.
+                if !isRepeated { await courier.onSending(false) }
                 if told == nil {
                     other = courier.door.known
                 } else if proven.door == other {
@@ -140,13 +148,15 @@ struct Courier: Sendable, KeptFromLogs {
 
     /// These say why a second try did not run. The first one may have. `nonce_refused` even says that it did: the computer takes an
     /// approval once.
-    private static let isAboutTheTry: Set<String> = ["clock_differs", "too_many_requests", "login_refused", "seal_refused", "nonce_refused"]
+    private static let isAboutTheTry: Set<String> = [
+        "clock_differs", "too_many_requests", "login_refused", "seal_refused", "nonce_refused", "too_many_cancels",
+    ]
 
     /// The words are not the computer's, who only knows that it had this number before.
     private static let notSure = MachineFailure.refused(
         status: 409, code: "request_repeated", message: "It is not certain that this arrived. Look at the session before you do it again.")
 
-    /// For a GET, which changes nothing that somebody would have to look at. The computer is there, but its answers get lost on the way.
+    /// For what changes nothing that somebody would have to look at. The computer is there, but its answers get lost on the way.
     private static let unanswered = MachineFailure.unreachable(URLError(.networkConnectionLost).localizedDescription)
 
     // MARK: How much

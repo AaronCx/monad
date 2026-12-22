@@ -107,7 +107,7 @@ private final class Pairing: Sendable {
         studio.routes = { _, _ in (200, Data("[]".utf8)) }
         let line = ProvenLine(identity: ProofIdentity(record, requestKey: studio.key), transport: studio, clock: studio.time.phone)
         let courier = Courier(line: line, door: Door(record.door))
-        #expect(try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .again) == Data("[]".utf8))
+        #expect(try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .nothing) == Data("[]".utf8))
         #expect(studio.opened.last?.asked.fields.request.deviceId == Studio.device && studio.requests.count == 5)
     }
 
