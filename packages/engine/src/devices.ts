@@ -17,8 +17,14 @@ export interface DeviceRecord {
   id: string;
   name: string;
   keyKind: KeyKind;
-  /** The phone's P-256 public key, X9.63 uncompressed, base64url. */
+  /** The phone's P-256 public key, X9.63 uncompressed, base64url. Empty once the machine's keys changed. */
   publicKey: string;
+  /** The key that signs its requests, in the same form. Absent for a device with a token, and as above. */
+  requestKey?: string;
+  /** The fingerprint of the machine's two keys that this phone knows (app-keys.ts). */
+  machineKeys?: string;
+  /** The pairing that made it. */
+  pairingId?: string;
   /** Tailscale-User-Login seen at pairing. Absent only for a device paired by a monadd in test mode. */
   login?: string;
   pairedAt: string;
@@ -70,6 +76,9 @@ interface DeviceRow {
   last_seen_at: string | null;
   revoked_at: string | null;
   revoked_by: string | null;
+  request_key: string | null;
+  machine_keys: string | null;
+  pairing_id: string | null;
 }
 
 interface AuditRow {
@@ -80,7 +89,7 @@ interface AuditRow {
   detail: string | null;
 }
 
-/** What a revoked row holds in place of its hash: no SHA-256 in hex is empty. */
+/** What a row holds in place of its hash when it has no token, or was revoked: no SHA-256 in hex is empty. */
 const NO_HASH = "";
 /** Compared against when a token names no known device, so that case does the same work as a wrong token. */
 const ABSENT_HASH = "0".repeat(64);
@@ -103,6 +112,9 @@ function rowToDevice(row: DeviceRow): DeviceRecord {
     // Rows are monad's own; one it cannot read counts as the least trusted kind.
     keyKind: KeyKindSchema.safeParse(row.key_kind).data ?? "software",
     publicKey: row.public_key,
+    requestKey: row.request_key ?? undefined,
+    machineKeys: row.machine_keys ?? undefined,
+    pairingId: row.pairing_id ?? undefined,
     login: row.login ?? undefined,
     pairedAt: row.paired_at,
     lastSeenAt: row.last_seen_at ?? undefined,
@@ -139,7 +151,10 @@ export class DeviceStore {
         paired_at TEXT NOT NULL,
         last_seen_at TEXT,
         revoked_at TEXT,
-        revoked_by TEXT
+        revoked_by TEXT,
+        request_key TEXT,
+        machine_keys TEXT,
+        pairing_id TEXT
       );
       CREATE TABLE IF NOT EXISTS app_audit (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -149,16 +164,37 @@ export class DeviceStore {
         detail TEXT
       );
     `);
+    for (const column of ["request_key", "machine_keys", "pairing_id"]) {
+      try {
+        // A table from before the proof on both sides: its devices have tokens and none of these.
+        this.db.exec(`ALTER TABLE app_devices ADD COLUMN ${column} TEXT;`);
+      } catch (error) {
+        if (!String(error).includes("duplicate column name")) {
+          throw error;
+        }
+      }
+    }
   }
 
   add(
-    input: { id: string; name: string; keyKind: KeyKind; publicKey: string; login?: string; tokenHash: string },
+    input: {
+      id: string;
+      name: string;
+      keyKind: KeyKind;
+      publicKey: string;
+      login?: string;
+      tokenHash?: string;
+      requestKey?: string;
+      machineKeys?: string;
+      pairingId?: string;
+    },
     now = new Date(),
   ): DeviceRecord {
     this.db
       .query(
-        `INSERT INTO app_devices (id, name, key_kind, public_key, login, token_hash, paired_at)
-         VALUES ($id, $name, $keyKind, $publicKey, $login, $tokenHash, $pairedAt)`,
+        `INSERT INTO app_devices
+           (id, name, key_kind, public_key, login, token_hash, paired_at, request_key, machine_keys, pairing_id)
+         VALUES ($id, $name, $keyKind, $publicKey, $login, $tokenHash, $pairedAt, $requestKey, $machineKeys, $pairingId)`,
       )
       .run({
         id: input.id,
@@ -166,8 +202,11 @@ export class DeviceStore {
         keyKind: input.keyKind,
         publicKey: input.publicKey,
         login: input.login ?? null,
-        tokenHash: input.tokenHash,
+        tokenHash: input.tokenHash ?? NO_HASH,
         pairedAt: now.toISOString(),
+        requestKey: input.requestKey ?? null,
+        machineKeys: input.machineKeys ?? null,
+        pairingId: input.pairingId ?? null,
       });
     return this.get(input.id) as DeviceRecord;
   }
@@ -176,6 +215,21 @@ export class DeviceStore {
   get(id: string): DeviceRecord | undefined {
     const row = this.db.query<DeviceRow, { id: string }>("SELECT * FROM app_devices WHERE id = $id").get({ id });
     return row ? rowToDevice(row) : undefined;
+  }
+
+  /**
+   * Whose request it is, by the id that it names: a device's own, also after its revocation, so that the refusal can be
+   * signed; or the id of the pairing that made a device, which stands for it as long as it is paired (the record's `id`
+   * is then another one). Undefined for a device without a request key.
+   */
+  byRequestId(id: string): (DeviceRecord & { requestKey: string }) | undefined {
+    const row = this.db
+      .query<DeviceRow & { request_key: string }, { id: string }>(
+        `SELECT * FROM app_devices
+         WHERE request_key IS NOT NULL AND (id = $id OR (pairing_id = $id AND revoked_at IS NULL))`,
+      )
+      .get({ id });
+    return row ? { ...rowToDevice(row), requestKey: row.request_key } : undefined;
   }
 
   /** The devices that are paired now, oldest first. */
@@ -196,6 +250,11 @@ export class DeviceStore {
   isActive(id: string): boolean {
     const device = this.get(id);
     return device !== undefined && device.revokedAt === undefined;
+  }
+
+  /** Whether a device whose proof fitted is still paired: asked again once its body came, and all through a stream. */
+  stillActive(device: DeviceRecord): boolean {
+    return this.isActive(device.id);
   }
 
   /**
@@ -245,6 +304,25 @@ export class DeviceStore {
       .run({ id, by, none: NO_HASH, revokedAt: now.toISOString() });
     this.touched.delete(id);
     return result.changes === 1 ? this.get(id) : undefined;
+  }
+
+  /**
+   * For new keys of the machine: a phone that knows others takes no answer made with these, not even a refusal. So its
+   * device is revoked, and also one that was revoked before loses both public keys. Returns those that were paired.
+   */
+  forgetOtherKeys(machineKeys: string, now = new Date()): DeviceRecord[] {
+    return this.db
+      .transaction(() => {
+        const paired = this.active().filter((device) => device.machineKeys !== machineKeys);
+        for (const { id } of paired) {
+          this.revoke(id, "computer", now);
+        }
+        this.db
+          .query("UPDATE app_devices SET public_key = '', request_key = NULL WHERE machine_keys IS NOT $machineKeys")
+          .run({ machineKeys });
+        return paired;
+      })
+      .immediate();
   }
 
   /** Notes that a device was seen; written at most once a minute per device. */
