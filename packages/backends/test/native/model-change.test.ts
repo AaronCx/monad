@@ -105,3 +105,21 @@ test("a key that providers.json has only since then is used, and never shown", a
   });
   expect(said.join("")).toEndWith("say [redacted] and [redacted]");
 });
+
+test("what was shortened to fit a small model is whole for the next one", async () => {
+  const small = { contextWindow: 7000, maxOutputTokens: 1000 };
+  const models = { "openai-compatible/qwen": small, "openai-compatible/llama": {} };
+  const run = await session([], real({ config: { ...providers(fake.url), models } }));
+  writeFileSync(join(run.cwd, "README.md"), `${"0123456789".repeat(9)}\n`.repeat(33));
+  const shortened = () => texts().some((text) => text.startsWith("tool: [output elided"));
+  let reads = 0;
+  while (reads < 20 && (reads === 0 || !shortened())) {
+    await run.prompt("read it");
+    reads += 1;
+  }
+  expect(shortened()).toBe(true);
+  run.manager.setOptions(run.id, { backend: LLAMA });
+  await run.prompt("and now?");
+  expect(shortened()).toBe(false);
+  expect(texts().filter((text) => text.startsWith("tool: "))).toHaveLength(reads);
+});
