@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,8 +61,8 @@ interface Setup {
   root: string;
   env: Record<string, string | undefined>;
   backends: Map<string, Backend>;
-  /** Holds every backend's start until it resolves, when set. */
-  gate: { wait?: Promise<void> };
+  /** Holds every backend's start until it resolves, when set; also after an abort when it `hangs`. */
+  gate: { wait?: Promise<void>; hangs?: boolean };
 }
 
 let cleanups: Array<() => Promise<void> | void> = [];
@@ -108,10 +108,12 @@ function open(root: string, s?: Pick<Setup, "backends" | "gate">): Setup {
     store,
     env,
     idleEndMs: 0,
+    shutdownStartWaitMs: 100,
     createBackend: async (record, hooks, signal) => {
       // As with the real vendor, a start that is aborted ends at once.
       const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
-      await Promise.race([gate.wait, aborted]);
+      aborted.catch(() => {});
+      await Promise.race([gate.wait, ...(gate.hangs ? [] : [aborted])]);
       if (record.model === "refused-by-vendor") {
         const { SessionOptionError } = await import("@aaroncx/engine");
         throw new SessionOptionError("model", "the vendor does not offer it");
@@ -716,6 +718,31 @@ describe("a waiting message, judged again as it starts", () => {
     expect([answer.status, answer.json.error?.code]).toEqual([409, "session_closed"]);
     expect(promptsOf(s.store, id)).toEqual([]);
     expect(s.store.replay(id).map(({ kind }) => kind)).toEqual(["session_created", "error", "closed"]);
+  });
+
+  test("a start that hangs beyond the close of its session does not close the one that the computer opened again", async () => {
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    cleanups.push(() => log.mockRestore());
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const { promise, resolve: release } = Promise.withResolvers<void>();
+    Object.assign(s.gate, { wait: promise, hangs: true });
+    const pending = start(phone, newSession({ id: "hangs", text: "first" }, { projectId: project.id }));
+    await waitFor(() => s.manager.list().length === 1, "the session's record");
+    const id = s.manager.list()[0]?.id as string;
+    expect((await phone.send("POST", `/app/v1/sessions/${id}/close`, { body: {} })).status).toBe(200);
+    Object.assign(s.gate, { wait: undefined, hangs: false });
+    const turn = s.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "from the computer" }] });
+    turn.catch(() => {});
+    await waitFor(() => s.backends.get(id)?.turns.length === 1, "the computer's turn");
+    s.manager.submit(id, { promptId: "waits", text: "w", deviceId: phone.deviceId });
+    const again = s.backends.get(id);
+    release();
+    const answer = await pending;
+    expect([answer.status, answer.json.error?.code]).toEqual([409, "session_closed"]);
+    expect([s.store.get(id)?.status, s.manager.queue(id).prompts.length, s.manager.activeBackends().length]).toEqual(["running", 1, 1]);
+    expect(again?.turns).toHaveLength(1);
   });
 
   test("the list of folders read by requests at once runs git once for them all", async () => {
