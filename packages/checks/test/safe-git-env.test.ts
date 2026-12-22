@@ -141,7 +141,8 @@ describe("a repository whose own config can be a stranger's", () => {
     expect(runs.map((args) => whose(args))).toEqual(runs.map(() => ["theirs"]));
 
     const mine = program("mine");
-    for (const key of ["gpg.program", "gpg.x509.program", "gpg.ssh.defaultKeyCommand"]) {
+    // gpg.program is another name of the first.
+    for (const key of ["gpg.openpgp.program", "gpg.x509.program", "gpg.ssh.defaultKeyCommand"]) {
       git(["config", "--global", key, mine]);
     }
     const safe = await safeGitEnv(dir, env, { strangersConfig: true });
