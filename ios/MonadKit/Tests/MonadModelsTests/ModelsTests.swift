@@ -169,7 +169,7 @@ import Testing
         await two.ask(["title": "x", "folder": "/w", "command": "ls", "choices": []], in: session)
         try await eventually("a question") { app.questions.count == 1 }
         let name = app.questions[0].machine
-        #expect(name == "Studio (studio) \u{B7} 8e0f2a02" && Exact.forApproval(name) == name)
+        #expect(name == "Studio (studio) \u{B7} 8e0f2a02" && Exact.shown(name) == name)
         _ = await app.remove(app.machines[0])
         #expect(app.machines.map(\.name) == ["Studio", "Mac (mini) \u{B7} 8e0f2a03", "Mac (mini) \u{B7} 8e0f2a04", "Mac (mac)"])
         await app.end()
