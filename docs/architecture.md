@@ -143,8 +143,10 @@ for review, `default` for fix and interactive) before any prompt reaches the ven
 whose mode cannot be set does not start. In interactive and fix sessions the vendor asks monad before
 every command, file change and foreign tool: ask rules, the user's sandbox setting and
 `disableAllHooks` go with the session in the settings tier above the user's and the project's, so
-no allow rule, hook or plugin of theirs answers in monad's place. A review keeps the vendor's own
-idea of what only reads, because its policy refuses every command that asks. Only a plain
+no allow rule or hook of theirs answers in monad's place. No plugin is loaded there either, because
+one can bring a language server, a program that starts with no question. A review keeps the vendor's own
+idea of what only reads, because its policy refuses every command that asks; there the user's allow
+rules, hooks and plugins still count, and a rule for `npm test` runs the pull request's code. Only a plain
 interactive session in the user's own directory (trusted, no pull request) that the computer started
 lets the vendor load that directory's own settings and `.mcp.json`. Every other session loads the
 user's settings only, so a pull request cannot bring hooks or MCP servers into its own review, and

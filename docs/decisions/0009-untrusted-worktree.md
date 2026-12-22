@@ -465,7 +465,9 @@ The cost, for every session that gets these options:
 - The user tier still applies, by design: the user's own hooks and allow rules keep working
   (REPORTED, Unit 1 verify; facts.md notes the user's Stop hook ran after the probe's turns).
   Since 2026-12-22 only in a review: in an interactive and a fix session no hook runs and no allow
-  rule takes a question away (decision 0007).
+  rule takes a question away (decision 0007). So in an untrusted review a rule such as
+  `Bash(npm test:*)` runs the pull request's script, and a plugin of the user's with a language server
+  can run code that the pull request carries. Both MEASURED 2026-12-22, and in 0007's residuals.
 
 ### Default trust for a session created without a trust level
 

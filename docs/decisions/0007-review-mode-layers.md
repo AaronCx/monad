@@ -159,7 +159,8 @@ These add to the Decision above; they are RULEs unless marked otherwise.
    - `settingSources: ["user"]` and `strictMcpConfig: true`, unless vendorMayLoadProjectConfig
      allows the project config. Decision 0009.
    - Since 2026-12-22, in every mode but review: `settings.permissions.ask`,
-     `settings.sandbox.autoAllowBashIfSandboxed: false` and `settings.disableAllHooks: true`. See
+     `settings.sandbox.autoAllowBashIfSandboxed: false`, `settings.disableAllHooks: true`,
+     `settings.env` with two variables, and `managedSettings.strictKnownMarketplaces: []`. See
      "Interactive and fix sessions ask first" below.
 3. When the vendor leaves the mode monad set. acp-client.ts, handleUpdate: once a set_mode has
    succeeded, a current_mode_update outside monad's own set_mode that names a mode
@@ -344,8 +345,9 @@ command run; a PermissionRequest hook of the user's or the project's said yes wh
 question was still open, and the question was taken back; a module of an installed plugin said yes
 before there was a question; EnterWorktree made a worktree in the user's checkout.
 
-RULE packages/backends/src/claude.ts, vendorSessionMeta: three settings go with every such
-session, in the settings tier above the files of the user and the project.
+RULE packages/backends/src/claude.ts, vendorSessionMeta: these settings go with every such
+session. `managedSettings` counts as an administrator's; the rest is in the settings tier above the
+files of the user and the project.
 
 - `permissions.ask` with VENDOR_ASKS. An ask rule wins over every allow rule and over what the
   vendor takes for reading. There is no exception for commands that only look.
@@ -353,28 +355,55 @@ session, in the settings tier above the files of the user and the project.
 - `disableAllHooks: true`, which stops hooks from every file and from plugins, and the plugins'
   modules. The adapter's own callbacks are not hooks of a file, and still report plan mode and a
   changed model.
+- `managedSettings.strictKnownMarketplaces: []` and an empty `CLAUDE_CODE_PLUGIN_DIRS`, which keep
+  every plugin out. MEASURED: a plugin's language server started on a call of the LSP tool and after
+  an Edit that was allowed, with no question about it, and TypeScript's ran the `tsserver.js` of the
+  repository; in an untrusted fix session no person had been asked at all. An ask rule for LSP does
+  not stop the second way. The empty list kept out plugins that were installed, in a skills folder of
+  the user's or the project's, and of a marketplace that the project names; the variable, set in the
+  user's settings, went past it. The user's own skills and `CLAUDE.md` stay, and the plugins stay
+  installed. Two other ways were tried: an empty CLAUDE_CODE_PLUGIN_CACHE_DIR does not hold, because
+  the vendor installs the plugin again there, and safe mode takes the user's skills and `CLAUDE.md`
+  too.
+- `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1"`, so that every command starts in the session's
+  folder, which is what a card names. MEASURED: without it a `cd` stays for the commands after it.
 
 Besides the tools that run a command or change a file, VENDOR_ASKS has those that were MEASURED to
 act unasked by another way: Agent, because an agent's own file can ask for a worktree in the user's
 checkout, where no rule about the call sees it; Workflow, whose agents can have one too;
 ExitWorktree, which removes one; CronCreate and CronDelete, which write
 `.claude/scheduled_tasks.json`; SendMessage, because another session of the user's that has an allow
-rule ran a command on being told to; and ReadMcpResourceTool, which `mcp__*` does not cover.
+rule ran a command on being told to; ReadMcpResourceTool, which `mcp__*` does not cover; and
+RemoteTrigger and DesignSync, whose calls that only list something in the vendor's cloud asked
+nothing. Seven more are there as a precaution: LSP, which is offered only where a plugin brings a
+language server, and six that were never offered to the fake model and by their names put something
+into the vendor's cloud.
 
 monad-checks keeps working in all three modes: `mcp__*` makes its tools ask, and the policy allows
 them by itself (isMonadChecksTool), with no person asked. MEASURED through SessionManager.
 
 What it costs:
 
-- More questions than before, one for each `ls` and each helper agent.
-- The user's own hooks do not run in these sessions, and `/goal`, which needs them, is refused.
+- More questions than before, one for each `ls` and each helper agent. The vendor has no tool of its
+  own for searching here, so each `grep`, `find` and `rg` is one too, and a question offers Yes and No
+  only, no "don't ask again": MEASURED, four edits and four commands were eight questions to a client
+  that would always have said "always".
+- With nobody there the work stops. MEASURED: in a trusted fix session with no client attached the
+  first `ls` waits for a person, though `bun run test` still runs by the policy; `monad run -p` with
+  piped input cancels every question, `ls` included, and still ends with exit code 0.
+- The user's own hooks do not run in these sessions, and `/goal`, which needs them, is refused. A
+  PreToolUse hook that blocked something blocks nothing here: MEASURED, one that refused `.env` and
+  `git add -A` did not run, and the fix policy allowed both. A deny rule of the user's still refuses
+  before any question, in both modes, so that is where such a guard belongs.
+- No plugin is loaded: its skills, commands, agents and MCP servers are missing, not only its language
+  server.
 - Shell text in a slash command or a skill (`` !`...` ``) does not run: the vendor has no question for
   it, and ends the command with a message.
 - A switch between review and fix opens the vendor session again (point 4 above), so it is refused
   while a turn runs.
 
-A review has none of the three. Its policy refuses every command that asks, so it would lose
-`git diff` and `git log`.
+A review has none of these. Its policy refuses every command that asks, so it would lose
+`git diff` and `git log`. What follows from that is under the residuals.
 
 packages/backends/test/vendor-asks.test.ts measures each of these on the pinned vendor, beside the
 same turn without the setting, and answers late: a test that answers at once cannot see something
@@ -383,13 +412,31 @@ need not, so a new tool in a later version fails it.
 
 Residuals:
 
+- A review runs, with no word to monad, every command that an allow rule of the user's covers.
+  MEASURED with `Bash(npm test:*)` in an untrusted review: the pull request's script ran. The same
+  rule in an untrusted fix session led to a question.
+- A review also loads the user's plugins, so a plugin's language server starts there, on an untrusted
+  pull request too, and TypeScript's runs the `tsserver.js` that the pull request carries. MEASURED.
+  The two settings against plugins would close it and cost a review nothing else that was measured:
+  `ls` and `git log` still ran. They are not sent, because the owner decided that a review keeps its
+  options; it is a question to the owner.
 - Settings an administrator manages stand above monad's. Hooks and modules from there still run, and
-  can say yes. READ in the vendor's documentation, not measured.
+  can say yes, and the vendor drops monad's `managedSettings` beside them, so plugins are back. READ
+  in the vendor's documentation and the SDK's sdk.d.ts, not measured.
 - WebFetch and WebSearch are not on the list. They ask unless the user has an allow rule for them.
-- Tools that need a login at claude.ai (Artifact, RemoteTrigger and others) were never offered to the
-  fake model, so nothing about them is measured.
-- In a session that the computer started in the user's own folder, the project's `env` can put
-  another program behind the name in a question, and its `.mcp.json` servers start with the session.
+- Tools that the vendor offers only after its own servers said so were never offered to the fake model,
+  also not with a made-up login, so nothing about them is measured. The test has their names.
+- A session that the computer started in the user's own folder, and in no other, loads the project's
+  settings, and these run programs of the project's with no question. MEASURED, each one:
+  the servers in `.mcp.json` start with the session, and the `headersHelper` of one runs where the
+  user trusts the folder in Claude Code itself; `apiKeyHelper` runs when the user has no key or login;
+  `awsAuthRefresh` and `awsCredentialExport` run when the project's `env` chooses Bedrock; and a `PATH`
+  in that `env` puts another program behind the name in a question, and behind `pdftoppm`, which the
+  vendor starts to read a PDF, with no question at all. CLAUDE_CODE_SHELL_PREFIX and CLAUDE_ENV_FILE
+  in it run a program along with a command that was allowed. A session from the phone runs none.
+- After EnterWorktree, and for a helper agent or one of a workflow, a command can run in a git worktree
+  below the session's folder. The vendor does not say which of the two it is, so the card of a phone
+  names both (decision record 0014).
 - In a trusted fix session the policy allows an Agent call by itself, because the vendor gives it the
   kind `think`; the worktree such an agent can get is then made with a decision on record and no
   person asked. An untrusted session has no Agent tool.

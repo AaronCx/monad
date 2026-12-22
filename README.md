@@ -61,20 +61,41 @@ withholds the message from the agent. Cancellation cannot recall a message alrea
 In an interactive or fix session Claude asks monad before every command, `ls` and `git status`
 included, before every change of a file, before it starts a helper agent, and before every call of
 an MCP server's tool. In an interactive session the question goes to you; in fix mode monad
-answers what its policy allows, and you the rest. Nothing in your own Claude Code settings
-changes that, and monad has no switch for it:
+answers what its policy allows, and you the rest. That is many questions: Claude searches with
+`grep` and `find`, so each search is one. Nothing in your own Claude Code settings changes that,
+and monad has no switch for it:
 
-- An allow rule of yours, or an "always allow", answers nothing here.
-- Your Claude Code hooks do not run in these sessions, and `/goal`, which needs them, is off.
+- Such a question offers Yes and No, and no "don't ask again". An allow rule of yours answers
+  nothing here.
+- Your Claude Code hooks do not run in these sessions, and `/goal`, which needs them, is off. A
+  hook that guards something guards nothing here. Put what must never happen into
+  `permissions.deny` of your Claude Code settings: a deny rule still refuses, with no question.
+- Your Claude Code plugins are off in these sessions, with their skills, commands, agents and MCP
+  servers. A plugin can start a program that nothing asks about.
 - A slash command or skill with shell text in it (`` !`...` ``) stops with a message instead of
   running it.
 
-A review does not ask you. monad refuses its commands there, but Claude Code runs the ones it takes
-for reading without a word to monad.
+`monad run -p` with piped input has nobody to ask: every question is cancelled, for an `ls` too,
+and the command still ends with exit code 0. Look for "cancelling the permission request" in its
+output.
+
+A review does not ask you. monad refuses every command that Claude Code asks about there. Claude
+Code runs two kinds without a word to monad: those it takes for reading, and those your own allow
+rules cover. A rule such as `Bash(npm test:*)` therefore runs a pull request's own code in a
+review, also a stranger's. Your plugins and hooks run in a review as well.
 
 A session you start in your own folder on the computer loads the project's Claude Code
-configuration, so its `.mcp.json` servers start and its `env` applies. One you start from the
-phone loads your user settings only: it works without the project's `CLAUDE.md` and skills, and
+configuration, as `claude` does there, and that can run programs of the project's with no
+question:
+
+- the servers in its `.mcp.json`, and a server's `headersHelper`;
+- the programs that its settings name for a login: `apiKeyHelper`, `awsAuthRefresh` and
+  `awsCredentialExport`;
+- whatever its `env` puts in place of a program you know, by `PATH` for example: also when Claude
+  reads a PDF, which it does with `pdftoppm`.
+
+So start one only where you trust the project. One you start from the phone loads your user
+settings only: it runs none of these, and works without the project's `CLAUDE.md` and skills, and
 without MCP servers, your own included.
 
 An agent can ask for permission between turns. If no client is connected, use `monad ls`
@@ -161,8 +182,9 @@ The session stays open in `review` mode, which is read-only: the vendor runs in 
 monad's own policy rejects edits and shell commands on top of it. `monad attach <id> --mode fix`
 switches it to `fix`, where edits are allowed inside the worktree. The first edit creates a
 `monad/fix/pr-<n>-<sha>` branch. Trusted fix sessions can run allowlisted commands automatically.
-Other shell requests, including `git push`, go to you for approval. The policy blocks operations
-such as edits outside the worktree.
+Other shell requests, including `git push`, `ls` and `grep`, go to you for approval, so a fix
+session with nobody attached soon waits for you. The policy blocks operations such as edits outside
+the worktree.
 
 `monad ls` shows each session's mode and PR number. `monad gc [--older-than 7d]` removes the
 worktrees of closed sessions; event logs are never deleted. A session's own copy of a folder you

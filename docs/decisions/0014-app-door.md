@@ -684,7 +684,7 @@ knows, no other, because the phone allows nothing on a card that has a field it 
 | `title`, `kind` | the agent's own; after the title, as JSON, any argument that has no other place (`Bash {"run_in_background":true}`, `Edit a.ts {"replace_all":true}`), and the server of an MCP tool that is not monad's own, with where it comes from (`{"mcpServer":{"name":"tracker","source":"project"}}`), because a repository can name its server as it likes. In the title too: where a file really is that is somewhere else than its path says (`Write NOTES.md -> /home/a/.zshrc`) |
 | `tool` | the tool's name, where every field that names it agrees (`permissionToolNameTrusted`); without one the card lacks "which tool asks" |
 | `command` | the command of a shell call; the plan of a plan approval; for any other call without a change, its arguments as JSON |
-| `folder` | the session's folder, as `asked -> real` when a link stands in its place, because it can lead to another project by then; a yes looks at it again. Not where a command runs: a `cd` of an earlier one can have left Claude's shell somewhere else (section "What this does not protect against") |
+| `folder` | the session's folder, as `asked -> real` when a link stands in its place, because it can lead to another project by then; a yes looks at it again. Claude's commands start in it, whatever an earlier `cd` did. With ", or a git worktree of it" after it where Claude may be in a worktree: a helper agent, and any call once the session entered one or started a workflow |
 | `reason` | what the agent says it is for, and any text of the call that is not on the card yet |
 | `changes` | the diffs of the call, or, for monad's own file tools, the change that their arguments describe |
 | `paths` | the places it names |
@@ -1765,10 +1765,11 @@ its phone. What is left open is under "What it does not solve" there.
 - **What the agent says about itself.** A card shows the request as the agent sent it. A title or a reason can mislead,
   and a command can do more than it seems to; the command, the change and the arguments are what runs. A write that
   replaces a file is shown as the agent sends it, which for Claude is the new text without the old.
-- **Where a command runs.** `folder` is the session's folder. Claude's shell stays where its last `cd` left it, and its
-  request does not say where that is, so `rm -rf ./*` can be about another folder than the one on the card. The
-  computer's own prompt says nothing of it either. The same goes for a session that was started through a link which
-  leads somewhere else since: its new cards name the new place, and Claude's process still stands in the old one.
+- **Where a command runs.** `folder` is the session's folder, and since 2026-12-22 each command of Claude's starts there
+  (decision record 0007). In a git worktree that Claude made it does not, and its request does not say so, so the card
+  names both: the folder "or a git worktree of it", from then on also when the session is back. The computer's own
+  prompt names no folder. A session that was started through a link which leads somewhere else since: its new cards name
+  the new place, and Claude's process still stands in the old one.
 - **What is looked up on the disk, and when.** The changes and places of a call are; a path inside a command or among the
   arguments of an MCP tool is not. A yes is checked against the disk as it is given. Whoever can change the folder in the
   moment between that and the agent's write can still move the file; monad's own loop looks once more before it writes,

@@ -32,13 +32,24 @@ asked. Decision record 0007, "Interactive and fix sessions ask first", has the s
 
 What a user of monad will notice:
 
-- More questions than before: one for each `ls`, each `git status` and each helper agent, also at the phone.
-- The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A slash
-  command or skill with shell text in it ends with a message.
+- More questions than before: one for each `ls`, each `git status`, each search (`grep`, `find`, `rg`) and each helper
+  agent, also at the phone. A question offers Yes and No, and no "don't ask again".
+- With nobody there the work stops: a fix session without a client waits at its first `ls` or `grep`, and `monad run -p`
+  with piped input cancels every question and still ends with exit code 0.
+- The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A hook that
+  guarded something has to become a rule in `permissions.deny`, which still refuses. A slash command or skill with shell
+  text in it ends with a message.
+- The user's Claude Code plugins are off in these sessions, because one can start a language server, a program that
+  nothing asks about and that can run code of the repository.
 - A session started from the phone in a registered folder loads the user's settings only, as one in a copy did already:
   no `CLAUDE.md`, skills or `.mcp.json` of the project's, and no MCP server of the user's.
 - `monad attach <id> --mode fix` on a review opens the vendor session again, so it is refused while a turn runs.
-- The card of Claude's Monitor tool shows its command as a command.
+- The card of Claude's Monitor tool shows its command as a command. A card names the folder a command starts in, whatever
+  an earlier `cd` did, and says so when it may be a git worktree of that folder.
+
+Open, for the owner: a review keeps its options, so an allow rule such as `Bash(npm test:*)` and a plugin's language server
+run code of a pull request there; and a session started on the computer in the user's own folder runs the programs that the
+project's settings name. Both are in 0007's residuals, with what was measured.
 
 ## Milestone 4: questions from anywhere
 
