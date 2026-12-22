@@ -4,6 +4,7 @@ import {
   client,
   type InitializeResponse,
   methods,
+  type PermissionOption,
   PROTOCOL_VERSION,
   RequestError,
   type RequestPermissionRequest,
@@ -158,6 +159,8 @@ type InputState = "idle" | "turn" | "permission";
 const WHO_SETTLED_IT_MS = 1500;
 /** A key pressed this soon after a question went away was meant for that one, never for the next. */
 const STRAY_KEY_MS = 700;
+/** Ctrl-C and Ctrl-D: at a question they cancel the turn, not only the question. */
+const stops = (pressed: string): boolean => pressed.includes("\x03") || pressed.includes("\x04");
 /** How many questions are remembered, those that wait aside, to say when an answer came too late. */
 const ASKED_KEPT = 50;
 /** What run and attach exit with when something did not run because nobody could answer. */
@@ -183,20 +186,67 @@ function settledWords({ by, optionId, message }: QuestionSettledNotification, pa
   return by === "computer" ? "cancelled on this computer" : who ? `cancelled ${who}` : `no longer asked: ${displayLine(message ?? "nobody answered")}`;
 }
 
-/** What is under the title of a question: all that the phone's card shows of it (decision record 0014), as lines. */
-function cardLines({ title, tool, command, folder, reason, changes = [], paths = [], missing }: QuestionCard): string[] {
-  const named = (name: string, value: string | undefined) => (value === undefined ? [] : [`  ${name}: ${displayLine(value)}`]);
-  // With a sign on every line, no text of a file passes for a line of monad's.
-  const signed = (sign: string, value: string | undefined) => (value === undefined ? [] : displayText(value).split("\n").map((line) => `    ${sign} ${line}`));
-  return [
-    ...(command === undefined || command === title ? [] : [`  ${displayLine(command)}`]),
-    ...changes.flatMap((change) => [`  ${displayLine(change.path)}`, ...signed("-", change.old), ...signed("+", change.new)]),
-    ...paths.filter((path) => !changes.some((change) => change.path === path)).map((path) => `  ${displayLine(path)}`),
-    ...named("tool", tool),
-    ...named("folder", folder),
-    ...named("reason", reason),
-    ...named("not shown here", missing),
+/** What can push the rest of a question out of the window without a letter: this many empty lines, or spaces. */
+const EMPTY_LINES = /\n(?:[^\S\n]*\n){3,}/g;
+const SPACES = /[^\S\n]{40,}/g;
+
+/**
+ * Somebody else's text as rows of the screen: the first behind `lead`, every other behind `    <sign> `, also where a
+ * line is wider than the window and goes on, so that no text of an agent or a file can pass for a line of monad's.
+ */
+function rowsOf(lead: string, value: string, width: number, sign = "|"): string[] {
+  const text = displayText(value)
+    .replaceAll("\t", "    ")
+    .replace(EMPTY_LINES, (run) => `\n[${run.split("\n").length - 2} empty lines]\n`)
+    .replace(SPACES, (run) => `[${run.length} spaces]`);
+  const rows: string[] = [];
+  let row = lead;
+  let left = width - lead.length;
+  const next = () => {
+    rows.push(row);
+    row = `    ${sign} `;
+    left = width - row.length;
+  };
+  for (const char of text) {
+    // How wide a character is differs between terminals, but none takes more than two places.
+    const wide = char >= " " && char <= "~" ? 1 : 2;
+    if (char === "\n") {
+      next();
+      continue;
+    }
+    if (wide > left) {
+      next();
+    }
+    row += char;
+    left -= wide;
+  }
+  return [...rows, row];
+}
+
+/** A question as rows of a window: all that the phone's card shows of it (decision record 0014), and the choices. */
+function questionRows(card: QuestionCard, options: PermissionOption[], also: string, { width, height }: { width: number; height: number }): string[] {
+  const { title, tool, command, folder, reason, changes = [], paths = [], missing } = card;
+  const rows = (lead: string, value: string | undefined, sign?: string) => (value === undefined ? [] : rowsOf(lead, value, width, sign));
+  const asked = rows("permission requested: ", title + also);
+  const about = [
+    ...(command === title ? [] : rows("    | ", command)),
+    ...changes.flatMap((change) => [...rows("  ", change.path), ...rows("    - ", change.old, "-"), ...rows("    + ", change.new, "+")]),
+    ...paths.filter((path) => !changes.some((change) => change.path === path)).flatMap((path) => rows("  ", path)),
   ];
+  const question = [
+    ...asked,
+    ...about,
+    ...rows("  tool: ", tool),
+    ...rows("  folder: ", folder),
+    ...rows("  reason: ", reason),
+    ...rows("  not shown here: ", missing),
+  ];
+  const choices = options.flatMap(({ name, kind }, index) => rows(`  [${index + 1}] `, `${name} (${kind})`));
+  // One more for the line that says which keys there are.
+  if (question.length + choices.length + 1 > height) {
+    question.push(`  ${question.length} lines above, more than the window shows. They begin with`, ...asked.slice(0, 1), ...about.slice(0, 1));
+  }
+  return [...question, ...choices];
 }
 
 /**
@@ -246,6 +296,15 @@ export class InteractiveSession implements PermissionPrompter {
     this.sessionId = sessionId;
   }
 
+  /** Cancels the turn that runs in the session. Without a session of monadd's, as in `monad exec`, the program does. */
+  private async cancelTurn(): Promise<void> {
+    if (this.session && this.sessionId) {
+      await this.session.connection.agent.notify(methods.agent.session.cancel, { sessionId: this.sessionId }).catch(() => {});
+    } else {
+      process.emit("SIGINT", "SIGINT");
+    }
+  }
+
   /** Sends one prompt turn and renders its outcome. Returns the stopReason. */
   async sendPrompt(text: string): Promise<string | undefined> {
     if (!this.session || !this.sessionId) {
@@ -273,13 +332,11 @@ export class InteractiveSession implements PermissionPrompter {
     });
     this.rl = rl;
     rl.on("SIGINT", () => {
-      if (this.state === "turn" && this.session && this.sessionId) {
-        void this.session.connection.agent.notify(methods.agent.session.cancel, {
-          sessionId: this.sessionId,
-        });
-        return;
-      }
-      rl.close();
+      if (this.state === "turn") {
+        void this.cancelTurn();
+      } else if (this.state === "idle") {
+        rl.close();
+      } // A question takes the key itself (readChoice).
     });
     // attach can bring a held question, and the prompt would clear the line that says which keys answer it.
     if (this.permissionsWaiting === 0) {
@@ -445,15 +502,15 @@ export class InteractiveSession implements PermissionPrompter {
     const { card } = questionCard(params, this.folder);
     const queued = this.permissionsWaiting - 1;
     const also = queued > 0 ? ` (${queued} more waiting)` : "";
-    this.renderer.line(`permission requested: ${displayLine(card.title)}${also}`);
-    for (const line of cardLines(card)) {
-      this.renderer.line(line);
-    }
     const options = params.options;
-    options.forEach((option, index) => {
-      this.renderer.line(`  [${index + 1}] ${displayLine(option.name)} (${option.kind})`);
-    });
+    const { columns, rows } = process.stdout;
+    // Text in a pipe has no window, but a person at a terminal who sends it through another program has one.
+    const window = process.stdin.isTTY ? { width: Math.max(10, (columns || 80) - 1), height: rows || 24 } : { width: Number.POSITIVE_INFINITY, height: Number.POSITIVE_INFINITY };
+    for (const row of questionRows(card, options, also, window)) {
+      this.renderer.line(row);
+    }
     this.state = "permission";
+    this.renderer.hold();
     try {
       for (;;) {
         const choice = await this.readChoice(options.length, question);
@@ -477,6 +534,7 @@ export class InteractiveSession implements PermissionPrompter {
       }
     } finally {
       this.state = this.turnRuns ? "turn" : "idle";
+      this.renderer.flush();
     }
   }
 
@@ -499,8 +557,10 @@ export class InteractiveSession implements PermissionPrompter {
           resolve(text);
         };
         const onData = (buffer: Buffer) => {
-          if (Date.now() >= this.strayUntil) {
-            done(buffer.toString("utf8"));
+          const pressed = buffer.toString("utf8");
+          // Whatever question they were meant for, these stop the agent.
+          if (Date.now() >= this.strayUntil || stops(pressed)) {
+            done(pressed);
           }
         };
         stdin.setRawMode(true);
@@ -511,7 +571,14 @@ export class InteractiveSession implements PermissionPrompter {
       process.stdout.write("\n");
       // The keypress also lands in readline's edit buffer; clear it.
       this.rl?.write(null as unknown as string, { ctrl: true, name: "u" });
-      if (key === "q" || key === "Q" || key === "\x03" || key === "\x1b") {
+      if (stops(key)) {
+        // Before the answer, so that the agent does not go on with a no and nobody at the keyboard.
+        this.strayUntil = Date.now() + STRAY_KEY_MS;
+        this.asked.delete(String(question.params._meta?.[QUESTION_KEY_META_KEY])); // Nobody else settles it.
+        await this.cancelTurn();
+        return null;
+      }
+      if (key === "q" || key === "Q" || key === "\x1b") {
         return null;
       }
       const index = Number.parseInt(key, 10) - 1;

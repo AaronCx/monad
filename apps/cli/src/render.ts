@@ -106,9 +106,23 @@ export class Renderer {
    */
   beginLive(expectedReplay: number): void {
     this.expectedReplay = expectedReplay;
+    this.maybePrintDivider();
+    this.flush();
+    this.watchReplay();
+  }
+
+  /**
+   * While a question is on the screen, updates wait: another agent of the
+   * session can go on, and below the real choices its text could show others.
+   */
+  hold(): void {
+    this.buffer ??= [];
+  }
+
+  /** Prints what waited, and from now on whatever comes. */
+  flush(): void {
     const buffered = this.buffer ?? [];
     this.buffer = undefined;
-    this.maybePrintDivider();
     for (const item of buffered) {
       if (item.type === "update") {
         this.renderUpdate(item.params);
@@ -116,7 +130,6 @@ export class Renderer {
         this.renderError(item.params);
       }
     }
-    this.watchReplay();
   }
 
   /** A permission question waits for the end of the replay, so a replay that stays short has to end too. */

@@ -64,9 +64,10 @@ const answer = (question: Question, choiceId: string) =>
     nonce: question.nonce,
   });
 
-/** `monad attach` on a session, for as long as `use` runs: what it has on its screen, and lines typed into it. */
+/** `monad attach` on a session, from a folder that is not the session's, for as long as `use` runs: what it has on its screen, and lines typed into it. */
 async function attached(id: string, use: (screen: () => string, type: (line: string) => void) => Promise<void>): Promise<void> {
   const cli = Bun.spawn([process.execPath, CLI_MAIN, "attach", id], {
+    cwd: root,
     env: { ...process.env, MONAD_HOME: home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
     stdin: "pipe",
     stdout: "pipe",
@@ -110,6 +111,9 @@ test("a question that a phone answers goes off the command line, which says who 
   const id = await start("fake-agent:ask [{},{}]");
   await attached(id, async (screen, type) => {
     await waitFor(() => screen().includes("permission requested: echo 1 (1 more waiting)"), "the first question");
+    // Where the command runs, not where the command line was started.
+    await waitFor(() => screen().includes("  [1] "), "the choices");
+    expect(screen()).toContain(`  folder: ${join(root, "app")}\n`);
     const [first] = (await openQuestions(id)) as [Question];
     expect((await answer(first, "reject")).json).toEqual({ accepted: true, by: "this" });
     await waitFor(() => screen().includes("answered by Pocket: No"), "who answered");

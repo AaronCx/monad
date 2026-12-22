@@ -167,6 +167,39 @@ test.skipIf(process.platform === "win32")("attach to a held question leaves the 
   }
 }, 60_000);
 
+test.skipIf(process.platform === "win32")("Ctrl-C at a question stops the turn and keeps the prompt, and Ctrl-D stops it and leaves", async () => {
+  const HINT = "press 1-2, or q to cancel: ";
+  const status = async (id: string) => {
+    const { sessions } = await control<{ sessions: { id: string; status: string }[] }>(daemon, "/v1/sessions");
+    return sessions.find((session) => session.id === id)?.status;
+  };
+  const run = inTerminal(["run", "--backend", fake.backend]);
+  try {
+    await waitFor(() => run.screen().includes("> "), "the prompt");
+    const id = /session: (\S+)/.exec(run.screen())?.[1] as string;
+    run.press("perm please\r");
+    await waitFor(() => run.screen().includes(HINT), "the question");
+    const asked = fake.requests.length;
+    run.press("\x03");
+    await waitFor(() => stripVTControlCharacters(run.screen()).includes("(cancelled)\r\n"), "the turn's end");
+    // The model never heard an answer, so it did not go on without the call.
+    expect([await status(id), fake.requests.length]).toEqual(["idle", asked]);
+    expect(run.screen()).not.toContain("your answer came too late");
+    run.press("hello again\r");
+    await waitFor(() => run.screen().includes("echo: hello again"), "the next turn");
+    run.press("perm please\r");
+    await waitFor(() => run.screen().split(HINT).length === 3, "the second question");
+    run.press("\x04");
+    expect(await run.proc.exited).toBe(0);
+    await waitFor(async () => (await status(id)) === "idle", "monadd to end the turn");
+    expect(fake.requests.length).toBe(asked + 2); // "hello again" and the call.
+    expect(run.screen()).not.toContain("nobody could answer");
+  } finally {
+    run.proc.kill("SIGKILL");
+    await run.proc.exited;
+  }
+}, 60_000);
+
 test.skipIf(process.platform === "win32")("a question whose window was closed comes to a window that is already attached", async () => {
   const first = inTerminal(["run", "--backend", fake.backend]);
   await waitFor(() => first.screen().includes("> "), "the prompt");
@@ -281,7 +314,7 @@ test.skipIf(process.platform === "win32")("a replay that lost an update does not
 test("a command cannot redraw the question about it, and a question nobody can answer is a no that a script sees", async () => {
   const command = "echo one\n\u001b[1A\u001b[2Kecho two";
   const { code, stdout, stderr } = await monad(["run", "--backend", fake.backend, "-p", `shell ${command}`]);
-  expect(stdout).toContain("permission requested: echo one\n    \\u{1b}[1A\\u{1b}[2Kecho two\n  tool: shell\n");
+  expect(stdout).toContain("permission requested: echo one\n    | \\u{1b}[1A\\u{1b}[2Kecho two\n  tool: shell\n");
   expect(stdout).not.toContain("\u001b");
   // The turn goes on: the model is told, and answers.
   expect(stdout).toContain("result: Nobody could answer the permission request, so it was cancelled; the call did not run.\n");
