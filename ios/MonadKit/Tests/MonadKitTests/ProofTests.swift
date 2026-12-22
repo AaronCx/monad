@@ -947,6 +947,19 @@ extension StreamSealer {
         #expect(events.map(\.id) == [nil, "7", "7"] && events.map(\.data) == ["{}", "Gr\u{FC}\u{DF}e", "x"])
     }
 
+    /// Each has the length of the right words, so that what is sealed stands where it belongs. In the shared examples it does not.
+    @Test(arguments: ["id: 1\n", ": abcd", "Data: ", "data:\t"]) func aSealedEventBeginsWithDataAndOneSpace(words: String) throws {
+        var (request, first, sealer) = try ends()
+        let event = try sealer.sent(Data("data: x\n\n".utf8))
+        let right = StreamOpener(request)
+        right.append(first + event)
+        #expect(try right.next() == Data("data: x\n\n".utf8))
+        let opener = StreamOpener(request)
+        opener.append(first + Data(words.utf8) + event.dropFirst(6))
+        for _ in 0..<2 { #expect(throws: StreamOpener.Ended()) { try opener.next() } }
+        #expect(!opener.isProven)
+    }
+
     @Test func onlyTheComputerThatWasAskedBeginsAStream() throws {
         var (request, first, sealer) = try ends()
         let event = try sealer.sent("id: 1\n\n")
