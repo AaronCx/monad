@@ -468,9 +468,10 @@ has the rules, "Proof on both sides".
 
 The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
 message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
-step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (in fix
-mode, a signed act). A waiting message is judged again as it starts: never unsigned in fix mode, never where the
-phone may no longer write (the daemon's gate holds the queue), never from a revoked device (taken back). The
+step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (where
+messages are signed, a signed act). A waiting message is judged again as it starts: never unsigned where messages are
+signed (fix mode, and a picked folder that is no repository), never where the phone may no longer write (the daemon's
+gate holds the queue), never from a revoked device (taken back). The
 model and effort a session keeps are set on its vendor after every start and wake, and again before every prompt
 where the vendor or a person changed them, through ACP's `session/set_config_option`, and a value it does not offer stops
 the start. `SessionManager.setOptions` changes them for the next prompt, a waiting message's included, with one
