@@ -294,11 +294,13 @@ private struct CardSubject: View, Equatable {
         #endif
         VStack(alignment: .leading, spacing: Look.Gap.small) {
             if let command = card.command { ExactLines(lines: Exact.lines(command)) }
+            // The computer adds to it what stands nowhere else: where a link leads, arguments, whose tool it is. Nothing tells
+            // that from the words of the agent, so all of it is exact.
             if card.command == nil, card.changes == nil {
                 ExactLines(lines: Exact.lines(card.title))
                 if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
             } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
-                Text(verbatim: Exact.quoted(Exact.oneLine(card.title))).font(.fact).foregroundStyle(Look.quiet)
+                ExactText(card.title, before: "\u{201C}", after: "\u{201D}").font(.fact).foregroundStyle(Look.quiet)
             }
             // By place and not by path: one file can be changed in several places.
             ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in

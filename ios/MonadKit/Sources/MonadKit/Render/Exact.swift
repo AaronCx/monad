@@ -119,14 +119,6 @@ public enum Exact {
         return quoted(String(prose))
     }
 
-    /// The words of an agent beside lines of the app. With line breaks, tabs or many blanks a part of them could begin a row of
-    /// its own and pass for such a line, so these are written out. One blank after each word stays.
-    public static func oneLine(_ text: String) -> String {
-        [("\n", #"\u{A}"#), ("\t", #"\u{9}"#), ("  ", #" \u{20}"#)].reduce(shown(text)) { text, sign in
-            text.replacingOccurrences(of: sign.0, with: sign.1, options: .literal)
-        }
-    }
-
     public static func shown(_ text: String) -> String {
         var out = ""
         var line = ""

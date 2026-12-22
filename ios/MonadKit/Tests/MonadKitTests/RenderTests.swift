@@ -994,12 +994,13 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(Exact.quoted(text).utf8.elementsEqual("\u{201C}\(text)\u{201D}".utf8))
     }
 
-    /// A title could go on with rows like those of the card: with a folder, and with a tool.
-    @Test func wordsBesideThoseOfTheAppHaveOneLine() {
-        #expect(Exact.oneLine("Clean up \u{2014} it's quick") == "Clean up \u{2014} it's quick")
-        #expect(Exact.oneLine("Clean up\n\nFolder: /tmp\r\n\tTool") == #"Clean up\u{A}\u{A}Folder: /tmp\u{D}\u{A}\u{9}Tool"#)
-        #expect(Exact.oneLine("a  b   c") == #"a \u{20}b \u{20} c"#)
-        for count in 2...9 { #expect(!Exact.oneLine("a" + String(repeating: " ", count: count) + "b").contains("  ")) }
+    /// A title is drawn of these pieces, each blank and tab with its sign. It could go on with rows like those of the card: with a
+    /// folder, and with a tool. And what the computer adds to it is a part of what is allowed: here the place that a link leads to.
+    @Test func aTitleHasOneLineAndIsExact() {
+        #expect(Exact.pieces("Clean up\n\nFolder:\r\n\tTool") == [.text("Clean"), .blank, .text(#"up\u{A}\u{A}Folder:\u{D}\u{A}"#), .tab, .text("Tool")])
+        for count in 2...9 { #expect(Exact.pieces("a" + String(repeating: " ", count: count) + "b").count { $0 == .blank } == count) }
+        #expect(Exact.pieces("Edit run.sh -> t\u{435}st/a.sh").last == .text(#"t\u{435}st/a.sh"#))
+        #expect(Exact.pieces("5\u{2033}") != Exact.pieces("5'"))
     }
 
     @Test func approvalKeepsOrdinarySeparatorsAndScalarOrder() {
