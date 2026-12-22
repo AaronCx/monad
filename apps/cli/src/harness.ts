@@ -1,0 +1,75 @@
+import { type HarnessEntry, ListHarnessesResponseSchema } from "@aaroncx/protocol";
+import { claudeLoginCommand } from "./client.ts";
+import { authHeaders, type DaemonHandle, ensureDaemon } from "./daemon.ts";
+import { displayText } from "./render.ts";
+import { processTerminal, type Terminal } from "./terminal.ts";
+
+/**
+ * `monad harness`: what sessions can run on here (decision record 0016). It is the list that a paired phone gets, after
+ * a new look, with what no phone is told: the paths and commands to put right what is missing.
+ */
+
+/** monadd gives a vendor's program 30 s to answer, and then some to end. */
+const REQUEST_TIMEOUT_MS = 60_000;
+
+async function harnessesOf(handle: DaemonHandle): Promise<HarnessEntry[]> {
+  const response = await fetch(`${handle.url}/v1/harness`, {
+    headers: authHeaders(handle.token),
+    redirect: "manual",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  const parsed = ListHarnessesResponseSchema.safeParse(await response.json().catch(() => undefined));
+  if (response.status === 404) {
+    throw new Error("the running monadd has no list of harnesses: it is older than this monad. Run monad daemon stop, then try again.");
+  }
+  if (!response.ok || !parsed.success) {
+    throw new Error(`/v1/harness answered HTTP ${response.status}`);
+  }
+  return parsed.data.backends;
+}
+
+const nameOf = (entry: HarnessEntry) => displayText(entry.harness?.name ?? entry.name);
+
+/** What the person at this computer can do about an entry that is not ready. */
+function reasonOf(entry: HarnessEntry): string | undefined {
+  if (entry.state === "ready") {
+    return undefined;
+  }
+  if (entry.state === "not_signed_in" && entry.harness?.id === "claude-code") {
+    return `${nameOf(entry)} is not signed in. Run this in your terminal:\n  ${claudeLoginCommand()}`;
+  }
+  if (entry.state === "unknown") {
+    return `${nameOf(entry)} did not say whether it is signed in. A session can still be started.`;
+  }
+  return `${nameOf(entry)}: ${displayText(entry.detail ?? entry.hint ?? "no reason given")}`;
+}
+
+export function harnessText(entries: HarnessEntry[]): string {
+  const rows = [
+    ["HARNESS", "BACKEND", "STATE", "VERSION"],
+    ...entries.map((entry) => [nameOf(entry), displayText(entry.id), entry.state.replaceAll("_", " "), displayText(entry.version ?? "")]),
+  ];
+  const widths = [0, 1, 2, 3].map((column) => Math.max(...rows.map((row) => Array.from(row[column] ?? "").length)));
+  const table = rows.map((row) =>
+    row
+      .map((cell, column) => cell + " ".repeat((widths[column] ?? 0) - Array.from(cell).length))
+      .join("  ")
+      .trimEnd(),
+  );
+  // Models behind the same server have the same reason.
+  const reasons = [...new Set(entries.flatMap((entry) => reasonOf(entry) ?? []))];
+  return `${[...table, ...(reasons.length > 0 ? ["", ...reasons] : [])].join("\n")}\n`;
+}
+
+export async function cmdHarness(argv: string[], terminal: Terminal = processTerminal()): Promise<number> {
+  const [first] = argv;
+  if (first === "--help" || first === "-h" || first === "help") {
+    terminal.write("Usage: monad harness\n\nWhat sessions can run on here, how it stands, and what to do where something is missing.\n");
+    return 0;
+  }
+  if (first !== undefined) {
+    throw new Error("monad harness takes no arguments");
+  }
+  terminal.write(harnessText(await harnessesOf(await ensureDaemon())));
+  return 0;
+}
