@@ -659,6 +659,7 @@ describe("what a failed turn says", () => {
     ["Anthropic, the tier's limit", 429, claude("rate_limit_error", "Your organization has crossed its threshold.", { details: { error_code: "enforced_spend_limit_reached" } }), NO_MONEY],
     ["Anthropic, length", 400, claude("invalid_request_error", "prompt is too long: 208310 tokens > 200000 maximum"), TOO_LONG],
     ["Anthropic, size", 413, claude("request_too_large", "Request exceeds the maximum allowed number of bytes."), TOO_LONG],
+    ["a proxy before it, size", 413, gpt(null, "Request Entity Too Large"), TOO_LONG],
     ["OpenAI, a key", 401, gpt("invalid_api_key", `Incorrect API key provided: ${SECRET}. You can find your API key at https://platform.openai.com/account/api-keys.`), NO_KEY],
     ["OpenAI, a country", 403, gpt("unsupported_country_region_territory", "Country, region, or territory not supported"), NOT_ALLOWED],
     ["OpenAI, quota", 429, gpt("insufficient_quota", "You exceeded your current quota, please check your plan and billing details.", "insufficient_quota"), NO_MONEY],
