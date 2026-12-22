@@ -1,5 +1,5 @@
-import { appConfigPath, ensureAppConfig, readAppConfig, writeAppConfig } from "@aaroncx/engine";
-import { APP_DEFAULT_PORT, AppAddressSchema } from "@aaroncx/protocol";
+import { appConfigPath, readAppConfig, saveAppAddress, writeAppConfig } from "@aaroncx/engine";
+import { APP_DEFAULT_PORT, TailnetAddressSchema } from "@aaroncx/protocol";
 import { pidAlive, readDaemonInfo } from "./daemon.ts";
 import {
   ADMIN_DNS_PAGE,
@@ -136,8 +136,10 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
     return 1;
   }
   const address = `https://${state.dnsName}:${SERVE_PORT}`;
-  if (!AppAddressSchema.safeParse(address).success) {
-    say(`${address} cannot be monad's address for phones.`);
+  if (!TailnetAddressSchema.safeParse(address).success) {
+    say(
+      `${address} cannot be monad's address for phones. They take only a name that ends in .ts.net and has no part that begins with xn--; give this machine such a one in Tailscale, then run this again.`,
+    );
     return 1;
   }
   const config = await serveConfig(tailscale);
@@ -194,8 +196,7 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
     say(`tailscale serve already publishes port ${SERVE_PORT} to ${target}.`);
   }
 
-  const saved = ensureAppConfig(deps.configPath);
-  writeAppConfig({ ...saved, address }, deps.configPath);
+  saveAppAddress(address, deps.configPath);
   say(`Saved ${address} as this computer's address for phones.`);
   if (deps.probe) {
     say("Checking that it answers. The first time, Tailscale gets the certificate now, which can take a minute.");

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
+import { ensureAppConfig, readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import { exposeDoor, parseExposeFlags, unexposeDoor } from "../src/expose.ts";
 import { findTailscale, funnelOn, parseStatus, portUse, shown, TAILSCALE_BIN_ENV } from "../src/tailscale.ts";
 import { FakeTerminal } from "./fixtures/fake-terminal.ts";
@@ -267,6 +267,33 @@ describe("monad device expose", () => {
     expect(readAppConfig(configPath)?.address).toBe(ADDRESS);
   });
 
+  test("puts its address in place of one that monad does not take any more, keeping the machine id and name", async () => {
+    mkdirSync(join(dir, "home"));
+    writeFileSync(configPath, JSON.stringify({ machineId: MACHINE, name: "Desk", address: "https://100.64.0.1:7443" }), { mode: 0o600 });
+    expect(() => readAppConfig(configPath)).toThrow("address");
+    expect((await expose(new FakeTerminal(), { yes: true })).code).toBe(0);
+    expect(readAppConfig(configPath)).toEqual({ machineId: MACHINE, name: "Desk", address: ADDRESS });
+  });
+
+  test("puts its address in place of one outside ts.net, which can be read and which no phone takes", async () => {
+    writeAppConfig({ machineId: MACHINE, name: "Desk", address: "https://monad-test.example:7443" }, configPath);
+    expect(readAppConfig(configPath)?.address).toBe("https://monad-test.example:7443");
+    expect((await expose(new FakeTerminal(), { yes: true })).code).toBe(0);
+    expect(readAppConfig(configPath)).toEqual({ machineId: MACHINE, name: "Desk", address: ADDRESS });
+  });
+
+  test("a name that no phone takes, outside ts.net or with a part that begins with xn--: says so before it publishes anything", async () => {
+    for (const name of ["monad-test.example", "ts.net.example", "xn--bcher-kva.example.ts.net"]) {
+      status({ Self: { DNSName: `${name}.` }, CertDomains: [name] });
+      const terminal = new FakeTerminal();
+      expect({ name, code: (await expose(terminal, { yes: true })).code }).toEqual({ name, code: 1 });
+      expect(terminal.output).toContain(`https://${name}:7443 cannot be monad's address for phones.`);
+      expect(terminal.output).toContain("a name that ends in .ts.net");
+    }
+    expect(changes()).toEqual([]);
+    expect(existsSync(configPath)).toBe(false);
+  });
+
   test("when tailscale serve fails, nothing is saved", async () => {
     writeFileSync(join(dir, "serve-fails"), "");
     const terminal = new FakeTerminal({ answers: ["y"] });
@@ -324,5 +351,26 @@ describe("monad device unexpose", () => {
     const nothing = new FakeTerminal();
     expect(await unexposeDoor({ tailscale, terminal: nothing, configPath })).toBe(0);
     expect(nothing.output).toContain("monad's door was not published.");
+  });
+
+  test("removes an address outside ts.net like any other", async () => {
+    writeAppConfig({ machineId: MACHINE, address: "https://monad-test.example:7443" }, configPath);
+    const terminal = new FakeTerminal();
+    expect(await unexposeDoor({ tailscale, terminal, configPath })).toBe(0);
+    expect(terminal.output).toContain("Removed the address");
+    expect(readAppConfig(configPath)).toEqual({ machineId: MACHINE });
+  });
+
+  test("with an address that monad does not take, it and pair --name change nothing and say in a sentence what puts it right", async () => {
+    serve(OURS);
+    mkdirSync(join(dir, "home"));
+    const saved = JSON.stringify({ machineId: MACHINE, address: "https://100.64.0.1:7443" });
+    writeFileSync(configPath, saved, { mode: 0o600 });
+    const sentence = `the address for phones in ${configPath} is not one that monad takes; run monad device expose, which writes a new one, or take "address" out of that file`;
+    await expect(unexposeDoor({ tailscale, terminal: new FakeTerminal(), configPath })).rejects.toThrow(new Error(sentence));
+    // pair needs a real terminal, so here it is only the read that --name begins with.
+    expect(() => ensureAppConfig(configPath)).toThrow(new Error(sentence));
+    expect(changes()).toEqual([]);
+    expect(readFileSync(configPath, "utf8")).toBe(saved);
   });
 });

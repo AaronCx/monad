@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   RequestPermissionRequest,
@@ -14,12 +14,13 @@ import {
   type NativeTool,
   offeredTools,
 } from "../../src/native/tools/index.ts";
-import { cleanUp, makeSession, NEVER, SECRET } from "./helpers.ts";
+import { cleanUp, makeSession, NEVER, SECRET, WINDOWS } from "./helpers.ts";
 
 afterEach(cleanUp);
 
 const SESSION_ID = "0193f0c0-0000-7000-8000-00000000a71e";
 const tool = (name: string) => NATIVE_TOOLS.get(name) as NativeTool<any>;
+const LOST = "monad cannot tell where this session's folder is, so the call did not run.";
 const selected = (optionId: string): RequestPermissionResponse => ({ outcome: { outcome: "selected", optionId } });
 
 type Answer = (params: RequestPermissionRequest, signal?: AbortSignal) => Promise<RequestPermissionResponse>;
@@ -270,6 +271,49 @@ describe("calls that do not run", () => {
     const outcome = await outlet.call(tool("shell"), { command: "echo x > a.txt" }, { ...made, cwd: odd }, NEVER);
     expect(outcome.ok).toBe(false);
     expect(existsSync(join(outside, "a.txt"))).toBe(false);
+  });
+
+  test("in a folder that is a loop of links, or a link to nothing: nobody is asked", async () => {
+    for (const leads of ["repo", "nowhere"]) {
+      const { ctx, cwd, root } = makeSession();
+      rmdirSync(cwd);
+      symlinkSync(join(root, leads), cwd, "junction");
+      const { outlet, log, asked } = record();
+      const args = { command: "echo x" };
+      expect(await outlet.call(tool("shell"), args, ctx, NEVER)).toEqual({ ok: false, text: LOST, input: args });
+      expect(asked()).toBe(0);
+      expect(log).toHaveLength(1);
+      expect(log[0]).toMatchObject({ status: "failed", title: "echo x", rawInput: args });
+    }
+  });
+
+  // Root reads past a closed folder, and Windows has no such mode.
+  test.skipIf(WINDOWS || process.getuid?.() === 0)("in a folder whose parent is closed: nobody is asked", async () => {
+    const { ctx, root } = makeSession();
+    const parent = join(root, "closed");
+    const cwd = join(parent, "repo");
+    mkdirSync(cwd, { recursive: true });
+    chmodSync(parent, 0o000);
+    try {
+      const { outlet, asked } = record();
+      const outcome = await outlet.call(tool("shell"), { command: "echo x" }, { ...ctx, cwd }, NEVER);
+      expect(outcome).toMatchObject({ ok: false, text: LOST });
+      expect(asked()).toBe(0);
+    } finally {
+      chmodSync(parent, 0o700);
+    }
+  });
+
+  test("the session's own folder is a loop of links by the time a command is approved", async () => {
+    const { ctx, cwd } = makeSession();
+    const { outlet } = record(async () => {
+      renameSync(cwd, `${cwd}-moved`);
+      symlinkSync(cwd, cwd, "junction");
+      return selected("allow-once");
+    });
+    const outcome = await outlet.call(tool("shell"), { command: "echo x > a.txt" }, ctx, NEVER);
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toContain("changed while it waited for permission");
   });
 
   test("a path that leads elsewhere by the time it is approved", async () => {

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { EventKind, SessionRecord } from "@aaroncx/protocol";
+import { ANSWER_MAX_BYTES, type EventKind, type SessionRecord } from "@aaroncx/protocol";
+import { MixedSessions } from "../src/mixed.ts";
 import { joinLog, PAGE_BYTES, PAGE_EVENTS, PAGE_HARD_FACTOR, type PagedEvent, readEventPage } from "../src/pages.ts";
 import { SessionStore } from "../src/store.ts";
 import {
@@ -337,4 +338,140 @@ describe("pages", () => {
       expect(Math.min(...times)).toBeLessThan(1000);
     }
   }, 60_000);
+});
+
+const MiB = 1024 * 1024;
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+/** The events with those left without a payload that no answer could hold. */
+function asSent(events: PagedEvent[]): PagedEvent[] {
+  return events.map((event) => {
+    const { payload, ...rest } = event;
+    return jsonBytes(event) > ANSWER_MAX_BYTES ? rest : { ...rest, payload };
+  });
+}
+
+describe("nothing over 32 MiB", () => {
+  test("a page of many large turns ends sooner and its cursor leaves out nothing", () => {
+    const store = openStore();
+    const id = newSession(store);
+    // 0.4 MiB as characters and 1.1 MiB as it is sent: two bytes for each letter, six for each control character.
+    const output = "\u00fc".repeat(300 * 1024) + "\u0001".repeat(85 * 1024);
+    for (let turn = 0; turn < 40; turn += 1) {
+      store.append(id, "prompt", prompt(id, `turn ${turn}`));
+      store.append(id, "update", toolCall(id, `c${turn}`));
+      store.append(id, "update", toolUpdate(id, `c${turn}`, output));
+      store.append(id, "turn_ended", { stopReason: "end_turn" });
+    }
+    const { pages, events } = allPages(store, id, 300);
+    expect(events).toEqual(wholeLog(store, id));
+    expect(pages).toHaveLength(2);
+    for (const [index, page] of pages.entries()) {
+      expect(jsonBytes(page)).toBeLessThanOrEqual(ANSWER_MAX_BYTES);
+      expect(page.isFirst).toBe(index === 0);
+      expect(page.startsInTurn).toBe(page.events[0]?.kind !== "prompt");
+    }
+    // It ends only where one more event would have been too much.
+    const [older, newer] = pages as [(typeof pages)[0], (typeof pages)[0]];
+    expect(jsonBytes({ ...newer, events: [older.events.at(-1), ...newer.events] })).toBeGreaterThan(ANSWER_MAX_BYTES);
+  });
+
+  test("an event that no page can hold goes without its payload, and takes no room from its turn", () => {
+    const store = openStore();
+    const id = newSession(store);
+    store.append(id, "prompt", prompt(id, "read the picture"));
+    store.append(id, "update", toolCall(id, "c1"));
+    for (let step = 0; step < 12; step += 1) {
+      store.append(id, "update", thought(id, "y".repeat(200 * 1024)));
+      store.append(id, "update", usage(id, step, 200_000));
+    }
+    const large = store.append(id, "update", toolUpdate(id, "c1", "x".repeat(33 * MiB)));
+    store.append(id, "update", chunk(id, "There it is."));
+    store.append(id, "turn_ended", { stopReason: "end_turn" });
+    const { pages, events } = allPages(store, id, 300);
+    expect(events).toEqual(asSent(wholeLog(store, id)));
+    expect(events.find(({ seq }) => seq === large.seq)).toEqual({ seq: large.seq, sessionId: id, ts: large.ts, kind: "update" });
+    // The end of a tool call without its payload still keeps the call whole, and with it more than 2 MB of its turn.
+    expect(pages.map((page) => [page.events.length, page.startsInTurn])).toEqual([
+      [1, false],
+      [28, true],
+    ]);
+  });
+
+  test("a message that is too large only once it is joined, or only once it is escaped, keeps its numbers", () => {
+    const store = openStore();
+    const id = newSession(store);
+    store.append(id, "prompt", prompt(id, "write a book"));
+    const pieces = Array.from({ length: 34 }, () => store.append(id, "update", chunk(id, "z".repeat(MiB))));
+    const control = store.append(id, "update", thought(id, "\u0001".repeat(6 * MiB)));
+    store.append(id, "turn_ended", { stopReason: "end_turn" });
+    const { events } = allPages(store, id, 300);
+    expect(events).toEqual(asSent(wholeLog(store, id)));
+    expect(events.slice(1, 3)).toEqual([
+      { seq: pieces.at(-1)?.seq as number, firstSeq: pieces[0]?.seq as number, sessionId: id, ts: pieces.at(-1)?.ts as string, kind: "update" },
+      { seq: control.seq, sessionId: id, ts: control.ts, kind: "update" },
+    ]);
+  });
+
+  test("large prompts one after another: each page starts at a prompt, or says that it does not", () => {
+    const store = openStore();
+    const id = newSession(store);
+    store.append(id, "prompt", prompt(id, "first"));
+    for (let step = 0; step < 10; step += 1) {
+      store.append(id, "update", toolCall(id, `c${step}`));
+      store.append(id, "update", toolUpdate(id, `c${step}`, "x".repeat(150 * 1024)));
+    }
+    store.append(id, "prompt", prompt(id, "p".repeat(31 * MiB)));
+    store.append(id, "prompt", prompt(id, "q".repeat(20 * MiB)));
+    const { pages, events } = allPages(store, id, 300);
+    expect(events).toEqual(wholeLog(store, id));
+    expect(pages.every((page) => jsonBytes(page) <= ANSWER_MAX_BYTES)).toBe(true);
+    // The second page has room for some of the turn before its prompt, and says that it starts inside it.
+    expect(pages.map(({ events: [first], startsInTurn }) => [first?.kind, startsInTurn])).toEqual([
+      ["prompt", false],
+      ["update", true],
+      ["prompt", false],
+    ]);
+  });
+
+  test("a page of a mixed session keeps to the limit, forwards and backwards", () => {
+    const dir = mkdtempSync(join(tmpdir(), "monad-pages-mixed-"));
+    dirs.push(dir);
+    const store = new SessionStore({ dbPath: join(dir, "mixed.db"), mixed: true });
+    stores.push(store);
+    const sessions = new MixedSessions(store, Object.assign(() => undefined, { list: () => [] }));
+    const { id } = sessions.start("phone");
+    for (let turn = 0; turn < 14; turn += 1) {
+      store.append(id, "prompt", prompt(id, turn === 9 ? "x".repeat(33 * MiB) : "\u0001".repeat(512 * 1024)));
+      store.append(id, "turn_ended", { stopReason: "end_turn" });
+    }
+    const whole = asSent(
+      store.replay(id).map(({ seq, sessionId, ts, kind, payload }) => ({ seq, sessionId, ts, kind, payload: kind === "session_created" ? { id } : payload })),
+    );
+    expect(whole.filter(({ payload }) => payload === undefined)).toHaveLength(1);
+
+    const back: PagedEvent[][] = [];
+    for (let before: number | undefined; ; ) {
+      const page = sessions.appEvents(id, "phone", before);
+      expect(jsonBytes(page)).toBeLessThanOrEqual(ANSWER_MAX_BYTES);
+      back.unshift(page.events);
+      before = page.before;
+      if (before === undefined) {
+        break;
+      }
+      expect(before).toBe(page.events[0]?.seq as number);
+    }
+    expect(back.flat()).toEqual(whole);
+
+    const on: PagedEvent[][] = [];
+    for (let after: number | undefined = 0; after !== undefined; ) {
+      const page = sessions.appEvents(id, "phone", undefined, after);
+      expect(jsonBytes(page)).toBeLessThanOrEqual(ANSWER_MAX_BYTES);
+      on.push(page.events);
+      after = page.nextAfter;
+    }
+    expect(on.flat()).toEqual(whole);
+    // 29 events, so one page if it were not for the 39 MiB in them.
+    expect([back.length, on.length]).toEqual([2, 2]);
+  });
 });

@@ -1,7 +1,7 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { isSuperseded, type LoggedEvent, type SessionManager, type SessionStore } from "@aaroncx/engine";
-import { type AppEvent, LOG_STREAM_EVENT, LOG_STREAM_LIVE, type LiveMark, type SessionId } from "@aaroncx/protocol";
-import { EventStream, type EventStreamDeps, frame } from "./stream.ts";
+import { ANSWER_MAX_BYTES, type AppEvent, LOG_STREAM_EVENT, LOG_STREAM_LIVE, type LiveMark, type SessionId } from "@aaroncx/protocol";
+import type { Reply } from "./reply.ts";
+import { type EventStream, type EventStreamDeps, frame } from "./stream.ts";
 
 /** Events read from the log per step while a stream catches up. */
 const BACKLOG_BATCH = 200;
@@ -10,6 +10,16 @@ const BACKLOG_BATCH = 200;
 export function appEvent(event: Pick<LoggedEvent, "seq" | "sessionId" | "ts" | "kind" | "payload">): AppEvent {
   const { seq, sessionId, ts, kind, payload } = event;
   return payload === undefined ? { seq, sessionId, ts, kind } : { seq, sessionId, ts, kind, payload };
+}
+
+/** An event as the stream sends it. One that is larger than the phone takes goes without its payload: its number is still there. */
+function eventFrame(event: AppEvent): string {
+  const text = frame(LOG_STREAM_EVENT, event, event.seq);
+  if (Buffer.byteLength(text) <= ANSWER_MAX_BYTES) {
+    return text;
+  }
+  const { payload: _payload, ...rest } = event;
+  return frame(LOG_STREAM_EVENT, rest, event.seq);
 }
 
 /**
@@ -25,15 +35,14 @@ export function appEvent(event: Pick<LoggedEvent, "seq" | "sessionId" | "ts" | "
  * counts against the stream's limit.
  */
 export function openLogStream(
-  req: IncomingMessage,
-  res: ServerResponse,
+  reply: Reply,
   session: { manager: SessionManager; store: SessionStore; id: SessionId; after: number },
   deps: EventStreamDeps,
 ): EventStream {
   const { manager, store, id, after } = session;
-  const stream = new EventStream(req, res, deps);
+  const stream = reply.stream(deps);
   stream.hold();
-  const watch = manager.watch(id, after, (event) => stream.send(frame(LOG_STREAM_EVENT, appEvent(event), event.seq)));
+  const watch = manager.watch(id, after, (event) => stream.send(eventFrame(appEvent(event))));
   // In the same step as the watch, so that it says what is superseded among exactly the events up to `through`.
   const summary = store.summaryOf(id);
   stream.onEnd(() => watch.close());
@@ -47,7 +56,7 @@ export function openLogStream(
         if (!(await stream.room())) {
           return;
         }
-        stream.sendAhead(frame(LOG_STREAM_EVENT, appEvent(event), event.seq));
+        stream.sendAhead(eventFrame(appEvent(event)));
       }
       // room() answers at once while the connection has room, so a phone that reads fast would hold monadd's
       // loop for the whole backlog: other sessions and other phones get it between two batches.

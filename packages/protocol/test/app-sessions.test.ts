@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test";
 import {
   AppEventSchema,
   AppSearchHitSchema,
+  AppSearchRequestSchema,
   AppUpdateSessionRequestSchema,
   EventPageSchema,
   EventsQuerySchema,
   LiveMarkSchema,
-  SearchQuerySchema,
   SearchResponseSchema,
   SessionGoneSchema,
   SessionPageSchema,
@@ -150,7 +150,7 @@ describe("the shapes of milestone 3a, as the phone reads them", () => {
   });
 });
 
-describe("the queries", () => {
+describe("the queries, and two bodies", () => {
   test("of the list", () => {
     expect(SessionsQuerySchema.parse({})).toEqual({});
     expect(SessionsQuerySchema.parse({ cursor: "abc", limit: "100", archived: "true" })).toEqual({
@@ -185,10 +185,12 @@ describe("the queries", () => {
     }
   });
 
-  test("of the search, and the marks", () => {
-    expect(SearchQuerySchema.parse({ q: "build fail", limit: "30" })).toEqual({ q: "build fail", limit: 30 });
-    expect(SearchQuerySchema.safeParse({ limit: "3" }).success).toBe(false);
-    expect(SearchQuerySchema.safeParse({ q: "x".repeat(4097) }).success).toBe(false);
+  test("the search, and the marks", () => {
+    expect(AppSearchRequestSchema.parse({ q: "build fail", limit: 30 })).toEqual({ q: "build fail", limit: 30 });
+    expect(AppSearchRequestSchema.parse({ q: "x".repeat(4096) }).limit).toBeUndefined();
+    for (const refused of [{ limit: 3 }, { q: "x".repeat(4097) }, { q: "x", limit: "30" }, { q: "x", limit: 101 }, { q: "x", limit: 0 }, { q: "x", cwd: "/" }]) {
+      expect({ refused, ok: AppSearchRequestSchema.safeParse(refused).success }).toEqual({ refused, ok: false });
+    }
     expect(AppUpdateSessionRequestSchema.parse({ title: null, pinned: true })).toEqual({ title: null, pinned: true });
     expect(AppUpdateSessionRequestSchema.parse({})).toEqual({});
     for (const refused of [{ title: "" }, { title: "   " }, { pinned: "yes" }, { archived: 1 }, { cwd: "/" }, { title: "x".repeat(201) }]) {

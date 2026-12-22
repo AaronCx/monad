@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { formatDeviceToken } from "@aaroncx/protocol";
-import { DeviceStore, hashDeviceToken, mintDeviceToken } from "../src/devices.ts";
+import { publicKeyOf } from "@aaroncx/protocol";
+import { DeviceStore } from "../src/devices.ts";
 import { SessionStore } from "../src/store.ts";
 
 let dirs: string[] = [];
@@ -34,12 +35,23 @@ afterEach(() => {
 });
 
 const PUBLIC_KEY = "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI";
+const REQUEST_KEY = publicKeyOf(generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey);
+const MACHINE_KEYS = "a".repeat(64);
+const OTHER_MACHINE_KEYS = "b".repeat(64);
 
-function pair(store: DeviceStore, name = "Test phone") {
-  const id = Bun.randomUUIDv7();
-  const { token, tokenHash } = mintDeviceToken(id);
-  const device = store.add({ id, name, keyKind: "secure-enclave", publicKey: PUBLIC_KEY, login: "owner@example.com", tokenHash });
-  return { id, token, device };
+/** A phone paired with the proof on both sides: two keys and its pairing's id. */
+function pair(store: DeviceStore, name = "Test phone", machineKeys = MACHINE_KEYS) {
+  const ids = { id: Bun.randomUUIDv7(), pairingId: crypto.randomUUID() };
+  const device = store.add({
+    ...ids,
+    name,
+    keyKind: "secure-enclave",
+    publicKey: PUBLIC_KEY,
+    login: "owner@example.com",
+    requestKey: REQUEST_KEY,
+    machineKeys,
+  });
+  return { ...ids, device };
 }
 
 describe("DeviceStore", () => {
@@ -48,66 +60,39 @@ describe("DeviceStore", () => {
     expect(db.query("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
   });
 
-  test("a minted token opens its device and nothing else", () => {
+  test("a request finds its device by the device's id, and nobody by another one", () => {
     const store = openDevices();
-    const first = pair(store, "First");
+    const { id, device } = pair(store, "First");
     const second = pair(store, "Second");
-    expect(store.authenticate(first.token)?.id).toBe(first.id);
-    expect(store.authenticate(second.token)?.id).toBe(second.id);
-    expect(first.device).toMatchObject({ name: "First", keyKind: "secure-enclave", login: "owner@example.com" });
+    expect(device).toMatchObject({ name: "First", keyKind: "secure-enclave", login: "owner@example.com" });
+    expect(store.byRequestId(id)).toMatchObject({ id, publicKey: PUBLIC_KEY, requestKey: REQUEST_KEY, machineKeys: MACHINE_KEYS });
+    expect(store.byRequestId(second.id)?.name).toBe("Second");
+    expect(store.byRequestId(Bun.randomUUIDv7())).toBeUndefined();
+    expect(store.byRequestId("")).toBeUndefined();
   });
 
-  test("only the request authenticated with the current token survives a second handle's replacement", () => {
-    const path = tempDbPath();
-    const store = openDevices(path);
-    const other = openDevices(path);
-    const { id, token, device } = pair(store);
-    const first = store.authenticate(token)!;
-    expect(store.stillAuthenticated(first)).toBe(true);
-    expect(store.stillAuthenticated(device)).toBe(false);
-    expect(store.stillAuthenticated({ ...first })).toBe(false);
-    expect(JSON.stringify(first).includes(hashDeviceToken(token))).toBe(false);
-    const next = mintDeviceToken(id);
-    expect(other.replaceToken(id, next.tokenHash)).toBe(true);
-    expect(store.isActive(id)).toBe(true);
-    expect(store.stillAuthenticated(first)).toBe(false);
-    const current = store.authenticate(next.token)!;
-    expect(store.stillAuthenticated(current)).toBe(true);
-    other.revoke(id, "computer");
-    expect(store.stillAuthenticated(current)).toBe(false);
+  test("the pairing's id stands for its device until that is revoked, also after monadd started again", () => {
+    const dbPath = tempDbPath();
+    const first = openDevices(dbPath);
+    const { id, pairingId } = pair(first);
+    pair(first, "Another");
+    const store = openDevices(dbPath);
+    expect(store.byRequestId(pairingId)?.id).toBe(id);
+    store.revoke(id, "computer");
+    expect(store.byRequestId(pairingId)).toBeUndefined();
+    expect(store.byRequestId(id)?.revokedAt).toBeDefined();
   });
 
-  test("unknown, malformed, wrong and revoked tokens all read as nothing", () => {
-    const store = openDevices();
-    const { id, token } = pair(store);
-    const wrongSecret = formatDeviceToken(id, new Uint8Array(32).fill(9));
-    const unknownDevice = formatDeviceToken(Bun.randomUUIDv7(), new Uint8Array(32).fill(9));
-    for (const bad of [wrongSecret, unknownDevice, "", "Bearer x", token.slice(0, -1), `${token}x`, token.toUpperCase()]) {
-      expect(store.authenticate(bad)).toBeUndefined();
-    }
-    expect(store.revoke(id, "computer")?.revokedBy).toBe("computer");
-    expect(store.authenticate(token)).toBeUndefined();
-    expect(store.isActive(id)).toBe(false);
-  });
-
-  test("stores the token's SHA-256 only, and forgets even that at revocation", () => {
+  test("a request that is still being answered sees a revocation, by another program too", () => {
     const dbPath = tempDbPath();
     const store = openDevices(dbPath);
-    const { id, token } = pair(store);
-    const secretPart = token.split("_").slice(2).join("_");
-    const file = () => readFileSync(dbPath).toString("latin1") + readFileSync(`${dbPath}-wal`).toString("latin1");
-    expect(file()).toContain(hashDeviceToken(token));
-    expect(file()).not.toContain(secretPart);
-    store.revoke(id, "self");
-    expect(store.get(id)?.revokedBy).toBe("self");
-    const other = openDevices(dbPath); // A second handle reads the same file.
-    expect(other.get(id)?.revokedAt).toBeDefined();
-    // The row itself: the hash is gone, not only ignored.
-    const db = new Database(dbPath, { readonly: true });
-    closers.push(() => db.close());
-    expect(db.query<{ token_hash: string }, [string]>("SELECT token_hash FROM app_devices WHERE id = ?").get(id)).toEqual({
-      token_hash: "",
-    });
+    const { id } = pair(store);
+    const device = store.byRequestId(id)!;
+    expect(store.stillActive(device)).toBe(true);
+    openDevices(dbPath).revoke(id, "computer");
+    expect(store.stillActive(device)).toBe(false);
+    expect(store.stillActive(store.byRequestId(id)!)).toBe(false);
+    expect(store.isActive(id)).toBe(false);
   });
 
   test("revoking twice or an unknown device changes nothing", () => {
@@ -119,15 +104,30 @@ describe("DeviceStore", () => {
     expect(store.revoke(Bun.randomUUIDv7(), "computer")).toBeUndefined();
   });
 
-  test("a replaced token ends the old one, and a revoked device gets none", () => {
+  test("a revoked device keeps both public keys until the machine's keys change", () => {
     const store = openDevices();
-    const { id, token } = pair(store);
-    const next = mintDeviceToken(id);
-    expect(store.replaceToken(id, next.tokenHash)).toBe(true);
-    expect(store.authenticate(token)).toBeUndefined();
-    expect(store.authenticate(next.token)?.id).toBe(id);
-    store.revoke(id, "computer");
-    expect(store.replaceToken(id, mintDeviceToken(id).tokenHash)).toBe(false);
+    const { id } = pair(store);
+    store.revoke(id, "self");
+    expect(store.byRequestId(id)).toMatchObject({ publicKey: PUBLIC_KEY, requestKey: REQUEST_KEY, revokedBy: "self" });
+    expect(store.forgetOtherKeys(MACHINE_KEYS)).toEqual([]);
+    expect(store.byRequestId(id)).toMatchObject({ publicKey: PUBLIC_KEY, requestKey: REQUEST_KEY });
+    expect(store.forgetOtherKeys(OTHER_MACHINE_KEYS)).toEqual([]);
+    expect(store.byRequestId(id)).toBeUndefined();
+    expect(store.get(id)).toMatchObject({ publicKey: "", revokedBy: "self" });
+    expect(store.get(id)?.requestKey).toBeUndefined();
+  });
+
+  test("new keys of the machine revoke every device that knows others, and tell which", () => {
+    const store = openDevices();
+    const now = new Date("2026-12-22T10:00:00.000Z");
+    const old = pair(store, "Old");
+    const current = pair(store, "Current", OTHER_MACHINE_KEYS);
+    expect(store.forgetOtherKeys(OTHER_MACHINE_KEYS, now).map(({ name }) => name)).toEqual(["Old"]);
+    expect(store.get(old.id)).toMatchObject({ publicKey: "", revokedAt: now.toISOString(), revokedBy: "computer" });
+    expect(store.byRequestId(old.id)).toBeUndefined();
+    expect(store.active().map(({ id }) => id)).toEqual([current.id]);
+    expect(store.byRequestId(current.id)).toMatchObject({ publicKey: PUBLIC_KEY, requestKey: REQUEST_KEY });
+    expect(store.forgetOtherKeys(OTHER_MACHINE_KEYS)).toEqual([]);
   });
 
   test("lists and counts only the devices paired now", () => {
@@ -152,7 +152,7 @@ describe("DeviceStore", () => {
     expect(store.get(id)?.lastSeenAt).toBe(later.toISOString());
   });
 
-  test("keeps an audit, oldest first", () => {
+  test("keeps an audit, oldest first, and still reads what a monadd with tokens wrote", () => {
     const store = openDevices();
     store.audit("pairing_opened", { detail: { pairing: "p1" } });
     store.audit("token_issued", { deviceId: "d1" });
@@ -167,11 +167,85 @@ describe("DeviceStore", () => {
     const dbPath = tempDbPath();
     const sessions = new SessionStore({ dbPath });
     const devices = new DeviceStore({ dbPath });
-    const { token } = pair(devices);
+    const { id } = pair(devices);
     expect(sessions.list()).toEqual([]);
     devices.close();
     sessions.close();
     const again = openDevices(dbPath);
-    expect(again.authenticate(token)).toBeDefined();
+    expect(again.isActive(id)).toBe(true);
+  });
+});
+
+/** The table as monadd made it while phones had tokens, and how that one adds a phone. */
+const OLD_TABLE = `
+  CREATE TABLE IF NOT EXISTS app_devices (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    key_kind TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    login TEXT,
+    token_hash TEXT NOT NULL,
+    paired_at TEXT NOT NULL,
+    last_seen_at TEXT,
+    revoked_at TEXT,
+    revoked_by TEXT
+  );
+`;
+
+function pairWithToken(older: Database, name: string): string {
+  const id = Bun.randomUUIDv7();
+  older
+    .query(
+      `INSERT INTO app_devices (id, name, key_kind, public_key, login, token_hash, paired_at)
+         VALUES ($id, $name, 'secure-enclave', $publicKey, 'owner@example.com', $tokenHash, '2026-12-16T10:00:00.000Z')`,
+    )
+    .run({ id, name, publicKey: PUBLIC_KEY, tokenHash: "c".repeat(64) });
+  return id;
+}
+
+describe("DeviceStore on the file of a monadd whose phones had tokens", () => {
+  function openOlder(dbPath: string): Database {
+    const older = new Database(dbPath, { create: true, strict: true });
+    closers.push(() => older.close());
+    older.exec(OLD_TABLE);
+    return older;
+  }
+  const hashOf = (db: Database, id: string) => db.query("SELECT token_hash FROM app_devices WHERE id = ?").get(id);
+
+  test("a phone without a request key is revoked as the file opens, once, with a line in the audit", () => {
+    const dbPath = tempDbPath();
+    const older = openOlder(dbPath);
+    const id = pairWithToken(older, "Old phone");
+    const store = openDevices(dbPath);
+    const revoked = store.get(id);
+    expect(revoked).toMatchObject({ name: "Old phone", login: "owner@example.com", revokedBy: "computer", revokedAt: expect.any(String) });
+    expect(hashOf(older, id)).toEqual({ token_hash: "" });
+    expect(store.byRequestId(id)).toBeUndefined();
+    expect(store.activeCount()).toBe(0);
+    // Twice at once, and once more later: nothing is left to revoke.
+    const other = openDevices(dbPath);
+    const added = pair(store);
+    expect(openDevices(dbPath).get(id)).toEqual(revoked as NonNullable<typeof revoked>);
+    expect(store.auditLog()).toMatchObject([{ kind: "device_revoked", deviceId: id, detail: { name: "Old phone", reason: "it was paired with a token" } }]);
+    // The table has the new columns, and a phone that proves itself stays.
+    expect(other.byRequestId(added.id)?.requestKey).toBe(REQUEST_KEY);
+    expect(other.byRequestId(added.pairingId)?.id).toBe(added.id);
+  });
+
+  test("that monadd can use the new table, and finds no token in it to compare", () => {
+    const dbPath = tempDbPath();
+    const store = openDevices(dbPath);
+    const { id } = pair(store);
+    const older = openOlder(dbPath);
+    // It takes the empty hash for none, and refuses whatever token names the device.
+    expect(older.query("SELECT * FROM app_devices WHERE id = $id").get({ id })).toMatchObject({ id, token_hash: "", revoked_at: null });
+    // One that it pairs meanwhile proves nothing to the newer one, goes with other keys, and else at the next opening.
+    const token = pairWithToken(older, "By the older one");
+    expect(store.byRequestId(token)).toBeUndefined();
+    expect(openDevices(dbPath).active().map((device) => device.id)).toEqual([id]);
+    const another = pairWithToken(older, "Another one");
+    expect(store.forgetOtherKeys(MACHINE_KEYS).map(({ name }) => name)).toEqual(["Another one"]);
+    expect(store.get(another)).toMatchObject({ publicKey: "", revokedBy: "computer" });
+    expect(store.active().map((device) => device.id)).toEqual([id]);
   });
 });

@@ -1,25 +1,30 @@
+import type { Socket } from "node:net";
+import { LAST_READ_MS } from "./http.ts";
+
+/** Why a connection ends: its device was revoked, or the door closes for everybody. */
+export type EndReason = "revoked" | "closed";
+type End = (why: EndReason) => void;
+
 /**
- * What each device has open right now: requests between their token check and their answer, and event
- * streams. Revoking a device ends all of them at once (decision record 0014); monadd cannot see a phone go
- * away, because its connection ends at `tailscale serve` on this same computer, so nothing else would.
+ * What each device has open right now: requests from their proof on to their answer, and event streams. A pairing's
+ * requests are here under its id. Revoking a device ends all of them at once (decision record 0014), and a moment later
+ * the connections that they came on; monadd cannot see a phone go away, because its connection ends at `tailscale serve`
+ * on this same computer, so nothing else would.
  */
 export class DeviceConnections {
-  private readonly byDevice = new Map<string, Set<() => void>>();
+  private readonly byDevice = new Map<string, Set<End>>();
+  /** Whose request each connection had last. Bun has one object for a connection, however many requests come on it. */
+  private readonly lastAskers = new Map<Socket, string>();
 
-  /**
-   * Registers how to end one connection; returns how to forget it. With `cap`, a device that already holds
-   * that many loses its oldest first: a phone that reconnects leaves half-open ones behind.
-   */
-  track(deviceId: string, end: () => void, cap?: number): () => void {
+  /** `lastReadMs` is for tests. */
+  constructor(private readonly lastReadMs = LAST_READ_MS) {}
+
+  /** Registers how to end one connection; returns how to forget it. */
+  track(deviceId: string, end: End): () => void {
     let ends = this.byDevice.get(deviceId);
     if (!ends) {
       ends = new Set();
       this.byDevice.set(deviceId, ends);
-    }
-    while (cap !== undefined && ends.size >= cap) {
-      const oldest = ends.values().next().value as () => void;
-      ends.delete(oldest);
-      oldest();
     }
     ends.add(end);
     return () => {
@@ -31,18 +36,52 @@ export class DeviceConnections {
     };
   }
 
-  endDevice(deviceId: string): void {
-    const ends = this.byDevice.get(deviceId);
-    this.byDevice.delete(deviceId);
-    for (const end of ends ?? []) {
-      end();
+  /**
+   * The last request on this connection is one of `deviceId`, whose proof fits. That stays so behind its answer: Bun calls
+   * an answer finished when the system's buffers took it, also when its phone reads nothing, so a revocation has to find
+   * a connection too that seems to carry nothing.
+   */
+  remember(socket: Socket, deviceId: string): void {
+    this.lastAskers.set(socket, deviceId);
+    for (const kept of this.lastAskers.keys()) {
+      // Behind an answer Bun says nowhere that the other side went away. Its port is gone then (1.3.10 and 1.3.14).
+      if (kept.remotePort === undefined) {
+        this.lastAskers.delete(kept);
+      }
     }
   }
 
-  endAll(): void {
-    for (const deviceId of [...this.byDevice.keys()]) {
-      this.endDevice(deviceId);
+  /** No revocation closes this connection: a request came on it that can be anybody's, or it ends by itself. */
+  forget(socket: Socket): void {
+    this.lastAskers.delete(socket);
+  }
+
+  endDevice(deviceId: string, why: EndReason): void {
+    const ends = this.byDevice.get(deviceId);
+    this.byDevice.delete(deviceId);
+    for (const end of ends ?? []) {
+      end(why);
     }
+    if (why === "revoked") {
+      setTimeout(() => this.drop(deviceId), this.lastReadMs).unref?.();
+    }
+  }
+
+  /** Not one that another phone's request came on since: `tailscale serve` sends those of all down the same ones. */
+  private drop(deviceId: string): void {
+    for (const [socket, lastId] of this.lastAskers) {
+      if (lastId === deviceId) {
+        this.lastAskers.delete(socket);
+        socket.destroy();
+      }
+    }
+  }
+
+  endAll(why: EndReason): void {
+    for (const deviceId of [...this.byDevice.keys()]) {
+      this.endDevice(deviceId, why);
+    }
+    this.lastAskers.clear();
   }
 
   count(deviceId?: string): number {

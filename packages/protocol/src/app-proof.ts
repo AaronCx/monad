@@ -12,9 +12,9 @@ import {
 } from "node:crypto";
 import { z } from "zod";
 import {
+  AppAddressSchema,
   Base64Url32Schema,
   DeviceNameSchema,
-  FUNNEL_PORTS,
   fromBase64Url,
   KeyKindSchema,
   NonceSchema,
@@ -26,8 +26,8 @@ import { SEARCH_MAX, SEARCH_QUERY_MAX } from "./app-sessions.ts";
 
 /**
  * How a paired phone and monadd prove themselves to each other, and how both seal what they send (decision record
- * 0014, "Proof on both sides"). Only the bytes are here, with their vectors under "proof" in app-vectors.json: monadd
- * does not speak this yet. The approval key signs as before (appSignedText in app.ts).
+ * 0014, "Proof on both sides"). Only the bytes are here, with their vectors under "proof" in app-vectors.json. The
+ * approval key signs with appSignedText in app.ts.
  *
  * Every text is lines of printable ASCII joined with "\n", without a final one. No field can hold a line break, each
  * text has a fixed number of lines and a first line of its own, so no two inputs give the same bytes. Public keys are
@@ -70,8 +70,8 @@ export const REQUEST_NUMBERS_MAX = 4_096;
 export const STREAM_PROOF_EVENT = "proof";
 
 /**
- * What the proof adds to APP_ERROR_CODES once monadd speaks it: each is signed, and says that the request did not run by
- * then. Only device_revoked can also come when it did: to a request that was running as its device was revoked.
+ * The codes of APP_ERROR_CODES that came with the proof: each is signed, and says that the request did not run by then.
+ * Only device_revoked can also come when it did: to a request that was running as its device was revoked.
  */
 export const PROOF_ERRORS = {
   door_changed: { status: 409, message: "This computer opened its door again. Sign the request again." },
@@ -109,20 +109,8 @@ export const ProofSchema = bytesSchema(64);
 /** A SHA-256 as it is written everywhere in this contract. */
 const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, { error: "expected a SHA-256 as 64 hex digits in lower case" });
 
-/** One label of a host. An "xn--" label is refused: URL parsers decode it, and do not agree on which are right. */
-const LABEL = "(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
-/** The last label begins with a letter, or a parser takes the host for an IPv4 address and writes it another way. */
-const HOST = `(?:${LABEL}\\.)*(?=[a-z])${LABEL}`;
-const ADDRESS = new RegExp(`^https://(${HOST}):([1-9][0-9]{0,4})$`);
-
-/** The computer's public address in a link and in every text: narrower than AppAddressSchema, and one spelling of each. */
-export const ProofAddressSchema = z.string().refine(
-  (text) => {
-    const [, host = "", port = ""] = ADDRESS.exec(text) ?? [];
-    return host !== "" && host.length <= 253 && Number(port) <= 65_535 && !(FUNNEL_PORTS as readonly number[]).includes(Number(port));
-  },
-  { error: "expected https://<host>:<port>, with a port other than 443, 8443 and 10000" },
-);
+/** The computer's public address in a link and in every text: the one that app.json takes too, spelled in one way. */
+export const ProofAddressSchema = AppAddressSchema;
 
 /**
  * The address outside test mode, in app.json and in a link: its host ends in ".ts.net", with something before that dot.
@@ -258,7 +246,7 @@ function publicKeyObject(publicKey: string): KeyObject {
 }
 
 /** The public key that belongs to a private one, X9.63 uncompressed as base64url. */
-function publicKeyOf(privateKey: KeyObject): string {
+export function publicKeyOf(privateKey: KeyObject): string {
   const spki = createPublicKey(privateKey).export({ format: "der", type: "spki" });
   return toBase64Url(spki.subarray(SPKI_P256_PREFIX.length));
 }
@@ -661,7 +649,7 @@ export type ProofPairTokenRequest = z.infer<typeof ProofPairTokenRequestSchema>;
 /**
  * Its answer: "waiting" until the person typed the six digits; then "confirmed" with a nonce for the approval key, a new
  * one each time; and "paired" once a request with that key's signature made the device. The phone goes by "confirmed"
- * only after the computer's four digits were typed on it. There is no token any more.
+ * only after the computer's four digits were typed on it.
  */
 export const ProofPairTokenResponseSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("waiting") }),
@@ -670,7 +658,7 @@ export const ProofPairTokenResponseSchema = z.discriminatedUnion("status", [
 ]);
 export type ProofPairTokenResponse = z.infer<typeof ProofPairTokenResponseSchema>;
 
-/** Body of POST /app/v1/search, which replaces the GET: a path is not sealed, and a search is text. */
+/** Body of POST /app/v1/search. It is no GET, because a path is not sealed, and a search is text. */
 export const AppSearchRequestSchema = z.strictObject({
   q: z.string().max(SEARCH_QUERY_MAX),
   limit: z.int().min(1).max(SEARCH_MAX).optional(),

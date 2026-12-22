@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ConfirmPairingRequestSchema, type DeviceSummary, type ListDevicesResponse } from "@aaroncx/protocol";
+import { ConfirmPairingRequestSchema, type ConfirmPairingResponse, type DeviceSummary, type ListDevicesResponse } from "@aaroncx/protocol";
 import type { AppDoor, ControlAnswer } from "./door.ts";
 import { BodyError, readBody } from "./http.ts";
 import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./server.ts";
@@ -39,7 +39,8 @@ async function confirm(door: AppDoor, req: IncomingMessage, res: ServerResponse,
   }
   const outcome = door.pairings.confirm(id, parsed.data.digits);
   if (outcome.ok) {
-    send(res, { status: 200, body: outcome.status });
+    const body: ConfirmPairingResponse = { ...outcome.status, done: outcome.done };
+    send(res, { status: 200, body });
     return;
   }
   send(res, {

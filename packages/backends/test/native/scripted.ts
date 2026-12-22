@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -15,6 +15,7 @@ import {
   type NativeBackendOptions,
   type TurnStats,
 } from "../../src/native/index.ts";
+import { removeDir } from "../fixtures/remove-dir.ts";
 
 type Stream = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>["stream"];
 export type Part = Stream extends ReadableStream<infer P> ? P : never;
@@ -201,7 +202,7 @@ export async function cleanUpDaemons(): Promise<void> {
     store.close();
   }
   for (const { root } of all) {
-    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeDir(root);
   }
 }
 

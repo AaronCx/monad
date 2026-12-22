@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
-import { type DaemonInfo, type OpenPairingResponse, parsePairingLink, QueueSchema } from "@aaroncx/protocol";
+import { type DaemonInfo, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, QueueSchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
-import { type ServerSentEvent, SseParser, TestPhone } from "./fixtures/test-phone.ts";
+import { TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
@@ -92,54 +92,7 @@ async function boot(): Promise<void> {
 /** The same phone at the port of the monadd that runs now. */
 async function phoneNow(): Promise<TestPhone> {
   await waitFor(() => appPort() !== undefined, "the app listener");
-  const next = new TestPhone({ baseUrl: `http://127.0.0.1:${appPort()}`, name: phone.name, login: LOGIN });
-  Object.assign(next, { token: phone.token, deviceId: phone.deviceId, link: phone.link, privateKey: phone.privateKey, publicKey: phone.publicKey });
-  return next;
-}
-
-/**
- * A reader of a session's log as the phone reads it: each event once, by its number, and back by number when its
- * connection ends. Here Bun's HTTP client (node:http and fetch share its connections) sometimes loses the
- * stream's connection when a request of node:http goes out beside it on a connection that one used before; a
- * stream held by curl, or by fetch on a connection of its own, stays (measured on 1.3.10 and 1.3.14). 1.3.10
- * then sends the GET again and hands on both answers as one body; 1.3.14 ends the body.
- */
-function watch(from: TestPhone, id: string): { events: ServerSentEvent[]; close(): void } {
-  const events: ServerSentEvent[] = [];
-  let last = 0;
-  let closed = false;
-  const abort = new AbortController();
-  void (async () => {
-    while (!closed) {
-      try {
-        const response = await fetch(`${from.baseUrl.origin}/app/v1/sessions/${id}/events?after=${last}`, {
-          headers: { authorization: `Bearer ${from.token}`, accept: "text/event-stream", "tailscale-user-login": LOGIN },
-          signal: abort.signal,
-        });
-        const parser = new SseParser();
-        const reader = response.body?.getReader();
-        for (let chunk = await reader?.read(); chunk && !chunk.done; chunk = await reader?.read()) {
-          for (const event of parser.feed(chunk.value)) {
-            const seq = Number(event.id);
-            if (event.name !== "event" || seq > last) {
-              events.push(event);
-              last = event.name === "event" ? seq : last;
-            }
-          }
-        }
-      } catch {
-        // Closed by the test, or the connection went: back by number.
-      }
-      await Bun.sleep(20);
-    }
-  })();
-  return {
-    events,
-    close: () => {
-      closed = true;
-      abort.abort();
-    },
-  };
+  return phone.at(`http://127.0.0.1:${appPort()}`);
 }
 
 async function signedStart(from: TestPhone, body: unknown) {
@@ -169,15 +122,15 @@ beforeAll(async () => {
   writeAppConfig({ machineId: config?.machineId as string, address: ADDRESS }, join(home, "app.json"));
   const opened = (await (await pairing()).json()) as OpenPairingResponse;
   phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name: "Phone", login: LOGIN });
-  const link = parsePairingLink(opened.link);
-  expect((await phone.pair(link as NonNullable<typeof link>)).status).toBe(200);
+  expect((await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink)).status).toBe(200);
+  expect((await phone.collect()).json).toEqual({ status: "waiting" });
   const confirmed = await fetch(`http://127.0.0.1:${daemon.port}/v1/app/pairing/${opened.id}/confirm`, {
     method: "POST",
     headers,
     body: JSON.stringify({ digits: phone.digits() }),
   });
   expect(confirmed.status).toBe(200);
-  expect((await phone.collectToken()).json?.status).toBe("paired");
+  expect((await phone.collect()).json?.status).toBe("paired");
 }, 90_000);
 
 afterAll(async () => {
@@ -229,7 +182,7 @@ describe("writing to a real monadd", () => {
     expect(new Set(answers.map((answer) => `${answer.status} ${answer.json.id}`)).size).toBe(1);
     const id = answers[0]?.json.id as string;
     expect(answers[0]?.json).toMatchObject({ model: "opus", writable: true, project: { id: project.id } });
-    const watcher = watch(phone, id);
+    const watcher = await phone.openEvents(`/app/v1/sessions/${id}/events?after=0`);
     await waitFor(() => vendorCalls().some((call) => call.method === "session/prompt" && call.text === "hello"), "the first turn");
     const first = vendorCalls().filter((call) => call.method !== "start");
     expect(first.map((call) => [call.method, call.configId, call.value ?? call.model])).toEqual([

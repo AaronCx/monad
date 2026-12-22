@@ -9,7 +9,6 @@ import {
   MixedStartSchema,
   MixedTurnRequestSchema,
 } from "@aaroncx/protocol";
-import { sendError, sendJson } from "./http.ts";
 import { type AppRoute, parseBody, type RouteContext } from "./routes.ts";
 
 const PATH = "/app/v1/mixed";
@@ -30,7 +29,7 @@ function deviceOf(ctx: RouteContext): string {
 
 function verifiedDevice({ device, services: { devices } }: RouteContext): MixedDevice {
   if (!device) throw new MixedSessionError(404, "no device");
-  return { id: device.id, isCurrent: () => devices.stillAuthenticated(device) };
+  return { id: device.id, isCurrent: () => devices.stillActive(device) };
 }
 
 /** These routes are registered only on host opt-in and always use the authenticated device's scope. */
@@ -41,13 +40,13 @@ export function createAppMixedRoutes(
   const routes: AppRoute[] = [
     {
       method: "GET", path: `${PATH}/destinations`, auth: "device",
-      handle: ({ res }) => sendJson(res, 200, { destinations: list() }),
+      handle: ({ reply }) => reply.json(200, { destinations: list() }),
     },
     {
       method: "GET", path: PATH, auth: "device", query: MixedSessionsQuerySchema,
       handle: (ctx) => {
         const { before } = ctx.query as { before?: string };
-        sendJson(ctx.res, 200, open().appSessions(deviceOf(ctx), before));
+        ctx.reply.json(200, open().appSessions(deviceOf(ctx), before));
       },
     },
     {
@@ -59,14 +58,14 @@ export function createAppMixedRoutes(
         const deviceId = deviceOf(ctx);
         const { id } = open().start(deviceId, projectId);
         ctx.services.devices.audit("session_started", { deviceId, detail: { sessionId: id, mixed: true } });
-        sendJson(ctx.res, 201, { id, projectId });
+        ctx.reply.json(201, { id, projectId });
       },
     },
     {
       method: "GET", path: `${PATH}/:id`, params: SESSION, auth: "device", query: MixedEventsQuerySchema,
       handle: (ctx) => {
         const { before, after } = ctx.query as { before?: number; after?: number };
-        sendJson(ctx.res, 200, open().appEvents(ctx.params.id!, deviceOf(ctx), before, after));
+        ctx.reply.json(200, open().appEvents(ctx.params.id!, deviceOf(ctx), before, after));
       },
     },
     {
@@ -76,7 +75,7 @@ export function createAppMixedRoutes(
       handle: (ctx) => {
         const body = parseBody(ctx, MixedTurnRequestSchema);
         if (!body) return;
-        sendJson(ctx.res, 200, open().preview(ctx.params.id!, body, verifiedDevice(ctx)));
+        ctx.reply.json(200, open().preview(ctx.params.id!, body, verifiedDevice(ctx)));
       },
     },
     {
@@ -95,7 +94,7 @@ export function createAppMixedRoutes(
           sessions.cancelForDevice(sessionId, promptSeq, device.id);
           throw error;
         }
-        sendJson(ctx.res, 202, { promptSeq });
+        ctx.reply.json(202, { promptSeq });
       },
     },
     {
@@ -107,7 +106,7 @@ export function createAppMixedRoutes(
         const sessionId = ctx.params.id!;
         open().cancelForDevice(sessionId, body.promptSeq, deviceId);
         ctx.services.devices.audit("session_cancelled", { deviceId, detail: { sessionId, mixed: true, promptSeq: body.promptSeq } });
-        sendJson(ctx.res, 200, {});
+        ctx.reply.json(200, {});
       },
     },
   ];
@@ -118,10 +117,10 @@ export function createAppMixedRoutes(
         return route.handle(ctx);
       } catch (error) {
         if (error instanceof MixedProjectUnavailable) {
-          sendError(ctx.res, "project_unavailable");
+          ctx.reply.refuse("project_unavailable");
           return;
         }
-        sendError(ctx.res, error instanceof MixedSessionError ? STATUS[error.status] ?? "internal" : "internal");
+        ctx.reply.refuse(error instanceof MixedSessionError ? STATUS[error.status] ?? "internal" : "internal");
       }
     },
   }));

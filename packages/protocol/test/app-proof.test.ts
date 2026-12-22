@@ -9,7 +9,7 @@ import {
   AnswerSchema,
   APP_ERROR_CODES,
   APP_SIGNATURE_DOMAIN,
-  AppAddressSchema,
+  AppConfigSchema,
   AppSearchRequestSchema,
   BODY_HEADER,
   answerDoorFits,
@@ -23,6 +23,7 @@ import {
   KEY_HEADER,
   machineExchange,
   NewPromptSchema,
+  NO_APPROVAL,
   NONCE_HEADER,
   NUMBER_HEADER,
   openAnswer,
@@ -44,7 +45,6 @@ import {
   ProofSchema,
   type ProofPairingLink,
   pairingCommit,
-  parsePairingLink,
   parseProofPairingLink,
   parseStreamProofEvent,
   phoneExchange,
@@ -53,6 +53,7 @@ import {
   proofPairingDigits,
   proofPairingDoneDigits,
   proofPairingLink,
+  publicKeyOf,
   QuestionListSchema,
   REQUEST_NUMBERS_MAX,
   REQUEST_PROOF_DOMAIN,
@@ -82,6 +83,7 @@ import { privateKeyObject, proofVectors, type Refusal, signerFromFile, testKey, 
 
 const file = readFileSync(VECTORS_FILE, "utf8");
 const vectors = JSON.parse(file).proof as ReturnType<typeof proofVectors>;
+const fileKeys = JSON.parse(file).publicKeys as { invalid: Array<{ value: string }> };
 const { testKeys: keys } = vectors;
 
 const bytes = (text: string): Uint8Array => fromBase64Url(text) as Uint8Array;
@@ -156,6 +158,7 @@ describe("the vectors (app-vectors.json, proof)", () => {
     expect(keys.note).toContain("Never use one for anything but a test");
     for (const key of [keys.approval, keys.request, keys.machineSign, keys.machineAgree, keys.other]) {
       expect(proofFits(key.publicKey, "x", signProof(privateKeyObject(key), "x"))).toBe(true);
+      expect(publicKeyOf(privateKeyObject(key))).toBe(key.publicKey);
     }
   });
 
@@ -219,6 +222,22 @@ describe("the vectors (app-vectors.json, proof)", () => {
     }
     expect(covered(vectors.wrongDone, ["done"])).toEqual({ done: "done" });
   });
+
+  test("hold both limits of a status, and the wrong forms of an approval", () => {
+    const statuses = vectors.wrongAnswers.flatMap((w) => (w.refusedBy === "form" && "status" in w.change ? [Number(w.change.status)] : []));
+    expect(statuses.sort((a, b) => a - b)).toEqual([99, 199, 300, 307, 308, 399, 600]);
+    const answer = vectors.answers[0] as Answer;
+    // The statuses beside them have their form, and the signature is over another one.
+    expect([200, 299, 400, 599].map((status) => ofAnswer({ ...answer, status }))).toEqual(["ok", "proof", "proof", "proof"]);
+    const lengths = (field: "approvalNonce" | "approvalSignature") =>
+      vectors.wrongRequests
+        .filter((w) => w.refusedBy === "form" && Object.keys(w.change).join() === field && w.change[field] !== NO_APPROVAL)
+        .map((w) => [Buffer.from(String(w.change[field]), "base64url").length, String(w.change[field]).endsWith("\n")]);
+    expect(lengths("approvalNonce")).toEqual([[31, false], [33, false], [32, true]]);
+    const [short, der, behind] = lengths("approvalSignature");
+    expect([short, behind]).toEqual([[63, false], [64, true]]);
+    expect(der?.[0]).toBeGreaterThan(64);
+  });
 });
 
 describe("what has one spelling", () => {
@@ -236,9 +255,19 @@ describe("what has one spelling", () => {
     }
   });
 
-  test("an address is one for app.json too, and a target what a URL parser leaves alone", () => {
+  test("app.json takes only the address that the proof can sign", () => {
+    const { machineId } = vectors.links[0] as ProofPairingLink;
+    const taken = (address: string) => ({ address, taken: AppConfigSchema.safeParse({ machineId, address }).success });
     for (const address of vectors.addresses.right) {
-      expect(AppAddressSchema.safeParse(address).success).toBe(true);
+      expect(taken(address)).toEqual({ address, taken: true });
+    }
+    for (const { value } of vectors.addresses.wrong) {
+      expect(taken(value)).toEqual({ address: value, taken: false });
+    }
+  });
+
+  test("a URL parser leaves a right address and a right target alone", () => {
+    for (const address of vectors.addresses.right) {
       for (const target of vectors.targets.right) {
         const url = new URL(`${address}${target}`);
         expect([url.origin, `${url.pathname}${url.search}`]).toEqual([address, target]);
@@ -635,6 +664,15 @@ describe("a stream", () => {
     expect(open(stream.events[wrong.opens]?.sent ?? "")).toBeUndefined();
   });
 
+  test("the examples with six other bytes in front hold a right seal, in its place", () => {
+    const others = vectors.wrongStreamEvents.filter((wrong) => wrong.name.endsWith("in its first six bytes"));
+    expect(others.map((wrong) => wrong.sent[1]?.slice(0, 6))).toEqual(["id: 1\n", ": abcd", "Data: ", "data:\t"]);
+    for (const { sent } of others) {
+      const open = streamOpener(onPhone(stream).exchange, stream);
+      expect(sent.map((piece) => open(`data: ${piece.slice(6)}`))).toEqual(stream.events.map((e) => e.event));
+    }
+  });
+
   test("counts in 8 bytes, big-endian, as the examples from far behind say", async () => {
     expect(stream.laterEvents.map((e) => e.index)).toEqual([255, 256, 65_536, 4_294_967_296]);
     for (const { index, event, sent } of stream.laterEvents) {
@@ -789,9 +827,8 @@ describe("the pairing link", () => {
     }
   });
 
-  test("is not taken for the link of before, and is not made of fields that do not read back", () => {
-    const { name: _, link, ...fields } = vectors.links[0] as (typeof vectors.links)[number];
-    expect(parsePairingLink(link)).toBeUndefined();
+  test("is not made of fields that do not read back", () => {
+    const { name: _, link: __, ...fields } = vectors.links[0] as (typeof vectors.links)[number];
     for (const change of [{ address: "https://[::1]:7443" }, { address: "https://1:7443" }, { secret: "short" }, { agreeKey: fields.signKey }, { signKey: "x" }]) {
       expect(() => proofPairingLink({ ...fields, ...change })).toThrow();
     }
@@ -887,8 +924,17 @@ describe("JSON", () => {
     for (const field of Object.keys(pair)) {
       expect(ProofPairRequestSchema.safeParse({ ...pair, [field]: undefined }).success).toBe(false);
     }
-    expect(ProofPairRequestSchema.safeParse({ ...pair, admin: true }).success).toBe(false);
-    expect(ProofPairRequestSchema.safeParse({ ...pair, pairingId: pair.pairingId.toUpperCase() }).success).toBe(false);
+    expect(ProofPairRequestSchema.parse({ ...pair, name: "  Test   phone " }).name).toBe("Test phone");
+    for (const wrong of [
+      { admin: true },
+      { pairingId: pair.pairingId.toUpperCase() },
+      { keyKind: "hardware" },
+      { approvalKey: fileKeys.invalid[0]?.value },
+      { requestKey: fileKeys.invalid[0]?.value },
+      { secret: toBase64Url(new Uint8Array(16)) },
+    ]) {
+      expect({ wrong, ok: ProofPairRequestSchema.safeParse({ ...pair, ...wrong }).success }).toEqual({ wrong, ok: false });
+    }
     // One of the machine's own keys in it has a right form; monadd asks this before it computes the digits.
     const { signKey, agreeKey } = vectors.links[0] as ProofPairingLink;
     const { approvalKey, requestKey } = pair;
@@ -955,9 +1001,8 @@ describe("JSON", () => {
     }
   });
 
-  test("the new refusals are new, and card_changed is there already", () => {
-    const known: readonly string[] = APP_ERROR_CODES;
-    expect(Object.keys(PROOF_ERRORS).filter((code) => known.includes(code))).toEqual([]);
-    expect(known).toContain("card_changed");
+  test("the refusals of the proof are app errors, and so is card_changed", () => {
+    expect(APP_ERROR_CODES).toEqual(expect.arrayContaining([...Object.keys(PROOF_ERRORS), "card_changed"]));
+    expect(new Set(APP_ERROR_CODES).size).toBe(APP_ERROR_CODES.length);
   });
 });

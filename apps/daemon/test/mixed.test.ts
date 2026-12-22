@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createMixedResolver } from "@aaroncx/backends/native";
 import { loadProvidersConfig } from "../../../packages/backends/src/native/provider.ts";
-import { DeviceStore, mintDeviceToken, MixedSessions, Projects, SessionManager, SessionStore } from "@aaroncx/engine";
+import { DeviceStore, MixedSessions, Projects, SessionManager, SessionStore } from "@aaroncx/engine";
 import {
   MIXED_STREAM_TYPE,
   MixedCatalogSchema,
@@ -1631,20 +1631,19 @@ test("bounded device catch-up spans sequence gaps and reconnects without replayi
   expect(requests).toHaveLength(17);
 });
 
-test("a token replaced between acceptance and dispatch cannot send a prompt or supply an answer", async () => {
+test("a device revoked elsewhere between acceptance and dispatch cannot send a prompt or supply an answer", async () => {
   const dbPath = join(dir, "devices.db");
   const devices = new DeviceStore({ dbPath });
   const other = new DeviceStore({ dbPath });
   try {
     const deviceId = Bun.randomUUIDv7();
-    const initial = mintDeviceToken(deviceId);
-    devices.add({ id: deviceId, name: "Fixture", keyKind: "software", publicKey: "fixture", tokenHash: initial.tokenHash });
-    const authenticated = devices.authenticate(initial.token)!;
-    const owner = { id: deviceId, isCurrent: () => devices.stillAuthenticated(authenticated) };
+    const keys = { publicKey: "fixture", requestKey: "fixture", machineKeys: "fixture", pairingId: crypto.randomUUID() };
+    const device = devices.add({ id: deviceId, name: "Fixture", keyKind: "software", ...keys });
+    const owner = { id: deviceId, isCurrent: () => devices.stillActive(device) };
     const { id } = sessions.start(deviceId);
     const proof = approve(sessions.preview(id, draft, owner));
     const receipt = sessions.confirmForDevice(id, proof, owner);
-    expect(other.replaceToken(deviceId, mintDeviceToken(deviceId).tokenHash)).toBe(true);
+    expect(other.revoke(deviceId, "computer")?.id).toBe(deviceId);
     await waitFor(() => sessions.appEvents(id, deviceId).session.status === "idle", "the interrupted claim");
     const { events } = sessions.appEvents(id, deviceId);
     expect(events.at(-2)?.seq).toBe(receipt.promptSeq);

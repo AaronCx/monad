@@ -1,21 +1,24 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
-import { NONCE_HEADER, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
+import { NONCE_HEADER, PROOF_ERRORS, type ProofErrorCode, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import { DeviceConnections } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
+import { endWhenTaken, errorBody, PIECE_BYTES } from "../src/app/http.ts";
 import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
+import { Reply } from "../src/app/reply.ts";
 import { type AppRoute, matchRoute, readQuery } from "../src/app/routes.ts";
-import { verifySignedRequest } from "../src/app/signature.ts";
+import { signedRequestRefusal } from "../src/app/signature.ts";
 import { openLogStream } from "../src/app/log-stream.ts";
 import { EventStream } from "../src/app/stream.ts";
 import { appTestMode, isDefaultStateDir } from "../src/app/test-mode.ts";
-import { TestPhone } from "./fixtures/test-phone.ts";
+import { TestPhone } from "./fixtures/proof-phone.ts";
 
 /** A clock the test moves by hand. */
 function clock(start = 1_000_000) {
@@ -47,8 +50,10 @@ describe("the app listener's filters", () => {
     expect(screenAppRequest([...good, "Host", "evil.example"], options)).toEqual({ ok: false, code: "host_refused" });
   });
 
-  test("refuses everything while there is no address", () => {
+  test("refuses everything while there is no address, in test mode the loopback Host too: no proof could be checked", () => {
     expect(screenAppRequest(good, { ...options, address: undefined })).toEqual({ ok: false, code: "host_refused" });
+    const loopback = ["Host", "127.0.0.1:40000"];
+    expect(screenAppRequest(loopback, { ...options, address: undefined, testMode: true })).toEqual({ ok: false, code: "host_refused" });
   });
 
   test("refuses browser headers, Funnel, and a missing, empty or doubled login", () => {
@@ -70,6 +75,15 @@ describe("the app listener's filters", () => {
       ok: false,
       code: "funnel_refused",
     });
+  });
+});
+
+describe("an app error", () => {
+  test("of the proof has the status and the sentence that the phone's side has too", () => {
+    for (const code of Object.keys(PROOF_ERRORS) as ProofErrorCode[]) {
+      const { status, message } = PROOF_ERRORS[code];
+      expect(errorBody(code)).toEqual({ status, body: { error: { code, message } } });
+    }
   });
 });
 
@@ -204,11 +218,11 @@ describe("FailureLimiter", () => {
   });
 });
 
-describe("verifySignedRequest", () => {
+describe("signedRequestRefusal", () => {
   const phone = new TestPhone({ baseUrl: "http://127.0.0.1:1" });
   const machineId = crypto.randomUUID();
   const subjectId = Bun.randomUUIDv7();
-  const signer = { machineId, subjectId, publicKey: phone.publicKey };
+  const signer = { machineId, subjectId, publicKey: phone.approvalKey.publicKey };
 
   function signed(nonces: NonceBook, overrides: Record<string, string> = {}) {
     const nonce = nonces.issue(subjectId);
@@ -220,8 +234,8 @@ describe("verifySignedRequest", () => {
   test("accepts the signature over this request, once", () => {
     const nonces = new NonceBook();
     const request = signed(nonces);
-    expect(verifySignedRequest(request, signer, nonces)).toBe(true);
-    expect(verifySignedRequest(request, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal(request, signer, nonces)).toBeUndefined();
+    expect(signedRequestRefusal(request, signer, nonces)).toBe("nonce_refused");
   });
 
   test("refuses a signature over another method, path, query, body, machine or subject", () => {
@@ -236,53 +250,139 @@ describe("verifySignedRequest", () => {
     ];
     for (const change of changes) {
       const nonces = new NonceBook();
-      expect({ change, ok: verifySignedRequest(signed(nonces, change), signer, nonces) }).toEqual({ change, ok: false });
+      expect({ change, refused: signedRequestRefusal(signed(nonces, change), signer, nonces) }).toEqual({ change, refused: "signature_invalid" });
     }
   });
 
   test("a wrong signature spends the nonce all the same", () => {
     const nonces = new NonceBook();
     const request = signed(nonces, { body: "other" });
-    expect(verifySignedRequest(request, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal(request, signer, nonces)).toBe("signature_invalid");
     const right = { ...request, rawHeaders: [...request.rawHeaders.slice(0, 2), SIGNATURE_HEADER, phone.signature({
       method: "POST", target: "/app/v1/x?y=1", body: '{"a":1}', machineId, subjectId, nonce: request.rawHeaders[1] as string,
     })] };
-    expect(verifySignedRequest(right, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal(right, signer, nonces)).toBe("nonce_refused");
   });
 
-  test("refuses another key, a missing or doubled header, and a signature that is not 64 bytes", () => {
+  test("refuses another key, the phone's request key too, a missing or doubled header, and a signature that is not 64 bytes", () => {
     const other = new TestPhone({ baseUrl: "http://127.0.0.1:1" });
     let nonces = new NonceBook();
-    expect(verifySignedRequest(signed(nonces), { ...signer, publicKey: other.publicKey }, nonces)).toBe(false);
+    for (const { publicKey } of [other.approvalKey, phone.requestKey]) {
+      expect(signedRequestRefusal(signed(nonces), { ...signer, publicKey }, nonces)).toBe("signature_invalid");
+    }
     nonces = new NonceBook();
     const request = signed(nonces);
-    expect(verifySignedRequest({ ...request, rawHeaders: request.rawHeaders.slice(0, 2) }, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal({ ...request, rawHeaders: request.rawHeaders.slice(0, 2) }, signer, nonces)).toBe("signature_invalid");
     nonces = new NonceBook();
     const doubled = signed(nonces);
-    expect(verifySignedRequest({ ...doubled, rawHeaders: [...doubled.rawHeaders, NONCE_HEADER, "x"] }, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal({ ...doubled, rawHeaders: [...doubled.rawHeaders, NONCE_HEADER, "x"] }, signer, nonces)).toBe("signature_invalid");
     nonces = new NonceBook();
     const short = signed(nonces);
     short.rawHeaders[3] = (short.rawHeaders[3] as string).slice(0, 40);
-    expect(verifySignedRequest(short, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal(short, signer, nonces)).toBe("signature_invalid");
+  });
+
+  test("a nonce that is gone and a signature that does not fit are told apart", () => {
+    const nonces = new NonceBook();
+    const request = signed(nonces);
+    expect(signedRequestRefusal(request, signer, nonces)).toBeUndefined();
+    // The same again, and one that another monadd gave: the signature is right, so a new nonce is all it needs.
+    expect(signedRequestRefusal(request, signer, nonces)).toBe("nonce_refused");
+    expect(signedRequestRefusal(signed(new NonceBook()), signer, nonces)).toBe("nonce_refused");
+    expect(signedRequestRefusal(signed(nonces, { target: "/app/v1/other" }), signer, nonces)).toBe("signature_invalid");
+    expect(signedRequestRefusal(signed(new NonceBook(), { target: "/app/v1/other" }), signer, nonces)).toBe("signature_invalid");
+    expect(signedRequestRefusal({ ...request, rawHeaders: [] }, signer, nonces)).toBe("signature_invalid");
   });
 });
 
 describe("DeviceConnections", () => {
-  test("ends a device's connections, keeps the others', and caps the oldest out", () => {
+  test("ends a device's connections, keeps the others', and tells each why", () => {
     const connections = new DeviceConnections();
     const ended: string[] = [];
-    connections.track("a", () => ended.push("a1"));
-    const forget = connections.track("a", () => ended.push("a2"));
-    connections.track("b", () => ended.push("b1"));
+    connections.track("a", (why) => ended.push(`a1 ${why}`));
+    const forget = connections.track("a", (why) => ended.push(`a2 ${why}`));
+    connections.track("b", (why) => ended.push(`b1 ${why}`));
     forget();
-    connections.endDevice("a");
-    expect(ended).toEqual(["a1"]);
-    connections.track("b", () => ended.push("b2"), 2);
-    connections.track("b", () => ended.push("b3"), 2);
-    expect(ended).toEqual(["a1", "b1"]);
-    connections.endAll();
-    expect(ended).toEqual(["a1", "b1", "b2", "b3"]);
+    connections.endDevice("a", "revoked");
+    expect(ended).toEqual(["a1 revoked"]);
+    // Its device is still paired, so it is not told of a removal.
+    connections.endAll("closed");
+    expect(ended).toEqual(["a1 revoked", "b1 closed"]);
     expect(connections.count()).toBe(0);
+  });
+
+  test("a revocation drops the connections whose last request was the device's, a moment later, and no other", async () => {
+    const connections = new DeviceConnections(200);
+    const dropped: string[] = [];
+    let droppedAt = 0;
+    const destroy = (name: string): void => {
+      dropped.push(name);
+      droppedAt = performance.now();
+    };
+    const connection = (name: string) => ({ remotePort: 1, destroy: () => destroy(name) }) as unknown as Socket;
+    const names = ["own", "gone", "handed on", "handed on late", "anybody's", "own late"];
+    const [own, gone, handedOn, handedOnLate, anybodys, ownLate] = names.map(connection) as [Socket, Socket, Socket, Socket, Socket, Socket];
+    for (const socket of [own, gone, handedOn, handedOnLate, anybodys]) {
+      connections.remember(socket, "lost");
+    }
+    connections.remember(handedOn, "other");
+    Object.assign(gone, { remotePort: undefined });
+    const revokedAt = performance.now();
+    connections.endDevice("lost", "revoked");
+    // All in this step, so before the moment is over: requests of another phone, of anybody, and one more of this one.
+    connections.remember(handedOnLate, "other");
+    connections.forget(anybodys);
+    connections.remember(ownLate, "lost");
+    await waitUntil(() => dropped.length >= 2, 20_000);
+    expect(dropped).toEqual(["own", "own late"]);
+    // Until then the phone still reads what it was sent. A timer can be a little early.
+    expect(droppedAt - revokedAt).toBeGreaterThan(190);
+  });
+});
+
+describe("an answer that its phone takes slowly", () => {
+  /** An answer of which ten bytes wait. */
+  const waiting = () => {
+    const res = new FakeResponse();
+    res.writableLength = 10;
+    const req = { socket: { destroy: () => {} } } as unknown as IncomingMessage;
+    return { req, res, out: res as unknown as ServerResponse };
+  };
+
+  test("goes on for as long as some of it is taken now and then, and is cut when nothing was for too long", () => {
+    let now = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const { req, res, out } = waiting();
+      endWhenTaken(req, out, undefined, 1000);
+      for (let taken = 1; taken <= 10; taken += 1) {
+        // A look at which nothing was taken since the last one, and then one at which something was.
+        now += 900;
+        res.take(0);
+        expect({ taken, destroyed: res.destroyed, ended: res.writableEnded }).toEqual({ taken, destroyed: false, ended: false });
+        now += 900;
+        res.take(1);
+      }
+      expect({ destroyed: res.destroyed, ended: res.writableEnded }).toEqual({ destroyed: false, ended: true });
+
+      // In pieces the connection holds as much at each look, but less is left.
+      const pieces = waiting();
+      endWhenTaken(pieces.req, pieces.out, Buffer.alloc(10 * PIECE_BYTES), 1000);
+      for (let sent = 0; sent <= 10; sent += 1) {
+        expect({ sent, written: pieces.res.written.length, destroyed: pieces.res.destroyed, ended: pieces.res.writableEnded }).toEqual({ sent, written: sent, destroyed: false, ended: false });
+        now += 900;
+        pieces.res.take(PIECE_BYTES);
+      }
+      expect({ destroyed: pieces.res.destroyed, ended: pieces.res.writableEnded }).toEqual({ destroyed: false, ended: true });
+
+      const stalled = waiting();
+      endWhenTaken(stalled.req, stalled.out, undefined, 1000);
+      now += 1001;
+      stalled.res.take(0);
+      expect({ destroyed: stalled.res.destroyed, ended: stalled.res.writableEnded }).toEqual({ destroyed: true, ended: false });
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 
@@ -375,12 +475,15 @@ class FakeResponse extends EventEmitter {
   writeHead(): this {
     return this;
   }
-  write(text: string): boolean {
-    this.written.push(text);
+  write(text: string | Uint8Array): boolean {
+    this.written.push(typeof text === "string" ? text : Buffer.from(text).toString("latin1"));
     this.writableLength += text.length;
     return true;
   }
-  end(): this {
+  end(text?: Uint8Array): this {
+    if (text) {
+      this.write(text);
+    }
     this.writableEnded = true;
     return this;
   }
@@ -395,15 +498,28 @@ class FakeResponse extends EventEmitter {
   }
 }
 
-function eventStream(options: { keepaliveMs?: number; limit?: number; highWater?: number } = {}) {
+/** `onSign` runs at each sign of life that the stream outlives. */
+function eventStream(
+  options: {
+    keepaliveMs?: number;
+    limit?: number;
+    highWater?: number;
+    stillPaired?: () => boolean;
+    onSign?: (count: number, res: FakeResponse) => void;
+  } = {},
+) {
   const res = new FakeResponse();
   const socket = Object.assign(new EventEmitter(), { destroy: () => {} });
   const req = { socket } as unknown as IncomingMessage;
   let tracked = 0;
+  let signs = 0;
   const stream = new EventStream(req, res as unknown as ServerResponse, {
     keepaliveMs: options.keepaliveMs ?? 60_000,
-    stillPaired: () => true,
-    seen: () => {},
+    stillPaired: options.stillPaired ?? (() => true),
+    seen: () => {
+      signs += 1;
+      options.onSign?.(signs, res);
+    },
     track: () => {
       tracked += 1;
       return () => {
@@ -413,7 +529,7 @@ function eventStream(options: { keepaliveMs?: number; limit?: number; highWater?
     waitingLimit: options.limit ?? 1000,
     highWater: options.highWater ?? 100,
   });
-  return { res, stream, tracked: () => tracked };
+  return { res, stream, tracked: () => tracked, signs: () => signs };
 }
 
 describe("an event stream's back-pressure", () => {
@@ -473,6 +589,113 @@ describe("an event stream's back-pressure", () => {
     expect(tracked()).toBe(0);
   });
 
+  test("a single event larger than the limit waits for a slow phone, and only what is behind it counts", () => {
+    const { res, stream } = eventStream({ limit: 1000 });
+    stream.send(`0${"x".repeat(200)}`);
+    stream.send(`1${"x".repeat(4999)}`);
+    stream.send(`2${"y".repeat(899)}`);
+    expect({ ended: stream.isEnded, sent: res.written.length }).toEqual({ ended: false, sent: 1 });
+    res.take(200);
+    expect(res.written.map((text) => text[0])).toEqual(["0", "1"]);
+    // The phone reads the large one now. Another one waits for its turn like the first.
+    stream.send(`3${"x".repeat(99)}`);
+    expect(stream.isEnded).toBe(false);
+    stream.send(`4${"x".repeat(999)}`);
+    expect({ ended: stream.isEnded, destroyed: res.destroyed }).toEqual({ ended: true, destroyed: true });
+
+    // So it is while the large one is on its way in pieces.
+    const pieces = eventStream({ limit: 1000 });
+    pieces.stream.send(`1${"x".repeat(3 * PIECE_BYTES)}`);
+    pieces.stream.send(`2${"y".repeat(899)}`);
+    pieces.stream.send(`3${"x".repeat(99)}`);
+    expect({ ended: pieces.stream.isEnded, sent: pieces.res.written.length }).toEqual({ ended: false, sent: 1 });
+    pieces.stream.send(`4${"x".repeat(999)}`);
+    expect({ ended: pieces.stream.isEnded, destroyed: pieces.res.destroyed }).toEqual({ ended: true, destroyed: true });
+  });
+
+  test("a large event goes a piece at a time, all of it before the next one, also when nothing says that some was taken", async () => {
+    // Windows takes a write of any size whole, so nothing would say there that the phone does not read.
+    const { res, stream } = eventStream({ limit: 1_000_000 });
+    const large = `1${"x".repeat(3 * PIECE_BYTES)}2`;
+    stream.send(large);
+    stream.send("3");
+    let room = false;
+    void stream.room().then(() => {
+      room = true;
+    });
+    const sizes = [PIECE_BYTES, PIECE_BYTES, PIECE_BYTES, 2, 1];
+    for (const count of [1, 2, 3]) {
+      await Bun.sleep(0);
+      expect({ sizes: res.written.map((text) => text.length), room }).toEqual({ sizes: sizes.slice(0, count), room: false });
+      // The first time the phone says it, and then the connection is only empty.
+      if (count === 1) {
+        res.take(PIECE_BYTES);
+      } else {
+        res.writableLength = 0;
+        await waitUntil(() => res.written.length > count, 20_000);
+      }
+    }
+    await waitUntil(() => room, 20_000);
+    expect(res.written.map((text) => text.length)).toEqual(sizes);
+    expect(res.written.join("")).toBe(`${large}3`);
+    stream.end();
+  }, 60_000);
+
+  test("a stream that ends in the middle of a large event sends the rest of it to a phone that reads, and nothing behind it", async () => {
+    const { res, stream } = eventStream({ limit: 1_000_000 });
+    const large = `1${"x".repeat(3 * PIECE_BYTES)}2`;
+    stream.send(large);
+    stream.send("3");
+    stream.end();
+    expect({ written: res.written.length, ended: res.writableEnded }).toEqual({ written: 1, ended: false });
+    while (!res.writableEnded) {
+      expect(res.writableLength).toBeGreaterThan(0);
+      res.take(PIECE_BYTES);
+    }
+    expect(res.written.join("")).toBe(large);
+  });
+
+  test("a stream that ends sends nothing of an event that has not begun, which would go out without its seal", () => {
+    const { res, stream } = eventStream();
+    res.writableLength = 1000;
+    stream.send("1");
+    stream.end();
+    expect({ written: res.written, ended: res.writableEnded }).toEqual({ written: [], ended: false });
+    res.take(1000);
+    expect({ written: res.written, ended: res.writableEnded }).toEqual({ written: [], ended: true });
+  });
+
+  test("the first live event behind a backlog may be larger than the limit too", () => {
+    const { res, stream } = eventStream({ limit: 1000 });
+    stream.hold();
+    stream.sendAhead(`b${"y".repeat(199)}`);
+    stream.sendAhead(`b${"y".repeat(199)}`);
+    stream.send(`l${"z".repeat(4999)}`);
+    stream.send(`l${"z".repeat(999)}`);
+    expect(stream.isEnded).toBe(false);
+    stream.release();
+    stream.send(`l${"z".repeat(9)}`);
+    expect({ ended: stream.isEnded, destroyed: res.destroyed }).toEqual({ ended: true, destroyed: true });
+  });
+
+  test("sends what waited in one go when the connection takes all of it, as Bun's does", () => {
+    const { res, stream } = eventStream({ limit: 1_000_000 });
+    // Bun says "drain" inside each write that is taken whole; a write inside the one before would overflow the stack.
+    res.write = (text: string) => {
+      res.written.push(text);
+      res.emit("drain");
+      return true;
+    };
+    stream.hold();
+    const frames = Array.from({ length: 20_000 }, (_, index) => String(index));
+    for (const text of frames) {
+      stream.send(text);
+    }
+    stream.release();
+    expect(res.written).toEqual(frames);
+    stream.end();
+  });
+
   test("frames sent ahead never count against the limit, however many wait", () => {
     const { res, stream } = eventStream({ limit: 1000 });
     stream.hold();
@@ -506,7 +729,7 @@ describe("an event stream's back-pressure", () => {
       }
       const res = new FakeResponse();
       const req = { socket: Object.assign(new EventEmitter(), { destroy: () => {} }) } as unknown as IncomingMessage;
-      const stream = openLogStream(req, res as unknown as ServerResponse, { manager, store, id, after: 0 }, {
+      const stream = openLogStream(new Reply(req, res as unknown as ServerResponse), { manager, store, id, after: 0 }, {
         keepaliveMs: 60_000,
         stillPaired: () => true,
         seen: () => {},
@@ -560,7 +783,7 @@ describe("an event stream's back-pressure", () => {
         return true;
       };
       const req = { socket: Object.assign(new EventEmitter(), { destroy: () => {} }) } as unknown as IncomingMessage;
-      const stream = openLogStream(req, res as unknown as ServerResponse, { manager, store, id, after: 0 }, {
+      const stream = openLogStream(new Reply(req, res as unknown as ServerResponse), { manager, store, id, after: 0 }, {
         keepaliveMs: 60_000,
         stillPaired: () => true,
         seen: () => {},
@@ -579,22 +802,54 @@ describe("an event stream's back-pressure", () => {
   });
 
   test("cuts off a phone that took nothing of what waited for two signs of life, and keeps one that reads", async () => {
-    const slow = eventStream({ keepaliveMs: 30, highWater: 10 });
+    const slow = eventStream({ keepaliveMs: 2, highWater: 60 });
     slow.stream.send("x".repeat(50));
     slow.stream.send("y".repeat(50));
-    await waitUntil(() => slow.res.destroyed, 2000);
-    expect(slow.stream.isEnded).toBe(true);
+    await waitUntil(() => slow.res.destroyed, 20_000);
+    expect({ ended: slow.stream.isEnded, signs: slow.signs() }).toEqual({ ended: true, signs: 1 });
 
-    const reading = eventStream({ keepaliveMs: 30, highWater: 10 });
-    reading.stream.send("x".repeat(50));
-    reading.stream.send("y".repeat(50));
-    for (let tick = 0; tick < 8; tick += 1) {
-      await Bun.sleep(20);
-      reading.res.take(10);
+    const reading = eventStream({ keepaliveMs: 2, highWater: 60, onSign: (_, res) => res.take(10) });
+    for (const letter of ["x", "y", "z"]) {
+      reading.stream.send(letter.repeat(50));
     }
+    await waitUntil(() => reading.signs() >= 10, 20_000);
     expect(reading.res.destroyed).toBe(false);
-    expect(reading.res.written.some((text) => text.startsWith("y"))).toBe(true);
+    expect(reading.res.written.some((text) => text.startsWith("z"))).toBe(true);
     reading.stream.end();
+  });
+
+  test("ends when another process revoked the device", async () => {
+    const { stream } = eventStream({ keepaliveMs: 2, stillPaired: () => false });
+    stream.send("x".repeat(50));
+    await waitUntil(() => stream.isEnded, 20_000);
+  });
+
+  test("waits 21 signs of life for a phone while a large event is on its way, and two again once the connection took all of it", async () => {
+    // Counted in signs of life and not in time: whenever the timer fires, the count is the same.
+    const cutAfter = async (onSign?: (count: number, res: FakeResponse) => void, highWater = 100, size = 1000) => {
+      const { res, stream, signs } = eventStream({ keepaliveMs: 2, highWater, onSign });
+      // As Bun counts it, with the frame of each chunk: 1,007 for the large event.
+      res.write = (text: string) => {
+        res.writableLength += text.length + text.length.toString(16).length + 4;
+        return true;
+      };
+      stream.send(`1${"x".repeat(size - 1)}`);
+      stream.send(`2${"y".repeat(49)}`);
+      await waitUntil(() => res.destroyed, 20_000);
+      expect(stream.isEnded).toBe(true);
+      return signs();
+    };
+    expect(await cutAfter()).toBe(20);
+    // Each time that the phone took some it begins anew.
+    expect(await cutAfter((count, res) => count === 15 && res.take(300))).toBe(15 + 20);
+    // Less than the high-water mark is left of it, and the small one goes behind it: it is still on its way.
+    expect(await cutAfter((count, res) => count === 15 && res.take(957))).toBe(15 + 20);
+    // All of it is gone. What waits now is small.
+    expect(await cutAfter((count, res) => count === 15 && res.take(1007))).toBe(15 + 1);
+    expect(await cutAfter(undefined, 1000)).toBe(1);
+    // One that goes in pieces is on its way from the first of them to the last.
+    expect(await cutAfter(undefined, 100, 3 * PIECE_BYTES)).toBe(20);
+    expect(await cutAfter((count, res) => count <= 2 && res.take(PIECE_BYTES + 9), 100, 3 * PIECE_BYTES)).toBe(2 + 20);
   });
 });
 
