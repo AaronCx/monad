@@ -873,6 +873,8 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try heading("t", #""kind":"execute","command":"ls""#) == "Run this command?")
         #expect(try heading("https://a.example", #""kind":"fetch","# + change) == "Change this file?")
         #expect(try heading("t", #""kind":"edit","# + change) == "Change this file?")
+        // More happens to the file than a change.
+        for kind in ["delete", "move"] { #expect(try heading("Tidy up", #""kind":"\#(kind)","# + change) == "Allow this?") }
         // How many files, by the bytes of their names. One can be changed in several places.
         func files(_ paths: String...) throws -> String {
             try heading("t", #""kind":"edit","changes":["# + paths.map { #"{"path":"\#($0)","new":"b"}"# }.joined(separator: ",") + "]")
@@ -910,7 +912,13 @@ final class Counter: Transport, @unchecked Sendable {
         // One that this version does not know can only be denied, and its name is not from the app.
         #expect(try words(#""kind":"delete\nall","#) == "The agent calls this \u{201C}delete\\u{A}all\u{201D}.")
         #expect(try words(#""kind":"execute","command":"ls","#) == nil)
-        #expect(try words(#""kind":"edit","changes":[{"path":"a","new":"b"}],"#) == nil)
+        // Beside a change it speaks where the agent calls it something else.
+        let change = #""changes":[{"path":"a","old":"b","new":""}],"#
+        for part in ["", #""kind":"other","#, #""kind":"edit","#] { #expect(try words(part + change) == nil) }
+        for (kind, name) in [("delete", "deleting a file"), ("move", "moving a file"), ("fetch", "fetching from the web")] {
+            #expect(try words(#""kind":"\#(kind)","# + change) == "The agent calls this \(name).")
+        }
+        #expect(try words(#""kind":"delete","changes":[{"path":"a","new":""},{"path":"b","new":""}],"#) == "The agent calls this deleting files.")
         // Arguments are no command.
         #expect(try words(#""kind":"read","tool":"Read","command":"{}","#) == "The agent calls this reading.")
         #expect(try words(#""tool":"mcp__a__b","command":"{}","#) == "It does not say what kind of action this is.")
@@ -933,8 +941,8 @@ final class Counter: Transport, @unchecked Sendable {
 
     /// Cards as monadd makes them. `questionCard` of apps/daemon/src/app/card.ts wrote them, in a test for bun that is not kept,
     /// from one call of each tool that Claude's adapter 0.117.1 asks about (the list in app-card-tools.test.ts), as the adapter's
-    /// own code puts it, and of each tool of monad's own loop. The last six are made up: a delete, a move, an edit without a diff,
-    /// two that lack something, and one with 70,000 paths, which was cut.
+    /// own code puts it, and of each tool of monad's own loop. The last eight are made up: a delete, a move, an edit without a diff,
+    /// two that lack something, one with 70,000 paths, which was cut, and a delete and a move with a diff.
     @Test func whatMonaddAsksCanBeAllowedAndHasItsHeading() throws {
         struct Made: Decodable { var name: String, card: String }
         let headings = [
@@ -946,7 +954,7 @@ final class Counter: Transport, @unchecked Sendable {
             "missing where a file leads": "Something is not on this card.", "missing the tool": "Something is not on this card.", "cut": "Too long to show whole.",
         ]
         let all = try JSONDecoder().decode([Made].self, from: fixture("question-cards"))
-        #expect(all.count == 72 && Set(all.map(\.name)).isSuperset(of: headings.values.joined()))
+        #expect(all.count == 74 && Set(all.map(\.name)).isSuperset(of: headings.values.joined()))
         for made in all {
             let card = try QuestionCard(reading: made.card)
             #expect(card.heading == headings.first { $0.value.contains(made.name) }?.key ?? "Allow this?", "\(made.name)")

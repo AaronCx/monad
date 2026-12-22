@@ -260,10 +260,12 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     }
 
     /// What the app asks, in its own words: by what is on the card, because the kind is only what the agent calls it. A search
-    /// of the web is a fetch too, and has no address.
+    /// of the web is a fetch too, and has no address. A delete or a move can come with a diff, and is more than a change.
     public var heading: String {
         if command != nil { return runsCommand ? "Run this command?" : isPlan ? "Go on with this plan?" : "Allow this?" }
-        if changes?.isEmpty == false { return changedFiles == 1 ? "Change this file?" : "Change these \(changedFiles) files?" }
+        if changes?.isEmpty == false, kind != .delete, kind != .move {
+            return changedFiles == 1 ? "Change this file?" : "Change these \(changedFiles) files?"
+        }
         return kind == .fetch && title.contains(/\bhttps?:\/\/[^\s\/]/.ignoresCase()) ? "Open this address?" : "Allow this?"
     }
 
@@ -272,19 +274,21 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     private var runsCommand: Bool { command != nil && (kind == .execute || tool.map(["Bash", "PowerShell", "shell"].contains) ?? true) }
     private var isPlan: Bool { command != nil && tool == "ExitPlanMode" }
 
-    /// What the agent says that it does, where no command, no plan and no change shows it. Its word, and not a fact.
+    /// What the agent says that it does, where no command, no plan and no change shows it, or where it calls a change something
+    /// else. Its word, and not a fact.
     public var aboutKind: String? {
-        guard !runsCommand, !isPlan, command != nil || changes == nil else { return nil }
+        guard !runsCommand, !isPlan, command != nil || changes == nil || ![nil, .edit, .other].contains(kind) else { return nil }
+        let files = changedFiles > 1 ? "files" : "a file"
         let name: String
         switch kind {
         case nil, .other: return "It does not say what kind of action this is."
         case .read: name = "reading"
         case .search: name = "searching"
         case .fetch: name = "fetching from the web"
-        case .edit: name = "changing a file"
+        case .edit: name = "changing \(files)"
         case .execute: name = "running a command"
-        case .delete: name = "deleting a file"
-        case .move: name = "moving a file"
+        case .delete: name = "deleting \(files)"
+        case .move: name = "moving \(files)"
         case .think: name = "thinking"
         case .switchMode: name = "changing how it works"
         case let kind?: name = Exact.quoted(Exact.item(kind.rawValue))

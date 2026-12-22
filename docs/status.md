@@ -915,7 +915,7 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
   of the file, at its beginning too. `ios/README.md` names what can still be alike. The computer does not widen a change to
   whole lines yet. The phone knows the field for it, `"whole": true`, and until a computer sends that, the card can only say
   that something may be missing.
-- What a card asks and whether it can be allowed is tested with 72 cards as monadd makes them, one for each tool of Claude's
+- What a card asks and whether it can be allowed is tested with 74 cards as monadd makes them, one for each tool of Claude's
   adapter and of its own loop. Plans, deletes, moves and edits without a diff can be allowed from the phone since then.
 - A conversation could open empty, or lose its last lines, when the keyboard came up: the screen went to the end in
   the same moment as the system did, so the room below counted twice. Measured on iOS 27.1 and 27.2, and a test holds it.

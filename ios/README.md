@@ -73,10 +73,11 @@ all of it was on screen. What cannot be shown whole can only be denied here, and
 In a session that a phone may only read, it has no buttons.
 
 **Whose words.** Only what runs a command is asked as **Run this command?** Other calls show their arguments
-in that place, and the card says what the agent calls them, like reading. A bar stands beside the title
-and the reason, because the agent can have written them: whatever looks like a line of the app there is
-not one. The computer adds to the title what stands nowhere else, like where a link leads, so it is as exact as
-a path. Several lines or paths have numbers, and a row without one goes on from above.
+in that place, and the card says what the agent calls them, like reading. It also says so of a delete or a
+move that comes with a change. A bar stands beside the title and the reason, because the agent can have
+written them: whatever looks like a line of the app there is not one. The computer adds to the title what
+stands nowhere else, like where a link leads, so it is as exact as a path. Several lines or paths have
+numbers, and a row without one goes on from above.
 
 **Signs.** Only the reason is prose, with its hidden characters written out and signs like the closing quote
 made plain. In all the rest every blank is a small dot and every tab an arrow: `~/ build` is two folders,
