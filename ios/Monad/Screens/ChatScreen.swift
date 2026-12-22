@@ -371,7 +371,7 @@ struct CommandsScreen: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: "/\(command.name)").font(.body.monospaced()).foregroundStyle(Look.ink)
-                    Text(command.description).font(.footnote).foregroundStyle(Look.quiet)
+                    if !command.description.isEmpty { Said(text: command.description).font(.footnote).foregroundStyle(Look.quiet) }
                 }
             }
             .listRowBackground(Look.raised)

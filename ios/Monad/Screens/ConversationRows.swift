@@ -37,6 +37,8 @@ struct ConversationRow: View {
 
     private func plan(_ entries: [PlanEntry]) -> some View {
         VStack(alignment: .leading, spacing: Look.Gap.small) {
+            // The signs say what the agent says of its steps, and nobody checked that.
+            Text("The agent's plan").font(.footnote).foregroundStyle(Look.quiet)
             ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                 let isDone = entry.status == .completed
                 Label {
@@ -162,7 +164,7 @@ struct ToolStep: View {
 
     /// What became of a question about it. The app says this, and what the agent says is in quotes.
     private var verdict: (text: String, symbol: String, isBad: Bool)? {
-        if let allowed = call.allowedInstead { return ("Not what you allowed, which was: \(Exact.shown(allowed))", "exclamationmark.triangle", true) }
+        if let allowed = call.allowedInstead { return ("Not what you allowed, which was: \(Exact.quoted(Exact.shown(allowed)))", "exclamationmark.triangle", true) }
         return switch call.permission?.outcome {
         case .denied: ("Denied \(Words.who(call.permission?.by, phone: phone))", "hand.raised", true)
         case .allowed where !call.isOver: ("Allowed, running", "checkmark", false)

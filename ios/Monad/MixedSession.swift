@@ -291,10 +291,13 @@ struct MixedSession: View {
             switch stopReason {
             case "max_tokens"?: Text("Answer truncated").font(.caption)
             case "cancelled"?: Text("Turn cancelled").font(.caption)
-            case let reason? where text.isEmpty: Text(verbatim: Exact.shown(reason)).textSelection(.enabled)
+            case let reason? where text.isEmpty: Said(text: reason).textSelection(.enabled)
             default: EmptyView()
             }
-            if !text.isEmpty { Text(verbatim: Exact.shown(text)).textSelection(.enabled) }
+            if !text.isEmpty {
+                let shown = Exact.shown(text)
+                Text(verbatim: event.kind == .error ? Exact.quoted(shown) : shown).textSelection(.enabled)
+            }
             if let excerpt = prompt?.dropFirst().first, excerpt["type"]?.string == "text",
                 let text = excerpt["text"]?.string {
                 Text("Selected excerpt").font(.caption)
