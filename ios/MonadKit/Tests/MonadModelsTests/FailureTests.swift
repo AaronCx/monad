@@ -38,10 +38,13 @@ import Testing
     }
 
     /// The computer had these bytes before, or somebody else answered in its place.
-    private nonisolated static let doubts = [(409, Between.refusal("request_repeated")), (404, Between.html), (401, "")]
+    private nonisolated static let doubts: [[Between.Reply]] = [
+        Array(repeating: .computer(409, Between.refusal("request_repeated")), count: 2), [.says(404, Between.html)], [.says(401, "")],
+        [.says(403, Between.refusal("not_writable"))], [.says(401, Between.refusal("device_revoked"))],
+    ]
 
     /// "Refused" is not "not on the computer". Whoever reads that would write it again, and then it would run twice.
-    @Test(arguments: doubts) func aMessageThatTheComputerRefusedLateIsUnsure(status: Int, body: String) async throws {
+    @Test(arguments: doubts) func aMessageThatTheComputerRefusedLateIsUnsure(doubt: [Between.Reply]) async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("a")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
@@ -49,7 +52,7 @@ import Testing
         await talk.open()
         try await eventually("live") { talk.link == .live && talk.canSend }
         let path = "POST /sessions/\(session)/prompt"
-        await between.next(path, .says(status, body), .says(403, Between.refusal("not_writable")))
+        await between.next(path, doubt + [.computer(403, Between.refusal("not_writable"))])
         talk.draft = "delete it"
         await talk.send()
         let sent = try #require(talk.outbox.first)
@@ -58,7 +61,7 @@ import Testing
         // What the computer turns away for another reason is nowhere, unless an earlier try may be there.
         await talk.sendAgain(sent.id)
         #expect(talk.outbox.first?.state == .unsure("Not sure whether it arrived. Fixture"))
-        await between.next(path, .says(403, Between.refusal("not_writable")))
+        await between.next(path, .computer(403, Between.refusal("not_writable")))
         talk.draft = "and that"
         await talk.send()
         #expect(talk.outbox.last?.state == .failed("Fixture"))
@@ -66,25 +69,25 @@ import Testing
         await app.end()
     }
 
-    @Test(arguments: doubts) func anAnswerThatTheComputerRefusedLateIsUnsure(status: Int, body: String) async throws {
+    @Test(arguments: doubts) func anAnswerThatTheComputerRefusedLateIsUnsure(doubt: [Between.Reply]) async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         await studio.ask(["title": "x", "folder": "/w", "choices": Self.choices], in: studio.tell("Tidy up"))
         try await eventually("a question") { app.questions.count == 1 }
         let item = app.questions[0]
-        await between.next("POST /sessions/\(item.question.sessionId)/permissions/\(item.question.key)", .says(status, body))
+        await between.next("POST /sessions/\(item.question.sessionId)/permissions/\(item.question.key)", doubt)
         _ = await machine.answer(item, yes: false, note: "use the other folder")
         #expect(app.notice?.hasSuffix("Not sure whether your answer and your note arrived.") == true, "\(app.notice ?? "")")
         await app.end()
     }
 
-    @Test(arguments: doubts) func aStartThatTheComputerRefusedLateIsUnsure(status: Int, body: String) async throws {
+    @Test(arguments: doubts) func aStartThatTheComputerRefusedLateIsUnsure(doubt: [Between.Reply]) async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, _, between) = try await appWithSomethingBetween(studio)
         let new = NewSessionModel(app)
         await new.load()
         new.text = "Remove the old migrations"
-        await between.next("POST /sessions", .says(status, body))
+        await between.next("POST /sessions", doubt)
         #expect(await new.start() == nil)
         #expect(new.problem?.hasSuffix("The session may have started all the same. Check the list of sessions.") == true, "\(new.problem ?? "")")
         // The same one once more is the same session there.
@@ -93,10 +96,10 @@ import Testing
     }
 
     /// What the request for a number can get. Whatever it is, the message or the answer that it was for is still here.
-    private nonisolated static let noNumber: [Between.Reply] = doubts.map { .says($0.0, $0.1) } + [.lost]
+    private nonisolated static let noNumber: [[Between.Reply]] = doubts + [[.lost]]
 
     /// In fix mode a message is signed over a number of the computer. Without one it never left this phone.
-    @Test(arguments: noNumber) func aMessageThatGotNoNumberWasNotSent(reply: Between.Reply) async throws {
+    @Test(arguments: noNumber) func aMessageThatGotNoNumberWasNotSent(reply: [Between.Reply]) async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("a", mode: .fix)
         let (app, machine, between) = try await appWithSomethingBetween(studio)
@@ -111,7 +114,7 @@ import Testing
         guard case .failed = sent.state else { Issue.record("\(sent.state)"); return }
         #expect(await between.count(path) == 0)
         // With a number it goes out, and the computer breaks over it. After that no try without a number takes the doubt away.
-        await between.next(path, .says(500, Between.refusal("internal")))
+        await between.next(path, .computer(500, Between.refusal("internal")))
         await talk.sendAgain(sent.id)
         #expect(await between.count(path) == 1)
         #expect(talk.outbox.first?.state == .unsure("Not sure whether it arrived. Fixture"))
@@ -127,19 +130,23 @@ import Testing
         ["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"],
     ]
 
-    /// The number of the question was too old, so the computer turned the answer away. For a new one it is asked in vain.
-    @Test(arguments: noNumber) func anAnswerThatGotNoNewNumberWasNotSent(reply: Between.Reply) async throws {
+    /// The number of the question was too old, so the computer turned the answer away. The next answer needs a new one, and that comes only
+    /// with a new list of the questions, which is asked for in vain.
+    @Test(arguments: noNumber) func anAnswerThatGotNoNewNumberWasNotSent(reply: [Between.Reply]) async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         await studio.ask(["title": "x", "folder": "/w", "choices": Self.choices], in: studio.tell("Tidy up"))
         try await eventually("a question") { app.questions.count == 1 }
         let item = app.questions[0]
         let path = "POST /sessions/\(item.question.sessionId)/permissions/\(item.question.key)"
-        await between.next(path, .says(401, Between.refusal("signature_invalid")))
-        await between.next("POST /challenge", reply)
+        await between.next(path, .computer(401, Between.refusal("nonce_refused")))
+        _ = await machine.answer(item, yes: false, note: "use the other folder")
+        let lists = await between.count("GET /permissions")
+        await between.next("GET /permissions", reply)
         _ = await machine.answer(item, yes: false, note: "use the other folder")
         #expect(await between.count(path) == 1)
-        #expect(await between.count("POST /challenge") == 1)
+        #expect(await between.count("GET /permissions") == lists + reply.count)
+        #expect(await between.count("POST /challenge") == 0)
         #expect(app.notice?.hasSuffix("Your note was not sent.") == true && app.notice?.contains("Not sure") == false, "\(app.notice ?? "")")
         // So the next one is the first.
         await studio.agentTakesBack(item.question.key)
@@ -157,12 +164,13 @@ import Testing
         try await eventually("a question") { app.questions.count == 1 }
         let item = app.questions[0]
         let path = "POST /sessions/\(item.question.sessionId)/permissions/\(item.question.key)"
-        await between.next(path, .says(401, Between.refusal("signature_invalid")), .says(404, Between.html))
+        await between.next(path, .computer(401, Between.refusal("nonce_refused")), .says(404, Between.html))
+        _ = await machine.answer(item, yes: false, note: "use the other folder")
         _ = await machine.answer(item, yes: false, note: "use the other folder")
         #expect(await between.count(path) == 2)
         #expect(app.notice?.hasSuffix("Not sure whether your answer and your note arrived.") == true, "\(app.notice ?? "")")
         // Its number is used up, and for the next one there is none. The one before may still count.
-        await between.next("POST /challenge", .says(404, Between.html))
+        await between.next("GET /permissions", .says(404, Between.html))
         _ = await machine.answer(item, yes: false, note: "use the other folder")
         #expect(await between.count(path) == 2)
         await studio.agentTakesBack(item.question.key)
@@ -205,7 +213,7 @@ import Testing
         let refused = MachineFailure.refused(status: 403, code: "login_refused", message: "Fixture")
         let streams = ["GET /stream", "GET /sessions/\(session)/events"]
         for stream in streams {
-            for _ in 0..<500 { await between.next(stream, .says(403, Between.refusal("login_refused"))) }
+            for _ in 0..<500 { await between.next(stream, .computer(403, Between.refusal("login_refused"))) }
         }
         await studio.hangUp()
         try await eventually("off, and it says why") {
@@ -230,7 +238,7 @@ import Testing
         let session = await studio.tell("a", turns: [("ask", [.say("answer")])])
         let (app, machine, between) = try await appWithSomethingBetween(studio, pause: .seconds(60))
         let page = "GET /sessions/\(session)/events"
-        await between.next(page, .says(403, Between.refusal("login_refused")))
+        await between.next(page, .computer(403, Between.refusal("login_refused")))
         let talk = machine.conversation(session)
         await talk.open()
         try await eventually("refused") { if case .lost = talk.link { talk.isLoginRefused } else { false } }
@@ -274,7 +282,7 @@ import Testing
 
     /// A message that is taken back, and nobody knows whether the computer has it: it broke while it took it.
     private func takeBack(_ talk: ConversationModel, _ between: Between) async throws -> String {
-        await between.next("POST /sessions/\(talk.session)/prompt", .says(500, Between.refusal("internal")))
+        await between.next("POST /sessions/\(talk.session)/prompt", .computer(500, Between.refusal("internal")))
         talk.draft = "delete it"
         await talk.send()
         let id = try #require(talk.outbox.first).id
@@ -285,13 +293,15 @@ import Testing
 
     /// Only the computer knows that a message is not there. A page with the same status, but without its word, says nothing of it.
     @Test(arguments: [
-        ((404, Between.refusal("not_found")), (404, Between.refusal("not_found")), false),
-        ((409, Between.refusal("not_queued")), (404, Between.refusal("not_found")), false),
-        ((404, Between.html), (404, Between.html), true),
-        ((409, Between.refusal("not_queued")), (404, Between.html), true),
-        ((404, Between.refusal("not_found")), (404, Between.html), true),
+        (Between.Reply.computer(404, Between.refusal("not_found")), Between.Reply.computer(404, Between.refusal("not_found")), false),
+        (.computer(409, Between.refusal("not_queued")), .computer(404, Between.refusal("not_found")), false),
+        (.says(404, Between.html), .says(404, Between.html), true),
+        (.computer(409, Between.refusal("not_queued")), .says(404, Between.html), true),
+        (.computer(404, Between.refusal("not_found")), .says(404, Between.html), true),
+        (.says(409, Between.refusal("not_queued")), .computer(404, Between.refusal("not_found")), true),
+        (.computer(409, Between.refusal("not_queued")), .says(404, Between.refusal("not_found")), true),
     ])
-    func onlyTheComputerSaysThatAMessageIsNotThere(queue: (Int, String), log: (Int, String), mayRun: Bool) async throws {
+    func onlyTheComputerSaysThatAMessageIsNotThere(queue: Between.Reply, log: Between.Reply, mayRun: Bool) async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("a")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
@@ -300,8 +310,8 @@ import Testing
         try await eventually("live") { talk.link == .live && talk.canSend }
         let events = "GET /sessions/\(session)/events"
         // Its queue knows the message by an id that is made when it is sent.
-        await between.nextUnder("DELETE /sessions/\(session)/queue/", .says(queue.0, queue.1))
-        await between.next(events, .says(log.0, log.1))
+        await between.nextUnder("DELETE /sessions/\(session)/queue/", queue)
+        await between.next(events, log)
         _ = try await takeBack(talk, between)
         #expect(talk.takenNotice == (mayRun ? Self.warning : nil))
         await between.forget(events)
@@ -375,7 +385,7 @@ import Testing
         var phone = environment([studio])
         phone.transport = { between }
         let pairing = PairingModel(AppModel(phone))
-        await between.next("POST /pair", .says(410, Between.refusal("not_found")))
+        await between.next("POST /pair", .computer(410, Between.refusal("not_found")))
         await pairing.take(studio.openTokenPairing())
         #expect(pairing.step == .scan && pairing.problem == "This code is not good any more. Make a new one on the computer.")
     }

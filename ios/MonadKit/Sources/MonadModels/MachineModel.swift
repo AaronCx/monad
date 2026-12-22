@@ -38,6 +38,7 @@ public final class MachineModel: Identifiable {
         case online
         /// Since when, as far as this phone knows, and why.
         case off(since: Date?, MachineFailure)
+        /// `refusal` says why.
         case unpaired
 
         public var isOnline: Bool { self == .online }
@@ -60,6 +61,8 @@ public final class MachineModel: Identifiable {
     /// The phone has no key for it any more, so it can only look, until it is paired again.
     public let isKeyGone: Bool
     public private(set) var reach = Reach.connecting
+    /// Why nothing more comes from it: `removed` when it said so itself.
+    public private(set) var refusal = MachineFailure.unpaired
     private(set) var accessGeneration = UUID()
     /// A reconnect has no queue event for a queue that emptied while we were away.
     private var machineFeedOpen = false
@@ -270,7 +273,7 @@ public final class MachineModel: Identifiable {
             losing = nil
             accessGeneration = UUID()
             mixedGeneration = UUID()
-            reach = .unpaired
+            (reach, refusal) = (.unpaired, failure)
             (questions, unreadableQuestions) = ([], [])
             lastSettlement = nil
             notice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(failure, name))" : nil

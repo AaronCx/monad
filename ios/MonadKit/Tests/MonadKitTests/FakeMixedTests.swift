@@ -122,40 +122,34 @@ import Testing
         let id = try await client.startMixedSession()
         let otherID = try await client.startMixedSession()
 
-        func request(_ path: String, body: Data? = nil) throws -> URLRequest {
-            let url = try #require(URL(string: "\(credentials.address)/app/v1/\(path)"))
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.httpBody = body
-            request.setValue("Bearer \(credentials.token ?? "")", forHTTPHeaderField: "Authorization")
-            return request
+        // By hand, because the client never asks for the wrong thing.
+        let proof = try #require(credentials.proof)
+        let identity = ProofIdentity(await machine.door.known, .device(credentials.deviceId), requestKey: try SoftwareRequestKey(handle: proof.requestKey))
+        let line = ProvenLine(identity: identity, transport: machine)
+        func ask(_ path: String, body: Data? = nil, approval: Approval? = nil) async throws -> ProvenLine.Proven {
+            try await line.attempt("POST", "/app/v1/\(path)", body: body, approval: approval, door: proof.door)
         }
 
-        func signed(_ path: String, body: Data) async throws -> (Data, HTTPURLResponse) {
-            let (challenge, _) = try await machine.send(request("challenge"))
-            let nonce = try #require(try JSONDecoder().decode(JSONValue.self, from: challenge)["nonce"]?.string)
+        func signed(_ path: String, body: Data) async throws -> ProvenLine.Proven {
+            let nonce = try #require(try JSONDecoder().decode(JSONValue.self, from: try await ask("challenge").body)["nonce"]?.string)
             let fields = SignedRequestFields(method: "POST", target: "/app/v1/\(path)", machineId: machine.id,
                                              subjectId: credentials.deviceId, nonce: nonce, body: body)
-            var request = try request(path, body: body)
-            request.setValue(nonce, forHTTPHeaderField: "Monad-Nonce")
-            request.setValue(try await key.sign(fields, reason: "Test mixed request"), forHTTPHeaderField: "Monad-Signature")
-            return try await machine.send(request)
+            return try await ask(path, body: body, approval: Approval(nonce: nonce, signature: try await key.sign(fields, reason: "Test mixed request")))
         }
 
         let body = try JSONEncoder().encode(Self.draft)
-        let (_, unsigned) = try await machine.send(request("mixed/\(id)/preview", body: body))
-        #expect(unsigned.statusCode == 401)
-        let (preview, head) = try await signed("mixed/\(id)/preview", body: body)
-        #expect(head.statusCode == 200)
-        let confirmation = try #require(try JSONDecoder().decode(JSONValue.self, from: preview)["confirmation"]?.string)
+        #expect(try await ask("mixed/\(id)/preview", body: body).status == 401)
+        let preview = try await signed("mixed/\(id)/preview", body: body)
+        #expect(preview.status == 200)
+        let confirmation = try #require(try JSONDecoder().decode(JSONValue.self, from: preview.body)["confirmation"]?.string)
         await machine.set(projects: [], limits: ["windows": [], "confirmation": .string(confirmation)])
         #expect(try await client.limits().windows.isEmpty)
-        let proof = try JSONEncoder().encode(["confirmation": confirmation, "previewSha256": SHA256.hex(preview)])
+        let right = try JSONEncoder().encode(["confirmation": confirmation, "previewSha256": SHA256.hex(preview.body)])
         let changed = try JSONEncoder().encode(["confirmation": confirmation, "previewSha256": String(repeating: "0", count: 64)])
-        #expect(try await signed("mixed/\(id)/confirm", body: changed).1.statusCode == 400)
-        #expect(try await signed("mixed/\(otherID)/confirm", body: proof).1.statusCode == 400)
-        #expect(try await signed("mixed/\(id)/confirm", body: proof).1.statusCode == 202)
-        #expect(try await signed("mixed/\(id)/confirm", body: proof).1.statusCode == 400)
+        #expect(try await signed("mixed/\(id)/confirm", body: changed).status == 400)
+        #expect(try await signed("mixed/\(otherID)/confirm", body: right).status == 400)
+        #expect(try await signed("mixed/\(id)/confirm", body: right).status == 202)
+        #expect(try await signed("mixed/\(id)/confirm", body: right).status == 400)
         #expect(try await client.mixedEvents(in: id).events.filter { $0.kind == .prompt }.count == 1)
         #expect(try await client.mixedEvents(in: otherID).events.map(\.kind) == [.sessionCreated])
     }

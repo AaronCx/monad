@@ -87,6 +87,7 @@ final class Demo {
         var environment = AppEnvironment(
             secrets: FakeSecrets(), folder: nil, transport: { network }, newKey: { SoftwareKey() }, key: { try SoftwareKey(rawRepresentation: $0) },
             handle: { ($0 as? SoftwareKey)?.rawRepresentation ?? Data() }, phoneName: "Duo")
+        environment.requestKey = { handle throws(KeyMiss) in try SoftwareRequestKey(handle: handle) }
         environment.now = { Self.now }
         app = AppModel(environment)
     }

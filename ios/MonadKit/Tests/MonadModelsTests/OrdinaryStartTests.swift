@@ -4,68 +4,29 @@ import Testing
 
 @testable import MonadModels
 
-private actor StartTransport: Transport {
-    enum FirstReply: Sendable { case lost, recordedFailure(String) }
-
-    struct Request: Sendable {
-        let host: String
-        let body: Data
-        let start: NewSession
-    }
-
+/// Loses the reply to the first start.
+private actor LostStart: Transport {
     private let network: FakeNetwork
-    private let firstReply: FirstReply
-    private var recorded: (Request, Data, HTTPURLResponse)?
-    private(set) var starts: [Request] = []
+    private var isLost = false
 
-    init(_ machines: [FakeMachine], firstReply: FirstReply = .lost) {
-        network = FakeNetwork(machines)
-        self.firstReply = firstReply
-    }
+    init(_ machines: [FakeMachine]) { network = FakeNetwork(machines) }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if request.httpMethod == "GET", request.url?.path() == "/app/v1/machine" {
-            let (data, head) = try await network.send(request)
-            var info = try JSONDecoder().decode(MachineInfo.self, from: data)
-            // Give the same model and efforts to two backends so a backend edit changes only its own field.
-            if var backend = info.backends?.first {
-                backend.id = "native:alternate"
-                info.backends?.append(backend)
-            }
-            return (try JSONEncoder().encode(info), head)
-        }
-        guard request.httpMethod == "POST", let url = request.url, url.path() == "/app/v1/sessions",
-            let host = url.host(), let body = request.httpBody
-        else { return try await network.send(request) }
-        let start = try JSONDecoder().decode(NewSession.self, from: body)
-        let attempt = Request(host: host, body: body, start: start)
-        starts.append(attempt)
-        if let (first, data, head) = recorded {
-            guard first.host == host, first.start.prompt.id == start.prompt.id else { return try await network.send(request) }
-            if first.body == body { return (data, head) }
-            return try refusal(at: url, status: 409, code: "prompt_id_reused", message: "This message id was already used for another text.")
-        }
-        switch firstReply {
-        case .lost:
-            let (data, head) = try await network.send(request)
-            recorded = (attempt, data, head)
-            throw URLError(.networkConnectionLost)
-        case .recordedFailure(let code):
-            let status = ["start_failed": 502, "not_writable": 403, "session_closed": 409, "queue_full": 409][code] ?? 400
-            let (data, head) = try refusal(at: url, status: status, code: code, message: "The session's agent could not start.")
-            recorded = (attempt, data, head)
-            return (data, head)
-        }
-    }
-
-    private func refusal(at url: URL, status: Int, code: String, message: String) throws -> (Data, HTTPURLResponse) {
-        let data = try JSONEncoder().encode(["error": ["code": code, "message": message]])
-        let head = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
-        return (data, head)
+        let reply = try await network.send(request)
+        guard !isLost, request.httpMethod == "POST", request.url?.path() == "/app/v1/sessions" else { return reply }
+        isLost = true
+        throw URLError(.networkConnectionLost)
     }
 
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         try await network.open(request)
+    }
+}
+
+extension FakeMachine {
+    /// Every start that came, as the phone sent it.
+    fileprivate var starts: [(body: Data, start: NewSession)] {
+        get throws { try bodies.filter { $0.request == "POST /sessions" }.map { ($0.body, try JSONDecoder().decode(NewSession.self, from: $0.body)) } }
     }
 }
 
@@ -90,8 +51,7 @@ private actor Replies: Transport {
             throw URLError(.networkConnectionLost)
         case .refused(let status, let code):
             await meanwhile()
-            let body = Data(#"{"error":{"code":"\#(code)","message":"The computer said why"}}"#.utf8)
-            return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!)
+            return await host.answer(request, status, Data(#"{"error":{"code":"\#(code)","message":"The computer said why"}}"#.utf8))
         }
     }
 
@@ -101,9 +61,10 @@ private actor Replies: Transport {
 @MainActor @Suite struct OrdinaryStartTests {
     enum Edit: CaseIterable, Sendable { case copy, mode, model, backend, project, effort, prompt }
 
-    private func pairedApp(_ machines: [FakeMachine], transport: StartTransport) async throws -> AppModel {
+    private func pairedApp(_ machines: [FakeMachine], losesFirst: Bool = true) async throws -> AppModel {
         var phone = environment(machines)
-        phone.transport = { transport }
+        let line = LostStart(machines)
+        if losesFirst { phone.transport = { line } }
         let app = AppModel(phone)
         await app.load()
         for computer in machines {
@@ -116,8 +77,7 @@ private actor Replies: Transport {
 
     @Test func aLostStartReplyRetriesExactlyTheSameRequest() async throws {
         let studio = FakeMachine(name: "Studio")
-        let transport = StartTransport([studio])
-        let app = try await pairedApp([studio], transport: transport)
+        let app = try await pairedApp([studio])
         let new = NewSessionModel(app)
         await new.load()
         new.text = "  Try this\n"
@@ -125,12 +85,12 @@ private actor Replies: Transport {
         #expect(new.problem != nil && new.canStart)
         new.text = "Try this"
         let session = try #require(await new.start())
-        let attempts = await transport.starts
+        let attempts = try await studio.starts
         try #require(attempts.count == 2)
         #expect(attempts[0].start.prompt.id == attempts[1].start.prompt.id)
         #expect(attempts[0].body == attempts[1].body)
         #expect(session.summary.title == "Try this" && new.problem == nil)
-        #expect(await studio.requests.filter { $0 == "POST /sessions" }.count == 1)
+        #expect(try await app.machines[0].client.sessions().sessions.map(\.id) == [session.summary.id])
         await app.end()
     }
 
@@ -139,8 +99,9 @@ private actor Replies: Transport {
         let anchor = Project(id: "anchor", name: "Anchor", lastSessionAt: "2026-12-10")
         let harbor = Project(id: "harbor", name: "Harbor", lastSessionAt: "2026-12-01")
         await studio.set(projects: [anchor, harbor])
-        let transport = StartTransport([studio])
-        let app = try await pairedApp([studio], transport: transport)
+        // The same model and efforts on another backend, so that an edit of the backend changes only its own field.
+        await studio.add(backend: ["id": "native:alternate", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]]]])
+        let app = try await pairedApp([studio])
         let new = NewSessionModel(app)
         await new.load()
         new.text = "Caf\u{00E9}"
@@ -158,7 +119,7 @@ private actor Replies: Transport {
         }
 
         #expect(await new.start() != nil)
-        let attempts = await transport.starts
+        let attempts = try await studio.starts
         try #require(attempts.count == 2)
         let (original, changed) = (attempts[0].start, attempts[1].start)
         #expect(original.prompt.id != changed.prompt.id)
@@ -177,17 +138,18 @@ private actor Replies: Transport {
     @Test(arguments: ["start_failed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"])
     func aRecordedStartFailureAllowsADeliberateNewAttempt(_ code: String) async throws {
         let studio = FakeMachine(name: "Studio")
-        let transport = StartTransport([studio], firstReply: .recordedFailure(code))
-        let app = try await pairedApp([studio], transport: transport)
+        let status = ["start_failed": 502, "not_writable": 403, "session_closed": 409, "queue_full": 409][code] ?? 400
+        await studio.refuse("POST /sessions", status, code)
+        let app = try await pairedApp([studio], losesFirst: false)
         let new = NewSessionModel(app)
         await new.load()
         new.text = "Try this"
         #expect(await new.start() == nil)
-        #expect(new.problem == "The session's agent could not start." && new.canStart)
-        #expect(await transport.starts.count == 1)
+        #expect(new.problem == "The computer says \(code)." && new.canStart)
+        #expect(try await studio.starts.count == 1)
 
         #expect(await new.start() != nil)
-        let attempts = await transport.starts
+        let attempts = try await studio.starts
         try #require(attempts.count == 2)
         var retry = attempts[1].start
         #expect(retry.prompt.id != attempts[0].start.prompt.id)
@@ -329,8 +291,7 @@ private actor Replies: Transport {
     /// On another computer it would be a second one too.
     @Test func anotherComputerDoesNotHideThatOneMayHaveStarted() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
-        let transport = StartTransport([studio, tower])
-        let app = try await pairedApp([studio, tower], transport: transport)
+        let app = try await pairedApp([studio, tower])
         let new = NewSessionModel(app, machine: app.machine(studio.id))
         await new.load()
         new.text = "Try this"
@@ -343,8 +304,7 @@ private actor Replies: Transport {
     @Test func choosingNoProjectWhileLoadingNeverGrantsAFolder() async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.set(projects: [Project(id: "project", name: "Project")])
-        let transport = StartTransport([studio])
-        let app = try await pairedApp([studio], transport: transport)
+        let app = try await pairedApp([studio])
         let new = NewSessionModel(app)
         await studio.hold("/projects")
         let loading = Task { await new.load() }
@@ -358,7 +318,7 @@ private actor Replies: Transport {
         #expect(await studio.requests.count { $0 == "GET /projects" } == 1)
         #expect(new.projects.count == 1 && new.project == nil && new.canStart)
         _ = await new.start()
-        let request = try #require(await transport.starts.first?.start)
+        let request = try #require(try await studio.starts.first?.start)
         #expect(request.projectId == nil && !request.ownCopy && request.mode == .interactive)
         await app.end()
     }
@@ -368,8 +328,7 @@ private actor Replies: Transport {
         let folder = Project(id: "old", name: "Old")
         let other = Project(id: "other", name: "Other")
         await studio.set(projects: [folder])
-        let transport = StartTransport([studio])
-        let app = try await pairedApp([studio], transport: transport)
+        let app = try await pairedApp([studio])
         let new = NewSessionModel(app)
         await new.load()
         new.text = "Make a change"
@@ -380,7 +339,7 @@ private actor Replies: Transport {
         await new.load()
         #expect(new.projectUnavailable && !new.isFix && !new.canStart)
         #expect(await new.start() == nil)
-        #expect(await transport.starts.isEmpty)
+        #expect(try await studio.starts.isEmpty)
         new.project = other
         #expect(new.canStart && !new.isFix && new.inItsOwnCopy)
         await app.end()
@@ -388,8 +347,7 @@ private actor Replies: Transport {
 
     @Test func switchingComputersDiscardsThePreviousModelWhileProjectsLoad() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
-        let transport = StartTransport([studio, tower])
-        let app = try await pairedApp([studio, tower], transport: transport)
+        let app = try await pairedApp([studio, tower])
         let first = try #require(app.machine(studio.id))
         let new = NewSessionModel(app, machine: first)
         await new.load()
@@ -405,14 +363,14 @@ private actor Replies: Transport {
         #expect(new.models.contains(previousModel))
         #expect(new.model == nil && !new.canStart)
         #expect(await new.start() == nil)
-        #expect(await transport.starts.count == 1)
+        #expect(try await studio.starts.count == 1)
         await tower.letGo()
 
         try await eventually("a model on the second computer") { new.canStart }
         let session = try #require(await new.start())
-        let attempts = await transport.starts
+        let attempts = try await studio.starts + tower.starts
         try #require(attempts.count == 2)
-        #expect(attempts[0].host != attempts[1].host)
+        #expect(try await tower.starts.count == 1)
         #expect(attempts[0].start.prompt.id != attempts[1].start.prompt.id)
         #expect(session.machineId == tower.id)
         await app.end()

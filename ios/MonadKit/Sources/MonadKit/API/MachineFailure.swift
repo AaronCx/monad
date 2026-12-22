@@ -61,6 +61,9 @@ public enum MachineFailure: Error, Hashable, Sendable {
         }
     }
 
+    /// The computer had the same request before, and does not say what became of it. So there is nothing more to say than that.
+    public var isDoubt: Bool { if case .refused(_, "request_repeated", _) = self { true } else { false } }
+
     /// The computer itself ended this pairing, so what belongs to it here ends too.
     public var isRemoval: Bool { self == .removed }
 

@@ -59,7 +59,7 @@ private actor BadLine: Transport {
         case .reply: _ = try await host.send(request)
         case .refusal:
             let body = Data(#"{"error":{"code":"busy","message":"Too many requests."}}"#.utf8)
-            return (body, HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!)
+            return await host.answer(request, 429, body)
         }
         throw URLError(.networkConnectionLost)
     }

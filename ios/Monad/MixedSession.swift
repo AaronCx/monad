@@ -191,7 +191,7 @@ struct MixedSession: View {
                 guard readID == self.readID else { return }
                 current = failure == nil && !snapshot.catchingUp
                 if let failure {
-                    if failure == .unpaired { onUnpaired() } else { readNotice = Words.ofReading(failure, Exact.shown(machine.name)) }
+                    if failure == .unpaired || failure.isRemoval { onUnpaired() } else { readNotice = Words.ofReading(failure, Exact.shown(machine.name)) }
                     return
                 }
                 transcript = snapshot
@@ -329,7 +329,7 @@ struct MixedSession: View {
             }
             destinations = list
             if !destinations.contains(where: { $0.name == destination }) { destination = "" }
-        } catch MachineFailure.unpaired {
+        } catch MachineFailure.unpaired, MachineFailure.removed {
             onUnpaired()
         } catch {
             guard !Task.isCancelled else { return }
@@ -347,7 +347,7 @@ struct MixedSession: View {
     private func loadEarlier() async {
         do {
             transcript = try await transcript.earlier(using: client)
-        } catch MachineFailure.unpaired {
+        } catch MachineFailure.unpaired, MachineFailure.removed {
             onUnpaired()
         } catch {
             message = "Could not load earlier events."
@@ -380,7 +380,7 @@ struct MixedSession: View {
                     return
                 }
                 review = Review(preview: preview, expires: ContinuousClock.now.advanced(by: .milliseconds(preview.expiresInMs)))
-            } catch MachineFailure.unpaired {
+            } catch MachineFailure.unpaired, MachineFailure.removed {
                 onUnpaired()
             } catch MachineFailure.refused(_, "project_unavailable", _) {
                 outcome = "The project is unavailable. Check its registration on the computer."
@@ -412,7 +412,7 @@ struct MixedSession: View {
                 excerpt = ""
                 awaitingPrompt = receipt.promptSeq
                 outcome = "Sent turn \(receipt.promptSeq)."
-            } catch MachineFailure.unpaired {
+            } catch MachineFailure.unpaired, MachineFailure.removed {
                 onUnpaired()
             } catch MachineFailure.refused(_, "project_unavailable", _) {
                 outcome = "The project changed or is unavailable. Check its registration and review again."
@@ -431,7 +431,7 @@ struct MixedSession: View {
             do {
                 try await client.cancelMixedTurn(promptSeq: prompt, in: id)
                 notice = "Stop requested for turn \(prompt)."
-            } catch MachineFailure.unpaired {
+            } catch MachineFailure.unpaired, MachineFailure.removed {
                 onUnpaired()
                 return
             } catch {

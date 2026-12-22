@@ -217,7 +217,7 @@ public final class ConversationModel: Identifiable {
             // The saved conversation remains readable. Do not create a feed or probe the computer.
             let rows = (try? await machine.store.rows(of: session, limit: window.limit)) ?? []
             guard screens > 0, !isEnded, loop == nil, machine.reach == .unpaired else { return }
-            link = .ended(Words.of(.unpaired, machine.name))
+            link = .ended(Words.of(machine.refusal, machine.name))
             if !rows.isEmpty { await take(.reset(rows)) }
             return
         }
@@ -261,7 +261,7 @@ public final class ConversationModel: Identifiable {
 
     func pairingRefused() {
         stopFeed()
-        link = .ended(Words.of(.unpaired, machine.name))
+        link = .ended(Words.of(machine.refusal, machine.name))
     }
 
     public func close() async {
@@ -303,7 +303,10 @@ public final class ConversationModel: Identifiable {
     public var whyNotSend: String? {
         if canSend { return nil }
         if machine.isKeyGone { return "This phone has no key any more. Pair it again to write here." }
-        if machine.reach == .unpaired { return "\(machine.name) refused this pairing. Check your Tailscale login, then retry on the list of sessions." }
+        if machine.reach == .unpaired {
+            return machine.refusal.isRemoval ? "\(machine.name) removed this phone. Pair it again to write here."
+                : "\(machine.name) refused this pairing. Check your Tailscale login, then retry on the list of sessions."
+        }
         return "\(machine.name) has not said yet what this session is, so nothing can be sent."
     }
 

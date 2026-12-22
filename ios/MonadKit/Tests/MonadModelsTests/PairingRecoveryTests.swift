@@ -146,7 +146,7 @@ private actor LostPairingReply: Transport {
         phone.transport = { between }
         let pairing = PairingModel(AppModel(phone))
         let code = await studio.openTokenPairing()
-        await between.next("POST /pair", .says(400, Between.refusal("invalid_request")))
+        await between.next("POST /pair", .computer(400, Between.refusal("invalid_request")))
         for _ in 0..<12 { await pairing.take(code) }
         #expect(await between.count("POST /pair") == 1)
         #expect(pairing.step == .scan)
@@ -194,7 +194,7 @@ private actor LostPairingReply: Transport {
         phone.transport = { between }
         let pairing = PairingModel(AppModel(phone))
         let code = await studio.openTokenPairing()
-        await between.next(atTheDigits ? "POST /pair/token" : "POST /pair", .says(404, Between.refusal("not_found")))
+        await between.next(atTheDigits ? "POST /pair/token" : "POST /pair", .computer(404, Between.refusal("not_found")))
         await pairing.take(code)
         if atTheDigits {
             guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }

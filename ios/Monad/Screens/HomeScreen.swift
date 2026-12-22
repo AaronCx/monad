@@ -199,6 +199,11 @@ struct MachineNotice: View {
                 Button("Pair again", action: pair).fontWeight(.semibold).foregroundStyle(Look.act)
             }
         case .online, .connecting: EmptyView()
+        case .unpaired where machine.refusal.isRemoval:
+            notice("\(machine.name) removed this phone", "person.crop.circle.badge.xmark") {
+                Text("You can still read the saved conversations.")
+                Button("Pair again", action: pair).fontWeight(.semibold).foregroundStyle(Look.act)
+            }
         case .unpaired:
             notice("\(machine.name) refused this pairing", "person.crop.circle.badge.xmark") {
                 Text("Check your Tailscale login and try again. You can still read the saved conversations.")

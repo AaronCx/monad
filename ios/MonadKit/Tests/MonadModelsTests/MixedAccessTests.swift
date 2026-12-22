@@ -9,10 +9,13 @@ private struct WithoutQuestions: Transport {
     let machine: FakeMachine
     let status: Int
     let code: String
+    /// Or somebody else.
+    let isTheComputer: Bool
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, url.path == "/app/v1/permissions" else { return try await machine.send(request) }
         let data = try JSONEncoder().encode(["error": ["code": code, "message": "Fixture"]])
+        if isTheComputer { return await machine.answer(request, status, data) }
         return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
@@ -40,24 +43,27 @@ private struct InterruptedKey: DeviceKey {
     }
 
     @Test func onlyAMissingQuestionsRouteIsOptional() async throws {
-        for (status, code) in [(404, "not_found"), (404, "other"), (401, "unauthorized"), (500, "not_found")] {
+        for (status, code, isTheComputer) in [
+            (404, "not_found", true), (404, "other", true), (401, "device_revoked", true), (500, "not_found", true),
+            (404, "not_found", false), (401, "device_revoked", false), (401, "unauthorized", false),
+        ] {
             let machine = FakeMachine(name: "Studio", mixedDemo: true)
             let id = await machine.tell("Ordinary")
             var services = environment([machine])
-            services.transport = { WithoutQuestions(machine: machine, status: status, code: code) }
+            services.transport = { WithoutQuestions(machine: machine, status: status, code: code, isTheComputer: isTheComputer) }
             let app = AppModel(services)
             let key = SoftwareKey()
             try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
             let model = try #require(app.machine(machine.id))
             await model.refresh()
-            if status == 404 && code == "not_found" {
+            if status == 404 && code == "not_found" && isTheComputer {
                 #expect(model.reach == .online)
                 #expect(app.sessions.map(\.summary.id) == [id])
                 #expect(app.questions.isEmpty)
                 #expect(app.mixedAccess(to: model) != nil)
             } else {
                 try await eventually("refusal") { !model.reach.isHopeful }
-                #expect((model.reach == .unpaired) == (status == 401))
+                #expect((model.reach == .unpaired) == (status == 401 && isTheComputer))
                 #expect(app.sessions.isEmpty)
                 #expect(app.mixedAccess(to: model) == nil)
             }
@@ -70,7 +76,7 @@ private struct InterruptedKey: DeviceKey {
         let tower = FakeMachine(name: "Tower")
         let secrets = FakeSecrets()
         let key = SoftwareKey()
-        let saved = EarlierPairing(credentials: await studio.device(named: "Earlier", key: key), keyHandle: key.rawRepresentation)
+        let saved = EarlierPairing(credentials: await studio.tokenDevice(named: "Earlier", key: key), keyHandle: key.rawRepresentation)
         try secrets.write(JSONEncoder().encode(saved), as: "mixed-app-machine")
         let app = try await app(with: studio, tower, secrets: secrets)
         #expect(app.savedMixedAccess == nil)
@@ -136,7 +142,7 @@ private struct InterruptedKey: DeviceKey {
     @Test func aCancelledReadCannotHideASavedPairingRefusal() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)
         let key = SoftwareKey()
-        let credentials = await studio.device(named: "Earlier", key: key)
+        let credentials = await studio.tokenDevice(named: "Earlier", key: key)
         let saved = EarlierPairing(credentials: credentials, keyHandle: key.rawRepresentation)
         let secrets = FakeSecrets()
         try secrets.write(JSONEncoder().encode(saved), as: "mixed-app-machine")

@@ -120,7 +120,7 @@ struct MixedSessions: View {
             do {
                 // Only fetch the ordinary project list on request. The computer checks folder status.
                 projects = try await client.projects()
-            } catch MachineFailure.unpaired {
+            } catch MachineFailure.unpaired, MachineFailure.removed {
                 onUnpaired()
             } catch {
                 message = "Could not refresh registered projects."
@@ -146,7 +146,7 @@ struct MixedSessions: View {
                         message = "This computer does not offer mixed sessions. Check the host version and MONAD_APP_MIXED setting."
                         return
                     }
-                } catch MachineFailure.unpaired {
+                } catch MachineFailure.unpaired, MachineFailure.removed {
                     onUnpaired()
                     return
                 } catch {
@@ -158,7 +158,7 @@ struct MixedSessions: View {
             if start {
                 do {
                     selection = try await client.startMixedSession(projectId: projectId)
-                } catch MachineFailure.unpaired {
+                } catch MachineFailure.unpaired, MachineFailure.removed {
                     onUnpaired()
                     return
                 } catch MachineFailure.refused(_, "project_unavailable", _) {
@@ -182,7 +182,7 @@ struct MixedSessions: View {
                     startUnverified = false
                     hasLoadedSessions = true
                 }
-            } catch MachineFailure.unpaired {
+            } catch MachineFailure.unpaired, MachineFailure.removed {
                 onUnpaired()
             } catch {
                 let failure = "Could not load sessions. Try refreshing."

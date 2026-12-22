@@ -12,6 +12,7 @@ func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets()
     (backoff.first, backoff.longest) = (.milliseconds(2), .milliseconds(10))
     environment.backoff = backoff
     environment.patience = .milliseconds(20)
+    environment.requestKey = { handle throws(KeyMiss) in try SoftwareRequestKey(handle: handle) }
     return environment
 }
 

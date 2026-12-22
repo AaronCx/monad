@@ -60,7 +60,8 @@ private final class Phone: Sendable {
         return self
     }
 
-    var id: String { state.withLock { $0.record?.deviceId } ?? "" }
+    var record: PairingRecord? { state.withLock { $0.record } }
+    var id: String { record?.deviceId ?? "" }
     func line() throws -> ProvenLine {
         let record = try #require(state.withLock { $0.record })
         return ProvenLine(identity: ProofIdentity(record, requestKey: requestKey), transport: machine, clock: clock)
@@ -351,6 +352,22 @@ private final class Phone: Sendable {
         await phone.wait(.seconds(301))
         await machine.openDoor()
         #expect(await phone.token() == .paired(deviceId: device))
+    }
+
+    /// What a pairing leaves is all that the client needs.
+    @Test func whoIsPairedCanAskAndSign() async throws {
+        let machine = FakeMachine(name: "Studio")
+        let phone = try await Phone(machine).paired()
+        let credentials = Credentials(try #require(phone.record))
+        #expect(credentials.token == nil && credentials.deviceId == phone.id && credentials.machineId == machine.id)
+        // As it is kept on the phone.
+        let kept = try JSONDecoder().decode(Credentials.self, from: JSONEncoder().encode(credentials))
+        #expect(kept == credentials)
+        let client = try #require(MachineClient(kept, key: phone.approvalKey, requestKey: phone.requestKey, transport: machine))
+        #expect(try await client.machine().name == "Studio")
+        let session = try await client.start(NewSession(projectId: nil, backend: "claude-acp", prompt: NewPrompt(text: "go"))).id
+        #expect(await machine.log(of: session).contains { $0.kind == .prompt })
+        #expect(await machine.requests.suffix(2) == ["POST /challenge", "POST /sessions"])
     }
 
     @Test func theSamePhoneMayAskAgainAndNobodyElse() async throws {

@@ -165,6 +165,8 @@ public actor FakeMachine: Transport {
     public private(set) var isReachable = true
     /// Method and path of everything that was asked.
     public private(set) var requests: [String] = []
+    /// What came with those of them that had a proof and went through the door, out of the seal.
+    public private(set) var bodies: [(request: String, body: Data)] = []
     public var usage: JSONValue = ["timeZone": "Europe/Lisbon", "entries": [], "projects": [:], "sessions": [:]]
     public var limits: JSONValue = ["windows": []]
     public var projects: [Project] = []
@@ -228,6 +230,15 @@ public actor FakeMachine: Transport {
     /// is for one request, in their order.
     public func refuse(_ route: String, _ status: Int, _ code: String, times: Int = 1, ran: Bool = false) {
         plans += Array(repeating: Plan(route: route, refusal: (status, code, ran)), count: times)
+    }
+
+    /// The computer itself says this to a request that somebody holds, and does nothing that it asks for.
+    public func answer(_ request: URLRequest, _ status: Int, _ body: Data) -> (Data, HTTPURLResponse) {
+        guard Self.hasProof(request) else { return (body, head(request, status)) }
+        switch door.admit(request, now: now, sender) {
+        case .refused(let data, let head): return (data, head)
+        case .admitted(let asked, _): return door.answer(asked, status: status, body: body)
+        }
     }
 
     /// Somebody in between passes the next request of this kind on twice, and the phone gets the second answer.
@@ -327,7 +338,16 @@ public actor FakeMachine: Transport {
     /// A phone that is paired already.
     public func device(named name: String, key: any DeviceKey) -> Credentials {
         let device = UUID().uuidString.lowercased()
-        let token = "mnd_\(device)_" + Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
+        let requestKey = SoftwareRequestKey()
+        devices[device] = Device(name: name, key: key.publicKey, requestKey: Base64URL.encode(requestKey.publicKey))
+        let proof = Credentials.Proof(
+            signKey: door.computer.signKey, agreeKey: door.computer.agreeKey, door: door.id, requestKey: requestKey.handle)
+        return Credentials(machineId: id, address: address, deviceId: device, proof: proof)
+    }
+
+    /// One that was paired with a token.
+    public func tokenDevice(named name: String, key: any DeviceKey) -> Credentials {
+        let (device, token) = (UUID().uuidString.lowercased(), ProofForm.random(32))
         devices[device] = Device(name: name, key: key.publicKey, token: token)
         return Credentials(machineId: id, address: address, deviceId: device, token: token)
     }
@@ -436,7 +456,10 @@ public actor FakeMachine: Transport {
     /// Has the agent work on a message now, as if it came from the computer.
     public func work(on text: String, in session: String) { start(NewPrompt(text: text), in: session) }
 
-    private static let backends: [JSONValue] = [
+    /// Another thing that a new session can run on.
+    public func add(backend: JSONValue) { backends.append(backend) }
+
+    private var backends: [JSONValue] = [
         ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
         ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
     ]
@@ -481,6 +504,7 @@ public actor FakeMachine: Transport {
         case .refused(let data, let head): return (data, head)
         case .admitted(let asked, let body):
             let asking = asking(asked, body)
+            bodies.append((requests.last ?? "", body))
             if let refusal = plan.flatMap({ plans.remove(at: $0).refusal }) {
                 if refusal.ran { _ = answer(asking) }
                 return door.refuse(asked, refusal.status, refusal.code)
@@ -738,7 +762,7 @@ public actor FakeMachine: Transport {
                 200,
                 [
                     "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": value(capabilities),
-                    "backends": .array(Self.backends),
+                    "backends": .array(backends),
                 ]
             )
         case ("GET", "projects", 1): return (200, ["projects": value(projects)])
@@ -858,7 +882,7 @@ public actor FakeMachine: Transport {
                     announce(id)
                 }
                 let now = talks[id]!.summary
-                let models = Self.backends.first { $0["id"]?.string == now.backend }?["models"]?.array ?? []
+                let models = backends.first { $0["id"]?.string == now.backend }?["models"]?.array ?? []
                 let model = models.first { $0["id"]?.string == now.model } ?? models.first
                 let effort = model?["efforts"] == nil ? JSONValue.null : .string(now.effort ?? "high")
                 return (200, ["models": .array(models), "model": model?["id"] ?? .null, "effort": effort])
