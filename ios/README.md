@@ -100,7 +100,9 @@ Without a command or a change, the card says what kind of action the agent calls
 A carriage return is written out, `\u{D}`, on every line that has one: after a backslash in a
 script it makes the next line a command of its own. In a command of several lines each has a
 number, and a long line goes on without one. Where lines of a change are not shown, the card says
-how many, and it says when the last line of a new file does not end with a line break.
+how many, and it says when the last line of a new file does not end with a line break. Where the old
+text of a change does not end with one, the change can be a part of a longer line, and the card says that
+it does not show the rest.
 
 Answer ordinary requests on the computer until the host supports phone answers.
 

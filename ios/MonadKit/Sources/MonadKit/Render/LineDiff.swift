@@ -26,6 +26,8 @@ public struct LineDiff: Hashable, Sendable {
     public private(set) var leftOutAtEnd = 0
     /// Without the old text all lines are new, as in a file that was not there.
     private let isOldKnown: Bool
+    /// The old text does not end with a line end. So it is the last line of the file, or a part of a line anywhere in it.
+    private let isOldOpen: Bool
     public private(set) var added = 0
     public private(set) var removed = 0
     /// Every line end gets a carriage return, or every one loses it, and no line here shows that. Never on a card.
@@ -58,6 +60,7 @@ public struct LineDiff: Hashable, Sendable {
         // Where nothing was before or after, there was no last line either.
         let isEnded = [olds, news].compactMap { $0.last.map { $0.end != .none } }
         lastEnd = isEnded.count == 2 && isEnded[0] != isEnded[1] ? isEnded[1] : nil
+        isOldOpen = olds.last?.end == Source.End.none
         isNewOneOpen = onCard && olds.isEmpty && news.last?.end == Source.End.none
         // Each line that is another one gets a number, once, and then only the numbers are compared: two lines can begin with
         // the same thousand letters.
@@ -106,7 +109,9 @@ public struct LineDiff: Hashable, Sendable {
 
     /// For a card, above the lines. An empty old text is a known one.
     public var aboutOldText: String? {
-        isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
+        // With `cleanup` for `rm -rf` the line `cleanup ~/work` becomes another command than the one that is read.
+        if isOldOpen { return "This can be a part of a longer line. What is around it is not shown." }
+        return isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
     }
 
     /// For a card, before the hunk with this index, or after the last one.

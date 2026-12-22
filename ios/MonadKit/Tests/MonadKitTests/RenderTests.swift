@@ -358,7 +358,17 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(try words(#""new":"one line""#) == unknown)
         #expect(try words(#""old":null,"new":"""#) == unknown + " The new text is empty.")
         #expect(try words(#""old":"","new":"one line""#) == nil)
-        #expect(try words(#""old":"a","new":"one line""#) == nil)
+        #expect(try words(#""old":"a\n","new":"one line""#) == nil)
+    }
+
+    /// `cleanup ~/work` can become `rm -rf ~/work`, and the card has only the first words of both.
+    @Test func anOldTextThatCanBeAPartOfALineIsSaid() {
+        func words(_ old: String?, _ new: String) -> String? { LineDiff(from: old, to: new).aboutOldText }
+        let part = "This can be a part of a longer line. What is around it is not shown."
+        for new in ["rm -rf", "cleanup\nrm -rf", "rm -rf\n", ""] { #expect(words("cleanup", new) == part, "\(new.debugDescription)") }
+        #expect(words("set -e\ncleanup\r", "rm -rf") == part)
+        for new in ["rm -rf\n", "rm -rf", ""] { #expect(words("cleanup\n", new) == nil, "\(new.debugDescription)") }
+        #expect(words("", "rm -rf") == nil)
     }
 
     private func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }
@@ -416,14 +426,24 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         for _ in 0..<4 { texts += texts.flatMap { text in ["a", "\r", "\n"].map { text + $0 } } }
         texts = Array(Set(texts.map { Array($0.utf8) })).map { String(decoding: $0, as: UTF8.self) }
         #expect(texts.count == 121)
+        var seen: [[String]: String] = [:]
         for old in texts.map(Optional.some) + [nil] {
             let cards = texts.map { new in
                 let diff = LineDiff(from: old, to: new)
                 let rows = diff.hunks.flatMap(\.lines).map { "\($0.kind) \($0.new ?? $0.old ?? 0) \(Exact.pieces($0.text))" }
-                return rows + (0...diff.hunks.count).map { diff.aboutLeftOut(before: $0) ?? "" } + [diff.aboutOldText ?? "", diff.aboutLineEnds ?? ""]
+                let leftOut = (0...diff.hunks.count).map { diff.aboutLeftOut(before: $0) ?? "" }
+                let card = rows + leftOut + [diff.aboutOldText ?? "", diff.aboutLineEnds ?? ""]
+                // Also not the same as with another old text, but for lines that the card says it does not show.
+                if leftOut.allSatisfy(\.isEmpty) {
+                    let change = "\(old.debugDescription) to \(new.debugDescription)"
+                    let twin = seen.updateValue(change, forKey: card)
+                    #expect(twin == nil, "\(twin ?? "") and \(change)")
+                }
+                return card
             }
             #expect(Set(cards).count == texts.count, "\(old.debugDescription)")
         }
+        #expect(seen.count > 14_000)
     }
 
     /// A change that puts a hidden character where its escape was typed has two lines that must not read the same.
