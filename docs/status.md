@@ -61,6 +61,11 @@ request's code by an allow rule or a plugin, and an exit code of 0 for a run in 
 Open, for the owner: a session started on the computer in the user's own folder runs the programs that the project's
 settings name. It is in 0007's residuals, with what was measured.
 
+After these four, on the development Mac, one test file at a time: `bun run lint` and `bun run typecheck` pass; all 173 test
+files of the engine, the backends, the checks, the protocol, the command line and the daemon pass on bun 1.3.10; every
+changed one passes on 1.3.14. There `app-writing-monadd` failed once, in its first start of a session, and passed the 81
+runs after it; its message was not kept, so the reason is not known. The live acceptance was not run.
+
 ## Milestone 4: questions from anywhere
 
 Built 2026-12-21 on `app/questions`, from `e618a9e`. A permission question of any session reaches the command line as
