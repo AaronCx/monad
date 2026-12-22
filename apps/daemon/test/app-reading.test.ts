@@ -12,10 +12,14 @@ import {
   writeAppConfig,
 } from "@aaroncx/engine";
 import {
+  ANSWER_MAX_BYTES,
   type AppEvent,
   EventPageSchema,
   type OpenPairingResponse,
   parsePairingLink,
+  PROMPT_TEXT_MAX_BYTES,
+  QUEUE_MAX,
+  QueueSchema,
   SessionPageSchema,
   SessionSummarySchema,
 } from "@aaroncx/protocol";
@@ -707,6 +711,67 @@ async function collectFrom(phone: TestPhone, id: string, after: number, done: (g
   stream.close();
   return { got };
 }
+
+describe("nothing over 32 MiB", () => {
+  test("a log with an event of 33 MiB is read whole in pages and as a stream, but for that payload", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const record = await s.manager.create({ cwd: s.home });
+    const add = (content: string) =>
+      s.manager.appendEvent(record.id, "update", { sessionId: record.id, update: { sessionUpdate: "plan", entries: [{ content }] } }).seq;
+    const MiB = 1024 * 1024;
+    const tooLarge = new Set<number>();
+    add("before");
+    tooLarge.add(add("x".repeat(33 * MiB)));
+    // This one fits, in an answer and in an event of its own.
+    add("y".repeat(31 * MiB));
+    const newest = add("after");
+    const asSent = () => storedLog(s, record.id).map(({ payload, ...event }) => (tooLarge.has(event.seq) ? event : { ...event, payload }));
+
+    const pages: AppEvent[][] = [];
+    for (let before = "end"; ; ) {
+      const answer = await phone.send("GET", `/app/v1/sessions/${record.id}/events?before=${before}`);
+      expect(answer.status).toBe(200);
+      expect(Buffer.byteLength(answer.text)).toBeLessThanOrEqual(ANSWER_MAX_BYTES);
+      const page = EventPageSchema.parse(answer.json);
+      pages.unshift(page.events);
+      if (page.isFirst) {
+        break;
+      }
+      before = String(page.events[0]?.seq);
+    }
+    expect(pages.flat()).toEqual(asSent());
+
+    const stream = await phone.openEvents(`/app/v1/sessions/${record.id}/events?after=0`);
+    await waitFor(() => stream.events.some((event) => event.name === "live"), "the mark", 30_000);
+    expect(stream.events.at(-1)?.data).toBe(JSON.stringify({ seq: newest }));
+    // Live it is the same.
+    tooLarge.add(add("\u0001".repeat(6 * MiB)));
+    const last = String(add("the end"));
+    await waitFor(() => stream.events.some((event) => event.id === last), "the live events", 30_000);
+    const got: AppEvent[] = [];
+    take(stream, 0, got, 0);
+    expect(got).toEqual(asSent());
+    stream.close();
+  });
+
+  test("a full queue of control characters is answered whole", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const record = await s.manager.create({ cwd: s.home });
+    s.script.next = () => new Promise(() => {});
+    const words = "\u0001".repeat(PROMPT_TEXT_MAX_BYTES);
+    for (let index = 0; index <= QUEUE_MAX; index += 1) {
+      s.manager.submit(record.id, { promptId: `p${index}`, text: words, deviceId: phone.deviceId });
+    }
+    const answer = await phone.send("GET", `/app/v1/sessions/${record.id}/queue`);
+    expect(answer.status).toBe(200);
+    expect(Buffer.byteLength(answer.text)).toBeLessThanOrEqual(ANSWER_MAX_BYTES);
+    const { prompts } = QueueSchema.parse(answer.json);
+    expect(prompts.map(({ id }) => id)).toEqual(Array.from({ length: QUEUE_MAX }, (_, index) => `p${index + 1}`));
+    expect(prompts.every((prompt) => prompt.text === words)).toBe(true);
+  });
+});
 
 describe("the machine stream", () => {
   test("hello, every session that is not archived, then changes at most twice a second, the last always", async () => {
