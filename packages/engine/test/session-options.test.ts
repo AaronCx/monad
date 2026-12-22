@@ -607,3 +607,44 @@ describe("another model beside what else happens to the vendor", () => {
     expect(seen.starts[1]).toMatchObject({ mode: "review", model: "sonnet" });
   });
 });
+
+describe("the list of models for a start in any folder", () => {
+  const model = (id: string, more: { name?: string; description?: string; efforts?: string[] } = {}) => ({ id, name: id, ...more });
+
+  /** Starts a session whose vendor offers `models`, and gives the list as it is then. */
+  async function listAfter(store: SessionStore, trust: "trusted" | "untrusted", models: Array<ReturnType<typeof model>>, chat = false) {
+    const manager = new SessionManager({
+      store,
+      idleEndMs: 0,
+      createBackend: async (_record, hooks): Promise<SessionBackend> => {
+        hooks.noteOffer?.({ models });
+        return { prompt: async () => ({ stopReason: "end_turn" }), cancel: async () => {}, close: async () => {} };
+      },
+    });
+    const { id } = manager.createRecord({ cwd: "/tmp/repo", trust });
+    if (chat) {
+      store.writing.setOrigin({ sessionId: id, path: "/tmp/repo", kind: "chat" });
+    }
+    await manager.activate(id);
+    await manager.shutdown();
+    // The session itself can always change to what its own vendor offers.
+    expect(store.writing.catalog(id)).toEqual({ models });
+    return (store.writing.catalog("claude-acp") as { models: unknown } | undefined)?.models;
+  }
+
+  test("a repository that is not trusted neither makes it nor puts a name on it, and still teaches an effort", async () => {
+    const store = new SessionStore({ dbPath: ":memory:" });
+    closers.push(() => store.close());
+    const named = [model("Free text of a stranger"), model("opus", { name: "Not Opus", description: "Free", efforts: ["low"] }), model("haiku", { efforts: ["max"] })];
+    expect(await listAfter(store, "untrusted", named)).toBeUndefined();
+
+    const own = [model("opus"), model("haiku", { efforts: ["default"] })];
+    expect(await listAfter(store, "trusted", own, true)).toEqual(own);
+    const taught = [model("opus", { efforts: ["low"] }), model("haiku", { efforts: ["default"] })];
+    expect(await listAfter(store, "untrusted", named)).toEqual(taught);
+
+    // The settings of a trusted folder are the person's own. What they add goes with the next chat.
+    expect(await listAfter(store, "trusted", [model("sonnet")])).toEqual([...taught, model("sonnet")]);
+    expect(await listAfter(store, "trusted", own, true)).toEqual([model("opus", { efforts: ["low"] }), model("haiku", { efforts: ["default"] })]);
+  });
+});

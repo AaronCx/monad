@@ -2315,6 +2315,17 @@ export class SessionManager {
             // The list for starts is for every folder. A chat's has no settings, so what is not offered there is gone.
             // Any other session takes no model off the list, and leaves its order.
             const chat = writing.origin(id)?.kind === "chat";
+            if (!chat && record.trust !== "trusted") {
+              // The settings of its folder are a stranger's, and can name a model as they like: only efforts are learned.
+              const taught = known.map((each) => {
+                const efforts = each.efforts ?? models.find((model) => model.id === each.id)?.efforts;
+                return efforts === undefined ? each : { ...each, efforts };
+              });
+              if (taught.length > 0) {
+                writing.setCatalog(record.backend, { models: taught });
+              }
+              return;
+            }
             const added = models.filter((model) => !known.some((each) => each.id === model.id));
             const kept = known.map((each) => models.find((model) => model.id === each.id) ?? each);
             writing.setCatalog(record.backend, { models: chat ? models : [...kept, ...added] });
