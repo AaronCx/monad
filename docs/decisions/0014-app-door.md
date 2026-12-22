@@ -298,7 +298,8 @@ was read.
   refused with 429 `too_many_streams`, and the open ones stay. In milestone 2 a fifth stream ended the oldest;
   the refusal keeps a flood of new streams from pushing out the ones a phone reads, and a phone that left
   half-open ones behind gets them back when they end: by its socket's close, by the back-pressure rules below,
-  or after two signs of life that the connection took nothing of. Through `tailscale serve` the connection is
+  or after two signs of life that the connection took nothing of (5 minutes while a large event is on its way,
+  see "Reading"). Through `tailscale serve` the connection is
   tailscaled's, and tailscaled takes the signs of life of a phone that is gone as it takes those of one that is
   there, into its own buffers: such a stream ends only when tailscaled gives up on the phone, and counts
   against the cap until then. A phone that changed networks twice while its old machine streams stayed open
@@ -402,7 +403,9 @@ backlog: a local reader caught up on 60,000 events (18.5 MB) in about 100 ms, an
 more than 6 ms meanwhile, where it waited 91 ms before. A phone for
 which more than 1 MiB of what came live waits in monadd is cut off: its connection is closed, and it comes back
 by number. So is one that took nothing of what waited for two signs of life, because a phone that stopped
-reading while it caught up would hold its stream otherwise: its backlog waits for room and never counts.
+reading while it caught up would hold its stream otherwise: its backlog waits for room and never counts. While an
+event of more than 64 KiB is on its way, it is cut only after 5 minutes without taking any: what it takes shows in
+steps of up to some MiB, so one that read 8 MiB at 60 KB/s was cut after 45 seconds, and came back to the same event.
 
 **The machine stream.** `GET /app/v1/stream`: `hello` with `{machineId, deviceId}`, then one `session` (a summary)
 for each of the 200 newest sessions that are not archived, then a `session` whenever a session's summary changes

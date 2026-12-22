@@ -418,15 +418,22 @@ class FakeResponse extends EventEmitter {
   }
 }
 
-function eventStream(options: { keepaliveMs?: number; limit?: number; highWater?: number } = {}) {
+/** `onSign` runs at each sign of life that the stream outlives. */
+function eventStream(
+  options: { keepaliveMs?: number; limit?: number; highWater?: number; onSign?: (count: number, res: FakeResponse) => void } = {},
+) {
   const res = new FakeResponse();
   const socket = Object.assign(new EventEmitter(), { destroy: () => {} });
   const req = { socket } as unknown as IncomingMessage;
   let tracked = 0;
+  let signs = 0;
   const stream = new EventStream(req, res as unknown as ServerResponse, {
     keepaliveMs: options.keepaliveMs ?? 60_000,
     stillPaired: () => true,
-    seen: () => {},
+    seen: () => {
+      signs += 1;
+      options.onSign?.(signs, res);
+    },
     track: () => {
       tracked += 1;
       return () => {
@@ -436,7 +443,7 @@ function eventStream(options: { keepaliveMs?: number; limit?: number; highWater?
     waitingLimit: options.limit ?? 1000,
     highWater: options.highWater ?? 100,
   });
-  return { res, stream, tracked: () => tracked };
+  return { res, stream, tracked: () => tracked, signs: () => signs };
 }
 
 describe("an event stream's back-pressure", () => {
@@ -648,22 +655,45 @@ describe("an event stream's back-pressure", () => {
   });
 
   test("cuts off a phone that took nothing of what waited for two signs of life, and keeps one that reads", async () => {
-    const slow = eventStream({ keepaliveMs: 30, highWater: 10 });
+    const slow = eventStream({ keepaliveMs: 2, highWater: 60 });
     slow.stream.send("x".repeat(50));
     slow.stream.send("y".repeat(50));
-    await waitUntil(() => slow.res.destroyed, 2000);
-    expect(slow.stream.isEnded).toBe(true);
+    await waitUntil(() => slow.res.destroyed, 20_000);
+    expect({ ended: slow.stream.isEnded, signs: slow.signs() }).toEqual({ ended: true, signs: 1 });
 
-    const reading = eventStream({ keepaliveMs: 30, highWater: 10 });
-    reading.stream.send("x".repeat(50));
-    reading.stream.send("y".repeat(50));
-    for (let tick = 0; tick < 8; tick += 1) {
-      await Bun.sleep(20);
-      reading.res.take(10);
+    const reading = eventStream({ keepaliveMs: 2, highWater: 60, onSign: (_, res) => res.take(10) });
+    for (const letter of ["x", "y", "z"]) {
+      reading.stream.send(letter.repeat(50));
     }
+    await waitUntil(() => reading.signs() >= 10, 20_000);
     expect(reading.res.destroyed).toBe(false);
-    expect(reading.res.written.some((text) => text.startsWith("y"))).toBe(true);
+    expect(reading.res.written.some((text) => text.startsWith("z"))).toBe(true);
     reading.stream.end();
+  });
+
+  test("waits 21 signs of life for a phone while a large event is on its way, and two again once the connection took all of it", async () => {
+    // Counted in signs of life and not in time: whenever the timer fires, the count is the same.
+    const cutAfter = async (onSign?: (count: number, res: FakeResponse) => void, highWater = 100) => {
+      const { res, stream, signs } = eventStream({ keepaliveMs: 2, highWater, onSign });
+      // As Bun counts it, with the frame of each chunk: 1,007 for the large event.
+      res.write = (text: string) => {
+        res.writableLength += text.length + text.length.toString(16).length + 4;
+        return true;
+      };
+      stream.send(`1${"x".repeat(999)}`);
+      stream.send(`2${"y".repeat(49)}`);
+      await waitUntil(() => res.destroyed, 20_000);
+      expect(stream.isEnded).toBe(true);
+      return signs();
+    };
+    expect(await cutAfter()).toBe(20);
+    // Each time that the phone took some it begins anew.
+    expect(await cutAfter((count, res) => count === 15 && res.take(300))).toBe(15 + 20);
+    // Less than the high-water mark is left of it, and the small one goes behind it: it is still on its way.
+    expect(await cutAfter((count, res) => count === 15 && res.take(957))).toBe(15 + 20);
+    // All of it is gone. What waits now is small.
+    expect(await cutAfter((count, res) => count === 15 && res.take(1007))).toBe(15 + 1);
+    expect(await cutAfter(undefined, 1000)).toBe(1);
   });
 });
 
