@@ -74,17 +74,26 @@ private final class Poured: Sendable {
     private let all = Mutex(0)
     var count: Int { all.withLock { $0 } }
 
-    /// Sends so many, or for ever, as fast as they are taken.
-    func pour(_ count: Int = .max, _ connection: NWConnection) {
-        guard count > 0 else { return }
+    /// Sends so many as fast as they are taken. The end of the connection can be the end of the answer.
+    func pour(_ count: Int, _ connection: NWConnection, thenEnd: Bool = false) {
+        guard count > 0 else {
+            if thenEnd { connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent) }
+            return
+        }
         let piece = Data(count: min(count, 100_000))
         connection.send(content: piece, completion: .contentProcessed { [self] error in
             guard error == nil else { return }
             all.withLock { $0 += piece.count }
-            pour(count - piece.count, connection)
+            pour(count - piece.count, connection, thenEnd: thenEnd)
         })
     }
 }
+
+/// The three headers of a signed answer. That the signature fits is for others to find out.
+private let headers = [
+    "Monad-Door": ProofForm.random(16), "Monad-Answer": ProofForm.random(16), "Monad-Proof": ProofForm.random(64),
+]
+private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
 
 @Suite struct NetworkTransportTests {
     @Test func cancellationPreservesOnlyACompletePairingRefusal() async throws {
@@ -245,6 +254,277 @@ private final class Poured: Sendable {
         }
         body.end(.whole)
         #expect(try await read.value == Data(0..<200))
+    }
+
+    // MARK: The head of an answer
+
+    private func head(_ status: Int, _ headers: [String: String], toStream: Bool = false) throws -> AnswerHead {
+        AnswerHead(
+            try #require(HTTPURLResponse(url: URL(string: "https://monad.example:7443/")!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)),
+            toStream: toStream)
+    }
+
+    @Test func aHeadIsOfAnAnswerOrAStreamOrNothing() throws {
+        let answer = AnswerHead.answer(door: headers["Monad-Door"]!, number: headers["Monad-Answer"]!, proof: headers["Monad-Proof"]!)
+        // Whoever asks for a stream can be refused with an ordinary answer.
+        for toStream in [false, true] {
+            for status in [200, 201, 204, 299, 400, 401, 409, 500, 599] { #expect(try head(status, headers, toStream: toStream) == answer) }
+            for status in [100, 199, 300, 304, 307, 399, 600, 999] {
+                #expect(try head(status, headers, toStream: toStream) == .no)
+                #expect(try head(status, [:], toStream: toStream) == .no)
+            }
+            #expect(try head(200, Dictionary(uniqueKeysWithValues: headers.map { ($0.lowercased(), $1) }), toStream: toStream) == answer)
+            // One is missing, or empty, or twice, or something else. That makes no stream of it either.
+            for (name, value) in headers {
+                var others = headers
+                others[name] = nil
+                #expect(try head(200, others, toStream: toStream) == .no)
+                #expect(try head(200, [name: value], toStream: toStream) == .no)
+                #expect(try head(200, [name: ""], toStream: toStream) == .no)
+                for wrong in ["", "-", "\(value), \(value)", "\(value),\(value)", value + "=", value + "A", String(value.dropLast()), String(value.dropLast()) + "+"] {
+                    others[name] = wrong
+                    #expect(try head(200, others, toStream: toStream) == .no, "\(name): \(wrong)")
+                }
+            }
+            for encoding in ["gzip", "br", "identity", ""] {
+                #expect(try head(200, headers.merging(["Content-Encoding": encoding]) { $1 }, toStream: toStream) == .no)
+                #expect(try head(200, ["content-encoding": encoding], toStream: toStream) == .no)
+            }
+            let most = 33_554_448
+            #expect(try head(200, headers.merging(["Content-Length": "\(most)"]) { $1 }, toStream: toStream) == answer)
+            #expect(try head(200, headers.merging(["Content-Length": "\(most + 1)"]) { $1 }, toStream: toStream) == .no)
+        }
+        #expect(try head(200, [:], toStream: true) == .stream)
+        #expect(try head(200, ["Content-Type": "text/plain"], toStream: true) == .stream)
+        #expect(try head(200, [:]) == .no)
+        for status in [201, 204, 401, 404, 502] { #expect(try head(status, [:], toStream: true) == .no) }
+    }
+
+    /// The bytes that an answer brings, and its status, for whoever looks at the head and for the app until then.
+    private func ask(_ transport: NetworkTransport, _ url: URL, asStream: Bool) async throws -> (Data, Int) {
+        guard asStream else {
+            let (data, head) = try await transport.send(URLRequest(url: url))
+            return (data, head.statusCode)
+        }
+        let (head, body) = try await transport.open(URLRequest(url: url))
+        var data = Data()
+        for try await chunk in body { data.append(chunk) }
+        return (data, head.statusCode)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func anAnswerWithoutTheThreeHeadersIsNotRead(asStream: Bool) async throws {
+        let poured = Poured()
+        let server = try Server { path, connection in
+            // A page of somebody else, a wrong token of the old kind, and Tailscale with nobody behind it.
+            send("HTTP/1.1 \(path.dropFirst()) Something\r\nContent-Type: application/json\r\n\r\n{", connection)
+            poured.pour(64 << 20, connection)
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(checksHead: true)
+        for status in asStream ? [401, 404, 502] : [200, 401, 502] {
+            let before = poured.count
+            let url = base.appending(path: "\(status)")
+            if asStream {
+                // The connection does not wait for somebody to read that there is nothing.
+                let (head, body) = try await transport.open(URLRequest(url: url))
+                for await _ in server.closings { break }
+                #expect(head.statusCode == status)
+                for try await _ in body { Issue.record("something came") }
+            } else {
+                #expect(try await ask(transport, url, asStream: false) == (Data(), status))
+                for await _ in server.closings { break }
+            }
+            // The system takes some for a program that reads nothing.
+            #expect(poured.count - before < 32 << 20)
+        }
+        transport.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aHeaderTwiceIsNone(asStream: Bool) async throws {
+        let server = try Server { path, connection in
+            let name = String(path.dropFirst())
+            let again = headers[name].map { "\(name): \($0)\r\n" } ?? ""
+            send("HTTP/1.1 200 OK\r\n\(signed)\(again)Content-Length: 5\r\n\r\nhello", connection)
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(checksHead: true)
+        #expect(try await ask(transport, base, asStream: asStream) == (Data("hello".utf8), 200))
+        for name in headers.keys {
+            #expect(try await ask(transport, base.appending(path: name), asStream: asStream) == (Data(), 200))
+        }
+        transport.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aCompressedAnswerIsCutAtItsHeaders(asStream: Bool) async throws {
+        // 20,000 times the letter a.
+        let small = try #require(Data(base64Encoded: "H4sIAAAAAAAC/+3BMQEAAADCoKzrX8IaHkABAAAAAAAAAAAAAAAAAAAAAAAA8GAxh73KIE4AAA=="))
+        let server = try Server { path, connection in
+            let isSigned = path == "/signed"
+            send("HTTP/1.1 200 OK\r\n\(isSigned ? signed : "")Content-Encoding: gzip\r\nContent-Length: \(small.count)\r\n\r\n", connection)
+            connection.send(content: small, completion: .idempotent)
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(checksHead: true)
+        for path in ["signed", "stream"] {
+            #expect(try await ask(transport, base.appending(path: path), asStream: asStream) == (Data(), 200))
+        }
+        transport.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aRedirectIsAnAnswerOfAStranger(asStream: Bool) async throws {
+        let server = try Server { path, connection in
+            let isFirst = path == "/first"
+            send("HTTP/1.1 \(isFirst ? "307 Temporary Redirect\r\nLocation: /other" : "200 OK")\r\n\(signed)Content-Length: 5\r\n\r\nhello", connection)
+        }
+        defer { server.stop() }
+        let first = try await server.start().appending(path: "first")
+        let transport = NetworkTransport(checksHead: true)
+        #expect(try await ask(transport, first, asStream: asStream) == (Data(), 307))
+        #expect(server.requests.count == 1)
+        transport.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func anAnswerOverTheLimitIsCut(asStream: Bool) async throws {
+        let most = 1 << 20
+        let poured = Poured()
+        let server = try Server { path, connection in
+            let count = Int(path.split(separator: "/").last ?? "") ?? 0
+            let saysIt = path.hasPrefix("/length")
+            send("HTTP/1.1 200 OK\r\n\(signed)\(saysIt ? "Content-Length: \(count)" : "Connection: close")\r\n\r\n", connection)
+            poured.pour(count, connection, thenEnd: !saysIt)
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(largestAnswer: most, checksHead: true)
+        for path in ["length", "none"] {
+            #expect(try await ask(transport, base.appending(path: "\(path)/\(most)"), asStream: asStream) == (Data(count: most), 200))
+        }
+        // It says itself that it is too large, or it is counted. Also when somebody reads on and on.
+        #expect(try await ask(transport, base.appending(path: "length/\(most + 1)"), asStream: asStream) == (Data(), 200))
+        await #expect(throws: URLError(.dataLengthExceedsMaximum)) {
+            try await ask(transport, base.appending(path: "none/\(most + 1)"), asStream: asStream)
+        }
+        transport.close()
+        #expect(NetworkTransport(checksHead: true).largestAnswer == 33_554_448)
+        #expect(NetworkTransport().largestAnswer == 64 << 20)
+    }
+
+    /// What a stream begins with is for its reader to look at.
+    @Test(.timeLimit(.minutes(1))) func aStreamHasNoneOfTheThreeHeaders() async throws {
+        let server = try Server { _, connection in
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: proof\n", connection)
+        }
+        defer { server.stop() }
+        let url = try await server.start()
+        let transport = NetworkTransport(checksHead: true)
+        let (head, body) = try await transport.open(URLRequest(url: url))
+        #expect(head.statusCode == 200)
+        for try await chunk in body {
+            #expect(chunk == Data("event: proof\n".utf8))
+            break
+        }
+        // For any other request that is no answer.
+        #expect(try await transport.send(URLRequest(url: url)).0.isEmpty)
+        transport.close()
+    }
+
+    /// Some answers have several heads, one for each part. monadd has none of these.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aSecondHeadEndsAnAnswer(asStream: Bool) async throws {
+        let server = try Server { _, connection in
+            send("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=x\r\n\(signed)\r\n", connection)
+            for part in ["first", "second", "third"] {
+                send("--x\r\nContent-Type: text/plain\r\n\(signed)\r\n\(part)\r\n", connection)
+            }
+        }
+        defer { server.stop() }
+        let url = try await server.start()
+        let transport = NetworkTransport(checksHead: true)
+        await #expect(throws: URLError(.badServerResponse)) { try await ask(transport, url, asStream: asStream) }
+        transport.close()
+    }
+
+    @Test func howLongItWaitsGoesByTheBody() {
+        var request = URLRequest(url: URL(string: "https://monad.example:7443/app/v1/projects")!, timeoutInterval: 7)
+        let transport = NetworkTransport(checksHead: true)
+        #expect(transport.prepared(request, isStream: false).timeoutInterval == 20)
+        #expect(transport.prepared(request, isStream: true).timeoutInterval == 60)
+        // The app says it itself until it asks for the head.
+        #expect(NetworkTransport().prepared(request, isStream: false).timeoutInterval == 7)
+        request.httpBody = Data()
+        #expect(transport.prepared(request, isStream: false).timeoutInterval == 20)
+        request.httpBody = Data("{}".utf8)
+        // monadd gives a body 30 seconds.
+        #expect(transport.prepared(request, isStream: false).timeoutInterval == 50)
+        #expect(NetworkTransport().prepared(request, isStream: false).timeoutInterval == 7)
+        for transport in [transport, NetworkTransport()] {
+            let prepared = transport.prepared(request, isStream: false)
+            #expect(prepared.url == request.url && prepared.httpBody == request.httpBody)
+        }
+    }
+
+    /// A whole answer can say that the computer removed this phone, and whoever gave up asking is told that too.
+    @Test func whatCameWholeStaysWholeWhenItsReaderLeaves() async throws {
+        func read(_ ends: [BodyBuffer.End]) async throws -> (Data?, Bool) {
+            let body = BodyBuffer(room: 100)
+            #expect(body.add(Data("sealed".utf8)))
+            ends.forEach(body.end)
+            return try await Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return (try await body.next(), body.isWhole)
+            }.value
+        }
+        #expect(try await read([.whole, .left]) == (Data("sealed".utf8), true))
+        #expect(try await read([.left, .whole]) == (Data("sealed".utf8), false))
+        #expect(!BodyBuffer(room: 1).isWhole)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCancelledCallNeverGivesHalfAnAnswer() async throws {
+        let server = try Server { _, connection in
+            // Without a type its head would come only with its end.
+            send("HTTP/1.1 401 No\r\n\(signed)Content-Type: application/octet-stream\r\nConnection: close\r\n\r\nhalf", connection)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.002) {
+                connection.send(content: Data("half".utf8), contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+            }
+        }
+        defer { server.stop() }
+        let request = URLRequest(url: try await server.start())
+        let transport = NetworkTransport(checksHead: true)
+        #expect(try await transport.send(request).0 == Data("halfhalf".utf8))
+        var dice = Dice(state: 11)
+        for _ in 0..<200 {
+            let call = Task { try await transport.send(request).0 }
+            try await Task.sleep(for: .microseconds(Int.random(in: 0...5000, using: &dice)))
+            call.cancel()
+            do {
+                #expect(try await call.value == Data("halfhalf".utf8))
+            } catch {
+                #expect(error is CancellationError || (error as? URLError)?.code == .cancelled)
+            }
+        }
+        transport.close()
+    }
+
+    /// Also while somebody still has the stream.
+    @Test(.timeLimit(.minutes(1))) func whoeverGivesUpReadingEndsTheRequest() async throws {
+        let server = try Server { _, connection in
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: keepalive\n\n", connection)
+        }
+        defer { server.stop() }
+        let transport = NetworkTransport()
+        let (_, body) = try await transport.open(URLRequest(url: try await server.start()))
+        let (came, comes) = AsyncStream<Void>.makeStream()
+        let reading = Task {
+            for try await _ in body { comes.yield() }
+        }
+        for await _ in came { break }
+        reading.cancel()
+        try await reading.value
+        for await _ in server.closings { break }
+        for try await _ in body { Issue.record("something came") }
+        transport.close()
     }
 
     /// It goes when nobody has it, and not while someone reads.

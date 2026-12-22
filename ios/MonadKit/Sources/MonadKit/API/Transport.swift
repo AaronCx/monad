@@ -11,14 +11,19 @@ public protocol Transport: Sendable {
 /// Requests over the network. Nothing of them is written to the phone, and no redirect is followed: the token would go
 /// along to wherever it points.
 public final class NetworkTransport: Transport {
-    /// No answer of monadd comes near this.
+    /// No answer of monadd is larger.
     public let largestAnswer: Int
-    private let requests = Requests()
+    /// Whether an answer has to look like one of monadd's before anything of its body is read. Off until the app speaks the proof
+    /// on both sides.
+    private let checksHead: Bool
+    private let requests: Requests
     /// It keeps its delegate until it is told to end, so the delegate is not this object, and this one can go.
     private let session: URLSession
 
-    public init(largestAnswer: Int = 64 << 20) {
-        self.largestAnswer = largestAnswer
+    public init(largestAnswer: Int? = nil, checksHead: Bool = false) {
+        self.largestAnswer = largestAnswer ?? (checksHead ? ProofLimit.sealedAnswer : 64 << 20)
+        self.checksHead = checksHead
+        requests = Requests(largestAnswer: checksHead ? self.largestAnswer : nil)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -36,10 +41,14 @@ public final class NetworkTransport: Transport {
     }
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (head, body) = try await begin(request, BodyBuffer(room: largestAnswer))
+        let body = BodyBuffer(room: largestAnswer)
+        let (head, reader) = try await begin(request, body)
         var data = Data()
-        while let chunk = try await body.next() { data.append(chunk) }
-        return try Self.finish(data, from: head)
+        while let chunk = try await reader.next() { data.append(chunk) }
+        guard checksHead else { return try Self.finish(data, from: head) }
+        // Also a call that was cancelled hears what a whole answer says: it can be that the computer removed this phone.
+        guard body.isWhole else { throw CancellationError() }
+        return (data, head)
     }
 
     static func finish(_ data: Data, from head: HTTPURLResponse) throws -> (Data, HTTPURLResponse) {
@@ -55,12 +64,23 @@ public final class NetworkTransport: Transport {
     }
 
     public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        let (head, body) = try await begin(request, BodyBuffer(room: ProofLimit.sealedEvent, isStream: true))
-        return (head, AsyncThrowingStream { try await body.next() })
+        let (head, reader) = try await begin(request, BodyBuffer(room: ProofLimit.sealedEvent, isStream: true))
+        return (head, AsyncThrowingStream { try await reader.next() })
+    }
+
+    /// With the time that it may be silent. `ReconnectingStream` is stricter with a stream, and counts what it can open.
+    func prepared(_ request: URLRequest, isStream: Bool) -> URLRequest {
+        var request = request
+        if checksHead {
+            // monadd gives a body 30 seconds to come before it looks at the request.
+            let bodyTime: TimeInterval = request.httpBody?.isEmpty ?? true ? 0 : 30
+            request.timeoutInterval = isStream ? 60 : 20 + bodyTime
+        }
+        return request
     }
 
     private func begin(_ request: URLRequest, _ body: BodyBuffer) async throws -> (HTTPURLResponse, BodyReader) {
-        let task = try requests.make(request, in: session, body: body)
+        let task = try requests.make(prepared(request, isStream: body.isStream), in: session, body: body)
         let reader = BodyReader(transport: self, task: task, body: body)
         let head = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { requests.start(task, head: $0) }
@@ -71,7 +91,7 @@ public final class NetworkTransport: Transport {
     }
 }
 
-/// Whoever reads one body. The request ends with it, and until then the transport stays.
+/// Whoever reads one body. When nobody has it any more the request ends, and until then the transport stays.
 private final class BodyReader: Sendable {
     private let transport: NetworkTransport
     private let task: URLSessionDataTask
@@ -88,7 +108,6 @@ private final class BodyReader: Sendable {
             try await body.next()
         } onCancel: {
             body.end(.left)
-            task.cancel()
         }
     }
 }
@@ -108,6 +127,8 @@ final class BodyBuffer: Sendable {
         var bytes = Data()
         /// So many more may come.
         var room: Int
+        /// Whether whatever is taken makes room again. If not, `room` is for all that may come.
+        var makesRoom: Bool
         var end: End?
         var reader: CheckedContinuation<Void, Never>?
 
@@ -115,12 +136,17 @@ final class BodyBuffer: Sendable {
     }
 
     private let state: Mutex<State>
-    /// In a stream whatever is taken makes room again. Of anything else `room` is all that may come.
-    private let isStream: Bool
+    /// Whether it was asked for as a stream.
+    let isStream: Bool
 
     init(room: Int, isStream: Bool = false) {
-        state = Mutex(State(room: room))
+        state = Mutex(State(room: room, makesRoom: isStream))
         self.isStream = isStream
+    }
+
+    /// Whoever asked for a stream got one answer, which has a limit as a whole. Said before anything of it came.
+    func becomesAnswer(upTo room: Int) {
+        change { ($0.room, $0.makesRoom) = (room, false) }
     }
 
     /// False when there is no room for it. That ends it, and what is here already can still be read.
@@ -142,6 +168,11 @@ final class BodyBuffer: Sendable {
         change { $0.end = $0.end ?? end }
     }
 
+    /// Whether all of it came, also when nobody reads it any more.
+    var isWhole: Bool {
+        state.withLock { if case .whole = $0.end { true } else { false } }
+    }
+
     /// All that came since the last time, or nil at the end. Why it ended early is thrown once.
     func next() async throws -> Data? {
         await withCheckedContinuation { reader in
@@ -154,7 +185,7 @@ final class BodyBuffer: Sendable {
         return try state.withLock { state in
             guard state.bytes.isEmpty else {
                 defer { state.bytes = Data() }
-                if isStream { state.room += state.bytes.count }
+                if state.makesRoom { state.room += state.bytes.count }
                 return state.bytes
             }
             guard case .failed(let error) = state.end else { return nil }
@@ -184,6 +215,10 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
     private let lock = NSLock()
     private var openings: [Int: Opening] = [:]
     private var isClosed = false
+    /// Nil when nobody looks at the head of an answer.
+    private let largestAnswer: Int?
+
+    init(largestAnswer: Int?) { self.largestAnswer = largestAnswer }
 
     func close(_ session: URLSession) {
         lock.withLock { isClosed = true }
@@ -210,15 +245,28 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 
     func urlSession(_: URLSession, dataTask task: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
-        let head = lock.withLock {
+        let opening = lock.withLock {
             defer { openings[task.taskIdentifier]?.head = nil }
-            return openings[task.taskIdentifier]?.head
+            return openings[task.taskIdentifier]
         }
-        guard let http = response as? HTTPURLResponse else {
-            head?.resume(throwing: URLError(.badServerResponse))
+        guard let opening, let head = opening.head, let http = response as? HTTPURLResponse else {
+            opening?.head?.resume(throwing: URLError(.badServerResponse))
+            // Some answers have a head for each part of them. monadd has none of these.
+            opening?.body.end(.failed(URLError(.badServerResponse)))
             return .cancel
         }
-        head?.resume(returning: http)
+        if let largestAnswer {
+            switch AnswerHead(http, toStream: opening.body.isStream, largest: largestAnswer) {
+            case .answer: opening.body.becomesAnswer(upTo: largestAnswer)
+            case .stream: break
+            case .no:
+                // Its status goes on, and its words do not.
+                opening.body.end(.whole)
+                head.resume(returning: http)
+                return .cancel
+            }
+        }
+        head.resume(returning: http)
         return .allow
     }
 
