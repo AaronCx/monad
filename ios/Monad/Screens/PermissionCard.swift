@@ -142,6 +142,8 @@ struct PermissionCard: View {
             try? await Task.sleep(for: Self.pause)
             if !Task.isCancelled { settledAmong = among }
         }
+        // Where the strip took its place it comes back with what it knew, and has to wait again.
+        .onDisappear { settledAmong = nil }
         .task(id: isRead ? sight : nil) {
             ready = nil
             guard isRead, let sight else { return }
