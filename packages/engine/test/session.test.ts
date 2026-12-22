@@ -477,7 +477,7 @@ describe("a vendor mode the session does not allow", () => {
       }
     }
     const switchFailed =
-      "switching to fix failed, so the session's vendor process was stopped: vendor refused";
+      "switching to fix failed, so the session's vendor process was stopped and it stays in interactive mode: vendor refused";
     const cases = [
       { label: "the reason is written", failing: false, rejects: "vendor refused", logged: [switchFailed] },
       { label: "the reason cannot be written", failing: true, rejects: "database or disk is full", logged: [] },
@@ -507,6 +507,8 @@ describe("a vendor mode the session does not allow", () => {
       const switched = await manager.setMode(record.id, "fix").catch((error: Error) => error.message);
       expect([label, switched, await turn]).toEqual([label, rejects, "ACP connection closed"]);
       expect([label, backend.closed, manager.activeBackends()]).toEqual([label, true, []]);
+      // Whoever was told that it failed must not have the next message change files unasked.
+      expect([label, manager.get(record.id)?.mode]).toEqual([label, "interactive"]);
       const messages = errorPayloads(store.replay(record.id)).map((payload) => payload.message);
       expect([label, messages]).toEqual([label, [...logged, "ACP connection closed"]]);
     }
@@ -538,7 +540,7 @@ describe("a vendor mode the session does not allow", () => {
         await super.close();
       }
     }
-    const switchFailed = "switching to fix failed, so the session's vendor process was stopped: vendor refused";
+    const switchFailed = "switching to fix failed, so the session's vendor process was stopped and it stays in review mode: vendor refused";
     const restoreFailed = `the vendor switched this session to its "default" mode, which monad's review mode does not allow, and setting its mode again failed, so the session's vendor process was stopped: vendor refused`;
     // heldModes[0] is monad setting review's mode again, heldModes[1] the
     // switch to fix. One is refused; settleOther settles the other afterwards.

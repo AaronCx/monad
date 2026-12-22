@@ -639,6 +639,30 @@ describe("a mode switch that changes the options reopens the vendor session", ()
     expect(recordedModes(cwd)).toEqual(["default", "default"]);
   });
 
+  // Of the user's own folder in fix mode, and of the user's home in a review.
+  test.each(["fix", "review"] as const)("a switch to %s that fails leaves the session in the mode it had, so the next change of a file still asks", async (to) => {
+    const cwd = tempDir("monad-vendor-options-");
+    const manager = managerOver(memoryStore());
+    const { id } = await manager.create({ cwd, mode: "interactive", trust: "trusted" });
+    const settings = join(to === "fix" ? cwd : home, ".claude", "settings.json");
+    mkdirSync(join(settings, ".."));
+    writeFileSync(settings, "{ // a note\n }");
+    await expect(manager.setMode(id, to)).rejects.toThrow("monad cannot read the permission rules in");
+    rmSync(settings);
+    const asked: unknown[] = [];
+    const person: SessionClient = {
+      onEvent() {},
+      requestPermission: async ({ toolCall }) => {
+        asked.push(toolCall.name);
+        return { outcome: { outcome: "cancelled" } };
+      },
+    };
+    manager.attach(id, person);
+    const write = { toolCall: { name: "Write", kind: "edit", title: "Write a.txt", locations: [{ path: join(cwd, "a.txt") }] } };
+    await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: `fake-agent:ask ${JSON.stringify([write])}` }] }, person);
+    expect([manager.get(id)?.mode, asked]).toEqual(["interactive", ["Write"]]);
+  });
+
   test("a reopening switch is refused while a turn is running", async () => {
     const cwd = tempDir("monad-vendor-options-");
     const store = memoryStore();

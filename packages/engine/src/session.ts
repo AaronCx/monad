@@ -795,10 +795,12 @@ export class SessionManager {
    * it is refused while one runs.
    *
    * Fails closed: when the live backend cannot take the new vendor mode, it
-   * is stopped (an error event says so) rather than left running in the old
-   * one, and the next prompt starts a backend that sets the stored mode or
-   * fails. When something else stopped or replaced it while the switch ran,
-   * the switch still fails, and adds no reason of its own to the log.
+   * is stopped (an error event says so) rather than left running, and the
+   * session has the mode from before again: whoever is told that a switch to
+   * fix failed must not find its next message changing files unasked. The
+   * next prompt starts a backend that sets that mode or fails. When something
+   * else stopped or replaced it while the switch ran, the switch still fails,
+   * and adds no reason of its own to the log.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
     this.mustGet(id);
@@ -814,12 +816,16 @@ export class SessionManager {
         `cannot switch session ${id} to ${mode} while a turn is running: the vendor session has to be opened again for that mode`,
       );
     }
-    try {
-      this.store.setMode(id, mode);
+    const store = (to: SessionMode) => {
+      this.store.setMode(id, to);
       this.changed({ sessionId: id, kind: "mode" });
+    };
+    try {
       if (mode === "fix") {
         await this.freezeExecAllowlist(id);
       }
+      const { mode: before } = this.mustGet(id);
+      store(mode);
       if (backend) {
         try {
           if (lock) {
@@ -829,6 +835,10 @@ export class SessionManager {
             await backend.setSessionMode(mode);
           }
         } catch (error) {
+          // Before anything waits, and unless another switch came meanwhile.
+          if (this.get(id)?.mode === mode) {
+            store(before);
+          }
           // An in-place switch explains and stops only a backend that is
           // still the live one. One something else stopped or replaced
           // while the set_mode ran (monad answering a vendor switch, say)
@@ -842,7 +852,7 @@ export class SessionManager {
             // not depend on that write (restoreVendorMode does the same).
             try {
               this.appendAndPublish(id, "error", {
-                message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+                message: `switching to ${mode} failed, so the session's vendor process was stopped and it stays in ${before} mode: ${errorMessage(error)}`,
               });
             } finally {
               await this.dropBackend(id);
