@@ -99,6 +99,16 @@ extension AppEnvironment {
     }
 }
 
+/// Does something in the first step after the pairing has come to the finger. The system is not asked for it yet then.
+@MainActor private func atTheFinger(of pairing: PairingModel, _ what: @escaping @MainActor () -> Void) {
+    withObservationTracking {
+        _ = pairing.state
+    } onChange: {
+        // It is said before the change.
+        Task { @MainActor in if pairing.state == .approving { what() } else { atTheFinger(of: pairing, what) } }
+    }
+}
+
 /// Passes everything on, and does something after each answer.
 private struct After: Transport {
     let next: any Transport
@@ -492,6 +502,57 @@ private struct After: Transport {
         await gate.open()
         try await eventually("the camera") { pairing.isLooking }
         #expect(app.machines.isEmpty && pairing.state == .scan)
+        #expect(await studio.deviceList == [])
+        await app.end()
+    }
+
+    /// The camera can still have a code when the finger's turn comes, before the prompt is there.
+    @Test func noQuestionJustBeforeTheFinger() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let (gate, isAsked, isRead) = (Gate(), Switch(), Switch())
+        let app = try await phone(with: studio, tower) {
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { isAsked.turnOn(); await gate.wait() } }
+        }
+        let key = SoftwareKey()
+        try await app.add(tower.device(named: "Duo", key: key), name: "Tower", key: key)
+        let (pairing, other) = (app.pairing, await tower.openPairing())
+        pairing.take(await studio.openPairing())
+        let four = try await theFour(of: studio, for: pairing)
+        atTheFinger(of: pairing) {
+            #expect(!isAsked.isOn)
+            pairing.take(other)
+            isRead.turnOn()
+        }
+        pairing.enter(four)
+        try await eventually("the finger") { await gate.isAsked }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(isRead.isOn && pairing.state == .approving)
+        await gate.open()
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        #expect(await tower.requests.allSatisfy { !$0.contains("pair") })
+        await app.end()
+    }
+
+    /// The five minutes end between the two. Nobody has to confirm what is over.
+    @Test func noFingerForACodeThatIsOverByThen() async throws {
+        let (studio, clock) = (FakeMachine(name: "Studio"), Hands())
+        let (isAsked, isOver) = (Switch(), Switch())
+        let app = try await phone(with: studio) {
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { isAsked.turnOn() } }
+            $0.now = { clock.time }
+        }
+        let pairing = app.pairing
+        pairing.take(await studio.openPairing())
+        let four = try await theFour(of: studio, for: pairing)
+        atTheFinger(of: pairing) {
+            clock.turn(by: 301)
+            pairing.cameBack()
+            isOver.turnOn()
+        }
+        pairing.enter(four)
+        try await eventually("over") { isOver.isOn }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(!isAsked.isOn && pairing.state == .scan && pairing.isLooking && pairing.problem == PairingWords.of(.over))
         #expect(await studio.deviceList == [])
         await app.end()
     }
