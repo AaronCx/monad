@@ -33,6 +33,9 @@ If a computer refuses access, its search results disappear. You can still read t
 messages saved on the phone. Check your Tailscale login, select that computer and tap
 **Retry pairing** to reconnect. A retry does not resend a failed message.
 
+Archiving only takes a session off the list. Its agent goes on, an open question still waits for an
+answer, and what you typed and did not send stays on the phone. The search finds the session again.
+
 Check the conversation before retrying an uncertain send.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
 The host has the routes for permission questions, but the app has not answered one on a real
