@@ -201,7 +201,7 @@ struct PermissionCard: View {
                 }
                 place(card)
                 if let name = card.otherNameOfYes {
-                    ExactText(name, before: "The agent calls this answer \u{201C}", after: "\u{201D}.").font(.footnote)
+                    ExactText(name, before: "The agent calls this answer \u{201C}", after: "\u{201D}.").font(.fact)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
