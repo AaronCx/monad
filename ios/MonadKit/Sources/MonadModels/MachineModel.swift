@@ -38,7 +38,7 @@ public final class MachineModel: Identifiable {
         case online
         /// Since when, as far as this phone knows, and why.
         case off(since: Date?, MachineFailure)
-        /// `refusal` says why.
+        /// The computer itself said that it removed this phone. That is for good: whoever pairs it again gets another `MachineModel`.
         case unpaired
 
         public var isOnline: Bool { self == .online }
@@ -61,8 +61,6 @@ public final class MachineModel: Identifiable {
     /// The phone has no key for it any more, so it can only look, until it is paired again.
     public let isKeyGone: Bool
     public private(set) var reach = Reach.connecting
-    /// Why nothing more comes from it: `removed` when it said so itself.
-    public private(set) var refusal = MachineFailure.unpaired
     private(set) var accessGeneration = UUID()
     /// A reconnect has no queue event for a queue that emptied while we were away.
     private var machineFeedOpen = false
@@ -92,21 +90,18 @@ public final class MachineModel: Identifiable {
     /// Requests, including stream reconnects, belong to one uninterrupted pairing.
     public var client: MachineClient {
         let generation = accessGeneration
-        return pairedClient.whilePaired(onRefusal: { [weak self] in self?.refusedPairing($0) }) { [weak self] in
+        return pairedClient.whilePaired(onRefusal: { [weak self] _ in self?.refusedPairing() }) { [weak self] in
             guard let self else { return false }
             return !ended && reach != .unpaired && generation == accessGeneration
         }
     }
-    /// Local removal can explicitly ask a computer that refused the pairing to revoke it too.
+    /// A computer that has removed this phone has nothing more to do.
     func removeThisDevice() async throws(MachineFailure) {
-        guard !ended else { throw .unpaired }
-        if isTakenOff { return }
-        try await (reach == .unpaired ? pairedClient : client).removeThisDevice()
+        if reach == .unpaired { return }
+        try await client.removeThisDevice()
         // The computer has revoked access even if the phone cannot update the Keychain yet.
-        isTakenOff = true
         refusedPairing()
     }
-    @ObservationIgnored private var isTakenOff = false
     let store: MachineStore
     private let environment: AppEnvironment
     private let transport: any Transport
@@ -290,14 +285,14 @@ public final class MachineModel: Identifiable {
     private func lose(_ failure: MachineFailure) {
         guard !ended, reach != .unpaired else { return }
         lastFailure = failure
-        if failure.isRemoval || failure == .unpaired {
+        if failure.isRemoval {
             streamClosed()
             queueVerification = nil
             losing?.cancel()
             losing = nil
             accessGeneration = UUID()
             mixedGeneration = UUID()
-            (reach, refusal) = (.unpaired, failure)
+            reach = .unpaired
             (questions, unreadableQuestions) = ([], [])
             lastSettlement = nil
             notice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(failure, name))" : nil
@@ -486,26 +481,9 @@ public final class MachineModel: Identifiable {
 
     /// Why something that was asked of it did not work. Once the pairing is over nothing goes out of this phone, and what is asked then has no
     /// reason of its own but that.
-    func words(for failure: MachineFailure) -> String { Words.of(failure == .unpaired && reach == .unpaired ? refusal : failure, name) }
+    func words(for failure: MachineFailure) -> String { Words.of(failure == .unpaired && reach == .unpaired ? .removed : failure, name) }
 
-    /// `why`: `unpaired`, or `removed` when the computer itself said so.
-    func refusedPairing(_ why: MachineFailure = .unpaired) { lose(why) }
-
-    /// A network change alone cannot restore a refused pairing. Check the machine identity on an explicit retry.
-    func retryPairing() async -> Bool {
-        guard reach == .unpaired, !ended else { return false }
-        let generation = accessGeneration
-        guard let verified = try? await pairedClient.machine(), !Task.isCancelled, !ended,
-            generation == accessGeneration, reach == .unpaired else { return false }
-        accessGeneration = UUID()
-        info = verified
-        notice = nil
-        reach = .connecting
-        await refresh()
-        guard !ended, reach != .unpaired else { return false }
-        for entry in conversations.values { await entry.model?.resumeFeed() }
-        return !ended && reach != .unpaired
-    }
+    func refusedPairing() { lose(.removed) }
 
     private func take(_ event: MachineEvent) async {
         found()

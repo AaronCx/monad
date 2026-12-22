@@ -65,8 +65,9 @@ import Testing
         let machine = try #require(app.machine(studio.id))
         machine.refusedPairing()
         #expect(app.hits?.map(\.machineId) == [tower.id])
-        await app.retry(machine)
-        #expect(machine.reach == .online && app.hits?.map(\.machineId) == [tower.id])
+        // Paired anew, there is another list of computers, and nothing is searched before the person does it.
+        _ = try await pairAnew(app, with: studio)
+        #expect(app.hits == nil && app.searchText.isEmpty)
         app.search("needle")
         await app.searching?.value
         #expect(app.hits?.count == 2)
@@ -113,11 +114,11 @@ import Testing
         app.search("needle")
         await app.searching?.value
         #expect(app.hits?.count == 2 && app.unsearched.isEmpty)
-        // One whose pairing is refused takes its hits with it, so what is left is not all.
+        // One that removed this phone takes its hits with it, so what is left is not all.
         let model = try #require(app.machine(studio.id))
         model.refusedPairing()
         #expect(app.hits?.count == 1 && app.unsearched == ["Studio"])
-        await app.retry(model)
+        _ = try await pairAnew(app, with: studio)
 
         await tower.set(isReachable: false)
         try await eventually("Tower is away") { app.machine(tower.id)?.reach.isOnline == false }

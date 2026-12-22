@@ -13,7 +13,7 @@ struct MixedBrowser: View {
         Group {
             if let access = selected, access.isCurrent {
                 NavigationStack {
-                    MixedSessions(client: access.client, onUnpaired: { access.refused() })
+                    MixedSessions(client: access.client)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button("Computers", systemImage: "chevron.backward") { selected = nil }
@@ -56,7 +56,7 @@ struct MixedBrowser: View {
         } else if machine.reach.isHopeful, !machine.isKeyGone {
             ProgressView("Connecting to \(Exact.shown(machine.name))")
         } else {
-            MachineNotice(machine: machine, pair: pair, retry: { Task { await app.retry(machine) } })
+            MachineNotice(machine: machine, pair: pair)
                 .buttonStyle(.borderless)
         }
     }

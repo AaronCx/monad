@@ -56,7 +56,7 @@ struct HomeScreen: View {
                 if app.machines.count > 1 { filters }
                 ForEach(app.machines.filter { app.filter == nil || $0.id == app.filter }) { machine in
                     if app.machines.count == 1 || app.filter != nil {
-                        MachineNotice(machine: machine, pair: { sheet = .pair }, retry: { Task { await app.retry(machine) } })
+                        MachineNotice(machine: machine) { sheet = .pair }
                     }
                 }
                 if !app.questions.isEmpty { needsYou }
@@ -189,7 +189,6 @@ struct HomeScreen: View {
 struct MachineNotice: View {
     var machine: MachineModel
     var pair: () -> Void
-    var retry: () -> Void
 
     var body: some View {
         switch machine.reach {
@@ -199,15 +198,9 @@ struct MachineNotice: View {
                 Button("Pair again", action: pair).fontWeight(.semibold).foregroundStyle(Look.act)
             }
         case .online, .connecting: EmptyView()
-        case .unpaired where machine.refusal.isRemoval:
+        case .unpaired:
             notice("\(machine.name) removed this phone", "person.crop.circle.badge.xmark") {
                 Text("You can still read the saved conversations.")
-                Button("Pair again", action: pair).fontWeight(.semibold).foregroundStyle(Look.act)
-            }
-        case .unpaired:
-            notice("\(machine.name) refused this pairing", "person.crop.circle.badge.xmark") {
-                Text("Check your Tailscale login and try again. You can still read the saved conversations.")
-                Button("Retry pairing", action: retry).fontWeight(.semibold).foregroundStyle(Look.act)
                 Button("Pair again", action: pair).fontWeight(.semibold).foregroundStyle(Look.act)
             }
         case .off(_, let failure):

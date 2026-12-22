@@ -562,7 +562,6 @@ private struct After: Transport {
         await studio.revokeAll()
         await studio.letGo()
         try await eventually("removed") { app.machines.first?.reach == .unpaired }
-        #expect(app.machines[0].refusal.isRemoval)
         await app.end()
     }
 

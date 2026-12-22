@@ -6,7 +6,6 @@ import MonadKit
     public let id: UUID
     public let client: MachineClient
     private let current: @MainActor @Sendable () -> Bool
-    private let onRefusal: @MainActor @Sendable (MachineFailure) -> Void
 
     fileprivate init(
         id: UUID, client: MachineClient, current: @escaping @MainActor @Sendable () -> Bool,
@@ -15,11 +14,9 @@ import MonadKit
         self.id = id
         self.client = client.whilePaired(onRefusal: onRefusal, current)
         self.current = current
-        self.onRefusal = onRefusal
     }
 
     public var isCurrent: Bool { current() }
-    public func refused() { if current() { onRefusal(.unpaired) } }
 }
 
 extension AppModel {
@@ -31,8 +28,8 @@ extension AppModel {
         return MixedAccess(id: generation, client: computer.client) { [weak self, weak computer] in
             guard let computer, self?.machine(computer.id) === computer else { return false }
             return computer.mixedGeneration == generation && computer.reach != .unpaired && computer.info?.supportsMixedSessions == true
-        } onRefusal: { [weak computer] in
-            computer?.refusedPairing($0)
+        } onRefusal: { [weak computer] _ in
+            computer?.refusedPairing()
         }
     }
 }

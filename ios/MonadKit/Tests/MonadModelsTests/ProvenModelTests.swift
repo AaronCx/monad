@@ -660,14 +660,14 @@ private struct ConfirmedKey: DeviceKey {
         let (studio, app, machine, talk) = (screen.studio, screen.app, screen.machine, screen.talk)
         await studio.revokeAll()
         await send("hello", in: talk)
-        #expect(machine.reach == .unpaired && machine.refusal == .removed)
-        #expect(talk.link == .ended(Words.of(machine.refusal, "Studio")))
+        #expect(machine.reach == .unpaired)
+        #expect(talk.link == .ended(Words.of(.removed, "Studio")))
         #expect(talk.whyNotSend?.hasPrefix("Studio removed this phone.") == true, "\(talk.whyNotSend ?? "")")
         // It stays on the phone until the person takes it off, and what is asked later does not change why.
         #expect(app.machines.count == 1)
         await app.becomeActive()
-        _ = await machine.retryPairing()
-        #expect(machine.reach == .unpaired && machine.refusal == .removed)
+        await app.networkChanged()
+        #expect(machine.reach == .unpaired)
         await leave(screen)
     }
 
@@ -723,7 +723,7 @@ private struct ConfirmedKey: DeviceKey {
         for _ in 0..<2 {
             let said = await problem()
             #expect(said == "Studio removed this phone. You can still read what is saved here.")
-            #expect(machine.reach == .unpaired && machine.refusal == .removed)
+            #expect(machine.reach == .unpaired)
         }
         await leave(screen)
     }
@@ -734,7 +734,7 @@ private struct ConfirmedKey: DeviceKey {
         for isStart in [true, false] {
             let meanwhile = Meanwhile()
             let screen = try await screen(mode: .fix, meanwhile: meanwhile)
-            meanwhile.happens = { screen.machine.refusedPairing(.removed) }
+            meanwhile.happens = { screen.machine.refusedPairing() }
             let log = await screen.studio.log(of: screen.session)
             if isStart {
                 let new = NewSessionModel(screen.app)
@@ -747,7 +747,7 @@ private struct ConfirmedKey: DeviceKey {
                 #expect(screen.talk.outbox.first?.state == .failed(removed))
             }
             #expect(await screen.studio.log(of: screen.session) == log)
-            #expect(screen.machine.refusal == .removed)
+            #expect(screen.machine.reach == .unpaired)
             await leave(screen)
         }
     }

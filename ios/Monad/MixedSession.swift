@@ -19,7 +19,6 @@ struct MixedSession: View {
     let client: MachineClient
     let machine: MachineInfo
     let id: String
-    let onUnpaired: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.phoneCovered) private var covered
     @State private var transcript = MixedTranscript()
@@ -193,7 +192,7 @@ struct MixedSession: View {
                 guard readID == self.readID else { return }
                 current = failure == nil && !snapshot.catchingUp
                 if let failure {
-                    if failure == .unpaired || failure.isRemoval { onUnpaired() } else { readNotice = Words.ofReading(failure, Exact.shown(machine.name)) }
+                    if failure != .unpaired, !failure.isRemoval { readNotice = Words.ofReading(failure, Exact.shown(machine.name)) }
                     return
                 }
                 transcript = snapshot
@@ -332,7 +331,7 @@ struct MixedSession: View {
             destinations = list
             if !destinations.contains(where: { $0.name == destination }) { destination = "" }
         } catch MachineFailure.unpaired, MachineFailure.removed {
-            onUnpaired()
+            // `MixedBrowser` closes this page with the pairing.
         } catch {
             guard !Task.isCancelled else { return }
             // What was chosen stays. The preview from the computer is compared with it before anything can be sent.
@@ -350,7 +349,7 @@ struct MixedSession: View {
         do {
             transcript = try await transcript.earlier(using: client)
         } catch MachineFailure.unpaired, MachineFailure.removed {
-            onUnpaired()
+            // `MixedBrowser` closes this page with the pairing.
         } catch {
             message = "Could not load earlier events."
         }
@@ -383,7 +382,7 @@ struct MixedSession: View {
                 }
                 review = Review(preview: preview, expires: ContinuousClock.now.advanced(by: .milliseconds(preview.expiresInMs)))
             } catch MachineFailure.unpaired, MachineFailure.removed {
-                onUnpaired()
+                // `MixedBrowser` closes this page with the pairing.
             } catch MachineFailure.refused(_, "project_unavailable", _) {
                 outcome = "The project is unavailable. Check its registration on the computer."
             } catch MachineFailure.notConfirmed {
@@ -415,7 +414,7 @@ struct MixedSession: View {
                 awaitingPrompt = receipt.promptSeq
                 outcome = "Sent turn \(receipt.promptSeq)."
             } catch MachineFailure.unpaired, MachineFailure.removed {
-                onUnpaired()
+                // `MixedBrowser` closes this page with the pairing.
             } catch MachineFailure.refused(_, "project_unavailable", _) {
                 outcome = "The project changed or is unavailable. Check its registration and review again."
             } catch MachineFailure.notConfirmed {
@@ -434,7 +433,6 @@ struct MixedSession: View {
                 try await client.cancelMixedTurn(promptSeq: prompt, in: id)
                 notice = "Stop requested for turn \(prompt)."
             } catch MachineFailure.unpaired, MachineFailure.removed {
-                onUnpaired()
                 return
             } catch {
                 notice = "Stop could not be verified for turn \(prompt). Check its status."

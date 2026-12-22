@@ -214,7 +214,7 @@ public final class AppModel {
         var problem: String?
         do {
             try await machine.removeThisDevice()
-        } catch MachineFailure.unpaired {
+        } catch where machine.reach == .unpaired {
             // The computer said meanwhile that it removed this phone.
         } catch {
             problem = "\(machine.name) could not be told. Run \"monad device revoke\" there as well."
@@ -233,13 +233,6 @@ public final class AppModel {
             try? MachineStore.remove(folder.appending(path: "\(machine.id).sqlite"))
         }
         return problem
-    }
-
-    public func retry(_ machine: MachineModel) async {
-        guard self.machine(machine.id) === machine, machine.reach == .unpaired else { return }
-        await machine.stop()
-        guard self.machine(machine.id) === machine, await machine.retryPairing() else { return }
-        if isActive, self.machine(machine.id) === machine { machine.start() }
     }
 
     // MARK: What the list shows

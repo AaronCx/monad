@@ -68,7 +68,7 @@ public enum Words {
         case .removed: "\(machine) removed this phone. You can still read what is saved here."
         case .locked: "Nothing was sent, because this phone is locked. Unlock it and try again."
         case .keyGone: "This phone has lost its key for \(machine). Pair it again."
-        case .unpaired: "\(machine) refused this pairing. Check your Tailscale login."
+        case .unpaired: "This phone is not paired with \(machine) any more."
         // Tailscale named nobody, as for a phone with a tag, or somebody else than at pairing. These words do not say so of the second yet.
         case .refused(_, "login_refused", _):
             "Tailscale does not tell \(machine) who uses this phone. Sign in to Tailscale on this phone with your own account."

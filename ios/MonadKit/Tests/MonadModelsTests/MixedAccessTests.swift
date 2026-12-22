@@ -88,13 +88,12 @@ private struct InterruptedKey: DeviceKey {
         let requests = await studio.requests
         await #expect(throws: MachineFailure.unpaired) { try await prior.client.mixedSessions() }
         #expect(await studio.requests == requests)
-        prior.refused()
-        #expect(current.isCurrent)
+        #expect(!prior.isCurrent && current.isCurrent)
         #expect(try await current.client.mixedSessions().map(\.id) == [currentID])
         await app.end()
     }
 
-    @Test func refusalRequiresAnExplicitRetryAndInvalidatesOldReaders() async throws {
+    @Test func aRemovalIsFinalAndInvalidatesOldReaders() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)
         let app = try await app(with: studio)
         let machine = app.machines[0]
@@ -102,7 +101,7 @@ private struct InterruptedKey: DeviceKey {
         await studio.hold("/mixed")
         let read = Task { try await access.client.mixedSessions() }
         try await eventually("reading mixed sessions") { await studio.isHolding }
-        access.refused()
+        machine.refusedPairing()
         await studio.letGo()
         await #expect(throws: MachineFailure.unpaired) { try await read.value }
         await machine.refresh()
@@ -110,19 +109,15 @@ private struct InterruptedKey: DeviceKey {
         await app.becomeActive()
         #expect(machine.reach == .unpaired)
         #expect(app.mixedAccess(to: machine) == nil)
-        await app.retry(machine)
-        let retried = try #require(app.mixedAccess(to: machine))
-        #expect(retried.id != access.id)
-        access.refused()
-        #expect(retried.isCurrent)
-        let key = SoftwareKey()
-        try await app.add(studio.device(named: "Replacement", key: key), name: studio.name, key: key)
-        try await eventually("new pairing") { app.machines[0].reach.isOnline }
-        retried.refused()
-        #expect(app.mixedAccess(to: machine) == nil)
-        #expect(app.mixedAccess(to: app.machines[0]) != nil)
+        let anew = try await pairAnew(app, with: studio)
+        #expect(app.mixedAccess(to: machine) == nil && !access.isCurrent)
+        let current = try #require(app.mixedAccess(to: anew))
+        #expect(current.id != access.id)
+        // The end of the old pairing is none of the new one, whoever says it once more.
+        machine.refusedPairing()
+        #expect(current.isCurrent)
         let requests = await studio.requests
-        await #expect(throws: MachineFailure.unpaired) { try await retried.client.startMixedSession() }
+        await #expect(throws: MachineFailure.unpaired) { try await access.client.startMixedSession() }
         #expect(await studio.requests == requests)
         await app.end()
     }
@@ -142,7 +137,7 @@ private struct InterruptedKey: DeviceKey {
         #expect(machine.reach == .online)
         await studio.letGo()
         await #expect(throws: MachineFailure.self) { try await reading.value }
-        #expect(machine.reach == .unpaired && machine.refusal == .removed)
+        #expect(machine.reach == .unpaired)
         #expect(!access.isCurrent && app.mixedAccess(to: machine) == nil)
         await app.end()
     }
@@ -187,7 +182,7 @@ private struct InterruptedKey: DeviceKey {
         #expect(try await client.mixedEvents(in: session).events.contains { $0.kind == .prompt && $0.seq == receipt.promptSeq })
     }
 
-    @Test func aLateAnswerReceiptCannotInvalidateARestoredPairing() async throws {
+    @Test func aLateAnswerReceiptCannotInvalidateANewPairing() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("A question")
         let app = try await app(with: studio)
@@ -200,13 +195,13 @@ private struct InterruptedKey: DeviceKey {
         let response = Task { await machine.answer(question, yes: false) }
         try await eventually("signed answer awaiting receipt") { await studio.isHolding }
         machine.refusedPairing()
-        await app.retry(machine)
-        #expect(machine.reach == .online)
+        let anew = try await pairAnew(app, with: studio)
         await studio.letGo()
         _ = await response.value
-        #expect(machine.reach == .online && machine.notice == nil)
-        #expect(await machine.answer(question, yes: false) == nil)
-        #expect(machine.notice == nil)
+        #expect(anew.reach == .online && app.notice == nil)
+        // It is a card of the pairing before, so it answers nothing in this one.
+        #expect(await anew.answer(question, yes: false) == nil)
+        #expect(anew.notice == nil)
         #expect(await studio.requests.count { $0.contains("/permissions/") } == 1)
         await app.end()
     }

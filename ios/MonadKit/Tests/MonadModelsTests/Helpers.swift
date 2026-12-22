@@ -47,6 +47,14 @@ struct AskingKey: DeviceKey {
     Issue.record("never: \(what)")
 }
 
+/// Pairs an app that is on screen with one of its computers once more. The computer knows the phone as another one then.
+@MainActor func pairAnew(_ app: AppModel, with machine: FakeMachine) async throws -> MachineModel {
+    let key = SoftwareKey()
+    try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
+    try await eventually("paired anew") { app.machine(machine.id)?.reach == .online }
+    return try #require(app.machine(machine.id))
+}
+
 /// An app that is paired with these computers and on screen.
 @MainActor func app(with machines: FakeMachine..., secrets: FakeSecrets = FakeSecrets(), folder: URL? = nil) async throws -> AppModel {
     let app = AppModel(environment(machines, secrets: secrets, folder: folder))

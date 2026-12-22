@@ -41,9 +41,10 @@ advertises its ordinary models separately from mixed destinations.
 
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.
-If a computer refuses access, its search results disappear. You can still read the ordinary
-messages saved on the phone. Check your Tailscale login, select that computer and tap
-**Retry pairing** to reconnect. A retry does not resend a failed message.
+If a computer removes the phone, its search results disappear. You can still read the ordinary
+messages saved on the phone. To go on, pair it again. A computer also refuses a phone that is signed
+in to Tailscale with another account than at the pairing. Sign in with that account again, and the app
+goes on by itself. It does not resend a failed message.
 
 Archiving only takes a session off the list. Its agent goes on, an open question still waits for an
 answer, and what you typed and did not send stays on the phone. The search finds the session again.

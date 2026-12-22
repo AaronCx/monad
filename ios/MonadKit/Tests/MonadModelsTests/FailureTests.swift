@@ -182,7 +182,7 @@ import Testing
     }
 
     /// What ends a pairing comes from the client, with its reason. Whoever was removed has no login to look at.
-    @Test(arguments: [MachineFailure.unpaired, .removed]) func anAnswerUnderWayHearsWhyThePairingIsOver(why: MachineFailure) async throws {
+    @Test func anAnswerUnderWayHearsWhyThePairingIsOver() async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         await studio.ask(["title": "x", "folder": "/w", "choices": Self.choices], in: studio.tell("Tidy up"))
@@ -192,9 +192,9 @@ import Testing
         await between.next(path, .silence)
         let answering = Task { await machine.answer(item, yes: false) }
         try await eventually("under way") { await between.count(path) == 1 }
-        machine.refusedPairing(why)
+        machine.refusedPairing()
         #expect(machine.reach == .unpaired)
-        #expect(app.notice == "Could not confirm the answer. \(Words.of(why, "Studio"))")
+        #expect(app.notice == "Could not confirm the answer. \(Words.of(.removed, "Studio"))")
         answering.cancel()
         _ = await answering.value
         await app.end()
@@ -229,6 +229,57 @@ import Testing
         try await eventually("broken") { if case .lost = talk.link { true } else { false } }
         #expect(!talk.isLoginRefused)
         await talk.close()
+        await app.end()
+    }
+
+    /// Somebody else signs in to Tailscale on this phone for a while. The computer says itself that it does not take that, and it is not
+    /// the end of the pairing: with the login of before everything goes on where it was, and nobody taps anything here.
+    @Test func anotherLoginComesBackByItself() async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        let session = await studio.tell("a", turns: [("ask", [.say("needle")])])
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        let talk = machine.conversation(session)
+        await talk.open()
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.items.count == 2 && talk.canSend }
+        await studio.set(login: "somebody@example.com")
+        await studio.hangUp()
+        try await eventually("off, and it says why") {
+            guard case .off(_, .refused(_, "login_refused", _)) = machine.reach else { return false }
+            return talk.isLoginRefused
+        }
+        // Nothing of what is asked meanwhile is done, and it is said.
+        talk.draft = "meanwhile"
+        await talk.send()
+        let unsent = try #require(talk.outbox.first)
+        #expect(unsent.state == .failed(Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio")))
+        app.search("needle")
+        await app.searching?.value
+        #expect(app.hits?.isEmpty == true && app.unsearched == ["Studio"])
+        await app.becomeInactive()
+        await app.becomeActive()
+        #expect(machine.reach != .unpaired && !machine.reach.isOnline && app.mixedAccess(to: machine) == nil)
+        await studio.work(on: "news", in: session)
+        try await eventually("a turn that nobody saw here") { await studio.log(of: session).count { $0.kind == .turnEnded } == 2 }
+        await studio.ask(["title": "x", "folder": "/w", "choices": Self.choices], in: session)
+
+        await studio.set(login: FakeMachine.login)
+        try await eventually("back") { machine.reach == .online && talk.link == .live && app.questions.count == 1 }
+        #expect(app.machines.count == 1 && app.machine(studio.id) === machine && machine.conversation(session) === talk)
+        try await eventually("what was missed") { talk.items.contains { $0.blocks.map { String($0.text.characters) } == ["You said: news"] } }
+        #expect(app.mixedAccess(to: machine)?.isCurrent == true)
+        #expect(await machine.answer(app.questions[0], yes: false) == nil)
+        #expect(await studio.open().isEmpty && app.notice == nil)
+        app.search("needle")
+        await app.searching?.value
+        #expect(app.hits?.map(\.hit.sessionId) == [session] && app.unsearched.isEmpty)
+        // What was not sent waits for the person, and goes out once.
+        #expect(await studio.log(of: session).count { $0.kind == .prompt } == 2)
+        await talk.sendAgain(unsent.id)
+        try await eventually("sent") { talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: meanwhile"] }
+        #expect(await studio.log(of: session).count { $0.kind == .prompt } == 3)
+        for _ in 0..<2 { await talk.close() }
         await app.end()
     }
 

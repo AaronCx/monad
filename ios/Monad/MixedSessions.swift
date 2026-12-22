@@ -4,7 +4,6 @@ import SwiftUI
 
 struct MixedSessions: View {
     let client: MachineClient
-    let onUnpaired: () -> Void
     @State private var machine: MachineInfo?
     @State private var sessions: [MixedSessionSummary] = []
     @State private var hasLoadedSessions = false
@@ -67,10 +66,10 @@ struct MixedSessions: View {
         .disabled(busy)
         .navigationTitle("Mixed sessions")
         .navigationDestination(item: $selection) { id in
-            if let machine { MixedSession(client: client, machine: machine, id: id, onUnpaired: onUnpaired) }
+            if let machine { MixedSession(client: client, machine: machine, id: id) }
         }
         .navigationDestination(for: String.self) { id in
-            if let machine { MixedSession(client: client, machine: machine, id: id, onUnpaired: onUnpaired) }
+            if let machine { MixedSession(client: client, machine: machine, id: id) }
         }
         .task { load() }
     }
@@ -121,7 +120,7 @@ struct MixedSessions: View {
                 // Only fetch the ordinary project list on request. The computer checks folder status.
                 projects = try await client.projects()
             } catch MachineFailure.unpaired, MachineFailure.removed {
-                onUnpaired()
+                // `MixedBrowser` closes this page with the pairing.
             } catch {
                 message = "Could not refresh registered projects."
             }
@@ -147,7 +146,6 @@ struct MixedSessions: View {
                         return
                     }
                 } catch MachineFailure.unpaired, MachineFailure.removed {
-                    onUnpaired()
                     return
                 } catch {
                     supportsMixed = false
@@ -159,7 +157,6 @@ struct MixedSessions: View {
                 do {
                     selection = try await client.startMixedSession(projectId: projectId)
                 } catch MachineFailure.unpaired, MachineFailure.removed {
-                    onUnpaired()
                     return
                 } catch MachineFailure.refused(_, "project_unavailable", _) {
                     projects?.removeAll { $0.id == projectId }
@@ -183,7 +180,7 @@ struct MixedSessions: View {
                     hasLoadedSessions = true
                 }
             } catch MachineFailure.unpaired, MachineFailure.removed {
-                onUnpaired()
+                // `MixedBrowser` closes this page with the pairing.
             } catch {
                 let failure = "Could not load sessions. Try refreshing."
                 message = [message, failure].compactMap { $0 }.joined(separator: " ")
