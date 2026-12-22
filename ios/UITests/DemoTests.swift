@@ -434,6 +434,18 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("Denied by you"))
     }
 
+    /// What is read is what is allowed, so on a card two texts that are not the same never look the same. A page of the app
+    /// draws them as a card does and compares the pictures, because how a row ends is up to the fonts and the layout.
+    func testDifferentTextsNeverLookTheSame() {
+        app.launchArguments = ["-gallery", "twins"]
+        app.launch()
+        let result = app.staticTexts["twins"]
+        XCTAssert(result.waitForExistence(timeout: 30))
+        let end = Date(timeIntervalSinceNow: 240)
+        while !result.label.contains(/alike|measure/.ignoresCase()), Date() < end { Thread.sleep(forTimeInterval: 1) }
+        XCTAssert(result.label.hasPrefix("0 alike of "), result.label)
+    }
+
     /// While the card is open, the same question comes with a second change to the same file.
     func testAChangeThatComesLaterIsShownAndReadAnew() {
         start(["-asks", "changes", "-pause", "4"])

@@ -124,6 +124,8 @@ struct GalleryScreen: View {
                 try? Data("\(count ?? 0)".utf8).write(to: URL.documentsDirectory.appending(path: "gallery/done"))
                 exit(0)
             }
+        } else if wanted == "twins" {
+            TwinsPage()
         } else if let shots {
             if let shot = shots.first(where: { $0.name == wanted }) {
                 shot.view

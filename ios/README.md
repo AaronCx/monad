@@ -156,6 +156,7 @@ at **No project**: the demo has none for mixed sessions. It offers
 `synthetic-local` and `synthetic-hosted` without pairing, account access or provider calls.
 The instruction `Wait for synthetic cancellation.` keeps a demo
 turn open until you stop it. `-gallery export` renders the screen gallery.
+`-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs the same bytes as monadd checks, and two conversations as claude-agent-acp 0.117.1 sent
