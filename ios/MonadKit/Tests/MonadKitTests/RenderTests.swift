@@ -386,7 +386,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     /// The end of the last line decides what the rest of a line, or the next one, becomes a part of. So that line is drawn also
     /// where nothing but its end changes, and is none of those that stay as they are.
     @Test func aLastLineThatEndsOtherwiseIsDrawn() {
-        let (goes, comes) = ("The last line no longer ends with a line break.", "The last line now ends with a line break.")
+        let (goes, comes) = ("This part no longer ends with a line break.", "This part now ends with a line break.")
         for (old, new, drawn) in [
             ("cleanup\n", "rm -rf ", ["-cleanup", "+rm -rf "]), ("cleanup\n", "cleanup", ["-cleanup", "+cleanup"]),
             ("a\ncleanup\n", "a", ["-a", "-cleanup", "+a"]), ("a\nb\n", "b\na", ["-a", " b", "+a"]), ("a\n", "a\r", ["-a", #"+a\u{D}"#]),
@@ -540,13 +540,20 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     }
 
     @Test func whatIsSaidAboutTheEndOfTheLastLine() {
-        func words(_ old: String?, _ new: String) -> String? { LineDiff(from: old, to: new).aboutLineEnds }
-        #expect(words("a\nb", "a\nb\n") == "The last line now ends with a line break.")
-        #expect(words("a\nb", "a\r\nb\r\n") == "The last line now ends with a line break.")
-        #expect(words("a\nb\n", "a\nc") == "The last line no longer ends with a line break.")
+        func words(_ old: String?, _ new: String, isWhole: Bool = false) -> String? { LineDiff(from: old, to: new, isWhole: isWhole).aboutLineEnds }
+        // The line of the file can go on behind a part, or end there before and after. So it is said of the part.
+        #expect(words("a\nb", "a\nb\n") == "This part now ends with a line break.")
+        #expect(words("a\nb", "a\r\nb\r\n") == "This part now ends with a line break.")
+        #expect(words("a\nb\n", "a\nc") == "This part no longer ends with a line break.")
         // Where it had none before and has none now, the sentence above the lines does not say that: it can stand there for the
-        // beginning alone. So it is said here, also of a last line that goes.
-        for new in ["a\nc", ""] { #expect(words("a\nb", new) == "The last line does not end with a line break.") }
+        // beginning alone. So it is said here, also where nothing comes for it.
+        for (old, new) in [("make test", "make check"), ("a\nb", "a\nc"), ("a\nb", "")] {
+            #expect(words(old, new) == "This part ends without a line break.")
+            // Whole lines without one at the end are the last ones of the file.
+            #expect(words(old, new, isWhole: true) == "The last line does not end with a line break.")
+        }
+        // The list of changes has whole files too.
+        #expect(LineDiff(from: "a", to: "a\n", onCard: false).aboutLineEnds == "The last line now ends with a line break.")
         // Of the others nothing is said: they are on the card.
         for (old, new) in [("a\nb\n", "a\r\nb\r\n"), ("a\nb\nc\n", "a\nb\r\nd\n"), ("a\nb\n", ""), ("", "a\n"), (nil, "a\r\n"), (nil, "")] {
             #expect(words(old, new) == nil, "\(new.debugDescription)")

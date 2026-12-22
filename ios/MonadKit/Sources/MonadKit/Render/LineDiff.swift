@@ -28,7 +28,7 @@ public struct LineDiff: Hashable, Sendable {
     private let isOldKnown: Bool
     /// The numbers are not those of the file: of the lines before the old text nothing is known.
     private let countsAnew: Bool
-    /// The old text can begin or end within a line of the file, or the line after it can move up to its last one.
+    /// The old text can begin or end within a line of the file, or the line after it can move up to its last one. Only on a card.
     private let isPart: Bool
     public private(set) var added = 0
     public private(set) var removed = 0
@@ -88,7 +88,7 @@ public struct LineDiff: Hashable, Sendable {
         var end = 0
         while end < before.count - start, end < after.count - start, before[before.count - 1 - end].number == after[after.count - 1 - end].number { end += 1 }
         // Where the first line is the same and both texts end with a line end, nothing around the change is touched.
-        isPart = !isWhole && !olds.isEmpty && (start == 0 || [olds, news].contains { $0.last.map { $0.end == .none } ?? true })
+        isPart = onCard && !isWhole && !olds.isEmpty && (start == 0 || [olds, news].contains { $0.last.map { $0.end == .none } ?? true })
         let gone = Array(before[start..<(before.count - end)])
         let come = Array(after[start..<(after.count - end)])
 
@@ -141,8 +141,10 @@ public struct LineDiff: Hashable, Sendable {
     /// What no line shows, in words.
     public var aboutLineEnds: String? {
         if isConverted { return "The line ends change too." }
-        if isEndOpen { return "The last line does not end with a line break." }
-        return lastEnd.map { $0 ? "The last line now ends with a line break." : "The last line no longer ends with a line break." }
+        // Behind a part the line of the file can go on, or end there before and after. So nothing is said of that line.
+        if isEndOpen { return isPart ? "This part ends without a line break." : "The last line does not end with a line break." }
+        let end = isPart ? "This part" : "The last line"
+        return lastEnd.map { $0 ? "\(end) now ends with a line break." : "\(end) no longer ends with a line break." }
     }
 
     /// A line without its line feed. Two are the same when their bytes are: Swift also calls two letters the same that look it.
