@@ -57,6 +57,8 @@ let lines: string[];
 let free: number;
 /** What is wrong with the network, if anything. */
 let network: string | undefined;
+/** Called whenever the runner looks at the disk, which it does first when it checks the machine. */
+let checking: () => void;
 let pausesMs: number[];
 let waitMs: number;
 /** The directories whose orphans were ended, and how often Docker had been called by then. */
@@ -89,6 +91,7 @@ beforeEach(() => {
   lines = [];
   free = 50e9;
   network = undefined;
+  checking = () => {};
   pausesMs = [0];
   waitMs = 50;
   orphans = [];
@@ -281,7 +284,10 @@ function go(setup: Setup = {}) {
       startHarbor: fakeHarbor,
       endOrphans: async (workDir) => void orphans.push([workDir, docker.calls.length]),
       networkProblem: async () => network,
-      freeBytes: () => free,
+      freeBytes: () => {
+        checking();
+        return free;
+      },
       log: (line) => lines.push(line),
       waitMs,
       pausesMs,
@@ -840,12 +846,15 @@ describe("a machine in trouble stops the run, without a row for what it spoiled"
         llama.propsFailure = 504;
       },
     ];
-    // Each one between two trials: after the first has been written down.
-    behave = () => {
-      setTimeout(() => faults.shift()?.(), 0);
-      return "pass";
+    // Each one between two trials: at the first check after a new row. A timer could fire as late as in the next test.
+    let seen = 0;
+    checking = () => {
+      if (rows().length === seen) return;
+      seen = rows().length;
+      faults.shift()?.();
     };
     expect(await go({ tasks: 5 })).toBeUndefined();
+    expect(faults).toEqual([]);
     expect(rows()).toHaveLength(5);
     expect(rows().every((row) => row.passed)).toBe(true);
   });

@@ -315,7 +315,8 @@ test.skipIf(process.platform === "win32")(
   async () => {
     const where = place();
     const pidFile = join(where.cwd, "pid.txt");
-    const command = `shell echo $$ > pid.txt; trap "" TERM; sleep 60`;
+    // The file comes after the trap: it tells the test that the signal can come.
+    const command = `shell trap "" TERM; echo $$ > pid.txt; sleep 60`;
     const run = await exec(["--backend", fake.backend, "--policy", "sandbox", command], {
       ...where,
       env: { MONAD_SANDBOX: "1" },
