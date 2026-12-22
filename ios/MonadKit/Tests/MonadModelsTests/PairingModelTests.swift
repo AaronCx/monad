@@ -69,6 +69,36 @@ private actor Gate {
     func open() { go?.resume() }
 }
 
+/// A Keychain that does not answer for some names, and does for the others.
+private final class PartlyLocked: SecretStore, @unchecked Sendable {
+    struct Locked: Error {}
+    let next = FakeSecrets()
+    private let lock = NSLock()
+    private var unread: Set<String> = [], unwritten: Set<String> = []
+
+    func set(unread: Set<String> = [], unwritten: Set<String> = []) { lock.withLock { (self.unread, self.unwritten) = (unread, unwritten) } }
+    func read(_ name: String) throws -> Data? {
+        if lock.withLock({ unread.contains(name) }) { throw Locked() }
+        return try next.read(name)
+    }
+    func write(_ data: Data, as name: String) throws {
+        if lock.withLock({ unwritten.contains(name) }) { throw Locked() }
+        try next.write(data, as: name)
+    }
+    func delete(_ name: String) throws { try next.delete(name) }
+}
+
+extension AppEnvironment {
+    /// Which error a key gives while the phone is locked is written nowhere, but no new one can be made then either.
+    fileprivate mutating func lock(_ uses: [PairingKey.Use], with lock: Switch) {
+        struct Unknown: Error {}
+        let (key, requestKey, newRequestKey) = (key, requestKey, newRequestKey)
+        if uses.contains(.approval) { self.key = { if lock.isOn { throw Unknown() } else { return try key($0) } } }
+        if uses.contains(.request) { self.requestKey = { handle throws(KeyMiss) in if lock.isOn { throw .locked } else { return try requestKey(handle) } } }
+        self.newRequestKey = { if lock.isOn { throw KeyMiss.locked } else { return try newRequestKey() } }
+    }
+}
+
 /// Passes everything on, and does something after each answer.
 private struct After: Transport {
     let next: any Transport
@@ -262,6 +292,25 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// A list that cannot be read now is no empty one. Without the question the old pairing would be replaced, and nobody asked.
+    @Test func whileTheComputersCannotBeReadNoCodeIsTaken() async throws {
+        let (studio, secrets) = (FakeMachine(name: "Studio"), PartlyLocked())
+        let app = try await phone(with: studio) { $0.secrets = secrets }
+        let (pairing, key) = (app.pairing, SoftwareKey())
+        try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        secrets.set(unread: ["computers"])
+        pairing.take(await studio.openPairing())
+        try await eventually("an answer") { pairing.problem != nil || pairing.state != .scan }
+        #expect(pairing.state == .scan && pairing.problem == PairingWords.of(.keychain))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await studio.requests.allSatisfy { !$0.contains("pair") })
+        #expect(!secrets.next.has("pairing"))
+        secrets.set()
+        pairing.take(await studio.openPairing())
+        try await eventually("the question") { pairing.isAsked }
+        await app.end()
+    }
+
     /// One failure of the Keychain, and then a new computer: the others stay.
     @Test func pairingKeepsTheOthers() async throws {
         let machines = ["Studio", "Tower", "Attic"].map { FakeMachine(name: $0) }
@@ -340,6 +389,34 @@ private struct After: Transport {
         try await eventually("paired") { again.pairing.state == .done(name: "studio") }
         try await eventually("online") { again.machines.first?.reach == .online }
         #expect(await studio.deviceList == ["Duo"] && !secrets.has("pairing"))
+        await again.end()
+    }
+
+    /// The computer can have this phone by now. Whoever takes a key that does not open now for one that is gone has it there and not here.
+    @Test(arguments: PairingKey.Use.allCases) func aPhoneThatIsLockedAtTheStartForgetsNoPairing(_ use: PairingKey.Use) async throws {
+        let (studio, secrets, lock) = (FakeMachine(name: "Studio"), FakeSecrets(), Switch())
+        let app = try await phone(with: studio, secrets: secrets) {
+            $0.key = { SlowKey(key: try SoftwareKey(rawRepresentation: $0)) { await studio.hold("/pair/token") } }
+        }
+        app.pairing.take(await studio.openPairing())
+        app.pairing.enter(try await theFour(of: studio, for: app.pairing))
+        try await eventually("the approval") { await studio.isHolding }
+        await app.end()
+        await studio.letGo()
+
+        lock.turnOn()
+        var services = environment([studio], secrets: secrets)
+        services.lock([use], with: lock)
+        let again = AppModel(services)
+        await again.becomeActive()
+        try await eventually("no answer") { again.pairing.isHeld }
+        #expect(again.pairing.state == .opening && again.pairing.problem?.contains("Unlock the phone and try again.") == true)
+        #expect(secrets.has("pairing") && !secrets.has("ended-pairings"))
+        lock.turnOff()
+        await again.phoneUnlocked()
+        try await eventually("paired") { again.pairing.state == .done(name: "studio") }
+        #expect(await studio.deviceList == ["Duo"])
+        #expect(again.machines.map(\.id) == [studio.id])
         await again.end()
     }
 
@@ -473,6 +550,30 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// The phone is locked between the digits and the finger. The code goes on then, with the same keys.
+    @Test func aPhoneThatIsLockedAtTheFingerKeepsTheCode() async throws {
+        let (studio, secrets, lock, isTyped) = (FakeMachine(name: "Studio"), FakeSecrets(), Switch(), Switch())
+        let app = try await phone(with: studio, secrets: secrets) { services in
+            services.lock([.approval], with: lock)
+            let next = services.transport
+            services.transport = { After(next: next()) { _ in if isTyped.isOn { lock.turnOn() } } }
+        }
+        let pairing = app.pairing
+        pairing.take(await studio.openPairing())
+        let four = try await theFour(of: studio, for: pairing)
+        isTyped.turnOn()
+        pairing.enter(four)
+        try await eventually("held") { pairing.isHeld || pairing.state == .scan }
+        #expect(pairing.state == .confirming(isLate: false) && pairing.tap == "Confirm" && secrets.has("pairing"))
+        isTyped.turnOff()
+        lock.turnOff()
+        pairing.tryAgain()
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        await app.end()
+    }
+
+    // MARK: The four digits
+
     // MARK: The four digits
 
     @Test func threeEntriesAreAll() async throws {
@@ -577,6 +678,24 @@ private struct After: Transport {
         #expect(app.machines.count == 1)
         #expect(await studio.requests.filter { $0.contains("pair") }.count == asked)
         await app.end()
+    }
+
+    /// The list can be read and not written. Whoever says "paired" then has a computer that is gone after the next start.
+    @Test func aListThatIsNotWrittenIsNoPairing() async throws {
+        let (studio, secrets) = (FakeMachine(name: "Studio"), PartlyLocked())
+        let app = try await phone(with: studio) { $0.secrets = secrets }
+        secrets.set(unwritten: ["computers"])
+        app.pairing.take(await studio.openPairing())
+        app.pairing.enter(try await theFour(of: studio, for: app.pairing))
+        try await eventually("an end") { app.pairing.isHeld || app.pairing.state == .done(name: "studio") }
+        #expect(app.pairing.state == .recording && app.pairing.isHeld && app.machines.isEmpty && secrets.next.has("pairing"))
+        await app.end()
+        secrets.set()
+        let again = try await phone(with: studio) { $0.secrets = secrets }
+        try await eventually("paired") { again.pairing.state == .done(name: "studio") }
+        #expect(again.machines.map(\.id) == [studio.id] && !secrets.next.has("pairing"))
+        #expect(await studio.deviceList == ["Duo"])
+        await again.end()
     }
 
     /// The person gave it up, and nothing of it comes back by itself.
