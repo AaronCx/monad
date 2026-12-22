@@ -652,7 +652,7 @@ knows, no other, because the phone allows nothing on a card that has a field it 
 | `title`, `kind` | the agent's own; after the title, as JSON, any argument that has no other place (`Bash {"run_in_background":true}`, `Edit a.ts {"replace_all":true}`), and the server of an MCP tool that is not monad's own, with where it comes from (`{"mcpServer":{"name":"tracker","source":"project"}}`), because a repository can name its server as it likes. In the title too: where a file really is that is somewhere else than its path says (`Write NOTES.md -> /home/a/.zshrc`) |
 | `tool` | the tool's name, where every field that names it agrees (`permissionToolNameTrusted`); without one the card lacks "which tool asks" |
 | `command` | the command of a shell call; the plan of a plan approval; for any other call without a change, its arguments as JSON |
-| `folder` | the session's folder. Not where a command runs: a `cd` of an earlier one can have left Claude's shell somewhere else (section "What this does not protect against") |
+| `folder` | the session's folder, as `asked -> real` when a link stands in its place, because it can lead to another project by then; a yes looks at it again. Not where a command runs: a `cd` of an earlier one can have left Claude's shell somewhere else (section "What this does not protect against") |
 | `reason` | what the agent says it is for, and any text of the call that is not on the card yet |
 | `changes` | the diffs of the call, or, for monad's own file tools, the change that their arguments describe |
 | `paths` | the places it names |
@@ -926,6 +926,9 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
   arguments of an MCP tool is not. A yes is checked against the disk as it is given. Whoever can change the folder in the
   moment between that and the agent's write can still move the file; monad's own loop looks once more before it writes,
   Claude's tools are not monad's.
+  monad looks in its one thread, and with a limit on the number of paths but not on the time: a file on a network mount
+  whose server is gone can stop monadd until the system gives up. A file on a Windows network share or in WSL cannot be
+  placed, so a change there can be allowed at the computer only.
 - **Numbers of more than 53 bits.** monad reads the agent's JSON as JavaScript does, so a card, and the log, can have
   9007199254740992 where 9007199254740993 was sent, and null for 1e400. Claude's adapter and monad's own loop run in
   JavaScript and round before they ask, so what they show is what runs.

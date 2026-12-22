@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
@@ -458,6 +458,45 @@ describe("what does not count as an answer", () => {
       expect(refusal(response)).toEqual([409, "card_changed"]);
     }
     expect([manager.openQuestions(id), resolved()]).toEqual([1, []]);
+  });
+
+  test("a yes after the session's own folder became a link to another one, for a file and for a command", async () => {
+    const { backend, phone, manager, id, root, cwd, door } = await setup();
+    const infra = join(root, "infra");
+    mkdirSync(join(infra, ".git"), { recursive: true });
+    door.projects.add(infra);
+    const path = join(cwd, "deploy.sh");
+    const change = { name: "Write", kind: "edit" as const, locations: [{ path }], content: [{ type: "diff" as const, path, newText: "b" }], rawInput: { file_path: path, content: "b" } };
+    void backend.ask("Write deploy.sh", change);
+    void backend.ask("ls");
+    const before = await questions(phone);
+    expect(before.map((question) => cardOf(question).folder)).toEqual([cwd, cwd]);
+    renameSync(cwd, `${cwd}-moved`);
+    symlinkSync(infra, cwd, "junction");
+    for (const question of before) {
+      expect(refusal(await answer(phone, question, "yes"))).toEqual([409, "card_changed"]);
+    }
+    expect(manager.openQuestions(id)).toBe(2);
+    // The cards of now say where the folder leads, and a yes to one of them is about that.
+    const [again, command] = (await questions(phone)) as [Question, Question];
+    expect([again, command].map((question) => cardOf(question).folder)).toEqual([`${cwd} -> ${infra}`, `${cwd} -> ${infra}`]);
+    expect((await answer(phone, command, "yes")).json).toEqual({ accepted: true, by: "this" });
+  });
+
+  test("a file that could not be placed and can be now gets a new card, which a yes can answer", async () => {
+    const { backend, phone, root, cwd } = await setup();
+    const [docs, home, path] = [join(cwd, "docs"), join(root, "later"), join(cwd, "docs", "a.md")];
+    symlinkSync(home, docs, "junction");
+    void backend.ask("Write a.md", { name: "Write", kind: "edit", locations: [{ path }], content: [{ type: "diff", path, newText: "b" }], rawInput: { file_path: path, content: "b" } });
+    const [lost] = (await questions(phone)) as [Question];
+    expect(cardOf(lost).missing).toContain("leads");
+    expect(refusal(await answer(phone, lost, "yes"))).toEqual([403, "needs_computer"]);
+    mkdirSync(home);
+    const [still] = (await questions(phone)) as [Question];
+    expect(refusal(await answer(phone, still, "yes"))).toEqual([409, "card_changed"]);
+    const [found] = (await questions(phone)) as [Question];
+    expect(cardOf(found).missing).toBeUndefined();
+    expect((await answer(phone, found, "yes")).json).toEqual({ accepted: true, by: "this" });
   });
 
   test("a yes to a change whose file is somewhere else by now, because a folder became a link; a no to it counts", async () => {

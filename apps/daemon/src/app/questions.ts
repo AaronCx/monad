@@ -135,16 +135,17 @@ export class AppQuestions {
     if (choice.kind.endsWith("_always")) {
       return refuse("always_refused");
     }
+    // The session's folder, or one on the way to a file, can have become a link while the question waited, and a yes is
+    // for where the card says that a file is. First of all, because the card of now can be whole where this one is not.
+    if (choice.kind !== "reject_once" && !isCurrent()) {
+      this.cards.delete(question);
+      return refuse("card_changed");
+    }
     if (choice.kind !== "reject_once" && (choice.kind !== "allow_once" || card.cut === true || card.missing !== undefined)) {
       return refuse("needs_computer");
     }
     if (note !== undefined && choice.kind !== "reject_once") {
       return refuse("invalid_request");
-    }
-    // A folder can have become a link while the question waited, and a yes is for where the card says that a file is.
-    if (choice.kind !== "reject_once" && !isCurrent()) {
-      this.cards.delete(question);
-      return refuse("card_changed");
     }
     // Before the denial, so that the person can say it without words, or later.
     if (note !== undefined && manager.isClosing(sessionId)) {

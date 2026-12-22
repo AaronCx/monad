@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
-import type { BackendHooks } from "@aaroncx/engine";
+import { type BackendHooks, resolvePhysicalPath } from "@aaroncx/engine";
 import type { Secrets } from "./output.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext, type ToolResult } from "./tools/index.ts";
 
@@ -130,6 +130,7 @@ export class AcpOutlet {
     if (view.refuse !== undefined) {
       return this.reject(toolCallId, view.refuse, input, view.title);
     }
+    const folder = resolvePhysicalPath(ctx.cwd);
     const title = this.secrets.scrub(view.title);
     const shown = { toolCallId, title, rawInput: input, ...(view.locations && { locations: view.locations }) };
     this.send({ sessionUpdate: "tool_call_update", ...shown });
@@ -139,7 +140,8 @@ export class AcpOutlet {
     if (denied !== undefined) {
       return this.finish(toolCallId, { ok: false, text: denied }, input);
     }
-    if (tool.view(input, ctx).title !== view.title) {
+    // The title says where a file is from the session's folder on, so the folder itself is looked at too.
+    if (tool.view(input, ctx).title !== view.title || resolvePhysicalPath(ctx.cwd) !== folder) {
       const text = "What this call would touch changed while it waited for permission; it did not run.";
       return this.finish(toolCallId, { ok: false, text }, input);
     }

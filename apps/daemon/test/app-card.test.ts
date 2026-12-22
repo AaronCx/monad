@@ -219,6 +219,23 @@ describe("where the files of a call lead, which its paths do not say", () => {
     }
   });
 
+  test("a session's folder that is a link says where it is, and an ordinary file in it is no link, however it is written", () => {
+    const link = join(root, "current");
+    symlinkSync(folder, link, "junction");
+    for (const base of [link, folder]) {
+      const { card } = questionCard({ sessionId: "s", toolCall: write(join(base, "src", "a.ts"), { title: "Write a.ts" }), options: CHOICES } as unknown as RequestPermissionRequest, link);
+      expect([card.title, card.folder, card.missing]).toEqual(["Write a.ts", `${link} -> ${folder}`, undefined]);
+    }
+    const { card } = questionCard({ sessionId: "s", toolCall: write(join(link, "docs", "a"), { title: "Write" }), options: CHOICES } as unknown as RequestPermissionRequest, link);
+    expect(card.title).toBe(`Write (${join("docs", "a")} -> ${join(root, "home", "a")})`);
+  });
+
+  test("an argument with '..' is on the card, because a link leads it past where its letters say", () => {
+    const path = join(folder, "a.txt");
+    const { title } = at(write(path, { rawInput: { file_path: "docs/../a.txt", content: "b" } }));
+    expect(title).toBe('Write a.txt {"file_path":"docs/../a.txt"}');
+  });
+
   test("a notebook, whose edit has neither a diff nor a place, is looked up by its argument", () => {
     const notebook = (path: string) => at({ name: "NotebookEdit", kind: "other", title: "NotebookEdit", rawInput: { notebook_path: path, new_source: "1" } });
     const asked = join("docs", "n.ipynb");

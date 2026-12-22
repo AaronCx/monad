@@ -97,13 +97,14 @@ function changeOf(args: Json, path: string | undefined): QuestionChange | undefi
   return { path: named, ...(before === undefined ? {} : { old: before }), new: after };
 }
 
-/** Whether an argument is a part of this change: its path, also one written from the folder, or its old or new text. */
+/** Whether an argument is a part of this change: its path, also one written from the folder, or its old or new text. Not a
+ * path with "..", which leads past a link where its letters do not. */
 function isPartOf(change: QuestionChange, key: string, value: unknown, folder: string): boolean {
   if (typeof value !== "string") {
     return false;
   }
   return (
-    (PATH_KEYS.includes(key) && (value === change.path || resolve(folder, value) === change.path)) ||
+    (PATH_KEYS.includes(key) && (value === change.path || (!value.split(/[\\/]/).includes("..") && resolve(folder, value) === change.path))) ||
     (OLD_KEYS.includes(key) && value === change.old) ||
     (NEW_KEYS.includes(key) && value === change.new)
   );
@@ -144,11 +145,23 @@ function placeOf(file: string, tool: string | undefined): string | undefined {
   return vendorOpensAsWritten(opened) ? resolvePhysicalPath(opened) : undefined;
 }
 
+/** Two spellings of one name, where the file system takes them for one (APFS and HFS+). */
+const spelling = (path: string): string => (process.platform === "darwin" ? path.normalize("NFC") : path);
+
+interface Places {
+  /** Where the session's folder itself is, or undefined where monad cannot tell. */
+  root?: string;
+  /** The path and the place of each file that is somewhere else than its path says. */
+  led: Array<[asked: string, real: string]>;
+  /** The files that monad cannot place. */
+  unknown: string[];
+}
+
 /**
- * Where the files of a call lead: a repository can bring a link, and an edit through it lands somewhere else than its
- * path says. `led` has the path and the place of each such file, `unknown` those that monad cannot place.
+ * Where the files of a call lead, and the folder that they are in: a repository can bring a link, and an edit through it
+ * lands somewhere else than its path says. A path may be written from the folder's name or from its real place.
  */
-function whereFilesLead(files: string[], tool: string | undefined, folder: string): { led: Array<[asked: string, real: string]>; unknown: string[] } {
+function whereFilesLead(files: string[], tool: string | undefined, folder: string): Places {
   const root = resolvePhysicalPath(folder);
   const led: Array<[string, string]> = [];
   const unknown: string[] = [];
@@ -160,12 +173,18 @@ function whereFilesLead(files: string[], tool: string | undefined, folder: strin
       unknown.push(file);
       continue;
     }
-    const [asked, real] = [pathWithin(folder, file), pathWithin(root, place)];
-    if (asked !== real) {
-      led.push([asked, real]);
+    const real = pathWithin(root, place);
+    if (![folder, root].some((base) => spelling(pathWithin(base, file)) === spelling(real))) {
+      led.push([pathWithin(folder, file), real]);
     }
   }
-  return { led, unknown };
+  return { root, led, unknown };
+}
+
+/** The session's folder, with where it is when a link stands in its place: by then it can be another project. */
+function folderShown(folder: string, root: string | undefined): string {
+  const written = spelling(resolve(folder)).replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+  return root === undefined || written === spelling(root) ? folder : `${folder} -> ${root}`;
 }
 
 /** The server of an MCP tool as claude-agent-acp says it: its name, and where its definition comes from. */
@@ -310,7 +329,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
     ...(tool === undefined ? {} : { tool }),
     ...(kind === undefined ? {} : { kind }),
     ...(command === undefined ? {} : { command }),
-    folder,
+    folder: folderShown(folder, places.root),
     ...(reason === undefined ? {} : { reason }),
     ...(changes.length === 0 ? {} : { changes }),
     ...(paths.length === 0 ? {} : { paths }),

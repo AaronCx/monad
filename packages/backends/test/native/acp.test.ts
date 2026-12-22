@@ -243,6 +243,21 @@ describe("calls that do not run", () => {
     expect(asked()).toBe(0);
   });
 
+  test("the session's own folder leads elsewhere by the time a file or a command is approved", async () => {
+    for (const [name, args] of [["write_file", { path: "a.txt", content: "x" }], ["shell", { command: "echo x > a.txt" }]] as const) {
+      const { ctx, cwd, outside } = makeSession();
+      const { outlet } = record(async () => {
+        renameSync(cwd, `${cwd}-moved`);
+        symlinkSync(outside, cwd, "junction");
+        return selected("allow-once");
+      });
+      const outcome = await outlet.call(tool(name), args, ctx, NEVER);
+      expect([name, outcome.ok]).toEqual([name, false]);
+      expect(outcome.text).toContain("changed while it waited for permission");
+      expect(existsSync(join(outside, "a.txt"))).toBe(false);
+    }
+  });
+
   test("a path that leads elsewhere by the time it is approved", async () => {
     const { ctx, cwd, outside } = makeSession();
     mkdirSync(join(cwd, "dir"));
