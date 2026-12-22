@@ -210,6 +210,25 @@ test("what a small window had no room for is shortened there, and whole again on
   expect(errors(run.log())).toEqual([]);
 });
 
+test("half an emoji, whoever left it, is in no request", async () => {
+  const half = "\ud83d";
+  const input = { path: "a.txt", content: `smile ${half}`, more: [{ [half]: half }], path2: "C:\\ud83d" };
+  const run = await session([[...say(`so ${half}`), ...call("nope", input), finish("tool-calls")], [...say("ok 😀"), finish()]], { backend: nemoAt(nemo), config: KEYS });
+  readme(run);
+  await run.prompt(`look: ${half} and 😀`);
+  await run.manager.shutdown();
+  const next = daemon([], { ...real(), store: run.store, root: run.root });
+  move(run, CLAUDE);
+  const prompt = [{ type: "text" as const, text: "read it" }];
+  expect(await next.manager.prompt(run.id, { sessionId: run.id, prompt }).catch(String)).toMatchObject({ stopReason: "end_turn" });
+  expect(claude.refusals).toEqual([]);
+  const { raw } = claude.requests[0] as { raw: string };
+  for (const text of ["look: \ufffd and 😀", "so \ufffd", '"content":"smile \ufffd","more":[{"\ufffd":"\ufffd"}],"path2":"C:\\\\ud83d"', "ok 😀"]) {
+    expect(raw).toContain(text);
+  }
+  expect(JSON.stringify(run.model.doStreamCalls[1]?.prompt)).not.toMatch(/(?<!\\)\\ud/);
+});
+
 test("a key that monad learned only after it was said is in no request", async () => {
   const run = await session(
     [[...say(`You said ${SECRET}.`), ...call("shell", { command: `echo ${SECRET}` }), finish("tool-calls")], [...say("ok"), finish()]],

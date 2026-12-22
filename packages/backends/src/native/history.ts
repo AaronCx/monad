@@ -61,6 +61,13 @@ export function cutSaid(message: ModelMessage, limit: number): ModelMessage {
   return { ...message, content };
 }
 
+/**
+ * The same with a replacement character for every half of a surrogate pair, in names too. A model or a phone that cuts
+ * an emoji in two leaves one, JSON writes it as an escape, and strict servers refuse the whole request for it.
+ */
+const wellFormed = <T>(value: T): T =>
+  JSON.parse(JSON.stringify(value).replace(/\\(?:ud[89a-f]..|.)/g, (code) => (code.length > 2 ? "\\ufffd" : code)));
+
 /** One model step as messages. The loop and the rebuild both use this, so the two cannot differ. */
 export function stepMessages(text: string, calls: HistoryCall[], limit: number): ModelMessage[] {
   const asked = calls.map(({ id, name, input }) => {
@@ -76,7 +83,7 @@ export function stepMessages(text: string, calls: HistoryCall[], limit: number):
   const said = text.trim() === "" ? [] : [{ type: "text", text }];
   const messages = [{ role: "assistant", content: [...said, ...asked] }, { role: "tool", content: results }];
   const filled = messages.filter(({ content }) => content.length > 0) as ModelMessage[];
-  return filled.map((message) => cutSaid(message, limit));
+  return wellFormed(filled).map((message) => cutSaid(message, limit));
 }
 
 /**
@@ -172,7 +179,7 @@ export function messagesFromLog(
       flush();
       const text = Prompt.safeParse(payload).data?.prompt.join("\n");
       history.unreadable += text === undefined ? 1 : 0;
-      const said = text?.trim() ? keys.scrub(text) : "(empty message)";
+      const said = text?.trim() ? wellFormed(keys.scrub(text)) : "(empty message)";
       const last = messages.at(-1);
       if (last?.role === "user") {
         last.content = `${last.content}\n\n${said}`; // The turn between them failed. Mistral's template refuses two.

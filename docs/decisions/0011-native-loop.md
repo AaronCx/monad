@@ -304,7 +304,8 @@ daemon restart starts one from the stored record, and the model sees every earli
 ### A history that every provider takes
 
 Added on 2026-12-22, for a chat that goes on at another provider than the one it began with. Five things in a request
-are other than in the log:
+are other than in the log (and half an emoji, which a cut can leave in anybody's words, is a replacement character in
+every request: as an escape in JSON, strict servers refuse the whole request for it):
 
 - A call has an id of nine letters and digits, made from monad's own by a hash (`requestId`). The log, the policy and
   every client keep the long one, and the same call has the same short one in the running turn, in the next and after

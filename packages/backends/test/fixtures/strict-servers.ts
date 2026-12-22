@@ -142,6 +142,7 @@ export function startLlama() {
  * and results, https://platform.claude.com/docs/en/api/errors for the form of an error and the last message. Its models
  * think: https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks and
  * https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks have what a block may come back with.
+ * That half an emoji is no JSON to it is on no page, but in many reports: https://github.com/langchain-ai/deepagentsjs/issues/631.
  */
 export function startClaude() {
   const isThinking = ({ type }: Json) => type === "thinking" || type === "redacted_thinking";
@@ -175,7 +176,10 @@ export function startClaude() {
   const refuse = (message: string, status = 400, type = "invalid_request_error"): never => {
     throw new Refusal(message, { type: "error", error: { type, message } }, status);
   };
-  return serve(({ path, headers, body }) => {
+  return serve(({ path, headers, body, raw }) => {
+    if (/(?<!\\)\\ud[89a-f]/.test(raw)) {
+      refuse("The request body is not valid JSON: no low surrogate in string");
+    }
     if (path !== "/v1/messages") {
       refuse(`no such path: ${path}`, 404, "not_found_error");
     }
