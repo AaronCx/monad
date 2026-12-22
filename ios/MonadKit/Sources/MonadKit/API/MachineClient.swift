@@ -467,7 +467,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let reason = projectId.map { "Start a mixed session for project \(Self.mixedReasonLabel($0))" } ?? "Start a mixed session"
         var scoped = self
         scoped.readsReceipt = true
-        let created: Created = try await scoped.signed("POST", ["mixed"], Start(projectId: projectId), ifItRan: .never, reason: reason)
+        let created: Created = try await scoped.signed("POST", ["mixed"], Start(projectId: projectId), ifItRan: .again, reason: reason)
         guard created.projectId == projectId else {
             throw .unreadable("The computer did not confirm the mixed session's project.")
         }
@@ -506,7 +506,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         scoped.stillReviewed = ifCurrent
         return try await scoped.signed(
             "POST", ["mixed", preview.sessionId, "confirm"], ["confirmation": confirmation, "previewSha256": preview.previewSha256],
-            ifItRan: .never, reason: "Send mixed turn to \(name) (\(route.transport.rawValue), \(backend) / \(model)\(scope))")
+            ifItRan: .again, reason: "Send mixed turn to \(name) (\(route.transport.rawValue), \(backend) / \(model)\(scope))")
     }
 
     private static func mixedReasonLabel(_ label: String) -> String {

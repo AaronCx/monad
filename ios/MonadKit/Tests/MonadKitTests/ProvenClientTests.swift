@@ -347,6 +347,46 @@ private final class CountedKey: DeviceKey {
         #expect(phone.key.asked == fingers + 4)
     }
 
+    /// Their approval is good once, so the same one can go out again. When the first request ran, nobody knows more than before. When it was
+    /// refused, for its login for instance, the second one runs, and nobody has to look or to confirm anew.
+    @Test(arguments: [false, true]) func aMixedStartAndItsTurnGoOutAgainWithOneFinger(isRefusedFirst: Bool) async throws {
+        let phone = try await Phone()
+        let mixed = try await phone.client.startMixedSession()
+        let turn = MixedTurn(destination: "synthetic-local", role: "drafter", text: "Draft")
+        let preview = try await phone.client.previewMixedTurn(turn, in: mixed)
+        let calls: [(name: String, make: (MachineClient) async throws -> Void)] = [
+            ("POST /app/v1/mixed", { _ = try await $0.startMixedSession() }),
+            ("POST /app/v1/mixed/\(mixed)/confirm", { _ = try await $0.confirmMixedTurn(preview) { true } }),
+        ]
+        for (name, make) in calls {
+            let fingers = phone.key.asked
+            let isFirst = Mutex(true)
+            phone.between.set { machine, request in
+                guard Between.name(request) == name, isFirst.withLock({ $0 }) else { return nil }
+                isFirst.withLock { $0 = false }
+                // Somebody passes it on twice, and the phone gets the second answer.
+                if isRefusedFirst { await machine.set(login: "other@example.com") }
+                let first = try await machine.send(request)
+                await machine.set(login: FakeMachine.login)
+                #expect((first.1.statusCode == 403) == isRefusedFirst, "\(name)")
+                return try await machine.send(request)
+            }
+            do {
+                try await make(phone.client)
+                #expect(isRefusedFirst, "\(name) went through")
+            } catch {
+                let error = try #require(error as? MachineFailure)
+                #expect(!isRefusedFirst && error.isDoubt && error.mayHaveRun, "\(name): \(error)")
+            }
+            #expect(phone.between.targets == ["POST /app/v1/challenge", name, name])
+            #expect(phone.key.asked == fingers + 1, "\(name)")
+        }
+        // Each ran once.
+        phone.between.set { _, _ in nil }
+        #expect(try await phone.client.mixedSessions().count == 2)
+        #expect(try await phone.client.mixedEvents(in: mixed).events.count { $0.kind == .prompt } == 1)
+    }
+
     /// Both read as if something may have run, and nothing did: whoever writes the message again must not be told to look first.
     @Test func whatNeverWentOutIsNotSaidToHaveGone() async throws {
         // Nobody knows a door yet, and the question for it gets no answer.
