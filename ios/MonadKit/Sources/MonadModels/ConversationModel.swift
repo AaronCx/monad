@@ -148,7 +148,14 @@ public final class ConversationModel: Identifiable {
     }
     /// Who decides what the agent may do there, in as few words as a row has room for.
     public var permissions: String {
-        switch summary?.mode {
+        switch summary?.permissions {
+        case nil, .ask: break
+        case .auto: return "Decides by itself"
+        case .skip: return "Nothing asks"
+        // From a newer computer. That it asks would perhaps be false, so that is not said.
+        default: return "May not ask"
+        }
+        return switch summary?.mode {
         case .interactive: "Asks"
         case .fix: "Fixes by itself"
         case .review: "Read only"

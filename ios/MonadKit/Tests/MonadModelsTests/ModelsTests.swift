@@ -272,10 +272,12 @@ import Testing
         #expect(text("2026-12-13T09:05:00Z") == "Sun")
         #expect(text("2026-11-03T09:05:00Z").contains("Nov"))
         #expect(text("nonsense") == "")
-        let answers: [(by: String?, device: String?)] = [("Duo", "mine"), ("Duo", "other"), ("Duo", nil), ("human", nil), ("policy:review", nil), ("human", "other"), (nil, "mine"), (nil, nil)]
+        let answers: [(by: String?, device: String?)] = [("Duo", "mine"), ("Duo", "other"), ("Duo", nil), ("human", nil), ("policy:review", nil), ("policy:skip", nil), ("human", "other"), (nil, "mine"), (nil, nil)]
         #expect(
             answers.map { Words.who($0.by, device: $0.device, mine: "mine") }
-                == ["by you", "by Duo", "by Duo", "on the computer", "by a rule", "by human", "by you", "by someone"])
+                == ["by you", "by Duo", "by Duo", "on the computer", "by a rule", "without a question", "by human", "by you", "by someone"])
+        // A phone can have any name, so it is this only without one.
+        #expect(Words.isUnasked("policy:skip", device: nil) && !Words.isUnasked("policy:skip", device: "other") && !Words.isUnasked("policy:review", device: nil))
         #expect(Ago.since("2026-12-16T19:56:00Z", now: now, calendar: calendar) == "4 min ago")
         #expect(Ago.since("2026-12-13T09:05:00Z", now: now, calendar: calendar) == "on Sun")
         #expect(Ago.until("2026-12-18T17:10:00Z", now: now, calendar: calendar).hasPrefix("Fri at "))
@@ -706,6 +708,20 @@ import Testing
         let session = await studio.tell("a", mode: mode)
         let app = try await app(with: studio)
         #expect(app.machines[0].conversation(session).permissions == words)
+        await app.becomeInactive()
+    }
+
+    /// What a session may do without a question is not in its mode, which stays "interactive". So a word that this version does not
+    /// know never reads as "Asks", in any mode.
+    @Test(arguments: [nil, "ask", "auto", "skip", "later"], [SessionSummary.Mode.interactive, .fix, .review])
+    func aSessionThatMayNotAskNeverSaysThatItAsks(value: String?, mode: SessionSummary.Mode) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", mode: mode)
+        await studio.set(permissions: value.map(SessionSummary.Permissions.init(rawValue:)), of: session)
+        let app = try await app(with: studio)
+        let usual = [SessionSummary.Mode.interactive: "Asks", .fix: "Fixes by itself", .review: "Read only"][mode]
+        let words = ["auto": "Decides by itself", "skip": "Nothing asks", "later": "May not ask"]
+        #expect(app.machines[0].conversation(session).permissions == value.flatMap { words[$0] } ?? usual)
         await app.becomeInactive()
     }
 

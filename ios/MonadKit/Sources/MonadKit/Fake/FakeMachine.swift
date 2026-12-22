@@ -196,6 +196,12 @@ public actor FakeMachine: Transport {
         announce(session)
     }
 
+    /// Nil as from a computer where every session asks.
+    public func set(permissions: SessionSummary.Permissions?, of session: String) {
+        talks[session]?.summary.permissions = permissions
+        announce(session)
+    }
+
     /// An older computer offers fewer: "prompt-v1" alone, or none of them.
     public func set(queueCapabilities: [String]) { self.queueCapabilities = queueCapabilities }
 

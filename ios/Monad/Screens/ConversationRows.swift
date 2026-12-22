@@ -168,6 +168,8 @@ struct ToolStep: View {
         if let allowed = call.allowedInstead { return ("Not what you allowed, which was: \(Exact.quoted(Exact.shown(allowed)))", "exclamationmark.triangle", true) }
         return switch call.permission?.outcome {
         case .denied: ("Denied \(Words.who(call.permission?.by, device: call.permission?.deviceId, mine: deviceId))", "hand.raised", true)
+        case .allowed where Words.isUnasked(call.permission?.by, device: call.permission?.deviceId):
+            (call.isOver ? "Ran without a question" : "Runs without a question", "bolt", false)
         case .allowed where !call.isOver: ("Allowed, running", "checkmark", false)
         case .unclear: ("Answered. The log does not say how.", "questionmark.circle", false)
         default: nil
