@@ -7,6 +7,8 @@ struct ChatScreen: View {
     /// Rows that the person opened.
     @State private var opened: Set<Int64> = []
     @State private var position = ScrollPosition(idType: Int64.self)
+    /// Counts how often the scroll view was made anew.
+    @State private var beginning = 0
     /// It follows the end until the person scrolls away from it.
     @State private var isFollowing = true
     @State private var isTouched = false
@@ -84,6 +86,7 @@ struct ChatScreen: View {
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
         .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
+        .id(beginning)
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
         // the place of its end.
         .task(id: Top(isNear: isNearTop && (!isFollowing || isShort), first: talk.items.first?.id)) {
@@ -134,10 +137,9 @@ struct ChatScreen: View {
             .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions ? [.large] : [.medium, .large])
         }
         .environment(\.deviceId, talk.deviceId)
-        .task {
-            await talk.open()
-            await talk.loadOptions()
-        }
+        .task { await talk.open() }
+        // Somebody can choose another model elsewhere.
+        .task(id: [talk.summary?.model, talk.summary?.effort]) { await talk.loadOptions() }
         .onDisappear {
             talk.machine.forgetNotice()
             Task { await talk.close() }
@@ -154,6 +156,14 @@ struct ChatScreen: View {
         let top = position.viewID(type: Int64.self) ?? talk.items.first?.id
         await talk.loadOlder(isAtTheEnd: isFollowing)
         if let top, !isFollowing { position.scrollTo(id: top, anchor: .top) }
+    }
+
+    /// A new scroll view opens at the end. Scrolling the old one there counts the room that is taken below twice, and letting go of
+    /// that place did not always put it right again.
+    private func beginAtTheEnd() {
+        position = ScrollPosition(idType: Int64.self)
+        (isFollowing, isNearEnd, isNearTop, isTouched) = (true, true, false, false)
+        beginning += 1
     }
 
     private func isStep(_ index: Int) -> Bool { talk.items.indices.contains(index) && talk.items[index].row.call != nil }
@@ -194,9 +204,7 @@ struct ChatScreen: View {
             Button("To the newest", systemImage: "arrow.down") {
                 Task {
                     await talk.jumpToEnd()
-                    isFollowing = true
-                    // There, it is let go again. A position that is held at the edge counts room that is taken below twice.
-                    withAnimation { position.scrollTo(edge: .bottom) } completion: { position = ScrollPosition(idType: Int64.self) }
+                    beginAtTheEnd()
                 }
             }
             .labelStyle(.iconOnly).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
@@ -335,7 +343,7 @@ struct ChatScreen: View {
                 }
             }
         } label: {
-            Chip(text: [talk.summary?.model ?? talk.summary?.backend, talk.options?.effort ?? talk.summary?.effort].compactMap(\.self).joined(separator: ", "))
+            Chip(text: [talk.model, talk.options?.effort ?? talk.summary?.effort].compactMap(\.self).joined(separator: ", "))
         }
         .disabled(talk.options == nil).accessibilityHint("Chooses another model")
     }
@@ -431,7 +439,7 @@ struct SessionScreen: View {
                     line
                     fact("Project", talk.summary?.project?.name ?? "none")
                     line
-                    fact("Model", talk.summary?.model ?? talk.summary?.backend ?? "")
+                    fact("Model", talk.model ?? "")
                     line
                     fact("Permissions", talk.permissions)
                 }

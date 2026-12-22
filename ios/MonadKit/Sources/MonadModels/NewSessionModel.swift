@@ -126,7 +126,7 @@ public final class NewSessionModel {
         switch await machine.start(new, onSending: { self.isSent = true }) {
         case .success(let summary):
             unsure.remove(new.prompt.id)
-            return SessionItem(summary: summary, machineId: machine.id, machine: machine.name, isReachable: true)
+            return machine.item(summary)
         case .failure(let failure):
             let isRecorded = if case .refused(_, let code, _) = failure {
                 ["start_failed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)

@@ -107,6 +107,11 @@ public actor FakeMachine: Transport {
 
     private var held: (path: String, go: [CheckedContinuation<Void, Never>])?
 
+    /// News as a newer computer could write them.
+    public func say(_ name: String, _ fields: JSONValue) {
+        for out in watchers.values { out.yield(frame(name, fields)) }
+    }
+
     /// Answers to this path are made and then kept back, as on a slow line.
     public func hold(_ path: String) { held = (path, []) }
     public var isHolding: Bool { held?.go.isEmpty == false }
@@ -157,10 +162,10 @@ public actor FakeMachine: Transport {
     /// A session with a past.
     @discardableResult
     public func tell(
-        _ title: String?, project: String? = nil, model: String = "Opus 5.5", mode: SessionSummary.Mode = .interactive, context: Double? = nil,
+        _ title: String?, project: String? = nil, model: String = "opus", mode: SessionSummary.Mode = .interactive, context: Double? = nil,
         pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = []
     ) async -> String {
-        let id = make(title: title, project: project, backend: model, model: model, effort: nil, mode: mode)
+        let id = make(title: title, project: project, backend: model == "qwen" ? "native:qwen" : "claude-acp", model: model, effort: nil, mode: mode)
         for (prompt, steps) in turns {
             append(.prompt, ["prompt": [["type": "text", "text": .string(prompt)]]], to: id)
             for step in steps { await play(step, in: id, isPast: true) }
@@ -240,6 +245,11 @@ public actor FakeMachine: Transport {
 
     /// Has the agent work on a message now, as if it came from the computer.
     public func work(on text: String, in session: String) { start(NewPrompt(text: text), in: session) }
+
+    private static let backends: [JSONValue] = [
+        ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
+        ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
+    ]
 
     // MARK: Transport
 
@@ -385,10 +395,7 @@ public actor FakeMachine: Transport {
                 200,
                 [
                     "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": value(capabilities),
-                    "backends": [
-                        ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
-                        ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
-                    ],
+                    "backends": .array(Self.backends),
                 ]
             )
         case ("GET", "projects", 1): return (200, ["projects": value(projects)])
@@ -413,9 +420,8 @@ public actor FakeMachine: Transport {
             return signed {
                 let project = projects.first { $0.id == body["projectId"]?.string }
                 let model = body["model"]?.string
-                let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "qwen": "Qwen3.8 27B"]
                 let id = make(
-                    title: nil, project: project?.name, backend: body["backend"]?.string ?? "", model: model.map { names[$0] ?? $0 }, effort: body["effort"]?.string,
+                    title: nil, project: project?.name, backend: body["backend"]?.string ?? "", model: model, effort: body["effort"]?.string,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
                 start(NewPrompt(id: body["prompt"]?["id"]?.string ?? "", text: body["prompt"]?["text"]?.string ?? ""), in: id)
                 return (200, value(talks[id]!.summary))
@@ -481,19 +487,15 @@ public actor FakeMachine: Transport {
                 return (200, [:])
             case ("GET", "options", 3), ("PUT", "options", 3):
                 if method == "PUT" {
-                    let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5"]
-                    if let model = body["model"]?.string { talks[id]?.summary.model = names[model] ?? model }
+                    if let model = body["model"]?.string { talks[id]?.summary.model = model }
                     if let effort = body["effort"]?.string { talks[id]?.summary.effort = effort }
                     announce(id)
                 }
                 let now = talks[id]!.summary
-                return (
-                    200,
-                    [
-                        "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
-                        "model": now.model == "Sonnet 5.5" ? "sonnet" : "opus", "effort": .string(now.effort ?? "high"),
-                    ]
-                )
+                let models = Self.backends.first { $0["id"]?.string == now.backend }?["models"]?.array ?? []
+                let model = models.first { $0["id"]?.string == now.model } ?? models.first
+                let effort = model?["efforts"] == nil ? JSONValue.null : .string(now.effort ?? "high")
+                return (200, ["models": .array(models), "model": model?["id"] ?? .null, "effort": effort])
             case ("POST", "permissions", 4):
                 return signed(answering: path[3]) {
                     guard let question = questions.first(where: { $0.key == path[3] && $0.sessionId == id }) else {
