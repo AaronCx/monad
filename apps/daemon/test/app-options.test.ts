@@ -284,6 +284,26 @@ describe("a change", () => {
     expect(await queue()).toMatchObject({ held: false, prompts: [] });
     s.turns[0]?.end();
   });
+
+  test("needs no signature in fix mode, and does not let a held queue go on there", async () => {
+    const s = await setup();
+    const phone = await pair(s.door);
+    const id = await s.session({ mode: "fix", model: "opus" });
+    s.vendor.refuses = "opus";
+    const sign = async (promptId: string) =>
+      await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: promptId, text: `say ${promptId}` }, nonce: await phone.challenge() });
+    expect((await sign("one")).status).toBe(200);
+    await waitFor(() => s.manager.queue(id).held, "the refusal");
+    expect((await put(phone, id, { model: "sonnet" })).json).toMatchObject({ model: "sonnet" });
+    expect(s.manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "one", signed: true }] });
+    expect(s.store.get(id)).toMatchObject({ mode: "fix", status: "idle" });
+    expect((await sign("two")).json).toEqual({ id: "two", state: "queued" });
+    for (const [index, text] of ["say one", "say two"].entries()) {
+      await waitFor(() => s.turns.length === index + 1, text);
+      expect(s.turns[index]).toMatchObject({ text, on: { model: "sonnet" } });
+      s.turns[index]?.end();
+    }
+  });
 });
 
 describe("no change", () => {
