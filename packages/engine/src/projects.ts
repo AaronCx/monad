@@ -439,7 +439,7 @@ export class Projects {
   }
 }
 
-/** How long git may take to say whether a folder has changes. */
+/** How long git may take to read a folder's config, and again to say whether it has changes. */
 const STATUS_TIMEOUT_MS = 2000;
 
 /**
@@ -489,23 +489,12 @@ function readSmall(file: string): string {
 /**
  * Whether git sees changes or untracked files in a registered folder: monad's own git (no hook, no fsmonitor, no
  * filter or driver that the repository or the user configures runs, no untracked cache, no optional lock, nothing
- * fetched), and at most STATUS_TIMEOUT_MS. Undefined when git did not answer in time or at all.
+ * fetched), and for each of its two runs at most STATUS_TIMEOUT_MS. Undefined when git did not answer in time or at all.
  */
-export async function hasChanges(root: string, timeoutMs = STATUS_TIMEOUT_MS): Promise<boolean | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), timeoutMs * 2);
-  });
-  // The whole of it is bounded, the reading of the config that safeGitEnv does first included.
-  const answer = await Promise.race([gitStatusChanges(root, timeoutMs), late]);
-  clearTimeout(timer);
-  return answer;
-}
-
-async function gitStatusChanges(root: string, timeoutMs: number): Promise<boolean | undefined> {
+export async function hasChanges(root: string): Promise<boolean | undefined> {
   let env: Record<string, string>;
   try {
-    env = await safeGitEnv(root);
+    env = await safeGitEnv(root, process.env, { timeoutMs: STATUS_TIMEOUT_MS });
   } catch {
     return undefined;
   }
@@ -524,7 +513,7 @@ async function gitStatusChanges(root: string, timeoutMs: number): Promise<boolea
     execFile(
       "git",
       argv,
-      { cwd: root, env: { ...process.env, ...env, ...NO_REMOTE }, timeout: timeoutMs, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+      { cwd: root, env: { ...process.env, ...env, ...NO_REMOTE }, timeout: STATUS_TIMEOUT_MS, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
       (error, stdout) => {
         resolve(error ? undefined : String(stdout).length > 0);
       },

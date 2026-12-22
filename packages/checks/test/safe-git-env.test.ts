@@ -91,6 +91,12 @@ test("a config git cannot read fails, instead of passing as one that names nothi
   await expect(safeGitEnv(dir, env)).rejects.toThrow("git config failed");
 });
 
+test.skipIf(process.platform === "win32")("a config that never ends fails too, and git ends with it", async () => {
+  rmSync(join(dir, ".git", "config"));
+  execFileSync("mkfifo", [join(dir, ".git", "config")]); // An unpacked archive can bring a pipe.
+  await expect(safeGitEnv(dir, env)).rejects.toThrow("git config failed");
+}, 60_000);
+
 // Attributes pick a driver by its name: the pull request's .gitattributes, or
 // the user's own .git/info/attributes as here. The command the name stands for
 // can be a file of the worktree: a relative path, or `python -m <module>`.

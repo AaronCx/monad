@@ -129,6 +129,13 @@ function commandOff(key: string): GitSetting[] {
 }
 
 /**
+ * How long git may take to read its config. It takes milliseconds, but a
+ * repository that came as an archive can hold a pipe where git looks for a
+ * file, and git then waits for good.
+ */
+const CONFIG_TIMEOUT_MS = 10_000;
+
+/**
  * commandOff for every key the config has where git is about to run.
  *
  * Rejects when git cannot say what is configured, because a command git runs
@@ -138,9 +145,17 @@ function commandOff(key: string): GitSetting[] {
 async function configuredCommandsOff(
   cwd: string,
   env: Record<string, string | undefined>,
+  timeout: number,
 ): Promise<GitSetting[]> {
   const query = ["config", "--name-only", "-z", "--get-regexp", "^(hook|filter|diff|merge)\\."];
-  const options = { cwd, env: env as NodeJS.ProcessEnv, windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
+  const options = {
+    cwd,
+    env: env as NodeJS.ProcessEnv,
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+    timeout,
+    killSignal: "SIGKILL",
+  } as const;
   const keys = await new Promise<string[]>((resolve, reject) => {
     execFile("git", [...SAFE_GIT_ARGS, ...query], options, (error, stdout, stderr) => {
       if (error && error.code !== 1 && error.code !== "ENOENT") {
@@ -164,7 +179,7 @@ async function configuredCommandsOff(
  * name may hold one.
  *
  * `keepFilters` leaves filter drivers on, for a checkout that needs them (Git
- * LFS is one).
+ * LFS is one). `timeoutMs` is how long git may take to read its config.
  *
  * It is what the config says now, read for `cwd`: a command the user configures
  * later, or one that an includeIf brings in for another branch or directory, is
@@ -174,9 +189,9 @@ async function configuredCommandsOff(
 export async function safeGitEnv(
   cwd: string,
   env: Record<string, string | undefined> = process.env,
-  { keepFilters = false }: { keepFilters?: boolean } = {},
+  { keepFilters = false, timeoutMs = CONFIG_TIMEOUT_MS }: { keepFilters?: boolean; timeoutMs?: number } = {},
 ): Promise<Record<string, string>> {
-  const off = await configuredCommandsOff(cwd, env);
+  const off = await configuredCommandsOff(cwd, env, timeoutMs);
   const settings = [
     ...SAFE_GIT_CONFIG,
     ...(keepFilters ? off.filter(([key]) => !key.startsWith("filter.")) : off),

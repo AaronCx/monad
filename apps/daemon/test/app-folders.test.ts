@@ -497,6 +497,42 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
     expect([(await s.summary(id)).writable, (await s.list()).areas]).toEqual([false, []]);
   });
 
+  test("a repository that git cannot read to its end is refused: a picked one, and a registered one that is to be copied", async () => {
+    const s = await monadd();
+    /** What an unpacked archive can bring: a pipe that nobody writes to, where git looks for a file. */
+    const pipe = (...at: string[]) => {
+      rmSync(join(...at), { force: true });
+      execFileSync("mkfifo", [join(...at)]);
+    };
+    const pointed = join(s.root, "pointed");
+    const shapes: Record<string, (at: string) => void> = {
+      config: (at) => pipe(at, ".git", "config"),
+      head: (at) => pipe(at, ".git", "HEAD"),
+      included: (at) => {
+        execFileSync("git", ["config", "include.path", "more"], { cwd: at });
+        pipe(at, ".git", "more");
+      },
+      pointer: (at) => {
+        renameSync(join(at, ".git"), pointed);
+        pipe(pointed, "config");
+        writeFileSync(join(at, ".git"), `gitdir: ${pointed}\n`);
+      },
+    };
+    const { areaId } = s.places.picked.folder;
+    const starts = Object.entries(shapes).map(([name, make]) => {
+      make(repository(join(s.work, name)));
+      return s.start({ folder: { areaId, path: [name] } }, name);
+    });
+    pipe(s.registered, ".git", "config");
+    starts.push(s.start({ ...s.places.registered, ownCopy: true }));
+    expect((await Promise.all(starts)).map(refusal)).toEqual(starts.map(() => [502, "start_failed"]));
+    // Kept against the message's id, and no session is left that seems to work.
+    expect(refusal(await s.start({ folder: { areaId, path: ["config"] } }, "config"))).toEqual([502, "start_failed"]);
+    const { sessions } = (await s.phone.send("GET", "/app/v1/sessions")).json as { sessions: SessionSummary[] };
+    expect(sessions.map(({ state, writable }) => [state, writable])).toEqual(Object.keys(shapes).map(() => ["closed", false]));
+    expect((await s.list()).projects).toMatchObject([{ id: s.places.registered.projectId, hasChanges: null }]);
+  });
+
   test("neither Claude nor monad's own loop gets the checks tool there, which runs what the folder's own files name", async () => {
     const s = await monadd();
     for (const [name, place] of Object.entries(s.places)) {

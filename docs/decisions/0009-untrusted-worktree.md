@@ -750,7 +750,10 @@ driver the config has where git is about to run (commandOff): a config hook is d
 emptied and made not required, a diff command or textconv replaced by git's own output, and a
 merge driver replaced by `git merge-file`, git's own three-way merge. It passes all of them as
 `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n`, which git reads at the level of
-its command line.
+its command line. git gets ten seconds to read the config (two for the look at a registered
+folder), and past them it is stopped and nothing starts: MEASURED, a repository with a named pipe
+for its `config`, its `HEAD`, a file that the config includes or the target of a `.git` file, which
+an unpacked archive can bring, kept git waiting for good, and a phone's start without an answer.
 
 - monad's own git (fetching, `worktree add` and remove, the fix branch, the checks' diffs and
   blob reads) carries SAFE_GIT_ARGS on its command line and safeGitEnv in its environment in
