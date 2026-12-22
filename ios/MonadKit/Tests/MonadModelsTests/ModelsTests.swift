@@ -677,6 +677,47 @@ import Testing
         await app.becomeInactive()
     }
 
+    /// The store joins the two halves of a step once, and says only then that the end of it is gone. So the page counts, also when
+    /// nobody waits for it any more.
+    @Test func aStepIsJoinedAlsoWhenTheLoadIsNotWanted() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        func call(_ status: String, _ fields: [String: JSONValue] = [:]) async {
+            let new: [String: JSONValue] = ["toolCallId": "t", "sessionUpdate": fields.isEmpty ? "tool_call_update" : "tool_call", "status": .string(status)]
+            await studio.add(.update, ["update": .object(new.merging(fields) { $1 })], to: session)
+        }
+        await studio.add(.prompt, ["prompt": [["type": "text", "text": "start"]]], to: session)
+        await call("in_progress", ["title": "build", "kind": "execute", "rawInput": ["command": "build"]])
+        await studio.add(.turnEnded, ["stopReason": "end_turn"], to: session)
+        for turn in 1...120 {
+            await studio.add(.prompt, ["prompt": [["type": "text", "text": .string("ask \(turn)")]]], to: session)
+            await studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": .string("answer \(turn)")]]], to: session)
+            await studio.add(.turnEnded, ["stopReason": "end_turn"], to: session)
+        }
+        await studio.add(.prompt, ["prompt": [["type": "text", "text": "now"]]], to: session)
+        await call("in_progress")
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        var calls: [String] { talk.items.compactMap(\.row.call).map { "\($0.title) \($0.status.rawValue)" } }
+        await talk.open()
+        try await eventually("live") { talk.link == .live && !talk.items.isEmpty }
+        // The beginning is one page away.
+        #expect(calls == [" in_progress"] && !talk.isAtStart)
+        await studio.hold("/events")
+        let load = Task { await talk.loadOlder() }
+        try await eventually("the page is on its way") { await studio.isHolding }
+        load.cancel()
+        await studio.letGo()
+        await load.value
+        #expect(talk.isAtEnd)
+        await call("completed")
+        try await eventually("over") { calls.allSatisfy { $0.hasSuffix("completed") } }
+        await talk.loadOlder()
+        #expect(calls == ["build completed"])
+        await talk.close()
+        await app.becomeInactive()
+    }
+
     /// When the phone is folded, the new screen comes before the old one goes.
     @Test func foldingDoesNotCloseTheConversation() async throws {
         let studio = FakeMachine(name: "Studio")

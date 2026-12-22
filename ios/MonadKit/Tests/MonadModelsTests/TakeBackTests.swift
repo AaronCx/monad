@@ -400,6 +400,28 @@ private actor BadLine: Transport {
         await screen.app.end()
     }
 
+    /// Nothing of the conversation was on the phone, so it begins with the newest rows, and that of the message never comes.
+    @Test func aMessageThatStartedBeforeWhatIsHereIsLookedUp() async throws {
+        let screen = try await open()
+        do {
+            let talk = screen.talk
+            await screen.line.set([.pages])
+            await talk.open()
+            await send("delete it", in: talk)
+            #expect(talk.outbox.map(\.state) == [.sent])
+            await talk.close()
+        }
+        for index in 0..<700 { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
+        await screen.line.set([])
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("looked up") { talk.outbox.isEmpty }
+        #expect(talk.problem == nil && !talk.items.contains { if case .prompt("delete it", _) = $0.row.content { true } else { false } })
+        #expect(await screen.prompts().count { $0 == "delete it" } == 1)
+        await talk.close()
+        await screen.app.end()
+    }
+
     /// It is no dead end when the log does not have it after all.
     @Test func aStartedMessageThatIsNowhereIsUnsure() async throws {
         let screen = try await open()

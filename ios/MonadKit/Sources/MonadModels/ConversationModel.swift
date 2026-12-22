@@ -370,11 +370,15 @@ public final class ConversationModel: Identifiable {
                 gone = []
             } else { return }
             let items = await renderer.render(rows)
-            // The window can be another one by now, and whoever went back to the end meanwhile wants to stay there.
-            guard !Task.isCancelled, window.rows.first?.position == first else { return }
+            // The window can be another one by now.
+            guard window.rows.first?.position == first else { return }
+            let wasAtEnd = window.isAtEnd
             if rows.isEmpty || (machine.reach == .unpaired && rows.count < limit) { isAtStart = true }
             window.extend(withOlder: rows, insteadOf: gone)
             for item in items { rendered[item.id] = item }
+            // Whoever went back to the end meanwhile stays there. The page counts all the same: it can have the beginning of a step
+            // whose end is here, and the store says that only once.
+            if Task.isCancelled, wasAtEnd { await jumpToEnd() }
             show()
         } catch let failure as MachineFailure {
             // A request that this phone ended says nothing about the computer.

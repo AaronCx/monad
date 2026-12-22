@@ -138,13 +138,10 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
 
     public var isAsking: Bool { permissions.contains { $0.outcome == nil } }
 
-    /// The last question that was answered with a yes.
-    public var allowed: Permission? { permissions.last { $0.outcome == .allowed } }
-
     /// What was allowed, when the call is about another command or about more files now. The text of a change is not
     /// compared: a tool reports what it did in other pieces than it asked with.
     public var allowedInstead: String? {
-        guard let asked = allowed else { return nil }
+        guard let asked = permissions.last(where: { $0.outcome == .allowed }) else { return nil }
         let isSameCommand = command.map { now in asked.command.map { $0.utf8.elementsEqual(now.utf8) } ?? false } ?? true
         let known = (asked.files ?? []) + (asked.paths ?? []).filter { asked.files?.contains($0) != true }
         let isMore = !Set(changes.map(\.path)).isSubset(of: known) || !known.isEmpty && !Set(paths).isSubset(of: known)
