@@ -1375,9 +1375,9 @@ with it, unless the next one is opened before that. In that minute the phone get
 **A device's row keeps the id of its pairing.** The answer to the request that makes the device can be lost, and then
 monadd starts again, or the time runs out, or the person, whose computer says that it is paired, opens the next pairing.
 An unsigned 401 would send the phone to a new code and leave a device that nobody uses. So as long as the device is
-paired and the door is open, that id stands for it at `pair/token` and nowhere else: the request key, the login and the
-numbers are the device's, and the answer is `paired`, after a `door_changed` where the door is another one. When the
-device is revoked, the id is nobody's.
+paired and the door is open, that id stands for it at `pair/token` and nowhere else: the request key and the login are
+the device's, the memory of numbers goes on from the pairing's, and the answer is `paired`, after a `door_changed` where
+the door is another one. When the device is revoked, the id is nobody's.
 
 **The code still fits.** Measured with `apps/cli/src/qr.ts` and `qr-terminal.ts` for a host of 60 characters:
 
@@ -1734,9 +1734,10 @@ its phone. What is left open is under "What it does not solve" there.
   a URL parser that changes no address and no target of the right form, the numbers at the edge of the window and with a
   clock that goes back, a stream with an event missing, moved or invented, its count above one byte, the most that an
   answer and an event hold, the commit and the digits of a pairing written out byte by byte, the shapes of both pairing
-  requests and their answers, and somebody who passes everything on. A second implementation, in Swift with CryptoKit,
-  was written from an earlier state of this record alone. It passed the examples of that state, and both sides agreed on
-  52,000 odd inputs, but for a few names, which only monadd cleans. The examples as they are now have not run there.
+  requests and their answers, and somebody who passes everything on. A second implementation, in Swift with CryptoKit and
+  written from that section alone, passes the examples as they are now, and both sides agreed on 66,000 odd inputs with
+  each Bun version. The examples with a byte order mark are there because it took one in front of a sealed event. It is
+  not in this repository.
 - `apps/cli/test/qr.test.ts`: the encoder against python-qrcode's matrices, its choices, the drawing read
   back module by module.
 - `apps/cli/test/device-expose.test.ts`: `expose` and `unexpose` against a fake tailscale program
