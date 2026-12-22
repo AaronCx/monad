@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { type CommandRunner, fold, type RunOptions, runCommand } from "./exec";
+import { type CommandRunner, fold, isShim, type RunOptions, runCommand } from "./exec";
 import { tryRunGit } from "./git/run";
 import { readSmallBytes, readSmallFile } from "./manifest";
 
@@ -118,9 +118,14 @@ function scriptsNamed(first: string, scripts: Record<string, unknown>): Map<stri
   return named;
 }
 
-/** Whether something beside the package.json can decide what this runner starts, from `cwd` up. */
-function canBeReplaced(runner: string, cwd: string): boolean {
-  for (let dir = cwd; ; dir = dirname(dir)) {
+/** Whether something beside the package.json can decide what this runner starts, from the run's folder up. */
+function canBeReplaced(runner: string, options: RunOptions): boolean {
+  // A version manager's shim takes the runner itself, or the node that npm and yarn run on, from a file such as
+  // .tool-versions, which can name a folder of the project.
+  if ([runner, ...(runner === "bun" ? [] : ["node"])].some((program) => isShim(program, options))) {
+    return true;
+  }
+  for (let dir = options.cwd; ; dir = dirname(dir)) {
     // What is in the home folder itself are the user's own settings, and no project's.
     const names = [...SHELLS, ...(dir === homedir() ? [] : (SCRIPT_RUNNERS[runner] ?? []))];
     if (names.some((name) => existsSync(join(dir, name)))) {
@@ -243,14 +248,15 @@ export function changedSince(before: ProjectState, now: ProjectState): string | 
  * take something else. In every other case it says that it cannot tell. It throws where one of the files cannot be
  * read, or they are too many, and the command does not start then.
  */
-async function shownCommand(argv: readonly string[], { cwd, place }: RunOptions): Promise<string> {
+async function shownCommand(argv: readonly string[], options: RunOptions): Promise<string> {
+  const { cwd, place } = options;
   const line = argv.map(shownWord).join(" ") + (place === undefined ? "" : ` (in ${place})`);
   const [program = "", first = "", name = ""] = argv;
   if (NO_SCRIPT.has(`${program} ${first}`) || AUDITS.has(argv.join(" ")) || !wordsIn(argv.join(" ")).some((word) => RUNNERS.has(word))) {
     return line;
   }
   const manifest = manifestAbove(cwd);
-  const plain = first === "run" && argv.length === 3 && PLAIN_NAME.test(name) && Object.hasOwn(SCRIPT_RUNNERS, program) && !canBeReplaced(program, cwd);
+  const plain = first === "run" && argv.length === 3 && PLAIN_NAME.test(name) && Object.hasOwn(SCRIPT_RUNNERS, program) && !canBeReplaced(program, options);
   const scripts = manifest === undefined || !plain ? {} : scriptsIn(manifest);
   const under: string[] = [];
   if (typeof scripts === "string") {

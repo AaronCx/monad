@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { changedSince, plannedCommands, projectState, runChecks, setGitVersion } from "../src/index";
 import { onlyShown, recordCommands } from "../src/shown";
 
@@ -189,6 +189,40 @@ test("a script is not shown where a file can put another script or shell in its 
   put("node_modules/.bin/sh", "");
   put("deep/package.json", { scripts: { build: "echo shown" } });
   expect(await under("npm run build", join(dir, "deep"))).toEqual([CANNOT_TELL]);
+}, 60_000);
+
+test("a script is not shown where a version manager picks the runner, or the node that it runs on", async () => {
+  put("package.json", { scripts: { build: "echo shown" } });
+  const shim = (name: string) => put(`${name}/shims/${process.platform === "win32" ? `${name}.cmd` : name}`, "#!/bin/sh\n");
+  const PATH = process.env.PATH;
+  const programs = ["bun", "npm", "yarn", "node"];
+  for (const name of programs) {
+    shim(name);
+    let first = join(dir, name, "shims");
+    if (process.platform !== "win32") {
+      chmodSync(join(first, name), 0o755);
+      // Also through a link to it, as one may have in /usr/local/bin.
+      mkdirSync(join(dir, name, "bin"));
+      symlinkSync(join(first, name), join(dir, name, "bin", name));
+      first = join(dir, name, "bin");
+    }
+    const env = { PATH: `${first}${delimiter}${PATH}` };
+    const seen: string[] = [];
+    for (const runner of ["bun", "npm", "yarn"]) {
+      const { run, commands } = recordCommands();
+      await run([runner, "run", "build"], { cwd: dir, env });
+      try {
+        process.env.PATH = env.PATH;
+        await run([runner, "run", "build"], { cwd: dir }); // As the checks start it.
+      } finally {
+        process.env.PATH = PATH;
+      }
+      expect(commands[0]).toBe(commands[1] as string);
+      seen.push(commands[0]?.split("\n    ")[1] as string);
+    }
+    const picked = (runner: string) => (name === runner || (name === "node" && runner !== "bun") ? CANNOT_TELL : "build: echo shown");
+    expect([name, ...seen]).toEqual([name, picked("bun"), picked("npm"), picked("yarn")]);
+  }
 }, 60_000);
 
 test("of npm's audits only the plain one starts no script", async () => {

@@ -368,12 +368,18 @@ const SHIM_REASON =
 
 /**
  * Whether `found` on PATH, whose real path is `real`, is a version manager's
- * shim. A shim picks the program it starts from files in the current directory
+ * shim, or a link to one. A shim picks the program it starts from files in the current directory
  * and above it, which for a tool is the worktree, so the pull request would
  * choose it.
  */
 function versionManagerShim(found: string, real: string): boolean {
-  return basename(dirname(found)).toLowerCase() === "shims" || VERSION_MANAGER.test(basename(real));
+  return [found, real].some((path) => basename(dirname(path)).toLowerCase() === "shims") || VERSION_MANAGER.test(basename(real));
+}
+
+/** Whether what runCommand starts for `program` is such a shim. */
+export function isShim(program: string, { cwd, env }: RunOptions): boolean {
+  const found = Bun.which(program, { cwd, PATH: env === undefined ? envValue("PATH") : env.PATH });
+  return found !== null && versionManagerShim(found, realPath(found) ?? found);
 }
 
 const BUN_NAME = /^bunx?(-[\w.-]+)?(\.exe)?$/i;
