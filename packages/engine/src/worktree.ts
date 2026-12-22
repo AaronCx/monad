@@ -139,7 +139,7 @@ async function git(args: string[], cwd: string, keepFilters = false, local?: Loc
   return await new Promise((resolvePromise, rejectPromise) => {
     execFile("git", argv, { cwd, env, maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...ends }, (error, stdout, stderr) => {
       if (error) {
-        rejectPromise(new Error(`git ${args.join(" ")} failed: ${String(stderr).trim() || String(error)}`));
+        rejectPromise(new Error(`git ${args.join(" ")} failed: ${String(stderr).trim() || String(error)}`, { cause: error }));
       } else {
         resolvePromise(stdout);
       }
@@ -158,10 +158,17 @@ async function tryGit(args: string[], cwd: string, local?: LocalGit): Promise<st
 /**
  * Stable key for a repo's worktree directory: a short hash of the origin
  * URL, falling back to the resolved absolute path for repos with no origin.
+ * Rejects when git cannot read the config.
  */
 export async function repoKey(repoRoot: string, signal?: AbortSignal): Promise<string> {
-  const origin = (await tryGit(["config", "--get", "remote.origin.url"], repoRoot, { timeout: BOOKKEEPING_LIMIT_MS, signal }))?.trim();
-  const source = origin && origin.length > 0 ? origin : resolve(repoRoot);
+  const local = { timeout: BOOKKEEPING_LIMIT_MS, signal };
+  const origin = await git(["config", "--get", "remote.origin.url"], repoRoot, false, local).catch((error: Error) => {
+    if ((error.cause as { code?: unknown } | undefined)?.code !== 1) {
+      throw error;
+    }
+    return ""; // The config names none.
+  });
+  const source = origin.trim() || resolve(repoRoot);
   return createHash("sha256").update(source).digest("hex").slice(0, 12);
 }
 

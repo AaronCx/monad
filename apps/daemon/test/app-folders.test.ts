@@ -709,7 +709,9 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
       pipe(at, ".git", ...name.split("/"));
       starts.push(s.start({ projectId, ownCopy: true }));
     }
+    const from = Date.now();
     expect((await Promise.all(starts)).map(refusal)).toEqual(starts.map(() => [502, "start_failed"]));
+    expect(Date.now() - from).toBeLessThan(18_000); // One wait of ten seconds each, not two.
     expect(gitsBelow(s.root)).toEqual([]);
     // Nothing is left of the copies either.
     const copies = join(s.root, "home", "worktrees");
