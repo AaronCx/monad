@@ -115,25 +115,6 @@ struct AnswerFields: Hashable, Sendable, KeptFromLogs {
     }
 }
 
-// MARK: - Checking an answer
-
-extension AnswerFields {
-    /// Whether the machine signed this answer with these bytes. `signKey` is the one from the link.
-    func isProven(by signKey: String, proof: String, sentBody: Data) -> Bool {
-        ProofSignature.fits(proof, of: proofText(sentBody: sentBody), by: signKey)
-    }
-
-    /// Whether the phone takes the door that answered: the one that its request named, and any one after a request that named none.
-    /// The refusal door_changed is the other way round, or the phone would sign the same thing again. `errorCode` is the
-    /// `error.code` of the body, whatever the status.
-    static func isDoorRight(asked: String, answered: String, errorCode: String?) -> Bool {
-        let hasChanged = errorCode?.utf8.elementsEqual("door_changed".utf8) ?? false
-        guard ProofForm.isBytes(answered, 16) else { return false }
-        if asked == ProofForm.noDoor { return !hasChanged }
-        return ProofForm.isBytes(asked, 16) && (asked == answered) != hasChanged
-    }
-}
-
 enum ProofSignature {
     /// Whether `proof` is a signature of `text` by the owner of `publicKey`. False for anything else, malformed or not.
     static func fits(_ proof: String, of text: String?, by publicKey: String) -> Bool {

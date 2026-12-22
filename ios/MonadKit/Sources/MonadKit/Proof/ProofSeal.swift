@@ -20,12 +20,6 @@ struct SealExchange: Sendable, KeptFromLogs {
 
     /// The keys under a seal's text, or nil when there is no text.
     func keys(_ text: String?) -> SealKeys? { text.map { SealKeys(self, text: $0) } }
-
-    /// What the machine sealed for this answer, or nil for anything else. Asked only after the answer's proof fitted. An answer
-    /// without a body has nothing to open.
-    func open(_ sentBody: Data, of answer: AnswerFields) -> Data? {
-        keys(answer.sealText)?.open(sentBody)
-    }
 }
 
 /// What the phone knows of a computer from its link. Nothing that comes over the network changes it.
@@ -46,9 +40,9 @@ struct SealedRequest: Sendable, KeptFromLogs {
     let oneOffKey: String
     /// What goes out: the encrypted body and its tag, and nothing for a request without a body.
     let sentBody: Data
-    /// Opens the answer.
-    let exchange: SealExchange
-    /// Of the computer that it is for.
+    /// What opens the answer, and the key that has to have signed it. Nobody else gets the first, so nothing is opened before it is
+    /// proven.
+    private let exchange: SealExchange
     private let signKey: String
 
     /// `now` is the phone's clock in milliseconds since 1970. Nil when that has not 13 digits, when another field is not of its form,
@@ -78,15 +72,53 @@ struct SealedRequest: Sendable, KeptFromLogs {
 
 // MARK: - What came back
 
+/// What the phone may use of an answer.
+enum CheckedAnswer: Equatable, Sendable, KeptFromLogs {
+    /// Not the computer's answer to this request, whatever is wrong with it: no more than its status can be told.
+    case notProven
+    /// As a 204 is.
+    case withoutBody(door: String)
+    /// What the computer sealed for this request. The door is the one that answered.
+    case body(Data, door: String)
+}
+
 extension SealedRequest {
+    /// The only way to what an answer says, in the order of the decision record: its form, the signature, the seal, the door. Whoever
+    /// has the headers looks that each was there once and that there was no `Content-Encoding`.
+    func check(status: Int, door: String, answerNumber: String, proof: String, sentBody: Data) -> CheckedAnswer {
+        let answer = AnswerFields(deviceId: fields.deviceId, door: door, number: fields.number, answerNumber: answerNumber, status: status)
+        guard let sealText = answer.sealText, ProofSignature.fits(proof, of: answer.proofText(sentBody: sentBody), by: signKey)
+        else { return .notProven }
+        if sentBody.isEmpty {
+            // Whoever has the code of a pairing has its id, and only the seal says which phone an answer is for. So there each has one.
+            let hasSeal = ["/app/v1/pair", "/app/v1/pair/token"].contains(fields.target)
+            return !hasSeal && isRight(door, errorCode: nil) ? .withoutBody(door: door) : .notProven
+        }
+        guard let body = exchange.keys(sealText)?.open(sentBody), isRight(door, errorCode: Refusal.code(in: body)) else { return .notProven }
+        return .body(body, door: door)
+    }
+
     /// The keys of a stream, once its first event has shown that the computer sends it. Nil for anybody else's.
     func keys(ofStream first: StreamProof) -> SealKeys? {
         let stream = AnswerFields(deviceId: fields.deviceId, door: first.door, number: fields.number, answerNumber: first.answerNumber)
-        guard ProofSignature.fits(first.proof, of: stream.streamProofText, by: signKey),
-            AnswerFields.isDoorRight(asked: fields.door, answered: first.door, errorCode: nil)
-        else { return nil }
+        guard ProofSignature.fits(first.proof, of: stream.streamProofText, by: signKey), isRight(first.door, errorCode: nil) else { return nil }
         return exchange.keys(stream.sealText)
     }
+
+    /// Whether the phone takes the door that answered: the one that its request named, and any one after a request that named none.
+    /// The refusal door_changed is the other way round, or the phone would sign the same thing again.
+    private func isRight(_ door: String, errorCode: String?) -> Bool {
+        let hasChanged = errorCode?.utf8.elementsEqual("door_changed".utf8) ?? false
+        return fields.door == ProofForm.noDoor ? !hasChanged : (fields.door == door) != hasChanged
+    }
+}
+
+private struct Refusal: Decodable {
+    struct Details: Decodable { var code: String }
+    var error: Details
+
+    /// The `error.code` of a body, whatever its status, or nil when it has none.
+    static func code(in body: Data) -> String? { (try? JSONDecoder().decode(Refusal.self, from: body))?.error.code }
 }
 
 // MARK: - Keys
