@@ -42,11 +42,15 @@ What a user of monad will notice:
   `monad attach <id> --mode fix -p` exits with 1 when its prompt failed.
 - An interactive session asks before monad's own checks start a command of the repository, and shows the commands. Fix
   mode asks too, unless each command is a `lint`, `typecheck`, `test` or `build` script that the session left alone.
+  A yes is void when any file that git does not ignore changed since the question. What a script stands for is shown
+  for a plain `bun run`, `npm run` or `yarn run`, not with pnpm, and not beside a `.npmrc`, a `bunfig.toml` or a file
+  like them.
+- A key counts from 0.7 seconds after a question appeared. A second switch of the mode is refused while one runs.
 - Messages that act without a question are refused in every Claude session: `/plugin`, `/marketplace`,
   `/remote-control`, `/mcp`, `/config`, `/settings`, `/output-style`, `/autocompact` and more, also where they would only
   show something, and the prompts of MCP servers. An `@` with a path attaches no file any more, in the folder neither.
 - A review loads no plugin, and an allow rule of the user's lets nothing run there. Deny and ask rules still hold. No
-  review has helper agents or reads a web page.
+  review reads a web page or has the Agent tool; a skill of the user's own with `context: fork` still starts a helper.
 - An interactive session in the user's own folder on the computer has the project's `CLAUDE.md` and rules, but not a
   rule with `paths:`, not the `CLAUDE.md` of another folder, and none of them where a link leads them out of the folder.
   It has none of the project's skills, agents, commands, `.mcp.json` servers or settings but the deny and ask rules. Of
@@ -80,6 +84,14 @@ capitals, a repository inside the repository and other ways to start a runner we
 the yes; many links to one large file held monadd up; a switch of mode that failed left the session in the new mode; and
 Ctrl-C at a question let the agent go on with nobody there.
 
+One more reader looked at that, and what was found is closed on the branch too: the checks card could show a script that
+was not the one that ran (a path in the place of a name, pnpm's other manifests, yarn's `.env.yarn`, a shell in
+`node_modules/.bin`), and a yes covered what changed after it; a key pressed before a question answered it; two switches
+of mode that both failed left fix mode on; a link that took the place of `CLAUDE.md` between two messages put its file
+before the model after `/compact`; a slow pipe lost the end of a long answer or report; and characters that show nothing
+stood in a question unseen. Left open: such a link made in the middle of a turn, where the vendor may compact by itself;
+what git ignores, such as the programs in `node_modules/.bin`, after a yes to the checks.
+
 Open, for the owner: whether a person may let a project's own Claude Code configuration in, once for each folder, and
 whether monad's own lint, type check and audit commands may run in fix mode with no question.
 
@@ -94,6 +106,12 @@ changes on 1.3.14. The live acceptance, whose expectations changed with the proj
 
 After the last two readers' findings, in the same way: lint and typecheck pass, all 168 test files pass on bun 1.3.10, and
 the 12 that this last round changed on 1.3.14. The live acceptance was not run, and nothing was run on Windows.
+
+After this reader's findings, in the same way: lint and typecheck pass, 167 of the 168 test files pass on bun 1.3.10, and
+the 10 that this round changed on 1.3.14. The other one, `app-reading`, failed once in "a phone that stops reading is cut
+off, and comes back by number", at its 30 seconds' wait for the rest of the log, and passed all 12 runs of the whole file
+after that; the reason is not known. It is the wait at which another test of the file failed once before (Milestone 3b).
+The live acceptance was not run, and nothing was run on Windows.
 
 ## Milestone 4: questions from anywhere
 

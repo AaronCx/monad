@@ -66,10 +66,12 @@ question goes to you; in fix mode monad answers what its policy allows, and you 
 many questions: Claude searches with `grep` and `find`, so each search is one. The terminal shows
 under each question what the phone's card shows: the command, or the change line by line, the folder,
 and what monad cannot tell. Every further line of a text that is not monad's begins with a sign (`|`,
-`+` or `-`), and a question that is taller than the window has its beginning once more above the
-choices. `q` says no to that one question; Ctrl-C stops the turn, and Ctrl-D stops it and leaves. What
-asks was measured on macOS and Linux, not on Windows. Nothing in your own Claude Code settings changes
-any of that, and monad has no switch for it:
+`+` or `-`), a character that shows nothing stands as its number, and a question that is taller than
+the window has its beginning once more above the choices. A key counts from 0.7 seconds after the
+question appeared, so nothing you typed before answers it. `q` says no to that one question; Ctrl-C
+stops the turn, and Ctrl-D stops it and leaves. What asks was measured on macOS and Linux, not on
+Windows. Nothing in your own Claude Code settings changes any of that, and monad has no switch for
+it:
 
 - Such a question offers Yes and No, and no "don't ask again". Only one about a file that Claude wants
   to read outside the session's folder still offers a yes for the rest of the session. An allow rule of
@@ -83,11 +85,14 @@ any of that, and monad has no switch for it:
   running it.
 - monad's own checks ask too when they would start a command of the repository, its build, tests,
   linter or type checker. The question shows the exact commands and their folder, and a yes is for
-  that one run. When one of them has changed by then, or a `package.json`, an `.npmrc` or a file like
-  them that can decide what a runner starts, it does not run. In fix mode they ask as well,
-  unless each command is one that the fix policy lets Claude run by itself: the `lint`, `typecheck`,
-  `test` and `build` scripts of your `package.json`, as long as the session has not edited that file or
-  a lockfile. So a linter that is no script of yours asks at every run.
+  that one run and for the project as it was: when any file that git does not ignore has changed
+  since the question, also by a save in your editor, nothing starts, monad names the file, and the
+  checks ask again. What a script stands for is shown for `bun run`, `npm run` and `yarn run` with a
+  plain name, but not where a `.npmrc`, a `bunfig.toml`, a `.yarnrc.yml` or a file like them can
+  change it, and never for pnpm: there the question says that monad cannot tell. In fix mode they
+  ask as well, unless each command is one that the fix policy lets Claude run by itself: the `lint`,
+  `typecheck`, `test` and `build` scripts of your `package.json`, as long as the session has not
+  edited that file or a lockfile. So a linter that is no script of yours asks at every run.
 - A path with `@` in a message is not attached. Claude is told of it and can read the file itself, which
   is a question in an interactive session when it is outside the folder.
 
@@ -106,9 +111,9 @@ A review does not ask you. monad refuses every command that Claude Code asks abo
 Code runs those it takes for reading, such as `ls` and `git diff`, without a word to monad, and
 nothing else: your allow rules count for nothing in a review, your `permissions.deny` and
 `permissions.ask` still do, and your plugins are off. A review reads no web page, sends no message to
-another session of yours, and starts no helper agent, whether you trust the pull request or not. When
-monad cannot read the rules in your `~/.claude/settings.json`, no review starts. Your hooks do run in a
-review.
+another session of yours, and starts no helper agent, whether you trust the pull request or not;
+only a skill of your own with `context: fork` still does, under the same rules. When monad cannot
+read the rules in your `~/.claude/settings.json`, no review starts. Your hooks do run in a review.
 
 No session loads a project's Claude Code settings, not even one in your own folder on the computer.
 There they could send your conversation and your login to another server, start programs and open
@@ -119,7 +124,8 @@ files, with no question. What a project still brings:
   outside it that you allowed for this folder in `claude` itself. Not `CLAUDE.local.md`, not a rule that
   has `paths:`, and not the `CLAUDE.md` of a folder above or below. None of it in fix mode. None of it
   either when `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` is a link that leads out of the folder: such a
-  link can put any file of your computer before the model, so monad leaves it out and says so.
+  link can put any file of your computer before the model, so monad leaves it out and says so. It
+  looks again before each message.
 - In a session in your own folder, from the phone too: the deny and ask rules of its
   `.claude/settings.json` and `.claude/settings.local.json`, as they were when the session started.
   When monad cannot read one of these files, the session does not start. The computer names the file; the

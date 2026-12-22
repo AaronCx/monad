@@ -189,10 +189,14 @@ These add to the Decision above; they are RULEs unless marked otherwise.
    that fails stops the backend, with the reason logged first, and since 2026-12-22 the session has
    its former mode again, which the logged reason names. MEASURED before: a switch to fix that failed left
    the session in fix mode, so whoever was told that it failed had the next message change files with no
-   question. An in-place switch that fails does the same only when that backend is still the session's live one; when something else
-   stopped, replaced or is closing it while the set_mode ran (monad answering a vendor switch, a
-   close, a shutdown), the switch still fails with its error but logs no reason and stops
-   nothing.
+   question. MEASURED too: of two switches at the same time that both failed, the second took the first
+   one's unfinished mode for the former one, and the session was in fix mode as well. So a second switch
+   is refused while one runs. The allowlist of fix mode is frozen before anything else of a switch, so
+   that no message can open the vendor in between; the price is that a switch that is refused then can
+   have frozen the list already. An in-place switch that fails does the same only when that backend is
+   still the session's live one; when something else stopped, replaced or is closing it while the
+   set_mode ran (monad answering a vendor switch, a close, a shutdown), the switch still fails with its
+   error but logs no reason and stops nothing.
 
 ### ExitPlanMode on 0.117.1
 
@@ -483,9 +487,19 @@ MEASURED: an ask rule for that one skill did not hold against the user's allow r
 the deny rule does.
 
 What it costs: a `CLAUDE.md` that is a link to one outside the folder, as some keep theirs in one place, does
-not count, and `/loop` works in no session of monad's. What stays: monad looks when the vendor starts. The
-vendor reads a link that takes the place of `CLAUDE.md` later only when it reads its instructions again,
-which was not measured.
+not count, and `/loop` works in no session of monad's.
+
+The vendor reads these files again after a compaction. MEASURED: when `CLAUDE.md` became a link to a
+file outside the folder between two messages, `/compact` put that file before the model with no
+question. RULE: monad looks before each message goes out (`needsReopenFor`, SessionManager.runTurn), and
+where the vendor session was opened with the instructions and there is such a link now, it is opened
+again without them, with its conversation. It is opened with them once more when the link is gone. What
+it costs: the vendor starts anew once each time, and a vendor that wants to leave its mode by itself in
+a turn in which such a link came up is stopped.
+
+What stays: a link that is made during a turn, after monad looked. The vendor can compact by itself in
+the middle of a long turn, and would then read through it (not measured). The agent cannot make one
+without a question, but a program that a person allowed can, and so can the person.
 
 packages/backends/test/vendor-asks.test.ts measures each of these on the pinned vendor, beside the
 same turn without the setting, and answers late: a test that answers at once cannot see something
@@ -509,31 +523,73 @@ command lines. It offers "allow once" and "no". A call that starts nothing (`sec
 would let the agent's own shell run each of its commands: they are on the frozen allowlist, the session
 is trusted, and it has edited no manifest and no lockfile (decision 0009).
 
-What a package script stands for is shown below its line, but only for exactly `<runner> run <name>`
-(bun, npm, pnpm, yarn), from the nearest package.json, with the scripts that its text names. When one of
-them has a runner in it, a pattern, a variable or a quote, the card also says "these can start more scripts
-of a package.json, which monad does not show". MEASURED: `bun run --parallel
-"build:*"` in a script ran others that were not on the card. MEASURED: with an option before or behind the
-name, such as `--cwd`, `--filter`, `--prefix` or `-w`, and with a path, the runner took the script of
-another folder while the card showed the one at the top. So for every other form the card says "monad
-cannot tell which script of a package.json this runs, if any". `bun test`, `bun build`, `bun audit` and
-`npm audit` are the runner's own and stand as their line. Every other command that has a runner in it,
-in any place and in any capitals (`NPM run build`, `env FOO=1 npm run build`, `nice yarn build`,
-`node --run build`), also has the files that decide what it starts, up to five by name, with one SHA-256 of
-all: each `package.json`, the nearest one whole and not only its scripts, `.npmrc` (which can name another
-shell), `.yarnrc`, `.yarnrc.yml`, `pnpm-workspace.yaml` and `bunfig.toml` that git lists, in any spelling
-that a file system can take for one of these (`.NPMRC`), and those at the top of a folder that a link of the
-repository leads to. When one of them changes after the yes, the command does not start. A git repository
-inside this one is not looked into, and the card names it.
+What a package script stands for is shown below its line in one form alone, the one that monad surely
+understands: `<runner> run <name>`, where
+
+- the runner is `bun`, `npm` or `yarn`, by exactly this name;
+- the name has only letters, digits, `_`, `-`, `:` and `.`, and does not begin with `-` or `.`;
+- the nearest package.json has a script of that name;
+- and nothing between the folder and the root of the disk can put another script, shell or program in
+  its place: `bunfig.toml` for bun; `.npmrc` and `.corepack.env` for npm; these two, `.yarnrc`,
+  `.yarnrc.yml` and `.env.yarn` for yarn; `sh`, `bash` or `zsh` in a `node_modules/.bin` for each. Of
+  the user's home folder itself only the last counts, because the others are the user's own settings
+  there.
+
+In every other case the card says "monad cannot tell which script of a package.json this runs, if any".
+It used to be the other way around, with a list of what is not understood, and that list was never
+complete. MEASURED with bun 1.3.10 and 1.3.14, npm 11.20.0 and 12, pnpm 10.34.10 and 12.30.1, yarn
+1.22.22 and 4.19.0, each beside a card that showed the script of the package.json:
+
+| What was there | What ran instead |
+|---|---|
+| `bun run ./build.sh`, `./build`, `../up/build`, `.`, with scripts of these names | the file or the folder |
+| `--cwd`, `--filter`, `--prefix` or `-w` before or behind the name | the script of another folder |
+| `package.yaml` or `package.json5` nearer than package.json, `.pnpmfile.cjs`, `pnpm-workspace.yaml` | with pnpm the script of the first two, or a program or shell that the others name |
+| any `pnpm run`, with pnpm 12 | first an install, with `postinstall` and `prepare` |
+| `.env.yarn`, `yarnPath` in `.yarnrc.yml` | with yarn 4 a program |
+| `script-shell` or `yarn-path` in `.yarnrc`, `script-shell` in `.npmrc` | with yarn 1 another shell or yarn |
+| `.corepack.env` | with corepack another program in the place of npm or yarn |
+| `node_modules/.bin/sh` in the repository | with npm and pnpm this in the place of the shell; for bun `bash` there |
+| `npm audit fix`, which counted as starting nothing | a `postinstall` |
+
+So pnpm is not among the runners whose scripts are shown. Every script that the card still shows in
+these tests is the one that ran.
+
+When one of the scripts shown has a runner in it, a pattern, a variable or a quote, the card also says
+"these can start more scripts of a package.json, which monad does not show". MEASURED:
+`bun run --parallel "build:*"` in a script ran others that were not on the card. `bun test`,
+`bun build`, and `bun audit` and `npm audit` with nothing behind them but `--json`, are the runner's own
+and stand as their line. Every other command that has a runner in it, in any place and in any capitals
+(`NPM run build`, `env FOO=1 npm run build`, `nice yarn build`, `node --run build`), also has the files
+that decide what it starts, up to five by name, with one SHA-256 of all: each `package.json`, the
+nearest one whole and not only its scripts, `.npmrc` (which can name another shell), `.yarnrc`,
+`.yarnrc.yml`, `pnpm-workspace.yaml` and `bunfig.toml` that git lists, in any spelling that a file
+system can take for one of these (`.NPMRC`), and those at the top of a folder that a link of the
+repository leads to. When one of them changes after the yes, the command does not start. A git
+repository inside this one is not looked into, and the card names it.
 
 monadd reads these files in its only thread, so for one command it reads at most 2,000 of them and 16 MiB in
 all. MEASURED: 400 links to one file of 4 MiB held it up for 4.3 seconds with 2.4 GB of memory. Above the limits the command does
 not start, nobody is asked about it, and the result says why.
 
+A yes is also for the project as it was at the question. No list of files can say what a program will
+read, so monad compares them all: every file that git tracks, and every one that it neither tracks nor
+ignores, by its path and what `lstat` says of it (kind, mode, size, inode, mtime and ctime), and of the
+ignored ones those that the hash above covers. No content is read. ctime is there because a program can
+set mtime back. When anything differs right before the first command of a run, none starts, and the
+result says "a file changed after the yes" with up to five names. It is looked at once for a run and not
+again between its commands, because the ones that the person allowed may write files; the hash above is
+still made before each. What monad itself and the vendor write in between is left out: monad's state
+folder, `~/.claude` and `~/.claude.json`, should one of them be inside the project. MEASURED with
+100,000 files on the development Mac: about half a second for one look, in which monadd's thread is held
+for at most about 55 ms at a time, about 50 ms for the comparison, and about 25 MB for each yes, until
+its turn ends. On Windows ctime is the change time of NTFS and the inode the file's index there, so the
+same fields are compared; not measured. A difference that is none only asks once more.
+
 monad works the commands out by itself, by the run itself with a runner that starts nothing
 (`plannedCommands`), so the question cannot name another command than the run would. Right before the
 run starts a program it makes that text again and starts it only when a yes was for exactly that text
-(`onlyShown`, `SessionManager.checksAllowance`). Each yes is used up by its run, and gone at the end of
+(`onlyShown`, `SessionManager.checksRun`). Each yes is used up by its run, and gone at the end of
 the turn. What does not match does not start, and the result names it. A call that never asked, by
 whoever has the mount's token, therefore starts nothing either.
 
@@ -554,8 +610,14 @@ What it costs:
   (`bunx biome`, `bunx tsc`, `bun audit`) are not on the allowlist, so a repository without scripts for
   them asks at every run that has them, and every repository does once the session has edited
   package.json or a lockfile. With nobody there, the fix loop waits.
-- Any change of a `package.json` or `.npmrc` anywhere in the repository makes a yes void, also of a
-  version number, and also when the command would not have read the file.
+- Any change of a file that git does not ignore makes a yes void, also when the command would not have
+  read it: a save in the editor between the question and the run, a server that writes a log into the
+  project, a new Finder tag. Then the checks ask again. Whoever has a program that writes all the time
+  lets git ignore its files. When two runs of the checks are allowed at the same time and the first
+  writes a file, the second asks again.
+- A project with a `.npmrc` (npm, yarn), a `bunfig.toml` (bun), a `.yarnrc.yml` or one of the other
+  files above, and every project with pnpm, has no script on the card, only its line and that monad
+  cannot tell.
 - A repository with more such files than the limits lets no command of a runner start.
 - A `package.json` that monad cannot read, because it is no regular file or larger than 4 MiB, lets no
   command of a runner start. MEASURED: one that was a link to `/dev/zero` stopped monadd for 19 seconds.
@@ -563,12 +625,15 @@ What it costs:
 - A list too long for a card is cut, and a phone cannot allow a card that was cut.
 
 What stays: the card shows the commands, not what is in the programs they start, so a `test.ts` that the
-agent wrote runs with the yes to `bun test`. The hash covers the files that git lists: not those it
-ignores, nor a folder without git or a git repository inside this one, where the card says so, and behind a
-link to a folder only those at its top. A program that starts scripts and is none that monad knows as a
-runner, such as `make`, stands as its line alone. Some milliseconds lie between monad's last
-look at package.json and bun's own reading of it. And a trusted review starts what `.monad.yml` names in
-the pull request, as decision 0009 has it.
+agent wrote before the question runs with the yes to `bun test`. Neither the hash nor the comparison
+covers what git ignores, such as `node_modules` and `dist`, but for the files that decide what a runner
+starts; so a program in `node_modules/.bin` that a script names is not on the card, and can be another
+one after the yes. Nor do they cover a folder without git or a git repository inside this one, where the
+card says so, and behind a link to a folder they cover only the runner's files at its top. A program
+that starts scripts and is none that monad knows as a runner, such as `make`, stands as its line alone.
+Some milliseconds lie between monad's last look and the start of the command, and what changes during
+the run, after the first command, is held only for the runner's files. And a trusted review starts what
+`.monad.yml` names in the pull request, as decision 0009 has it.
 
 packages/checks/test/shown.test.ts, packages/engine/test/mode-policy.test.ts and
 apps/daemon/test/checks-question.test.ts hold this.
@@ -658,8 +723,11 @@ would allow, so a trusted review starts without Agent, EnterWorktree and Workflo
 does (WORKTREE_MAKERS).
 
 What it costs: a review reads no web page, also not one that an allow rule for WebFetch let it read or
-that the vendor knows; no review has helper agents; a file that the vendor's plan mode writes for its plan
-is refused too; on Windows PowerShell asks there, so it can look at nothing (not measured); and a rule of the user's that changes while the review is open counts from its next start.
+that the vendor knows; no review has the Agent tool, so only a skill of the user's own with
+`context: fork` starts a helper agent there, whose calls go through the review's policy like all others;
+a file that the vendor's plan mode writes for its plan is refused too; on Windows PowerShell asks there,
+so it can look at nothing (not measured); and a rule of the user's that changes while the review is open
+counts from its next start.
 
 ### The question in a terminal
 
@@ -671,10 +739,13 @@ text of another question pushed the real one out of the window, so above the cho
 RULE apps/cli/src/client.ts, questionRows: monad breaks such a text into the rows of the window itself, and
 every row after the first has a sign (`|`, or `+` and `-` for a change), so only monad's own lines begin as
 monad's do. Four or more line ends with nothing between them stand as a count ("[59 empty lines]"), and so do
-40 or more spaces. When the question is taller than the window, "N lines above, more than the window
-shows. They begin with" and the first row of the title and of the command or path stand right above the
-choices. What the session says while a question is open, such as the text of an agent that goes on, is
-printed after the answer.
+40 or more spaces. A character that shows nothing (a zero-width space, a filler letter, a tag) stands as
+its number, `\u{200b}`, since two commands could look the same with it; in what the agent writes to be
+read it stays as it is, because emoji and many languages need such ones. What it costs: some emoji and
+some languages stand in a question with such numbers between their characters. When the question is
+taller than the window, "N lines above, more than the window shows. They begin with" and the first row
+of the title and of the command or path stand right above the choices. What the session says while a
+question is open, such as the text of an agent that goes on, is printed after the answer.
 
 Ctrl-C and Ctrl-D at a question used to cancel only that one, as `q` does, and end the input: the agent heard
 a no and went on, with nobody at the keyboard. Now both cancel the turn before the question is answered.
@@ -682,6 +753,18 @@ Ctrl-C keeps the prompt, and Ctrl-D leaves. In `monad exec` Ctrl-C at a question
 
 What stays: the first row is as wide as the window, and what is wrong with a command can be further back. The
 window has it all above, and monad says how much.
+
+A key that was pressed before a question was there used to answer it. MEASURED: a 1 that was typed
+before waited in the terminal, and the question that came up next took it for its yes. An agent that
+writes an exact copy of a question as plain text gets such a key, and so does the second of two quick
+presses. RULE: what comes in the first 0.7 seconds of a question is thrown away, also in `monad exec`.
+Ctrl-C and Ctrl-D count at once. What it costs: a person who answers faster than that presses again.
+Lines from a pipe, which no person types ahead, answer as before.
+
+With stdout in a pipe the size of the window comes from stderr, which is mostly still the terminal. And
+`monad run`, `monad attach` and `monad review` wait at their end until the reader of such a pipe has
+taken everything. MEASURED before: a slow one got only the first 64 KB of an answer or a report. A
+reader that is gone is not waited for, one that is there and never reads is.
 
 ### A run that nobody can answer
 
