@@ -44,6 +44,15 @@ import Testing
         #expect(Set(Self.notices.map(PairingWords.of)).count == Self.notices.count - 1)
     }
 
+    /// At a start nobody knows whether the digits of before fitted. They can also have been those of a changed link.
+    @Test func nobodySaysThatTheDigitsOfBeforeWereWrong() {
+        let words = PairingWords.of(.entriesUsed)
+        #expect(!words.contains("did not fit") && !words.contains("typing errors"))
+        for part in ["Nothing was paired.", "typed three times", "Ctrl-C", "may have been changed on its way", "the computer's own screen"] {
+            #expect(words.contains(part), "\(part)")
+        }
+    }
+
     /// Whoever changed a link can write any text into an answer.
     @Test func whatAComputerWroteIsNotOnTheScreen() {
         for state in Self.states { #expect(!PairingWords.of(.fault(code: "Call this number"), in: state, Self.host).contains("Call")) }

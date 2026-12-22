@@ -988,10 +988,14 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
 
     /// The camera is on again at once, and the terminal still shows the code.
     @Test(arguments: PairingEnd.allCases) func theReasonStaysWhileTheCameraStillSeesTheCode(_ why: PairingEnd) throws {
-        var phone = try Phone.at([.threeEntries, .noCode, .over].contains(why) ? .comparing : .revealing)
+        var phone = try Phone.at([.threeEntries, .entriesUsed, .noCode, .over].contains(why) ? .comparing : .revealing)
         let code = try #require(phone.item?.text)
         switch why {
         case .threeEntries: for _ in 0..<3 { phone.send(.entered(phone.wrongDigits)) }
+        case .entriesUsed:
+            for _ in 0..<2 { phone.send(.entered(phone.wrongDigits)) }
+            phone.send(.entered(try #require(phone.item?.doneDigits)))
+            phone.start()
         case .noCode: phone.send(.computerShowsNoCode)
         case .notByUs: phone.answer(.paired(deviceId: phone.dice.id()))
         case .over: phone.now += 300_000
@@ -1270,14 +1274,21 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         }
     }
 
-    @Test func theThirdEntryIsLostWhenTheAppEnds() throws {
+    /// Whether the entries fitted is not in the item, so the reason does not say that they did not.
+    @Test(arguments: [0, 1, 2]) func theThirdEntryIsLostWhenTheAppEnds(_ wrong: Int) throws {
         var phone = try Phone.at(.comparing)
-        for _ in 0..<2 { phone.send(.entered(phone.wrongDigits)) }
-        phone.send(.entered(try #require(phone.item?.doneDigits)))
-        #expect(phone.flow.state == .confirming(isLate: false))
-        _ = phone.news()
-        phone.start()
-        #expect(phone.flow.state == .scan && phone.flow.notice == .ended(.threeEntries) && phone.news() == ["read", "mark", "delete"])
+        for entry in 1...3 {
+            if entry <= wrong {
+                phone.send(.entered(phone.wrongDigits))
+            } else {
+                phone.send(.entered(try #require(phone.item?.doneDigits)))
+                #expect(phone.flow.state == .confirming(isLate: false))
+                _ = phone.news()
+                phone.start()
+                if entry < 3 { phone.answer(.confirmed(nonce: phone.dice.text(32))) }
+            }
+        }
+        #expect(phone.flow.state == .scan && phone.flow.notice == .ended(.entriesUsed) && phone.news() == ["read", "mark", "delete"])
     }
 
     @Test func whatIsNotWholeIsMarkedAndDeleted() throws {

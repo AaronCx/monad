@@ -31,6 +31,8 @@ public enum PairingAnswer: Hashable, Sendable {
 public enum PairingEnd: Hashable, Sendable, CaseIterable {
     /// The four digits did not fit three times.
     case threeEntries
+    /// There was no entry left when the app was started. Whether one of them had fitted is written nowhere.
+    case entriesUsed
     /// The person says that the computer shows no four digits.
     case noCode
     /// "Paired" came before the phone had approved anything, so it did not come from the computer.
@@ -423,7 +425,7 @@ public struct PairingFlow: Sendable {
         } else if isLate {
             return end(.over)
         } else if item.entries >= PairingItem.mostEntries {
-            return end(.threeEntries)
+            return end(.entriesUsed)
         } else {
             current = item.random == nil ? .asking : .revealing
         }

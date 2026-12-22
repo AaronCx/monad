@@ -721,6 +721,29 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// The app was ended three times before the approval was out. Whoever typed only right digits must not read that they were wrong.
+    @Test func threeRightEntriesDidFit() async throws {
+        let (studio, secrets, finger) = (FakeMachine(name: "Studio"), FakeSecrets(), Finger())
+        finger.isAway = true
+        var four: String?
+        for _ in 0..<3 {
+            let app = try await phone(with: studio, secrets: secrets) { $0.key = { AskingKey(key: try SoftwareKey(rawRepresentation: $0), finger: finger) } }
+            if four == nil {
+                app.pairing.take(await studio.openPairing())
+                four = try await theFour(of: studio, for: app.pairing)
+            }
+            _ = try await theSix(app.pairing)
+            app.pairing.enter(try #require(four))
+            try await eventually("they fit") { app.pairing.state == .confirming(isLate: false) && app.pairing.isHeld }
+            await app.end()
+        }
+        let again = try await phone(with: studio, secrets: secrets)
+        #expect(again.pairing.state == .scan && again.pairing.goesOn && again.pairing.problem == PairingWords.of(.entriesUsed))
+        try await eventually("the item is gone") { !secrets.has("pairing") }
+        #expect(await studio.deviceList == [])
+        await again.end()
+    }
+
     @Test func anEntryThatIsNotSavedDoesNotCount() async throws {
         let (studio, secrets) = (FakeMachine(name: "Studio"), FakeSecrets())
         let app = try await phone(with: studio, secrets: secrets)

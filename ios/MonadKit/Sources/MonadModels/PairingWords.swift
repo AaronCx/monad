@@ -34,6 +34,10 @@ public enum PairingWords {
             "Nothing was paired: the four digits did not fit three times. If the computer still shows four digits, they were typing errors. "
                 + "Press Ctrl-C there and make a new code. If the computer said that the pairing ended, make a new code. If it never showed four "
                 + "digits, the link may have been changed on its way. \(ownScreen)"
+        case .entriesUsed:
+            "Nothing was paired. Four digits were typed three times for this code, and it takes no more. If the computer still shows four digits, "
+                + "press Ctrl-C there and make a new code. If the computer said that the pairing ended, make a new code. If it never showed four "
+                + "digits, the link may have been changed on its way. \(ownScreen)"
         case .noCode:
             "Nothing was paired. If the computer said that the pairing ended, make a new code. If it never showed four digits, the link may "
                 + "have been changed on its way. \(ownScreen)"
