@@ -43,8 +43,8 @@ Measured on the development Mac, one test file at a time, beside other work.
 |---|---|
 | `bun run lint` | ok, 419 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages/protocol`, `packages/engine`, `apps/cli` and `apps/daemon`, and the native loop's of `packages/backends`, Bun 1.3.10 | 2,317 pass, 12 skip, 0 fail (119 files) |
-| every test file of `apps/daemon`, Bun 1.3.14 | 574 pass, 1 skip, 0 fail (30 files) |
+| every test file of `packages/protocol`, `packages/engine`, `apps/cli` and `apps/daemon`, and the native loop's of `packages/backends`, Bun 1.3.10 | 2,344 pass, 12 skip, 0 fail (119 files) |
+| every test file of `packages/protocol` and `apps/daemon`, and `device-pair` of `apps/cli`, Bun 1.3.14 | 1,074 pass, 1 skip, 0 fail (38 files) |
 
 ### What landed
 
@@ -71,7 +71,9 @@ Measured on the development Mac, one test file at a time, beside other work.
 - Two agents that did not write the parts read and attacked them before the listener used them, and two more the whole,
   as the listener uses it now. They found no way in; what they found beside that is settled in the code or its tests. In
   the whole that was: a revoked phone that did not read kept its connections, a `HEAD` got a signed answer without a
-  body, `monad device pair` showed the link of an older monadd, and some rules had no test.
+  body, `monad device pair` showed the link of an older monadd, and ended when monadd did not answer once while the
+  pairing went on, a phone that asked before its device was made could hear that the pairing failed, and some rules had
+  no test.
 
 ### What a user of monad will notice
 
