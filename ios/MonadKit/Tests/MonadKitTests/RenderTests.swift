@@ -788,6 +788,8 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         // Joined letters: Bengali, Gujarati, Kannada, Punjabi, Malayalam, Oriya. Of three the last two can change places.
         ("995 9A8 9CD 9A4", "995 9AE 9CD -9A4"), ("AB5 ABF AA7 ABE", "AB5 ABF AA6 ACD -AAF -ABE"), ("C95 C9E CCD CAB", "C95 C9E CCD -C98"), ("A15 A19 A4D A15", "A15 A19 A3C -A4D A15"),
         ("A24 A4D A30 A15", "A24 A4D A30 -A4D A30 A15"), ("D31 D4D D2F -D4D D30", "D31 D4D D30 -D4D D2F"), ("B39 -B4D B15 -B4D B15", "B39 -B4D B15"),
+        // Latin: under a d a cedilla is as small as a dot.
+        ("52 69 79 E1 1E0D 2E 73 68", "52 69 79 E1 -1E11 2E 73 68"), ("1E0C 61", "-1E10 61"),
         // Two dots that are not a colon, and a wide comma, which at the end of a row is like the plain one.
         ("928 92E 3A", "928 92E -903"), ("6771 2C 4EAC", "6771 -FF0C 4EAC"),
         // Japanese: he, be and pe of hiragana and of katakana. The letter behind one says which it is.

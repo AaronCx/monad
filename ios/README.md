@@ -85,8 +85,9 @@ so now and then a sign of a correct word is written out too. In Japanese the he,
 look like those of katakana, and the one that does not fit the next letter is written out. So is every
 wide comma. The short list of what stays is in `Render/Exact.swift`.
 
-What stays can still be alike for somebody who does not read the script: some Chinese characters differ
-in one short stroke, and a few of them are close to a letter of katakana.
+What stays can still be alike. Some Latin letters differ only in a small mark, like a dot or a comma below
+them. For somebody who does not read the script, some Chinese characters and some Korean syllables differ
+only in one short stroke, and a few of the Chinese ones are close to a letter of katakana.
 
 Every blank is a small dot and every tab an arrow, also where a line ends or goes on below:
 `~/ build` is two folders, `~/build` is one, and a blank after a backslash ends a command.

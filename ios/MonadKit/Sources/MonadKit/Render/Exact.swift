@@ -177,8 +177,10 @@ public enum Exact {
     }
 
     /// An ASCII letter with its accents in one character, or one of a few with a shape of their own. The capital of U+F0 is not
-    /// one of them: it is drawn like that of U+111.
+    /// one of them: it is drawn like that of U+111. Nor is a d with a cedilla, which hardly any text has: the cedilla is as small
+    /// as the dot under another d.
     private static func isLatin(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar == "\u{1E10}" || scalar == "\u{1E11}" { return false }
         let parts = String(scalar).decomposedStringWithCanonicalMapping.unicodeScalars
         return parts.count > 1 ? parts.first!.isASCII : ownShapes.contains(scalar)
     }

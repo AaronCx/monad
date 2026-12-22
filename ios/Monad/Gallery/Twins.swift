@@ -34,6 +34,7 @@ enum Twins {
         ("dot of a blank", "echo a b", "echo a\u{B7}b"),
         ("arrow of a tab", "echo a\tb", "echo a\u{2192}b"),
         ("order of two names", "cp \u{5D0}\u{5D1} \u{5D2}\u{5D3}", "cp \u{5D2}\u{5D3} \u{5D0}\u{5D1}"),
+        ("dot under a d", "sh Riy\u{E1}\u{1E0D}.sh", "sh Riy\u{E1}\u{1E11}.sh"),
         ("East Asian stroke", "head -5 notes", "head \u{4E00}5 notes"),
         ("East Asian comma", "rm \u{6771}\u{4EAC},\u{5927}\u{962A}", "rm \u{6771}\u{4EAC}\u{FF0C}\u{5927}\u{962A}"),
         ("he of hiragana", "sh \u{30D8}\u{30EB}\u{30D7}.sh", "sh \u{3078}\u{30EB}\u{30D7}.sh"),
