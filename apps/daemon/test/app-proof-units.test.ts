@@ -395,6 +395,29 @@ describe("one opening of the door", () => {
     expect(next.id).not.toBe(door.id);
     expect(next.take(fields)).toBeUndefined();
   });
+
+  test("a request that changes something and came before its time never runs, and one that reads can", () => {
+    const start = Date.now();
+    let now = start;
+    const door = new OpenDoor(() => now);
+    const early = { time: String(start + 600_000) };
+    const id = crypto.randomUUID();
+    const changes = [
+      phone.request("POST", `/app/v1/sessions/${id}/messages`, "{}", early),
+      phone.request("PUT", `/app/v1/sessions/${id}/options`, "{}", early),
+      phone.request("PATCH", `/app/v1/sessions/${id}`, "{}", early),
+      phone.request("DELETE", `/app/v1/sessions/${id}`, "", early),
+    ];
+    const reads = phone.request("GET", "/app/v1/sessions", "", early);
+    for (const { fields } of [...changes, reads]) {
+      expect(door.take(fields)).toBe("clock_differs");
+    }
+    now = start + 600_000;
+    for (const { fields } of changes) {
+      expect(door.take(fields)).toBe("request_repeated");
+    }
+    expect(door.take(reads.fields)).toBeUndefined();
+  });
 });
 
 describe("a reply to a request whose proof fits", () => {

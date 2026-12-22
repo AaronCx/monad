@@ -1045,11 +1045,16 @@ a route or a session that does not exist included, so an older monadd without a 
 6. A device that was revoked: 401 `device_revoked`. A pairing that ended without a device: 410 `pairing_expired` or
    `pairing_failed`.
 7. A time more than 60,000 ms away from monadd's own clock, either way: 401 `clock_differs`. Exactly 60,000 is taken.
+   Such a request never runs later, whichever clock was wrong: monadd remembers the number of one before its time with
+   that time, so its bytes get `request_repeated` once the time fits, and takes nothing any more that is as old as one
+   after its time. Only a GET is left out. It reads and changes nothing, and a phone whose clock is wrong sends many.
 8. A number that this device, or this pairing, sent before at this door: 409 `request_repeated`. monadd forgets a number
    when its time is more than 60,000 ms ago, so exactly 60,000 still counts, and remembers at most 4,096 for a device.
    One more is 429 `too_many_requests`: a number is never forgotten early, or its request could run twice. monadd also
    keeps the latest time of all that it forgot, and refuses that time and every one before it with `clock_differs`, so
-   that nothing runs again when its own clock goes back. (`RequestNumbers` in `app-proof.ts` does 7 and 8.)
+   that nothing runs again when its own clock goes back. The numbers of 7 count among the 4,096. When one of them finds
+   no place, everything up to its time is refused. So a phone that asked for more than 4,096 changes while its clock was
+   a day ahead is refused for that day, or until monadd starts again. (`RequestNumbers` in `app-proof.ts` does 7 and 8.)
 9. Another Tailscale login than at the pairing: 403 `login_refused`. Whoever passes a request on writes that header, so
    this comes after the number is counted. Otherwise he could get a signed refusal for the phone's request with another
    login, and then let the same request run.
@@ -1242,10 +1247,10 @@ the stream after the newest event of these. A page has no such limit. That a str
 
 **The refusals of the proof**, all signed, each about this request, which had not run when monadd answered; only
 `device_revoked` can come after it did. The sentences are in `PROOF_ERRORS`. The phone goes by the code, not by the
-status. monadd remembers no number for `clock_differs` and `too_many_requests`, so somebody who kept the request can
-still send it in while its time fits (measured with `RequestNumbers`: 70 seconds too early was refused, and taken 15
-seconds later). After these two the phone therefore signs again only what is safe to repeat, as after
-`request_repeated`.
+status. After `clock_differs` a request that changes something never runs. monadd remembers no number for
+`too_many_requests`, so somebody who kept that request can still send it in while its time fits, for two minutes at most.
+After these two the phone signs again only what is safe to repeat, as after `request_repeated`: an earlier try of the
+same may have run.
 
 | Code | Status | The phone |
 |---|---|---|
@@ -1613,8 +1618,10 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
 - **Who passes things on can still see and withhold.** Somebody with a kept connection, or at an address between the
   two, sees the method, the path with the ids of sessions, messages and questions, the device's id, the times, the
   status, and how long everything is. He can lose a request or an answer, and cut a stream or hold all of it back. He
-  can hold a request back for as long as its time fits, which is a minute when the clocks agree and two at most, and one
-  with a body for 30 seconds more, by sending that slowly; then it runs after the phone gave up on it. He cannot read,
+  can hold a request back for as long as its time fits, and one with a body for 30 seconds more, by sending that slowly;
+  then it runs after the phone gave up on it. Its time fits for a minute when the clocks agree. With a phone whose clock
+  is ahead it is a minute more than the clock is ahead: two minutes at most while the computer still takes its requests,
+  and longer when the clock was moved since the last one, and nobody has told the phone yet. He cannot read,
   change or add anything, use a request twice, or leave one event out of a stream that goes on.
 - **Who kept a request can make monadd work.** Its headers fit for as long as monadd knows the phone's keys, also those
   of a phone that was revoked. So monadd reads up to 2 MiB of a body that it refuses, for 30 seconds at most, and throws

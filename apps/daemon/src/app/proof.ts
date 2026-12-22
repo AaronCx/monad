@@ -105,13 +105,13 @@ export class OpenDoor {
   constructor(private readonly now: () => number = Date.now) {}
 
   /** Remembers a request whose proof fits, so that it runs once, or says why it does not run. */
-  take({ deviceId, time, number }: RequestProofFields): ReturnType<RequestNumbers["take"]> {
+  take({ method, deviceId, time, number }: RequestProofFields): ReturnType<RequestNumbers["take"]> {
     let numbers = this.numbers.get(deviceId);
     if (!numbers) {
       numbers = new RequestNumbers();
       this.numbers.set(deviceId, numbers);
     }
-    return numbers.take(time, number, this.now());
+    return numbers.take(time, number, this.now(), method === "GET");
   }
 
   /** A place among the sender's connections that monadd reads on from: gives how to leave it, or undefined for no place. */
