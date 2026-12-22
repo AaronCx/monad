@@ -859,6 +859,14 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(Exact.quotedProse("Yes\u{201D}. It changes nothing. (\u{201C}Yes") == "\u{201C}Yes'. It changes nothing. ('Yes\u{201D}")
     }
 
+    /// A title could go on with rows like those of the card: with a folder, and with a tool.
+    @Test func wordsBesideThoseOfTheAppHaveOneLine() {
+        #expect(Exact.oneLine("Clean up \u{2014} it's quick") == "Clean up \u{2014} it's quick")
+        #expect(Exact.oneLine("Clean up\n\nFolder: /tmp\r\n\tTool") == #"Clean up\u{A}\u{A}Folder: /tmp\u{D}\u{A}\u{9}Tool"#)
+        #expect(Exact.oneLine("a  b   c") == #"a \u{20}b \u{20} c"#)
+        for count in 2...9 { #expect(!Exact.oneLine("a" + String(repeating: " ", count: count) + "b").contains("  ")) }
+    }
+
     @Test func approvalKeepsOrdinarySeparatorsAndScalarOrder() {
         let line = #"C:\Users\me \\host\share echo a\ b"# + "\n  Caf\u{E9}"
         #expect(Exact.forApproval(line).utf8.elementsEqual(line.utf8))

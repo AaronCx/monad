@@ -94,8 +94,9 @@ A dot or an arrow of the text itself is written out. A long word goes on below w
 so a hyphen is always one of the text.
 
 A path, a folder, a tool or a name has a word of the app before it, and a line break in one is
-written out, `\u{A}`: none of them can pass for a line of the card. Several paths have numbers.
-Without a command or a change, the card says what kind of action the agent calls it.
+written out, `\u{A}`: none of them can pass for a line of the card. The same holds for the title beside a
+command or a change, and there a tab and a second blank in a row are written out too. Several paths have
+numbers. Without a command or a change, the card says what kind of action the agent calls it.
 
 A carriage return is written out, `\u{D}`, on every line that has one: after a backslash in a
 script it makes the next line a command of its own. In a command of several lines each has a

@@ -298,7 +298,7 @@ private struct CardSubject: View, Equatable {
                 ExactLines(lines: Exact.lines(card.title))
                 if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
             } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
-                Said(text: card.title).font(.fact).foregroundStyle(Look.quiet)
+                Text(verbatim: Exact.quoted(Exact.oneLine(card.title))).font(.fact).foregroundStyle(Look.quiet)
             }
             // By place and not by path: one file can be changed in several places.
             ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
