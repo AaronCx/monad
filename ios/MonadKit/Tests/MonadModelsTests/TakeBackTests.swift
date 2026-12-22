@@ -485,6 +485,8 @@ private actor BadLine: Transport {
             let talk = screen.talk
             await talk.open()
             await send("first", in: talk)
+            // Or the phone would have no copy to let go of below, and would not be sure of this one either.
+            try await eventually("it is in the conversation") { talk.outbox.isEmpty }
             await screen.line.lose(.reply)
             await send("continue", in: talk)
             await screen.host.set(isReachable: false)
