@@ -56,8 +56,8 @@ function alive(pid: number): boolean {
     return false;
   }
 }
-async function boot(...flags: string[]): Promise<TestDaemon> {
-  const env = { MONAD_APP_TEST: "1", MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --log=${vendorLog()} ${flags.join(" ")}` };
+async function boot(...vendor: string[]): Promise<TestDaemon> {
+  const env = { MONAD_APP_TEST: "1", MONAD_BACKEND_CMD: [process.execPath, ...vendor].join(" ") };
   daemon = await bootDaemon(home, env, ["--app-port", "0"]);
   return daemon;
 }
@@ -83,7 +83,7 @@ async function pairedPhone({ port, token }: TestDaemon): Promise<TestPhone> {
 }
 
 test("a phone learns what is wrong, and only the computer learns where", async () => {
-  const running = await boot("--auth-status=unauthenticated");
+  const running = await boot(FAKE_AGENT, `--log=${vendorLog()}`, "--auth-status=unauthenticated");
   const gone = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
   const baseURL = `http://127.0.0.1:${gone.port}/v1`;
   gone.stop(true);
@@ -152,11 +152,25 @@ test("a phone learns what is wrong, and only the computer learns where", async (
 });
 
 test("monadd ends while a vendor does not answer, and leaves no program behind", async () => {
-  const running = await boot("--auth-status=authenticated", "--hold=auth/status");
-  const looking = control(running, "/v1/harness").catch(() => undefined);
-  await waitFor(() => asked().some(({ method }) => method === "auth/status"), "the question");
+  // It says nothing, and goes on when monadd is gone and its stdin is closed.
+  const hangs = join(root, "hangs.ts");
+  writeFileSync(
+    hangs,
+    `require("node:fs").appendFileSync(${JSON.stringify(vendorLog())}, JSON.stringify({ pid: process.pid, method: "start" }) + "\\n");
+setInterval(() => {}, 60_000);
+`,
+  );
+  const running = await boot(hangs);
+  // Who asked is gone too: monadd waits for no answer to it, only for the program.
+  const asking = new AbortController();
+  const answer = fetch(`http://127.0.0.1:${running.port}/v1/harness`, {
+    headers: { authorization: `Bearer ${running.token}` },
+    signal: asking.signal,
+  }).catch(() => undefined);
+  await waitFor(() => asked().length > 0, "its start");
+  asking.abort();
+  await answer;
   await control(running, "/v1/shutdown", "POST");
   expect(await running.proc.exited).toBe(0);
-  await looking;
   expect(asked().filter(({ pid }) => alive(pid))).toEqual([]);
 });
