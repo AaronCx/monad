@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { writeAppConfig } from "@aaroncx/engine";
 import type { DaemonInfo } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -10,6 +11,8 @@ import { bunIsTooOld, OLDEST_BUN } from "../src/bun-version.ts";
 import { bootDaemon, control, DAEMON_MAIN, type TestDaemon, waitFor } from "./helpers.ts";
 
 /** The Bun that monadd runs on: anybody who reaches a listener can hang 1.3.10 (decision record 0014). */
+
+const CHECK_BUN = fileURLToPath(new URL("../src/check-bun.ts", import.meta.url));
 
 let home: string;
 let daemon: TestDaemon | undefined;
@@ -106,4 +109,12 @@ test("monadd does not start on an older Bun, and says what to do", async () => {
   expect(readdirSync(home)).toEqual([]);
   expect(await runOn("1.3.10", DAEMON_MAIN, "--version")).toEqual({ exitCode: 0, stderr: "" });
   expect(await runOn("1.3.10", DAEMON_MAIN, "--help")).toEqual({ exitCode: 0, stderr: "" });
+}, 60_000);
+
+test("monad is not built with an older Bun", async () => {
+  expect(await runOn("1.3.10", CHECK_BUN)).toEqual({
+    exitCode: 1,
+    stderr: `monad is not built with Bun 1.3.10 (${process.execPath}): the HTTP server of a Bun older than ${OLDEST_BUN} is not safe to use, so install Bun ${OLDEST_BUN} or later, put it first on your PATH, and start the build with it.\n`,
+  });
+  expect(await runOn(OLDEST_BUN, CHECK_BUN)).toEqual({ exitCode: 0, stderr: "" });
 }, 60_000);
