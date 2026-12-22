@@ -1467,7 +1467,8 @@ points to `monad device list` first.
 
 A question about the pairing that gets no answer, because monadd took longer than ten seconds or the connection broke,
 says nothing about it: the pairing goes on, and the phone can finish it. So `monad device pair` says that monadd does not
-answer, and asks again until the five minutes are over. Only then it says that they are, and points to
+answer, and asks again until the five minutes are over. (While the question for the six digits is open it asks again
+without saying so: the line would run into what the person types.) Only then it says that they are, and points to
 `monad device list` first if a phone had asked. When the answer to the six digits is lost, it asks how the pairing
 stands and does not send them again by itself, which could cost a second try. If they had fitted, the four are lost with
 that answer, so it cancels the pairing.

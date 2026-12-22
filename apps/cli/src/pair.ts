@@ -192,7 +192,7 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
         }
       } else if (isOver(answer, pairing)) {
         return answer;
-      } else if (!toldOfSilence) {
+      } else if (!toldOfSilence && !stop.signal.aborted) {
         toldOfSilence = true;
         say(
           `monadd does not answer about the pairing: ${answer.error}. The pairing may go on all the same, so this asks again until ${clock(pairing.expiresAt)}. Ctrl-C cancels it.`,

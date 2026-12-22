@@ -658,6 +658,75 @@ describe("monad device pair's endings", () => {
     expect(fitting.out).toContain(`Cancelled: the code no longer works. ${PHONE_NOTE}`);
   });
 
+  test("digits without an answer behind a wrong entry: the try that was gone before does not count again", async () => {
+    const two: PairingStatus = { ...requested, digitsLeft: 2 };
+    const sent: string[] = [];
+    const control: PairingControl = {
+      ...scripted([requested]),
+      pairing: async () => ({ ok: true, status: sent.length === 0 ? requested : two }),
+      confirm: async (_id, digits) => {
+        sent.push(digits);
+        if (sent.length === 1) {
+          return { ok: false, status: 400, code: "wrong_digits", error: "no", pairing: two };
+        }
+        if (sent.length === 2) {
+          throw silence;
+        }
+        return { ok: false, status: 404, code: "unknown_pairing", error: "no" };
+      },
+    };
+    const { out } = await runScripted(control, ["111111", "222222", "333333"]);
+    expect(sent).toEqual(["111111", "222222", "333333"]);
+    expect(out.split("Those are not the digits your phone shows.").length - 1).toBe(1);
+    expect(out).toContain("monadd did not take the digits: The operation timed out. Type them again.");
+  });
+
+  /**
+   * Ctrl-C while the command waits for a read that then gets no answer. With `confirm` that is the first read behind
+   * the digits, without it the second read of all.
+   */
+  async function interrupted(status: PairingStatus, confirm?: () => Promise<Confirmation>) {
+    const terminal = new FakeTerminal({ interactive: false, answers: ["123456"] });
+    const script = scripted([status]);
+    let quiet = false;
+    let cancels = 0;
+    const control: PairingControl = {
+      ...script,
+      pairing: async (id) => {
+        if (quiet) {
+          terminal.pressCtrlC();
+          throw silence;
+        }
+        quiet = confirm === undefined;
+        return script.pairing(id);
+      },
+      confirm: async (id, digits) => {
+        quiet = true;
+        return confirm ? confirm() : script.confirm(id, digits);
+      },
+      cancel: async (id) => {
+        cancels += 1;
+        return script.cancel(id);
+      },
+    };
+    const code = await pairDevice({ control, terminal, pollMs: 5 });
+    return { code, cancels, out: terminal.output };
+  }
+
+  test("Ctrl-C while nobody says what the digits did cancels the pairing", async () => {
+    const { code, cancels, out } = await interrupted(requested, () => Promise.reject(silence));
+    expect({ code, cancels }).toEqual({ code: PAIR_CANCELLED, cancels: 1 });
+    expect(out).toContain(`Cancelled: the code no longer works. ${PHONE_NOTE}`);
+  });
+
+  test("Ctrl-C during a read that then gets no answer: it does not say that it asks again", async () => {
+    for (const { code, cancels, out } of [await interrupted(base), await interrupted(requested, async () => fitted)]) {
+      expect({ code, cancels }).toEqual({ code: PAIR_CANCELLED, cancels: 1 });
+      expect(out).toContain("Cancelled: the code no longer works.");
+      expect(out).not.toContain("monadd does not answer about the pairing");
+    }
+  });
+
   test("digits that monadd takes only after it was asked about them: they are not lost on the person", async () => {
     // It answered the read first, then took the digits.
     const control = { ...scripted([requested, requested, requested, confirmed]), confirm: () => Promise.reject(silence) };
