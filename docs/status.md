@@ -46,7 +46,7 @@ Measured on the development Mac, one test file at a time, beside other work.
 | `bun run lint` | ok, 428 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
 | every test file of `packages/protocol`, `packages/backends`, `apps/cli` and `apps/daemon` but `e2e`, on Bun 1.3.10 and on 1.3.14 | on each 1,782 pass, 3 skip, 0 fail (86 files) |
-| the same with `packages/engine`, after the change of the model below: every test file of the five packages but `e2e`, on 1.3.10 and on 1.3.14 | on each 2,558 pass, 13 skip, 0 fail (138 files) |
+| the same with `packages/engine`, after the change of the model below: every test file of the five packages but `e2e`, on 1.3.10 and on 1.3.14 | on each 2,571 pass, 13 skip, 0 fail (138 files), measured after the fixes of the review |
 | 17 mutations of the guards (a detail for the phone, an unknown word as ready, a program that outlives monadd, a hosted model behind the local server, and so on) | 16 caught at first; for the other one, a hung program that outlives monadd, the test was made harder, and catches it |
 
 `e2e` is left out because it runs on a real login. `packages/engine` did not change for the list.
@@ -89,10 +89,11 @@ rules, and record 0011 what it means for monad's own loop.
 
 | Command | Result |
 |---|---|
-| `bun run lint` | ok, 432 files |
+| `bun run lint` | ok, 433 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
 | every test file but `e2e`, on both Bun versions | in the table above |
 | 21 mutations (another provider's models offered, a turn that takes a model chosen after it began, a refused message behind the queue, an effort that stays in the vendor, and so on) | 20 caught at first; for the other one, outputs that stay shortened for a larger model, a test was added, and catches it |
+| two readers who had not built it, over both parts | 10 findings, two of them the same one, all settled: a test for each that was not about the text alone. 6 more mutations, of the first look, the efforts, the lists, a model that cannot run and a second monadd, all caught |
 
 ### What landed
 
