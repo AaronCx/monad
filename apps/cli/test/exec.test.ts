@@ -7,6 +7,7 @@ import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.t
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 // A killed command left a zombie in a container with no init, which process.kill(pid, 0) takes for alive.
 import { alive } from "../../../packages/backends/test/native/helpers.ts";
+import { STEP_RULE } from "../../../packages/backends/src/native/history.ts";
 
 /** monad exec as a benchmark harness runs it: a child process, stdout piped, a fake OpenAI-compatible server. */
 
@@ -136,6 +137,16 @@ test("with the sandbox a write runs unasked, and the summary is the last line an
     "/t/trial-1/v1/chat/completions",
   ]);
   expect(existsSync(where.home)).toBe(false);
+}, 30_000);
+
+test("the model gets the step rule after the instruction, and the transcript does not show it", async () => {
+  const before = fake.requests.length;
+  const run = await exec(["--backend", fake.backend, "read it"], place());
+  const users = fake.requests.slice(before).map(({ messages }) => messages.filter(({ role }) => role === "user"));
+  const instruction = { role: "user", content: `read it\n\n${STEP_RULE}` } as const;
+  expect(users).toEqual([[instruction], [instruction]]);
+  expect(run.code).toBe(0);
+  expect(run.stdout + run.stderr).not.toContain(STEP_RULE.slice(0, 30));
 }, 30_000);
 
 test("without the sandbox a write is asked about, and with no one to answer it does not run", async () => {

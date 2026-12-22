@@ -5,6 +5,7 @@ import type { RequestPermissionRequest, RequestPermissionResponse } from "@agent
 import type { EventRecord } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { TURN_ENDED } from "../../src/native/acp.ts";
+import { STEP_RULE } from "../../src/native/history.ts";
 import type { TurnStats } from "../../src/native/index.ts";
 import { alive, SECRET, until } from "./helpers.ts";
 import {
@@ -32,6 +33,8 @@ const DENIED = "Permission denied; the call did not run. Do not retry it unchang
 const write = (path: string, content = "x", id?: string) => call("write_file", { path, content }, id);
 /** The messages of a request, without the system prompt. */
 const sent = (request: Request | undefined) => (request?.prompt ?? []).filter(({ role }) => role !== "system");
+/** A prompt as a request holds it. */
+const prompted = (text: string) => ({ role: "user", content: [{ type: "text", text: `${text}\n\n${STEP_RULE}` }] });
 const limits = (config: Partial<NonNullable<NonNullable<Setup["options"]>["limits"]>>): Setup => ({
   options: { limits: config },
 });
@@ -114,7 +117,7 @@ describe("a turn", () => {
     expect(announced.toolCallId).toMatch(/^call_[0-9a-f]{32}$/);
     const { toolCallId } = announced;
     expect(sent(run.model.doStreamCalls[1])).toMatchObject([
-      { role: "user", content: [{ type: "text", text: "what does a.txt say?" }] },
+      prompted("what does a.txt say?"),
       {
         role: "assistant",
         content: [
@@ -428,7 +431,7 @@ describe("cancel", () => {
       { role: "user" },
       { role: "assistant", content: [{ text: "partial" }, { toolName: "write_file" }] },
       { role: "tool", content: [{ output: { type: "error-text", value: TURN_ENDED } }] },
-      { role: "user", content: [{ text: "more" }] },
+      prompted("more"),
     ]);
   });
 
@@ -882,7 +885,7 @@ describe("the conversation across turns and restarts", () => {
     expect(live.slice(0, last.length)).toEqual(last);
     expect(live.slice(last.length)).toMatchObject([
       { role: "assistant", content: [{ type: "text", text: "All done." }] },
-      { role: "user", content: [{ type: "text", text: "second prompt" }] },
+      prompted("second prompt"),
     ]);
     const next = await restart(run, [[...say("third"), finish()]]);
     await next.prompt("third prompt");
@@ -890,9 +893,41 @@ describe("the conversation across turns and restarts", () => {
     expect(rebuilt.slice(0, live.length)).toEqual(live);
     expect(rebuilt.slice(live.length)).toMatchObject([
       { role: "assistant", content: [{ text: "second" }] },
-      { role: "user", content: [{ text: "third prompt" }] },
+      prompted("third prompt"),
     ]);
     expect(next.model.doStreamCalls[0]?.prompt[0]).toEqual(run.model.doStreamCalls[0]?.prompt[0] as never);
+  });
+
+  test("the step rule stands once after each prompt, in the same bytes after a restart, and in no log", async () => {
+    const run = await session([...steps(), [...say("second"), finish()]]);
+    await run.prompt("first prompt");
+    await run.prompt("second prompt");
+    const requests = run.model.doStreamCalls;
+    const next = await restart(run, [[...say("third"), finish()]]);
+    await next.prompt("third prompt");
+    const rebuilt = next.model.doStreamCalls[0];
+    // Each request starts with all of the one before it, the first one after the restart too.
+    for (const [at, request] of requests.entries()) {
+      const later = JSON.stringify(sent(requests[at + 1] ?? rebuilt));
+      expect(later).toStartWith(JSON.stringify(sent(request)).slice(0, -1));
+    }
+    const rules = (value: unknown) => JSON.stringify(value).split(STEP_RULE).length - 1;
+    expect(requests.map(({ prompt }) => rules(prompt))).toEqual([1, 1, 1, 1, 1, 2]);
+    const asked = ["first prompt", "second prompt", "third prompt"].map(prompted);
+    expect(sent(rebuilt).filter(({ role }) => role === "user")).toMatchObject(asked);
+    expect(rules(rebuilt?.prompt)).toBe(3); // So no system prompt and no result has it.
+    expect(rules([run.log(), run.client.events])).toBe(0);
+  });
+
+  test("messages that waited in the queue have the step rule once each", async () => {
+    const run = await session([[...say("a"), finish()], [...say("b"), finish()], [...say("c"), finish()]]);
+    const texts = ["one", "two", "three"];
+    const states = texts.map((text) => run.manager.submit(run.id, { promptId: text, text, deviceId: "phone" }).state);
+    expect(states).toEqual(["started", "queued", "queued"]);
+    await until(() => shape(run.log()).filter((kind) => kind === "turn_ended").length === 3, "the queue is empty");
+    const last = sent(run.model.doStreamCalls[2]).filter(({ role }) => role === "user");
+    expect(last).toMatchObject(texts.map(prompted));
+    expect(JSON.stringify(run.log())).not.toContain(STEP_RULE);
   });
 
   test("the model learns that what it left running is gone after a restart", async () => {
@@ -923,7 +958,7 @@ describe("the conversation across turns and restarts", () => {
       { role: "user" },
       { role: "assistant" },
       { role: "tool", content: [{ output: { type: "error-text", value: "The call did not complete." } }] },
-      { role: "user", content: [{ text: "go on" }] },
+      prompted("go on"),
     ]);
     expect(errors(run.log())).toEqual(["1 stored events could not be read; the model does not see them"]);
   });
