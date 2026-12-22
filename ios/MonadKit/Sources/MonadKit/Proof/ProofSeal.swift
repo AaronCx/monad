@@ -87,7 +87,8 @@ extension SealedRequest {
     /// has the headers looks that each was there once and that there was no `Content-Encoding`.
     func check(status: Int, door: String, answerNumber: String, proof: String, sentBody: Data) -> CheckedAnswer {
         let answer = AnswerFields(deviceId: fields.deviceId, door: door, number: fields.number, answerNumber: answerNumber, status: status)
-        guard let sealText = answer.sealText, ProofSignature.fits(proof, of: answer.proofText(sentBody: sentBody), by: signKey)
+        guard let sealText = answer.sealText, sentBody.count <= ProofLimit.sealedAnswer,
+            ProofSignature.fits(proof, of: answer.proofText(sentBody: sentBody), by: signKey)
         else { return .notProven }
         if sentBody.isEmpty {
             // Whoever has the code of a pairing has its id, and only the seal says which phone an answer is for. So there each has one.

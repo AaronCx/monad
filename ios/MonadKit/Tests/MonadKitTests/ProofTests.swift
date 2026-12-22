@@ -1083,6 +1083,10 @@ extension StreamSealer {
         let made = try #require(computer.answer(answer, body: most, to: exchange))
         #expect(made.sentBody.count == ProofLimit.sealedAnswer && request.check(answer, made) == .body(most, door: door))
         #expect(computer.answer(answer, body: most + [0], to: exchange) == nil)
+        // Signed and sealed all the same it has a byte too many.
+        let over = try #require(exchange.keys(answer.sealText)?.seal(most + [0], at: 0))
+        let proof = try #require(answer.proofText(sentBody: over).flatMap(computer.sign))
+        #expect(over.count == ProofLimit.sealedAnswer + 1 && request.check(answer, (over, proof)) == .notProven)
     }
 
     /// The reader of large events takes exactly what the other one takes.
