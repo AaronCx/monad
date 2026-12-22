@@ -1008,6 +1008,7 @@ private struct SlowKey: DeviceKey {
     }
 
     private static let perhaps = "Tidy up: This was answered already, perhaps by your first try. Check the conversation."
+    private static let gone = "Tidy up: this question does not wait any more. Your first try may have counted. Check the conversation."
 
     /// The computer took the first yes, and the phone never heard of it. The second one must not say that it did not count.
     @Test(arguments: ["this", "Duo"]) func aSecondYesAfterALostReply(by: String) async throws {
@@ -1107,6 +1108,58 @@ private struct SlowKey: DeviceKey {
         _ = await machine.answer(question, yes: true)
         if !news { await machine.refresh() }
         try await eventually("gone") { app.questions.isEmpty }
+        #expect(await machine.answer(question, yes: true) == nil)
+        // A list does not say why a question is not in it: the agent can have taken it back as well.
+        #expect(app.notice == (news ? Self.perhaps : Self.gone))
+        await app.end()
+    }
+
+    private static let takenBack = "Tidy up: the agent took this question back or stopped, so"
+
+    /// Nobody was faster: the agent does not want to know any more. The news say so, or only the receipt does.
+    @Test(arguments: [true, false]) func aQuestionThatTheAgentTookBack(news: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        if !news { await between.keep("question-settled") }
+        await studio.agentTakesBack(question.question.key)
+        if news { try await eventually("gone") { app.questions.isEmpty } }
+        #expect(await machine.answer(question, yes: false, note: "use the other folder") == nil)
+        #expect(app.notice == "\(Self.takenBack) your no and your note did not count.")
+        #expect(app.questions.isEmpty)
+        // Once more on another screen that still shows it.
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == "\(Self.takenBack) \(news ? "your yes did not count." : "none of your answers counted.")")
+        await app.end()
+    }
+
+    /// Nobody knew how far the first try came. That nobody answered says it: it did not count.
+    @Test func aSecondTryAfterTheAgentTookItBack() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.next("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(502, Between.html))
+        _ = await machine.answer(question, yes: true)
+        await studio.agentTakesBack(question.question.key)
+        try await eventually("gone") { app.questions.isEmpty }
+        #expect(await machine.answer(question, yes: false, note: "wait") == nil)
+        #expect(app.notice == "\(Self.takenBack) none of your answers counted. Your note was not sent.")
+        await app.end()
+    }
+
+    /// The list that is on its way still has the question, and the phone knows better. It also knows that somebody answered.
+    @Test func anAnswerWhileEverythingIsReadAnew() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.keep("question-settled")
+        await studio.hold("/permissions")
+        async let refreshed: Void = machine.refresh()
+        try await eventually("it is asked") { await studio.isHolding }
+        #expect(await machine.answer(question, yes: true) == nil && app.questions.isEmpty)
+        await studio.letGo()
+        await refreshed
+        #expect(app.questions.isEmpty && app.notice == nil)
         #expect(await machine.answer(question, yes: true) == nil)
         #expect(app.notice == Self.perhaps)
         await app.end()

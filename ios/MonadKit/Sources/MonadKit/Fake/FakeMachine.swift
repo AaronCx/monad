@@ -36,6 +36,8 @@ public actor FakeMachine: Transport {
     private var talks: [String: Talk] = [:]
     private var order: [String] = []
     private var questions: [Question] = []
+    /// Who settled those that are over, and with which device. Nobody did when the agent took one back.
+    private var settled: [String: (by: String?, device: String?)] = [:]
     private var answers: [String: CheckedContinuation<Bool, Never>] = [:]
     private var turns: [String: Task<Void, Never>] = [:]
     private var queued: [String: [Waiting]] = [:]
@@ -230,7 +232,10 @@ public actor FakeMachine: Transport {
     public func open() -> [Question] { questions }
 
     /// Someone at the computer answers.
-    public func answerAtTheComputer(_ key: String, yes: Bool) { settle(key, yes: yes, by: "human") }
+    public func answerAtTheComputer(_ key: String, yes: Bool) { settle(key, yes: yes, by: "computer") }
+
+    /// The agent does not want to know any more, or it stopped: nobody answers.
+    public func agentTakesBack(_ key: String) { settle(key, yes: nil, by: nil) }
 
     /// Has the agent work on a message now, as if it came from the computer.
     public func work(on text: String, in session: String) { start(NewPrompt(text: text), in: session) }
@@ -473,7 +478,10 @@ public actor FakeMachine: Transport {
                 )
             case ("POST", "permissions", 4):
                 return signed {
-                    guard let question = questions.first(where: { $0.key == path[3] && $0.sessionId == id }) else { return (200, ["accepted": false, "by": "computer"]) }
+                    guard let question = questions.first(where: { $0.key == path[3] && $0.sessionId == id }) else {
+                        guard let last = settled[path[3]] else { return (410, Self.refusal("question_gone", "This question does not wait for an answer any more.")) }
+                        return (200, ["accepted": false, "by": last.device == device ? "this" : last.by.map(JSONValue.string) ?? .null])
+                    }
                     guard body["cardSha256"]?.string == SHA256.hex(Data(question.card.utf8)), let card = try? question.readCard(),
                         let choice = card.choices.first(where: { $0.id == body["choiceId"]?.string })
                     else { return (409, Self.refusal("card_changed", "The question is another one by now.")) }
@@ -658,7 +666,7 @@ public actor FakeMachine: Transport {
     private func cancel(_ session: String) {
         if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) }
         turns[session]?.cancel()
-        for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: "human") }
+        for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: "computer") }
     }
 
     private func update(_ update: [String: JSONValue], _ session: String) { append(.update, ["update": .object(update)], to: session) }
@@ -723,16 +731,19 @@ public actor FakeMachine: Transport {
         }
     }
 
-    private func settle(_ key: String, yes: Bool?, by: String, device: String? = nil) {
+    private func settle(_ key: String, yes: Bool?, by: String?, device: String? = nil) {
         guard let index = questions.firstIndex(where: { $0.key == key }) else { return }
         let question = questions.remove(at: index)
+        settled[key] = (by, device)
         let outcome: JSONValue = yes.map { ["outcome": "selected", "optionId": $0 ? "y" : "n"] } ?? ["outcome": "cancelled"]
-        var answer: [String: JSONValue] = ["outcome": outcome, "toolCallId": .string(key), "by": .string(by), "requestSeq": .integer(question.seq)]
+        // The log has other words for it than the news.
+        let name = by.map { $0 == "computer" ? "human" : $0 } ?? "agent"
+        var answer: [String: JSONValue] = ["outcome": outcome, "toolCallId": .string(key), "by": .string(name), "requestSeq": .integer(question.seq)]
         if namesDevices, let device { answer["deviceId"] = .string(device) }
         append(.permissionResolved, .object(answer), to: question.sessionId)
         talks[question.sessionId]?.summary.state = .running
         talks[question.sessionId]?.summary.openQuestions = 0
-        for out in watchers.values { out.yield(frame("question-settled", ["key": .string(key), "by": .string(by)])) }
+        for out in watchers.values { out.yield(frame("question-settled", ["key": .string(key), "by": by.map(JSONValue.string) ?? .null])) }
         announce(question.sessionId)
         answers.removeValue(forKey: key)?.resume(returning: yes == true)
     }

@@ -233,7 +233,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             if stillPaired?() == false { return .unpaired }
             // The answer itself may settle the question before its receipt arrives.
             if sending, stillPending?() == false {
-                return .refused(status: 0, code: "card_changed", message: "This question changed or was answered already.")
+                return .refused(status: 0, code: "card_changed", message: "This question changed or does not wait any more.")
             }
             if sending, stillReviewed?() == false { return .unsigned("Review the outgoing message again.") }
             return nil

@@ -373,7 +373,7 @@ public struct Answer: Codable, Hashable, Sendable {
 public struct AnswerReceipt: Codable, Hashable, Sendable {
     /// False when someone else was first.
     public var accepted: Bool
-    /// Who answered: "this", or the name of another device, or "computer".
+    /// Who answered: "this", or the name of another device, or "computer". Nil when nobody did.
     public var by: String?
 }
 

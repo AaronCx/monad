@@ -461,6 +461,7 @@ public final class MachineModel: Identifiable {
 
     // MARK: Questions
 
+    /// `by` as the computer said it. Nil when nobody answered.
     @ObservationIgnored private var lastSettlement: (id: QuestionItem.ID, by: String?)?
     @ObservationIgnored private var outstandingAnswers = 0
     /// What was answered from here, unless it is known that the answer did not arrive. The computer can have taken it.
@@ -490,10 +491,12 @@ public final class MachineModel: Identifiable {
 
     private func pending(_ item: QuestionItem) -> Bool { reach.isHopeful && isOpen(item) }
 
-    private func settle(_ item: QuestionItem) {
+    /// The receipt says it, and the news of it can still be on their way.
+    private func settle(_ item: QuestionItem, by: String?) {
         guard pending(item) else { return }
-        if refreshing != nil { meanwhile.append(.questionSettled(key: item.question.key, by: nil)) }
-        questions.removeAll { identity($0) == item.id }
+        let event = MachineEvent.questionSettled(key: item.question.key, by: by)
+        if refreshing != nil { meanwhile.append(event) }
+        apply(event)
     }
 
     /// Says yes or no to what is on the card. Nil when it went through, or when nothing of the question is left and `notice`
@@ -508,17 +511,22 @@ public final class MachineModel: Identifiable {
         /// Whoever reads that nothing was sent would not look whether the earlier try was taken.
         let notThisTry = "This try\(note == nil ? " was" : " and its note were") not sent, but an earlier one may have arrived. Check the conversation."
         let noteInDoubt = note == nil ? "" : " Your note may not have arrived."
-        func alreadyAnswered(by: String?) -> String {
+        /// `by` as the computer said it.
+        func settled(by: String?) -> String {
+            let didNotCount = "so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
+            guard let by else {
+                let why = "\(item.session): the agent took this question back or stopped,"
+                return isRetry ? "\(why) so none of your answers counted.\(note == nil ? "" : " Your note was not sent.")" : "\(why) \(didNotCount)"
+            }
             // Another phone can have the same name, so the name of this one means something only when it did try.
-            if by == "this" || isRetry && (by == nil || by == DeviceName.clean(environment.phoneName)) {
+            if by == "this" || isRetry && by == DeviceName.clean(environment.phoneName) {
                 return "\(item.session): This was answered already, perhaps by your first try. Check the conversation.\(noteInDoubt)"
             }
-            let who = by.map { $0 == "computer" || $0 == "human" ? " on \(name)" : " by \($0)" } ?? ""
-            if isRetry {
-                return "\(item.session): this was answered already\(who). Your first try may not have counted. Check the conversation.\(noteInDoubt)"
-            }
-            return "\(item.session): this was answered already\(who), so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
+            let who = "\(item.session): this was answered already \(by == "computer" || by == "human" ? "on \(name)" : "by \(by)")"
+            return isRetry ? "\(who). Your first try may not have counted. Check the conversation.\(noteInDoubt)" : "\(who), \(didNotCount)"
         }
+        /// It is gone, and nobody said why: the first try can have done it, or somebody else, or the agent took it back.
+        let goneAfterATry = "\(item.session): this question does not wait any more. Your first try may have counted. Check the conversation.\(noteInDoubt)"
         /// The question still waits, and only its computer is not there.
         func notSent() -> String {
             let why = if case .off(_, let failure) = reach { failure } else { lastFailure ?? .unreachable("") }
@@ -531,13 +539,13 @@ public final class MachineModel: Identifiable {
             return notice
         }
         guard isOpen(item) else {
-            if lastSettlement?.id == item.id {
-                notice = alreadyAnswered(by: lastSettlement?.by)
+            if let lastSettlement, lastSettlement.id == item.id {
+                notice = settled(by: lastSettlement.by)
             } else if isRetry, !questions.contains(where: { $0.key == item.question.key }) {
-                // Everything was read anew since, and it was gone without a word of who answered.
-                notice = alreadyAnswered(by: nil)
+                // Everything was read anew since, and it was not there.
+                notice = goneAfterATry
             } else {
-                notice = unsent("\(item.session): this changed or was answered already on \(name). Check the current question.")
+                notice = unsent("\(item.session): this question changed or does not wait any more on \(name). Check the current question.")
             }
             return nil
         }
@@ -557,9 +565,9 @@ public final class MachineModel: Identifiable {
                 self?.pending(item) == true
             }
             guard item.id.pairing == accessGeneration else { return nil }
-            settle(item)
+            settle(item, by: receipt.by)
             if receipt.accepted { return nil }
-            notice = alreadyAnswered(by: receipt.by)
+            notice = settled(by: receipt.by)
             return nil
         } catch {
             if !isRetry, !Self.mayHaveArrived(error) { tried.remove(item.id) }
@@ -569,8 +577,8 @@ public final class MachineModel: Identifiable {
                 return nil
             }
             // Someone may have answered meanwhile, and then the question is another one or gone.
-            if case .refused(_, "card_changed", _) = error, lastSettlement?.id == item.id {
-                notice = alreadyAnswered(by: lastSettlement?.by)
+            if case .refused(_, "card_changed", _) = error, let lastSettlement, lastSettlement.id == item.id {
+                notice = settled(by: lastSettlement.by)
                 return nil
             }
             // Refused by this phone while the question is as it was: the connection went while the person confirmed.
