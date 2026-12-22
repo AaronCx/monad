@@ -64,6 +64,8 @@ const CLAUDE_CALLS: Array<[name: string, input: Record<string, unknown>]> = [
   ["CronList", {}],
   ["ScheduleWakeup", { delaySeconds: 60, reason: "a", prompt: "b" }],
   ["RemoteTrigger", { action: "list" }],
+  ["DesignSync", { method: "list_projects" }],
+  ["LSP", { operation: "hover", filePath: FILE, line: 1, character: 1 }],
   ["Projects", { method: "list" }],
   ["Artifact", { file_path: FILE, description: "a" }],
   ["PushNotification", { message: "a", status: "proactive" }],

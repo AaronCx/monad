@@ -104,6 +104,8 @@ export interface Turn {
   results: string[];
   /** The name of every tool the model was offered. */
   offered: Set<string>;
+  /** The vendor's id of the session, to load it again. */
+  sessionId: string;
 }
 
 export async function vendorTurn(
@@ -115,9 +117,11 @@ export async function vendorTurn(
     /** "never" leaves a question open until the vendor takes it back. */
     answer?: "yes" | "no" | "never";
     lateMs?: number;
-    env?: Record<string, string>;
+    env?: Record<string, string | undefined>;
+    /** Loads this session of an earlier turn in place of a new one. */
+    load?: string;
     /** Changes the options, for a test that shows what one of them is for. */
-    without?: (settings: Record<string, unknown>) => void;
+    without?: (settings: Record<string, unknown>, options: Record<string, unknown>) => void;
     /** Waits for this after the turn, for work that goes on behind it. */
     until?: () => boolean;
   },
@@ -125,8 +129,9 @@ export async function vendorTurn(
   const { answer = "no", lateMs = LATE_MS } = turn;
   const api = fakeModelApi(turn.calls);
   const meta = vendorSessionMeta(session) as { claudeCode: { options: { settings: Record<string, unknown> } } };
-  turn.without?.(meta.claudeCode.options.settings);
+  turn.without?.(meta.claudeCode.options.settings, meta.claudeCode.options);
   const asked: Asked[] = [];
+  let sessionId = turn.load;
   const backend = await AcpClientBackend.start({
     command: [process.execPath, resolveClaudeAgentBin()],
     cwd: place.cwd,
@@ -137,7 +142,9 @@ export async function vendorTurn(
     hooks: {
       onUpdate() {},
       onError() {},
-      setAgentSessionId() {},
+      setAgentSessionId(id) {
+        sessionId = id;
+      },
       onVendorModeChange() {},
       replayLog: () => [],
       async requestPermission(request, signal) {
@@ -157,7 +164,7 @@ export async function vendorTurn(
     },
   });
   try {
-    await backend.newSession();
+    await (turn.load === undefined ? backend.newSession() : backend.loadSession(turn.load));
     await backend.setSessionMode(session.mode);
     await backend.prompt({ sessionId: "vendor-turn", prompt: [{ type: "text", text: turn.prompt ?? "go" }] });
     while (turn.until?.() === false) {
@@ -167,5 +174,5 @@ export async function vendorTurn(
     await closeVendor(place.home, () => backend.close());
     api.stop();
   }
-  return { asked, results: api.results, offered: api.offered };
+  return { asked, results: api.results, offered: api.offered, sessionId: sessionId as string };
 }

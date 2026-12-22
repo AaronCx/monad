@@ -205,6 +205,13 @@ export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolea
  *   rules can let a command run that monad never hears of.
  * - ReadMcpResourceTool calls a foreign MCP server, which `mcp__*` does not
  *   cover. ReadMcpResourceDirTool, its sibling, is offered but not yet enabled.
+ * - RemoteTrigger and DesignSync, offered to a user who is logged in, reach the
+ *   vendor's cloud, where a trigger starts an agent; only their calls that
+ *   change something ask by themselves.
+ *
+ * The rest is a precaution: LSP, which starts a language server and is offered
+ * only where a plugin has one (vendorSessionMeta keeps plugins out), and, never
+ * offered in a test, what goes by its name into the vendor's cloud.
  *
  * packages/backends/test/vendor-asks.test.ts says of every other tool why it
  * need not ask, and fails for one that is new.
@@ -226,6 +233,15 @@ export const VENDOR_ASKS: readonly string[] = [
   "ReadMcpResourceTool",
   "ReadMcpResourceDirTool",
   "mcp__*",
+  "RemoteTrigger",
+  "DesignSync",
+  "LSP",
+  "Artifact",
+  "ClaudeDesign",
+  "Projects",
+  "SendFeedback",
+  "SendUserFile",
+  "ShareOnboardingGuide",
 ];
 
 /**
@@ -274,19 +290,28 @@ export const VENDOR_ASKS: readonly string[] = [
  *   still gets vendorGitEnv.
  * - For the same sessions, `disallowedTools: UNTRUSTED_DISALLOWED_TOOLS`,
  *   which the adapter adds to its own list (createSession).
- * - In every mode but review, three settings that make the vendor ask before
- *   it acts (decision record 0007). They are flag-tier, above the user's and
- *   the project's files, so nothing there takes them back, and each closes
- *   what the others leave open: `permissions.ask` (VENDOR_ASKS);
+ * - In every mode but review, settings that make the vendor ask before it acts
+ *   (decision record 0007). They are flag-tier, above the user's and the
+ *   project's files, so nothing there takes them back, and each closes what
+ *   the others leave open: `permissions.ask` (VENDOR_ASKS);
  *   `sandbox.autoAllowBashIfSandboxed: false`, because the user's sandbox lets
  *   its commands run past an ask rule; `disableAllHooks`, because a
  *   PermissionRequest hook says yes to the vendor while monad's question is
  *   still open, and a plugin's own module before there is one. The cost: none
  *   of the user's own hooks run in these sessions, nor does `/goal`, which is
  *   built on them. The adapter's own callbacks still do. Only the settings an
- *   administrator manages stand above this tier. A review has none of the
- *   three: its policy refuses every command that asks, so it would lose the
- *   ones that only look.
+ *   administrator manages stand above this tier. A review has none of these:
+ *   its policy refuses every command that asks, so it would lose the ones that
+ *   only look.
+ * - In the same modes, no plugin. One can bring a language server, which the
+ *   vendor starts after an edit with no word to monad, and which can run code
+ *   of the repository (TypeScript's runs the `tsserver.js` it finds there). No
+ *   rule and no switch for the tool stops that. `managedSettings` is the tier
+ *   of an administrator, and an empty list of known marketplaces there keeps
+ *   out every plugin, those in a skills folder too; CLAUDE_CODE_PLUGIN_DIRS is
+ *   the one way past it. The vendor drops `managedSettings` where a real
+ *   administrator has settings on the machine. The cost: no skill, command,
+ *   agent or MCP server of a plugin.
  */
 export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
   const settings: Record<string, unknown> = {
@@ -305,6 +330,8 @@ export function vendorSessionMeta(session: VendorSessionTraits): Record<string, 
     settings.permissions = { ask: [...VENDOR_ASKS] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     settings.disableAllHooks = true;
+    settings.env = { CLAUDE_CODE_PLUGIN_DIRS: "" };
+    options.managedSettings = { strictKnownMarketplaces: [] };
   }
   if (!vendorMayLoadProjectConfig(session)) {
     options.settingSources = ["user"];

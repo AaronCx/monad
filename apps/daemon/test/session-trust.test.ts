@@ -38,13 +38,16 @@ const SETTINGS = {
   permissions: { ask: [...VENDOR_ASKS] },
   sandbox: { autoAllowBashIfSandboxed: false },
   disableAllHooks: true,
+  env: { CLAUDE_CODE_PLUGIN_DIRS: "" },
 };
+const managedSettings = { strictKnownMarketplaces: [] };
 
 /** The options a plain interactive session in the user's own directory gets. */
 const USER_CONFIG_META = {
   claudeCode: {
     options: {
       settings: SETTINGS,
+      managedSettings,
       allowDangerouslySkipPermissions: false,
     },
   },
@@ -58,6 +61,7 @@ const UNTRUSTED_META = {
   claudeCode: {
     options: {
       settings: { ...SETTINGS, includeGitInstructions: false },
+      managedSettings,
       allowDangerouslySkipPermissions: false,
       disallowedTools: ["Agent", "EnterWorktree", "Workflow"],
       settingSources: ["user"],

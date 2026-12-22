@@ -60,37 +60,52 @@ const ASKING = {
       "ReadMcpResourceTool",
       "ReadMcpResourceDirTool",
       "mcp__*",
+      "RemoteTrigger",
+      "DesignSync",
+      "LSP",
+      "Artifact",
+      "ClaudeDesign",
+      "Projects",
+      "SendFeedback",
+      "SendUserFile",
+      "ShareOnboardingGuide",
     ],
   },
   sandbox: { autoAllowBashIfSandboxed: false },
   disableAllHooks: true,
+  env: { CLAUDE_CODE_PLUGIN_DIRS: "" },
 };
+/** And no plugin, which could bring a program that nothing asks about. */
+const NO_PLUGINS = { managedSettings: { strictKnownMarketplaces: [] } };
 
 /** The options a session that may load its directory's config gets. */
 const USER_CONFIG_META = {
   claudeCode: {
     options: {
       settings: { ...SETTINGS, ...ASKING },
+      ...NO_PLUGINS,
       allowDangerouslySkipPermissions: false,
     },
   },
 };
+
+const USER_TIER = { settingSources: ["user"], strictMcpConfig: true };
 
 /** The options a trusted session gets otherwise: a fix, one with a PR, or one that a phone started. */
 const USER_TIER_ONLY_META = {
   claudeCode: {
     options: {
       settings: { ...SETTINGS, ...ASKING },
+      ...NO_PLUGINS,
       allowDangerouslySkipPermissions: false,
-      settingSources: ["user"],
-      strictMcpConfig: true,
+      ...USER_TIER,
     },
   },
 };
 
 /** The options of a trusted review, whose policy refuses whatever asks. */
 const REVIEW_META = {
-  claudeCode: { options: { ...USER_TIER_ONLY_META.claudeCode.options, settings: SETTINGS } },
+  claudeCode: { options: { settings: SETTINGS, allowDangerouslySkipPermissions: false, ...USER_TIER } },
 };
 
 /**
