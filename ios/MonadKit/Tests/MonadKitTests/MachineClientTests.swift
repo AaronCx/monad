@@ -931,6 +931,32 @@ final class Counter: Transport, @unchecked Sendable {
         for part in [#""kind":"execute","#, #""kind":"delete","#, #""command":" ","#] { #expect(try why(part) == "It does not say what it is about.") }
     }
 
+    /// Cards as monadd makes them. `questionCard` of apps/daemon/src/app/card.ts wrote them, in a test for bun that is not kept,
+    /// from one call of each tool that Claude's adapter 0.117.1 asks about (the list in app-card-tools.test.ts), as the adapter's
+    /// own code puts it, and of each tool of monad's own loop. The last six are made up: a delete, a move, an edit without a diff,
+    /// two that lack something, and one with 70,000 paths, which was cut.
+    @Test func whatMonaddAsksCanBeAllowedAndHasItsHeading() throws {
+        struct Made: Decodable { var name: String, card: String }
+        let headings = [
+            "Run this command?": ["Bash", "Bash 2", "PowerShell", "monad shell", "monad shell 2", "missing the tool"],
+            "Go on with this plan?": ["ExitPlanMode", "ExitPlanMode 2"],
+            "Change this file?": ["Edit", "Edit 2", "Write", "Write 2", "monad edit_file", "monad write_file", "monad write_file 2", "missing where a file leads"],
+        ]
+        let refused = [
+            "missing where a file leads": "Something is not on this card.", "missing the tool": "Something is not on this card.", "cut": "Too long to show whole.",
+        ]
+        let all = try JSONDecoder().decode([Made].self, from: fixture("question-cards"))
+        #expect(all.count == 72 && Set(all.map(\.name)).isSuperset(of: headings.values.joined()))
+        for made in all {
+            let card = try QuestionCard(reading: made.card)
+            #expect(card.heading == headings.first { $0.value.contains(made.name) }?.key ?? "Allow this?", "\(made.name)")
+            #expect(card.whyNotWhole == refused[made.name], "\(made.name)")
+            #expect((card.allowOnce != nil) == (refused[made.name] == nil) && card.reject != nil, "\(made.name)")
+            // What the heading does not say, the agent's word for it does.
+            #expect((card.aboutKind != nil) == (card.heading == "Allow this?"), "\(made.name)")
+        }
+    }
+
     /// Half of a written-out character would read as letters of the command.
     @Test func whatIsConfirmedIsNotCutWithinAnEscape() throws {
         func subject(_ command: String) throws -> String {
