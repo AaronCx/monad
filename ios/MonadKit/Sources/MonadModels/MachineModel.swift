@@ -273,6 +273,9 @@ public final class MachineModel: Identifiable {
     /// Everything anew. Who asks while that is under way gets the same.
     public func refresh() async {
         if await !readOnce() { readAgain() } else if isOn, !isStreamOpen { await tryNow() }
+        guard isStreamOpen else { return }
+        // A conversation can have been refused for good as well. The news of the computer do not wait for it.
+        for conversation in conversations.values { Task { await conversation.model?.renewFeed() } }
     }
 
     private func readOnce(again: Bool = false) async -> Bool {

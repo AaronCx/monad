@@ -533,6 +533,42 @@ actor Between: Transport {
         await app.end()
     }
 
+    /// The stream of a conversation ends for good like the one of the computer, and has to come back with the same tap.
+    @Test(arguments: [false, true], [false, true])
+    func aConversationThatWasRefusedForGoodGoesOn(theComputerToo: Bool, byPulling: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Earlier work", turns: (1...200).map { ("ask \($0)", [.say("answer \($0)")]) })
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && !talk.isEmpty && !talk.isAtStart }
+        await between.next("GET /sessions/\(session)/events", Self.refusal)
+        if theComputerToo {
+            await between.next("GET /stream", Self.refusal)
+            await studio.hangUp()
+        } else {
+            await talk.close()
+            await talk.open()
+        }
+        let words = Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio")
+        try await eventually("refused") { talk.link == .ended(words) && (theComputerToo ? isOff(machine) : machine.reach == .online) }
+        // What is older can still be read meanwhile.
+        let first = try #require(talk.items.first?.id)
+        await talk.loadOlder()
+        #expect(try #require(talk.items.first?.id) < first)
+        #expect(talk.link == .ended(words))
+
+        if byPulling { await machine.refresh() } else { await app.networkChanged() }
+        try await eventually("live again") { machine.reach == .online && talk.link == .live }
+        talk.draft = "go on"
+        await talk.send()
+        try await eventually("the message and its reply") {
+            talk.outbox.isEmpty && talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: go on"]
+        }
+        await talk.close()
+        await app.end()
+    }
+
     /// Other requests go through, but nothing would keep the phone up to date.
     @Test func aPullToRefreshIsNoConnection() async throws {
         let studio = FakeMachine(name: "Studio")

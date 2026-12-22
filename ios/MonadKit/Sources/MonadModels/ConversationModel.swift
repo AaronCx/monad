@@ -215,6 +215,14 @@ public final class ConversationModel: Identifiable {
         }
     }
 
+    /// A refusal for good ends the feed, but what caused it can be put right. The old feed stays until somebody asks again,
+    /// because older rows are read with it.
+    func renewFeed() async {
+        guard case .ended = link, machine.reach != .unpaired else { return }
+        stopFeed()
+        await resumeFeed()
+    }
+
     private func stopFeed() {
         guard let feed else { return }
         loop?.cancel()
@@ -248,6 +256,7 @@ public final class ConversationModel: Identifiable {
     func networkChanged() async {
         guard machine.reach != .unpaired else { return }
         await feed?.retryNow()
+        await renewFeed()
         await machine.find(session)
     }
 
