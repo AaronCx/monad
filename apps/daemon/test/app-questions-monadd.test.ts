@@ -285,6 +285,20 @@ describe("a question of a real session", () => {
     );
   });
 
+  test("of a background task ends when a switch of mode opens the agent again, and the session waits for nobody", async () => {
+    const [phone] = phones;
+    const id = await start(phone, "fake-agent:do-not-wait fake-agent:ask [{}]");
+    const [question] = (await waitForQuestions(phone, id)) as [Question];
+    const summary = async () => (await phone.send("GET", `/app/v1/sessions/${id}`)).json;
+    await waitFor(async () => (await log(phone, id)).some(({ kind }) => kind === "turn_ended"), "the turn's end");
+    expect(await summary()).toMatchObject({ state: "waiting_for_permission", openQuestions: 1 });
+    await master("POST", `/v1/sessions/${id}/mode`, { mode: "review" });
+    expect(await summary()).toMatchObject({ state: "idle", openQuestions: 0 });
+    // What `monad ls` reads.
+    expect((await master("GET", "/v1/sessions")).sessions.find((session: { id: string }) => session.id === id).status).toBe("idle");
+    expect((await answer(phone, question, "allow")).json.accepted).not.toBe(true);
+  });
+
   test("a turn that fails with questions open tells its client what became of each, and then that it failed", async () => {
     const [phone] = phones;
     const id = await start(phone, "hello");
