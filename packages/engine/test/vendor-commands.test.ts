@@ -12,7 +12,7 @@ test("a command that acts by itself is refused however it is written", () => {
   for (const command of [
     "/plugin", "/plugin install x", "/plugins", "/marketplace add /x", "/remote-control", "/mcp", "/mcp enable all", "/config a=b", "/settings a=b",
     " /plugin", "\n\n/plugin", "\t/plugin", "/plugin\ninstall x", "/plugin\u00a0x", "\u00a0/plugin", "\ufeff/plugin", "\u200b/plugin", "/plug\u200bin",
-    "/plugin\u200b", "/PLUGIN", "/Remote-Control", "/mcp:server:prompt", "/mcp:server:prompt x", "/server:prompt (MCP)", " /server:prompt\t(mcp) x",
+    "/plugin\u200b", "/PLUGIN", "/Remote-Control", "/mcp:server:prompt", "/mcp:server:prompt x", "/mcp__server__prompt", "/MCP__server__prompt x", "/server:prompt (MCP)", " /server:prompt\t(mcp) x",
   ]) {
     expect({ command, refused: refused(text(command)) }).toEqual({ command, refused: true });
   }

@@ -51,8 +51,9 @@ const COMMAND = /^[\s\p{C}]*\/(\S+)(\s+\(MCP\))?/iu;
  * the adapter takes a message of one block, also after white space, and Claude Code the last block, only at its start,
  * and both only in small letters. Here any block counts, a link's address too, which the adapter sends as text.
  *
- * A prompt of an MCP server (`/mcp:server:name`, which the adapter sends as `/server:name (MCP)`) is refused as well:
- * it calls a program that is not the vendor's, which a tool call would ask about.
+ * A prompt of an MCP server is refused as well: it calls a program that is not the vendor's, which a tool call would
+ * ask about. The adapter lists it as `/mcp:server:name` and sends `/server:name (MCP)`, and Claude Code also takes
+ * `/mcp__server__name`, which nothing lists.
  */
 export function refusesCommand(backend: string | undefined, prompt: readonly ContentBlock[]): boolean {
   if (parseBackendId(backend ?? "claude-acp")?.kind !== "claude-acp") {
@@ -63,6 +64,6 @@ export function refusesCommand(backend: string | undefined, prompt: readonly Con
       block.type === "text" ? block.text : block.type === "resource_link" ? block.uri : block.type === "resource" ? block.resource.uri : "";
     const [, word = "", mcpPrompt] = COMMAND.exec(text) ?? [];
     const name = word.replace(/\p{C}/gu, "").toLowerCase();
-    return REFUSED_COMMANDS.includes(name) || name.startsWith("mcp:") || mcpPrompt !== undefined;
+    return REFUSED_COMMANDS.includes(name) || /^mcp(:|__)/.test(name) || mcpPrompt !== undefined;
   });
 }
