@@ -33,6 +33,9 @@ jobs:
           have() { xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; print(any(r["platform"]=="iOS" and r["isAvailable"] and [int(x) for x in r["version"].split(".")][:2]==[27,1] for r in json.load(sys.stdin)["runtimes"]))'; }
           [[ "$(have)" == True ]] || xcodebuild -downloadPlatform iOS | tail -1
           [[ "$(have)" == True ]]
+      - name: Start the simulator
+        # A new one keeps the machine busy for minutes after it has started, and an app that is launched then times out.
+        run: xcrun simctl boot "$(scripts/sim.sh "iPhone Duo")"
       - name: Install XcodeGen 2.45.4
         working-directory: ${{ runner.temp }}
         run: |
@@ -46,6 +49,7 @@ jobs:
       - name: Try
         run: |
           set -o pipefail
+          for _ in {1..60}; do (( $(sysctl -n vm.loadavg | awk '{print int($2)}') < 6 )) && break; sleep 10; done; sysctl -n vm.loadavg
           udid=$(scripts/sim.sh "iPhone Duo")
           xcodebuild test -project Monad.xcodeproj -scheme Monad -destination "id=$udid" -derivedDataPath build/DerivedData \
             -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- -only-testing:MonadUITests/TrialTests -resultBundlePath build/trial.xcresult \
