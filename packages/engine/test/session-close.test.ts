@@ -468,6 +468,49 @@ describe("a session that is opened again after its close gave up on a start", ()
     }
   }
 
+  // The gate is asked again once a vendor has started for a phone's message, because its folder can be another one by then.
+  test("judges no message of the closed one, and holds nothing for it, when its vendor comes", async () => {
+    const { monad, id, end } = await hangs(message);
+    const { manager } = monad;
+    const judged: string[] = [];
+    manager.gateQueue((_record, { promptId }) => {
+      judged.push(promptId);
+      return "hold";
+    });
+    await manager.close(id);
+    await openAgain(monad, id);
+    manager.submit(id, { promptId: "p2", text: "then this", signed: true });
+    const asks = [now(monad, id), manager.queue(id)];
+    await end("comes");
+    expect([judged, now(monad, id), manager.queue(id)]).toEqual([[], ...asks]);
+  });
+
+  test("gets no message back that a phone could not write to the closed one any more", async () => {
+    const dir = newDir();
+    const monad = open(dir);
+    const { manager, seen, vendor } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted" });
+    const { passed, open: exit } = gate();
+    manager.gateQueue(() => {
+      vendor.closing = passed; // The vendor that started for the message goes again, and takes its time.
+      return "hold";
+    });
+    vendor.die();
+    manager.submit(id, { promptId: "p1", text: "write it", signed: true });
+    await until(() => seen.closes === 2, "the end of that vendor");
+    let over = false;
+    const closing = manager.close(id).then(() => {
+      over = true;
+    });
+    await Bun.sleep(20);
+    expect([over, seen.running]).toEqual([false, 1]);
+    exit();
+    await closing;
+    expect(kinds(monad, id)).toEqual(["session_created", "prompt", "error", "closed"]);
+    await openAgain(monad, id);
+    expect([seen.messages, manager.queue(id), kinds(monad, id).slice(4)]).toEqual([1, { held: false, prompts: [] }, ["prompt", "permission_requested"]]);
+  });
+
   test.each(["in place", "with its vendor opened again"])("takes no mode that the closed one was asked for, %s", async (how) => {
     const { monad, id, end } = await hangs(message);
     const { manager, vendor, seen, store } = monad;

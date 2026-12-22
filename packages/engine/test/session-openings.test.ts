@@ -1,14 +1,15 @@
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
 import type { SessionMode } from "@aaroncx/protocol";
-import { type BackendHooks, type SessionBackend, SessionManager } from "../src/session.ts";
+import { type BackendHooks, type QueueVerdict, type SessionBackend, SessionManager } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 
 /**
  * Random rounds of one session that is started, sent messages, switched, closed and opened again, while its vendors
- * start, answer and end late, or not at all. Each thing that began in one opening of the session and goes on in the next
- * one must change nothing there. Each step runs until nothing moves any more, so a seed gives the same rounds each time:
- * a failure names its round, and `ROUNDS_FROM=<round>` begins with that one.
+ * start, answer and end late, or not at all, and the daemon's gate holds messages or takes them back. Each thing that
+ * began in one opening of the session and goes on in the next one must change nothing there. Most steps run until nothing
+ * moves any more, and a seed gives the same rounds each time: a failure names its round, and `ROUNDS_FROM=<round>` begins
+ * with that one.
  */
 
 setDefaultTimeout(120_000);
@@ -32,12 +33,13 @@ function randomOf(seed: number) {
   return { chance: (part: number) => next() < part, pick: <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)] as T };
 }
 
-/** Lets everything go on that can. Only a close waits for a timer here, and that is awaited. */
-const settle = async () => {
-  for (let turn = 0; turn < 4; turn += 1) {
+const pass = async (turns: number) => {
+  for (let turn = 0; turn < turns; turn += 1) {
     await new Promise((resolve) => setImmediate(resolve));
   }
 };
+/** Lets everything go on that can. Only a close waits for a timer here, and that is awaited. */
+const settle = () => pass(12);
 
 async function round(seed: number): Promise<string[]> {
   const random = randomOf(seed);
@@ -53,6 +55,9 @@ async function round(seed: number): Promise<string[]> {
     return promise;
   };
   const vendors: Array<{ opening: number; hooks: BackendHooks; running: boolean }> = [];
+  /** The phone's messages: in which opening each was sent, and what the gate said of it last. */
+  const messages = new Map<string, { opening: number; verdict: QueueVerdict }>();
+  const wrong: string[] = [];
   const manager = new SessionManager({
     store,
     idleEndMs: 0,
@@ -70,7 +75,12 @@ async function round(seed: number): Promise<string[]> {
       const reopens = random.chance(0.4);
       return {
         needsReopenFor: () => reopens && random.chance(0.5),
-        prompt: async (): Promise<PromptResponse> => {
+        prompt: async ({ prompt: [first] }): Promise<PromptResponse> => {
+          const text = first?.type === "text" ? first.text : "";
+          const message = messages.get(text);
+          if (message && (message.verdict !== "start" || message.opening !== vendor.opening)) {
+            wrong.push(`${text} of ${message.opening}, which the gate said to ${message.verdict}, went to a vendor of ${vendor.opening}`);
+          }
           await hangs("turn", vendor.opening);
           return { stopReason: "end_turn" };
         },
@@ -82,10 +92,20 @@ async function round(seed: number): Promise<string[]> {
         },
         cancel: async () => {},
         close: async () => {
+          await pass(random.pick([0, 0, 1, 3]));
           vendor.running = false;
         },
       };
     },
+  });
+  manager.gateQueue((_record, { promptId }) => {
+    const message = messages.get(promptId);
+    if (message?.opening !== opening) {
+      wrong.push(`${promptId} of ${message?.opening} was judged in ${opening}`);
+    }
+    const verdict = random.pick(["start", "start", "start", "hold", "withdraw"] as const);
+    messages.set(promptId, { opening, verdict });
+    return verdict;
   });
   const { id } = manager.createRecord({ cwd: "/tmp/repo", trust: "trusted" });
   let mode: SessionMode = "interactive";
@@ -107,6 +127,7 @@ async function round(seed: number): Promise<string[]> {
     ])();
   /** Ends one thing that hangs, or lets a vendor say something. Of an earlier opening it must change nothing. */
   const late = async (of: { what: string; opening: number }, act: () => unknown) => {
+    await settle();
     const before = all();
     act();
     await settle();
@@ -124,8 +145,10 @@ async function round(seed: number): Promise<string[]> {
   const acts: Record<string, () => unknown> = {
     prompt: () => void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go on" }] }).catch(() => {}),
     message: () => {
+      const promptId = `p${steps.length}`;
+      messages.set(promptId, { opening, verdict: "start" });
       try {
-        manager.submit(id, { promptId: `p${steps.length}`, text: "and this", signed: true });
+        manager.submit(id, { promptId, text: promptId, signed: true });
       } catch {
         // Closed.
       }
@@ -164,6 +187,10 @@ async function round(seed: number): Promise<string[]> {
         const act = random.pick(["prompt", "prompt", "message", "switch", "switch", "cancel", "answer", "close", "close"]);
         steps.push(act);
         await acts[act]?.();
+        if (random.chance(0.25)) {
+          await pass(1);
+          continue; // The next one comes in the middle of it.
+        }
         await settle();
       }
       const { record, log: events, questions, vendors: live } = all();
@@ -173,6 +200,7 @@ async function round(seed: number): Promise<string[]> {
       expect(vendors.filter(({ running }) => running).map((vendor) => vendor.opening)).toEqual(live === 1 ? [opening] : []);
     }
     steps.push("all of it ends");
+    await settle();
     while (hanging.length > 0) {
       await end(0, true);
     }
@@ -189,6 +217,7 @@ async function round(seed: number): Promise<string[]> {
         expect(["turn_ended", "error"]).toContain(turns[index + 1]?.kind as string);
       }
     });
+    expect(wrong).toEqual([]);
     await manager.shutdown();
     expect([live, vendors.filter(({ running }) => running)]).toEqual([live, []]);
     return [...steps, ...events.map(({ kind }) => kind)];
