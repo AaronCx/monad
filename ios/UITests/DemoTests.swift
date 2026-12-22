@@ -295,6 +295,28 @@ final class DemoTests: XCTestCase {
         }
     }
 
+    /// The first time after the app began is another one than all that follow.
+    private func measureFirst(_ name: String, _ away: () -> Void) {
+        for time in 1...18 {
+            app.terminate()
+            start(["-long", "YES"])
+            guard app.staticTexts["A long talk"].waitForExistence(timeout: 20) else { print("NEWEST \(name) \(time) no list"); continue }
+            open("A long talk")
+            _ = sees("Answer 400.")
+            away()
+            guard app.buttons["To the newest"].waitForExistence(timeout: 5) else { print("NEWEST \(name) \(time) no button"); continue }
+            app.buttons["To the newest"].tap()
+            Thread.sleep(forTimeInterval: 2)
+            let (last, rows) = (text("Answer 400."), app.scrollViews["conversation"].firstMatch)
+            let there = last.exists && !last.frame.isEmpty
+            let (gap, side) = there ? (composer.frame.minY - last.frame.maxY, last.frame.minX - rows.frame.minX) : (-1, -1)
+            print("NEWEST \(name) \(time) \((0...80).contains(gap) && side > 8 ? "right" : "WRONG") gap \(Int(gap)) side \(Int(side))")
+            print("TRACE \(name) \(time) \(app.staticTexts["trace"].firstMatch.label)")
+        }
+    }
+
+    func testMeasureFirst() { measureFirst("first") { for _ in 0..<13 { app.swipeDown(velocity: .fast) } } }
+
     func testMeasureNear() { measureNewest(24, "near") { app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast) } }
     func testMeasureFar() {
         measureNewest(10, "far") { for _ in 0..<12 { app.swipeUp(velocity: .fast); app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast) } }
