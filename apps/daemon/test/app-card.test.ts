@@ -136,10 +136,15 @@ describe("what a card says", () => {
     expect(card({ title: "x", rawInput: { a: { b: { c: 1 } } } }).command).toBe(JSON.stringify({ a: { b: { c: 1 } } }, null, 2));
     // 40,000 is where JSON.stringify gives up, so nothing deeper gets into the log, and so into a question.
     for (const depth of [100, 10_000, 39_000]) {
+      const rawInput = { a: nested(depth) };
       const started = performance.now();
-      const made = card({ name: "mcp__x__y", kind: "other", title: "y", rawInput: { a: nested(depth) } });
+      JSON.stringify(rawInput);
+      const once = performance.now() - started;
+      const made = card({ name: "mcp__x__y", kind: "other", title: "y", rawInput });
+      const took = performance.now() - started - once;
       expect([made.command === `{"a":${"[".repeat(depth)}1${"]".repeat(depth)}}`, made.cut, made.missing]).toEqual([true, undefined, undefined]);
-      expect(performance.now() - started).toBeLessThan(500);
+      // Not a time of its own: near its limit JSON.stringify alone takes 440 ms on Linux and 1.3 s on a runner with Windows.
+      expect(took).toBeLessThan(5 * once + 500);
     }
     // Beside a command they are in the title.
     expect(card({ kind: "execute", title: "ls", rawInput: { command: "ls", a: nested(20_000) } }).title).toEndWith(`${"]".repeat(20_000)}}`);
