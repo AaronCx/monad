@@ -672,7 +672,7 @@ public final class MachineModel: Identifiable {
             notice = settled(by: receipt.by)
             return nil
         } catch {
-            if !isRetry, !Self.mayHaveArrived(error) { tried.remove(item.id) }
+            if !isRetry, !error.mayHaveRun { tried.remove(item.id) }
             guard item.id.pairing == accessGeneration else {
                 addNote()
                 return nil
@@ -693,7 +693,7 @@ public final class MachineModel: Identifiable {
                 return nil
             }
             var words = Words.of(error, name)
-            if Self.mayHaveArrived(error) {
+            if error.mayHaveRun {
                 words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
             } else if isRetry, case .notConfirmed = error {
                 words = "Not confirmed. \(notThisTry)"
@@ -714,15 +714,6 @@ public final class MachineModel: Identifiable {
 
     /// The words of monadd itself end without a full stop.
     static func sentence(_ words: String) -> String { words.hasSuffix(".") || words.hasSuffix("?") ? words : "\(words)." }
-
-    /// What was sent can have done its work, although no answer came or none that says so.
-    private static func mayHaveArrived(_ failure: MachineFailure) -> Bool {
-        switch failure {
-        case .unreachable, .unreadable: true
-        case .refused(let status, _, _): status >= 500
-        case .unpaired, .notConfirmed: false
-        }
-    }
 
     // MARK: Sessions
 

@@ -1,0 +1,36 @@
+import Foundation
+import Testing
+
+@testable import MonadKit
+
+/// What each way to fail means. Decision record 0014 says it in "What the phone makes of an answer".
+@Suite struct MachineFailureTests {
+    private static func refused(_ status: Int, _ code: String) -> MachineFailure { .refused(status: status, code: code, message: "") }
+    private static func refusal(_ status: Int, _ body: String) -> MachineFailure { .refusal(status, Data(body.utf8)) }
+    private static func word(_ code: String) -> String { #"{"error":{"code":"\#(code)","message":"x"}}"# }
+
+    /// Whether what was sent can have done its work all the same.
+    @Test(arguments: [
+        (MachineFailure.unreachable("x"), true), (.noMonadd, true), (.unreadable("x"), true),
+        // The first one, the same bytes, may have run.
+        (refused(409, "request_repeated"), true),
+        // Something went wrong on the computer, and nobody knows how far it got.
+        (refused(500, "internal"), true), (refused(502, "start_failed"), true), (refused(503, "not_writable"), true),
+        // These say that it did not.
+        (refused(401, "clock_differs"), false), (refused(409, "door_changed"), false), (refused(429, "too_many_requests"), false),
+        (refused(401, "nonce_refused"), false), (refused(401, "signature_invalid"), false), (refused(403, "login_refused"), false),
+        (refused(403, "not_writable"), false), (refused(404, "not_found"), false), (refused(409, "queue_full"), false), (refused(0, "card_changed"), false),
+        // The pairing is over on this phone already, so it did not send.
+        (.unpaired, false), (.notConfirmed("x"), false),
+    ])
+    func whatMayHaveRun(failure: MachineFailure, mayHaveRun: Bool) {
+        #expect(failure.mayHaveRun == mayHaveRun)
+    }
+
+    /// monadd says why with each refusal. An answer without that is of somebody else, who cannot know what the computer did.
+    @Test(arguments: [302, 401, 403, 404, 408, 413, 429, 500, 502], ["", "<html>", "{}", #"{"error":"not found"}"#])
+    func aPageOfSomebodyElseDoesNotSayThatNothingRan(status: Int, page: String) {
+        #expect(Self.refusal(status, page).mayHaveRun)
+        #expect(Self.refusal(status, Self.word("not_found")).mayHaveRun == (status >= 500))
+    }
+}

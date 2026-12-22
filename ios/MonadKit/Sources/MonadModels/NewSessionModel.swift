@@ -131,10 +131,7 @@ public final class NewSessionModel {
             let isRecorded = if case .refused(_, let code, _) = failure {
                 ["start_failed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)
             } else { false }
-            let isUnsure = switch failure {
-            case .unreachable, .unreadable, .refused(500..., _, _): isSent && !isRecorded
-            case .refused, .unpaired, .notConfirmed: false
-            }
+            let isUnsure = failure.mayHaveRun && isSent && !isRecorded
             if isRecorded {
                 // The computer records these refusals against this id. A deliberate new Start can try again.
                 attempt = nil

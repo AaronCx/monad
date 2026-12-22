@@ -30,6 +30,22 @@ public enum MachineFailure: Error, Hashable, Sendable {
         }
     }
 
+    /// What was sent can have done its work all the same: no answer came, or none that says that nothing ran. Whoever writes it
+    /// again has to know that, because then it would run twice.
+    public var mayHaveRun: Bool {
+        switch self {
+        case .unreachable, .unreadable: true
+        // Repeated: one with the same bytes came before. And from 500 on something broke there, nobody knows how late.
+        case .refused(let status, let code, _): status >= 500 || code == "request_repeated" || Self.isWordless(code)
+        case .unpaired, .notConfirmed: false
+        }
+    }
+
+    /// Not one of monadd's codes. It gives one with every refusal, so an answer without one is of somebody else at its address,
+    /// who cannot know what the computer did.
+    private static func isWordless(_ code: String) -> Bool { code.hasPrefix(wordless) }
+    private static let wordless = "http_"
+
     /// From an answer that is no success.
     static func refusal(_ status: Int, _ body: Data) -> MachineFailure {
         struct Refusal: Decodable {
@@ -42,7 +58,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
         // And it says why with every status. Without that, these are of Tailscale, which found nobody to ask.
         if details == nil, (502...504).contains(status) { return .noMonadd }
         return .refused(
-            status: status, code: details?.code ?? "http_\(status)",
+            status: status, code: details?.code ?? "\(wordless)\(status)",
             message: details?.message ?? HTTPURLResponse.localizedString(forStatusCode: status))
     }
 }
