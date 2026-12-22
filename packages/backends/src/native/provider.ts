@@ -378,6 +378,8 @@ export interface NativeModel {
     maxOutputTokens: number;
     providerOptions: NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
   };
+  /** Whether the server's chat template may take no two calls at once (callsApart in history.ts). */
+  oneCallEach: boolean;
   /** configuredKeys(). */
   secrets: string[];
 }
@@ -458,6 +460,7 @@ export function buildNativeModel(
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
       providerOptions: { [compatible ? "local" : provider]: { ...own, ...set.providerOptions } },
     },
+    oneCallEach: compatible,
     secrets: configuredKeys(config, env),
   };
 }

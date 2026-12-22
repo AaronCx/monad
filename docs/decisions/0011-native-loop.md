@@ -281,7 +281,8 @@ through the engine hook `BackendHooks.replayLog`), and within the turn it builds
 functions, so the live messages equal a rebuild (packages/backends/test/native/loop.test.ts, "a
 rebuild from the log equals what the loop built, in this backend and in the next"; at the commit it
 reviewed, a reviewer's fuzz run also rebuilt every prefix of 450 generated logs, every place monadd
-could die, into well-formed requests).
+could die, into well-formed requests). For an `openai-compatible` server, calls made at once are then taken apart ("A
+history that every provider takes", below).
 
 - Prompt blocks become text: text as it is, an embedded resource as its URI and text, a resource link
   as `[resource link: <uri>]`, anything else as `[<type> omitted]`.
@@ -302,7 +303,7 @@ daemon restart starts one from the stored record, and the model sees every earli
 
 ### A history that every provider takes
 
-Added on 2026-12-22, for a chat that goes on at another provider than the one it began with. Four things in a request
+Added on 2026-12-22, for a chat that goes on at another provider than the one it began with. Five things in a request
 are other than in the log:
 
 - A call has an id of nine letters and digits, made from monad's own by a hash (`requestId`). The log, the policy and
@@ -312,6 +313,14 @@ are other than in the log:
   between them.
 - Between a tool result and the person's next message, where a turn was stopped, came to a limit or died with monadd,
   stands `(The turn ended here.)` as the model's answer.
+- An `openai-compatible` server gets the calls that a model made at once in an earlier turn one by one, each with its
+  result behind it (`callsApart`). The chat templates of Llama 3.1 to 3.3, vLLM's own for them among these, end a request
+  with "This model only supports single tool-calls at once!". So a chat in which Claude had once made two calls failed
+  there at every message. Anthropic and OpenAI get them together: Anthropic's page on
+  [parallel calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use) says that results
+  apart teach Claude not to make any. In the running turn they stay together for every server, because a one-shot run
+  must send what it sent before. A Llama model that itself makes two calls at once still fails there at the next step,
+  and the message after that is taken.
 - The keys that `providers.json` and the environment have now are taken out of all of it once more, before anything is
   cut, the person's own messages included. One that somebody typed before it was set up is in the log as it was
   typed, and the next provider would have got it. A placeholder of a server on this computer ("ollama") is left in what

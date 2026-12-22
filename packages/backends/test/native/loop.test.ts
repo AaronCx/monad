@@ -5,11 +5,12 @@ import type { RequestPermissionRequest, RequestPermissionResponse } from "@agent
 import type { EventRecord } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { TURN_ENDED } from "../../src/native/acp.ts";
-import { requestId } from "../../src/native/history.ts";
+import { callsApart, requestId } from "../../src/native/history.ts";
 import type { TurnStats } from "../../src/native/index.ts";
 import { alive, SECRET, until } from "./helpers.ts";
 import {
   ALLOW,
+  BACKEND,
   call,
   cleanUpDaemons,
   client,
@@ -896,15 +897,20 @@ describe("the conversation across turns and restarts", () => {
     [...say("All done."), finish()],
   ];
 
-  test("a rebuild from the log equals what the loop built, in this backend and in the next", async () => {
-    const run = await session([...steps(), [...say("second"), finish()]]);
+  test.each<[string, (messages: Request["prompt"]) => unknown]>([
+    ["native:anthropic/test", (messages) => messages],
+    [BACKEND, (messages) => callsApart(messages as never)], // The server may take no two calls at once in an earlier turn.
+  ])("a rebuild from the log equals what the loop built, in this backend and in the next: %s", async (backend, rebuiltOf) => {
+    const config = { providers: { anthropic: { apiKey: SECRET } } };
+    const run = await session([...steps(), [...say("second"), finish()]], { backend, config });
     await run.prompt("first prompt");
     const last = sent(run.model.doStreamCalls[4]);
     expect(last.map(({ role }) => role)).toEqual(["user", ...Array(4).fill(["assistant", "tool"]).flat()]);
     await run.prompt("second prompt");
     const live = sent(run.model.doStreamCalls[5]);
-    expect(live.slice(0, last.length)).toEqual(last);
-    expect(live.slice(last.length)).toMatchObject([
+    const before = rebuiltOf(last) as typeof last;
+    expect(live.slice(0, before.length)).toEqual(before);
+    expect(live.slice(before.length)).toMatchObject([
       { role: "assistant", content: [{ type: "text", text: "All done." }] },
       { role: "user", content: [{ type: "text", text: "second prompt" }] },
     ]);

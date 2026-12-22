@@ -141,18 +141,19 @@ export class NativeBackend implements SessionBackend {
   }
 
   /** What a turn asks for and how its failures read, by the backend id. Throws what is wrong with the id or its settings. */
-  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "settings" | "errorText"> {
+  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "settings" | "oneCallEach" | "errorText"> {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       throw new Error(`"${backend}" is not a native backend id`);
     }
     const { env = process.env } = this.options;
-    const { model, settings, secrets } = buildNativeModel(spec, config, env, this.options);
+    const { model, settings, oneCallEach, secrets } = buildNativeModel(spec, config, env, this.options);
     this.secrets.add(secrets);
     this.keys.add(secretKeys(config, env));
     return {
       model: this.options.model ?? model,
       settings,
+      oneCallEach,
       errorText: (error) => {
         const detail = providerErrorDetail(error);
         if (detail !== undefined) {

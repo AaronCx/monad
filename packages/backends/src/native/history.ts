@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { EventRecord } from "@aaroncx/protocol";
-import type { ModelMessage } from "ai";
+import type { AssistantModelMessage, ModelMessage, ToolModelMessage } from "ai";
 import { z } from "zod";
 import { Secrets } from "./output.ts";
 import { NATIVE_TOOLS_BY_ACP_NAME, type ToolResult } from "./tools/index.ts";
@@ -77,6 +77,27 @@ export function stepMessages(text: string, calls: HistoryCall[], limit: number):
   const messages = [{ role: "assistant", content: [...said, ...asked] }, { role: "tool", content: results }];
   const filled = messages.filter(({ content }) => content.length > 0) as ModelMessage[];
   return filled.map((message) => cutSaid(message, limit));
+}
+
+/**
+ * The same conversation with every call in a message of its own and its result right behind it, for a server whose chat
+ * template takes no two calls at once, as those of Llama 3 do.
+ */
+export function callsApart(messages: ModelMessage[]): ModelMessage[] {
+  const apart: ModelMessage[] = [];
+  for (const message of messages) {
+    if (message.role !== "tool" || message.content.length === 1) {
+      apart.push(message);
+      continue;
+    }
+    const asked = (apart.pop() as AssistantModelMessage).content as Exclude<AssistantModelMessage["content"], string>;
+    const words = asked.length - message.content.length;
+    message.content.forEach((result, at) => {
+      const call: AssistantModelMessage = { role: "assistant", content: asked.slice(at === 0 ? 0 : words + at, words + at + 1) };
+      apart.push(call, { role: "tool", content: [result] } satisfies ToolModelMessage);
+    });
+  }
+  return apart;
 }
 
 const type = <T extends string>(value: T) => ({ type: z.literal(value) });

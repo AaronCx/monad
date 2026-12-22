@@ -124,6 +124,20 @@ export function startNemo() {
 }
 
 /**
+ * A local server with the chat template that vLLM has for Llama 3.1, and Meta's own for 3.1 to 3.3, which end a request
+ * with this error: https://github.com/vllm-project/vllm/blob/main/examples/tool_chat_template_llama3.1_json.jinja
+ */
+export function startLlama() {
+  return serve(({ body }) => {
+    const messages: Json[] = body.messages;
+    if (messages.some(({ tool_calls = [] }) => tool_calls.length > 1)) {
+      refuse("This model only supports single tool-calls at once!");
+    }
+    return chatEvents(next("llama", ...lastTurn(messages)));
+  });
+}
+
+/**
  * Anthropic's Messages API: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls for calls
  * and results, https://platform.claude.com/docs/en/api/errors for the form of an error and the last message. Its models
  * think: https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks and

@@ -4,7 +4,7 @@ import { type FinishReason, InvalidToolInputError, type LanguageModelUsage, type
 import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart, type ToolSet } from "ai";
 import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
-import { cutSaid, type HistoryCall, historyName, messagesFromLog, stepMessages } from "./history.ts";
+import { callsApart, cutSaid, type HistoryCall, historyName, messagesFromLog, stepMessages } from "./history.ts";
 import type { Secrets } from "./output.ts";
 import { isTooLong, type NativeModel } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
@@ -47,7 +47,7 @@ const NO_TOKENS = {
 export type TurnStats = typeof NO_TOKENS & { steps: number; stop: "running" | Ending | "error" };
 
 /** What one backend keeps for all its turns. */
-export interface Agent extends Pick<NativeModel, "model" | "settings"> {
+export interface Agent extends Pick<NativeModel, "model" | "settings" | "oneCallEach"> {
   instructions: string;
   tools: NativeTool<any>[];
   toolSet: ToolSet;
@@ -158,9 +158,9 @@ export class Turn {
   }
 
   private load(log: EventRecord[]): void {
-    const { ownCalls, elided, saidLimit, tokensPerChar, keys, onError } = this.agent;
+    const { ownCalls, elided, saidLimit, tokensPerChar, keys, oneCallEach, onError } = this.agent;
     const { messages, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit, keys);
-    this.messages = messages;
+    this.messages = oneCallEach ? callsApart(messages) : messages;
     resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
     // Once this backend has its own count it keeps that: the log does not say what was cut from the messages, nor how
     // much of its count was thinking. Text has hardly more than a token for each character.

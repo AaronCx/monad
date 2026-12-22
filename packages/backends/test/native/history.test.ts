@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import type { EventRecord } from "@aaroncx/protocol";
 import type { ModelMessage } from "ai";
-import { cutSaid, messagesFromLog, requestId, SAID_LIMIT } from "../../src/native/history.ts";
+import { callsApart, cutSaid, messagesFromLog, requestId, SAID_LIMIT } from "../../src/native/history.ts";
 import { Secrets } from "../../src/native/output.ts";
 import { SECRET } from "./helpers.ts";
 
@@ -91,6 +91,29 @@ describe("cutSaid", () => {
       expect(cutSaid(other, 10)).toEqual(other);
     }
   });
+});
+
+test("callsApart: each call in a message of its own with its result behind it, the words before the first", () => {
+  const rounds = [
+    ...[prompt("go"), text("Both."), started("c1", "read_file"), started("c2"), started("c3"), refined("c1", { path: "a" })],
+    ...[ended("c1", "one"), ended("c2", "two", "failed"), ended("c3", "three"), started("c4"), started("c5"), ended("c4", "four"), ended("c5", "five")],
+    ...[text("Now one.", "m2"), started("c6"), ended("c6", "six"), text("Done.", "m3")],
+  ];
+  const messages = rebuild(...rounds);
+  expect(callsApart(messages)).toEqual([
+    user("go"),
+    { role: "assistant", content: [{ type: "text", text: "Both." }, ...asked(["c1", "read_file", { path: "a" }])] },
+    answered(["c1", "read_file", "one"]),
+    { role: "assistant", content: asked(["c2", "shell", {}]) },
+    answered(["c2", "shell", "two", "error-text"]),
+    { role: "assistant", content: asked(["c3", "shell", {}]) },
+    answered(["c3", "shell", "three"]),
+    { role: "assistant", content: asked(["c4", "shell", {}]) },
+    answered(["c4", "shell", "four"]),
+    { role: "assistant", content: asked(["c5", "shell", {}]) },
+    answered(["c5", "shell", "five"]),
+    ...messages.slice(-3),
+  ] as never);
 });
 
 describe("messagesFromLog", () => {

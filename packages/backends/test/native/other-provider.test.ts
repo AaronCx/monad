@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionStore } from "@aaroncx/engine";
 import { requestId } from "../../src/native/history.ts";
-import { divert, startClaude, startGateway, startNemo, startOpenAI, type StrictServer } from "../fixtures/strict-servers.ts";
+import { divert, startClaude, startGateway, startLlama, startNemo, startOpenAI, type StrictServer } from "../fixtures/strict-servers.ts";
 import { SECRET, until } from "./helpers.ts";
 import { call, cleanUpDaemons, daemon, errors, finish, type Script, say, session, type Setup, updateOf } from "./scripted.ts";
 
@@ -86,6 +86,39 @@ test("one chat goes from a local server to Claude, back, to OpenAI, to a gateway
   expect(claude.requests[0]?.headers.get("x-api-key")).toBe(KEYS.providers.anthropic.apiKey);
   expect(openai.requests[0]?.headers.get("authorization")).toBe(`Bearer ${KEYS.providers.openai.apiKey}`);
   expect([...nemo.requests, ...gateway.requests].some(({ headers }) => headers.has("authorization"))).toBe(false);
+});
+
+test("calls that a model made at once stand one by one for a server that takes no two, and stay together for the others", async () => {
+  const llama = startLlama();
+  try {
+    const run = await session([], real({ backend: CLAUDE }));
+    readme(run);
+    await run.prompt("read both");
+    move(run, nemoAt(llama));
+    for (const text of ["read it", "and now?"]) {
+      expect(await run.prompt(text).catch(String)).toMatchObject({ stopReason: "end_turn" });
+    }
+    expect(llama.refusals).toEqual([]);
+    const messages = llama.requests[0]?.body.messages as { role: string; content: string; tool_calls?: { id: string }[]; tool_call_id?: string }[];
+    expect(messages.slice(1).map(({ role, content }) => `${role}: ${content?.trim() ?? ""}`)).toEqual([
+      "user: read both",
+      "assistant: claude looks.",
+      "tool: 1\tthe readme",
+      "assistant: ",
+      "tool: 1\tthe readme",
+      "assistant: claude got: 1\tthe readme",
+      "user: read it",
+    ]);
+    const [one, first, two, second] = messages.slice(2);
+    expect([first?.tool_call_id, second?.tool_call_id]).toEqual([one?.tool_calls?.[0]?.id, two?.tool_calls?.[0]?.id]);
+    move(run, CLAUDE);
+    await run.prompt("and you?");
+    const blocks = claude.requests.at(-1)?.body.messages.slice(1, 3).map(({ content }: { content: { type: string }[] }) => content.map(({ type }) => type));
+    expect(blocks).toEqual([["text", "tool_use", "tool_use"], ["tool_result", "tool_result"]]);
+    expect(claude.refusals).toEqual([]);
+  } finally {
+    llama.stop();
+  }
 });
 
 describe("after a turn that ended without an answer", () => {
