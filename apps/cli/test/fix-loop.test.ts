@@ -8,7 +8,7 @@ import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { FIX_MODE_PROMPT } from "../src/review.ts";
 
-/** What the CLI exits with after fix mode, as a user runs it, with a monadd that answers as each test says. */
+/** How the CLI ends after a review and fix mode, as a user runs it, with a monadd that answers as each test says. */
 
 const CLI_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const ID = "019b2a7e-0000-7000-8000-000000000001";
@@ -18,6 +18,8 @@ let server: ReturnType<typeof createAcpHttpServer>;
 /** The prompts that were sent, and what is done with one. */
 let prompts: string[];
 let onPrompt: (text: string, client: AgentContext) => Promise<void> | void;
+/** The report of a review, as the agent wrote it. */
+let raw: string;
 
 beforeEach(async () => {
   root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-fix-loop-")));
@@ -25,13 +27,19 @@ beforeEach(async () => {
   mkdirSync(repo);
   prompts = [];
   onPrompt = () => {};
+  raw = "nothing";
   const [token, now] = ["fix-loop-token", new Date().toISOString()];
   const session = { id: ID, cwd: repo, backend: "claude-acp", mode: "fix", status: "idle", createdAt: now, updatedAt: now };
   const result = {
     type: "result",
     sessionId: ID,
     worktree: repo,
-    report: { structured: false, raw: "nothing" },
+    report: {
+      structured: false,
+      get raw() {
+        return raw;
+      },
+    },
     structured: false,
     checksFailed: false,
     failed: true,
@@ -76,12 +84,13 @@ afterEach(async () => {
   await removeDir(root);
 });
 
-/** With `typed` as all that is on stdin. */
-async function monad(args: string[], typed = "") {
+/** With `typed` as all that is on stdin, and `reader`, a line of the shell, as what reads stdout. */
+async function monad(args: string[], typed = "", reader?: string) {
   const gh = join(root, "gh.ts");
   const pr = { number: 7, title: "t", url: "https://github.com/o/r/pull/7", headRefOid: "a".repeat(40), baseRefName: "main" };
   writeFileSync(gh, `console.log(${JSON.stringify(JSON.stringify(pr))});`);
-  const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
+  const command = [process.execPath, CLI_MAIN, ...args];
+  const proc = Bun.spawn(reader === undefined ? command : ["/bin/sh", "-c", `"$@" | { ${reader}; }`, "sh", ...command], {
     cwd: repo,
     env: { ...process.env, MONAD_HOME: root, MONAD_DAEMON_BIN: `${process.execPath} --version`, MONAD_GH_BIN: `${process.execPath} ${gh}` },
     stdin: new TextEncoder().encode(typed),
@@ -134,4 +143,11 @@ test("a fix loop ends with 4 when nobody could answer, also the one of monad rev
 
   onPrompt = () => {};
   expect((await monad(["review", "7", "--fix", "--no-trust"], "do it\n")).code).toBe(0);
+}, 60_000);
+
+test.skipIf(process.platform === "win32")("a slow reader gets the whole report of a review", async () => {
+  raw = "x".repeat(200_000); // More than a pipe holds.
+  Bun.spawnSync(["git", "init", "-q", repo]);
+  const { stdout } = await monad(["review", "7", "--no-trust", "--post"], "", "sleep 3; cat");
+  expect([stdout.includes(raw), stdout.endsWith(`\nsession: ${ID}\nnot posting: the review report was not structured\n`)]).toEqual([true, true]);
 }, 60_000);
