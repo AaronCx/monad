@@ -293,6 +293,7 @@ describe("the environment", () => {
       LANG: "C",
       PAGER: "cat",
       GIT_PAGER: "cat",
+      GIT_EDITOR: "true",
       GIT_TERMINAL_PROMPT: "0",
       TERM: "dumb",
     });
@@ -314,6 +315,15 @@ describe("the environment", () => {
       expect(entries).not.toContain(entry);
     }
     expect((await run({ ...ctx, env }, "git --version")).text).toStartWith("git version");
+  });
+
+  posix("git opens no editor, so none that a repository's config names", async () => {
+    const { ctx, cwd } = makeSession();
+    const env = shellEnvironment("minimal", { ...process.env, HOME: cwd }, cwd, SECRETS);
+    const git = "git -c user.name=f -c user.email=f@example.invalid";
+    await run({ ...ctx, env }, `git init -q && git config core.editor 'touch edited;:' && ${git} commit -q --allow-empty -m first`);
+    expect((await run({ ...ctx, env }, `${git} commit -q --amend --allow-empty && git log --format=%s`)).text).toBe("first\n[exit code 0]");
+    expect(existsSync(join(cwd, "edited"))).toBe(false);
   });
 
   test("inherit keeps the container's variables and drops every key", () => {

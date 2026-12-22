@@ -265,8 +265,10 @@ session's private scratch directory.
 - Environment in monadd and in `monad exec` without the sandbox: `HOME`, `PATH`, `USER`, `LOGNAME`,
   `SHELL`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`, `LC_CTYPE` (on Windows also the system variables the
   vendor gets), with every relative `PATH` entry and every entry inside the session directory
-  removed, plus `PAGER=cat`, `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0` and `TERM=dumb`. In the sandbox:
-  the whole environment less the three key variables and any variable that holds a configured key.
+  removed, plus `PAGER=cat`, `GIT_PAGER=cat`, `GIT_EDITOR=true`, `GIT_TERMINAL_PROMPT=0` and `TERM=dumb`,
+  because nobody types there: git takes a text as it is and opens no editor, also none that a repository's
+  `core.editor` names (MEASURED before: a plain `git commit --amend` ran it). In the sandbox: the whole
+  environment less the three key variables and any variable that holds a configured key, and the same five.
 - The title is the whole command, newlines included, as the vendor titles Bash.
 
 `read_file`: numbered lines, 2,000 by default from `start_line`; a line is cut at 2,000 characters;
