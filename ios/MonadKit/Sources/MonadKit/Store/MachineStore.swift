@@ -91,12 +91,12 @@ public actor MachineStore {
         }
     }
 
-    /// Everything of it, also what was written and not sent.
+    /// What the machine can give again. What was written and not sent is nowhere else, so it goes only with the file.
     public func forget(session: String) throws {
         open[session] = nil
         try onAnyDisk { db in
             try db.transaction {
-                for sql in ["DELETE FROM rows WHERE session = ?", "DELETE FROM sessions WHERE id = ?", "DELETE FROM drafts WHERE session = ?", "DELETE FROM outbox WHERE session = ?"] {
+                for sql in ["DELETE FROM rows WHERE session = ?", "DELETE FROM sessions WHERE id = ?"] {
                     try db.run(sql, .text(session))
                 }
             }

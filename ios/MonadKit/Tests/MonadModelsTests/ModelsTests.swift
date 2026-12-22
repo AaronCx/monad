@@ -457,6 +457,43 @@ import Testing
         await app.becomeInactive()
     }
 
+    /// Archived on another phone. The computer has the conversation, but what was not sent is only here.
+    @Test func whatWasNotSentStaysWhenTheSessionIsArchived() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let (app, other) = (try await app(with: studio), try await app(with: studio))
+        let machine = app.machines[0]
+        weak var left: ConversationModel?
+        do {
+            let talk = machine.conversation(session)
+            left = talk
+            await talk.open()
+            try await eventually("rows") { talk.link == .live && talk.items.count == 2 }
+            await studio.set(isReachable: false)
+            talk.draft = "important"
+            await talk.send()
+            guard case .unsure = talk.outbox.first?.state else { Issue.record("\(talk.outbox)"); return }
+            talk.draft = "half a tho"
+            try await eventually("the draft is kept") { try await machine.store.draft(for: session) == "half a tho" }
+            await talk.close()
+        }
+        try await eventually("nobody has it open") { left == nil }
+        await studio.set(isReachable: true)
+        try await eventually("online") { app.machines[0].reach == .online && other.machines[0].reach == .online }
+        #expect(try await machine.store.place(of: session) != nil)
+        #expect(await other.machines[0].mark(session, archived: true) == nil)
+        try await eventually("its copy is gone") { try await machine.store.place(of: session) == nil }
+        #expect(app.sessions.isEmpty)
+        // Found again, for example with the search.
+        let again = machine.conversation(session)
+        await again.open()
+        #expect(again.draft == "half a tho" && again.outbox.map(\.prompt.text) == ["important"])
+        try await eventually("rows") { again.items.count == 2 }
+        await again.close()
+        await app.end()
+        await other.end()
+    }
+
     /// A session that is on no page of the list, as from a search: what it is has to be known first.
     @Test func aSessionFromFarBack() async throws {
         let studio = FakeMachine(name: "Studio")

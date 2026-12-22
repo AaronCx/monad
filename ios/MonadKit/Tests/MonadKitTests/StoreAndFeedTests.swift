@@ -105,16 +105,22 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(try await store.rows(of: "b") == [])
         // Nothing can be added to what is not there.
         await #expect(throws: MachineStore.Missing()) { try await store.apply([says(2, "x")], to: "b") }
+        // What was not sent is nowhere else.
         try await store.save(draft: "unsent", for: "c")
+        try await store.save(outbox: Data("[]".utf8), for: "c")
         try await store.forget(session: "c")
-        #expect(try await store.draft(for: "c") == "")
+        #expect(try await store.sessions().map(\.id) == ["a"])
+        #expect(try await store.draft(for: "c") == "unsent")
+        #expect(try await store.outbox(for: "c") == Data("[]".utf8))
     }
 
     @Test func whatIsForgottenIsInNoFile() async throws {
         let file = temporaryFile()
         let store = try MachineStore(file: file)
         await store.begin("s", with: EventPage(events: [asks(1, "pineapple")], isFirst: true))
-        try await store.save(draft: "pineapple", for: "s")
+        var named = summary("s")
+        named.title = "pineapple"
+        try await store.save([named])
         func isThere() throws -> Bool {
             let folder = file.deletingLastPathComponent()
             return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains {
