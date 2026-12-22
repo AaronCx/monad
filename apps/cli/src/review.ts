@@ -18,7 +18,7 @@ import { connectAcp, InteractiveSession } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon, setSessionMode } from "./daemon.ts";
 import { fetchPrMetadata, ghBin, resolveTrust } from "./gh.ts";
 import { postReview } from "./post.ts";
-import { displayLine, displayText, exitPrinted, Renderer } from "./render.ts";
+import { displayLine, displayProse, exitPrinted, Renderer } from "./render.ts";
 
 /**
  * monad review <pr>: the CLI half of the review playbook. The playbook lives
@@ -385,7 +385,7 @@ export async function cmdReview(argv: string[]): Promise<void> {
 
   renderer.ensureLine();
   console.log("");
-  console.log(displayText(formatReviewReport(result.report, result.checksTable)));
+  console.log(displayProse(formatReviewReport(result.report, result.checksTable)));
   console.log("");
   console.log(`session: ${result.sessionId}`);
 

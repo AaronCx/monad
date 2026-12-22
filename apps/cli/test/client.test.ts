@@ -43,9 +43,9 @@ const keeping = (lines: string[]): Renderer =>
 function onTerminal(renderer?: Renderer) {
   const lines: string[] = [];
   const { stdin, stdout } = process;
-  const [input, output] = [Object.getOwnPropertyDescriptors({ isTTY: stdin.isTTY, setRawMode: stdin.setRawMode }), { columns: stdout.columns, rows: stdout.rows }];
+  const [input, output] = [Object.getOwnPropertyDescriptors({ isTTY: stdin.isTTY, setRawMode: stdin.setRawMode }), { isTTY: stdout.isTTY, columns: stdout.columns, rows: stdout.rows }];
   Object.assign(stdin, { isTTY: true, setRawMode: () => stdin });
-  Object.assign(stdout, { columns: 110, rows: 24 });
+  Object.assign(stdout, { isTTY: true, columns: 110, rows: 24 });
   return {
     lines,
     session: new InteractiveSession(renderer ?? keeping(lines), folder),
@@ -169,6 +169,25 @@ test.each([
     await pressed("2");
     expect(await answer).toEqual({ outcome: { outcome: "selected", optionId: "n" } });
   } finally {
+    restore();
+  }
+});
+
+test("a question whose text goes through a pipe is as wide as the terminal that stderr knows", async () => {
+  const { lines, session, answer: pressed, restore } = onTerminal();
+  const { stdout, stderr } = process;
+  const size = { columns: stderr.columns, rows: stderr.rows };
+  try {
+    Object.assign(stdout, { isTTY: false, columns: undefined, rows: undefined });
+    Object.assign(stderr, { columns: 70, rows: 12 });
+    const answer = session.ask({ sessionId: "s", toolCall: { toolCallId: "c", title: `${DOWNLOAD}; : ${"x".repeat(1000)}` }, options: [] });
+    await Bun.sleep(5);
+    expect(Math.max(...lines.map((line) => line.length))).toBe(69);
+    expect(lines.join("\n")).toContain("lines above, more than the window shows");
+    await pressed("q");
+    await answer;
+  } finally {
+    Object.assign(stderr, size);
     restore();
   }
 });

@@ -26,16 +26,20 @@ type BufferedItem =
   | { type: "update"; params: SessionNotification }
   | { type: "error"; params: MonadErrorNotification };
 
+const codeOf = (char: string): string => `\\u{${char.codePointAt(0)?.toString(16)}}`;
+
 /**
- * Text monad did not write itself, safe to print: control characters (all but line ends and tab) and the
- * characters that reverse text come out as \u{..}. Otherwise a command or a path could redraw the very
- * question a human is answering about it.
+ * Text monad did not write itself, safe to print: control characters (all but line ends and tab) come out as \u{..},
+ * and so does every character that shows nothing or turns the text around. Otherwise a command or a path could redraw
+ * the very question a human is answering about it, or look like another one.
  */
 export function displayText(text: string): string {
-  return text.replace(
-    /(?![\n\t]|\r\n)[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu,
-    (char) => `\\u{${char.charCodeAt(0).toString(16)}}`,
-  );
+  return text.replace(/(?![\n\t]|\r\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu, codeOf);
+}
+
+/** displayText for what an agent writes to be read: characters that show nothing belong to many languages and emoji. */
+export function displayProse(text: string): string {
+  return text.replace(/(?![\n\t]|\r\n)[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, codeOf);
 }
 
 /** displayText for what is one item on the screen: its further lines are indented, so none passes for its own. */
@@ -45,7 +49,7 @@ export function displayLine(text: string): string {
 
 function contentText(block: ContentBlock): string {
   if (block.type === "text") {
-    return displayText(block.text);
+    return displayProse(block.text);
   }
   return `[${block.type}]`;
 }

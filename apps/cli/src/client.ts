@@ -501,8 +501,9 @@ export class InteractiveSession implements PermissionPrompter {
     const queued = this.permissionsWaiting - 1;
     const also = queued > 0 ? ` (${queued} more waiting)` : "";
     const options = params.options;
-    const { columns, rows } = process.stdout;
-    // Text in a pipe has no window, but a person at a terminal who sends it through another program has one.
+    // Text in a pipe has no window, but a person at a terminal who sends it through another program has one, whose
+    // size stderr still knows.
+    const { columns, rows } = process.stdout.isTTY ? process.stdout : process.stderr;
     const window = process.stdin.isTTY ? { width: Math.max(10, (columns || 80) - 1), height: rows || 24 } : { width: Number.POSITIVE_INFINITY, height: Number.POSITIVE_INFINITY };
     for (const row of questionRows(card, options, also, window)) {
       this.renderer.line(row);
