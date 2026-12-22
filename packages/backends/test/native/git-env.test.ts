@@ -35,7 +35,7 @@ async function gitStatus(trust: TrustLevel) {
   utimesSync(join(cwd, "package.json"), new Date(), new Date("2001-01-01"));
   expect(repo.ran()).toEqual([]);
   const { manager } = daemon([
-    [...call("shell", { command: "git status --short" }), finish("tool-calls")],
+    [...call("shell", { command: 'git status --short; echo "no lazy fetch: $GIT_NO_LAZY_FETCH."' }), finish("tool-calls")],
     [...say("done"), finish()],
   ]);
   const human = client(async () => ALLOW);
@@ -49,12 +49,14 @@ test("in an untrusted session, a command a human allowed runs no hook or monitor
   const { asked, log, ran } = await gitStatus("untrusted");
   expect(asked).toBe(1);
   expect(log).toContain('"status":"completed"');
+  expect(log).toContain("no lazy fetch: 1.");
   expect(ran).toEqual([]);
 });
 
 test("in a trusted session, git runs what the user set up", async () => {
-  const { asked, ran } = await gitStatus("trusted");
+  const { asked, log, ran } = await gitStatus("trusted");
   expect(asked).toBe(1);
+  expect(log).toContain("no lazy fetch: .");
   expect(ran).toContain("post-index-change");
 });
 

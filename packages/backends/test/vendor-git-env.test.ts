@@ -28,6 +28,7 @@ const AGENT = fileURLToPath(new URL("./fixtures/git-agent.ts", import.meta.url))
 interface GitAnswers {
   root: { code: number; stderr: string };
   planted: { code: number; stderr: string };
+  noLazyFetch: string | null;
 }
 
 let repo: HostileRepo;
@@ -98,6 +99,8 @@ describe("git status run by the vendor of an untrusted session", () => {
       expect(answers.root.code).toBe(0);
       expect(answers.planted.code).not.toBe(0);
       expect(answers.planted.stderr).toContain("bare repository");
+      // A pull request's session can need an object that the user's clone does not have yet.
+      expect(answers.noLazyFetch).toBe(withPr ? null : "1");
     });
   }
 
@@ -174,6 +177,10 @@ test("vendorGitEnv: numbered settings for an untrusted session, nothing for a tr
   expect(isAbsolute(hooksPath)).toBe(true);
   expect(existsSync(hooksPath)).toBe(false);
   expect(dirname(hooksPath)).toBe(process.execPath);
+  // The fourth argument adds one variable of git's own, and nothing to a trusted session.
+  const { GIT_CONFIG_VALUE_0: _, ...noFetch } = await vendorGitEnv("untrusted", repo.main, env, true);
+  expect(noFetch).toEqual({ ...rest, GIT_NO_LAZY_FETCH: "1" });
+  expect(await vendorGitEnv("trusted", repo.main, env, true)).toEqual({});
 });
 
 // Below git 2.38 the numbered settings, or safe.bareRepository, do nothing

@@ -36,6 +36,25 @@ export const SAFE_GIT_ARGS: readonly string[] = SAFE_GIT_CONFIG.flatMap(([key, v
 ]);
 
 /**
+ * Keeps git from fetching an object that the repository misses. In a clone made
+ * with --filter git does that by itself, for a `git status` too, and with the
+ * program that the repository's own config names for the remote (decision record
+ * 0009). git knows the variable from 2.45 on.
+ *
+ * Not part of safeGitEnv: the review of a pull request in such a clone has to
+ * fetch to make its worktree.
+ */
+export const NO_LAZY_FETCH = { GIT_NO_LAZY_FETCH: "1" } as const;
+
+/**
+ * For monad's own git where nothing has to be fetched: an older git reaches no
+ * remote either, because no protocol is allowed. Not an empty value, which is
+ * none on Windows. And one that no alias can be called: git would run the
+ * repository's `alias.remote-none` for a remote of an allowed protocol "none".
+ */
+export const NO_REMOTE = { ...NO_LAZY_FETCH, GIT_ALLOW_PROTOCOL: "no_protocol" } as const;
+
+/**
  * Stands in for an external diff command, which has no off value: the diff git
  * itself makes. git passes the path, then the old file and the new file, each
  * followed by its blob id and mode.

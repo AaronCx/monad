@@ -11,8 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { hasChanges } from "../src/projects.ts";
 import {
   bunCommand,
+  createOwnCopy,
   createWorktree,
   ensureFixBranch,
   fetchPullRequestHead,
@@ -193,6 +196,25 @@ describe("PR head and base resolution", () => {
       );
     }
   });
+});
+
+// Such a clone misses the old content of files, and git fetches it when a command needs it.
+test("a clone made with --filter=blob:none: a copy and its state need no fetch, and a review still fetches", async () => {
+  git(originDir, "config", "uploadpack.allowFilter", "true");
+  git(originDir, "config", "uploadpack.allowAnySHA1InWant", "true");
+  const repoRoot = join(scratch, "partial");
+  // By its URL: for a path git copies the whole repository and ignores the filter.
+  execFileSync("git", ["clone", "-q", "--filter=blob:none", pathToFileURL(originDir).href, repoRoot]);
+  expect(await hasChanges(repoRoot)).toBe(false);
+  const copy = await createOwnCopy({ repoRoot, sessionId: "sess-partial-copy", title: "partial", env });
+  expect(readFileSync(join(copy.path, "readme.md"), "utf8")).toContain("base");
+  expect(await hasChanges(copy.path)).toBe(false);
+
+  const { headSha } = await fetchPullRequestHead({ repoRoot, number: 7 });
+  const feature = git(originDir, "rev-parse", `${headSha}:feature.txt`);
+  expect(git(repoRoot, "rev-list", "--objects", "--missing=print", headSha)).toContain(`?${feature}`);
+  const review = await createWorktree({ repoRoot, sha: headSha, sessionId: "sess-partial-review", trust: "untrusted", env });
+  expect(readFileSync(join(review.path, "feature.txt"), "utf8")).toContain("pr change");
 });
 
 describe("bunCommand", () => {

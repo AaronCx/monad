@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import nodePath, { dirname, join, resolve } from "node:path";
-import { requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "@aaroncx/checks";
+import { NO_LAZY_FETCH, NO_REMOTE, requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "@aaroncx/checks";
 import type { TrustLevel } from "@aaroncx/protocol";
 import type { PathFlavor } from "./containment.ts";
 import { monadStateDir } from "./paths.ts";
@@ -103,7 +103,7 @@ export interface WorktreeReadyPayload {
 
 // What every git command of monad's own carries (decision record 0009).
 // Defined in packages/checks, the lowest package that runs git.
-export { SAFE_GIT_ARGS, safeGitEnv };
+export { NO_LAZY_FETCH, NO_REMOTE, SAFE_GIT_ARGS, safeGitEnv };
 // The git those need, which untrusted work checks for first, and what tests
 // answer for its version.
 export { requireUntrustedGit, setGitVersion };
@@ -113,10 +113,11 @@ export { requireUntrustedGit, setGitVersion };
  * session alike: it is bookkeeping, which needs no hook or driver of the
  * user's and must run none of a pull request's (`git worktree add` and `git
  * checkout -b` both fire hooks). Only a trusted checkout passes `keepFilters`.
+ * `more` is for the environment: NO_REMOTE where nothing has to be fetched.
  */
-async function git(args: string[], cwd: string, keepFilters = false): Promise<string> {
+async function git(args: string[], cwd: string, keepFilters = false, more: Record<string, string> = {}): Promise<string> {
   const argv = [...SAFE_GIT_ARGS, ...args];
-  const env = { ...process.env, ...(await safeGitEnv(cwd, process.env, { keepFilters })) };
+  const env = { ...process.env, ...(await safeGitEnv(cwd, process.env, { keepFilters })), ...more };
   return await new Promise((resolvePromise, rejectPromise) => {
     execFile("git", argv, { cwd, env, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) {
@@ -128,9 +129,9 @@ async function git(args: string[], cwd: string, keepFilters = false): Promise<st
   });
 }
 
-async function tryGit(args: string[], cwd: string): Promise<string | undefined> {
+async function tryGit(args: string[], cwd: string, more?: Record<string, string>): Promise<string | undefined> {
   try {
-    return await git(args, cwd);
+    return await git(args, cwd, false, more);
   } catch {
     return undefined;
   }
@@ -416,7 +417,8 @@ export function chatFolder(sessionId: string, env: Record<string, string | undef
  * A session's own copy of a registered folder (decision record 0014): a new git worktree on a new branch
  * `monad/<short name>-<id>` at the folder's current HEAD, at $MONAD_HOME/worktrees/<repoKey>/<sessionId>, made
  * with monad's own git (no hook, no fsmonitor, no filter or driver of the repository or the user runs: the files
- * are checked out as git stores them) and with no install.
+ * are checked out as git stores them) and with no install. Nothing is fetched for it, so it fails where the
+ * repository misses a file of that commit.
  */
 export async function createOwnCopy(input: {
   repoRoot: string;
@@ -431,7 +433,7 @@ export async function createOwnCopy(input: {
   }
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const branch = copyBranchName(input.title, input.sessionId);
-  await git(["worktree", "add", "-b", branch, path, "HEAD"], input.repoRoot);
+  await git(["worktree", "add", "-b", branch, path, "HEAD"], input.repoRoot, false, NO_REMOTE);
   return { path, branch };
 }
 
@@ -446,26 +448,27 @@ export async function discardOwnCopy(input: { repoRoot: string; path: string; br
  * repository ignores (`git worktree remove` without force refuses the first two, but deletes the last), by monad's
  * own git, and then through `git worktree remove` without force. Its branch stays. Also kept: one with commits that
  * no branch or tag has (made on a detached HEAD), because they would go with it, and one with files that git was told
- * not to look at (skip-worktree, assume-unchanged), because the status says nothing about those. False when it was
- * kept.
+ * not to look at (skip-worktree, assume-unchanged), because the status says nothing about those. Nothing is fetched to
+ * find that out: a copy that git cannot judge without it is kept. False when it was kept.
  */
 async function removeCleanCopy(path: string, repoRoot: string): Promise<boolean> {
   const status = await tryGit(
     ["status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"],
     path,
+    NO_REMOTE,
   );
   if (status === undefined || status.trim() !== "") {
     return false;
   }
-  const onlyHere = await tryGit(["rev-list", "-n", "1", "HEAD", "--not", "--branches", "--tags", "--remotes"], path);
+  const onlyHere = await tryGit(["rev-list", "-n", "1", "HEAD", "--not", "--branches", "--tags", "--remotes"], path, NO_REMOTE);
   if (onlyHere === undefined || onlyHere.trim() !== "") {
     return false;
   }
-  const files = await tryGit(["ls-files", "-v"], path);
+  const files = await tryGit(["ls-files", "-v"], path, NO_REMOTE);
   if (files === undefined || files.split("\n").some((line) => line !== "" && !line.startsWith("H "))) {
     return false;
   }
-  return (await tryGit(["worktree", "remove", path], repoRoot)) !== undefined;
+  return (await tryGit(["worktree", "remove", path], repoRoot, NO_REMOTE)) !== undefined;
 }
 
 /** Parses a worktree's .git file to find the main repo root, if possible. */

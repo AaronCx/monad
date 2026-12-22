@@ -734,6 +734,11 @@ packages/backends/test/vendor-git-env.test.ts):
   npm-merge-driver` takes its code from the checkout. A filter ran during `git worktree add`, a
   textconv on `git log -p`, and with `log.diffMerges=remerge` a merge driver ran on `git show -m`,
   which only reads.
+- In a clone made with `--filter`, git fetches an object that is missing by itself, with the program that
+  the repository's `.git/config` names for the remote (`remote.<name>.uploadpack`). An unpacked archive can
+  bring such a config and miss an object. On git 2.53 and 2.54 a `git status` then ran the program once,
+  `git worktree add` up to three times, and `monad gc` once for a session's own copy
+  (packages/engine/test/projects.test.ts).
 
 RULE packages/checks/src/git/run.ts. SAFE_GIT_CONFIG sets `core.hooksPath` to a path below the
 running program's own file, where no directory can exist on any OS, `core.fsmonitor=false` and
@@ -751,6 +756,17 @@ its command line.
   pass `--no-ext-diff` and `--no-textconv`.
 - The vendor of a session whose trust is not `trusted` gets safeGitEnv in its environment (RULE
   packages/backends/src/claude.ts, vendorGitEnv). A trusted session's vendor gets nothing.
+- Where nothing has to be fetched, monad's own git fetches nothing (2026-12-22; RULE run.ts, NO_REMOTE):
+  the `git status` of a registered folder, the making of a session's own copy, and what `monad gc` asks
+  about one. `GIT_NO_LAZY_FETCH=1` says so to git 2.45 and later. An older git does not know it, so
+  `GIT_ALLOW_PROTOCOL` allows no protocol either. Its value is `no_protocol`: MEASURED, with `none` a remote
+  `none::x` and an `alias.remote-none` of the repository's ran its program, and no alias can be called
+  `remote-no_protocol`. A clone made with `--filter=blob:none` keeps its status and its copies, also a sparse
+  one; where a file of the copied commit is missing the copy fails.
+- The vendor, and the shell of monad's own loop, of an untrusted session without a pull request gets
+  `GIT_NO_LAZY_FETCH=1` alone, because its agent may push after a yes. A session of a pull request does
+  not get it, and it is not in safeGitEnv: MEASURED, the review of a pull request in a clone made with
+  `--filter=blob:none` could then not make its worktree (packages/engine/test/worktree.test.ts holds that).
 
 ### The vendor's own git
 
@@ -890,6 +906,8 @@ from source with `bun` still loads both.
 - What git runs only to sign or check a signature, or to reach a remote (`gpg.program`,
   `core.sshCommand`, `credential.helper`) stays on; a hook or driver configured after the vendor
   started, or brought in by an `includeIf` for another branch or directory, is not covered.
+- On git before 2.45 a git command of the agent's that somebody allowed can still fetch a missing object
+  with the program that the repository's config names. So can monad's checks in a folder, on every git.
 - A shell startup file of the user's that sets `GIT_CONFIG_COUNT`, `XDG_CONFIG_HOME` or
   `GIT_CONFIG_GLOBAL` replaces or moves the settings for every command the vendor's shell runs.
   MEASURED by the last verify round: the pull request's filter and a husky hook ran. It is the

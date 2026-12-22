@@ -74,7 +74,7 @@ export class NativeBackend implements SessionBackend {
    */
   static async start(record: SessionRecord, hooks: BackendHooks, options: NativeBackendOptions): Promise<NativeBackend> {
     const backend = new NativeBackend(record, hooks, options);
-    Object.assign(backend.shellEnv, await vendorGitEnv(record.trust, record.cwd, backend.shellEnv));
+    Object.assign(backend.shellEnv, await vendorGitEnv(record.trust, record.cwd, backend.shellEnv, record.pr === undefined));
     return backend;
   }
 

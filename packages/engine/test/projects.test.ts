@@ -12,6 +12,7 @@ import {
   createOwnCopy,
   gcWorktrees,
   hasChanges,
+  NO_REMOTE,
   ProjectFolderError,
   Projects,
   realPathOf,
@@ -48,7 +49,11 @@ const IDENTITY = {
 };
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).trim();
+  return gitWith({}, cwd, ...args);
+}
+
+function gitWith(more: Record<string, string>, cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe", env: { ...process.env, ...IDENTITY, ...more } }).trim();
 }
 
 /** A scratch place, by its real path (macOS's temporary directory is behind a link). */
@@ -298,6 +303,58 @@ describe("a folder's state, its own copy and gc", () => {
       }
       expect(existsSync(mark)).toBe(true);
     }
+  });
+
+  test("no program that the repository names runs to fetch what it misses: its state, a copy, and gc of one", async () => {
+    const { root, env } = setup();
+    const folder = repo(join(root, "work", "app"));
+    const copy = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "before", env });
+    const old = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+    utimesSync(copy.path, old, old);
+    // An unpacked archive can bring this: a clone made with --filter, a program of its own to fetch with, and
+    // the tree of its HEAD not there.
+    const mark = join(root, "mark");
+    const program = join(root, "program.sh");
+    writeFileSync(program, `echo ran >> "${mark.replaceAll("\\", "/")}"\nexit 1\n`);
+    const run = `sh '${program.replaceAll("\\", "/")}'`;
+    for (const [key, value] of [
+      ["core.repositoryformatversion", "1"],
+      ["extensions.partialClone", "origin"],
+      ["remote.origin.url", "file:///nowhere"],
+      ["remote.origin.uploadpack", run],
+    ] as const) {
+      git(folder, "config", key, value);
+    }
+    const tree = git(folder, "rev-parse", "HEAD^{tree}");
+    rmSync(join(folder, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+    const armed = () => {
+      const ran = existsSync(mark);
+      rmSync(mark, { force: true });
+      return ran;
+    };
+    // The trap works: git as a person runs it starts the program.
+    expect(() => git(folder, "status")).toThrow();
+    expect(armed()).toBe(true);
+
+    expect(await hasChanges(folder)).toBeUndefined();
+    await expect(createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "after", env })).rejects.toThrow("git worktree add");
+    const { removed } = await gcWorktrees({ olderThanDays: 1, isSessionClosed: () => true, env });
+    expect(removed).toEqual([]);
+    expect(armed()).toBe(false);
+
+    // A git before 2.45 does not know the first variable. The second alone keeps the program out as well.
+    const older = { GIT_ALLOW_PROTOCOL: NO_REMOTE.GIT_ALLOW_PROTOCOL };
+    expect(() => gitWith(older, folder, "status")).toThrow();
+    expect(() => gitWith(older, folder, "worktree", "add", "-b", "older", join(root, "older"), "HEAD")).toThrow();
+    expect(armed()).toBe(false);
+    // An allowed protocol that git does not have is a helper of that name, which can be an alias of the repository's.
+    git(folder, "config", "remote.origin.url", "none::nowhere");
+    git(folder, "config", "alias.remote-none", `!${run}`);
+    expect(() => gitWith({ GIT_ALLOW_PROTOCOL: "none" }, folder, "status")).toThrow();
+    expect(armed()).toBe(true);
+    expect(() => gitWith(older, folder, "status")).toThrow();
+    expect(armed()).toBe(false);
+    expect(() => git(folder, "config", `alias.remote-${NO_REMOTE.GIT_ALLOW_PROTOCOL}`, `!${run}`)).toThrow("invalid key");
   });
 
   test("gc keeps a copy with work in it, and its branch; a review's worktree goes as before; a chat's folder stays", async () => {
