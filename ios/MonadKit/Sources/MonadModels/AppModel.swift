@@ -109,6 +109,11 @@ public final class AppModel {
         }
     }
 
+    /// Its keys can be used again. That can come after the app was on screen already, and what asked before that got nowhere.
+    public func phoneUnlocked() async {
+        for machine in machines { await machine.phoneUnlocked() }
+    }
+
     /// The lists stop while nobody looks. An open conversation goes on until the phone suspends the app, and from where it was
     /// when the app is back, so that it does not begin anew.
     public func becomeInactive() async {

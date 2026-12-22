@@ -16,7 +16,7 @@ public struct Backoff: Sendable {
     }
 
     /// How long to wait after this one, which was not the first when there is a count.
-    func pause(after failure: MachineFailure, failures count: Int) -> Duration {
+    public func pause(after failure: MachineFailure, failures count: Int) -> Duration {
         switch failure {
         // Not one more goes out before somebody unlocks the phone, and whoever does ends the pause.
         case .locked: .seconds(365 * 86_400)
@@ -61,6 +61,8 @@ public enum StreamItem: Equatable, Sendable {
     /// What comes next does not get through on a stream, and another one would begin with the same. So there will be none, and what is
     /// missing has to be read in another way. Only a stream that goes by numbers says this.
     case slow
+    /// The phone is locked, so nothing goes out until somebody unlocks it and `retryNow` says so. That tells nothing about the computer.
+    case locked
     /// There will be none.
     case ended(MachineFailure)
 }
@@ -175,9 +177,9 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
             }
             let wait = backoff.pause(after: failure, failures: failures)
             if failure == .locked {
-                // Nothing went out, so there is nothing to tell about the computer. It can have been unlocked since this try began, and
-                // then nobody comes to say so again.
+                // It can have been unlocked since this try began, and then nobody comes to say so again.
                 if calls != self.calls { continue }
+                out.yield(.locked)
             } else {
                 failures += 1
                 out.yield(.lost(failure, retryIn: wait))

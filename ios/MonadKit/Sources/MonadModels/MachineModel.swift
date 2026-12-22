@@ -117,10 +117,14 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var lastFailure: MachineFailure?
     /// Whether all of it came.
     @ObservationIgnored private var refreshing: Task<Bool, Never>?
+    /// Why the last reading did not bring everything.
+    @ObservationIgnored private var missed: MachineFailure?
     /// Reads again what did not come, for as long as the stream is open.
     @ObservationIgnored private var rereading: Task<Void, Never>?
     /// What happened while everything was read anew: it is newer than what was read.
     @ObservationIgnored private var meanwhile: [MachineEvent] = []
+    /// The last try did not go out, because the phone was locked.
+    @ObservationIgnored private var waitsForKey = false
     @ObservationIgnored private var stream: ReconnectingStream<ContinuousClock>?
     @ObservationIgnored private var next: String?
     /// The last session of the last page that was read. Of those behind it nothing is known but what is on the phone. Nil where
@@ -161,6 +165,9 @@ public final class MachineModel: Identifiable {
         connect()
     }
 
+    /// Whoever did not wait for that has made his try already.
+    func phoneUnlocked() async { if isOn, waitsForKey { await networkChanged() } }
+
     private func connect() {
         guard isOn, loop == nil, reach != .unpaired, !ended else { return }
         knowsQuestions = false
@@ -189,11 +196,13 @@ public final class MachineModel: Identifiable {
 
     /// No reason to wait for the next try, whichever it is, and one after a refusal for good.
     private func tryNow() async {
+        waitsForKey = false
         guard loop != nil else { return connect() }
         giveUpReading()
         if rereading != nil {
             rereading?.cancel()
-            rereading = nil
+            // What was refused before says nothing of this one.
+            (rereading, missed) = (nil, nil)
             readAgain()
         }
         await stream?.retryNow()
@@ -248,6 +257,12 @@ public final class MachineModel: Identifiable {
             // This one has no numbers: what it says at its start is everything, so it is opened again like any that broke.
             case .slow:
                 break
+            // That is of this phone. What is known of the computer stays as it was, also when a line broke right before.
+            case .locked:
+                waitsForKey = true
+                streamClosed()
+                losing?.cancel()
+                losing = nil
             case .lost(let failure, _), .ended(let failure):
                 streamClosed()
                 lose(failure)
@@ -334,7 +349,7 @@ public final class MachineModel: Identifiable {
         rereading = Task { [backoff = environment.backoff] in
             var failures = 0
             repeat {
-                try? await Task.sleep(for: backoff.delay(afterFailures: failures))
+                try? await Task.sleep(for: missed.map { backoff.pause(after: $0, failures: failures) } ?? backoff.delay(afterFailures: failures))
                 failures += 1
                 if Task.isCancelled { return }
             } while await !readOnce(again: true)
@@ -393,12 +408,13 @@ public final class MachineModel: Identifiable {
             return true
         } catch {
             guard !Task.isCancelled else { return false }
+            missed = error
             // While its stream is open, a computer that answers with a refusal is there all the same.
             switch error {
             case .refused, .unreadable, .notConfirmed, .notThrough, .stranger: if !isStreamOpen { lose(error) }
             case .unreachable, .unpaired, .removed, .keyGone: lose(error)
             // That is of this phone and says nothing of the computer.
-            case .locked: break
+            case .locked: waitsForKey = true
             }
             return false
         }
@@ -408,10 +424,13 @@ public final class MachineModel: Identifiable {
         var failures = 0
         while let cursor = next, !Task.isCancelled {
             let (before, asked) = (oldest, hearings)
-            if let page = try? await client.sessions(after: cursor) { return await take(page, after: before, asked: asked) }
+            let failure: MachineFailure
+            do { return await take(try await client.sessions(after: cursor), after: before, asked: asked) } catch { failure = error }
             // Once the computer is there again, everything is read anew.
             guard reach == .online else { return }
-            try? await Task.sleep(for: environment.backoff.delay(afterFailures: failures))
+            // Whoever unlocks the phone brings the app back, and then the list is read anew.
+            if failure == .locked { return }
+            try? await Task.sleep(for: environment.backoff.pause(after: failure, failures: failures))
             failures += 1
         }
     }

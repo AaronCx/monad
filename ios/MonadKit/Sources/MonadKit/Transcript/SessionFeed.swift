@@ -207,6 +207,9 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             case .slow:
                 await flush()
                 return true
+            // The conversation is as it was, and goes on by itself.
+            case .locked:
+                break
             case .ended(let failure):
                 await flush()
                 out.yield(.ended(failure))

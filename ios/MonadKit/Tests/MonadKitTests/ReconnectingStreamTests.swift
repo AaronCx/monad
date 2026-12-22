@@ -408,16 +408,18 @@ actor Line {
         try await restsForLong()
         for _ in 0..<5 { try await pass(.seconds(3600)) }
         #expect(await line.opened.count == 1)
+        // Whoever shows the computer hears that this is no word of it.
+        #expect(await seen.items == [.locked])
         // Unlocked for a moment that was too short, and then for good.
         await stream.retryNow()
         try await opens(2)
         try await restsForLong()
         try await pass(.seconds(3600))
         #expect(await line.opened.count == 2)
-        #expect(await seen.items == [])
+        #expect(await seen.items == [.locked, .locked])
         await stream.retryNow()
         try await opens(3)
-        try await eventually("a connection") { await seen.items == [.opened] }
+        try await eventually("a connection") { await seen.items == [.locked, .locked, .opened] }
         await stream.stop()
     }
 
