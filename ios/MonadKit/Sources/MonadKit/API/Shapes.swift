@@ -262,14 +262,19 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     /// What the app asks, in its own words: by what is on the card, because the kind is only what the agent calls it. A search
     /// of the web is a fetch too, and has no address.
     public var heading: String {
-        if command != nil { return "Run this command?" }
+        if command != nil { return runsCommand ? "Run this command?" : isPlan ? "Go on with this plan?" : "Allow this?" }
         if changes?.isEmpty == false { return changedFiles == 1 ? "Change this file?" : "Change these \(changedFiles) files?" }
         return kind == .fetch && title.contains(/\bhttps?:\/\/[^\s\/]/.ignoresCase()) ? "Open this address?" : "Allow this?"
     }
 
-    /// What the agent says that it does, where no command and no change shows it. Its word, and not a fact.
+    /// The computer writes the arguments of every call without a change where a command is. The name of the tool is the
+    /// computer's, and a card without one could be anything.
+    private var runsCommand: Bool { command != nil && (kind == .execute || tool.map(["Bash", "PowerShell", "shell"].contains) ?? true) }
+    private var isPlan: Bool { command != nil && tool == "ExitPlanMode" }
+
+    /// What the agent says that it does, where no command, no plan and no change shows it. Its word, and not a fact.
     public var aboutKind: String? {
-        guard command == nil, changes == nil else { return nil }
+        guard !runsCommand, !isPlan, command != nil || changes == nil else { return nil }
         let name: String
         switch kind {
         case nil, .other: return "It does not say what kind of action this is."
@@ -278,6 +283,10 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         case .fetch: name = "fetching from the web"
         case .edit: name = "changing a file"
         case .execute: name = "running a command"
+        case .delete: name = "deleting a file"
+        case .move: name = "moving a file"
+        case .think: name = "thinking"
+        case .switchMode: name = "changing how it works"
         case let kind?: name = Exact.quoted(Exact.item(kind.rawValue))
         }
         return "The agent calls this \(name)."
@@ -289,6 +298,22 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     /// Whether all that an answer would allow can be shown.
     public var isWhole: Bool { cut != true && missing == nil && !hasMore && hasCompleteAction }
 
+    /// Why it can only be allowed at the computer.
+    public var whyNotWhole: String? {
+        if isWhole { return nil }
+        if hasMore { return "This version of the app cannot show all of it." }
+        if cut == true { return "Too long to show whole." }
+        if missing != nil { return "Something is not on this card." }
+        if !isKindKnown { return "This version of the app does not know this kind of action." }
+        if changes?.contains(where: \.changesNothing) == true { return "The old and the new text of a change are the same." }
+        return "It does not say what it is about."
+    }
+
+    private var isKindKnown: Bool {
+        let known: [ToolPatch.Kind] = [.read, .edit, .execute, .search, .fetch, .delete, .move, .think, .switchMode, .other]
+        return kind.map(known.contains) ?? true
+    }
+
     /// Every supplied action detail must be readable, even when there is also a command.
     private var hasCompleteAction: Bool {
         func isBlank(_ text: String) -> Bool { Exact.shown(text).allSatisfy(\.isWhitespace) }
@@ -299,9 +324,8 @@ public struct QuestionCard: Codable, Hashable, Sendable {
 
         switch kind {
         case .execute: return command != nil
-        case .edit: return changes != nil
-        case nil, .read, .search, .fetch, .other: return true
-        default: return false
+        case .edit, .delete, .move: return changes != nil || command != nil
+        default: return isKindKnown
         }
     }
 

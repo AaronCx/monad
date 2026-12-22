@@ -603,7 +603,7 @@ final class Counter: Transport, @unchecked Sendable {
         #""kind":"unfamiliar","command":"echo example","#,
         #""kind":"execute","#, #""kind":"edit","#,
         #""kind":"execute","changes":[{"path":"a","new":"b"}],"#,
-        #""kind":"edit","command":"echo example","#,
+        #""kind":"delete","#, #""kind":"move","paths":["a"],"#, #""kind":"think","command":" ","#, #""kind":"switch_mode","cut":true,"#,
         #""kind":"edit","command":" ","changes":[{"path":"a","new":"b"}],"#,
         #""command":"echo example","changes":[],"#,
         #""kind":"edit","changes":[{"path":"a","old":"b","new":"b"}],"#,
@@ -630,8 +630,10 @@ final class Counter: Transport, @unchecked Sendable {
 
     @Test(arguments: [
         "",
-        #""kind":"fetch","#,
+        #""kind":"fetch","#, #""kind":"think","#, #""kind":"switch_mode","command":"1. Read. 2. Change.","#,
         #""kind":"execute","command":"echo example","paths":["a"],"#,
+        // The computer writes the arguments of a call where a command would be.
+        #""kind":"edit","command":"{\"path\":\"a\"}","#, #""kind":"delete","command":"{\"path\":\"a\"}","#, #""kind":"move","changes":[{"path":"a","new":"b"}],"#,
         #""kind":"edit","changes":[{"path":"a","old":null,"new":""},{"path":"b","old":"before","new":"after"}],"#,
         #""command":"echo example","changes":[{"path":"a","new":"b"}],"#,
         #""changes":[{"path":"a","old":"b","new":"c","whole":true},{"path":"b","new":"c","whole":true}],"#,
@@ -879,19 +881,29 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try files("a", "a") == "Change this file?")
         #expect(try files("a", "b", "a") == "Change these 2 files?")
         #expect(try files("caf\u{E9}", "cafe\u{301}") == "Change these 2 files?")
+        // The computer writes all arguments of a call there, so only a shell has a command. Whatever its title and kind say.
+        for tool in ["Bash", "PowerShell", "shell"] { #expect(try heading("t", #""kind":"other","tool":"\#(tool)","command":"ls""#) == "Run this command?") }
+        #expect(try heading("t", #""kind":"execute","tool":"mcp__a__run","command":"ls""#) == "Run this command?")
+        for kind in ["read", "search", "fetch", "think", "switch_mode", "other", "edit"] {
+            #expect(try heading("https://a.example", #""kind":"\#(kind)","tool":"Read","command":"{}""#) == "Allow this?")
+        }
+        #expect(try heading("t", #""kind":"edit","tool":"mcp__a__edit","command":"{}","# + change) == "Allow this?")
+        #expect(try heading("t", #""kind":"switch_mode","tool":"ExitPlanMode","command":"1. Read.""#) == "Go on with this plan?")
+        #expect(try heading("t", #""kind":"switch_mode","tool":"ExitPlanMode""#) == "Allow this?")
         // These can only be denied, and what is asked is not on them.
         for kind in ["execute", "edit"] { #expect(try heading("t", #""kind":"\#(kind)""#) == "Allow this?") }
         #expect(try heading("https://a.example", #""kind":"read""#) == "Allow this?")
     }
 
-    /// The kind is signed with the rest. Where a command or a change is shown, that says what it is.
+    /// The kind is signed with the rest. Where the heading asks for a command, a plan or a change, that says what it is.
     @Test func aCardWithoutACommandSaysWhatKindOfActionItIs() throws {
         func words(_ part: String) throws -> String? {
             try QuestionCard(reading: #"{"title":"Look at notes.txt","folder":"/w",\#(part)"choices":[]}"#).aboutKind
         }
         for (kind, name) in [
             ("read", "reading"), ("search", "searching"), ("fetch", "fetching from the web"), ("edit", "changing a file"),
-            ("execute", "running a command"),
+            ("execute", "running a command"), ("delete", "deleting a file"), ("move", "moving a file"), ("think", "thinking"),
+            ("switch_mode", "changing how it works"),
         ] { #expect(try words(#""kind":"\#(kind)","#) == "The agent calls this \(name).") }
         #expect(try words("") == "It does not say what kind of action this is.")
         #expect(try words(#""kind":"other","#) == "It does not say what kind of action this is.")
@@ -899,6 +911,24 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try words(#""kind":"delete\nall","#) == "The agent calls this \u{201C}delete\\u{A}all\u{201D}.")
         #expect(try words(#""kind":"execute","command":"ls","#) == nil)
         #expect(try words(#""kind":"edit","changes":[{"path":"a","new":"b"}],"#) == nil)
+        // Arguments are no command.
+        #expect(try words(#""kind":"read","tool":"Read","command":"{}","#) == "The agent calls this reading.")
+        #expect(try words(#""tool":"mcp__a__b","command":"{}","#) == "It does not say what kind of action this is.")
+        #expect(try words(#""kind":"switch_mode","tool":"ExitPlanMode","command":"1. Read.","#) == nil)
+    }
+
+    /// Why a question can only be allowed at the computer. Only one that was cut is too long.
+    @Test func aCardThatIsNotWholeSaysWhy() throws {
+        func why(_ part: String) throws -> String? {
+            try QuestionCard(reading: #"{"title":"t","folder":"/w",\#(part)"choices":[]}"#).whyNotWhole
+        }
+        #expect(try why("") == nil && why(#""kind":"think","#) == nil)
+        #expect(try why(#""cut":true,"missing":"41 more lines","#) == "Too long to show whole.")
+        #expect(try why(#""kind":"edit","command":"ls","missing":"which tool asks","#) == "Something is not on this card.")
+        #expect(try why(#""kind":"teleport","command":"ls","#) == "This version of the app does not know this kind of action.")
+        #expect(try why(#""arguments":{},"cut":true,"#) == "This version of the app cannot show all of it.")
+        #expect(try why(#""changes":[{"path":"a","old":"b","new":"b"}],"#) == "The old and the new text of a change are the same.")
+        for part in [#""kind":"execute","#, #""kind":"delete","#, #""command":" ","#] { #expect(try why(part) == "It does not say what it is about.") }
     }
 
     /// Half of a written-out character would read as letters of the command.

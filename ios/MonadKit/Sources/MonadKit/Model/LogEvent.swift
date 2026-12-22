@@ -163,6 +163,10 @@ public struct ToolPatch: Hashable, Sendable {
         public static let execute = Kind(rawValue: "execute")
         public static let search = Kind(rawValue: "search")
         public static let fetch = Kind(rawValue: "fetch")
+        public static let delete = Kind(rawValue: "delete")
+        public static let move = Kind(rawValue: "move")
+        public static let think = Kind(rawValue: "think")
+        public static let switchMode = Kind(rawValue: "switch_mode")
         public static let other = Kind(rawValue: "other")
     }
 

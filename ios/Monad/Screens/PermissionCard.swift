@@ -127,7 +127,7 @@ struct PermissionCard: View {
             if let card = item.card {
                 head(card.heading)
                 subject(card)
-                if !card.isWhole { notWhole(card) }
+                if let why = card.whyNotWhole { notWhole(why, card.missing) }
                 ButtonPair {
                     if card.reject != nil { deny }
                     if card.allowOnce != nil { allow }
@@ -236,15 +236,11 @@ struct PermissionCard: View {
         withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(y: target) }
     }
 
-    private func notWhole(_ card: QuestionCard) -> some View {
+    private func notWhole(_ why: String, _ missing: String?) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(
-                    card.hasMore ? "This version of the app cannot show all of it. It can be allowed on \(machine)."
-                        : card.cut == true || card.missing != nil ? "Too long to show whole. It can be allowed on \(machine)."
-                        : card.changes?.contains(where: \.changesNothing) == true ? "The old and the new text of a change are the same. It can be allowed on \(machine)."
-                        : "It does not say what it is about. It can be allowed on \(machine).")
-                if let missing = card.missing { Text("Not shown: \(Exact.shown(missing))").foregroundStyle(Look.quiet) }
+                Text("\(why) It can be allowed on \(machine).")
+                if let missing { Text("Not shown: \(Exact.shown(missing))").foregroundStyle(Look.quiet) }
             }
         } icon: {
             Image(systemName: "scissors")
@@ -299,10 +295,10 @@ private struct CardSubject: View, Equatable {
             // that from the words of the agent, so all of it is exact.
             if card.command == nil, card.changes == nil {
                 ExactLines(lines: Exact.lines(card.title), heard: "Title: ").marked()
-                if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
             } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
                 ExactText(card.title, before: "\u{201C}", after: "\u{201D}", heard: "Title: ").font(.fact).foregroundStyle(Look.quiet).marked()
             }
+            if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
             if let reason = card.reason, !reason.isEmpty { Said(text: reason, heard: "The agent says: ").font(.subheadline).foregroundStyle(Look.quiet).marked() }
             // By place and not by path: one file can be changed in several places.
             ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
