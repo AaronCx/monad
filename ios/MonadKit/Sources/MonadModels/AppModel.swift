@@ -50,17 +50,15 @@ public final class AppModel {
     public let environment: AppEnvironment
     /// Adding a computer. There is one, whoever looks at it.
     @ObservationIgnored public private(set) lazy var pairing = PairingModel(self)
-    /// Earlier versions kept one mixed-only pairing. It may name the same computer but a different device.
-    public let savedMixed: MixedPairing
-    @ObservationIgnored var savedMixedTransport: (any Transport)?
     private var saved: [SavedMachine] = []
     private var isActive = false
     @ObservationIgnored private(set) var searching: Task<Void, Never>?
     private static let place = "computers"
+    /// An earlier version had a pairing of its own here, for mixed sessions.
+    private static let formerPlace = "mixed-app-machine"
 
     public init(_ environment: AppEnvironment) {
         self.environment = environment
-        savedMixed = MixedPairing(store: environment.secrets, openKey: environment.key)
     }
 
     /// Reads the Keychain. It cannot be read while the phone is locked, and then nothing is thrown away.
@@ -72,6 +70,8 @@ public final class AppModel {
             problem = "The computers of this phone cannot be read now. Unlock it and open the app again."
             return
         }
+        // Nothing opens that one any more. What cannot be deleted now is there at the next start.
+        if (try? environment.secrets.read(Self.formerPlace)) ?? nil != nil { try? environment.secrets.delete(Self.formerPlace) }
         machines = saved.compactMap { one in machines.first { $0.id == one.credentials.machineId } ?? model(of: one) }
         nameApart()
         isLoaded = true

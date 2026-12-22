@@ -153,10 +153,8 @@ The list shows the latest model, role and outcome without a message preview. The
 reported token counts and lets you stop a specific turn. Refresh it after a connection loss or
 uncertain send. Stopping cannot recall text already sent. The computer keeps the transcript.
 
-The phone can open only mixed sessions created with the selected pairing. Use **Earlier mixed
-pairing** for sessions created by the previous mixed-only app. If access is refused, check
-your Tailscale login and retry that pairing. Replacing or forgetting it can cost access to its
-sessions. Another pairing with the same computer has a different device identity.
+The phone can open only mixed sessions created with the selected pairing. Another pairing with the
+same computer has a different device identity, so pairing anew costs access to the earlier ones.
 
 ## Parts
 

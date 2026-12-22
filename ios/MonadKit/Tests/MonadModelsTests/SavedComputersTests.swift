@@ -4,6 +4,31 @@ import Testing
 
 @testable import MonadModels
 
+/// A Keychain that counts what is deleted, and that can refuse to change anything.
+private final class CountingSecrets: SecretStore, @unchecked Sendable {
+    struct Refused: Error {}
+
+    let secrets = FakeSecrets()
+    private let lock = NSLock()
+    private var all: [String] = []
+    private var isStuck = false
+    var deleted: [String] { lock.withLock { all } }
+
+    func set(isStuck: Bool) { lock.withLock { self.isStuck = isStuck } }
+    func read(_ name: String) throws -> Data? { try secrets.read(name) }
+    func write(_ data: Data, as name: String) throws {
+        if lock.withLock({ isStuck }) { throw Refused() }
+        try secrets.write(data, as: name)
+    }
+    func delete(_ name: String) throws {
+        try lock.withLock {
+            all.append(name)
+            if isStuck { throw Refused() }
+        }
+        try secrets.delete(name)
+    }
+}
+
 /// What the Keychain has of a computer changes while the app runs: its door is another one after each start of monadd, and it says its
 /// name only when it is asked.
 @MainActor @Suite struct SavedComputersTests {
@@ -92,6 +117,84 @@ import Testing
         #expect(saved.credentials.proof?.door == "AAAAAAAAAAAAAAAAAAAAAA" && saved.name == "Other")
         #expect(saved.credentials.deviceId == now.deviceId && saved.credentials.proof?.requestKey == now.proof?.requestKey)
         #expect(saved.key == second.rawRepresentation)
+        await app.end()
+    }
+
+    /// An earlier version had a pairing of its own for the mixed sessions. Nothing opens it any more, and it still holds a secret.
+    @Test func theOldMixedItemIsDeletedOnce() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let store = CountingSecrets()
+        var services = environment([studio])
+        services.secrets = store
+        let first = AppModel(services)
+        let key = SoftwareKey()
+        try await first.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        await first.end()
+        let computers = try store.read("computers")
+        try store.write(Data("anything".utf8), as: "mixed-app-machine")
+        // A locked phone says nothing about what is there, and one that keeps it says so at the next start again.
+        store.secrets.set(isLocked: true)
+        await AppModel(services).load()
+        #expect(store.deleted.isEmpty)
+        store.secrets.set(isLocked: false)
+        store.set(isStuck: true)
+        let stuck = AppModel(services)
+        await stuck.load()
+        #expect(store.deleted == ["mixed-app-machine"] && stuck.problem == nil && stuck.machines.count == 1)
+        await stuck.end()
+        store.set(isStuck: false)
+        for _ in 0..<3 {
+            let app = AppModel(services)
+            await app.load()
+            #expect(app.machines.map(\.id) == [studio.id])
+            await app.end()
+        }
+        #expect(store.deleted == ["mixed-app-machine", "mixed-app-machine"])
+        #expect(!store.secrets.has("mixed-app-machine"))
+        #expect(try store.read("computers") == computers)
+    }
+
+    /// Nothing is taken off the phone while the Keychain keeps it: it would be back after the next start.
+    @Test func aRemovalThatIsNotWrittenLeavesTheComputer() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let store = CountingSecrets()
+        var services = environment([studio])
+        services.secrets = store
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        let before = try store.read("computers")
+        store.set(isStuck: true)
+        #expect(await app.remove(app.machines[0]) == "The Keychain did not take the change.")
+        #expect(app.machines.map(\.id) == [studio.id])
+        #expect(try store.read("computers") == before)
+        store.set(isStuck: false)
+        #expect(await app.remove(app.machines[0]) == nil)
+        #expect(app.machines.isEmpty)
+        #expect(try app.savedComputer(studio.id) == nil)
+        await app.end()
+    }
+
+    /// The computer was asked for everything, and its answer is on the way when the person takes it off the phone.
+    @Test func aLateAnswerDoesNotUndoARemoval() async throws {
+        let studio = FakeMachine(name: "Studio")
+        _ = await studio.tell("a")
+        let secrets = FakeSecrets()
+        let app = AppModel(environment([studio], secrets: secrets))
+        let key = SoftwareKey()
+        // Its answer has a name to write down as well.
+        try await app.add(studio.device(named: "Duo", key: key), name: "studio", key: key)
+        let machine = app.machines[0]
+        await studio.hold("/machine")
+        let asking = Task { await machine.refresh() }
+        try await eventually("the answer waits") { await studio.isHolding }
+        #expect(await app.remove(machine) == nil)
+        let after = try secrets.read("computers")
+        await studio.letGo()
+        await asking.value
+        #expect(app.machines.isEmpty && machine.reach != .online && machine.sessions.isEmpty)
+        #expect(try secrets.read("computers") == after)
+        #expect(try app.savedComputer(studio.id) == nil)
         await app.end()
     }
 

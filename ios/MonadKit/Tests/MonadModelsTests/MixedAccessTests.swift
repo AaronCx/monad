@@ -37,11 +37,6 @@ private struct InterruptedKey: DeviceKey {
 }
 
 @MainActor @Suite struct MixedAccessTests {
-    private struct EarlierPairing: Encodable {
-        let credentials: Credentials
-        let keyHandle: Data
-    }
-
     @Test func onlyAMissingQuestionsRouteIsOptional() async throws {
         for (status, code, isTheComputer) in [
             (404, "not_found", true), (404, "other", true), (401, "device_revoked", true), (500, "not_found", true),
@@ -74,35 +69,28 @@ private struct InterruptedKey: DeviceKey {
     @Test func onlyTheChosenPairingCanOpenItsSessions() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)
         let tower = FakeMachine(name: "Tower")
-        let secrets = FakeSecrets()
-        let key = SoftwareKey()
-        let saved = EarlierPairing(credentials: await studio.tokenDevice(named: "Earlier", key: key), keyHandle: key.rawRepresentation)
-        try secrets.write(JSONEncoder().encode(saved), as: "mixed-app-machine")
-        let app = try await app(with: studio, tower, secrets: secrets)
-        #expect(app.savedMixedAccess == nil)
+        let app = try await app(with: studio, tower)
         #expect(app.mixedAccess(to: app.machines[1]) == nil)
         #expect(await studio.requests.allSatisfy { !$0.contains("/mixed") })
-        let ordinary = try #require(app.mixedAccess(to: app.machines[0]))
-        let currentID = try await ordinary.client.startMixedSession()
-        try await app.restoreSavedMixed()
-        let prior = try #require(app.savedMixedAccess)
-        #expect(prior.id != ordinary.id)
-        #expect(try await prior.client.mixedSessions().isEmpty)
+        let prior = try #require(app.mixedAccess(to: app.machines[0]))
         let priorID = try await prior.client.startMixedSession()
-        #expect(try await ordinary.client.mixedSessions().map(\.id) == [currentID])
+        #expect(try await prior.client.mixedSessions().map(\.id) == [priorID])
+        // The same computer, paired anew: it knows the phone as another one.
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        try await eventually("new pairing") { app.machine(studio.id)?.reach == .online }
+        let anew = try #require(app.machine(studio.id))
+        let current = try #require(app.mixedAccess(to: anew))
+        #expect(prior.id != current.id && !prior.isCurrent && current.isCurrent)
+        #expect(try await current.client.mixedSessions().isEmpty)
+        let currentID = try await current.client.startMixedSession()
+        #expect(currentID != priorID)
+        let requests = await studio.requests
+        await #expect(throws: MachineFailure.unpaired) { try await prior.client.mixedSessions() }
+        #expect(await studio.requests == requests)
         prior.refused()
-        try await app.restoreSavedMixed()
-        #expect(!prior.isCurrent && app.savedMixedAccess == nil)
-        #expect(ordinary.isCurrent)
-        try await app.restoreSavedMixed(retry: true)
-        let restored = try #require(app.savedMixedAccess)
-        prior.refused()
-        #expect(restored.isCurrent)
-        #expect(try await restored.client.mixedSessions().map(\.id) == [priorID])
-        try app.forgetSavedMixed()
-        #expect(!restored.isCurrent)
-        #expect(try secrets.read("mixed-app-machine") == nil)
-        #expect(try await ordinary.client.mixedSessions().map(\.id) == [currentID])
+        #expect(current.isCurrent)
+        #expect(try await current.client.mixedSessions().map(\.id) == [currentID])
         await app.end()
     }
 
@@ -139,28 +127,23 @@ private struct InterruptedKey: DeviceKey {
         await app.end()
     }
 
-    @Test func aCancelledReadCannotHideASavedPairingRefusal() async throws {
+    /// Whoever left the list of mixed sessions does not wait for its answer any more, and it is true all the same.
+    @Test func aCancelledReadCannotHideThatThePhoneWasRemoved() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)
-        let key = SoftwareKey()
-        let credentials = await studio.tokenDevice(named: "Earlier", key: key)
-        let saved = EarlierPairing(credentials: credentials, keyHandle: key.rawRepresentation)
-        let secrets = FakeSecrets()
-        try secrets.write(JSONEncoder().encode(saved), as: "mixed-app-machine")
-        let app = try await app(with: studio, secrets: secrets)
-        try await app.restoreSavedMixed()
-        let prior = try #require(app.savedMixedAccess)
-        let revoked = try #require(MachineClient(credentials, key: key, transport: studio))
-        try await revoked.removeThisDevice()
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        let access = try #require(app.mixedAccess(to: machine))
+        // Nothing else of the computer says it.
+        await studio.refuse("GET /mixed", 401, "device_revoked")
         await studio.hold("/mixed")
-        let reading = Task { try await prior.client.mixedSessions() }
+        let reading = Task { try await access.client.mixedSessions() }
         try await eventually("refusal in flight") { await studio.isHolding }
         reading.cancel()
+        #expect(machine.reach == .online)
         await studio.letGo()
-        await #expect(throws: MachineFailure.unpaired) { try await reading.value }
-        #expect(app.savedMixed.rejected && !prior.isCurrent && app.savedMixedAccess == nil)
-        try await app.restoreSavedMixed()
-        #expect(app.savedMixedAccess == nil)
-        #expect(app.mixedAccess(to: app.machines[0]) != nil)
+        await #expect(throws: MachineFailure.self) { try await reading.value }
+        #expect(machine.reach == .unpaired && machine.refusal == .removed)
+        #expect(!access.isCurrent && app.mixedAccess(to: machine) == nil)
         await app.end()
     }
 

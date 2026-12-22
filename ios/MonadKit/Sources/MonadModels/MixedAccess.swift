@@ -35,33 +35,4 @@ extension AppModel {
             computer?.refusedPairing($0)
         }
     }
-
-    /// Only the person can retry or forget the separate pairing from the earlier mixed session screen.
-    public func restoreSavedMixed(retry: Bool = false) async throws(MixedPairing.Failure) {
-        guard savedMixed.client == nil, !savedMixed.rejected || retry else { return }
-        let transport = environment.transport()
-        try await savedMixed.restore(using: transport, retry: retry)
-        if savedMixed.client != nil { savedMixedTransport = transport }
-    }
-
-    public var savedMixedAccess: MixedAccess? {
-        guard let client = savedMixed.client else { return nil }
-        let generation = savedMixed.generation
-        return MixedAccess(id: generation, client: client) { [weak self] in
-            self?.savedMixed.generation == generation && self?.savedMixed.client != nil
-        } onRefusal: { [weak self] _ in
-            guard let self, savedMixed.reject(generation: generation) else { return }
-            closeSavedTransport()
-        }
-    }
-
-    public func forgetSavedMixed() throws {
-        try savedMixed.forget()
-        closeSavedTransport()
-    }
-
-    private func closeSavedTransport() {
-        (savedMixedTransport as? NetworkTransport)?.close()
-        savedMixedTransport = nil
-    }
 }
