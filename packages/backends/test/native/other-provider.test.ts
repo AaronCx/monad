@@ -77,6 +77,11 @@ test("one chat goes from a local server to Claude, back, to OpenAI, to a gateway
   expect(answers).toEqual(["nemo", "claude", "nemo", "openai", "gateway"]);
   const ids = run.log().map(updateOf).flatMap((update) => (update?.sessionUpdate === "tool_call" ? [requestId(update.toolCallId)] : []));
   expect(messages.flatMap(({ tool_call_id }) => tool_call_id ?? [])).toEqual(ids);
+  // What Claude and OpenAI thought came back to them in their own turn, and went to nobody else.
+  const has = (server: StrictServer, marks: string[]) => server.requests.map(({ raw }) => marks.some((mark) => raw.includes(mark)));
+  expect([has(claude, claude.marks), has(openai, openai.marks)]).toEqual(Array(2).fill([false, true, true]));
+  const others = [has(nemo, claude.marks), has(nemo, openai.marks), has(gateway, claude.marks), has(gateway, openai.marks), has(openai, claude.marks)];
+  expect(others.flat()).not.toContain(true);
   // Each server got its own key alone.
   expect(claude.requests[0]?.headers.get("x-api-key")).toBe(KEYS.providers.anthropic.apiKey);
   expect(openai.requests[0]?.headers.get("authorization")).toBe(`Bearer ${KEYS.providers.openai.apiKey}`);

@@ -13,6 +13,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
+import { keepThinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
 import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
@@ -448,8 +449,9 @@ export function buildNativeModel(
     openai: () => (asCompany ? createOpenAI(common).responses : createOpenAI(common).chat),
   };
   const { contextWindow = DEFAULT_CONTEXT_WINDOW[provider], ...set } = config.models?.[`${provider}/${spec.model}`] ?? {};
+  const model = models[provider]()(spec.model);
   return {
-    model: models[provider]()(spec.model),
+    model: asCompany ? keepThinking(model) : model,
     settings: {
       contextWindow,
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),

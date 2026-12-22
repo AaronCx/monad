@@ -172,6 +172,34 @@ A model that thinks counts its thinking as output, so 8,192 tokens can be too fe
 `maxOutputTokens` of its own, as the README's example does. All of this is built from documentation and tested against
 fake servers that refuse what it says is refused. No real paid model has been tried.
 
+### What a model thought
+
+A model that thinks before it calls a tool should get its thinking back with the result. Anthropic
+[calls that required](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks#send-thinking-blocks-back)
+within a turn, OpenAI [asks for it](https://developers.openai.com/api/docs/guides/reasoning), and Google's Gemini 3
+[refuses the next step](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures) without the mark
+on its calls. Since 2026-12-22 `thinking.ts` does it, one wrapper around the model at Anthropic's and OpenAI's own
+address. It also knows the forms of Google and of OpenRouter (`reasoning_details`), for when there is a provider that
+uses them; an `openai-compatible` one gets nothing new, so a local model is asked as before.
+
+- **Within the running turn only.** The next request has each step of the turn as the provider gave it: thinking,
+  redacted thinking and signatures in their order, and the calls under the provider's own ids, for the call and its
+  result alike. The words and the calls are compared with what the loop has, and the inputs are the loop's. A new
+  message of the person ends it. Leaving out what was thought in earlier turns is allowed.
+- **All or nothing.** Current Claude models answer 400 when anything before a thought changed since, or when one before
+  it was left out
+  ([prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). So when the
+  loop shortened a result or cut a text in the middle of a turn, or changed the words of a step because a key was in
+  them, or a step failed, all of it is dropped, and what the next step thinks is kept again. Neither Anthropic's pages
+  nor OpenAI's name an error for sending none of it; the model loses the thread of its own thinking.
+- **In memory alone.** The log has the thinking as text, as before, and no signature and nothing sealed. After a restart
+  there is none. Another provider or another model never gets any of it, and the loop's own messages do not have it.
+
+Two limits. The estimate of a request's size knows of the thinking only by the token count of the last answer, so one
+step that thought very long can bring the next request over the window. And at Google a mark that is missing in the
+running turn is an error, so after a result was shortened in the middle of a turn a Gemini model would end that turn;
+its page has a word to send in place of a mark, which is not used.
+
 The `openai` and `anthropic` providers take only the options that their SDK knows, by its names
 (`inferenceGeo`, `serviceTier`), and leave out any other without an error: a wire name such as
 `inference_geo`, or an option for a gateway behind that provider's `baseURL`. The two interfaces of OpenAI know different ones
@@ -255,7 +283,8 @@ could die, into well-formed requests).
 
 - Prompt blocks become text: text as it is, an embedded resource as its URI and text, a resource link
   as `[resource link: <uri>]`, anything else as `[<type> omitted]`.
-- Reasoning text is never sent back to any provider, live or rebuilt.
+- Reasoning text is in no message that the loop builds, live or rebuilt. Within a turn a wrapper around the model gives
+  it back to Anthropic and OpenAI ("What a model thought", above).
 - A tool name that is not in the table becomes `unknown_tool` in the messages, because providers
   refuse a history with a malformed name and the log would replay it into every later request.
 - A call with no final update gets `The call did not complete.`: a turn cancelled mid-call, a daemon
@@ -541,5 +570,5 @@ calibration request, and the checks tools in `monad exec`.
 
 Unit 5's scoreboard runs (scaffold size, malformed tool calls, the silence limit against real
 servers), a Unit 6 experiment changes the prompt, the tools, reasoning (an experiment that turns
-thinking on must carry reasoning with its provider signatures through `history.ts`) or project
+thinking on for a local model must carry it, as `thinking.ts` does within a turn for two providers) or project
 instructions (gated on `vendorMayLoadProjectInstructions`, with a verify pass), or a new provider is added.

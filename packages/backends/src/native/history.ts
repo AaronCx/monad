@@ -92,7 +92,7 @@ const Block = z.union([
 const Prompt = z.object({ prompt: z.array(Block) });
 
 const update = <T extends string>(value: T) => ({ sessionUpdate: z.literal(value) });
-/** Every update AcpOutlet sends. Thoughts are read and dropped: no provider gets them back. */
+/** Every update AcpOutlet sends. Thoughts are read and dropped: no provider gets them back from the log (thinking.ts). */
 const Update = z.discriminatedUnion("sessionUpdate", [
   z.object({ ...update("agent_message_chunk"), messageId: z.string(), content: Text }),
   z.object(update("agent_thought_chunk")),

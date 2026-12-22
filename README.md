@@ -342,7 +342,8 @@ For a paid model, name it with its key. Claude's thinking counts as output, so g
 ```
 
 At OpenAI's own address the loop uses the Responses interface with `store: false`, and at Anthropic's own it
-asks for prompt caching. `providerOptions` can change both, and a gateway in their place gets neither. This is
+asks for prompt caching. `providerOptions` can change both, and a gateway in their place gets neither. Within
+a turn the model there also gets its own thinking back, and no other model gets any of it. This is
 built from the providers' documentation and tested against fake servers. No real paid model has been tried with it yet.
 
 For benchmarks, `monad exec --backend <id> "<instruction>"` runs one native session in its own
