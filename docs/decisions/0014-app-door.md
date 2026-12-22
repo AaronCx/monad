@@ -512,7 +512,11 @@ read this session but not write to it", to somebody who had asked for a new one.
 **Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch
 `monad/<short name>-<six hex digits of the session id>`, the short name from the first line of the first message, at the
 folder's current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are checked out as git
-stores them) and with no install. It has what is committed, the project's `CLAUDE.md` and rules among it, and they
+stores them) and with no install. git waits for good on a pipe that lies where it looks for a file, so each git of a copy
+has a limit: ten seconds to read the config and to make the worktree without its files, ten minutes to write the files,
+because a large repository on a slow disk needs some. Past it, and when monadd stops, that git is killed, what was made is
+taken back, and the start answers `start_failed`. The files get a git of their own, since `git worktree add` starts a
+second one for them that a kill of the first would leave behind (measured). A copy has what is committed, the project's `CLAUDE.md` and rules among it, and they
 count there as in the folder (record 0007, "What a project brings"). Of what is not committed monad reads the folder's
 two settings files in `.claude`, for their deny and ask rules. `monad gc` removes such a copy of a closed session only
 when git sees no uncommitted or untracked work in it and no file the repository ignores (which `git worktree remove`

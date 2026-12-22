@@ -124,6 +124,7 @@ export class AppWriting {
   private readonly cancels = new DeviceLimiter(CANCELS_PER_MINUTE);
   private readonly changes = new DeviceLimiter(OPTION_CHANGES_PER_MINUTE);
   private readonly env: Record<string, string | undefined>;
+  private readonly stopped = new AbortController();
 
   constructor(private readonly options: AppWritingOptions) {
     this.env = options.env ?? process.env;
@@ -135,6 +136,11 @@ export class AppWriting {
       }
       return options.projects.writable(record).writable ? "start" : "hold";
     });
+  }
+
+  /** monadd stops: the git that makes a copy, which has no session yet that ends it, does not outlive it. */
+  stop(): void {
+    this.stopped.abort();
   }
 
   /**
@@ -388,7 +394,8 @@ export class AppWriting {
     if (!ownCopy) {
       return { cwd: place.path, discard: async () => {}, ...("kind" in place ? { origin: { kind: place.kind } } : {}) };
     }
-    const copy = await createOwnCopy({ repoRoot: place.path, sessionId, title: oneLine(text), env: this.env });
+    const { signal } = this.stopped;
+    const copy = await createOwnCopy({ repoRoot: place.path, sessionId, title: oneLine(text), env: this.env, signal });
     const cwd = realpathSync.native(copy.path);
     return {
       cwd,

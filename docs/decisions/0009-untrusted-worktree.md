@@ -773,7 +773,9 @@ without them (packages/backends/test/vendor-git-env.test.ts).
   `GIT_ALLOW_PROTOCOL` allows no protocol either. Its value is `no_protocol`: MEASURED, with `none` a remote
   `none::x` and an `alias.remote-none` of the repository's ran its program, and no alias can be called
   `remote-no_protocol`. A clone made with `--filter=blob:none` keeps its status and its copies, also a sparse
-  one; where a file of the copied commit is missing the copy fails.
+  one; where a file of the copied commit is missing the copy fails. Each of these gits has a time limit
+  too, because git waits for good on a pipe in the place of a file (record 0014, "Its own copy"). A git
+  that may fetch, as for a review, has none: it takes as long as the network does.
 - In an untrusted session without a pull request the repository's own config can be a stranger's: an
   unpacked archive brings one, which a clone never does. So there the vendor, and the shell of monad's own
   loop, get more from vendorGitEnv (`strangersConfig`). git signs and checks signatures with the program that

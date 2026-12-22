@@ -109,19 +109,37 @@ export { NO_LAZY_FETCH, NO_REMOTE, SAFE_GIT_ARGS, safeGitEnv };
 export { requireUntrustedGit, setGitVersion };
 
 /**
+ * A git that has to reach no remote: it gets none (NO_REMOTE), and is killed
+ * past `timeout` and once `signal` is aborted. A repository can hold a pipe
+ * where git looks for a file, and git waits for good on one.
+ */
+interface LocalGit {
+  /** In milliseconds. CHECKOUT_LIMIT_MS by default, or MONAD_CHECKOUT_LIMIT_MS, for tests. */
+  timeout?: number;
+  signal?: AbortSignal;
+}
+
+/** How long git may take to write or remove all files of a copy, or to look at each: a large one on a slow disk needs minutes. */
+const CHECKOUT_LIMIT_MS = 10 * 60_000;
+/** The same where it handles no file of the repository's, as for a git that only answers (packages/checks). */
+const BOOKKEEPING_LIMIT_MS = 10_000;
+
+/**
  * Runs one of monad's own git commands, for a trusted and an untrusted
  * session alike: it is bookkeeping, which needs no hook or driver of the
  * user's and must run none of a pull request's (`git worktree add` and `git
  * checkout -b` both fire hooks). Only a trusted checkout passes `keepFilters`.
- * `more` is for the environment: NO_REMOTE where nothing has to be fetched.
+ * Without `local` it may fetch, and take as long as the network does.
  */
-async function git(args: string[], cwd: string, keepFilters = false, more: Record<string, string> = {}): Promise<string> {
+async function git(args: string[], cwd: string, keepFilters = false, local?: LocalGit): Promise<string> {
   const argv = [...SAFE_GIT_ARGS, ...args];
-  const env = { ...process.env, ...(await safeGitEnv(cwd, process.env, { keepFilters })), ...more };
+  const env = { ...process.env, ...(await safeGitEnv(cwd, process.env, { keepFilters, signal: local?.signal })), ...(local && NO_REMOTE) };
+  const timeout = local?.timeout ?? (Number(process.env.MONAD_CHECKOUT_LIMIT_MS) || CHECKOUT_LIMIT_MS);
+  const ends = local && ({ timeout, signal: local.signal, killSignal: "SIGKILL" } as const);
   return await new Promise((resolvePromise, rejectPromise) => {
-    execFile("git", argv, { cwd, env, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile("git", argv, { cwd, env, maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...ends }, (error, stdout, stderr) => {
       if (error) {
-        rejectPromise(new Error(`git ${args.join(" ")} failed: ${String(stderr).trim()}`));
+        rejectPromise(new Error(`git ${args.join(" ")} failed: ${String(stderr).trim() || String(error)}`));
       } else {
         resolvePromise(stdout);
       }
@@ -129,9 +147,9 @@ async function git(args: string[], cwd: string, keepFilters = false, more: Recor
   });
 }
 
-async function tryGit(args: string[], cwd: string, more?: Record<string, string>): Promise<string | undefined> {
+async function tryGit(args: string[], cwd: string, local?: LocalGit): Promise<string | undefined> {
   try {
-    return await git(args, cwd, false, more);
+    return await git(args, cwd, false, local);
   } catch {
     return undefined;
   }
@@ -141,8 +159,8 @@ async function tryGit(args: string[], cwd: string, more?: Record<string, string>
  * Stable key for a repo's worktree directory: a short hash of the origin
  * URL, falling back to the resolved absolute path for repos with no origin.
  */
-export async function repoKey(repoRoot: string): Promise<string> {
-  const origin = (await tryGit(["config", "--get", "remote.origin.url"], repoRoot))?.trim();
+export async function repoKey(repoRoot: string, signal?: AbortSignal): Promise<string> {
+  const origin = (await tryGit(["config", "--get", "remote.origin.url"], repoRoot, { timeout: BOOKKEEPING_LIMIT_MS, signal }))?.trim();
   const source = origin && origin.length > 0 ? origin : resolve(repoRoot);
   return createHash("sha256").update(source).digest("hex").slice(0, 12);
 }
@@ -195,10 +213,10 @@ export async function createWorktree(input: CreateWorktreeInput): Promise<{ path
  * refuses (already-broken registration, dirty tree in a force removal).
  */
 export async function removeWorktree(input: { repoRoot: string; path: string }): Promise<void> {
-  const removed = await tryGit(["worktree", "remove", "--force", input.path], input.repoRoot);
+  const removed = await tryGit(["worktree", "remove", "--force", input.path], input.repoRoot, {});
   if (removed === undefined) {
     await rm(input.path, { recursive: true, force: true });
-    await tryGit(["worktree", "prune"], input.repoRoot);
+    await tryGit(["worktree", "prune"], input.repoRoot, {});
   }
 }
 
@@ -418,29 +436,43 @@ export function chatFolder(sessionId: string, env: Record<string, string | undef
  * `monad/<short name>-<id>` at the folder's current HEAD, at $MONAD_HOME/worktrees/<repoKey>/<sessionId>, made
  * with monad's own git (no hook, no fsmonitor, no filter or driver of the repository or the user runs: the files
  * are checked out as git stores them) and with no install. Nothing is fetched for it, so it fails where the
- * repository misses a file of that commit.
+ * repository misses a file of that commit. Each git has a limit (LocalGit), and `signal` ends the one that runs.
+ *
+ * The files are written by a git of their own, not by `git worktree add`: that one starts another git for them, which
+ * a kill would leave behind, and with none to write it has no reason to take long.
  */
 export async function createOwnCopy(input: {
   repoRoot: string;
   sessionId: string;
   title: string;
   env?: Record<string, string | undefined>;
+  signal?: AbortSignal;
 }): Promise<{ path: string; branch: string }> {
-  const key = await repoKey(input.repoRoot);
+  const { repoRoot, signal } = input;
+  const key = await repoKey(repoRoot, signal);
   const path = join(worktreesRoot(input.env), key, input.sessionId);
   if (existsSync(path)) {
     throw new Error(`worktree path already exists: ${path}`);
   }
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const branch = copyBranchName(input.title, input.sessionId);
-  await git(["worktree", "add", "-b", branch, path, "HEAD"], input.repoRoot, false, NO_REMOTE);
+  try {
+    await git(["worktree", "add", "--no-checkout", "-b", branch, path, "HEAD"], repoRoot, false, { timeout: BOOKKEEPING_LIMIT_MS, signal });
+    await git(["reset", "--hard", "--quiet", "--no-recurse-submodules"], path, false, { signal });
+  } catch (error) {
+    // Where the first git was ended before it made anything, the next one would only wait for the same file.
+    if (existsSync(path)) {
+      await discardOwnCopy({ repoRoot, path, branch });
+    }
+    throw error;
+  }
   return { path, branch };
 }
 
 /** Takes back a copy that no session ever used (its start was refused on the way): the worktree and its branch. */
 export async function discardOwnCopy(input: { repoRoot: string; path: string; branch: string }): Promise<void> {
   await removeWorktree({ repoRoot: input.repoRoot, path: input.path });
-  await tryGit(["branch", "-D", input.branch], input.repoRoot);
+  await tryGit(["branch", "-D", input.branch], input.repoRoot, { timeout: BOOKKEEPING_LIMIT_MS });
 }
 
 /**
@@ -455,20 +487,20 @@ async function removeCleanCopy(path: string, repoRoot: string): Promise<boolean>
   const status = await tryGit(
     ["status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"],
     path,
-    NO_REMOTE,
+    {},
   );
   if (status === undefined || status.trim() !== "") {
     return false;
   }
-  const onlyHere = await tryGit(["rev-list", "-n", "1", "HEAD", "--not", "--branches", "--tags", "--remotes"], path, NO_REMOTE);
+  const onlyHere = await tryGit(["rev-list", "-n", "1", "HEAD", "--not", "--branches", "--tags", "--remotes"], path, {});
   if (onlyHere === undefined || onlyHere.trim() !== "") {
     return false;
   }
-  const files = await tryGit(["ls-files", "-v"], path, NO_REMOTE);
+  const files = await tryGit(["ls-files", "-v"], path, {});
   if (files === undefined || files.split("\n").some((line) => line !== "" && !line.startsWith("H "))) {
     return false;
   }
-  return (await tryGit(["worktree", "remove", path], repoRoot, NO_REMOTE)) !== undefined;
+  return (await tryGit(["worktree", "remove", path], repoRoot, {})) !== undefined;
 }
 
 /** Parses a worktree's .git file to find the main repo root, if possible. */

@@ -602,7 +602,7 @@ describe("a folder's state, its own copy and gc", () => {
     expect(armed()).toBe(true);
 
     expect(await hasChanges(folder)).toBeUndefined();
-    await expect(createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "after", env })).rejects.toThrow("git worktree add");
+    await expect(createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "after", env })).rejects.toThrow("git reset --hard");
     const { removed } = await gcWorktrees({ olderThanDays: 1, isSessionClosed: () => true, env });
     expect(removed).toEqual([]);
     expect(armed()).toBe(false);
@@ -677,6 +677,25 @@ describe("a folder's state, its own copy and gc", () => {
     expect(removed).toEqual([review.path]);
     expect(existsSync(dirty.path) && existsSync(edited.path)).toBe(true);
     expect(existsSync(join(chatFolder(chatId, env), "notes.md"))).toBe(true);
+  });
+
+  test.skipIf(process.platform === "win32")("gc keeps a copy that git cannot look at to its end, and goes on", async () => {
+    const { root, env } = setup();
+    const folder = repo(join(root, "work", "app"));
+    const copy = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "waits", env });
+    // A pipe that nobody writes to: git waits for good where it looks for a file.
+    rmSync(join(folder, ".git", "info", "exclude"), { force: true });
+    execFileSync("mkfifo", [join(folder, ".git", "info", "exclude")]);
+    const old = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+    utimesSync(copy.path, old, old);
+    const limit = "MONAD_CHECKOUT_LIMIT_MS";
+    process.env[limit] = "300";
+    try {
+      const { removed } = await gcWorktrees({ olderThanDays: 1, isSessionClosed: () => true, env });
+      expect([removed, existsSync(join(copy.path, "a.txt"))]).toEqual([[], true]);
+    } finally {
+      delete process.env[limit];
+    }
   });
 
   test("gc keeps a copy whose only work is in files the repository ignores", async () => {

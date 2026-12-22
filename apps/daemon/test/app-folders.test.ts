@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -569,6 +569,30 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
 describe.skipIf(process.platform === "win32")("a picked folder in a real monadd", () => {
   const FAKE_AGENT = fileURLToPath(new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url));
 
+  /** What an unpacked archive can bring: a pipe that nobody writes to, where git looks for a file. */
+  const pipe = (...at: string[]) => {
+    rmSync(join(...at), { force: true });
+    execFileSync("mkfifo", [join(...at)]);
+  };
+
+  /** The gits that run in a folder or below it, also those that nobody started who is still there. */
+  const gitsBelow = (root: string): number[] => {
+    const running = execFileSync("ps", ["-axo", "pid=,comm="], { encoding: "utf8" }).split("\n").map((line) => line.trim());
+    const folderOf = (pid: number) => {
+      try {
+        if (process.platform === "linux") {
+          return readlinkSync(`/proc/${pid}/cwd`);
+        }
+        const { stdout } = spawnSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8" });
+        return stdout.split("\n").find((line) => line.startsWith("n"))?.slice(1);
+      } catch {
+        return undefined; // It ended meanwhile.
+      }
+    };
+    const gits = running.filter((line) => /(^|[ /])git$/.test(line)).map((line) => Number.parseInt(line, 10));
+    return gits.filter((pid) => folderOf(pid)?.startsWith(root));
+  };
+
   /** monadd with the fake vendor, which calls the checks tool in every turn, and a fake model server, its area `work`, and a phone. */
   async function monadd() {
     const root = newRoot();
@@ -584,12 +608,15 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
     const vendorLog = join(root, "vendor.jsonl");
     const daemon: TestDaemon = await bootDaemon(
       home,
-      { MONAD_APP_TEST: "1", MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --review --log=${vendorLog}` },
+      { MONAD_APP_TEST: "1", MONAD_CHECKOUT_LIMIT_MS: "3000", MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --review --log=${vendorLog}` },
       ["--app-port", "0"],
     );
     cleanups.push(async () => {
       daemon.proc.kill("SIGKILL");
       await daemon.proc.exited;
+      for (const pid of gitsBelow(root)) {
+        process.kill(pid, "SIGKILL");
+      }
       const pids = existsSync(vendorLog) ? readFileSync(vendorLog, "utf8").trim().split("\n").map((line) => JSON.parse(line).pid as number) : [];
       for (const pid of new Set(pids)) {
         try {
@@ -653,11 +680,6 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
 
   test("a repository that git cannot read to its end is refused: a picked one, and a registered one that is to be copied", async () => {
     const s = await monadd();
-    /** What an unpacked archive can bring: a pipe that nobody writes to, where git looks for a file. */
-    const pipe = (...at: string[]) => {
-      rmSync(join(...at), { force: true });
-      execFileSync("mkfifo", [join(...at)]);
-    };
     const pointed = join(s.root, "pointed");
     const shapes: Record<string, (at: string) => void> = {
       config: (at) => pipe(at, ".git", "config"),
@@ -677,21 +699,38 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
       make(repository(join(s.work, name)));
       return s.start({ folder: { areaId, path: [name] } }, name);
     });
+    // For a copy git reads more: how far it comes is another place each time, up to the files that it checks out.
     pipe(s.registered, ".git", "config");
     starts.push(s.start({ ...s.places.registered, ownCopy: true }));
+    const copied = ["commondir", "packed-refs", "refs/heads/main", "objects/info/alternates", "shallow", "info/attributes", "info/exclude"];
+    for (const [index, name] of copied.entries()) {
+      const at = repository(join(s.work, `copied-${index}`));
+      const { id: projectId } = (await s.master("POST", "/v1/projects", { path: at })).json.project;
+      pipe(at, ".git", ...name.split("/"));
+      starts.push(s.start({ projectId, ownCopy: true }));
+    }
     expect((await Promise.all(starts)).map(refusal)).toEqual(starts.map(() => [502, "start_failed"]));
+    expect(gitsBelow(s.root)).toEqual([]);
+    // Nothing is left of the copies either.
+    const copies = join(s.root, "home", "worktrees");
+    expect(existsSync(copies) ? readdirSync(copies).flatMap((key) => readdirSync(join(copies, key))) : []).toEqual([]);
+    for (const [index, name] of copied.entries()) {
+      const at = join(s.work, `copied-${index}`);
+      rmSync(join(at, ".git", ...name.split("/")));
+      const left = [existsSync(join(at, ".git", "worktrees")) && readdirSync(join(at, ".git", "worktrees")), existsSync(join(at, ".git", "refs", "heads", "monad")) && readdirSync(join(at, ".git", "refs", "heads", "monad"))];
+      expect([name, ...left.map((each) => each || [])]).toEqual([name, [], []]);
+    }
     // Kept against the message's id, and no session is left that seems to work.
     expect(refusal(await s.start({ folder: { areaId, path: ["config"] } }, "config"))).toEqual([502, "start_failed"]);
     const { sessions } = (await s.phone.send("GET", "/app/v1/sessions")).json as { sessions: SessionSummary[] };
     expect(sessions.map(({ state, writable }) => [state, writable])).toEqual(Object.keys(shapes).map(() => ["closed", false]));
-    expect((await s.list()).projects).toMatchObject([{ id: s.places.registered.projectId, hasChanges: null }]);
+    expect((await s.list()).projects.find(({ id }) => id === s.places.registered.projectId)).toMatchObject({ hasChanges: null });
   });
 
-  test("a start that somebody closes while git waits in a picked folder is refused at once, and neither it nor a shutdown leaves that git", async () => {
+  test("a start that somebody closes while git waits in a picked folder is refused at once, and neither it nor a shutdown leaves a git", async () => {
     const s = await monadd();
     const at = repository(join(s.work, "waits"));
-    rmSync(join(at, ".git", "config"));
-    execFileSync("mkfifo", [join(at, ".git", "config")]);
+    pipe(at, ".git", "config");
     /** The gits that this monadd runs and that read a config. */
     const gits = () =>
       execFileSync("ps", ["-axo", "ppid=,pid=,command="], { encoding: "utf8" })
@@ -727,9 +766,19 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
 
     const second = await waiting("shutdown");
     second.answer.catch(() => {});
+    // No session is there before its copy is, so only the end of monadd ends these: the git that makes one, and the one
+    // that writes its files.
+    for (const [index, name] of ["packed-refs", "info/exclude"].entries()) {
+      const folder = repository(join(s.work, `copied-${index}`));
+      const { id: projectId } = (await s.master("POST", "/v1/projects", { path: folder })).json.project;
+      pipe(folder, ".git", ...name.split("/"));
+      s.start({ projectId, ownCopy: true }).catch(() => {});
+    }
+    const all = () => gitsBelow(s.root);
+    await waitFor(() => all().some((pid) => !second.pids.includes(pid)) && all().length === 3, "each git");
     s.daemon.proc.kill("SIGTERM");
     await s.daemon.proc.exited;
-    await waitFor(() => !second.pids.some(isAlive), "the end of that git", 3000);
+    await waitFor(() => all().length === 0, "the end of each git", 3000);
     // At most the harness list's own process started: none in that folder, nor with a session.
     expect(existsSync(s.vendorLog) ? readFileSync(s.vendorLog, "utf8") : "").not.toMatch(/"session\/|\/waits"/);
   });
