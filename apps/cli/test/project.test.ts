@@ -128,17 +128,20 @@ describe("monad project", () => {
       ["app", "folder", app],
       [""],
     ]);
-    const gone = "Its sessions go on; phones can no longer write to them.";
-    expect(await run(fake, "remove", "app")).toBe(`Removed app. ${gone} A phone can still pick it, because the area Developer holds it.\n`);
+    const gone = "Its sessions go on; phones can no longer write to them";
+    // Where each is so: app-folders.test.ts of the daemon.
+    expect(await run(fake, "remove", "app")).toBe(
+      `Removed app. ${gone}, but for those they started by picking the folder. A phone can still pick it, because the area Developer holds it.\n`,
+    );
     await run(fake, "add", hidden, "--name", "hidden");
-    expect(await run(fake, "remove", "hidden")).toBe(`Removed hidden. ${gone}\n`);
+    expect(await run(fake, "remove", "hidden")).toBe(`Removed hidden. ${gone}.\n`);
     // One name for both is asked about, and the id tells them apart.
     await run(fake, "add", work, "--name", "Developer");
     const failed = await runProject(["remove", "Developer"], fake, terminal()).catch((error: Error) => error.message);
     expect(failed).toMatch(/^2 folders are called Developer; remove one by its id:\nNAME +KIND +FOLDER +ID\nDeveloper +area .*\nDeveloper +folder /);
     const [area] = await fake.list();
     expect(await run(fake, "remove", area?.id as string)).toBe(
-      "Removed Developer. Phones can no longer pick a folder in it, nor write to sessions they started in a folder picked there.\n",
+      "Removed Developer. Phones can no longer pick a folder in it, nor write to sessions they started in a folder picked there, unless another area holds that folder or it is registered.\n",
     );
   });
 

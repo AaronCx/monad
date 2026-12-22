@@ -289,7 +289,7 @@ export class Projects {
 
   /**
    * Takes a folder or an area off its list. The sessions there go on; a phone can no longer write to them, but for one
-   * that it started in a picked folder which an area still holds.
+   * that it started in a picked folder which is still registered or in an area.
    */
   remove(id: string): ProjectRow | undefined {
     return this.store.writing.removeProject(id) ?? this.store.writing.removeProject(id, "areas");

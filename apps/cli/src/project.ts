@@ -224,9 +224,9 @@ export async function runProject(argv: string[], control: ProjectControl, termin
       const area = areaHolding(removed.path, folders);
       terminal.write(
         chosen.kind === "area"
-          ? `Removed ${displayText(removed.name)}. Phones can no longer pick a folder in it, nor write to sessions they started in a folder picked there.\n`
-          : `Removed ${displayText(removed.name)}. Its sessions go on; phones can no longer write to them.` +
-              `${area ? ` A phone can still pick it, because the area ${displayText(area.name)} holds it.` : ""}\n`,
+          ? `Removed ${displayText(removed.name)}. Phones can no longer pick a folder in it, nor write to sessions they started in a folder picked there, unless another area holds that folder or it is registered.\n`
+          : `Removed ${displayText(removed.name)}. Its sessions go on; phones can no longer write to them` +
+              `${area ? `, but for those they started by picking the folder. A phone can still pick it, because the area ${displayText(area.name)} holds it` : ""}.\n`,
       );
       return 0;
     }

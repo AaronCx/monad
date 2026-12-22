@@ -335,6 +335,22 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     expect((await s.summary(moved.id)).writable).toBe(false);
   });
 
+  // What `monad project remove` says of each (apps/cli/test/project.test.ts).
+  test("a session in a picked folder stays open while another area holds the folder, or it is registered", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const { id: inner } = await s.projects.addArea(join(s.work, "github"));
+    const { id } = await s.started({ folder: { areaId, path: ["github", "app"] } });
+    const writable = async () => (await s.summary(id)).writable;
+    s.projects.remove(areaId);
+    expect(await writable()).toBe(true);
+    const { id: projectId } = s.projects.add(s.app);
+    s.projects.remove(inner);
+    expect(await writable()).toBe(true);
+    s.projects.remove(projectId);
+    expect(await writable()).toBe(false);
+  });
+
   test("in a folder that is no repository every message is signed, also after somebody makes a .git there", async () => {
     const s = await setup();
     const { id: areaId } = await s.projects.addArea(s.work);
