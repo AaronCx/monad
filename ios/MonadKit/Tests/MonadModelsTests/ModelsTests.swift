@@ -997,6 +997,144 @@ private struct SlowKey: DeviceKey {
         await other.end()
     }
 
+    /// More sessions than one page of the list has. The first of them is the oldest.
+    private static func computerWithTwoPages(
+        at time: (Int) -> String = { "2026-12-01T10:00:00.\($0)Z" }, script: @escaping @Sendable (String) -> [FakeMachine.Step] = { _ in [.say("done")] }
+    ) async -> (FakeMachine, [String]) {
+        let studio = FakeMachine(name: "Studio", script: script)
+        var sessions: [String] = []
+        for number in 100..<160 { sessions.append(await studio.tell("\(number)", at: time(number))) }
+        return (studio, sessions)
+    }
+
+    /// The phone hears that a session is archived while its conversation is open, and has to know it at the next start too.
+    @Test func aSessionThatWasArchivedInItsConversationStaysOffTheList() async throws {
+        let (studio, sessions) = await Self.computerWithTwoPages()
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let secrets = FakeSecrets()
+        let app = try await app(with: studio, secrets: secrets, folder: folder)
+        await app.machines[0].loadMore()
+        #expect(app.sessions.count == 60)
+        let talk = app.machines[0].conversation(sessions[3])
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        #expect(await app.machines[0].mark(sessions[3], archived: true) == nil)
+        try await eventually("off the list") { app.sessions.count == 59 }
+        // The news of it come after the reply.
+        try await Task.sleep(for: .milliseconds(100))
+        await talk.close()
+        await app.end()
+
+        let next = AppModel(environment([studio], secrets: secrets, folder: folder))
+        await next.load()
+        await next.becomeActive()
+        try await eventually("online") { next.machines.first?.reach == .online }
+        #expect(next.sessions.count == 59 && !next.sessions.contains { $0.summary.id == sessions[3] })
+        await next.end()
+    }
+
+    /// The first page says nothing of the sessions behind it, so what is on the phone of those stays until their page is read.
+    @Test(arguments: [false, true]) func aSessionOfALaterPageThatWasArchivedInABreak(isOpen: Bool) async throws {
+        let (studio, sessions) = await Self.computerWithTwoPages(script: { _ in [.ask(title: "x", kind: "execute", command: "x"), .say("done")] })
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let secrets = FakeSecrets()
+        let app = try await app(with: studio, secrets: secrets, folder: folder)
+        let other = try await MonadModelsTests.app(with: studio)
+        let machine = app.machines[0]
+        await machine.loadMore()
+        let talk = machine.conversation(sessions[3])
+        if isOpen {
+            await talk.open()
+            try await eventually("live") { talk.link == .live }
+        }
+        await app.becomeInactive()
+        #expect(await other.machines[0].mark(sessions[3], archived: true) == nil)
+        await app.becomeActive()
+        try await eventually("the first page") { machine.hasMore }
+        if isOpen {
+            try await eventually("off the list") { app.sessions.count == 59 && talk.summary?.archived == true }
+            // Nothing is told of it, and it still says that it works.
+            talk.draft = "more"
+            await talk.send()
+            try await eventually("it works") { talk.isWorking && talk.summary?.state == .waiting }
+            await talk.close()
+        } else {
+            await machine.loadMore()
+            #expect(app.sessions.count == 59 && !app.sessions.contains { $0.summary.id == sessions[3] })
+        }
+        await app.end()
+        await other.end()
+
+        let next = AppModel(environment([studio], secrets: secrets, folder: folder))
+        await next.load()
+        await next.becomeActive()
+        try await eventually("online again") { next.machines.first?.reach == .online }
+        #expect(!next.sessions.contains { $0.summary.id == sessions[3] })
+        await next.end()
+    }
+
+    /// Two sessions can have the same time, and a page can end between them.
+    @Test func noSessionIsLostWhereAPageEnds() async throws {
+        let (studio, _) = await Self.computerWithTwoPages(at: { _ in "2026-12-01T10:00:00.000Z" })
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        #expect(app.sessions.count == 50)
+        await machine.loadMore()
+        #expect(app.sessions.count == 60)
+        await app.becomeInactive()
+        await app.becomeActive()
+        try await eventually("the first page") { machine.hasMore }
+        #expect(app.sessions.count == 60)
+        await machine.loadMore()
+        #expect(app.sessions.count == 60)
+        await app.end()
+    }
+
+    /// monadd tells changes of a session twice a second at most. Archived before the next time, only that is told.
+    @Test func aTurnThatEndsJustBeforeItsSessionIsArchivedIsOver() async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x"), .say("done")] }
+        let session = await studio.tell("a")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let other = try await MonadModelsTests.app(with: studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await studio.work(on: "go", in: session)
+        try await eventually("a question") { talk.questions.count == 1 && talk.summary?.state == .waiting }
+        await between.keep("session")
+        await studio.answerAtTheComputer(talk.questions[0].question.key, yes: true)
+        try await eventually("the last words") { talk.items.last?.blocks.map { String($0.text.characters) } == ["done"] }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await other.machines[0].mark(session, archived: true) == nil)
+        try await eventually("off the list, and over") { app.sessions.isEmpty && talk.summary?.state == .idle && !talk.isWorking }
+        #expect(talk.summary?.archived == true)
+        await talk.close()
+        await app.end()
+        await other.end()
+    }
+
+    /// The computer writes its reply before the turn ends, and it arrives after the news of that.
+    @Test(arguments: ["pin", "name"]) func aLateReplyOverwritesNothingNewer(what: String) async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x"), .say("done")] }
+        let session = await studio.tell("a")
+        let app = try await app(with: studio)
+        await studio.work(on: "go", in: session)
+        try await eventually("a question") { app.questions.count == 1 && app.sessions[0].summary.state == .waiting }
+        await studio.hold("/sessions/\(session)")
+        let machine = app.machines[0]
+        let change = Task { what == "pin" ? await machine.mark(session, pinned: true) : await machine.rename(session, to: "b") }
+        try await eventually("held") { await studio.isHolding }
+        await studio.answerAtTheComputer(app.questions[0].question.key, yes: true)
+        try await eventually("the news") { app.sessions[0].summary.state == .idle }
+        await studio.letGo()
+        #expect(await change.value == nil)
+        #expect(app.sessions[0].summary.state == .idle)
+        #expect(what == "pin" ? app.sessions[0].summary.pinned : app.sessions[0].summary.title == "b")
+        await app.end()
+    }
+
     /// A computer that is asleep does not refuse, it says nothing at all, and what it said the last time is no answer.
     @Test func nothingWaitsOnlyWhenEveryComputerHasSaidSo() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))

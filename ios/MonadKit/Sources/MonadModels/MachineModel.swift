@@ -120,6 +120,8 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var meanwhile: [MachineEvent] = []
     @ObservationIgnored private var stream: ReconnectingStream<ContinuousClock>?
     @ObservationIgnored private var next: String?
+    /// The last session of the last page that was read. Of those behind it nothing is known but what is on the phone.
+    @ObservationIgnored private var oldest: SessionSummary?
     @ObservationIgnored private var lastSeen: Date?
     /// A view asks for one while it is drawn, so it must not be told when they change.
     @ObservationIgnored private var conversations: [String: Weak] = [:]
@@ -354,16 +356,13 @@ public final class MachineModel: Identifiable {
             }
             guard !Task.isCancelled, !ended, reach != .unpaired else { return false }
             (next, hasMore) = (page.next, page.next != nil)
-            // What is on later pages stays as it was.
-            let oldest = page.next == nil ? nil : page.sessions.last?.lastActiveAt
-            let ids = Set(page.sessions.map(\.id))
-            // One that was archived while the phone could not hear of it is only missing in the list. Its conversation, when it is
-            // open, goes on with what is known until the computer has said what it is now.
-            for (session, conversation) in conversations where conversation.model != nil {
-                others[session] = sessions.first { $0.id == session } ?? others[session]
-                Task { await find(session) }
+            // Those on later pages stay as they were. One of them can have been archived too, so one that is open is asked for.
+            let gone = missing(in: page, before: nil)
+            for (session, conversation) in conversations where conversation.model != nil && !page.sessions.contains(where: { $0.id == session }) {
+                Task { await find(session, again: true) }
             }
-            sessions = sorted(page.sessions + sessions.filter { known in oldest.map { known.lastActiveAt < $0 } ?? false && !ids.contains(known.id) })
+            page.sessions.forEach(put)
+            drop(gone)
             questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             knowsQuestions = true
             unreadable = page.unreadable + (list?.unreadable ?? 0)
@@ -375,7 +374,7 @@ public final class MachineModel: Identifiable {
             // Without a pause between them, or something newer would come in between and lose.
             let later = meanwhile
             later.forEach(apply)
-            try? await store.save(page.sessions)
+            try? await store.save(page.sessions + archived(gone))
             for event in later { await keep(event) }
             return true
         } catch {
@@ -390,10 +389,40 @@ public final class MachineModel: Identifiable {
     }
 
     public func loadMore() async {
-        guard let cursor = next, let page = try? await client.sessions(after: cursor) else { return }
+        guard let cursor = next else { return }
+        let before = oldest
+        guard let page = try? await client.sessions(after: cursor) else { return }
+        let gone = missing(in: page, before: before)
         (next, hasMore) = (page.next, page.next != nil)
-        page.sessions.forEach(put)
-        try? await store.save(page.sessions)
+        page.sessions.forEach(putReply)
+        drop(gone)
+        try? await store.save(page.sessions + archived(gone))
+    }
+
+    /// A session that was archived while the phone could not hear of it is only missing where the list had it.
+    /// `before`: the last one of the page before. The list goes by their time, and by their names where that is the same.
+    private func missing(in page: SessionPage, before: SessionSummary?) -> [SessionSummary] {
+        let ids = Set(page.sessions.map(\.id))
+        oldest = page.next == nil ? nil : page.sessions.last
+        func isBehind(_ one: SessionSummary, _ other: SessionSummary) -> Bool { (one.lastActiveAt, one.id) < (other.lastActiveAt, other.id) }
+        return sessions.filter { known in
+            !ids.contains(known.id) && before.map { isBehind(known, $0) } ?? true && oldest.map { !isBehind(known, $0) } ?? true
+        }
+    }
+
+    /// The conversation of one that is open goes on with what is known until the computer has said what it is now.
+    private func drop(_ gone: [SessionSummary]) {
+        for session in gone where conversations[session.id]?.model != nil { others[session.id] = session }
+        sessions.removeAll { known in gone.contains { $0.id == known.id } }
+    }
+
+    /// So that they are not on the list at the next start.
+    private func archived(_ gone: [SessionSummary]) -> [SessionSummary] {
+        gone.map { session in
+            var session = session
+            session.archived = true
+            return session
+        }
     }
 
     func refusedPairing() { lose(.unpaired) }
@@ -429,7 +458,9 @@ public final class MachineModel: Identifiable {
     private func keep(_ event: MachineEvent) async {
         switch event {
         case .session(let summary): try? await store.save([summary])
-        case .sessionGone(let id): if conversations[id]?.model == nil { try? await store.forget(session: id) }
+        case .sessionGone(let id):
+            // What is open is still read, and at the next start it is not on the list.
+            if conversations[id]?.model == nil { try? await store.forget(session: id) } else if let known = others[id] { try? await store.save([known]) }
         default: break
         }
     }
@@ -447,6 +478,8 @@ public final class MachineModel: Identifiable {
                 summary.archived = true
                 put(summary)
             }
+            // The computer waits a moment before it tells what changed, and then it tells no more of this one.
+            if conversations[id]?.model != nil { Task { await find(id, again: true) } }
         case .question(let question):
             questions.removeAll { $0.key == question.key }
             questions.append(question)
@@ -467,6 +500,13 @@ public final class MachineModel: Identifiable {
         var all = sessions.filter { $0.id != summary.id }
         if !summary.archived { all.append(summary) }
         sessions = sorted(all)
+    }
+
+    /// Of a reply that was written before the last news only what it is about counts.
+    private func putReply(_ reply: SessionSummary) {
+        guard var known = summary(of: reply.id), known.lastSeq > reply.lastSeq else { return put(reply) }
+        (known.pinned, known.archived, known.title) = (reply.pinned, reply.archived, reply.title)
+        put(known)
     }
 
     private func sorted(_ sessions: [SessionSummary]) -> [SessionSummary] {
@@ -646,11 +686,15 @@ public final class MachineModel: Identifiable {
     public func summary(of session: String) -> SessionSummary? { sessions.first { $0.id == session } ?? others[session] }
 
     /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing
-    /// of an archived one, so that is asked for again.
-    func find(_ session: String) async {
-        guard !sessions.contains(where: { $0.id == session }), let found = try? await client.session(session) else { return }
+    /// of an archived one, so that is asked for again. `again`: also of one that is on the list, where that can be old.
+    func find(_ session: String, again: Bool = false) async {
+        guard again || !sessions.contains(where: { $0.id == session }), let found = try? await client.session(session) else { return }
         // Two can be under way, and the earlier answer can come last.
-        if found.lastSeq >= others[session]?.lastSeq ?? 0 { others[session] = found }
+        guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return }
+        others[session] = found
+        guard sessions.contains(where: { $0.id == session }) else { return }
+        put(found)
+        try? await store.save([found])
     }
 
     /// The same one for as long as someone has it, so that two screens of it are never two connections.
@@ -681,14 +725,14 @@ public final class MachineModel: Identifiable {
 
     public func mark(_ session: String, pinned: Bool? = nil, archived: Bool? = nil) async -> String? {
         do {
-            put(try await client.mark(session, pinned: pinned, archived: archived))
+            putReply(try await client.mark(session, pinned: pinned, archived: archived))
             return nil
         } catch { return Words.of(error, name) }
     }
 
     public func rename(_ session: String, to title: String) async -> String? {
         do {
-            put(try await client.rename(session, to: title.isEmpty ? nil : title))
+            putReply(try await client.rename(session, to: title.isEmpty ? nil : title))
             return nil
         } catch { return Words.of(error, name) }
     }

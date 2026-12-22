@@ -404,7 +404,7 @@ public actor FakeMachine: Transport {
             mixed?.revoke(device)
             return (200, [:])
         case ("GET", "sessions", 1):
-            let sorted = order.compactMap { talks[$0]?.summary }.sorted { ($0.lastActiveAt, $0.id) > ($1.lastActiveAt, $1.id) }
+            let sorted = order.compactMap { talks[$0]?.summary }.filter { !$0.archived }.sorted { ($0.lastActiveAt, $0.id) > ($1.lastActiveAt, $1.id) }
             let from = Int(query(request)["cursor"] ?? "") ?? 0
             let limit = Int(query(request)["limit"] ?? "") ?? 50
             let next: JSONValue = from + limit < sorted.count ? .string(String(from + limit)) : .null
