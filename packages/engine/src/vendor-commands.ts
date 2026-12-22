@@ -1,4 +1,4 @@
-import type { ContentBlock } from "@agentclientprotocol/sdk";
+import type { ContentBlock, SessionNotification } from "@agentclientprotocol/sdk";
 import { parseBackendId } from "@aaroncx/protocol";
 
 /** What a person is told of a message that monad does not send. */
@@ -70,4 +70,16 @@ export function refusesCommand(backend: string | undefined, prompt: readonly Con
     const name = word.replace(/\p{C}/gu, "").toLowerCase();
     return REFUSED_COMMANDS.includes(name) || /^mcp(:|__)/.test(name) || mcpPrompt !== undefined;
   });
+}
+
+/** The vendor's list of its commands without those that monad refuses: a client would offer what always fails. */
+export function withoutRefusedCommands(backend: string | undefined, params: SessionNotification): SessionNotification {
+  const { update } = params;
+  if (update.sessionUpdate !== "available_commands_update") {
+    return params;
+  }
+  const availableCommands = update.availableCommands.filter(
+    ({ name }) => !refusesCommand(backend, [{ type: "text", text: `/${name}` }]),
+  );
+  return { ...params, update: { ...update, availableCommands } };
 }

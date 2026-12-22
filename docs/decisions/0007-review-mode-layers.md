@@ -614,7 +614,8 @@ What it costs:
 - `/config`, `/mcp` and the others are refused also where they would only show something, and a message
   that merely begins with such a word is refused too.
 - A command of the user's own with one of these names, and every prompt of an MCP server, does not work.
-- A client still lists these commands, because the vendor announces them.
+- monad leaves these commands out of the list that the vendor announces, so no client offers them. A session's log
+  from before still has them.
 - `/security-review` ends with a message in interactive and fix sessions, because its text has shell
   commands in it.
 

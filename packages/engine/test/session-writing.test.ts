@@ -528,6 +528,19 @@ describe("a waiting message, judged again as it starts", () => {
     expect(promptsOf(store, record.id).map(({ id }) => id)).toEqual(["running", "next"]);
   });
 
+  test("nor does the log offer such a command, so that no client does", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(record.id, message("p1"));
+    await until(() => backends.length === 1, "the vendor");
+    const offer = (...names: string[]) => ({
+      sessionId: record.id,
+      update: { sessionUpdate: "available_commands_update" as const, availableCommands: names.map((name) => ({ name, description: name })) },
+    });
+    backends[0]?.hooks.onUpdate(offer("compact", "plugin", "mcp"));
+    expect(store.replayKinds(record.id, ["update"]).map(({ payload }) => payload)).toEqual([offer("compact")]);
+  });
+
   test("one that waited since before monad refused it is taken back, which the log says, and the next goes on", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/repo" });

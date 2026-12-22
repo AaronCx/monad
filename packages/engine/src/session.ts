@@ -49,7 +49,7 @@ import {
   type SettledQuestion,
 } from "./policy.ts";
 import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type SessionRun, type SessionStore } from "./store.ts";
-import { COMMAND_REFUSED, refusesCommand } from "./vendor-commands.ts";
+import { COMMAND_REFUSED, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
 
@@ -2033,7 +2033,7 @@ export class SessionManager {
       const record = this.mustGet(id);
       const hooks: BackendHooks = {
         onUpdate: (params) => {
-          this.appendAndPublish(id, "update", params);
+          this.appendAndPublish(id, "update", withoutRefusedCommands(record.backend, params));
         },
         requestPermission: (params, signal) => {
           const live = this.live.get(id);

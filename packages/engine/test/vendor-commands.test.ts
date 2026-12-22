@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { refusesCommand } from "../src/vendor-commands.ts";
+import type { ContentBlock, SessionNotification } from "@agentclientprotocol/sdk";
+import { refusesCommand, withoutRefusedCommands } from "../src/vendor-commands.ts";
 
 /** What each of these does when it is sent: packages/backends/test/vendor-commands.test.ts. */
 
@@ -37,4 +37,19 @@ test("another text goes, also one that speaks of such a command", () => {
 
 test("only for Claude: to another agent it is a text like any other", () => {
   expect(refusesCommand("native:openai-compatible/qwen", [text("/plugin")])).toBe(false);
+});
+
+test("a refused command is not in the list that clients offer, and nothing else of an update changes", () => {
+  const offer = (...names: string[]): SessionNotification => ({
+    sessionId: "s",
+    update: { sessionUpdate: "available_commands_update", availableCommands: names.map((name) => ({ name, description: name })) },
+  });
+  const offered = offer("compact", "config", "mcp:server:prompt", "plugin", "mine");
+  expect(withoutRefusedCommands("claude-acp", offered)).toEqual(offer("compact", "mine"));
+  expect(withoutRefusedCommands("native:openai-compatible/qwen", offered)).toEqual(offered);
+  const said: SessionNotification = {
+    sessionId: "s",
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "/plugin" } },
+  };
+  expect(withoutRefusedCommands("claude-acp", said)).toBe(said);
 });
