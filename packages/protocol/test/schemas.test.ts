@@ -108,6 +108,7 @@ describe("EventRecordSchema", () => {
       "checks",
       "review_report",
       "turn_ended",
+      "options_changed",
       "mixed_cancelled",
       "error",
       "closed",
