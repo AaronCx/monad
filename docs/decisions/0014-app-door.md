@@ -183,7 +183,7 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `GET /v1/projects` | The registered folders, with their paths and whether each is usable now (milestone 3b), and beside them the areas |
 | `POST /v1/projects` | `{"path", "name"?, "area"?}`: registers a folder (milestone 3b), or with `"area":true` names an area; 400 `folder_refused` with the reason |
 | `DELETE /v1/projects/:id` | Takes one off its list, a folder or an area (milestone 3b) |
-| `GET /v1/harness` | The phone's list of backends after a new look at each, with the paths and addresses that no phone gets (record 0016) |
+| `GET /v1/harness` | The phone's list of backends after a new look at each, with the paths and addresses that its own answer leaves out (record 0016) |
 
 Their errors have the control API's shape plus a code: `{"error":"...","code":"..."}`.
 
@@ -587,7 +587,14 @@ session that another monadd closed, one that it could write to before), and a de
 phone reads, so a request that nobody had approved could stop any work, and every question with it, as often as it
 came. `POST .../close {}` is refused (`not_writable`) where the phone may not write; closing a closed session changes
 nothing. A close refuses messages (`session_closed`) from the moment it begins, while the vendor still exits, and a
-turn that ends after it leaves the session closed. It answers the summary too.
+turn that ends after it leaves the session closed. A vendor that still starts for a message, or is opened again for one,
+is ended as well, and that message is sent to none. The close waits for such a start at most 10 seconds. Then it is
+answered all the same, and a vendor that comes later is ended as it comes, without a message. The turn that waited ends
+with an error, or with `turn_ended` and `cancelled` where its vendor had started in that very moment or another monadd
+closed the session. After those 10 seconds its end can stand behind `closed` in the log, and once the computer has
+opened the session again it is not written at all: nothing that is left of the closed one touches the log, the status,
+the mode or the allowed checks of the one that came after it. A second close while one runs is that one. A close answers
+the summary too.
 
 **Model and effort.** Kept on the record (`sessions.model`, `sessions.effort`) and set again at every start and wake
 of the backend, before any prompt. For Claude, through the vendor's own config options: `session/set_config_option`
@@ -600,8 +607,12 @@ back. What the vendor offers is kept in `backend_catalog`, twice, because the se
 `availableModels` in a repository's `.claude/settings.json` leaves out every other model there, in each of monad's
 modes. The adapter reads that by itself, though no session loads the file (record 0007, "What a project brings"). Under the session's id it is what this session can change to. Under the backend's id it is the machine's list of
 Claude's models for a start in any folder (`backends[].models`, the efforts of each model the vendor named while it
-was current). A chat, whose folder has no settings, replaces that list. Any other session only adds to it, so a
-repository takes no model from the others; a model that is gone for good leaves the list with the next chat. One in a
+was current). A chat, whose folder has no settings, replaces that list. Any other session of a trusted folder only adds to
+it, so a repository takes no model from the others; a model that is gone for good leaves the list with the next chat. A
+session that is not trusted, such as the review of a pull request, puts no model on the list and changes no name there,
+because its folder's settings can call a model anything (`availableModels`, `modelOverrides`): it only teaches the efforts
+of a model whose efforts nobody knew yet, never that a model has none, and without a list it makes none. It teaches at
+all because a session in its own copy, which the app asks for unless told otherwise, is not trusted either. One in a
 picked folder adds nothing either, once there is a list: a stranger's settings could name a model as another there. A start in
 a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native
 session runs the model of its id and has no effort; a start that names another is refused.
@@ -645,8 +656,14 @@ the file anew, so one that the owner has changed there since holds from then on 
   before it acts as before (record 0007), in the same process, and in one that starts again with the other model.
 - *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts: Claude
   Code does not take the value of the option. That message never reached the vendor, so a phone's message is not lost.
-  An error event says the vendor's reason and what to do, with `"refused":"model"` or `"effort"`, and in the same
-  transaction the message goes back to the front of the queue, which is held. Choosing another model sends it, and for
+  An error event says the vendor's reason and what to do, and in the same transaction the message goes back to the front
+  of the queue, which is held. For an app the event has `"refused":"model"` or `"effort"`, the message's id as
+  `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a signed message too
+  (fix mode). Without `"waits"` another choice was made meanwhile and the message goes on by itself, unless the phone may
+  not write there any more, where it stays held, or was revoked, where it is taken back. `"waits"` says what held at that
+  moment, which can be over at once: a switch of the mode that waited for this very start ends after it, one that fails
+  takes the mode back, and a choice made through another monadd sends nothing. So an app reads the session's `mode`, and
+  whether its queue is `held`, beside it. Choosing another model sends the message, and for
   a refused effort another effort does too; in fix mode a signed message is needed too, since the change is
   not signed, and the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`,
   of which the vendor got the second. Until it starts again a repeat of the message answers `queued`, and it can be
@@ -2038,6 +2055,31 @@ solve" there.
 
 ## Facts this rests on (Bun 1.3.10, measured; those of milestone 3a and of the proof also on 1.3.14)
 
+- **A read that ends at the CR of a chunk's size line hangs Bun 1.3.10 for ever.** `Transfer-Encoding: chunked` in the
+  head and `5\r` behind it are enough; the rest need not come. The program takes a whole core and answers nobody any more.
+  It happens in the parser of Bun's own server, `node:http` and `Bun.serve` alike, before a token or a proof counts and
+  where no code of monadd's could end it: on 1.3.10 a real monadd refused that request with 401 and answered nothing after
+  it, on either listener. Of 21 ways to cut a request, 1.3.10 hung at the 8 where a read ended at such a CR (of
+  the first, the second or the last chunk, behind an extension, with every byte sent alone, and also when the other side
+  then left). It lived when the cut was in the size's digits, in the data or the line end behind it, in the last line end,
+  in one of the head or of a trailer, or in the middle of an extension. Bun 1.3.11 fixed it (oven-sh/bun#27669, "harden
+  chunked encoding to handle CRLF split across TCP segments"): 1.3.11, 1.3.12, 1.3.13, 1.3.14, 1.4.5 and 1.5.0 live
+  through all 21. The HTTP clients of 1.3.10, `fetch` and that of `node:http`, read an answer that was cut there.
+- **So monadd opens no listener on a Bun older than 1.3.14.** It looks at `Bun.version` before it writes a file or opens a
+  port, and ends with one sentence and the exit code 2. That holds for a compiled monadd, which carries the Bun that built
+  it, for one that runs from source, and for both listeners, because only `apps/daemon/src/main.ts` opens them. The
+  package scripts that compile a program refuse the older Bun as well, and name its path: turbo takes the first `bun` on
+  `PATH`, also when another one started it (without a `node` on `PATH`, the one that started it). What opens no listener
+  still works there: `monad exec`, `monad checks`, `monadd --version`.
+  - It is 1.3.14 and not 1.3.11 because CI runs that one, and because up to 1.3.13 `node:http` takes a second request out
+    of the end of a chunked body (`X:` in the place of the last line end), which 1.3.14 answers with 400
+    (oven-sh/bun#29733; measured on 1.3.10, 1.3.11, 1.3.13 and 1.3.14).
+  - The three numbers decide, as numbers: 1.10.0 is newer than 1.3.14. A canary calls itself by the bare number of the
+    release it leads to and counts as that release. A version that cannot be read is refused, because nobody could say
+    that it does not hang.
+  - `bench/build.ts` builds in a way of its own, without this check: what it builds runs `monad exec` in a container and
+    listens nowhere. The bench's proxy is a `Bun.serve`, so on an older Bun a harness could hang it like this. That is
+    left as it is.
 - With two Host headers, `req.headers.host` is the last one (node keeps the first), so Host is read from
   `rawHeaders` and two are refused.
 - An absolute-form target arrives as `req.url` beginning with `http://`; Bun's and node's clients collapse
@@ -2092,6 +2134,10 @@ solve" there.
 - `packages/engine/test/devices.test.ts` (the rows, whose request it is, new keys of the machine, the audit, a database
   of the time of the tokens), `app-keys.test.ts` (made once, by several monadds at the same moment too, every file that
   is refused, half of a file never seen), `app-config.test.ts`, `master-guard.test.ts`.
+- `apps/daemon/test/bun-version.test.ts`: the request cut at that CR against both listeners of a real monadd, the rule for
+  the version, and what is refused on an older Bun. On such a Bun every test that starts a monadd fails.
+  Run them with `PATH="/path/to/bun-1.3.14:$PATH" bun test`: a path to the program alone leaves the older `bun` to
+  whatever a test starts by its name.
 - `apps/daemon/test/app-units.test.ts` (filters, nonces, limiter, signatures, connections, test mode),
   `app-pairing.test.ts` (every pairing rule on a hand-moved clock, expiry included),
   `app-server.test.ts` (the listener in process on a real socket: the route table, 404s, filters, Upgrade and
@@ -2126,10 +2172,12 @@ solve" there.
   signature, for another session and with a mode that changes in between, a revoked device's start in flight),
   `app-writing-monadd.test.ts` (a real monadd and the fake agent: the idle end and the wake, a crash in a turn with a
   queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
-  phone's field names).
+  phone's field names). A close while the vendor starts or is opened again: `packages/engine/test/session-close.test.ts`,
+  `app-writing-monadd.test.ts`, and with the pinned Claude Code `packages/backends/test/vendor-close.test.ts`.
 - `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
-  and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too), `packages/backends/test/session-model.test.ts`
+  and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too; what a
+  repository that is not trusted adds to the list for starts), `packages/backends/test/session-model.test.ts`
   (what the vendor gets, an effort given back, a list that changed, a vendor that died), `vendor-harness.test.ts` (the
   pinned Claude Code on another model, and in a folder whose settings leave models out), `vendor-asks.test.ts` (it still
   asks for every call on another model and effort, also in a process that starts with them), `native/model-change.test.ts` (the

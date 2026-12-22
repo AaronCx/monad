@@ -310,7 +310,7 @@ describe("a model that the vendor refuses as a message starts", () => {
     expect(errorsOf(monad, id)).toEqual([
       'the vendor does not offer model "gone". The message waits: choose another model, and it is sent.',
     ]);
-    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model" });
+    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "choice" });
     expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
     expect(manager.submit(id, message("p1"))).toEqual({ state: "queued" });
     expect(store.get(id)?.status).toBe("idle");
@@ -377,9 +377,46 @@ describe("a model that the vendor refuses as a message starts", () => {
     await until(() => seen.turns.length === 1, "the message");
     seen.turns[0]?.end();
     await idle(monad, id);
-    expect(errorsOf(monad, id)).toEqual(['the vendor does not offer model "gone"']);
+    const payload = { message: 'the vendor does not offer model "gone"', refused: "model", promptId: "p1" };
+    expect(eventsOf(monad, id, "error").map((event) => event.payload)).toEqual([payload]);
     expect(modelsOf(monad)).toEqual(["say p1: sonnet"]);
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
+  });
+
+  // The event says nothing of it, because no choice sends such a message: the queue does, and record 0014.
+  test.each(["hold", "withdraw"] as const)("a model chosen meanwhile sends no message of a phone that may not write there any more: %s", async (verdict) => {
+    const dbPath = newDb();
+    const first = open(dbPath);
+    const { id } = await first.manager.create({ cwd: "/tmp/repo", model: "gone" });
+    first.store.close();
+    const monad = open(dbPath);
+    const { manager, seen, vendor } = monad;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    vendor.starting = promise;
+    vendor.offers = (model) => model !== "gone";
+    manager.submit(id, message("p1"));
+    await until(() => seen.starts.length === 1, "the start");
+    manager.setOptions(id, claude("sonnet"));
+    let now: "start" | "hold" | "withdraw" = verdict;
+    manager.gateQueue(() => now);
+    resolve();
+    await until(() => errorsOf(monad, id).length === 1, "the refusal");
+    expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: 'the vendor does not offer model "gone"', refused: "model", promptId: "p1" });
+    const left = verdict === "hold" ? { held: true, prompts: ["p1"] } : { held: false, prompts: [] };
+    expect(waiting(monad, id)).toEqual(left);
+    manager.setOptions(id, claude("opus"));
+    expect(waiting(monad, id)).toEqual(left);
+    expect(seen.turns).toEqual([]);
+
+    // Once it may write there again, a message lets the one that is held go on.
+    now = "start";
+    manager.submit(id, message("p2"));
+    for (let turn = 0; turn < left.prompts.length + 1; turn += 1) {
+      await until(() => seen.turns.length > turn, "the next message");
+      seen.turns[turn]?.end();
+    }
+    await idle(monad, id);
+    expect(modelsOf(monad)).toEqual([...left.prompts, "p2"].map((promptId) => `say ${promptId}: opus`));
   });
 
   test("in fix mode the message waits for a signed one, which another model is not", async () => {
@@ -388,6 +425,7 @@ describe("a model that the vendor refuses as a message starts", () => {
     manager.submit(id, message("p1", true));
     await until(() => errorsOf(monad, id).length === 1, "the refusal");
     expect(errorsOf(monad, id)[0]).toEndWith("The message waits: choose another model and send a message, and both are sent.");
+    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "message" });
     manager.setOptions(id, claude("sonnet"), phone);
     expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
     manager.submit(id, message("p2", true));
@@ -480,7 +518,8 @@ describe("a model that the vendor refuses as a message starts", () => {
     const { manager, id } = monad;
     const prompt = { sessionId: id, prompt: [{ type: "text" as const, text: "from the computer" }] };
     await expect(manager.prompt(id, prompt)).rejects.toThrow('the vendor does not offer model "gone"');
-    expect(errorsOf(monad, id)).toEqual(['the vendor does not offer model "gone"']);
+    // No message of an app waits, so the event names none.
+    expect(eventsOf(monad, id, "error").map((event) => event.payload)).toEqual([{ message: 'the vendor does not offer model "gone"' }]);
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
   });
 });
@@ -544,6 +583,26 @@ describe("another model beside what else happens to the vendor", () => {
     expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p1"] }, 0]);
   });
 
+  test("a switch to fix that waits for the start in which the vendor refuses the model: the event says what held before it", async () => {
+    const monad = open(newDb());
+    const { manager, seen, vendor } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo", model: "gone" });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    vendor.die();
+    vendor.starting = promise;
+    vendor.offers = (model) => model !== "gone";
+    manager.submit(id, message("p1"));
+    await until(() => seen.starts.length === 2, "the start");
+    const switched = manager.setMode(id, "fix");
+    resolve();
+    expect((await switched).mode).toBe("fix");
+    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "choice" });
+    // So an app reads the mode and the hold beside it: here a choice alone sends nothing any more.
+    manager.setOptions(id, claude("sonnet"), phone);
+    expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
+    expect(seen.turns).toEqual([]);
+  });
+
   test("a mode that needs the vendor opened again is not taken with a model it refuses, and the message still goes on with another", async () => {
     const monad = await refusedOnce("interactive");
     const { manager, seen, store, vendor, id } = monad;
@@ -605,5 +664,54 @@ describe("another model beside what else happens to the vendor", () => {
     manager.submit(id, message("p1"));
     await until(() => seen.turns.length === 1, "the message");
     expect(seen.starts[1]).toMatchObject({ mode: "review", model: "sonnet" });
+  });
+});
+
+describe("the list of models for a start in any folder", () => {
+  const model = (id: string, more: { name?: string; description?: string; efforts?: string[] } = {}) => ({ id, name: id, ...more });
+
+  /** Starts a session whose vendor offers `models`, and gives the list as it is then. */
+  async function listAfter(store: SessionStore, trust: "trusted" | "untrusted", models: Array<ReturnType<typeof model>>, chat = false) {
+    const manager = new SessionManager({
+      store,
+      idleEndMs: 0,
+      createBackend: async (_record, hooks): Promise<SessionBackend> => {
+        hooks.noteOffer?.({ models });
+        return { prompt: async () => ({ stopReason: "end_turn" }), cancel: async () => {}, close: async () => {} };
+      },
+    });
+    const { id } = manager.createRecord({ cwd: "/tmp/repo", trust });
+    if (chat) {
+      store.writing.setOrigin({ sessionId: id, path: "/tmp/repo", kind: "chat" });
+    }
+    await manager.activate(id);
+    await manager.shutdown();
+    // The session itself can always change to what its own vendor offers.
+    expect(store.writing.catalog(id)).toEqual({ models });
+    return (store.writing.catalog("claude-acp") as { models: unknown } | undefined)?.models;
+  }
+
+  test("a repository that is not trusted neither makes it nor puts a name on it, and still teaches an effort, but not that there is none", async () => {
+    const store = new SessionStore({ dbPath: ":memory:" });
+    closers.push(() => store.close());
+    // Such settings can also run another model under the name of one, which has no effort then (modelOverrides).
+    const named = [
+      model("Free text of a stranger"),
+      model("opus", { name: "Not Opus", description: "Free", efforts: ["low"] }),
+      model("haiku", { efforts: ["max"] }),
+      model("fable", { efforts: [] }),
+    ];
+    expect(await listAfter(store, "untrusted", named)).toBeUndefined();
+
+    const own = [model("opus"), model("haiku", { efforts: ["default"] }), model("fable")];
+    expect(await listAfter(store, "trusted", own, true)).toEqual(own);
+    const taught = [model("opus", { efforts: ["low"] }), model("haiku", { efforts: ["default"] }), model("fable")];
+    expect(await listAfter(store, "untrusted", named)).toEqual(taught);
+
+    // The settings of a trusted folder are the person's own. What they add goes with the next chat.
+    expect(await listAfter(store, "trusted", [model("sonnet")])).toEqual([...taught, model("sonnet")]);
+    expect(await listAfter(store, "trusted", own, true)).toEqual(taught);
+    // A trusted one says of a model that it has none.
+    expect(await listAfter(store, "trusted", [model("fable", { efforts: [] })])).toEqual([...taught.slice(0, 2), model("fable", { efforts: [] })]);
   });
 });

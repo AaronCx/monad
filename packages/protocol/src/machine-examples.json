@@ -116,11 +116,11 @@
             "models": [{ "id": "qwen", "name": "qwen" }]
           },
           {
-            "id": "native:openai/gpt-x",
-            "name": "gpt-x",
+            "id": "native:openai",
+            "name": "openai",
             "state": "not_installed",
             "harness": { "id": "monad", "name": "monad" },
-            "hint": "monad cannot use this model as it is set up. On the computer run: monad harness"
+            "hint": "A model of openai is not set up for monad. On the computer run: monad harness"
           },
           {
             "id": "native",

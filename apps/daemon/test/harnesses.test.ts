@@ -135,7 +135,7 @@ describe("what a phone gets", () => {
       expect(details("a model without its key and a name that is none, beside a model that works")).toEqual([
         undefined,
         undefined,
-        expect.stringContaining(`providers.openai.apiKey to ${file}`),
+        expect.stringMatching(/^openai\/gpt-x cannot run: native:openai needs an API key/),
         expect.stringContaining(`1 of the names under "models" in ${file}`),
       ]);
     } finally {

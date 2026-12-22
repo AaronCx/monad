@@ -40,7 +40,7 @@ export type DaemonStatus = z.infer<typeof DaemonStatusSchema>;
 
 /**
  * An entry of the list of harnesses as the computer's own person sees it: `detail` says why a harness is not ready with
- * the paths, addresses and commands that no phone gets.
+ * the paths, addresses and commands that the phone's list leaves out.
  */
 export const HarnessEntrySchema = z.object({ ...MachineBackendSchema.shape, detail: z.string().optional() });
 export type HarnessEntry = z.infer<typeof HarnessEntrySchema>;

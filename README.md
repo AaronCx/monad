@@ -22,7 +22,11 @@ milestone notes.
 
 ## Build from source
 
-Use Git and Bun 1.3.10. Install dependencies and build both binaries from the repository root.
+Use Git and Bun 1.3.14 or later, as the first `bun` on your `PATH`. CI runs
+[1.3.14](https://github.com/oven-sh/bun/releases/tag/bun-v1.3.14). The build and `monadd` refuse an older Bun,
+whose HTTP server is not safe to use: a single request can hang 1.3.10 for ever
+([decision record 0014](docs/decisions/0014-app-door.md)). Install dependencies and build both binaries from the
+repository root.
 
 ```sh
 bun install --frozen-lockfile
@@ -32,6 +36,9 @@ bun run build
 Put `apps/cli/dist/monad` and `apps/daemon/dist/monadd` together in a directory on your
 `PATH` (use the `.exe` files on Windows). Both binaries report version `0.1.0`. Build them
 from the same revision. Use `monad --help` for commands and `monad mixed --help` for text turns.
+
+Many tests start a real `monadd`, so `bun test` needs that Bun too. To keep another one for everything else, put
+1.3.14 in front for one command: `PATH="/path/to/bun-1.3.14:$PATH" bun test`.
 
 The default Claude backend requires Node.js 22 or later and a Claude Code login. For a compiled
 daemon, install `@agentclientprotocol/claude-agent-acp@0.117.1` in the daemon's `vendor`
@@ -47,8 +54,10 @@ sessions work without the Claude adapter.
 
 Run `monad harness` to see what sessions can run on here: Claude Code, and each model that
 `~/.monad/providers.json` names for monad's [own loop](#the-native-loop). It says whether Claude Code
-is installed and signed in, whether a model has the key or address it needs and whether a local model
+is installed and signed in, which models lack the key or address they need and whether a local model
 server listens, and prints the command or the reason for what is missing. It starts Claude Code to ask, and costs no model request.
+A paired phone gets the same list without the names of models that cannot run. A name that looks like an API key is
+offered to no phone and not printed: a key goes under `providers`.
 
 ## Start a coding session
 

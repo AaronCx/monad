@@ -233,8 +233,9 @@ export type BackendState = z.infer<typeof BackendStateSchema>;
  */
 export const MachineBackendSchema = z.strictObject({
   /**
-   * As a session names it: "claude-acp", "native:openai-compatible/qwen". Alone, "native" says what is wrong with the
-   * loop's settings as a whole, no model among them for one: no session can name that.
+   * As a session names it: "claude-acp", "native:openai-compatible/qwen". Two that no session can name say what is
+   * wrong with the loop's settings: "native:openai", with a provider alone, that models of it cannot run, and "native"
+   * what is wrong with them as a whole, no model among them for one.
    */
   id: z.string(),
   name: z.string(),
@@ -245,7 +246,7 @@ export const MachineBackendSchema = z.strictObject({
   hint: z.string().optional(),
   /** harness-v1: of the harness, where monadd starts the version it was checked against. */
   version: z.string().optional(),
-  /** Absent where they are not known without starting one, and for a model of the loop that cannot run. */
+  /** Absent where they are not known without starting one, and where no model can run. */
   models: z.array(ModelChoiceSchema).optional(),
 });
 export type MachineBackend = z.infer<typeof MachineBackendSchema>;

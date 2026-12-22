@@ -12,18 +12,16 @@ export function harnessList(claude: HarnessLook, native: NativeSetup, server?: H
   const { id, name } = HARNESSES["claude-acp"];
   const loop: MachineBackend["harness"] = { ...HARNESSES.native };
   const list: HarnessEntry[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
-  for (const { id, model, wrong } of native.models) {
-    if (wrong) {
-      // Without `models`, so that it is offered to nobody.
-      list.push({ id, name: model, harness: loop, state: "not_installed", ...wrong });
-      continue;
-    }
+  for (const { id, model } of native.models) {
     const spec = parseBackendId(id);
     const look = server && spec?.kind === "native" && spec.provider === "openai-compatible" ? server : { state: "ready" as const };
     list.push({ id, name: model, harness: loop, models: [{ id: model, name: model }], ...look });
   }
+  // No session can name the ids from here on, so a start on one is refused like one on a backend that does not exist.
+  for (const { provider, wrong } of native.unready ?? []) {
+    list.push({ id: `native:${provider}`, name: provider, harness: loop, state: "not_installed", ...wrong });
+  }
   if (native.wrong) {
-    // No session can name this id, so a start on it is refused like one on a backend that does not exist.
     list.push({ id: "native", name: HARNESSES.native.name, harness: loop, state: "not_installed", ...native.wrong });
   }
   return list;

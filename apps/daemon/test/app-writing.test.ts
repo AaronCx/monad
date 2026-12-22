@@ -108,8 +108,10 @@ function open(root: string, s?: Pick<Setup, "backends" | "gate">): Setup {
     store,
     env,
     idleEndMs: 0,
-    createBackend: async (record, hooks) => {
-      await gate.wait;
+    createBackend: async (record, hooks, signal) => {
+      // As with the real vendor, a start that is aborted ends at once.
+      const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      await Promise.race([gate.wait, aborted]);
       if (record.model === "refused-by-vendor") {
         const { SessionOptionError } = await import("@aaroncx/engine");
         throw new SessionOptionError("model", "the vendor does not offer it");
@@ -123,11 +125,10 @@ function open(root: string, s?: Pick<Setup, "backends" | "gate">): Setup {
     manager,
     store,
     env,
-    harnesses: () => harnessList({ state: "unknown" }, {
-        models: [
-          { id: "native:openai-compatible/qwen", model: "qwen" },
-          { id: "native:openai/no-key", model: "no-key", wrong: { hint: "", detail: "" } },
-        ],
+    harnesses: () =>
+      harnessList({ state: "unknown" }, {
+        models: [{ id: "native:openai-compatible/qwen", model: "qwen" }],
+        unready: [{ provider: "openai", wrong: { hint: "", detail: "" } }],
       }),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
@@ -247,7 +248,8 @@ describe("starting a session", () => {
       [{ mode: "plan" }, 400, "mode_refused"],
       [{ backend: "native:openai-compatible/qwen@http://127.0.0.1:9/v1" }, 400, "backend_unavailable"],
       [{ backend: "native:openai-compatible/llama" }, 400, "backend_unavailable"],
-      // Named in providers.json, but no session could run on it.
+      // In the list, but only to say that no model of it can run.
+      [{ backend: "native:openai" }, 400, "backend_unavailable"],
       [{ backend: "native:openai/no-key" }, 400, "backend_unavailable"],
       [{ backend: "codex-acp" }, 400, "backend_unavailable"],
       [{ backend: "native:openai-compatible/qwen", model: "llama" }, 400, "model_unavailable"],
@@ -713,6 +715,7 @@ describe("a waiting message, judged again as it starts", () => {
     const answer = await pending;
     expect([answer.status, answer.json.error?.code]).toEqual([409, "session_closed"]);
     expect(promptsOf(s.store, id)).toEqual([]);
+    expect(s.store.replay(id).map(({ kind }) => kind)).toEqual(["session_created", "error", "closed"]);
   });
 
   test("the list of folders read by requests at once runs git once for them all", async () => {

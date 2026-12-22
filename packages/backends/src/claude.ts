@@ -781,16 +781,33 @@ export function defaultChildEnv(
  * checks a signature. Every fetch, pull and push that somebody asks for still
  * works, and runs what it names for the remote. A session of a pull request can
  * need the objects, and the clone is the user's own there.
+ *
+ * It asks git three times, and git can hang, on a dead network drive say. The
+ * start's `signal` ends the wait and not that git: it only reads, and what it
+ * says of its version is for every session.
  */
 export async function vendorGitEnv(
   trust: TrustLevel,
   cwd: string,
   env: Record<string, string | undefined>,
   strangersConfig = false,
+  signal?: AbortSignal,
 ): Promise<Record<string, string>> {
   if (trust === "trusted") {
     return {};
   }
+  signal?.throwIfAborted();
+  const aborted = new Promise<never>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  return await Promise.race([readGitEnv(cwd, env, strangersConfig), aborted]);
+}
+
+async function readGitEnv(
+  cwd: string,
+  env: Record<string, string | undefined>,
+  strangersConfig: boolean,
+): Promise<Record<string, string>> {
   const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
   const gitEnv = { ...env, PATH: paths.join(delimiter) };
   // On a git that ignores them, the session does not start: the git this PATH
@@ -863,7 +880,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       harness: CLAUDE_HARNESS,
       command,
       cwd: record.cwd,
-      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined)) },
+      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined, signal)) },
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,

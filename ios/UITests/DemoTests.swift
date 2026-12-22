@@ -50,8 +50,7 @@ final class DemoTests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
     private func start(_ more: [String] = []) {
-        app.launchArguments = ["-demo", "YES", "-quick", "YES", "-traces", "YES"] + more
-        app.launch()
+        launchDemo(app, ["-traces", "YES"] + more)
         XCTAssert(app.staticTexts["Retry uploads that time out"].waitForExistence(timeout: 20), "no sessions")
     }
 

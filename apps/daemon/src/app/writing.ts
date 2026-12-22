@@ -92,6 +92,9 @@ function choices(offer: unknown): ModelChoice[] | undefined {
 
 /** The app API's code for why a session's backend did not start. */
 function startRefusal(error: unknown): AppErrorCode {
+  if (error instanceof SessionWriteError) {
+    return error.code; // Somebody closed it while it started.
+  }
   if (error instanceof SessionOptionError) {
     return `${error.option}_unavailable`;
   }
@@ -328,9 +331,10 @@ export class AppWriting {
 
   /** A start that cannot go on: kept as refused for its repeats, and its session closed. */
   private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, code: AppErrorCode): Promise<Outcome<SessionSummary>> {
-    this.options.store.writing.failStart(device.id, body.prompt.id, code);
-    if (this.options.manager.get(sessionId)?.status !== "closed") {
-      await this.options.manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
+    const { manager, store } = this.options;
+    store.writing.failStart(device.id, body.prompt.id, code);
+    if (manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
+      await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
     }
     return no(code);
   }
@@ -348,9 +352,6 @@ export class AppWriting {
     const model = body.model ?? undefined;
     const effort = body.effort ?? undefined;
     if (spec.kind === "native") {
-      if (offer.models === undefined) {
-        return "backend_unavailable"; // As providers.json is now, no session could run on it.
-      }
       if (model !== undefined && model !== spec.model) {
         return "model_unavailable";
       }

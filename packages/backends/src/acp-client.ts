@@ -214,8 +214,8 @@ export interface AcpClientBackendOptions {
    */
   needsReopenFor?: (mode: SessionMode) => boolean;
   /**
-   * The BackendFactory's signal, aborted when monad shuts down before the
-   * factory has handed this backend back. Once it is aborted no vendor is
+   * The BackendFactory's signal, aborted when monad shuts down or the session
+   * is closed before the factory has handed this backend back. Once it is aborted no vendor is
    * spawned, and the connection to one already spawned is closed, so the
    * request still waiting on it (initialize here, or the session/new,
    * session/load or session/set_mode the factory sends next) fails and the

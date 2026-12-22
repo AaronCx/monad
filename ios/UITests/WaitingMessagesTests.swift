@@ -9,8 +9,7 @@ final class WaitingMessagesTests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
     private func start(_ title: String, _ more: [String] = ["-waitingDemo", "YES"]) {
-        app.launchArguments = ["-demo", "YES", "-quick", "YES"] + more
-        app.launch()
+        launchDemo(app, more)
         let row = app.buttons.containing(.staticText, identifier: title).firstMatch
         XCTAssert(row.waitForExistence(timeout: 20))
         XCTAssert(row.wait(for: \.isHittable, toEqual: true, timeout: 10))

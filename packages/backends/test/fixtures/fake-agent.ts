@@ -139,8 +139,8 @@
  *                  --hold=auth/status answers late or never
  *   --auth-child   auth/status starts a program first, as claude-agent-acp
  *                  0.117.1 does ("claude auth status", and what that starts),
- *                  logged as "child" with its pid. It ignores SIGTERM and
- *                  runs on for two minutes, also when this process ends
+ *                  logged as "child" with its pid once it ignores SIGTERM.
+ *                  It runs on for two minutes, also when this process ends
  *   --log=<file>   append one JSON line per process start, auth/status,
  *                  session/new, session/load, session/set_config_option,
  *                  session/prompt and session/cancel to <file>, with the
@@ -845,8 +845,9 @@ const app = agent({ name: "fake-agent" })
   })
   .onRequest(methods.agent.auth.status, async (ctx) => {
     if (process.argv.includes("--auth-child")) {
-      const code = "process.on('SIGTERM', () => {}); setTimeout(() => process.exit(), 120_000)";
-      const child = Bun.spawn([process.execPath, "-e", code], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      const code = "process.on('SIGTERM', () => {}); console.log('ready'); setTimeout(() => process.exit(), 120_000)";
+      const child = Bun.spawn([process.execPath, "-e", code], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+      await child.stdout.getReader().read(); // Before that a SIGTERM would end it.
       log({ method: "child", pid: child.pid });
     }
     log({ method: "auth/status" });

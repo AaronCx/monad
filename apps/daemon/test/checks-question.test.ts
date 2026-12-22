@@ -24,7 +24,7 @@ let store: SessionStore;
 let manager: SessionManager;
 let server: Server;
 /** What the agent does in the turn that runs. */
-let agent: (asks: (params: RequestPermissionRequest) => Promise<string>, id: string) => Promise<void>;
+let agent: (asks: (params: RequestPermissionRequest) => Promise<string>, id: string, says: (text: string) => void) => Promise<void>;
 
 const mark = (name: string): string => `bun leave.ts ${name}`;
 const left = (name: string): boolean => existsSync(join(root, "marks", name));
@@ -69,10 +69,14 @@ beforeEach(() => {
     env: { MONAD_HOME: join(root, "monad-home") },
     createBackend: async ({ id }, hooks): Promise<SessionBackend> => ({
       prompt: async () => {
-        await agent(async (params) => {
-          const { outcome } = await hooks.requestPermission({ ...params, sessionId: id });
-          return outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
-        }, id);
+        await agent(
+          async (params) => {
+            const { outcome } = await hooks.requestPermission({ ...params, sessionId: id });
+            return outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
+          },
+          id,
+          (text) => hooks.onUpdate({ sessionId: id, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } }),
+        );
         return { stopReason: "end_turn" };
       },
       cancel: async () => {},
@@ -337,4 +341,42 @@ test("in fix mode the package's own scripts run by themselves, until the agent w
     expect(questions.map(({ params }) => params.toolCall.name)).toEqual(["mcp__monad-checks__run_checks"]);
     expect(left("written")).toBe(choice === "allow-once");
   }
+});
+
+test("a turn that outlasts the close of its session takes nothing from the one that is opened again, and leaves it no yes", async () => {
+  const say = (id: string) => manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "run the checks" }] });
+  const { id } = await manager.create({ cwd: repo, mode: "interactive", trust: "trusted" });
+  const stop = manager.observeQuestions((change) => {
+    if ("asked" in change) manager.answerQuestion(change.asked.key, "allow-once", { kind: "computer" });
+  });
+  const [allowed, late, over] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  agent = async (asks, _id, says) => {
+    await asks(asking());
+    allowed.resolve();
+    await late.promise;
+    says("the end of a call that was cut off"); // As monad's own loop does.
+  };
+  const first = say(id);
+  await allowed.promise;
+  await manager.close(id);
+
+  const answers: string[] = [];
+  agent = async (asks) => {
+    answers.push(await call(id, FULL)); // The yes was the closed session's.
+    await asks(asking());
+    late.resolve();
+    await over.promise;
+    answers.push(await call(id, FULL));
+  };
+  const second = say(id);
+  expect(await first).toEqual({ stopReason: "end_turn" });
+  expect(store.get(id)?.status).toBe("running");
+  over.resolve();
+  await second;
+  stop();
+  expect(answers[0]).toContain("nobody allowed this command as it is now");
+  expect(answers[1]).not.toContain("monad did not start these");
+  expect([left("build"), left("test")]).toEqual([true, true]);
+  const kinds = store.replay(id).map(({ kind }) => kind);
+  expect(kinds.slice(kinds.indexOf("closed"))).toEqual(["closed", "prompt", "permission_requested", "permission_resolved", "turn_ended"]);
 });

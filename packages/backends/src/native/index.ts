@@ -72,9 +72,15 @@ export class NativeBackend implements SessionBackend {
    * session the shell gets the git settings the vendor gets, so that a command a human allows runs no hook of
    * the worktree's; on a git that ignores them there is no session.
    */
-  static async start(record: SessionRecord, hooks: BackendHooks, options: NativeBackendOptions): Promise<NativeBackend> {
+  static async start(
+    record: SessionRecord,
+    hooks: BackendHooks,
+    options: NativeBackendOptions,
+    signal?: AbortSignal,
+  ): Promise<NativeBackend> {
     const backend = new NativeBackend(record, hooks, options);
-    Object.assign(backend.shellEnv, await vendorGitEnv(record.trust, record.cwd, backend.shellEnv, record.pr === undefined));
+    const { trust, cwd, pr } = record;
+    Object.assign(backend.shellEnv, await vendorGitEnv(trust, cwd, backend.shellEnv, pr === undefined, signal));
     return backend;
   }
 
@@ -212,11 +218,11 @@ export class NativeBackend implements SessionBackend {
 /** Serves sessions whose backend id is native:<provider>/<model>. */
 export function createNativeBackend(
   options: NativeBackendOptions,
-): (record: SessionRecord, hooks: BackendHooks) => Promise<NativeBackend> {
+): (record: SessionRecord, hooks: BackendHooks, signal?: AbortSignal) => Promise<NativeBackend> {
   // monad passes model instances, never ids, which the SDK would resolve through its vendor's gateway.
   const languageModel = () => {
     throw new Error("monad never resolves model ids through a gateway");
   };
   globalThis.AI_SDK_DEFAULT_PROVIDER = { languageModel } as unknown as typeof globalThis.AI_SDK_DEFAULT_PROVIDER;
-  return (record, hooks) => NativeBackend.start(record, hooks, options);
+  return (record, hooks, signal) => NativeBackend.start(record, hooks, options, signal);
 }

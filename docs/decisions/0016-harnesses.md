@@ -26,7 +26,8 @@ somebody who sits far from the computer, and how does that person learn that one
   leave a person on the road guessing.
 - **Nobody waits for a vendor.** The state is asked for in the background and kept.
 - **What is wrong is said twice.** The phone gets a `hint`, the computer's own person also a `detail`, with the paths,
-  addresses and commands that a phone never gets.
+  addresses and commands that this list never gives a phone. The error of a turn that failed is another matter: it is in
+  the session's log, which the phone reads, and can name both (record 0011, "Another model").
 
 ## What a row needs before it may be offered
 
@@ -52,13 +53,30 @@ version is its version.
 | `ready` | Signed in, or needs no login | The model is in `providers.json`, and the server, where it is on this computer, listens | yes |
 | `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet | yes |
 | `not_signed_in` | It says so | never | no |
-| `not_installed` | The pinned version is not there, or no Node.js for it | The model has no key or no address, or none that monad sends it to; no model is named, or in a way that is none; `providers.json` cannot be used | no |
+| `not_installed` | The pinned version is not there, or no Node.js for it | The provider has no key or no address, or none that monad sends its models to; no model is named, or in a way that is none, or by what looks like a key; `providers.json` cannot be used | no |
 | `unreachable` | It does not start, or ends before it answers | Nothing listens at the server's address on this computer | no |
 
-**Each model that `providers.json` names is in the list,** also one that cannot run. A session's own start judges that, so
-the reason is the same: a missing key or address, a subscription's token, a key that would go out in the clear, a proxy in
-between. Such an entry has no `models`, so no session is offered it. A name that is not `<provider>/<model>`, a misspelled
-provider's among them, is only counted, in an entry with the id `native`: somebody may have put a key there.
+**Each model that `providers.json` names and that can run is in the list,** by its name. A session's own start judges
+that, so the reason why one cannot is the same: a missing key or address, a subscription's token, a key that would go out in
+the clear, a proxy in between. All of these are the provider's and not the model's, so **the models of a provider that
+cannot run are one entry,** with the id `native:<provider>`, their number in the hint, and no `models`. No session can name
+that id.
+
+**What is typed in the place of a name can be anything,** a key, an address or a path. So the phone gets no word of it that
+it cannot use:
+
+- Of a model that cannot run it gets the provider, which is one of monad's own words. `monad harness` has the names.
+- One that can run keeps its name, also a path, because some servers call a model by its file and a phone could not choose
+  it otherwise. But not one that looks like a key: a provider that needs no key takes one in the place of a name without an
+  error. It is counted in the entry `native`, `monad harness` says so without printing it, and a session at the computer
+  can still name it.
+- A name that is not `<provider>/<model>`, a misspelled provider's among them, is only counted there too, on both sides.
+
+A key is known by what it begins with (`sk-`, `gsk_`, `AIza`, `xai-`, `hf_`, `ghp_`, `github_pat_`, `nvapi-`, `pplx-`,
+`sk_live_`, a token of three parts, `Bearer`, `key=`, the login of an address), also behind a slash or a colon, or percent
+encoded. Names of models begin with some of these too, `sk-telecom` and `pplx-70b-online`, so behind the prefix there has to
+be a piece that is no word: 12 letters and digits mixed, or 20 letters. A key of another vendor, or a password without a
+prefix, is not found that way.
 
 A word of the vendor's that monad does not know is `unknown`, and an app takes a state that it does not know for one that
 cannot be chosen.
@@ -104,8 +122,8 @@ Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, be
 
 - `harness`: `{"id":"claude-code","name":"Claude Code"}` or `{"id":"monad","name":"monad"}`. Entries of the same harness
   belong together. The id stays when the name changes.
-- `hint`: plain text of monad's own, at most two sentences, where there is something to do. Never a path, an address or the
-  name of an account.
+- `hint`: plain text of monad's own, at most two sentences, where there is something to do. Never a path, an address, the
+  name of an account or that of a model.
 - `version`: of the vendor's program. Not there when somebody put another in its place (`MONAD_BACKEND_CMD`).
 
 All three are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record

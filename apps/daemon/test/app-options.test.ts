@@ -101,9 +101,8 @@ async function setup() {
     manager,
     store,
     env,
-    // One that monad cannot use as it is set up is offered to no session.
-    harnesses: () =>
-      harnessList({ state: "ready" }, { models: [...native, { id: `${LOCAL}/broken`, model: "broken", wrong: { hint: "", detail: "" } }] }),
+    // Models that cannot run are offered to no session, nor is the provider that stands for them.
+    harnesses: () => harnessList({ state: "ready" }, { models: native, unready: [{ provider: "openai-compatible", wrong: { hint: "", detail: "" } }] }),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,
@@ -283,6 +282,8 @@ describe("a change", () => {
       payload: {
         message: 'the vendor does not offer model "opus". The message waits: choose another model, and it is sent.',
         refused: "model",
+        promptId: "one",
+        waits: "choice",
       },
     });
     await put(phone, id, { model: "sonnet" });
@@ -347,7 +348,7 @@ describe("no change", () => {
       [claude, { model: "haiku", effort: "low" }, "effort_unavailable"],
       // Of another provider, whose server would get the conversation.
       [native, { model: "gpt" }, "model_unavailable"],
-      [native, { model: "broken" }, "model_unavailable"],
+      [native, { model: "openai-compatible" }, "model_unavailable"],
       [native, { model: "openai/gpt" }, "model_unavailable"],
       [native, { model: "qwen@http://127.0.0.1:9/v1" }, "model_unavailable"],
       [native, { model: "opus" }, "model_unavailable"],
