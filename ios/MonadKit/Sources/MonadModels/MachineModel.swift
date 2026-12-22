@@ -516,15 +516,19 @@ public final class MachineModel: Identifiable {
     /// Says yes or no to what is on the card. Nil when it went through, or when nothing of the question is left and `notice`
     /// says why. A note is kept nowhere, so whoever wrote one is told when it did not go out.
     public func answer(_ item: QuestionItem, yes: Bool, note: String? = nil) async -> String? {
-        guard item.id.pairing == accessGeneration else {
-            if note != nil { notice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
-            return nil
-        }
         let isRetry = tried.contains(item.id)
-        func unsent(_ why: String) -> String { note == nil ? why : "\(Self.sentence(why)) Your note was not sent." }
         /// Whoever reads that nothing was sent would not look whether the earlier try was taken.
         let notThisTry = "This try\(note == nil ? " was" : " and its note were") not sent, but an earlier one may have arrived. Check the conversation."
+        guard item.id.pairing == accessGeneration else {
+            if isRetry {
+                notice = "\(item.session): The pairing with \(name) changed. \(notThisTry)"
+            } else if note != nil { notice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
+            return nil
+        }
+        func unsent(_ why: String) -> String { note == nil ? why : "\(Self.sentence(why)) Your note was not sent." }
         let noteInDoubt = note == nil ? "" : " Your note may not have arrived."
+        /// That the pairing was refused meanwhile has been said, and not what became of the note.
+        func addNote() { if let said = notice { notice = said + noteInDoubt } }
         /// `by` as the computer said it.
         func settled(by: String?) -> String {
             let didNotCount = "so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
@@ -584,8 +588,7 @@ public final class MachineModel: Identifiable {
         } catch {
             if !isRetry, !Self.mayHaveArrived(error) { tried.remove(item.id) }
             guard item.id.pairing == accessGeneration else {
-                // The pairing was refused meanwhile, which has been said.
-                if let said = notice { notice = said + noteInDoubt }
+                addNote()
                 return nil
             }
             // Someone may have answered meanwhile, and then the question is another one or gone.
@@ -599,7 +602,10 @@ public final class MachineModel: Identifiable {
                 return pending(item) ? notice : nil
             }
             let isRead = if case .refused = error { await readAll() } else { false }
-            guard item.id.pairing == accessGeneration else { return nil }
+            guard item.id.pairing == accessGeneration else {
+                addNote()
+                return nil
+            }
             var words = Words.of(error, name)
             if Self.mayHaveArrived(error) {
                 words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."

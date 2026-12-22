@@ -1344,6 +1344,38 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// The computer took the first no with its note, the phone never heard of it, and while the person writes the note once more
+    /// the computer refuses the pairing. Only this try was not sent.
+    @Test func aSecondNoAfterThePairingWasRefused() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.keep("question-settled")
+        await between.next("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .lost)
+        _ = await machine.answer(question, yes: false, note: "use the other folder")
+        #expect(await studio.open().isEmpty && app.questions == [question])
+        machine.refusedPairing()
+        #expect(await machine.answer(question, yes: false, note: "use the other folder") == nil)
+        #expect(app.notice == "Tidy up: The pairing with Studio changed. \(Self.notThisNote)")
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == "Tidy up: The pairing with Studio changed. \(Self.notThisTry)")
+        await app.end()
+    }
+
+    /// The answer came too late, and the computer refuses the pairing when the questions are listed again.
+    @Test func aNoteWhenTheNewListIsRefusedToo() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.next(
+            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(401, Between.refusal("nonce_refused")))
+        await between.next("GET /machine", .says(401, Between.refusal("unauthorized")))
+        #expect(await machine.answer(question, yes: false, note: "wait") == nil)
+        #expect(machine.reach == .unpaired)
+        #expect(app.notice == "Could not confirm the answer. \(Words.of(.unpaired, "Studio")) Your note may not have arrived.")
+        await app.end()
+    }
+
     /// A note is kept nowhere, so none of these ways may lose it without a word.
     @Test func aNoteIsNeverLostWithoutAWord() async throws {
         let studio = FakeMachine(name: "Studio")
