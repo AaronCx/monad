@@ -180,6 +180,7 @@ struct PermissionCard: View {
                 if let command = card.command { ExactLines(lines: Exact.lines(command)) }
                 if card.command == nil, card.changes == nil {
                     ExactLines(lines: Exact.lines(card.title))
+                    if let words = card.aboutKind { Text(verbatim: words).font(.footnote).foregroundStyle(Look.quiet) }
                 } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
                     Said(text: card.title).font(.fact).foregroundStyle(Look.quiet)
                 }

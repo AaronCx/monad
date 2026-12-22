@@ -267,6 +267,22 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         return kind == .fetch && title.contains(/\bhttps?:\/\/[^\s\/]/.ignoresCase()) ? "Open this address?" : "Allow this?"
     }
 
+    /// What the agent says that it does, where no command and no change shows it. Its word, and not a fact.
+    public var aboutKind: String? {
+        guard command == nil, changes == nil else { return nil }
+        let name: String
+        switch kind {
+        case nil, .other: return "It does not say what kind of action this is."
+        case .read: name = "reading"
+        case .search: name = "searching"
+        case .fetch: name = "fetching from the web"
+        case .edit: name = "changing a file"
+        case .execute: name = "running a command"
+        case let kind?: name = Exact.quoted(Exact.item(kind.rawValue))
+        }
+        return "The agent calls this \(name)."
+    }
+
     /// By the bytes of their names: for Swift two are the same when they look it.
     var changedFiles: Int { Set((changes ?? []).map { Array($0.path.utf8) }).count }
 

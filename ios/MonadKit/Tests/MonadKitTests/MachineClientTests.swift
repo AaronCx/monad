@@ -871,6 +871,23 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try heading("https://a.example", #""kind":"read""#) == "Allow this?")
     }
 
+    /// The kind is signed with the rest. Where a command or a change is shown, that says what it is.
+    @Test func aCardWithoutACommandSaysWhatKindOfActionItIs() throws {
+        func words(_ part: String) throws -> String? {
+            try QuestionCard(reading: #"{"title":"Look at notes.txt","folder":"/w",\#(part)"choices":[]}"#).aboutKind
+        }
+        for (kind, name) in [
+            ("read", "reading"), ("search", "searching"), ("fetch", "fetching from the web"), ("edit", "changing a file"),
+            ("execute", "running a command"),
+        ] { #expect(try words(#""kind":"\#(kind)","#) == "The agent calls this \(name).") }
+        #expect(try words("") == "It does not say what kind of action this is.")
+        #expect(try words(#""kind":"other","#) == "It does not say what kind of action this is.")
+        // One that this version does not know can only be denied, and its name is not from the app.
+        #expect(try words(#""kind":"delete\nall","#) == "The agent calls this \u{201C}delete\\u{A}all\u{201D}.")
+        #expect(try words(#""kind":"execute","command":"ls","#) == nil)
+        #expect(try words(#""kind":"edit","changes":[{"path":"a","new":"b"}],"#) == nil)
+    }
+
     /// Half of a written-out character would read as letters of the command.
     @Test func whatIsConfirmedIsNotCutWithinAnEscape() throws {
         func subject(_ command: String) throws -> String {
