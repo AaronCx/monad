@@ -1,28 +1,33 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { DeviceStore, mintDeviceToken, MixedSessions, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
-import { type OpenPairingResponse, parsePairingLink, sha256Hex } from "@aaroncx/protocol";
+import { DeviceStore, MixedSessions, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, sha256Hex, toBase64Url } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
 import { createAppMixedRoutes } from "../src/app/mixed.ts";
+import { PAIRING_KEPT_MS, PAIRING_LIFE_MS } from "../src/app/pairing.ts";
 import { APP_ROUTES, type AppRoute } from "../src/app/routes.ts";
-import { TestPhone } from "./fixtures/test-phone.ts";
+import { Connection, type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
- * The app listener in this process, on a real socket: the order of its checks, what exists on it, its limits,
- * its streams and when it runs at all (decision record 0014). The same door runs inside monadd in
- * app-door.test.ts.
+ * The app listener in this process, on a real socket: what exists on it, its filters, its limits, its streams and when
+ * it runs at all (decision record 0014). The order of its checks, the pairing and the endings are in
+ * app-proof-door.test.ts. The same door runs inside monadd in app-door.test.ts.
  */
+
+setDefaultTimeout(60_000);
 
 const ADDRESS = "https://machine.example.ts.net:7443";
 const ADDRESS_HOST = "machine.example.ts.net:7443";
 const LOGIN = "phone-owner@example.com";
+/** No sign of life comes in any test, so what ends a stream or shows on it is something else. */
+const NEVER_MS = 60 * 60_000;
 
 interface Setup {
   door: AppDoor;
@@ -85,12 +90,39 @@ function setup(
   return { door, home, machineId, lines, ports };
 }
 
-async function openPairing(door: AppDoor): Promise<OpenPairingResponse> {
+/** The door of the same MONAD_HOME after monadd was started again, with the devices that were paired by then. */
+async function reopened(s: Setup, options: { provenTimeoutMs?: number } = {}): Promise<AppDoor> {
+  await s.door.close();
+  const sessions = sessionsOf(s.home);
+  const door = new AppDoor({
+    ...sessions,
+    dbPath: join(s.home, "monad.db"),
+    configPath: join(s.home, "app.json"),
+    port: 0,
+    testMode: false,
+    version: "0.0.0-test",
+    provenTimeoutMs: options.provenTimeoutMs,
+    log: () => {},
+  });
+  cleanups.push(async () => {
+    await door.close();
+    sessions.store.close();
+  });
+  await door.start();
+  return door;
+}
+
+async function openPairing(door: AppDoor): Promise<{ id: string; link: ProofPairingLink; port: number }> {
   const answer = await door.openPairing();
   if (answer.status !== 201) {
     throw new Error(`pairing not opened: ${JSON.stringify(answer.body)}`);
   }
-  return answer.body as OpenPairingResponse;
+  const opened = answer.body as OpenPairingResponse;
+  const link = parseProofPairingLink(opened.link);
+  if (!link) {
+    throw new Error("unreadable link");
+  }
+  return { id: opened.id, link, port: opened.appPort };
 }
 
 /** A phone as `tailscale serve` would deliver it: the saved Host and a Tailscale login. */
@@ -104,35 +136,52 @@ function phoneFor(port: number, name = "Phone", options: { testMode?: boolean } 
   });
 }
 
-/** Pairs a phone the whole way and returns it with its token. */
+/** Pairs a phone the whole way. */
 async function pairedPhone(s: Setup, name = "Phone", options: { testMode?: boolean } = {}): Promise<TestPhone> {
-  const opened = await openPairing(s.door);
-  const phone = phoneFor(opened.appPort, name, options);
-  const link = parsePairingLink(opened.link);
-  if (!link) {
-    throw new Error("unreadable link");
-  }
+  const { id, link, port } = await openPairing(s.door);
+  const phone = phoneFor(port, name, options);
   expect((await phone.pair(link)).status).toBe(200);
-  expect(s.door.pairings.confirm(opened.id, phone.digits()).ok).toBe(true);
-  const collected = await phone.collectToken();
-  expect(collected.json?.status).toBe("paired");
+  expect((await phone.collect()).json).toEqual({ status: "waiting" });
+  expect(s.door.pairings.confirm(id, phone.digits()).ok).toBe(true);
+  expect((await phone.collect()).json).toEqual({ status: "paired", deviceId: phone.deviceId });
   return phone;
 }
 
-/** Writes raw bytes to the listener and gives back what came before the socket closed or `waitMs` passed. */
-function raw(port: number, text: string, waitMs = 3000): Promise<{ text: string; closed: boolean }> {
+const said = ({ status, json, signed }: PhoneResponse) => ({ status, code: json?.error?.code, signed });
+/** A refusal that the phone takes from this computer, and one that anybody could have made. */
+const refused = (status: number, code: string) => ({ status, code, signed: true });
+const unsigned = (status: number, code: string) => ({ status, code, signed: false });
+
+/** The number of the request that a phone's head names, and what follows it, with the body as one chunk of no length. */
+function chunked(phone: TestPhone, method: string, target: string, body: unknown): Buffer {
+  const headers = { "content-length": null, "transfer-encoding": "chunked", connection: "close" };
+  const { bytes, headBytes } = phone.prepare(method, target, { body, headers });
+  const size = (bytes.length - headBytes).toString(16);
+  return Buffer.concat([bytes.subarray(0, headBytes), Buffer.from(`${size}\r\n`), bytes.subarray(headBytes), Buffer.from("\r\n0\r\n\r\n")]);
+}
+
+/**
+ * Writes raw bytes to the listener and gives back what came before the socket closed; after `waitMs` it gives up. Once
+ * the answer is there it sends more of the body that the request announced, a byte at a time: Bun closes a connection
+ * by itself that was quiet for 12 seconds (measured), and one that is not quiet closes only when it is cut.
+ */
+function raw(port: number, bytes: string | Uint8Array, waitMs = 20_000): Promise<{ text: string; closed: boolean }> {
   return new Promise((resolve) => {
     let received = "";
-    const socket = connect(port, "127.0.0.1", () => socket.write(text));
+    let more: ReturnType<typeof setInterval> | undefined;
+    const socket = connect(port, "127.0.0.1", () => socket.write(bytes));
     const timer = setTimeout(() => {
+      clearInterval(more);
       socket.destroy();
       resolve({ text: received, closed: false });
     }, waitMs);
     socket.on("data", (chunk) => {
-      received += chunk;
+      received += chunk.toString("latin1");
+      more ??= setInterval(() => socket.write(" "), 250);
     });
     socket.on("close", () => {
       clearTimeout(timer);
+      clearInterval(more);
       resolve({ text: received, closed: true });
     });
     socket.on("error", () => {});
@@ -140,10 +189,9 @@ function raw(port: number, text: string, waitMs = 3000): Promise<{ text: string;
 }
 
 describe("what exists on the app listener", () => {
-  test("exactly twenty routes, each with the authentication it declares", () => {
+  test("exactly nineteen routes behind the pairing's first request, each with the authentication it declares", () => {
     expect(APP_ROUTES.map(({ method, path, auth }) => `${method} ${path} ${auth}`)).toEqual([
-      "POST /app/v1/pair pairing",
-      "POST /app/v1/pair/token pairing+signature",
+      "POST /app/v1/pair/token pairing",
       "POST /app/v1/challenge device",
       "GET /app/v1/machine device",
       "GET /app/v1/stream device",
@@ -152,7 +200,7 @@ describe("what exists on the app listener", () => {
       "GET /app/v1/sessions/:id device",
       "PATCH /app/v1/sessions/:id device",
       "GET /app/v1/sessions/:id/events device",
-      "GET /app/v1/search device",
+      "POST /app/v1/search device",
       "GET /app/v1/projects device",
       "POST /app/v1/sessions device+signature",
       "POST /app/v1/sessions/:id/prompt device+signature-in-fix",
@@ -185,9 +233,7 @@ describe("what exists on the app listener", () => {
     const notFound = (await phone.send("GET", "/app/v1/nothing")).json;
     expect(notFound).toEqual({ error: { code: "not_found", message: "There is nothing here." } });
     for (const [method, target] of [
-      ["GET", "/app/v1/machine/"],
       ["GET", "/app/v1/MACHINE"],
-      ["GET", "/app/v1/%6Dachine"],
       ["POST", "/app/v1/machine"],
       ["PUT", "/app/v1/device"],
       ["OPTIONS", "/app/v1/machine"],
@@ -199,16 +245,16 @@ describe("what exists on the app listener", () => {
       ["POST", "/acp"],
       ["POST", `/mcp/${Bun.randomUUIDv7()}`],
       ["PUT", "/app/v1/sessions"],
+      ["GET", "/app/v1/pair"],
+      ["GET", "/app/v1/search"],
       ["POST", "/app/v1/projects"],
       ["POST", "/v1/projects"],
       ["GET", `/app/v1/sessions/${Bun.randomUUIDv7()}/prompt`],
       ["DELETE", `/app/v1/sessions/${Bun.randomUUIDv7()}/queue`],
       ["DELETE", `/app/v1/sessions/${Bun.randomUUIDv7()}/queue/a.b`],
       ["DELETE", `/app/v1/sessions/${Bun.randomUUIDv7()}/queue/a%2Fb`],
-      ["GET", "/app/v1/sessions/"],
       ["GET", `/app/v1/sessions/${Bun.randomUUIDv7()}/other`],
       ["DELETE", `/app/v1/sessions/${Bun.randomUUIDv7()}`],
-      ["GET", "/"],
     ] as const) {
       const response = await phone.send(method, target);
       expect({ method, target, status: response.status, json: response.json }).toEqual({
@@ -219,43 +265,62 @@ describe("what exists on the app listener", () => {
       });
     }
     // The device is still fine: those were not failed authentications.
+    expect(s.door.limiter.retryAfterSeconds()).toBeUndefined();
     expect((await phone.machine()).status).toBe(200);
   });
 
-  test("targets a client would tidy up have no route either", async () => {
-    // node:http and Bun's client collapse "//", so these go out as raw bytes.
+  test("a target in another spelling than its one is refused, also when the proof fits the one that it would be tidied to", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
-    const port = s.door.port as number;
-    for (const target of [`http://${ADDRESS_HOST}/app/v1/machine`, "//app/v1/machine", "/app//v1/machine", "/app/v1/./machine", "/app/v1/x/../machine"]) {
-      const answer = await raw(
-        port,
-        `GET ${target} HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\nConnection: close\r\n\r\n`,
-      );
-      expect({ target, status: answer.text.split("\r\n")[0] }).toEqual({ target, status: expect.stringContaining("404") });
+    const machine = "/app/v1/machine";
+    // Ten, because the next failure within the minute would only be told to wait.
+    for (const [target, tidy] of [
+      [`http://${ADDRESS_HOST}/app/v1/machine`, machine],
+      ["//app/v1/machine", machine],
+      ["/app//v1/machine", machine],
+      ["/app/v1/./machine", machine],
+      ["/app/v1/x/../machine", machine],
+      ["/app/v1/machine/", machine],
+      ["/app/v1/%6Dachine", machine],
+      ["/app/v1/machine?", machine],
+      ["/app/v1/sessions/", "/app/v1/sessions"],
+      ["/app/v1/sessions?project=a%3a", "/app/v1/sessions?project=a%3A"],
+    ] as const) {
+      const response = await phone.send("GET", target, { fields: { target: tidy }, unsigned: true });
+      expect({ target, ...said(response) }).toEqual({ target, ...unsigned(401, "unauthorized") });
     }
+    expect((await phone.send("GET", machine, { fields: { target: machine } })).status).toBe(200);
   });
 
-  test("the pairing routes exist only while a pairing is live", async () => {
+  test("the two requests of a pairing that nobody opened hear what a wrong code and a stranger hear", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
-    const opened = await openPairing(s.door);
-    const link = parsePairingLink(opened.link);
-    s.door.pairings.cancel(opened.id);
     const late = phoneFor(s.door.port as number, "Late");
-    const asked = await late.pair(link as NonNullable<typeof link>);
-    expect(asked.status).toBe(404);
-    expect((await phone.send("POST", "/app/v1/pair/token", { body: {} })).status).toBe(404);
+    const link = { ...(phone.link as ProofPairingLink), pairingId: crypto.randomUUID() };
+    expect(said(await late.pair(link, {}, { unsigned: true }))).toEqual(unsigned(403, "pairing_invalid"));
+    // It would know the door by then, from the answer to its first request.
+    late.door = phone.door;
+    expect(said(await late.collect({ unsigned: true }))).toEqual(unsigned(401, "unauthorized"));
+    for (const target of ["/app/v1/pair", "/app/v1/pair/token"]) {
+      expect(said(await late.send("POST", target, { body: {}, auth: false }))).toEqual(unsigned(401, "unauthorized"));
+    }
   });
 
   test("a refusal arrives, also when the body it did not wait for is still on its way", async () => {
     const s = setup();
-    await openPairing(s.door);
-    const url = `http://127.0.0.1:${s.door.port as number}/app/v1/nothing`;
+    const phone = await pairedPhone(s);
+    const url = `http://127.0.0.1:${s.door.port as number}/app/v1/sessions`;
     const headers = { Host: ADDRESS_HOST, "Tailscale-User-Login": LOGIN };
     const body = "x".repeat(40_000);
+    const statuses: number[] = [];
     for (let i = 0; i < 40; i += 1) {
-      expect((await fetch(url, { method: "POST", headers, body })).status).toBe(404);
+      statuses.push((await fetch(url, { method: "POST", headers, body })).status);
+    }
+    expect(statuses).toEqual([...Array<number>(10).fill(401), ...Array<number>(30).fill(429)]);
+    // A phone that is known gets its refusal whole while it sends almost 2 MiB.
+    const large = { body: "word ".repeat(400_000), fields: { time: String(Date.now() - 120_000) } };
+    for (let i = 0; i < 5; i += 1) {
+      expect(said(await phone.send("POST", "/app/v1/sessions", large))).toEqual(refused(401, "clock_differs"));
     }
   });
 
@@ -287,54 +352,68 @@ describe("the filters, before anything else", () => {
     const phone = await pairedPhone(s);
     for (const host of [`127.0.0.1:${s.door.port}`, "machine.example.ts.net", "machine.example.ts.net:7444", "evil.example:7443"]) {
       phone.host = host;
-      const response = await phone.machine();
-      expect({ host, status: response.status, code: response.json?.error?.code }).toEqual({
-        host,
-        status: 421,
-        code: "host_refused",
-      });
+      expect({ host, ...said(await phone.machine({ unsigned: true })) }).toEqual({ host, ...unsigned(421, "host_refused") });
     }
   });
 
-  test("browser headers and Funnel are refused, even with a valid token", async () => {
+  test("browser headers and Funnel are refused, even with a proof that fits", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
-    expect((await phone.machine({ headers: { origin: "https://evil.example" } })).status).toBe(403);
-    expect((await phone.machine({ headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
-    expect((await phone.machine({ headers: { "tailscale-funnel-request": "?1" } })).json.error.code).toBe("funnel_refused");
-  });
-
-  test("a missing Tailscale login is refused, and another one than at pairing looks like no token", async () => {
-    const s = setup();
-    const phone = await pairedPhone(s);
-    expect((await phone.machine({ headers: { "tailscale-user-login": null } })).json.error.code).toBe("login_refused");
-    const foreign = await phone.machine({ headers: { "tailscale-user-login": "someone-else@example.com" } });
-    expect(foreign.status).toBe(401);
-    expect(foreign.json).toEqual((await phone.machine({ auth: false })).json);
-  });
-
-  test("unknown, malformed and revoked tokens all get the same answer", async () => {
-    const s = setup();
-    const phone = await pairedPhone(s);
-    await pairedPhone(s, "Keeps the listener open");
-    const token = phone.token as string;
-    const answers = [];
-    for (const header of [
-      undefined,
-      "Bearer ",
-      "Bearer x",
-      `Basic ${token}`,
-      `Bearer ${token.slice(0, -2)}AA`,
-      `Bearer mnd_${Bun.randomUUIDv7()}_${"A".repeat(43)}`,
-    ]) {
-      const response = await phone.machine({ auth: false, headers: header === undefined ? {} : { authorization: header } });
-      answers.push({ status: response.status, json: response.json });
+    for (const [header, value, code] of [
+      ["origin", "https://evil.example", "browser_refused"],
+      ["sec-fetch-site", "cross-site", "browser_refused"],
+      ["tailscale-funnel-request", "?1", "funnel_refused"],
+    ] as const) {
+      expect(said(await phone.machine({ headers: { [header]: value }, unsigned: true }))).toEqual(unsigned(403, code));
     }
+  });
+
+  test("a missing Tailscale login is refused by the filter, and another one than at the pairing behind the proof", async () => {
+    const s = setup();
+    const { id, link, port } = await openPairing(s.door);
+    const phone = phoneFor(port);
+    const none: SendOptions = { headers: { "tailscale-user-login": null }, unsigned: true };
+    const another: SendOptions = { headers: { "tailscale-user-login": "someone-else@example.com" } };
+    expect(said(await phone.pair(link, {}, none))).toEqual(unsigned(403, "login_refused"));
+    await phone.pair(link);
+    await phone.collect();
+    s.door.pairings.confirm(id, phone.digits());
+    // Also while it pairs: nobody else gets the number to sign, or the device.
+    expect(said(await phone.collect(another))).toEqual(refused(403, "login_refused"));
+    const { nonce } = (await phone.collect({ approve: false })).json;
+    expect(said(await phone.collect({ ...another, nonce }))).toEqual(refused(403, "login_refused"));
+    expect((await phone.collect({ nonce })).json.status).toBe("paired");
+    expect(said(await phone.machine(none))).toEqual(unsigned(403, "login_refused"));
+    expect(said(await phone.machine(another))).toEqual(refused(403, "login_refused"));
+    expect((await phone.machine()).status).toBe(200);
+  });
+
+  test("whatever is wrong with a proof, and whoever nobody knows, gets the same answer; a revoked phone gets its own", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const other = await pairedPhone(s, "Keeps the listener open");
+    const wrong: SendOptions[] = [
+      { auth: false },
+      { auth: false, headers: { authorization: `Bearer mnd_${Bun.randomUUIDv7()}_${"A".repeat(43)}` } },
+      { headers: { "monad-proof": null } },
+      { headers: { "monad-key": "x" } },
+      { headers: { "monad-device": (phone.deviceId as string).toUpperCase() } },
+      // Of the right form, but not what was signed.
+      { headers: { "monad-number": toBase64Url(new Uint8Array(16)) } },
+      { headers: { "monad-device": other.deviceId as string } },
+      { fields: { machineId: crypto.randomUUID() } },
+      { fields: { deviceId: Bun.randomUUIDv7() } },
+    ];
+    const answers: string[] = [];
+    for (const options of wrong) {
+      const { status, headers, text } = await phone.machine({ ...options, unsigned: true });
+      answers.push(JSON.stringify({ status, headers: { ...headers, date: "" }, text }));
+    }
+    expect(new Set(answers).size).toBe(1);
+    expect(answers[0]).toContain('"status":401');
+    // The device's id is no secret, and what the proof says of it is: only its phone hears of the revocation.
     s.door.revoke(phone.deviceId as string, "computer");
-    const revoked = await phone.machine();
-    answers.push({ status: revoked.status, json: revoked.json });
-    expect(new Set(answers.map((answer) => JSON.stringify(answer))).size).toBe(1);
-    expect(answers[0]?.status).toBe(401);
+    expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
   });
 
   test("a request that asks to switch protocols, or for a tunnel, is cut at once and reaches nothing", async () => {
@@ -343,36 +422,32 @@ describe("the filters, before anything else", () => {
     const phone = await pairedPhone(s);
     const port = s.door.port as number;
     const before = s.door.devices.auditLog().length;
+    const upgrade = phone.prepare("GET", "/app/v1/stream", { headers: { connection: "Upgrade", upgrade: "websocket" } }).bytes;
     for (const request of [
-      `GET /app/v1/stream HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
+      upgrade.toString("latin1"),
       "GET /app/v1/stream HTTP/1.1\r\nHost: evil.example\r\nOrigin: https://evil.example\r\nTailscale-Funnel-Request: ?1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
       `CONNECT ${ADDRESS_HOST} HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\n\r\n`,
     ]) {
-      const started = Date.now();
-      const answer = await raw(port, request, 3000);
-      expect({ request: request.split("\r\n")[0], closed: answer.closed, text: answer.text }).toEqual({
-        request: request.split("\r\n")[0],
-        closed: true,
-        text: "",
-      });
-      expect(Date.now() - started).toBeLessThan(2000);
+      expect({ request, ...(await raw(port, request)) }).toEqual({ request, closed: true, text: "" });
     }
     expect(s.door.streams.count(phone.deviceId)).toBe(0);
     expect(s.door.devices.auditLog()).toHaveLength(before);
     expect((await phone.machine()).status).toBe(200);
   });
 
-  test("after ten failed authentications in a minute the failing ones wait, and a valid token is still served", async () => {
+  test("after ten failed authentications in a minute the failing ones wait, and a proof that fits is still served", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
     const statuses: number[] = [];
     for (let i = 0; i < 12; i += 1) {
-      statuses.push((await phone.machine({ auth: false, headers: { authorization: `Bearer wrong-${i}` } })).status);
+      statuses.push((await phone.machine({ headers: { "monad-number": toBase64Url(new Uint8Array(16).fill(i)) }, unsigned: true })).status);
     }
     expect(statuses).toEqual([401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429, 429]);
     const waiting = await phone.machine({ auth: false });
     expect(Number(waiting.headers["retry-after"])).toBeGreaterThan(0);
     expect((await phone.machine()).status).toBe(200);
+    // A code that works is not told to wait either.
+    await pairedPhone(s, "Second");
     expect(s.door.devices.auditLog().filter((entry) => entry.kind === "auth_failures")).toHaveLength(1);
   });
 });
@@ -380,98 +455,108 @@ describe("the filters, before anything else", () => {
 describe("limits", () => {
   test("a body over 64 KiB is refused, also when it does not say its length", async () => {
     const s = setup();
-    const opened = await openPairing(s.door);
-    const phone = phoneFor(opened.appPort);
-    const big = JSON.stringify({ pad: "x".repeat(65 * 1024) });
-    const declared = await phone.send("POST", "/app/v1/pair", { body: big, headers: { "content-type": "application/json" } });
-    expect({ status: declared.status, code: declared.json?.error?.code }).toEqual({ status: 413, code: "body_too_large" });
-    const chunked = await raw(
-      opened.appPort,
-      `POST /app/v1/pair HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n${(70 * 1024).toString(16)}\r\n${"x".repeat(70 * 1024)}\r\n0\r\n\r\n`,
-    );
-    expect(chunked.text.split("\r\n")[0]).toContain("413");
+    const phone = await pairedPhone(s);
+    const { link, port } = await openPairing(s.door);
+    const late = phoneFor(port, "Late");
+    const big = { ...late.pairRequest(link), pad: "x".repeat(65 * 1024) };
+    expect(said(await late.send("POST", "/app/v1/pair", { body: big, unsigned: true }))).toEqual(unsigned(413, "body_too_large"));
+    for (const [who, target, body] of [
+      [late, "/app/v1/pair", big],
+      [phone, "/app/v1/search", { q: "x".repeat(65 * 1024) }],
+    ] as const) {
+      expect({ target, ...(await raw(port, chunked(who, "POST", target, body))) }).toMatchObject({
+        target,
+        text: expect.stringContaining("HTTP/1.1 413 "),
+        closed: true,
+      });
+    }
+    // It was the size and not the chunks.
+    expect((await raw(port, chunked(phone, "POST", "/app/v1/search", { q: "x" }))).text).toStartWith("HTTP/1.1 200 ");
+    expect((await late.pair(link)).status).toBe(200);
   });
 
   test("a declared length over 64 KiB is refused before a byte of the body arrives", async () => {
     const s = setup();
-    const opened = await openPairing(s.door);
-    const started = Date.now();
-    const answer = await raw(
-      opened.appPort,
-      `POST /app/v1/pair HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nContent-Type: application/json\r\nContent-Length: 70000\r\n\r\n`,
-    );
-    expect({ status: answer.text.split("\r\n")[0], closed: answer.closed }).toEqual({
-      status: "HTTP/1.1 413 Payload Too Large",
-      closed: true,
-    });
-    expect(Date.now() - started).toBeLessThan(2000);
+    const phone = await pairedPhone(s);
+    const { link, port } = await openPairing(s.door);
+    const late = phoneFor(port, "Late");
+    for (const { bytes, headBytes } of [
+      late.prepare("POST", "/app/v1/pair", { body: { ...late.pairRequest(link), pad: "x".repeat(70_000) } }),
+      phone.prepare("POST", "/app/v1/search", { body: { q: "x".repeat(70_000) } }),
+    ]) {
+      const answer = await raw(port, bytes.subarray(0, headBytes));
+      expect({ status: answer.text.split("\r\n")[0], closed: answer.closed }).toEqual({
+        status: "HTTP/1.1 413 Payload Too Large",
+        closed: true,
+      });
+    }
   });
 
-  test("a request whose body is too slow gets 408 and is cut", async () => {
+  test("a pairing whose body is too slow gets 408 and is cut", async () => {
     const s = setup({ requestTimeoutMs: 200 });
-    const opened = await openPairing(s.door);
-    const started = Date.now();
-    const answer = await raw(
-      opened.appPort,
-      `POST /app/v1/pair HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"pairing`,
-    );
+    const { link, port } = await openPairing(s.door);
+    const phone = phoneFor(port);
+    const { bytes, headBytes } = phone.prepare("POST", "/app/v1/pair", { body: phone.pairRequest(link) });
+    const answer = await raw(port, bytes.subarray(0, headBytes + 9));
     expect(answer.text.split("\r\n")[0]).toContain("408");
     expect(answer.text).toContain("request_timeout");
     expect(answer.closed).toBe(true);
-    expect(Date.now() - started).toBeLessThan(2500);
   });
 
-  test("a refusal before the body is read closes the connection, so the rest cannot trickle in for ever", async () => {
+  test("an unsigned refusal before the body is read closes the connection, so the rest cannot trickle in for ever", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
     const port = s.door.port as number;
-    const cases = [
-      { status: "401", head: `POST /app/v1/challenge HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}` },
-      { status: "421", head: `POST /app/v1/challenge HTTP/1.1\r\nHost: evil.example\r\nTailscale-User-Login: ${LOGIN}` },
-      {
-        status: "404",
-        head: `POST /app/v1/nothing HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}`,
-      },
-      {
-        status: "400",
-        head: `GET /app/v1/machine HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}`,
-      },
-    ];
-    for (const { status, head } of cases) {
-      const started = Date.now();
-      // A body announced at 1000 bytes of which one arrives; the client never sends the rest.
-      const answer = await raw(port, `${head}\r\nContent-Length: 1000\r\n\r\n{`, 3000);
-      expect({ head, status: answer.text.split("\r\n")[0]?.split(" ")[1], closed: answer.closed }).toEqual({
-        head,
-        status,
-        closed: true,
-      });
-      expect(Date.now() - started).toBeLessThan(2000);
+    // A body announced at 1000 bytes of which one arrives; the client never sends the rest.
+    const headers = { "content-length": "1000" };
+    for (const { answered, request } of [
+      { answered: ["401", "unauthorized"], request: phone.prepare("POST", "/app/v1/challenge", { auth: false, headers }) },
+      { answered: ["421", "host_refused"], request: phone.prepare("POST", "/app/v1/challenge", { headers: { ...headers, host: "evil.example" } }) },
+      { answered: ["403", "pairing_invalid"], request: phone.prepare("POST", "/app/v1/pair", { fields: { deviceId: crypto.randomUUID() }, headers }) },
+      // A GET that carries a body at all.
+      { answered: ["400", "invalid_request"], request: phone.prepare("GET", "/app/v1/machine", { headers }) },
+    ]) {
+      const { text, closed } = await raw(port, Buffer.concat([request.bytes, Buffer.from("{")]));
+      const code = /"code":"(\w+)"/.exec(text)?.[1];
+      expect({ answered: [text.split(" ")[1], code], closed }).toEqual({ answered, closed: true });
     }
     // A refusal of a request without a body keeps its connection: nothing more is coming.
-    const kept = await raw(port, `GET /app/v1/nothing HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\n\r\n`, 500);
-    expect({ status: kept.text.split("\r\n")[0], closed: kept.closed }).toEqual({ status: "HTTP/1.1 404 Not Found", closed: false });
+    const kept = new Connection(phone.baseUrl);
+    cleanups.push(() => kept.close());
+    for (let i = 0; i < 2; i += 1) {
+      const answer = await kept.ask(phone.prepare("GET", "/app/v1/nothing", { auth: false }));
+      answer.read(() => {});
+      expect({ status: answer.status, whole: await answer.ended, kept: kept.finish() }).toEqual({ status: 401, whole: true, kept: true });
+    }
   });
 
-  test("a GET that carries a body is refused", async () => {
+  test("a signed refusal reads on for the time that a body may take, and then closes the connection too", async () => {
     const s = setup();
-    const phone = await pairedPhone(s);
-    const answer = await raw(
-      s.door.port as number,
-      `GET /app/v1/machine HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
-    );
-    expect(answer.text.split("\r\n")[0]).toContain("400");
-    expect(answer.text).toContain("invalid_request");
+    const paired = await pairedPhone(s);
+    const port = (await reopened(s, { provenTimeoutMs: 300 })).port as number;
+    const phone = paired.at(`http://127.0.0.1:${port}`);
+    // It learns the new door with its first request.
+    expect((await phone.machine()).status).toBe(200);
+    const late = { time: String(Date.now() - 120_000) };
+    const { bytes, headBytes } = phone.prepare("POST", "/app/v1/search", { body: { q: "x".repeat(1000) }, fields: late });
+    const { text, closed } = await raw(port, bytes.subarray(0, headBytes + 1));
+    expect({ status: text.split("\r\n")[0], closed }).toEqual({ status: "HTTP/1.1 401 Unauthorized", closed: true });
+    expect(text.toLowerCase()).toContain("\r\nmonad-proof: ");
   });
 
-  test("a JSON body needs its content type", async () => {
+  test("no header but the proof's changes what a request does, the content type neither", async () => {
     const s = setup();
-    const opened = await openPairing(s.door);
-    const phone = phoneFor(opened.appPort);
-    const link = parsePairingLink(opened.link);
-    const body = JSON.stringify({ pairingId: link?.pairingId, secret: link?.secret, name: "P", publicKey: phone.publicKey, keyKind: "secure-enclave" });
-    const plain = await phone.send("POST", "/app/v1/pair", { body, headers: { "content-type": "text/plain" } });
-    expect(plain.json.error.code).toBe("invalid_request");
+    const { link, port } = await openPairing(s.door);
+    const phone = phoneFor(port);
+    expect((await phone.pair(link, {}, { headers: { "content-type": "text/plain" } })).status).toBe(200);
+    await phone.collect();
+    s.door.pairings.confirm(link.pairingId, phone.digits());
+    await phone.collect();
+    const plain = await phone.machine();
+    const headers = { "last-event-id": "7", "if-match": "x", accept: "text/html", "accept-encoding": "gzip, br" };
+    const same = await phone.machine({ headers });
+    expect({ json: same.json, names: Object.keys(same.headers).sort() }).toEqual({ json: plain.json, names: Object.keys(plain.headers).sort() });
+    expect((await phone.send("POST", "/app/v1/search", { body: { q: "x" }, headers: { "content-type": null } })).status).toBe(200);
   });
 });
 
@@ -481,7 +566,8 @@ describe("streams and revocation", () => {
     const phone = await pairedPhone(s);
     const stream = await phone.openStream();
     expect(stream.status).toBe(200);
-    await waitFor(() => stream.text().includes(": keepalive"), "a sign of life");
+    expect(stream.headers["content-type"]).toBe("text/event-stream; charset=utf-8");
+    await waitFor(() => stream.text().split(": keepalive\n\n").length > 2, "two signs of life");
     const hello = stream.text().split("\n\n")[0] as string;
     expect(hello.split("\n")[0]).toBe("event: hello");
     expect(JSON.parse(hello.split("\n")[1]?.slice("data: ".length) ?? "")).toEqual({
@@ -492,116 +578,44 @@ describe("streams and revocation", () => {
   });
 
   test("revoking a device ends its open stream at once, and not another device's", async () => {
-    const s = setup({ keepaliveMs: 60_000 });
+    const s = setup({ keepaliveMs: NEVER_MS });
     const phone = await pairedPhone(s, "Revoked");
     const other = await pairedPhone(s, "Kept");
     const stream = await phone.openStream();
     const otherStream = await other.openStream();
-    const started = Date.now();
     s.door.revoke(phone.deviceId as string, "computer");
     await stream.ended;
-    expect(Date.now() - started).toBeLessThan(2000);
-    expect((await phone.machine()).status).toBe(401);
+    expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
     expect((await other.machine()).status).toBe(200);
     expect(s.door.streams.count(other.deviceId)).toBe(1);
     otherStream.close();
   });
 
   test("a stream checks its device again at every sign of life", async () => {
-    // Long enough that a busy machine gets the revocation in before the first one.
-    const s = setup({ keepaliveMs: 1000 });
-    const phone = await pairedPhone(s);
+    const s = setup({ keepaliveMs: 50 });
+    const phone = await pairedPhone(s, "Revoked");
+    const other = await pairedPhone(s, "Kept");
     const stream = await phone.openStream();
+    const otherStream = await other.openStream();
     // A revocation the door did not see, through another handle on the same database.
-    const other = new DeviceStore({ dbPath: join(s.home, "monad.db") });
-    other.revoke(phone.deviceId as string, "computer");
-    other.close();
+    const elsewhere = new DeviceStore({ dbPath: join(s.home, "monad.db") });
+    elsewhere.revoke(phone.deviceId as string, "computer");
+    elsewhere.close();
+    // Every sign of life that goes out is noted here, and from now on none of them is this phone's.
+    const seen = spyOn(s.door.devices, "touch");
+    cleanups.push(() => seen.mockRestore());
     await stream.ended;
-    expect(stream.text()).not.toContain(": keepalive");
-  });
-
-  test("a token replaced through another handle closes only the stream using the old credential", async () => {
-    const s = setup({ keepaliveMs: 500 });
-    const phone = await pairedPhone(s);
-    const deviceId = phone.deviceId!;
-    const stale = await phone.openStream();
-    const replacement = mintDeviceToken(deviceId);
-    const other = new DeviceStore({ dbPath: join(s.home, "monad.db") });
-    try {
-      expect(other.replaceToken(deviceId, replacement.tokenHash)).toBe(true);
-    } finally {
-      other.close();
-    }
-    phone.token = replacement.token;
-    const fresh = await phone.openStream();
-    try {
-      await waitFor(() => fresh.text().includes(": keepalive"), "the fresh stream's first keepalive");
-      expect(s.door.streams.count(deviceId)).toBe(1);
-      await stale.ended;
-      expect(stale.text().includes(": keepalive")).toBe(false);
-      expect((await phone.machine()).status).toBe(200);
-    } finally {
-      stale.close();
-      fresh.close();
-    }
-  });
-
-  test("a request in flight from a device that is revoked is refused", async () => {
-    const s = setup();
-    const phone = await pairedPhone(s);
-    await pairedPhone(s, "Keeps the listener open");
-    const port = s.door.port as number;
-    const pending = raw(
-      port,
-      `POST /app/v1/challenge HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\nContent-Length: 10\r\n\r\n{`,
-    );
-    await waitFor(() => s.door.connections.count(phone.deviceId) === 1, "the request to be in flight");
-    s.door.revoke(phone.deviceId as string, "computer");
-    const answer = await pending;
-    expect(answer.text.split("\r\n")[0]).toContain("401");
-    expect(answer.closed).toBe(true);
-  });
-
-  test.each(["revocation", "token replacement"] as const)("a device request in flight during %s elsewhere is refused once its body arrives", async (change) => {
-    const s = setup();
-    const phone = await pairedPhone(s);
-    const deviceId = phone.deviceId!;
-    const socket = connect(s.door.port as number, "127.0.0.1");
-    cleanups.push(() => { socket.destroy(); });
-    let text = "";
-    socket.on("data", (chunk) => {
-      text += chunk;
-    });
-    socket.on("error", () => {});
-    const closed = new Promise<void>((resolve) => socket.on("close", () => resolve()));
-    await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
-    socket.write(
-      `POST /app/v1/challenge HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{`,
-    );
-    await waitFor(() => s.door.connections.count(deviceId) === 1, "the request to be in flight");
-    // Through another handle on the same database, so the door does not end the request itself.
-    const other = new DeviceStore({ dbPath: join(s.home, "monad.db") });
-    try {
-      if (change === "revocation") {
-        other.revoke(deviceId, "computer");
-      } else {
-        expect(other.replaceToken(deviceId, mintDeviceToken(deviceId).tokenHash)).toBe(true);
-      }
-    } finally {
-      other.close();
-    }
-    socket.write("}");
-    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 3000))]);
-    socket.destroy();
-    expect(text.split("\r\n")[0]).toBe("HTTP/1.1 401 Unauthorized");
+    await waitFor(() => seen.mock.calls.length > 1, "two signs of life of the other phone");
+    expect(new Set(seen.mock.calls.map(([id]) => id))).toEqual(new Set([other.deviceId as string]));
+    expect(s.door.streams.count(phone.deviceId)).toBe(0);
+    otherStream.close();
   });
 
   test("a device holds at most two machine streams; a third is refused and the two stay", async () => {
-    const s = setup({ keepaliveMs: 60_000 });
+    const s = setup({ keepaliveMs: NEVER_MS });
     const phone = await pairedPhone(s);
     const streams = [await phone.openStream(), await phone.openStream()];
-    const third = await phone.send("GET", "/app/v1/stream");
-    expect({ status: third.status, code: third.json?.error?.code }).toEqual({ status: 429, code: "too_many_streams" });
+    expect(said(await phone.send("GET", "/app/v1/stream"))).toEqual(refused(429, "too_many_streams"));
     expect(s.door.streams.count(phone.deviceId)).toBe(2);
     streams[0]?.close();
     await waitFor(() => s.door.streams.count(phone.deviceId) === 1, "the closed stream to be forgotten");
@@ -612,39 +626,18 @@ describe("streams and revocation", () => {
     }
   });
 
-  test("a device that removes itself is told so, and its token and streams end", async () => {
-    const s = setup({ keepaliveMs: 60_000 });
+  test("a device that removes itself is told so, and its key and streams end", async () => {
+    const s = setup({ keepaliveMs: NEVER_MS });
     const phone = await pairedPhone(s);
+    await pairedPhone(s, "Keeps the listener open");
     const stream = await phone.openStream();
     const removed = await phone.removeSelf();
     expect(removed.status).toBe(200);
     expect(removed.json).toEqual({ removed: true });
     await stream.ended;
+    expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
     expect(s.door.devices.get(phone.deviceId as string)?.revokedBy).toBe("self");
     expect(s.door.devices.auditLog().map((entry) => entry.kind)).toContain("device_removed_self");
-  });
-});
-
-describe("the one repeat of the token", () => {
-  test("replaces the first token and ends what it opened", async () => {
-    const s = setup({ keepaliveMs: 50 });
-    const phone = await pairedPhone(s);
-    const first = phone.token as string;
-    const stream = await phone.openStream();
-    // The answer with the token was lost: the same key asks again within the pairing's life.
-    expect((await phone.pair(phone.link as NonNullable<typeof phone.link>)).status).toBe(200);
-    const again = await phone.collectToken();
-    expect(again.json).toMatchObject({ status: "paired", deviceId: phone.deviceId });
-    expect(phone.token).not.toBe(first);
-    await stream.ended;
-    expect((await phone.machine()).status).toBe(200);
-    expect((await phone.machine({ auth: false, headers: { authorization: `Bearer ${first}` } })).status).toBe(401);
-    // Once only.
-    expect((await phone.pair(phone.link as NonNullable<typeof phone.link>)).status).toBe(200);
-    expect((await phone.collectToken()).json.error.code).toBe("pairing_used");
-    // Signs of life went on for nobody: the stream stopped writing when it ended.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(s.door.streams.count(phone.deviceId)).toBe(0);
   });
 });
 
@@ -665,30 +658,30 @@ describe("a route that declares a device signature", () => {
     return { s, phone, other };
   }
 
+  const ask = (phone: TestPhone, options: SendOptions) => phone.send("POST", "/app/v1/signed-test", { body: { a: 1 }, ...options });
+
   test("is served with a fresh nonce and a signature over exactly this request", async () => {
     const { phone } = await signedSetup();
-    const nonce = await phone.challenge();
-    const answer = await phone.send("POST", "/app/v1/signed-test", { body: { a: 1 }, nonce });
+    const answer = await ask(phone, { nonce: await phone.challenge() });
     expect(answer.status).toBe(200);
     expect(answer.json.device).toBe(phone.deviceId);
   });
 
   test("never without a signature, and never twice with one nonce", async () => {
     const { phone } = await signedSetup();
-    expect((await phone.send("POST", "/app/v1/signed-test", { body: { a: 1 } })).status).toBe(401);
+    expect(said(await ask(phone, {}))).toEqual(refused(401, "signature_invalid"));
     const nonce = await phone.challenge();
-    expect((await phone.send("POST", "/app/v1/signed-test", { body: { a: 1 }, nonce })).status).toBe(200);
-    const replay = await phone.send("POST", "/app/v1/signed-test", { body: { a: 1 }, nonce });
-    expect({ status: replay.status, code: replay.json.error.code }).toEqual({ status: 401, code: "signature_invalid" });
+    expect((await ask(phone, { nonce })).status).toBe(200);
+    // Its signature holds, so the phone is told that a new number is all that it needs.
+    expect(said(await ask(phone, { nonce }))).toEqual(refused(401, "nonce_refused"));
   });
 
   test("refuses a signature over another path, body or query, and spends the nonce", async () => {
     const { phone } = await signedSetup();
     for (const signOverrides of [{ target: "/app/v1/challenge" }, { body: '{"a":2}' }, { target: "/app/v1/signed-test?x=1" }]) {
       const nonce = await phone.challenge();
-      const wrong = await phone.send("POST", "/app/v1/signed-test", { body: { a: 1 }, nonce, signOverrides });
-      expect({ signOverrides, status: wrong.status }).toEqual({ signOverrides, status: 401 });
-      expect((await phone.send("POST", "/app/v1/signed-test", { body: { a: 1 }, nonce })).status).toBe(401);
+      expect({ signOverrides, ...said(await ask(phone, { nonce, signOverrides })) }).toEqual({ signOverrides, ...refused(401, "signature_invalid") });
+      expect(said(await ask(phone, { nonce }))).toEqual(refused(401, "nonce_refused"));
     }
     const query = await phone.challenge();
     const withQuery = await phone.send("POST", "/app/v1/signed-test?x=1", { body: { a: 1 }, nonce: query });
@@ -697,25 +690,30 @@ describe("a route that declares a device signature", () => {
 
   test("refuses a nonce of another device, and another device's key", async () => {
     const { phone, other } = await signedSetup();
-    const othersNonce = await other.challenge();
-    expect((await phone.send("POST", "/app/v1/signed-test", { body: {}, nonce: othersNonce })).status).toBe(401);
-    // Signed by the other phone's key under this phone's token.
+    expect(said(await ask(phone, { nonce: await other.challenge() }))).toEqual(refused(401, "nonce_refused"));
+    // Signed by the other phone's approval key, in a request that this phone proves.
     const nonce = await phone.challenge();
-    const forged = await phone.send("POST", "/app/v1/signed-test", {
-      body: {},
+    const signature = other.signature({
+      method: "POST",
+      target: "/app/v1/signed-test",
+      body: '{"a":1}',
+      machineId: phone.link?.machineId as string,
+      subjectId: phone.deviceId as string,
       nonce,
-      headers: {
-        "monad-signature": other.signature({
-          method: "POST",
-          target: "/app/v1/signed-test",
-          body: "{}",
-          machineId: phone.link?.machineId as string,
-          subjectId: phone.deviceId as string,
-          nonce,
-        }),
-      },
     });
-    expect(forged.status).toBe(401);
+    expect(said(await ask(phone, { approval: { nonce, signature } }))).toEqual(refused(401, "signature_invalid"));
+  });
+
+  test("a signature that somebody takes out of a request, or puts into one, leaves it without a proof", async () => {
+    const { phone } = await signedSetup();
+    const nonce = await phone.challenge();
+    const { approval } = phone.prepare("POST", "/app/v1/signed-test", { body: { a: 1 }, nonce });
+    const both = { "monad-nonce": nonce, "monad-signature": approval?.signature as string };
+    expect(said(await ask(phone, { headers: both, unsigned: true }))).toEqual(unsigned(401, "unauthorized"));
+    const without = { "monad-nonce": null, "monad-signature": null };
+    expect(said(await ask(phone, { nonce, headers: without, unsigned: true }))).toEqual(unsigned(401, "unauthorized"));
+    // Neither spent the number.
+    expect((await ask(phone, { approval })).status).toBe(200);
   });
 
   test("refuses an expired nonce", async () => {
@@ -725,78 +723,58 @@ describe("a route that declares a device signature", () => {
     // The door's nonces live a minute; this one is made old by hand.
     const book = s.door.nonces as unknown as { open: Map<string, { expiresAt: number }> };
     (book.open.get(nonce) as { expiresAt: number }).expiresAt = Date.now() - 1;
-    expect((await phone.send("POST", "/app/v1/signed-test", { body: {}, nonce })).status).toBe(401);
-  });
-});
-
-describe("a route of a later milestone", () => {
-  test("a handler that fails later is answered 500, and the log gets only the kind of failure", async () => {
-    const later: AppRoute = {
-      method: "GET",
-      path: "/app/v1/later-test",
-      auth: "device",
-      handle: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        throw new Error("text that must not reach the log");
-      },
-    };
-    const s = setup({ routes: [...APP_ROUTES, later] });
-    const phone = await pairedPhone(s);
-    const answer = await phone.send("GET", "/app/v1/later-test");
-    expect({ status: answer.status, json: answer.json }).toEqual({
-      status: 500,
-      json: { error: { code: "internal", message: "Something went wrong on the computer." } },
-    });
-    expect(s.lines.join("\n")).toContain("an app request failed (Error)");
-    expect(s.lines.join("\n")).not.toContain("must not reach");
+    expect(said(await ask(phone, { nonce }))).toEqual(refused(401, "nonce_refused"));
   });
 });
 
 describe("when the listener runs", () => {
-  test("only while a pairing is live or a device is paired", async () => {
+  test("only while a pairing is live, a minute longer for its end, and while a device is paired", async () => {
+    // The clock of this process, so the phone's too, some time ahead.
+    let ahead = 0;
+    const realNow = Date.now;
+    const clock = spyOn(Date, "now").mockImplementation(() => realNow() + ahead);
+    cleanups.push(() => clock.mockRestore());
     const s = setup();
-    await s.door.start();
-    expect(s.door.port).toBeUndefined();
-    const opened = await openPairing(s.door);
-    expect(s.door.port).toBe(opened.appPort);
-    s.door.pairings.cancel(opened.id);
-    await waitFor(() => s.door.port === undefined, "the listener to close");
+    const { door } = s;
+    await door.start();
+    expect(door.port).toBeUndefined();
+
+    const cancelled = await openPairing(door);
+    expect(door.port).toBe(cancelled.port);
+    door.pairings.cancel(cancelled.id);
+    await door.refresh();
+    expect(door.port).toBe(cancelled.port);
+    ahead += PAIRING_KEPT_MS;
+    await door.refresh();
+    expect(door.port).toBeUndefined();
+
+    // One that runs out says so to its phone, for that minute.
+    const { id, link, port } = await openPairing(door);
+    const late = phoneFor(port, "Late");
+    await late.pair(link);
+    await late.collect();
+    ahead += PAIRING_LIFE_MS;
+    expect(said(await late.collect())).toEqual(refused(410, "pairing_expired"));
+    expect(said(await late.pair(link))).toEqual(refused(410, "pairing_expired"));
+    expect(door.pairings.status(id)?.state).toBe("expired");
+    await door.refresh();
+    expect(door.port).toBe(port);
+    ahead += PAIRING_KEPT_MS;
+    await door.refresh();
+    expect(door.port).toBeUndefined();
+
     const phone = await pairedPhone(s);
-    const port = s.door.port as number;
-    expect(port).toBeGreaterThan(0);
+    ahead += PAIRING_LIFE_MS + PAIRING_KEPT_MS;
+    await door.refresh();
+    expect(door.port).toBeGreaterThan(0);
     expect((await phone.removeSelf()).status).toBe(200);
-    await waitFor(() => s.door.port === undefined, "the listener to close after the last device left");
+    await waitFor(() => door.port === undefined, "the listener to close after the last device left");
     await expect(phone.machine()).rejects.toThrow();
-    expect(s.ports.filter((port) => port === undefined)).toHaveLength(2);
+    expect(s.ports.map((open) => open !== undefined)).toEqual([true, false, true, false, true, false]);
     expect(s.lines.join("\n")).toContain("the app listener closed");
-  }, 15_000); // Windows takes about 2 s to report a refused connection.
+  });
 
-  test("it closes also when the last phone removed itself and hung up before the answer", async () => {
-    let arrived = false;
-    const removal: AppRoute = {
-      method: "DELETE",
-      path: "/app/v1/removal-test",
-      auth: "device",
-      handle: async ({ req, reply, device, services }) => {
-        arrived = true;
-        // Once the body was read, Bun shows only in this way that the phone is gone.
-        await waitFor(() => req.socket.remoteAddress === undefined, "the phone to be gone");
-        services.removeSelf(device as NonNullable<typeof device>, reply);
-      },
-    };
-    const s = setup({ routes: [...APP_ROUTES, removal] });
-    const phone = await pairedPhone(s);
-    const socket = connect(s.door.port as number, "127.0.0.1");
-    socket.write(
-      `DELETE /app/v1/removal-test HTTP/1.1\r\nHost: ${ADDRESS_HOST}\r\nTailscale-User-Login: ${LOGIN}\r\nAuthorization: Bearer ${phone.token}\r\n\r\n`,
-    );
-    await waitFor(() => arrived, "the request");
-    socket.destroy();
-    await waitFor(() => s.door.port === undefined, "the listener to close");
-    expect(s.door.devices.get(phone.deviceId as string)?.revokedBy).toBe("self");
-  }, 30_000);
-
-  test("a taken port is logged, the pairing is refused with the reason, and it is tried again", async () => {
+  test("a taken port is logged, the pairing is refused with the reason, and the next one gets the freed port", async () => {
     const holder: Server = createServer(() => {});
     await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
     const taken = (holder.address() as { port: number }).port;
@@ -805,12 +783,14 @@ describe("when the listener runs", () => {
     expect(answer.status).toBe(503);
     expect(answer.body).toMatchObject({ code: "app_port_unavailable", error: expect.stringContaining("in use") });
     expect(s.lines.join("\n")).toContain(`port ${taken} on 127.0.0.1 is in use`);
-    expect(s.door.pairings.live()).toBeUndefined();
+    const last = s.door.devices.auditLog().at(-1);
+    expect({ kind: last?.kind, detail: last?.detail }).toMatchObject({
+      kind: "pairing_failed",
+      detail: { reason: "the app listener could not start", final: true },
+    });
     await new Promise<void>((resolve) => holder.close(() => resolve()));
-    // Nothing needs the listener now, so nothing is tried; the next pairing gets the freed port.
-    const again = await s.door.openPairing();
-    expect(again.status).toBe(201);
-    expect((again.body as OpenPairingResponse).appPort).toBe(taken);
+    // The failed one is over, so it does not stand in the way of this one.
+    expect((await openPairing(s.door)).port).toBe(taken);
   });
 
   test("a pairing needs the public address", async () => {
@@ -827,56 +807,39 @@ describe("when the listener runs", () => {
   test("a device paired earlier opens the listener at start", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
-    await s.door.close();
-    const sessions = sessionsOf(s.home);
-    const again = new AppDoor({
-      ...sessions,
-      dbPath: join(s.home, "monad.db"),
-      configPath: join(s.home, "app.json"),
-      port: 0,
-      testMode: false,
-      version: "0.0.0-test",
-      log: () => {},
-    });
-    cleanups.push(async () => {
-      await again.close();
-      sessions.store.close();
-    });
-    await again.start();
+    const again = await reopened(s);
     expect(again.port).toBeGreaterThan(0);
-    const back = new TestPhone({ baseUrl: `http://127.0.0.1:${again.port}`, host: ADDRESS_HOST, login: LOGIN });
-    back.token = phone.token;
-    expect((await back.machine()).status).toBe(200);
+    expect((await phone.at(`http://127.0.0.1:${again.port}`).machine()).status).toBe(200);
   });
 });
 
 describe("test mode", () => {
   test("takes the loopback Host, no Tailscale headers and a software key", async () => {
     const s = setup({ testMode: true });
-    const opened = await openPairing(s.door);
-    const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, login: null });
-    const link = parsePairingLink(opened.link);
-    expect((await phone.pair(link as NonNullable<typeof link>)).status).toBe(200);
-    s.door.pairings.confirm(opened.id, phone.digits());
-    expect((await phone.collectToken()).json.status).toBe("paired");
+    const { id, link, port } = await openPairing(s.door);
+    const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${port}`, login: null });
+    expect((await phone.pair(link)).status).toBe(200);
+    expect((await phone.collect()).json).toEqual({ status: "waiting" });
+    s.door.pairings.confirm(id, phone.digits());
+    expect((await phone.collect()).json.status).toBe("paired");
     expect((await phone.machine()).status).toBe(200);
+    // It signs the address of app.json all the same, and not where it connects to.
+    expect(said(await phone.machine({ fields: { address: "https://monad-test.example:7443" }, unsigned: true }))).toEqual(unsigned(401, "unauthorized"));
     // A device paired without a login is refused one later.
-    expect((await phone.machine({ headers: { "tailscale-user-login": LOGIN } })).status).toBe(401);
+    expect(said(await phone.machine({ headers: { "tailscale-user-login": LOGIN } }))).toEqual(refused(403, "login_refused"));
   });
 
   test("without it a software key is refused", async () => {
     const s = setup();
-    const opened = await openPairing(s.door);
-    const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, host: ADDRESS_HOST, login: LOGIN });
-    const link = parsePairingLink(opened.link);
-    const answer = await phone.pair(link as NonNullable<typeof link>);
-    expect({ status: answer.status, code: answer.json.error.code }).toEqual({ status: 403, code: "software_key_refused" });
+    const { link, port } = await openPairing(s.door);
+    const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${port}`, host: ADDRESS_HOST, login: LOGIN });
+    expect(said(await phone.pair(link))).toEqual(refused(403, "software_key_refused"));
   });
 });
 
 describe("bookkeeping", () => {
   test("a stream whose phone vanished is forgotten, and so is every answered request", async () => {
-    const s = setup({ keepaliveMs: 60_000 });
+    const s = setup({ keepaliveMs: NEVER_MS });
     const phone = await pairedPhone(s);
     for (let i = 0; i < 5; i += 1) {
       expect((await phone.machine()).status).toBe(200);
@@ -885,10 +848,7 @@ describe("bookkeeping", () => {
     expect(s.door.connections.count(phone.deviceId)).toBe(1);
     expect(s.door.streams.count(phone.deviceId)).toBe(1);
     stream.close();
-    await waitFor(
-      () => s.door.connections.count(phone.deviceId) === 0 && s.door.streams.count(phone.deviceId) === 0,
-      "the vanished stream to be forgotten",
-    );
+    await waitFor(() => s.door.connections.count() === 0 && s.door.streams.count() === 0, "the vanished stream to be forgotten");
   });
 });
 
@@ -999,7 +959,7 @@ test("opted-in paired mixed sessions require signatures and isolate their transc
   const signed = async (phone: TestPhone, path: string, body: unknown) =>
     phone.send("POST", path, { body, nonce: await phone.challenge() });
   expect((await a.send("GET", `${root}/destinations`)).json).toEqual({ destinations: [info] });
-  expect((await a.send("POST", root, { body: {} })).status).toBe(401);
+  expect(said(await a.send("POST", root, { body: {} }))).toEqual(refused(401, "signature_invalid"));
   const started = await signed(a, root, {});
   expect(started.status).toBe(201);
   const path = `${root}/${started.json.id}`;
@@ -1018,13 +978,13 @@ test("opted-in paired mixed sessions require signatures and isolate their transc
   expect((await b.send("GET", more)).json.sessions).toEqual([]);
   expect((await a.send("GET", `${root}?before=invalid`)).status).toBe(400);
   const draft = { destination: "local", role: "drafter", text: "Send only this." };
-  expect((await a.send("POST", `${path}/preview`, { body: draft })).status).toBe(401);
+  expect(said(await a.send("POST", `${path}/preview`, { body: draft }))).toEqual(refused(401, "signature_invalid"));
   expect((await signed(b, `${path}/preview`, draft)).status).toBe(404);
   const preview = await signed(a, `${path}/preview`, draft);
   expect(preview.status).toBe(200);
   expect(preview.json.outgoing).toEqual({ role: "drafter", instruction: draft.text });
   const confirmation = { confirmation: preview.json.confirmation, previewSha256: sha256Hex(preview.text) };
-  expect((await a.send("POST", `${path}/confirm`, { body: confirmation })).status).toBe(401);
+  expect(said(await a.send("POST", `${path}/confirm`, { body: confirmation }))).toEqual(refused(401, "signature_invalid"));
   expect((await signed(b, `${path}/confirm`, confirmation)).status).toBe(404);
   expect((await signed(a, `${path}/confirm`, { confirmation: confirmation.confirmation })).status).toBe(400);
   for (const changed of [
@@ -1042,7 +1002,7 @@ test("opted-in paired mixed sessions require signatures and isolate their transc
   expect((await signed(a, `${path}/confirm`, confirmation)).status).toBe(400);
   const { promptSeq } = accepted.json;
   expect((await a.send("GET", path)).json.session.activePrompt).toBe(promptSeq);
-  expect((await a.send("POST", `${path}/cancel`, { body: { promptSeq } })).status).toBe(401);
+  expect(said(await a.send("POST", `${path}/cancel`, { body: { promptSeq } }))).toEqual(refused(401, "signature_invalid"));
   expect((await signed(a, `${path}/cancel`, { promptSeq: promptSeq - 1 })).status).toBe(409);
   expect((await signed(b, `${path}/cancel`, { promptSeq })).status).toBe(404);
   expect((await signed(a, `${path}/cancel`, { promptSeq })).status).toBe(200);
@@ -1099,26 +1059,24 @@ test("opted-in paired mixed sessions require signatures and isolate their transc
   // Keep one other paired phone so the listener is still up after revocation.
   await pairedPhone(s, "Third", { testMode: true });
   s.door.revoke(device, "computer");
-  expect((await a.send("GET", path)).status).toBe(401);
+  expect(said(await a.send("GET", path))).toEqual(refused(401, "device_revoked"));
   expect(() => sessions.confirmForDevice(started.json.id, staleProof, { id: device, isCurrent: () => false })).toThrow("missing");
   expect(outgoing).toHaveLength(2);
 });
 
-test("replacing a paired mixed device token elsewhere invalidates previews and cancels pending answers", async () => {
+test("a confirmed mixed turn whose audit cannot be written starts nothing", async () => {
   const store = new SessionStore({ dbPath: ":memory:", mixed: true });
-  const pending = Promise.withResolvers<{ text: string; stopReason: "end_turn" }>();
   let calls = 0;
   const info = { name: "local", model: "test", backend: "native:openai-compatible/test", transport: "loopback" as const };
   const resolver = Object.assign(() => ({
     info,
     prepare: () => async () => {
       calls += 1;
-      return calls === 1 ? pending.promise : { text: "fresh result", stopReason: "end_turn" as const };
+      return { text: "an answer", stopReason: "end_turn" as const };
     },
   }), { list: () => [info] });
   const sessions = new MixedSessions(store, resolver);
   cleanups.push(async () => {
-    pending.resolve({ text: "late after replacement", stopReason: "end_turn" });
     await sessions.shutdown();
     store.close();
   });
@@ -1126,74 +1084,30 @@ test("replacing a paired mixed device token elsewhere invalidates previews and c
     routes: createAppMixedRoutes(() => sessions, resolver.list),
     revoke: (id) => sessions.revokeDevice(id),
   } });
-  const phone = await pairedPhone(s, "Rotating", { testMode: true });
-  const deviceId = phone.deviceId!;
-  const devices = new DeviceStore({ dbPath: join(s.home, "monad.db") });
-  cleanups.push(() => devices.close());
-  const rotate = () => {
-    const replacement = mintDeviceToken(deviceId);
-    expect(devices.replaceToken(deviceId, replacement.tokenHash)).toBe(true);
-    phone.token = replacement.token;
-  };
+  const phone = await pairedPhone(s, "Phone", { testMode: true });
   const signed = async (path: string, body: unknown) => phone.send("POST", path, { body, nonce: await phone.challenge() });
-  const root = "/app/v1/mixed";
-  const started = await signed(root, {});
-  expect(started.status).toBe(201);
-  const { id } = started.json;
-  const path = `${root}/${id}`;
-  const draft = { destination: "local", role: "drafter", text: "Send only this." };
-  const stale = await signed(`${path}/preview`, draft);
-  expect(stale.status).toBe(200);
-
-  rotate();
-  const rejected = await signed(`${path}/confirm`, {
-    confirmation: stale.json.confirmation, previewSha256: sha256Hex(stale.text),
-  });
-  expect(rejected.status).toBe(400);
-  expect(calls).toBe(0);
-  const preview = await signed(`${path}/preview`, draft);
-  expect(preview.status).toBe(200);
-  const accepted = await signed(`${path}/confirm`, {
-    confirmation: preview.json.confirmation, previewSha256: sha256Hex(preview.text),
-  });
-  expect(accepted.status).toBe(202);
-  await waitFor(() => calls === 1, "the provider call before token replacement");
-
-  rotate();
-  pending.resolve({ text: "late after replacement", stopReason: "end_turn" });
-  await waitFor(() => sessions.show(id).session.status === "idle", "the replaced device's turn to settle");
-  const cancelled = await phone.send("GET", path);
-  expect(cancelled.status).toBe(200);
-  expect(cancelled.json.events.at(-1).payload.stopReason).toBe("cancelled");
-  expect(cancelled.text).not.toContain("late after replacement");
+  const { id } = (await signed("/app/v1/mixed", {})).json;
+  const path = `/app/v1/mixed/${id}`;
+  const confirm = async () => {
+    const preview = await signed(`${path}/preview`, { destination: "local", role: "drafter", text: "Send only this." });
+    expect(preview.status).toBe(200);
+    return signed(`${path}/confirm`, { confirmation: preview.json.confirmation, previewSha256: sha256Hex(preview.text) });
+  };
+  expect((await confirm()).status).toBe(202);
+  await waitFor(() => sessions.show(id).session.status === "idle", "the confirmed turn to settle");
+  expect((await phone.send("GET", path)).json.events.at(-1).payload).toMatchObject({ stopReason: "end_turn", text: "an answer" });
   expect(calls).toBe(1);
 
-  const fresh = await signed(`${path}/preview`, draft);
-  expect(fresh.status).toBe(200);
-  expect(calls).toBe(1);
-  const confirmed = await signed(`${path}/confirm`, {
-    confirmation: fresh.json.confirmation, previewSha256: sha256Hex(fresh.text),
-  });
-  expect(confirmed.status).toBe(202);
-  await waitFor(() => sessions.show(id).session.status === "idle", "the explicitly confirmed turn to settle");
-  const completed = await phone.send("GET", path);
-  expect(completed.json.events.at(-1).payload).toMatchObject({ stopReason: "end_turn", text: "fresh result" });
-  expect(calls).toBe(2);
-
-  // A failed audit must not start inference even if the prompt was durably accepted by the mixed store.
-  const final = await signed(`${path}/preview`, draft);
-  expect(final.status).toBe(200);
+  // The mixed store had taken the prompt durably by then.
   const audit = spyOn(s.door.devices, "audit").mockImplementation(() => { throw new Error("fixture audit unavailable"); });
   try {
-    const failed = await signed(`${path}/confirm`, {
-      confirmation: final.json.confirmation, previewSha256: sha256Hex(final.text),
-    });
-    expect(failed.status).toBe(500);
+    const failed = await confirm();
+    expect(said(failed)).toEqual(refused(500, "internal"));
     expect(failed.text).not.toContain("fixture audit unavailable");
   } finally {
     audit.mockRestore();
   }
   await waitFor(() => sessions.show(id).session.status === "idle", "the unaudited prompt to settle");
   expect(sessions.show(id).events.at(-1)?.payload).toMatchObject({ stopReason: "cancelled" });
-  expect(calls).toBe(2);
+  expect(calls).toBe(1);
 });

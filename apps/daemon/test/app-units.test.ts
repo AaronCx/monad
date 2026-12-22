@@ -13,11 +13,11 @@ import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { Reply } from "../src/app/reply.ts";
 import { type AppRoute, matchRoute, readQuery } from "../src/app/routes.ts";
-import { signedRequestRefusal, verifySignedRequest } from "../src/app/signature.ts";
+import { signedRequestRefusal } from "../src/app/signature.ts";
 import { openLogStream } from "../src/app/log-stream.ts";
 import { EventStream } from "../src/app/stream.ts";
 import { appTestMode, isDefaultStateDir } from "../src/app/test-mode.ts";
-import { TestPhone } from "./fixtures/test-phone.ts";
+import { TestPhone } from "./fixtures/proof-phone.ts";
 
 /** A clock the test moves by hand. */
 function clock(start = 1_000_000) {
@@ -49,8 +49,10 @@ describe("the app listener's filters", () => {
     expect(screenAppRequest([...good, "Host", "evil.example"], options)).toEqual({ ok: false, code: "host_refused" });
   });
 
-  test("refuses everything while there is no address", () => {
+  test("refuses everything while there is no address, in test mode the loopback Host too: no proof could be checked", () => {
     expect(screenAppRequest(good, { ...options, address: undefined })).toEqual({ ok: false, code: "host_refused" });
+    const loopback = ["Host", "127.0.0.1:40000"];
+    expect(screenAppRequest(loopback, { ...options, address: undefined, testMode: true })).toEqual({ ok: false, code: "host_refused" });
   });
 
   test("refuses browser headers, Funnel, and a missing, empty or doubled login", () => {
@@ -215,11 +217,11 @@ describe("FailureLimiter", () => {
   });
 });
 
-describe("verifySignedRequest", () => {
+describe("signedRequestRefusal", () => {
   const phone = new TestPhone({ baseUrl: "http://127.0.0.1:1" });
   const machineId = crypto.randomUUID();
   const subjectId = Bun.randomUUIDv7();
-  const signer = { machineId, subjectId, publicKey: phone.publicKey };
+  const signer = { machineId, subjectId, publicKey: phone.approvalKey.publicKey };
 
   function signed(nonces: NonceBook, overrides: Record<string, string> = {}) {
     const nonce = nonces.issue(subjectId);
@@ -231,8 +233,8 @@ describe("verifySignedRequest", () => {
   test("accepts the signature over this request, once", () => {
     const nonces = new NonceBook();
     const request = signed(nonces);
-    expect(verifySignedRequest(request, signer, nonces)).toBe(true);
-    expect(verifySignedRequest(request, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal(request, signer, nonces)).toBeUndefined();
+    expect(signedRequestRefusal(request, signer, nonces)).toBe("nonce_refused");
   });
 
   test("refuses a signature over another method, path, query, body, machine or subject", () => {
@@ -247,34 +249,36 @@ describe("verifySignedRequest", () => {
     ];
     for (const change of changes) {
       const nonces = new NonceBook();
-      expect({ change, ok: verifySignedRequest(signed(nonces, change), signer, nonces) }).toEqual({ change, ok: false });
+      expect({ change, refused: signedRequestRefusal(signed(nonces, change), signer, nonces) }).toEqual({ change, refused: "signature_invalid" });
     }
   });
 
   test("a wrong signature spends the nonce all the same", () => {
     const nonces = new NonceBook();
     const request = signed(nonces, { body: "other" });
-    expect(verifySignedRequest(request, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal(request, signer, nonces)).toBe("signature_invalid");
     const right = { ...request, rawHeaders: [...request.rawHeaders.slice(0, 2), SIGNATURE_HEADER, phone.signature({
       method: "POST", target: "/app/v1/x?y=1", body: '{"a":1}', machineId, subjectId, nonce: request.rawHeaders[1] as string,
     })] };
-    expect(verifySignedRequest(right, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal(right, signer, nonces)).toBe("nonce_refused");
   });
 
-  test("refuses another key, a missing or doubled header, and a signature that is not 64 bytes", () => {
+  test("refuses another key, the phone's request key too, a missing or doubled header, and a signature that is not 64 bytes", () => {
     const other = new TestPhone({ baseUrl: "http://127.0.0.1:1" });
     let nonces = new NonceBook();
-    expect(verifySignedRequest(signed(nonces), { ...signer, publicKey: other.publicKey }, nonces)).toBe(false);
+    for (const { publicKey } of [other.approvalKey, phone.requestKey]) {
+      expect(signedRequestRefusal(signed(nonces), { ...signer, publicKey }, nonces)).toBe("signature_invalid");
+    }
     nonces = new NonceBook();
     const request = signed(nonces);
-    expect(verifySignedRequest({ ...request, rawHeaders: request.rawHeaders.slice(0, 2) }, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal({ ...request, rawHeaders: request.rawHeaders.slice(0, 2) }, signer, nonces)).toBe("signature_invalid");
     nonces = new NonceBook();
     const doubled = signed(nonces);
-    expect(verifySignedRequest({ ...doubled, rawHeaders: [...doubled.rawHeaders, NONCE_HEADER, "x"] }, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal({ ...doubled, rawHeaders: [...doubled.rawHeaders, NONCE_HEADER, "x"] }, signer, nonces)).toBe("signature_invalid");
     nonces = new NonceBook();
     const short = signed(nonces);
     short.rawHeaders[3] = (short.rawHeaders[3] as string).slice(0, 40);
-    expect(verifySignedRequest(short, signer, nonces)).toBe(false);
+    expect(signedRequestRefusal(short, signer, nonces)).toBe("signature_invalid");
   });
 
   test("a nonce that is gone and a signature that does not fit are told apart", () => {
@@ -291,20 +295,21 @@ describe("verifySignedRequest", () => {
 });
 
 describe("DeviceConnections", () => {
-  test("ends a device's connections, keeps the others', and caps the oldest out", () => {
+  test("ends a device's connections, keeps the others', caps the oldest out, and tells each why", () => {
     const connections = new DeviceConnections();
     const ended: string[] = [];
-    connections.track("a", () => ended.push("a1"));
-    const forget = connections.track("a", () => ended.push("a2"));
-    connections.track("b", () => ended.push("b1"));
+    connections.track("a", (why) => ended.push(`a1 ${why}`));
+    const forget = connections.track("a", (why) => ended.push(`a2 ${why}`));
+    connections.track("b", (why) => ended.push(`b1 ${why}`));
     forget();
-    connections.endDevice("a");
-    expect(ended).toEqual(["a1"]);
-    connections.track("b", () => ended.push("b2"), 2);
-    connections.track("b", () => ended.push("b3"), 2);
-    expect(ended).toEqual(["a1", "b1"]);
-    connections.endAll();
-    expect(ended).toEqual(["a1", "b1", "b2", "b3"]);
+    connections.endDevice("a", "revoked");
+    expect(ended).toEqual(["a1 revoked"]);
+    connections.track("b", (why) => ended.push(`b2 ${why}`), 2);
+    connections.track("b", (why) => ended.push(`b3 ${why}`), 2);
+    // Its device is still paired, so it is not told of a removal.
+    expect(ended).toEqual(["a1 revoked", "b1 closed"]);
+    connections.endAll("closed");
+    expect(ended).toEqual(["a1 revoked", "b1 closed", "b2 closed", "b3 closed"]);
     expect(connections.count()).toBe(0);
   });
 });
