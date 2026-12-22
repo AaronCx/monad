@@ -440,6 +440,29 @@ describe("the words that go with a denial", () => {
     expect([prompts, manager.queue(id).held]).toEqual([["clean up", "use the trash"], false]);
   });
 
+  test.each([
+    ["the first", ["note-1"], ["note-2"]],
+    ["the second", ["note-2"], ["note-1"]],
+    ["both", ["note-1", "note-2"], undefined],
+  ])("of two denials in one turn, with %s taken back: what still waits goes on", async (_name, taken, left) => {
+    const { manager, id, question, turns, prompts } = await setup();
+    manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });
+    await Bun.sleep(1);
+    for (const promptId of ["note-1", "note-2"]) {
+      void question(ask(promptId));
+      manager.answerQuestion(manager.questions()[0]?.key as string, "no", PHONE);
+      manager.submit(id, { ...words, promptId, text: promptId, withDenial: true });
+    }
+    manager.submit(id, { promptId: "p2", text: "something else", deviceId: "device-1" });
+    for (const promptId of taken) {
+      manager.withdraw(id, promptId);
+    }
+    turns[0]?.("cancelled");
+    await Bun.sleep(1);
+    expect([prompts, manager.queue(id).held]).toEqual([["clean up", ...(left ?? [])], left === undefined]);
+    expect(manager.queue(id).prompts.map(({ promptId }) => promptId)).toEqual(["p2"]);
+  });
+
   test("wait for the person when the turn is cancelled after them", async () => {
     const { manager, id, question, prompts } = await setup();
     manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });
