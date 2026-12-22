@@ -8,7 +8,7 @@ import Testing
 private actor BadLine: Transport {
     enum Loss { case message, reply, refusal }
     /// What does not get through for as long as the gap is there.
-    enum Gap { case news, pages, withdrawals, queue, session }
+    enum Gap { case news, pages, withdrawals, receipts, queue, session }
 
     let host: FakeMachine
     private var loss: Loss?
@@ -26,6 +26,11 @@ private actor BadLine: Transport {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if gaps.contains(.withdrawals) && request.httpMethod == "DELETE" || gaps.contains(.pages) && request.url?.path().hasSuffix("/events") == true {
+            lost += 1
+            throw URLError(.networkConnectionLost)
+        }
+        if gaps.contains(.receipts), request.httpMethod == "DELETE" {
+            _ = try await host.send(request)
             throw URLError(.networkConnectionLost)
         }
         let parts = request.url?.pathComponents.suffix(2) ?? []
@@ -717,6 +722,88 @@ private actor BadLine: Transport {
         await talk.takeBack(sent.id)
         #expect(talk.problem == "Studio refused this pairing. Check your Tailscale login.")
         #expect(talk.draft.isEmpty && talk.outbox.last == sent)
+        await talk.close()
+        await screen.app.end()
+    }
+
+    enum Remover: CaseIterable { case whoClosesTheSession, anotherPhone, thisPhoneWithoutAnAnswer }
+
+    /// Nothing else here would say it, and "Queued" would stand there for good.
+    @Test(arguments: Remover.allCases, [false, true]) func aMessageThatWaitsNoMoreIsNotShownAsQueued(who: Remover, isAway: Bool) async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await send("first", in: talk)
+        await send("delete the logs", in: talk)
+        await send("last", in: talk)
+        let (sent, last) = (talk.outbox[talk.outbox.count - 2], try #require(talk.outbox.last))
+        #expect(sent.state == .queued && last.state == .queued)
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
+        await screen.line.set(isAway ? [.news, .receipts] : [.receipts])
+        if isAway { try await eventually("no news") { if case .lost = talk.link { true } else { false } } }
+        switch who {
+        case .whoClosesTheSession: try await other.close(screen.session)
+        case .anotherPhone: try await other.withdraw(prompt: sent.id, from: screen.session)
+        case .thisPhoneWithoutAnAnswer: await talk.takeBack(sent.id)
+        }
+        await screen.line.set([])
+        await talk.networkChanged()
+        try await eventually("it is said") { talk.outbox.first { $0.id == sent.id }?.state == .failed("This message does not wait on Studio any more.") }
+        // What still waits stays as it is.
+        if who != .whoClosesTheSession { #expect(talk.outbox.last == last) }
+        #expect(await screen.prompts() == ["first"])
+        // Both ways give the text back, and it does not run.
+        if isAway || who == .whoClosesTheSession { await talk.takeBack(sent.id) } else { await talk.sendAgain(sent.id) }
+        #expect(talk.draft == "delete the logs" && talk.outbox.allSatisfy { $0.id != sent.id })
+        #expect(talk.takenNotice == nil)
+        #expect(await screen.prompts() == ["first"])
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// It is not in the queue any more because it runs. Only the news of it are not here yet.
+    @Test func aMessageThatStartedIsNotMissed() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await send("first", in: talk)
+        await send("second", in: talk)
+        let sent = try #require(talk.outbox.last)
+        await screen.line.set([.news])
+        try await eventually("no news") { if case .lost = talk.link { true } else { false } }
+        try await goOn(screen)
+        #expect(await screen.prompts() == ["first", "second"])
+        let pages = await screen.count("GET /sessions/\(screen.session)/events")
+        talk.queueChanged()
+        try await eventually("its log was read") { await screen.count("GET /sessions/\(screen.session)/events") > pages }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(talk.outbox.last == sent)
+        await screen.line.set([])
+        await talk.networkChanged()
+        try await eventually("in the conversation") { talk.outbox.isEmpty }
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// Without an answer nobody knows, so nothing is said.
+    @Test(arguments: [BadLine.Gap.queue, .pages]) private func aMessageStaysQueuedWhenTheComputerDoesNotSay(gap: BadLine.Gap) async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await send("first", in: talk)
+        await send("second", in: talk)
+        let sent = try #require(talk.outbox.last)
+        await screen.line.set([gap])
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
+        try await other.withdraw(prompt: sent.id, from: screen.session)
+        try await eventually("it was asked") { await screen.line.lost > 0 }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(talk.outbox.last == sent && talk.problem == nil)
         await talk.close()
         await screen.app.end()
     }

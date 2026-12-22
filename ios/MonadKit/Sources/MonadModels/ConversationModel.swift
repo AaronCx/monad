@@ -118,7 +118,10 @@ public final class ConversationModel: Identifiable {
     private var screens = 0
     private(set) var queueRevision = UUID()
 
-    func queueChanged() { queueRevision = UUID() }
+    func queueChanged() {
+        queueRevision = UUID()
+        Task { await checkQueued() }
+    }
 
     var canReadQueue: Bool {
         screens > 0 && !isEnded && link == .live && summary?.id == session && summary?.state != .closed
@@ -227,7 +230,7 @@ public final class ConversationModel: Identifiable {
     public func close() async {
         screens = max(0, screens - 1)
         guard screens == 0 else { return }
-        queueChanged()
+        queueRevision = UUID()
         stopFeed()
         link = .connecting
         await stopping?.value
@@ -288,9 +291,12 @@ public final class ConversationModel: Identifiable {
         case .connected:
             link = .live
             problem = nil
-            Task { await askForTaken() }
+            Task {
+                await askForTaken()
+                await checkQueued()
+            }
         case .disconnected(let failure, _):
-            queueChanged()
+            queueRevision = UUID()
             link = .lost(Words.of(failure, machine.name))
         case .ended(let failure): link = .ended(Words.of(failure, machine.name))
         }
@@ -435,6 +441,17 @@ public final class ConversationModel: Identifiable {
             } catch { continue }
             // By now it can have been sent again.
             if taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
+        }
+    }
+
+    /// A message leaves the queue also when somebody else takes it back or closes the session, and nothing in the conversation
+    /// says so. One that started comes with the news.
+    private func checkQueued() async {
+        let waiting = outbox.filter { $0.state == .queued }
+        guard screens > 0, !waiting.isEmpty, let queue = try? await machine.client.queue(in: session, signatures: false) else { return }
+        for one in waiting where !queue.prompts.contains(where: { $0.id == one.id }) {
+            guard case .absent = await lookUp(one.id, after: one.after), outbox.contains(one) else { continue }
+            set(.failed("This message does not wait on \(machine.name) any more."), of: one.id)
         }
     }
 
