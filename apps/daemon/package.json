@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --outfile dist/monadd src/main.ts"
+    "build": "bun src/check-bun.ts && bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --outfile dist/monadd src/main.ts"
   },
   "dependencies": {
     "@aaroncx/backends": "workspace:*",
