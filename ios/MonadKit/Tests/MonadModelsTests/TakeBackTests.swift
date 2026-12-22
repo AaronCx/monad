@@ -697,6 +697,30 @@ private actor BadLine: Transport {
         await screen.app.end()
     }
 
+    /// Its receipt says that the computer has it, also when something else was refused before the receipt was read.
+    @Test(arguments: [SessionSummary.Mode.interactive, .fix]) func aReceiptCountsAlsoWhenThePairingWasRefusedMeanwhile(mode: SessionSummary.Mode) async throws {
+        let screen = try await open(mode: mode)
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        await screen.host.hold("/prompt")
+        let sending = Task { await send("delete the logs", in: talk) }
+        try await eventually("the reply is on its way") { await screen.host.isHolding }
+        await screen.host.revokeAll()
+        await talk.machine.refresh()
+        #expect(talk.machine.reach == .unpaired)
+        await screen.host.letGo()
+        await sending.value
+        let sent = try #require(talk.outbox.last)
+        #expect(sent.state == .queued)
+        // It may run, so its text does not come back as if it were nowhere.
+        await talk.takeBack(sent.id)
+        #expect(talk.problem == "Studio refused this pairing. Check your Tailscale login.")
+        #expect(talk.draft.isEmpty && talk.outbox.last == sent)
+        await talk.close()
+        await screen.app.end()
+    }
+
     /// The text goes out again while the computer is still taking the first one back.
     @Test func whatIsBeingAskedForIsNotSentUnderItsOldId() async throws {
         let screen = try await open()

@@ -176,6 +176,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private var onRefusal: (@MainActor @Sendable () -> Void)?
     private var stillPending: (@MainActor @Sendable () -> Bool)?
     private var stillReviewed: (@MainActor @Sendable () -> Bool)?
+    /// Set for a message: its receipt is read also when the pairing was refused meanwhile, because it answers this very one.
+    private var readsReceipt = false
 
     /// Without the token.
     public var description: String { "MachineClient(\(machineId))" }
@@ -322,9 +324,11 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// `isSigned` for a session in fix mode, where a message alone can change files.
     public func send(_ prompt: NewPrompt, to session: String, isSigned: Bool) async throws(MachineFailure) -> PromptReceipt {
         let path = "sessions/\(segment(session))/prompt"
+        var scoped = self
+        scoped.readsReceipt = true
         return isSigned
-            ? try await signed("POST", path, prompt, reason: "Send to a session that changes files by itself")
-            : try await plain("POST", path, prompt)
+            ? try await scoped.signed("POST", path, prompt, reason: "Send to a session that changes files by itself")
+            : try await scoped.plain("POST", path, prompt)
     }
 
     public func cancel(_ session: String) async throws(MachineFailure) {
@@ -609,7 +613,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             throw .unreachable(error.localizedDescription)
         }
         guard (200..<300).contains(head.statusCode) else { try await refuse(head.statusCode, data) }
-        try await checkPairing()
+        if !readsReceipt { try await checkPairing() }
         return data
     }
 
