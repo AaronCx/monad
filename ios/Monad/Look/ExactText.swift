@@ -8,17 +8,19 @@ struct ExactText: View {
     var text: String
     var before = ""
     var after = ""
-    /// How many lines there are with this one.
-    var count = 1
+    /// How many signs for blanks and tabs there are in all lines that are drawn with this one.
+    var signs: Int
     /// For how many letters fit in a row.
     @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 13
 
-    init(_ text: String, before: String = "", after: String = "", of count: Int = 1) {
+    init(_ text: String, before: String = "", after: String = "", of signs: Int? = nil) {
         self.text = text
         self.before = before
         self.after = after
-        self.count = count
+        self.signs = signs ?? Self.signs(in: [text])
     }
+
+    static func signs(in lines: [String]) -> Int { lines.reduce(0) { $0 + $1.utf8.count { $0 == 0x20 || $0 == 0x09 } } }
 
     var body: some View {
         // An empty line is as high as others. A blank in it would have its dot.
@@ -34,7 +36,7 @@ struct ExactText: View {
         let room = max(3, Int(260 / size))
         // Each change of colour costs more time than the words around it. With thousands of them a card would take seconds to
         // appear, so in a very long text the signs have the colour of the text.
-        let quiet = count > 200 ? AttributeContainer() : AttributeContainer().foregroundColor(Look.quiet)
+        let quiet = signs > 1500 ? AttributeContainer() : AttributeContainer().foregroundColor(Look.quiet)
         // A row can end after each sign, as it can after a blank.
         let blank = AttributedString("\u{B7}\u{200B}", attributes: quiet)
         let tab = AttributedString("\u{2192}\u{200B}", attributes: quiet)
@@ -60,11 +62,12 @@ struct ExactLines: View {
         if lines.count == 1 {
             ExactText(lines[0]).font(font)
         } else {
+            let signs = ExactText.signs(in: lines)
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                     HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
                         Text(verbatim: "\(index + 1)").font(.code).foregroundStyle(Look.quiet).frame(minWidth: 26, alignment: .trailing)
-                        ExactText(line, of: lines.count).font(font)
+                        ExactText(line, of: signs).font(font)
                     }
                 }
             }

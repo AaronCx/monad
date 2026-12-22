@@ -149,11 +149,11 @@ struct DiffView: View {
     }
 
     private var lines: some View {
-        let count = diff.hunks.reduce(0) { $0 + $1.lines.count }
+        let signs = wraps ? ExactText.signs(in: diff.hunks.flatMap { $0.lines.map(\.text) }) : 0
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(diff.hunks.enumerated()), id: \.offset) { index, hunk in
                 if wraps { leftOut(before: index) } else if index > 0 { Text(verbatim: "  \u{22EF}").font(.code).foregroundStyle(Look.quiet).padding(.vertical, 2) }
-                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in row(line, of: count) }
+                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in row(line, of: signs) }
             }
             if wraps { leftOut(before: diff.hunks.count) }
         }
@@ -167,12 +167,12 @@ struct DiffView: View {
         }
     }
 
-    private func row(_ line: LineDiff.Line, of count: Int) -> some View {
+    private func row(_ line: LineDiff.Line, of signs: Int) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
             Text(verbatim: "\(line.new ?? line.old ?? 0)").foregroundStyle(Look.quiet).frame(minWidth: 26, alignment: .trailing)
             Text(verbatim: line.kind == .added ? "+" : line.kind == .removed ? "\u{2212}" : " ")
                 .foregroundStyle(line.kind == .added ? Look.done : Look.failed)
-            Group { if wraps { ExactText(line.text, of: count) } else { Text(verbatim: line.shown) } }.foregroundStyle(Look.ink)
+            Group { if wraps { ExactText(line.text, of: signs) } else { Text(verbatim: line.shown) } }.foregroundStyle(Look.ink)
             Spacer(minLength: 0)
         }
         .font(.code)
