@@ -79,6 +79,17 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
         public static let fix = Mode(rawValue: "fix")
     }
 
+    /// Whether a person is asked before something is done there.
+    public struct Permissions: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let ask = Permissions(rawValue: "ask")
+        /// The agent decides by itself what is safe.
+        public static let auto = Permissions(rawValue: "auto")
+        /// Everything is done without a question.
+        public static let skip = Permissions(rawValue: "skip")
+    }
+
     public struct ProjectName: Codable, Hashable, Sendable {
         public var id: String
         public var name: String
@@ -92,6 +103,8 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
     public var model: String?
     public var effort: String?
     public var mode: Mode
+    /// Nil from a computer where every session asks.
+    public var permissions: Permissions?
     public var state: State
     public var openQuestions: Int
     public var lastLine: String?

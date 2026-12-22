@@ -78,6 +78,7 @@ extension Words {
     /// have the same name, so it was this one only when the log has its id.
     public static func who(_ by: String?, device: String?, mine: String) -> String {
         if let device, device == mine { return "by you" }
+        if isUnasked(by, device: device) { return "without a question" }
         return switch by {
         case nil: "by someone"
         case "human" where device == nil, "computer" where device == nil: "on the computer"
@@ -85,6 +86,9 @@ extension Words {
         case let by?: "by \(by)"
         }
     }
+
+    /// Whether nobody was asked, because nothing asks in that session.
+    public static func isUnasked(_ by: String?, device: String?) -> Bool { device == nil && by == "policy:skip" }
 }
 
 /// When something was, as short as a list has room for.

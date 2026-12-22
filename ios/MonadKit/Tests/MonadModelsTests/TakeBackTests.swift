@@ -18,13 +18,27 @@ private actor BadLine: Transport {
 
     init(_ host: FakeMachine) { self.host = host }
 
+    /// Withdrawals that are on their way. Nil while none is kept there.
+    private var kept: [CheckedContinuation<Void, Never>]?
+
     func lose(_ loss: Loss) { self.loss = loss }
+    func keepWithdrawals() { kept = [] }
+    var isKeepingOne: Bool { kept?.isEmpty == false }
+    func loseWhatIsKept() {
+        let lost = kept ?? []
+        kept = nil
+        lost.forEach { $0.resume() }
+    }
     func set(_ gaps: Set<Gap>) async {
         self.gaps = gaps
         if gaps.contains(.news) { await host.hangUp() }
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if kept != nil, request.httpMethod == "DELETE" {
+            await withCheckedContinuation { kept?.append($0) }
+            throw URLError(.networkConnectionLost)
+        }
         if gaps.contains(.withdrawals) && request.httpMethod == "DELETE" || gaps.contains(.pages) && request.url?.path().hasSuffix("/events") == true {
             lost += 1
             throw URLError(.networkConnectionLost)
@@ -69,6 +83,7 @@ private actor BadLine: Transport {
         }
         /// How often this was asked for. An answer comes after its request.
         func count(_ request: String) async -> Int { await host.requests.count { $0 == request } }
+        func withdrawals() async -> Int { await host.requests.count { $0.hasPrefix("DELETE ") } }
         func ids() async -> [String] {
             await host.log(of: session).compactMap { $0.payload["_meta"]?["monad.sh/promptId"]?.string }
         }
@@ -95,6 +110,26 @@ private actor BadLine: Transport {
     private func send(_ text: String, in talk: ConversationModel) async {
         talk.draft = text
         await talk.send()
+    }
+
+    /// A message that was taken back without the computer. The line is there again and the app asks for it, but that request hangs.
+    private func loseTheOneThatIsAskedFor(_ screen: Screen, behind others: () async throws -> Void = {}) async throws {
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await send("first", in: talk)
+        try await others()
+        await screen.line.lose(.reply)
+        await send("delete the old migrations", in: talk)
+        await screen.line.set([.withdrawals])
+        await talk.takeBack(try #require(talk.outbox.last).id)
+        #expect(talk.takenNotice == Self.warning)
+        await screen.line.set([.news])
+        try await eventually("no news") { if case .lost = talk.link { true } else { false } }
+        await screen.line.keepWithdrawals()
+        await screen.line.set([])
+        await talk.networkChanged()
+        try await eventually("asked for") { await screen.line.isKeepingOne }
     }
 
     /// The turn that waits for an answer ends well, so what waits behind it starts.
@@ -372,6 +407,68 @@ private actor BadLine: Transport {
         await screen.app.end()
     }
 
+    /// The computer said that it started. Only its row was not here yet when the conversation was left.
+    @Test(arguments: [0, 700]) func aMessageThatStartedIsNeverUnsure(later: Int) async throws {
+        let screen = try await open()
+        let sent: ConversationModel.Outgoing
+        do {
+            let talk = screen.talk
+            await talk.open()
+            try await eventually("live") { talk.link == .live }
+            await screen.line.set([.news])
+            try await eventually("no news") { if case .lost = talk.link { true } else { false } }
+            await send("delete it", in: talk)
+            sent = try #require(talk.outbox.first)
+            #expect(sent.state == .sent)
+            await talk.close()
+        }
+        for index in 0..<later { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
+        let talk = screen.talk
+        await talk.open()
+        #expect(talk.outbox == [sent])
+        await screen.line.set([])
+        await talk.networkChanged()
+        try await eventually("in the conversation") { talk.outbox.isEmpty }
+        #expect(talk.problem == nil)
+        #expect(await screen.prompts().count { $0 == "delete it" } == 1)
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// Nothing of the conversation was on the phone, so it begins with the newest rows, and that of the message never comes.
+    @Test func aMessageThatStartedBeforeWhatIsHereIsLookedUp() async throws {
+        let screen = try await open()
+        do {
+            let talk = screen.talk
+            await screen.line.set([.pages])
+            await talk.open()
+            await send("delete it", in: talk)
+            #expect(talk.outbox.map(\.state) == [.sent])
+            await talk.close()
+        }
+        for index in 0..<700 { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
+        await screen.line.set([])
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("looked up") { talk.outbox.isEmpty }
+        #expect(talk.problem == nil && !talk.items.contains { if case .prompt("delete it", _) = $0.row.content { true } else { false } })
+        #expect(await screen.prompts().count { $0 == "delete it" } == 1)
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// It is no dead end when the log does not have it after all.
+    @Test func aStartedMessageThatIsNowhereIsUnsure() async throws {
+        let screen = try await open()
+        let old = #"[{"prompt":{"id":"\#(UUID().uuidString.lowercased())","text":"delete it"},"state":{"sent":{}}}]"#
+        try await screen.app.machines[0].store.save(outbox: Data(old.utf8), for: screen.session)
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("unsure") { talk.outbox.map(\.state) == [.unsure("Not sure whether it arrived.")] }
+        await talk.close()
+        await screen.app.end()
+    }
+
     /// The conversation did not load when the message went out, and much was said since: no row shows it.
     @Test(arguments: [true, false], [true, false]) func aMessageThatRanLongAgoIsNotGivenBack(takesBack: Bool, isOfAnEarlierVersion: Bool) async throws {
         let screen = try await open()
@@ -577,6 +674,64 @@ private actor BadLine: Transport {
         #expect(talk.takenNotice == nil)
         try await goOn(screen)
         #expect(await screen.prompts() == ["first", "say hello", "list the old migrations"])
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// The app was asking for it already when the person sent, and that request is lost. By then the line can be back.
+    @Test func whoAsksWhileARequestGetsLostAsksAgain() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        try await loseTheOneThatIsAskedFor(screen)
+        let sending = Task { await send("list the old migrations", in: talk) }
+        try await eventually("it waits for the answer") { talk.outbox.last?.prompt.text == "list the old migrations" }
+        await screen.line.loseWhatIsKept()
+        await sending.value
+        #expect(talk.takenNotice == nil)
+        try await goOn(screen)
+        #expect(await screen.prompts() == ["first", "list the old migrations"])
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// Two that joined the same lost request need one more between them, not one each.
+    @Test func twoWhoJoinedALostRequestAskOnceMore() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        try await loseTheOneThatIsAskedFor(screen)
+        let before = await screen.withdrawals()
+        let one = Task { await send("one instead", in: talk) }
+        try await eventually("the first waits") { talk.outbox.last?.prompt.text == "one instead" }
+        let two = Task { await send("two instead", in: talk) }
+        try await eventually("the second waits") { talk.outbox.last?.prompt.text == "two instead" }
+        await screen.line.loseWhatIsKept()
+        await one.value
+        await two.value
+        #expect(await screen.withdrawals() == before + 1)
+        #expect(talk.takenNotice == nil)
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// The app looked at the queue when it was running, and by the time the joined request is lost somebody has stopped it.
+    /// Taking the message back then would start what waits behind it.
+    @Test func theAppAloneDoesNotAskAgainAfterALostRequest() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
+        try await loseTheOneThatIsAskedFor(screen, behind: { _ = try await other.send(NewPrompt(text: "of the other phone"), to: screen.session, isSigned: false) })
+        // The line drops and comes back while the first request still hangs, so the app looks at the queue once more.
+        let looks = await screen.count("GET /sessions/\(screen.session)/queue")
+        await screen.host.hangUp()
+        try await eventually("looked at again") { await screen.count("GET /sessions/\(screen.session)/queue") > looks }
+        try await Task.sleep(for: .milliseconds(100))
+        try await other.cancel(screen.session)
+        try await eventually("stopped") { await screen.host.summary(of: screen.session)?.state == .idle }
+        await screen.line.loseWhatIsKept()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await screen.prompts() == ["first"])
+        #expect(talk.takenNotice == Self.warning)
         await talk.close()
         await screen.app.end()
     }
