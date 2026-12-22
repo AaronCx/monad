@@ -11,6 +11,7 @@ import {
   type ProjectRow,
   type Projects,
   type QueueEntry,
+  type RunOptions,
   type SessionManager,
   SessionOptionError,
   type SessionStore,
@@ -19,11 +20,13 @@ import {
 import {
   type AppErrorCode,
   CANCELS_PER_MINUTE,
+  type ChangeOptions,
   type HarnessEntry,
   type MachineBackend,
   type ModelChoice,
   type NewPrompt,
   type NewSession,
+  OPTION_CHANGES_PER_MINUTE,
   type ProjectList,
   type PromptReceipt,
   parseBackendId,
@@ -32,6 +35,8 @@ import {
   type QueueQuery,
   type QueueWithSignatures,
   type SessionId,
+  type SessionOptions,
+  type SessionRecord,
   type SessionSummary,
 } from "@aaroncx/protocol";
 import { DeviceLimiter } from "./limiter.ts";
@@ -79,8 +84,9 @@ function choices(offer: unknown): ModelChoice[] | undefined {
 
 /**
  * What a paired phone writes (decision record 0014, milestone 3b): a new session in a registered folder, a copy
- * of one or a plain chat; a message, and the queue of those that wait; a cancel and a close. Every write asks
- * Projects.writable at the time it is made, says in the audit which device made it, and never says a path.
+ * of one or a plain chat; a message, and the queue of those that wait; another model or effort; a cancel and a
+ * close. Every write asks Projects.writable at the time it is made, says in the audit which device made it, and
+ * never says a path.
  */
 export class AppWriting {
   /** Starts in progress, by device and first message id: a repeat waits for the first and gets what it made. */
@@ -88,6 +94,7 @@ export class AppWriting {
   /** The listing of the registered folders under way: requests meanwhile share it, so git runs once per folder. */
   private listing: Promise<ProjectList> | undefined;
   private readonly cancels = new DeviceLimiter(CANCELS_PER_MINUTE);
+  private readonly changes = new DeviceLimiter(OPTION_CHANGES_PER_MINUTE);
   private readonly env: Record<string, string | undefined>;
 
   constructor(private readonly options: AppWritingOptions) {
@@ -407,6 +414,91 @@ export class AppWriting {
     }
     this.options.devices.audit("prompt_withdrawn", { deviceId: device.id, detail: { sessionId: id, promptId } });
     return this.queue(id);
+  }
+
+  /** GET /app/v1/sessions/:id/options: what the session can run on, and what its next message runs with. */
+  sessionOptions(id: SessionId): Outcome<SessionOptions> {
+    const record = this.options.manager.get(id);
+    return record ? ok(this.optionsOf(record)) : no("not_found");
+  }
+
+  private optionsOf(record: SessionRecord): SessionOptions {
+    const spec = parseBackendId(record.backend);
+    const model = spec?.kind === "native" ? spec.model : record.model;
+    return {
+      models: this.modelsOf(record),
+      ...(model === undefined ? {} : { model }),
+      ...(record.effort === undefined ? {} : { effort: record.effort }),
+    };
+  }
+
+  /**
+   * The models a session can change to, on the harness and the provider it has. Of monad's own loop only those that
+   * providers.json names for the same provider: another one would get the whole conversation, and so would the server
+   * of providers.json for a session whose id names an address of its own, which keeps its model.
+   */
+  private modelsOf({ backend }: SessionRecord): ModelChoice[] {
+    const spec = parseBackendId(backend);
+    if (spec?.kind !== "native") {
+      return choices(this.options.store.writing.catalog(backend)) ?? [];
+    }
+    const own = { id: spec.model, name: spec.model };
+    if (spec.baseURL !== undefined) {
+      return [own];
+    }
+    const offered = this.options.harnesses().flatMap(({ id, models }) => {
+      const other = parseBackendId(id);
+      return other?.kind === "native" && other.provider === spec.provider ? (models ?? []) : [];
+    });
+    return offered.some((model) => model.id === own.id) ? offered : [own, ...offered];
+  }
+
+  /**
+   * PUT /app/v1/sessions/:id/options: another model or effort from the next message on. Only what is offered now, and
+   * never another harness or provider. An effort that the new model is not known to have goes back to the vendor's
+   * own, so that a change of the model alone never brings the next message to a refusal. No vendor is asked: one that
+   * refuses the choice says so as the next message starts, which then waits for another choice.
+   */
+  setOptions(device: DeviceRecord, id: SessionId, change: ChangeOptions): Outcome<SessionOptions> {
+    const { manager, projects, devices } = this.options;
+    const record = manager.get(id);
+    if (!record) {
+      return no("not_found");
+    }
+    if (record.status === "closed" || manager.isClosing(id)) {
+      return no("session_closed");
+    }
+    if (!projects.writable(record).writable) {
+      return no("not_writable");
+    }
+    const spec = parseBackendId(record.backend);
+    const now = this.optionsOf(record);
+    const model = change.model ?? now.model;
+    const chosen = now.models.find((choice) => choice.id === model);
+    if (!spec || (model !== undefined && !chosen)) {
+      return no("model_unavailable");
+    }
+    // Which model the vendor runs when none was chosen is not known, so there any effort it named will do.
+    const efforts = chosen ? (chosen.efforts ?? []) : now.models.flatMap((choice) => choice.efforts ?? []);
+    if (change.effort !== undefined && !efforts.includes(change.effort)) {
+      return no("effort_unavailable");
+    }
+    const kept = model === now.model || (now.effort !== undefined && efforts.includes(now.effort)) ? now.effort : undefined;
+    const effort = change.effort ?? kept;
+    if (model === now.model && effort === now.effort) {
+      return ok(now);
+    }
+    if (!this.changes.take(device.id)) {
+      return no("too_many_changes");
+    }
+    const next: RunOptions =
+      spec.kind === "native" ? { backend: `native:${spec.provider}/${model}` } : { backend: record.backend, model, effort };
+    devices.audit("options_changed", {
+      deviceId: device.id,
+      detail: { sessionId: id, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) },
+    });
+    manager.setOptions(id, next, { kind: "device", deviceId: device.id, name: device.name });
+    return this.sessionOptions(id);
   }
 
   /**

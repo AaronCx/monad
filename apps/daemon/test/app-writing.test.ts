@@ -692,6 +692,7 @@ describe("authentication of every new route", () => {
     const id = started.json.id as string;
     await waitFor(() => s.backends.get(id)?.turns.length === 1, "the turn");
     s.manager.submit(id, { promptId: "waits", text: "w", deviceId: phone.deviceId });
+    s.store.writing.setCatalog("claude-acp", { models: [{ id: "opus", name: "Opus" }] });
     const routes: Array<[string, string, unknown]> = [
       ["GET", "/app/v1/projects", undefined],
       ["POST", "/app/v1/sessions", newSession({ id: "second", text: "two" }, { projectId: project.id })],
@@ -699,6 +700,8 @@ describe("authentication of every new route", () => {
       ["GET", `/app/v1/sessions/${id}/queue`, undefined],
       ["GET", `/app/v1/sessions/${id}/queue?signatures=true`, undefined],
       ["DELETE", `/app/v1/sessions/${id}/queue/waits`, undefined],
+      ["GET", `/app/v1/sessions/${id}/options`, undefined],
+      ["PUT", `/app/v1/sessions/${id}/options`, { model: "opus" }],
       ["POST", `/app/v1/sessions/${id}/cancel`, {}],
       ["POST", `/app/v1/sessions/${id}/close`, {}],
     ];
@@ -742,7 +745,7 @@ describe("authentication of every new route", () => {
     // Nothing above took effect: one session made by the start that worked, its queue as it was, its turn running.
     expect(s.manager.list().map((record) => record.id).sort()).toEqual([id, once.json.id].sort());
     expect(s.manager.queue(id).prompts.map((entry) => entry.promptId)).toEqual(["waits"]);
-    expect(s.store.get(id)?.status).toBe("running");
+    expect(s.store.get(id)).toMatchObject({ status: "running", model: undefined });
     expect(promptsOf(s.store, id).map((prompt) => prompt.id)).toEqual(["first"]);
     // A revoked device: refused alike. A second phone keeps the listener up.
     await pairedPhone(s, "Second");

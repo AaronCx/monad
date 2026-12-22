@@ -38,6 +38,8 @@ export const APP_CAPABILITIES = [
   "queue-signatures-v1",
   // In a backend of the machine's answer: harness, hint, version and the state not_installed (decision record 0016).
   "harness-v1",
+  // The model and effort of a session that is there: what it can have, and a change of them.
+  "options-v1",
   // Milestone 4: the open questions, a signed answer to one, and both on the machine stream.
   "questions-v1",
 ] as const;
@@ -72,6 +74,7 @@ export const APP_ERROR_CODES = [
   "effort_unavailable",
   "mode_refused",
   "start_failed",
+  "too_many_changes",
   // Milestone 4, questions.
   "question_gone",
   "nonce_refused",
