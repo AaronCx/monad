@@ -56,12 +56,15 @@ it is there. If you scan another code then, take that entry off with `monad devi
 - something else answers at its address: whoever it was could not show that it is your computer, and nothing
   that it said is believed or shown. If monad was set up anew there, pair the phone again;
 - it removed this phone: the computer said so itself and signed it. That is final. You can still read what is
-  saved on the phone, and pair it again.
+  saved on the phone, and pair it again;
+- this phone has lost its key for it, as after a change of Face ID or Touch ID: pair the phone again. After
+  such a change it can still read ordinary sessions until then, write to interactive ones and stop a turn. See
+  [the two keys](#security-and-design-rules).
 
-Only the last of these ends a pairing. After the others the phone keeps it and tries again. Where it cannot
-know whether something that you sent arrived, it says that. When you revoke the only phone that is paired,
-`monadd` stops listening for phones. That phone then says that the computer cannot be reached, or that
-`monadd` does not answer there, and not that it was removed.
+After a removal and with a lost key only a new pairing helps. In the other cases the phone keeps the pairing and
+tries again. Where it cannot know whether something that you sent arrived, it says that. When you revoke the only
+phone that is paired, `monadd` stops listening for phones. That phone then says that the computer cannot be
+reached, or that `monadd` does not answer there, and not that it was removed.
 
 ## Ordinary coding sessions
 
@@ -236,10 +239,14 @@ them, and the permission cards that monadd makes for each tool, with neutral nam
 ## Security and design rules
 
 - For each pairing the phone makes two keys in the Secure Enclave. The request key signs every request and
-  asks nobody, but only while the phone is unlocked. The approval key signs what can change the computer, after
-  Face ID or Touch ID. When the enrolled faces or fingers change it is void, and the phone can only read
-  there until it is paired again. A simulator has both in software, and `monadd` takes such an approval key in
-  its test mode only.
+  asks nobody, but only while the phone is unlocked. It is enough to read, to write to an interactive session and
+  to stop a turn of an ordinary one, so none of these asks for a face or a finger. The approval key signs what
+  can change the computer, after Face ID or Touch ID. A simulator has both in software, and `monadd` takes such an
+  approval key in its test mode only.
+- When the enrolled faces or fingers change, the approval key is void. Until it is paired again the phone starts
+  nothing, answers no question, and sends nothing in fix mode or in a mixed session. The request key goes on, so
+  whoever holds the unlocked phone can still do all that it is enough for. `monad device revoke` on the computer
+  ends that.
 - Every request is signed for one computer, one address and one moment, and is good once. What has a body
   is sealed in both directions. The method, the path and the length of a request are not hidden.
 - An answer or an event counts only when it shows, by the keys that were in the code, that the computer made it for
