@@ -1469,9 +1469,7 @@ export class SessionManager {
       if (
         (error instanceof SessionOptionError || error instanceof NotWritableError) &&
         message !== undefined &&
-        !session.cancelled &&
-        this.live.get(id) === session &&
-        !this.closing.has(id) &&
+        !session.cancelled && // A close says so too, as it begins.
         !this.takenOver(id)
       ) {
         if (error instanceof NotWritableError) {
