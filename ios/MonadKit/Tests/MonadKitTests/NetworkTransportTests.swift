@@ -9,6 +9,7 @@ private final class Server: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
     private var heads: [String] = []
+    private var connections: [NWConnection] = []
     /// One for each connection that the other side closed.
     let closings: AsyncStream<Void>
     private let closed: AsyncStream<Void>.Continuation
@@ -26,6 +27,7 @@ private final class Server: @unchecked Sendable {
 
     func start() async throws -> URL {
         listener.newConnectionHandler = { [self] connection in
+            lock.withLock { connections.append(connection) }
             connection.start(queue: .global())
             next(on: connection)
         }
@@ -41,7 +43,10 @@ private final class Server: @unchecked Sendable {
     private func next(on connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [self] data, _, isOver, error in
             guard let data, !data.isEmpty else {
-                if isOver || error != nil { closed.yield() }
+                if isOver || error != nil {
+                    connection.cancel()
+                    closed.yield()
+                }
                 return
             }
             let head = String(decoding: data, as: UTF8.self)
@@ -51,7 +56,12 @@ private final class Server: @unchecked Sendable {
         }
     }
 
-    deinit { listener.cancel() }
+    /// Its connections too: nothing of a test stays open behind it.
+    func stop() {
+        listener.newConnectionHandler = nil
+        listener.cancel()
+        lock.withLock { connections }.forEach { $0.cancel() }
+    }
 }
 
 private func send(_ text: String, _ connection: NWConnection) {
@@ -83,6 +93,7 @@ private func send(_ text: String, _ connection: NWConnection) {
             send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: one\n\n", connection)
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { send("data: two\n\n", connection) }
         }
+        defer { server.stop() }
         let transport = NetworkTransport()
         let request = URLRequest(url: try await server.start())
         func firstTwo() async throws -> [String] {
@@ -111,6 +122,7 @@ private func send(_ text: String, _ connection: NWConnection) {
         let server = try Server { path, connection in
             send(path == "/other" ? "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" : "HTTP/1.1 307 Temporary Redirect\r\nLocation: /other\r\nContent-Length: 0\r\n\r\n", connection)
         }
+        defer { server.stop() }
         let base = try await server.start()
         var request = URLRequest(url: base.appending(path: "first"))
         request.setValue("Bearer t", forHTTPHeaderField: "Authorization")
@@ -124,6 +136,7 @@ private func send(_ text: String, _ connection: NWConnection) {
 
     @Test(.timeLimit(.minutes(1))) func afterItWasClosedEverythingFails() async throws {
         let server = try Server { _, connection in send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", connection) }
+        defer { server.stop() }
         let request = URLRequest(url: try await server.start())
         let transport = NetworkTransport()
         #expect(try await transport.send(request).0 == Data("hi".utf8))
@@ -150,6 +163,7 @@ private func send(_ text: String, _ connection: NWConnection) {
             }
             more()
         }
+        defer { server.stop() }
         let base = try await server.start()
         let transport = NetworkTransport(largestAnswer: 1 << 20)
         await #expect(throws: URLError(.dataLengthExceedsMaximum)) { try await transport.send(URLRequest(url: base)) }
@@ -166,6 +180,7 @@ private func send(_ text: String, _ connection: NWConnection) {
             send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nfirst", connection)
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { send("second", connection) }
         }
+        defer { server.stop() }
         let url = try await server.start()
         weak var seen: NetworkTransport?
         func read() async throws -> String {
