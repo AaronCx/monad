@@ -1,4 +1,5 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions } from "@ai-sdk/openai";
@@ -151,40 +152,155 @@ export function providersNotes(env: Env): string[] {
   return [...new Set(notes)].map((note) => `${providersPath(env)}: ${note}`);
 }
 
+/** Why nothing runs: a sentence for a phone, and for the person at the computer the words with the path. */
+interface Wrong {
+  hint: string;
+  detail: string;
+}
+
+/** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
+export interface NativeSetup {
+  /** The models that providers.json names and a session can run on. */
+  models: Array<{ id: string; model: string }>;
+  /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
+  unready?: Array<{ provider: NativeSpec["provider"]; wrong: Wrong }>;
+  /** The base URL of the openai-compatible models, where that server is on this computer. */
+  localServer?: string;
+  /** What is wrong with the file: it names no model, or one by a key or in no way that monad knows, or it cannot be used. */
+  wrong?: Wrong;
+}
+
+/**
+ * What a key looks like in the name of a model, at its start or behind anything but a letter or a digit. Names of models
+ * begin with some of these too (sk-telecom, SK-hynix-7b, xai-org, pplx-70b-online), so behind the prefix there has to be
+ * a piece that is no word: 12 letters and digits mixed, or 20 letters. The login of an address counts as well.
+ */
+const KEYS = [
+  /(?:^|[^a-z\d])(?:c?sk-|sk_live_|gsk_|xai-|hf_|ghp_|github_pat_|nvapi-|pplx-)[\w-]*?(?:(?=[a-z]*\d)[a-z\d]{12}|[a-z\d]{20})/i,
+  /(?:^|[^A-Za-z\d])(?:AIza[\w-]{30}|eyJ[\w-]+\.[\w-]+\.)/,
+  /key=.|api[-_]?key:.|bearer[\s:]+.|:\/\/[^/\s]*@/i,
+];
+/** A configured key that is shorter is in many a name, and none of a vendor. */
+const SHORTEST_KEY = 8;
+
+/** Whether what somebody typed as a name has a key in it: one that is `configured`, or what looks like one. */
+export function looksLikeKey(typed: string, configured: string[]): boolean {
+  const name = decoded(decoded(typed));
+  const long = configured.filter((key) => key.length >= SHORTEST_KEY);
+  return KEYS.some((key) => key.test(name)) || long.some((key) => typed.includes(key) || name.includes(key));
+}
+
+/** What percent encoding stands for, and no character that nobody sees. */
+function decoded(text: string): string {
+  const plain = text.replace(/(?:%[\da-f]{2})+/gi, (run) => Buffer.from(run.replaceAll("%", ""), "hex").toString());
+  return plain.replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+}
+
 /**
  * The native backends a phone may start a session with (decision record 0014): each model that providers.json
- * names whose provider it configures (openai-compatible with a base URL, the others with a key here or in the
- * environment), by an id without a base URL, so the requests go where the file says. A phone never names an
- * address. Unreadable or missing file: none.
+ * names, by an id without a base URL, so the requests go where the file says. A phone never names an address. A
+ * session's own start says whether one can run: it needs a base URL or a key, here or in the environment.
+ *
+ * Whatever is typed in the place of a name can be a key, an address or a path. So of a model that cannot run only its
+ * provider is said, and its name only to the person at the computer. One that can run keeps its name, a path too, since
+ * some servers call a model by its file, but not one that looks like a key: that is counted, like a name that is none.
  */
-export function configuredNativeBackends(env: Env): Array<{ id: string; model: string }> {
+export function nativeSetup(env: Env): NativeSetup {
+  const path = providersPath(env);
+  const look = "On the computer run: monad harness";
   let config: ProvidersConfig;
   try {
     config = loadProvidersConfig(env);
-  } catch {
-    return [];
+  } catch (error) {
+    return { models: [], wrong: { hint: `monad cannot read its providers.json. ${look}`, detail: (error as Error).message } };
   }
-  const found: Array<{ id: string; model: string }> = [];
-  for (const key of Object.keys(config.models ?? {})) {
-    const slash = key.indexOf("/");
-    const provider = NativeProviderSchema.safeParse(key.slice(0, slash)).data;
-    if (slash === -1 || provider === undefined) {
-      continue;
-    }
-    const id = `native:${key}`;
+  const names = Object.keys(config.models ?? {});
+  const configured = secretKeys(config, env);
+  const models: NativeSetup["models"] = [];
+  const cannotRun = new Map<NativeSpec["provider"], { names: string[]; why: string }>();
+  let [unknown, keys] = [0, 0];
+  for (const name of names) {
+    const id = `native:${name}`;
     const spec = parseBackendId(id);
     if (spec?.kind !== "native" || spec.baseURL !== undefined) {
-      continue;
-    }
-    const configured =
-      provider === "openai-compatible"
-        ? config.providers?.["openai-compatible"]?.baseURL !== undefined
-        : keysOf(provider, config, env).length > 0;
-    if (configured) {
-      found.push({ id, model: spec.model });
+      unknown += 1;
+    } else if (looksLikeKey(spec.model, configured)) {
+      keys += 1;
+    } else {
+      try {
+        buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
+        models.push({ id, model: spec.model });
+      } catch (error) {
+        const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
+        cannotRun.set(spec.provider, { names: [...others, name], why });
+      }
     }
   }
-  return found;
+  const unready = [...cannotRun].map(([provider, { names, why }]) => ({
+    provider,
+    wrong: {
+      hint: `${names.length === 1 ? `A model of ${provider} is` : `${names.length} models of ${provider} are`} not set up for monad. ${look}`,
+      detail: `${names.join(", ")} cannot run: ${why}`,
+    },
+  }));
+  const form = `"<provider>/<model>", without an address, and the providers are ${NATIVE_PROVIDERS.join(", ")}`;
+  const under = `of the names under "models" in ${path}`;
+  const [looks, it] = keys === 1 ? ["looks", "it"] : ["look", "them"];
+  const details = [
+    ...(unknown > 0 ? [`${unknown} ${under} cannot be used. A name is ${form}`] : []),
+    ...(keys > 0
+      ? [`${keys} ${under} ${looks} like an API key, so monad neither offers nor prints ${it}. A key goes under "providers", as "apiKey"`]
+      : []),
+  ];
+  const wrong =
+    names.length === 0
+      ? {
+          hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
+          detail: `no model is set up for monad's own loop. Name one under "models" in ${path}: ${form}`,
+        }
+      : details.length > 0
+        ? { hint: `providers.json names a model in a way that monad does not know. ${look}`, detail: details.join(". ") }
+        : undefined;
+  const server = config.providers?.["openai-compatible"]?.baseURL;
+  return {
+    models,
+    ...(unready.length > 0 ? { unready } : {}),
+    ...(server !== undefined && isLoopbackUrl(server) ? { localServer: server } : {}),
+    ...(wrong ? { wrong } : {}),
+  };
+}
+
+/** A server on this computer takes or refuses a connection at once; Windows tries for 2 s before it says so. */
+const CONNECT_LIMIT_MS = 5000;
+
+/**
+ * Whether a program listens at a base URL on this computer. It connects and sends nothing: no key and no question for
+ * a model, and no proxy of the environment comes between, as with a request.
+ */
+export async function isListening(baseURL: string): Promise<boolean> {
+  const { hostname, port, protocol } = new URL(baseURL);
+  // A server can be on one of the two addresses of localhost alone.
+  const hosts = hostname === "localhost" ? ["127.0.0.1", "::1"] : [hostname.replace(/^\[|\]$/g, "")];
+  const tries = hosts.map(
+    (host) =>
+      new Promise<void>((resolve, reject) => {
+        const socket = connect({ host, port: Number(port) || (protocol === "https:" ? 443 : 80) });
+        const limit = setTimeout(() => socket.destroy(new Error("no answer")), CONNECT_LIMIT_MS);
+        socket.once("connect", () => {
+          resolve();
+          socket.destroy();
+        });
+        socket.once("error", reject);
+        socket.once("close", () => {
+          clearTimeout(limit);
+          reject(new Error("closed"));
+        });
+      }),
+  );
+  return await Promise.any(tries).then(
+    () => true,
+    () => false,
+  );
 }
 
 /** Where a provider's key goes; undefined for an openai-compatible one without an address. */

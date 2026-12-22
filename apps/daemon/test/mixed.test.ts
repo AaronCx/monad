@@ -581,6 +581,24 @@ test.each([
   expect(requests).toHaveLength(1);
 });
 
+test("a key in the place of a model's name, or of a destination's, reaches no list, also when nobody configured it", () => {
+  const made = ["sk-", "aB3dE5fG7hJ9", "kL1mN3pQ5rS7"].join("");
+  const own = "0a1b2c3d".repeat(4);
+  writeConfig({
+    providers: { "openai-compatible": { baseURL: LOCAL, apiKey: own } },
+    mixedModels: {
+      local: `native:openai-compatible/local-fixture@${LOCAL}`,
+      helper: `native:openai-compatible/${made}@${LOCAL}`,
+      [made]: `native:openai-compatible/other@${LOCAL}`,
+      // Written so that it is not the same text.
+      hidden: `native:openai-compatible/0%61${own.slice(2)}@${LOCAL}`,
+    },
+  });
+  expect(resolver.list().map(({ name }) => name)).toEqual(["local"]);
+  const reason = "it, or its model's name, looks like an API key";
+  expect(resolver.unavailable()).toEqual([{ name: "helper", reason }, { name: undefined, reason }, { name: "hidden", reason }]);
+});
+
 test("redaction cannot expand a successful answer beyond the preview and receipt limit", async () => {
   const short = "zx17";
   writeConfig({

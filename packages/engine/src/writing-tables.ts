@@ -14,7 +14,8 @@ import type { SessionId } from "@aaroncx/protocol";
  *   was taken back. A prompt event that carries an id writes its row in its own transaction (SessionStore.append).
  * - `prompt_queue`: the messages that wait for a turn to end, in order.
  * - `app_starts`: which session a phone's start made, by device and first message id, so a start is safe to repeat.
- * - `backend_catalog`: what a backend last said it offers (Claude's models and efforts), for the machine's list.
+ * - `backend_catalog`: what backends said they offer (Claude's models and efforts): by the backend's id for starts in
+ *   any folder, and by a session's id what its own backend said last, which the settings of its folder can change.
  *
  * And four columns of `sessions`: `model`, `effort`, `queue_held` and `runner_pid`. A monad that predates them reads
  * past them. A waiting message keeps whether its device signed it (`prompt_queue.signed`).
@@ -359,6 +360,29 @@ export class WritingTables {
     });
   }
 
+  /**
+   * Puts a message that started back at the front of its session's queue: its vendor never got it. The caller appends
+   * the reason in the same transaction.
+   */
+  requeue(sessionId: SessionId, entry: { promptId: string; text: string; deviceId?: string; signed?: boolean }): void {
+    this.db
+      .query(
+        `INSERT INTO prompt_queue (position, session_id, prompt_id, text, device_id, queued_at, signed)
+         VALUES ((SELECT COALESCE(MIN(position), 1) - 1 FROM prompt_queue), $sessionId, $promptId, $text, $deviceId, $now, $signed)`,
+      )
+      .run({
+        sessionId,
+        promptId: entry.promptId,
+        text: entry.text,
+        deviceId: entry.deviceId ?? null,
+        now: new Date().toISOString(),
+        signed: entry.signed === true ? 1 : 0,
+      });
+    this.db
+      .query("UPDATE app_prompts SET state = 'queued' WHERE session_id = $sessionId AND prompt_id = $promptId")
+      .run({ sessionId, promptId: entry.promptId });
+  }
+
   /** Takes a message out of the queue, as it starts (the caller appends its prompt in the same transaction). */
   dequeue(sessionId: SessionId, promptId: string): boolean {
     return (
@@ -471,19 +495,20 @@ export class WritingTables {
 
   // ------------------------------------------------------------ what backends offer
 
-  setCatalog(backend: string, options: unknown): void {
+  /** `of` is a backend's id or a session's. */
+  setCatalog(of: string, options: unknown): void {
     this.db
       .query(
         `INSERT INTO backend_catalog (backend, options, seen_at) VALUES ($backend, $options, $now)
          ON CONFLICT (backend) DO UPDATE SET options = excluded.options, seen_at = excluded.seen_at`,
       )
-      .run({ backend, options: JSON.stringify(options ?? null), now: new Date().toISOString() });
+      .run({ backend: of, options: JSON.stringify(options ?? null), now: new Date().toISOString() });
   }
 
-  catalog(backend: string): unknown {
+  catalog(of: string): unknown {
     const row = this.db
       .query<{ options: string }, { backend: string }>("SELECT options FROM backend_catalog WHERE backend = $backend")
-      .get({ backend });
+      .get({ backend: of });
     if (!row) {
       return undefined;
     }

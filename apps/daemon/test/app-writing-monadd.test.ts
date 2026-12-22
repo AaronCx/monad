@@ -286,4 +286,36 @@ describe("writing to a real monadd", () => {
     expect(git(folder, "worktree", "list")).toContain(id);
     expect(cwd).toContain(id);
   });
+
+  test("a close while the vendor wakes: the message never gets to it, and it does not stay", async () => {
+    await master("POST", "/v1/shutdown");
+    await daemon.proc.exited;
+    // From now on a vendor takes its time to load a session.
+    env.MONAD_BACKEND_CMD += " --hold=session/load:3000";
+    await boot();
+    const back = await phoneNow();
+    const project = (await back.send("GET", "/app/v1/projects")).json.projects[0];
+    const body = { projectId: project.id, backend: "claude-acp", mode: "fix", ownCopy: true, prompt: { id: "to-close", text: "first" } };
+    const id = (await signedStart(back, body)).json.id as string;
+    await waitFor(() => vendorCalls().some((call) => call.method === "session/prompt" && call.text === "first"), "the first turn");
+    const { pid } = vendorCalls().at(-1) as Logged;
+    await waitFor(() => !alive(pid), "the idle end", 30_000);
+
+    // In fix mode such an edit is allowed without a question.
+    const { cwd } = (await master("GET", "/v1/sessions")).json.sessions.find((record: { id: string }) => record.id === id);
+    const path = join(cwd, "a.txt");
+    const edit = JSON.stringify([{ toolCall: { name: "Write", title: "Write a.txt", kind: "edit", rawInput: { file_path: path }, locations: [{ path }] } }]);
+    const known = vendorCalls().length;
+    const sent = { id: "too-late", text: `fake-agent:ask ${edit}` };
+    expect((await back.send("POST", `/app/v1/sessions/${id}/prompt`, { body: sent, nonce: await back.challenge() })).json.state).toBe("started");
+    const waking = () => vendorCalls().slice(known);
+    await waitFor(() => waking().length > 0, "the wake");
+    const closed = await back.send("POST", `/app/v1/sessions/${id}/close`, { body: {} });
+    expect([closed.status, closed.json.state]).toEqual([200, "closed"]);
+
+    expect(alive(waking()[0]?.pid as number)).toBe(false);
+    expect(waking().map((call) => call.method)).toEqual(["start"]);
+    const { events } = (await back.send("GET", `/app/v1/sessions/${id}/events?before=end`)).json;
+    expect(events.slice(-3).map((event: { kind: string }) => event.kind)).toEqual(["prompt", "error", "closed"]);
+  });
 });

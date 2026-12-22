@@ -3,6 +3,7 @@ import {
   type AnyMessage,
   client,
   type ClientConnection,
+  type InitializeRequest,
   type InitializeResponse,
   type McpServer,
   methods,
@@ -10,6 +11,7 @@ import {
   PROTOCOL_VERSION,
   type PromptRequest,
   type PromptResponse,
+  RequestError,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
@@ -18,11 +20,14 @@ import {
 import {
   type BackendHooks,
   type BackendOffer,
+  type RunOptions,
   type SessionBackend,
   SessionOptionError,
   type SetSessionModeOptions,
 } from "@aaroncx/engine";
 import { COMMANDS_META_KEY, type SessionId, type SessionMode, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import type { AcpHarness } from "./harness.ts";
+import { signalTree } from "./process-tree.ts";
 
 /** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
 const SENT_META_KEY = "monad.sh/sent";
@@ -129,24 +134,9 @@ function claudeCodeOf(call: { _meta?: unknown }): Json {
 }
 
 /**
- * The vendor session mode each monad mode layers on (decision 0007): review
- * runs in plan mode (the vendor's own read-only discipline under monad's
- * review policy); fix and interactive run in default so monad's policy is
- * the thing granting each edit and the transcript shows every grant. Every
- * session gets its mode set explicitly: left alone, claude-agent-acp 0.117.1
- * starts a session in "auto", where the vendor decides file writes and
- * shell commands itself and no permission request reaches monad.
- */
-export const VENDOR_MODE_FOR: Record<SessionMode, string> = {
-  interactive: "default",
-  review: "plan",
-  fix: "default",
-};
-
-/**
  * Whether a vendor mode the vendor switched to on its own (a
  * current_mode_update monad did not ask for) is one a session in monad's
- * `mode` may run in: the mode monad sets for it (VENDOR_MODE_FOR), or plan in
+ * `mode` may run in: the mode monad sets for it (AcpHarness.modes), or plan in
  * an interactive session. In interactive mode a human answers the vendor's
  * plan approvals, so entering plan mode and leaving it for default are both
  * a human's honest choice. Every other mode (auto, acceptEdits,
@@ -158,8 +148,8 @@ export const VENDOR_MODE_FOR: Record<SessionMode, string> = {
  * auto, exit-plan-accept-edits to acceptEdits, exit-plan-bypass to
  * bypassPermissions.
  */
-export function vendorModeAllowed(mode: SessionMode, vendorModeId: string): boolean {
-  return vendorModeId === VENDOR_MODE_FOR[mode] || (mode === "interactive" && vendorModeId === "plan");
+export function vendorModeAllowed(modes: AcpHarness["modes"], mode: SessionMode, vendorModeId: string): boolean {
+  return vendorModeId === modes[mode] || (mode === "interactive" && vendorModeId === "plan");
 }
 
 /**
@@ -190,6 +180,8 @@ function fileSinkToWritable(sink: FileSink): WritableStream<Uint8Array> {
 }
 
 export interface AcpClientBackendOptions {
+  /** What the vendor calls its modes and options, from its row in the table of harnesses. */
+  harness: Pick<AcpHarness, "modes" | "options" | "ownEffort">;
   /**
    * argv of the vendor ACP agent, absolute paths preferred. The child is
    * spawned once per monad session and owns exactly one vendor session.
@@ -222,8 +214,8 @@ export interface AcpClientBackendOptions {
    */
   needsReopenFor?: (mode: SessionMode) => boolean;
   /**
-   * The BackendFactory's signal, aborted when monad shuts down before the
-   * factory has handed this backend back. Once it is aborted no vendor is
+   * The BackendFactory's signal, aborted when monad shuts down or the session
+   * is closed before the factory has handed this backend back. Once it is aborted no vendor is
    * spawned, and the connection to one already spawned is closed, so the
    * request still waiting on it (initialize here, or the session/new,
    * session/load or session/set_mode the factory sends next) fails and the
@@ -233,6 +225,93 @@ export interface AcpClientBackendOptions {
 }
 
 const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
+
+type VendorProcess = Subprocess<"pipe", "pipe", "inherit" | "ignore">;
+
+function spawnVendor(
+  options: Pick<AcpClientBackendOptions, "command" | "cwd" | "env" | "stderr"> & { detached?: boolean },
+): VendorProcess {
+  return Bun.spawn(options.command, {
+    cwd: options.cwd,
+    env: options.env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: options.stderr ?? "inherit",
+    // monadd runs detached with no console on Windows, where every console
+    // child would otherwise get a window of its own.
+    windowsHide: true,
+    detached: options.detached ?? false,
+  });
+}
+
+/** Ends the process, with SIGKILL after a grace period, and waits until it is gone. */
+async function endVendor(
+  proc: VendorProcess,
+  kill: (signal: "SIGTERM" | "SIGKILL") => void = (signal) => proc.kill(signal),
+): Promise<void> {
+  kill("SIGTERM");
+  const killTimer = setTimeout(() => {
+    kill("SIGKILL");
+  }, HOW_LONG_TO_WAIT_FOR_EXIT_MS);
+  try {
+    await proc.exited;
+  } finally {
+    clearTimeout(killTimer);
+  }
+}
+
+const INITIALIZE: InitializeRequest = {
+  protocolVersion: PROTOCOL_VERSION,
+  // M1: the agent performs its own file and shell operations in cwd;
+  // monad exposes no client-side fs or terminal to it.
+  clientCapabilities: {
+    fs: { readTextFile: false, writeTextFile: false },
+    terminal: false,
+  },
+};
+
+/**
+ * Asks a vendor's agent, in a process of its own, whether it is signed in: ACP's `auth/status`, which costs no model
+ * request and opens no login. Gives the vendor's word for it, or undefined where it has none. The answer names the
+ * account too, and so may stderr: nothing but that word leaves this function, not even into the log. Rejects when the
+ * process does not start, and when it ends, or `signal` ends it, before it answered.
+ *
+ * The agent starts programs of its own for the answer (Claude Code, which starts the keychain's), and one of them can
+ * hang. They end with it: it leads a process group for that, and on Windows, which has none, its tree is ended before
+ * it can go alone.
+ */
+export async function askAuthStatus(
+  options: Pick<AcpClientBackendOptions, "command" | "cwd" | "env"> & { signal: AbortSignal },
+): Promise<string | undefined> {
+  options.signal.throwIfAborted();
+  // Not on Windows: there it would have no console, and each program it starts a window.
+  const proc = spawnVendor({ ...options, stderr: "ignore", detached: process.platform !== "win32" });
+  const connection = client({ name: "monad-daemon" }).connect(ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout));
+  const kill = (signal: "SIGTERM" | "SIGKILL") => signalTree(proc, signal);
+  const stop = () => {
+    kill("SIGTERM");
+    connection.close();
+  };
+  options.signal.addEventListener("abort", stop, { once: true });
+  try {
+    const { agentCapabilities } = await connection.agent.request(methods.agent.initialize, INITIALIZE);
+    if (!agentCapabilities?.auth?.status) {
+      return undefined;
+    }
+    return (await connection.agent.request(methods.agent.auth.status, {})).state;
+  } catch (error) {
+    if (error instanceof RequestError) {
+      return undefined;
+    }
+    throw error;
+  } finally {
+    options.signal.removeEventListener("abort", stop);
+    const ended = endVendor(proc, kill);
+    connection.close();
+    await ended;
+    kill("SIGKILL"); // What is left of its group did not end with it.
+  }
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -262,7 +341,7 @@ function selectValues(option: SessionConfigOption): Array<{ value: string; name:
  */
 export class AcpClientBackend implements SessionBackend {
   private readonly options: AcpClientBackendOptions;
-  private readonly proc: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
+  private readonly proc: VendorProcess;
   private connection!: ClientConnection;
   private init!: InitializeResponse;
   private vendorSessionId?: string;
@@ -297,14 +376,13 @@ export class AcpClientBackend implements SessionBackend {
   /** Whether a cancel came since the last prompt() began: it may come before the vendor has the message. */
   private cancelAsked = false;
   /** The model and effort the session keeps (applyOptions): set again before every prompt where the vendor left them. */
-  private wantedOptions?: { model?: string; effort?: string };
+  private wantedOptions: { model?: string; effort?: string } = {};
+  /** Whether monad set an effort in this vendor process, which stays there until another one is set. */
+  private effortSet = false;
   /** Whether the vendor called one of WORKTREE_TOOLS. A refused call counts too: a card that says too much is not wrong. */
   private mayHaveLeftFolder = false;
 
-  private constructor(
-    options: AcpClientBackendOptions,
-    proc: Subprocess<"pipe", "pipe", "inherit" | "ignore">,
-  ) {
+  private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
     this.options = options;
     this.proc = proc;
     proc.exited.then(
@@ -316,16 +394,7 @@ export class AcpClientBackend implements SessionBackend {
   /** Spawns the vendor agent, connects, and runs initialize. */
   static async start(options: AcpClientBackendOptions): Promise<AcpClientBackend> {
     options.signal?.throwIfAborted();
-    const proc = Bun.spawn(options.command, {
-      cwd: options.cwd,
-      env: options.env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: options.stderr ?? "inherit",
-      // monadd runs detached with no console on Windows, where every console
-      // child would otherwise get a window of its own.
-      windowsHide: true,
-    });
+    const proc = spawnVendor(options);
     const backend = new AcpClientBackend(options, proc);
     const { writable, readable } = ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout);
     const noting = new TransformStream<AnyMessage, AnyMessage>({ transform: (message, out) => out.enqueue(withSent(message)) });
@@ -340,20 +409,16 @@ export class AcpClientBackend implements SessionBackend {
       .connect(stream);
     options.signal?.addEventListener("abort", () => backend.connection.close(), { once: true });
     try {
-      backend.init = await backend.connection.agent.request(methods.agent.initialize, {
-        protocolVersion: PROTOCOL_VERSION,
-        // M1: the agent performs its own file and shell operations in cwd;
-        // monad exposes no client-side fs or terminal to it.
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-        },
-      });
+      backend.init = await backend.connection.agent.request(methods.agent.initialize, INITIALIZE);
     } catch (error) {
       await backend.close().catch(() => {});
       throw error;
     }
     return backend;
+  }
+
+  get ended(): boolean {
+    return this.exited.signal.aborted;
   }
 
   /** The vendor's initialize response, verbatim. */
@@ -451,7 +516,7 @@ export class AcpClientBackend implements SessionBackend {
         `monad's ${mode} mode needs the vendor session opened again with other options; it cannot be switched in place`,
       );
     }
-    const modeId = VENDOR_MODE_FOR[mode];
+    const modeId = this.options.harness.modes[mode];
     if (!this.offeredModes?.includes(modeId)) {
       const offered = this.offeredModes?.length ? this.offeredModes.join(", ") : "none";
       throw new Error(
@@ -478,7 +543,7 @@ export class AcpClientBackend implements SessionBackend {
     this.appliedMode = mode;
     // Only a report of the mode being left can still be disallowed here:
     // any other report but modeId threw above.
-    return reported !== undefined && !vendorModeAllowed(mode, reported) ? reported : undefined;
+    return reported !== undefined && !this.modeAllowed(mode, reported) ? reported : undefined;
   }
 
   /**
@@ -486,22 +551,28 @@ export class AcpClientBackend implements SessionBackend {
    * (ACP session/set_config_option), the model first, because the efforts a vendor offers are the model's.
    * Called after every start and restore, before any prompt. A value the vendor does not offer, or one it does not
    * take, throws SessionOptionError: the session never runs on another model without a word. An absent value
-   * leaves the vendor's own. The values are kept, and set again before every prompt: the vendor can switch models
-   * on its own (after a refusal, or when its list of models changes), and the model shown must be the one that runs.
+   * leaves the vendor's own, and gives back an effort that was set here before. The values are kept, and set again
+   * before every prompt: the vendor can switch models on its own (after a refusal, or when its list of models
+   * changes), and the model shown must be the one that runs.
    */
   async applyOptions(wanted: { model?: string; effort?: string }): Promise<void> {
-    this.wantedOptions = wanted.model === undefined && wanted.effort === undefined ? undefined : wanted;
+    this.wantedOptions = wanted;
     const sessionId = this.requireVendorSessionId();
-    for (const configId of ["model", "effort"] as const) {
-      const value = wanted[configId];
+    for (const name of ["model", "effort"] as const) {
+      const configId = this.options.harness.options[name];
+      const option = this.configOptions?.find((candidate) => candidate.id === configId);
+      const values = option && selectValues(option);
+      let value = wanted[name];
+      const { ownEffort } = this.options.harness;
+      if (value === undefined && name === "effort" && this.effortSet && values?.some((offered) => offered.value === ownEffort)) {
+        value = ownEffort;
+      }
       if (value === undefined) {
         continue;
       }
-      const option = this.configOptions?.find((candidate) => candidate.id === configId);
-      const values = option && selectValues(option);
       if (!option || !values?.some((offered) => offered.value === value)) {
         const offered = values?.map((entry) => entry.value).join(", ") || "none";
-        throw new SessionOptionError(configId, `the vendor does not offer ${configId} "${value}" (offered: ${offered})`);
+        throw new SessionOptionError(name, `the vendor does not offer ${name} "${value}" (offered: ${offered})`);
       }
       if (option.currentValue !== value) {
         let response: { configOptions?: SessionConfigOption[] | null };
@@ -512,32 +583,58 @@ export class AcpClientBackend implements SessionBackend {
             value,
           });
         } catch (error) {
-          throw new SessionOptionError(configId, `the vendor refused ${configId} "${value}": ${errorMessage(error)}`);
+          if (!(error instanceof RequestError)) {
+            throw error; // No answer: its process ended, and another model would not help.
+          }
+          throw new SessionOptionError(name, `the vendor refused ${name} "${value}": ${errorMessage(error)}`);
         }
         this.configOptions = response.configOptions ?? this.configOptions;
+        if (name === "model") {
+          this.noteOffer(); // The efforts of this model were not known before it ran.
+        }
       }
       const now = this.configOptions?.find((candidate) => candidate.id === configId);
       if (now?.currentValue !== value) {
-        throw new SessionOptionError(configId, `the vendor did not take ${configId} "${value}"`);
+        throw new SessionOptionError(name, `the vendor did not take ${name} "${value}"`);
+      }
+      if (name === "effort") {
+        this.effortSet = wanted.effort !== undefined;
       }
     }
   }
 
-  /** What the vendor offers of models and efforts, from its config options: the efforts of its current model. */
+  /** The model and effort of the next prompt, which sets them before it goes out (applyOptions). */
+  useOptions({ model, effort }: RunOptions): void {
+    this.wantedOptions = { model, effort };
+  }
+
+  /** What the vendor offers now goes to the phone's list. */
+  noteOffer(): void {
+    const offer = this.offer();
+    if (offer) {
+      this.options.hooks.noteOffer?.(offer);
+    }
+  }
+
+  /**
+   * What the vendor offers of models and efforts, from its config options: the efforts of its current model, which has
+   * none where the vendor has no option for them.
+   */
   offer(): BackendOffer | undefined {
-    const model = this.configOptions?.find((option) => option.id === "model");
+    const { options: ids } = this.options.harness;
+    const model = this.configOptions?.find((option) => option.id === ids.model);
     const models = model && selectValues(model);
     if (!model || !models) {
       return undefined;
     }
-    const effort = this.configOptions?.find((option) => option.id === "effort");
-    const efforts = effort && selectValues(effort)?.map((entry) => entry.value);
+    const effort = this.configOptions?.find((option) => option.id === ids.effort);
+    const efforts = (effort && selectValues(effort))?.map((entry) => entry.value) ?? [];
     return {
       models: models.map((entry) => ({
         id: entry.value,
         name: entry.name,
         ...(entry.description === undefined ? {} : { description: entry.description }),
-        ...(efforts && entry.value === model.currentValue ? { efforts } : {}),
+        ...(entry.value === model.currentValue ? { efforts } : {}),
       })),
     };
   }
@@ -550,13 +647,11 @@ export class AcpClientBackend implements SessionBackend {
   /** Forwards one prompt turn, rewriting monad id -> vendor id. */
   async prompt(params: PromptRequest): Promise<PromptResponse> {
     this.cancelAsked = false;
-    if (this.wantedOptions !== undefined) {
-      // Sends nothing while the vendor still has them; a value it no longer offers fails the turn, with its reason.
-      await this.applyOptions(this.wantedOptions);
-      if (this.cancelAsked) {
-        // The vendor had no turn to cancel when the cancel reached it, so the message must not follow it.
-        return { stopReason: "cancelled" };
-      }
+    // Sends nothing while the vendor still has them; a value it no longer offers fails the turn, with its reason.
+    await this.applyOptions(this.wantedOptions);
+    if (this.cancelAsked) {
+      // The vendor had no turn to cancel when the cancel reached it, so the message must not follow it.
+      return { stopReason: "cancelled" };
     }
     return await this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
@@ -588,15 +683,7 @@ export class AcpClientBackend implements SessionBackend {
 
   private async stop(): Promise<void> {
     this.connection?.close();
-    this.proc.kill();
-    const killTimer = setTimeout(() => {
-      this.proc.kill("SIGKILL");
-    }, HOW_LONG_TO_WAIT_FOR_EXIT_MS);
-    try {
-      await this.proc.exited;
-    } finally {
-      clearTimeout(killTimer);
-    }
+    await endVendor(this.proc);
   }
 
   private handleUpdate(params: SessionNotification): void {
@@ -611,6 +698,9 @@ export class AcpClientBackend implements SessionBackend {
     this.mayHaveLeftFolder ||= WORKTREE_TOOLS.includes(claudeCodeOf(update).toolName);
     if (this.restoring) {
       return;
+    }
+    if (update.sessionUpdate === "config_option_update") {
+      this.noteOffer(); // A vendor can change its list of models while it runs.
     }
     try {
       // Verbatim payload, monad's session id. available_commands_update and
@@ -628,7 +718,7 @@ export class AcpClientBackend implements SessionBackend {
         update.sessionUpdate === "current_mode_update" &&
         !this.settingMode &&
         this.appliedMode !== undefined &&
-        !vendorModeAllowed(this.appliedMode, update.currentModeId)
+        !this.modeAllowed(this.appliedMode, update.currentModeId)
       ) {
         this.options.hooks.onVendorModeChange(update.currentModeId);
       }
@@ -654,6 +744,10 @@ export class AcpClientBackend implements SessionBackend {
       request.options = request.options.filter(({ kind }) => kind !== "allow_always");
     }
     return this.options.hooks.requestPermission(request, AbortSignal.any([signal, this.exited.signal]));
+  }
+
+  private modeAllowed(mode: SessionMode, vendorModeId: string): boolean {
+    return vendorModeAllowed(this.options.harness.modes, mode, vendorModeId);
   }
 
   private requireVendorSessionId(): string {

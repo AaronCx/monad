@@ -6,10 +6,12 @@ import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
 import {
   buildNativeModel,
-  configuredNativeBackends,
   idBaseUrlRefusal,
+  isListening,
   loadProvidersConfig,
+  type NativeSetup,
   type NativeSpec,
+  nativeSetup,
   providerErrorText,
   type ProvidersConfig,
 } from "../../src/native/provider.ts";
@@ -32,6 +34,9 @@ const thrown = (run: () => unknown): string => {
   throw new Error("nothing was thrown");
 };
 const spec = (id: string) => parseBackendId(`native:${id}`) as NativeSpec;
+/** A made-up key, put together here so that no scanner of the source takes it for one. */
+const BODY = ["aB3dE5fG7hJ9", "kL1mN3pQ5rS7", "tU9vW1xY3zA5"].join("");
+const key = (prefix: string, between = "") => [prefix, between, BODY].join("");
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "monad-providers-"));
@@ -43,6 +48,8 @@ afterEach(async () => {
 });
 
 describe("the native backends a phone may start (decision record 0014)", () => {
+  const usable = (setup: NativeSetup) => setup.models.map(({ id }) => id);
+
   test("each model providers.json names whose provider it configures, by an id without a base URL", () => {
     write({
       providers: { "openai-compatible": { baseURL: "http://127.0.0.1:8080/v1" } },
@@ -50,13 +57,13 @@ describe("the native backends a phone may start (decision record 0014)", () => {
         "openai-compatible/qwen": { contextWindow: 32_768 },
         "openai-compatible/x@http://192.0.2.1/v1": {},
         "anthropic/claude-x": {},
-        "bogus/m": {},
-        "no-slash": {},
       },
     });
-    expect(configuredNativeBackends(env)).toEqual([{ id: "native:openai-compatible/qwen", model: "qwen" }]);
+    const models = [{ id: "native:openai-compatible/qwen", model: "qwen" }];
+    const localServer = "http://127.0.0.1:8080/v1";
+    expect(usable(nativeSetup(env))).toEqual(["native:openai-compatible/qwen"]);
     // A key in the environment configures its provider.
-    expect(configuredNativeBackends({ ...env, ANTHROPIC_API_KEY: "sk-test" }).map(({ id }) => id)).toEqual([
+    expect(usable(nativeSetup({ ...env, ANTHROPIC_API_KEY: "sk-test" }))).toEqual([
       "native:openai-compatible/qwen",
       "native:anthropic/claude-x",
     ]);
@@ -67,13 +74,216 @@ describe("the native backends a phone may start (decision record 0014)", () => {
         models: { "openai-compatible/qwen": {} },
         mixedModels,
       });
-      expect(configuredNativeBackends(env)).toEqual([{ id: "native:openai-compatible/qwen", model: "qwen" }]);
+      expect(nativeSetup(env)).toEqual({ models, localServer });
     }
-    // None without the file, and none with one that cannot be read.
+  });
+
+  test("why nothing runs: the file cannot be read, names no model, or names one in a way that is none", () => {
     write("{");
-    expect(configuredNativeBackends(env)).toEqual([]);
+    const unread = "monad cannot read its providers.json. On the computer run: monad harness";
+    expect(nativeSetup(env)).toEqual({ models: [], wrong: { hint: unread, detail: `${file()} is not valid JSON` } });
+    write({ providers: { openai: { apikey: SECRET } } });
+    const { models, wrong } = nativeSetup(env);
+    expect([models, wrong?.detail]).toEqual([[], expect.stringContaining("providers.openai (unrecognized_keys)")]);
+    expect(wrong?.detail).not.toContain(SECRET);
+
+    const form = '"<provider>/<model>", without an address, and the providers are openai-compatible, anthropic, openai';
+    const nothing = {
+      hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
+      detail: `no model is set up for monad's own loop. Name one under "models" in ${file()}: ${form}`,
+    };
+    write({ providers: { openai: { apiKey: SECRET } } });
+    expect(nativeSetup(env)).toEqual({ models: [], wrong: nothing });
     rmSync(file());
-    expect(configuredNativeBackends(env)).toEqual([]);
+    expect(nativeSetup(env)).toEqual({ models: [], wrong: nothing });
+
+    // Beside a good one too. The names themselves are not said: a key can be in the wrong place.
+    write({
+      providers: { openai: { apiKey: SECRET } },
+      models: { "openai/gpt-x": {}, "opanai/gpt-y": {}, [SECRET]: {}, "openai-compatible/x@http://192.0.2.1/v1": {} },
+    });
+    expect(nativeSetup(env)).toEqual({
+      models: [{ id: "native:openai/gpt-x", model: "gpt-x" }],
+      wrong: {
+        hint: "providers.json names a model in a way that monad does not know. On the computer run: monad harness",
+        detail: `3 of the names under "models" in ${file()} cannot be used. A name is ${form}`,
+      },
+    });
+  });
+
+  test("the models of a provider that cannot run are one entry without their names, which the computer's own person gets with the reason", () => {
+    const cases: Array<[string, unknown, string]> = [
+      ["openai-compatible/qwen", {}, `needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file()}`],
+      ["openai/gpt-x", {}, `needs an API key: set OPENAI_API_KEY in the environment monadd was started from, or add providers.openai.apiKey to ${file()}`],
+      ["anthropic/claude-x", { anthropic: { apiKey: " " } }, "needs an API key: set ANTHROPIC_API_KEY"],
+      ["anthropic/claude-x", { anthropic: { apiKey: `sk-ant-oat01-${SECRET}` } }, "subscription token"],
+      ["openai/gpt-x", { openai: { apiKey: SECRET, baseURL: "http://192.0.2.1/v1" } }, "over plain http"],
+    ];
+    for (const [name, providers, why] of cases) {
+      const provider = spec(name).provider;
+      // Beside one that works.
+      write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" }, ...(providers as object) }, models: { "openai-compatible/good": {}, [name]: {} } });
+      if (name === "openai-compatible/qwen") {
+        write({ models: { [name]: {} } });
+      }
+      const { models, unready, wrong } = nativeSetup(env);
+      const hint = `A model of ${provider} is not set up for monad. On the computer run: monad harness`;
+      expect(unready).toEqual([{ provider, wrong: { hint, detail: expect.stringContaining(why) } }]);
+      const detail = unready?.[0]?.wrong.detail as string;
+      expect(detail).not.toContain(SECRET);
+      expect(detail).toBe(`${name} cannot run: ${thrown(() => buildNativeModel(spec(name), loadProvidersConfig(env), env, { idBaseUrl: "any" }))}`);
+      expect(wrong).toBeUndefined();
+      expect(models.map(({ id }) => id)).toEqual(name === "openai-compatible/qwen" ? [] : ["native:openai-compatible/good"]);
+    }
+  });
+
+  test("whatever is typed as the name of a model that cannot run, none of it is in what a phone gets", () => {
+    const typed = ["https%3A%2F%2F192.0.2.9%2Fv1", "http:/192.0.2.9/v1", "192.0.2.9:8080/v1", "somebody:word@192.0.2.9/v1", "file:/Users/somebody/q.gguf", "../q.gguf", "$HOME/q.gguf", "C:\\q.gguf"];
+    write({ models: Object.fromEntries([...typed.map((name) => `openai-compatible/${name}`), "openai/gpt-x", `openai/${key("sk-")}`].map((name) => [name, {}])) });
+    const { models, unready = [], wrong } = nativeSetup(env);
+    expect([models, unready.map(({ provider, wrong }) => [provider, wrong.hint])]).toEqual([
+      [],
+      [
+        ["openai-compatible", `${typed.length} models of openai-compatible are not set up for monad. On the computer run: monad harness`],
+        ["openai", "A model of openai is not set up for monad. On the computer run: monad harness"],
+      ],
+    ]);
+    // The computer's own person sees which, but for a key.
+    expect(unready[0]?.wrong.detail).toStartWith(`${typed.map((name) => `openai-compatible/${name}`).join(", ")} cannot run: `);
+    expect(unready[1]?.wrong.detail).toStartWith("openai/gpt-x cannot run: ");
+    expect(wrong?.detail).toStartWith(`1 of the names under "models" in ${file()} looks like an API key`);
+    expect(JSON.stringify([unready, wrong])).not.toContain(BODY);
+  });
+
+  describe("a name that a session can run on", () => {
+    const keys: Record<string, string> = {
+      "OpenAI's": key("sk-"),
+      "OpenAI's of a project": key("sk-proj-"),
+      "Anthropic's": key("sk-ant-api03-"),
+      "OpenRouter's": `sk-or-v1-${"0123456789abcdef".repeat(4)}`,
+      "one of 32 hex digits": `sk-${"0a1b2c3d".repeat(4)}`,
+      "one of letters alone": `sk-${"abcdefghij".repeat(4)}`,
+      "one in capitals": key("SK-"),
+      "one with a separator in it": key("sk-", "a_B-"),
+      "Groq's": key("gsk_"),
+      "Google's": key("AIza", "Sy-_"),
+      "xAI's": key("xai-"),
+      "Hugging Face's": key("hf_"),
+      "GitHub's": key("ghp_"),
+      "GitHub's newer one": key("github_pat_"),
+      "NVIDIA's": key("nvapi-"),
+      "Perplexity's": key("pplx-"),
+      "Stripe's": key("sk_live_"),
+      "a token of three parts": ["eyJhbGciOi", "eyJzdWIiOi", "c2ln"].join("."),
+      "one behind Bearer": `Bearer%20${BODY}`,
+      "one in an assignment": `apiKey=${BODY}`,
+      "one in an address": `https://models.example/v1?key=${BODY}`,
+      "the login of an address": "https://somebody:word@models.example/v1",
+      "one behind another provider's name": `openai/${key("sk-")}`,
+      "one behind a model's name": `gpt-x:${key("sk-")}`,
+      "one with an encoded separator": `sk%2D${BODY}`,
+      "one behind an encoded slash": `openai%2f${key("gsk_")}`,
+      "Cerebras's": key("csk-"),
+      "one behind Bearer and a colon": `Bearer:${BODY}`,
+      "one behind the name of a header": `x-api-key:${BODY}`,
+      "one behind the name of a setting": `api_key:${BODY}`,
+      "one with an encoded character that nobody sees": key("s%E2%80%8Bk-"),
+      "one with a filler in it": key("s\u3164k-"),
+      "one that was encoded twice": `sk%252D${BODY}`,
+      "one with a character that nobody sees": key("s\u200bk-"),
+    };
+    test.each(Object.entries(keys))("but which looks like a key is neither offered nor printed: %s", (_whose, name) => {
+      write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" } }, models: { "openai-compatible/qwen": {}, [`openai-compatible/${name}`]: {} } });
+      const setup = nativeSetup(env);
+      expect(setup).toEqual({
+        models: [{ id: "native:openai-compatible/qwen", model: "qwen" }],
+        wrong: {
+          hint: "providers.json names a model in a way that monad does not know. On the computer run: monad harness",
+          detail: `1 of the names under "models" in ${file()} looks like an API key, so monad neither offers nor prints it. A key goes under "providers", as "apiKey"`,
+        },
+      });
+    });
+
+    test.each([
+      "openai/gpt-oss-20b",
+      "qwen2.5-coder:14b",
+      "hf.co/bartowski/Qwen2.5-Coder-14B-Instruct-GGUF:Q4_K_M",
+      "ft:gpt-4o-mini-2024-07-18:some-company:some-name:AbCd1234",
+      "sk-telecom/A.X-4.0-Light",
+      "openai/sk-telecom/A.X-4.0-Light",
+      "SK-hynix-7b",
+      "sk-telecom-solar-10b-instruct-v1-q4_K_M",
+      "xai-org/grok-2",
+      "pplx-70b-online",
+      "pplx-embed-context-v1-0.6b",
+      "~moonshot/kimi-latest",
+      "disk-0123456789abcdef",
+      "Aizawa-Llama-3-8B-Instruct-v2-GGUF-Q4_K_M",
+      "models--Qwen--Qwen3-8B@0123456789abcdef0123456789abcdef01234567",
+      "monkey:7b",
+      "qwen3:4b@sha256:0123456789abcdef",
+      // Some servers call a model by its file.
+      "/Users/somebody/q.gguf",
+    ])("keeps that name: %s", (name) => {
+      write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" } }, models: { [`openai-compatible/${name}`]: {} } });
+      expect(nativeSetup(env)).toEqual({ models: [{ id: `native:openai-compatible/${name}`, model: name }] });
+    });
+  });
+
+  test("a name that has a configured key in it is one that looks like a key, whosever it is and however it begins", () => {
+    const [own, other, fromEnv] = ["0a1b2c3d", "deadbeef", "f00dcafe"].map((part) => part.repeat(4)) as [string, string, string];
+    write({
+      providers: { "openai-compatible": { baseURL: "https://models.example/v1", apiKey: own }, openai: { apiKey: other } },
+      models: Object.fromEntries(["qwen", own, `some/${other}`, `x:${fromEnv}`].map((name) => [`openai-compatible/${name}`, {}])),
+    });
+    const setup = nativeSetup({ ...env, ANTHROPIC_API_KEY: fromEnv });
+    expect(setup.models).toEqual([{ id: "native:openai-compatible/qwen", model: "qwen" }]);
+    expect(setup.wrong?.detail).toStartWith('3 of the names under "models"');
+    expect([own, other, fromEnv].filter((secret) => JSON.stringify(setup).includes(secret))).toEqual([]);
+    // As it is configured, whatever its characters stand for elsewhere.
+    write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1", apiKey: "word%41word1" } }, models: { "openai-compatible/word%41word1": {} } });
+    expect(nativeSetup(env).models).toEqual([]);
+    // One so short is none of a vendor, and is in many a name.
+    write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1", apiKey: "x" } }, models: { "openai-compatible/mixtral-8x7b": {} } });
+    expect(usable(nativeSetup(env))).toEqual(["native:openai-compatible/mixtral-8x7b"]);
+  });
+
+  test("a server on another computer is not one that monad looks for", () => {
+    for (const baseURL of ["https://models.example/v1", "http://192.0.2.1:8080/v1"]) {
+      write({ providers: { "openai-compatible": { baseURL } }, models: { "openai-compatible/qwen": {} } });
+      expect(nativeSetup(env)).toEqual({ models: [{ id: "native:openai-compatible/qwen", model: "qwen" }] });
+    }
+  });
+
+  test("whether the server on this computer listens, without a word to it or to a proxy", async () => {
+    const met: string[] = [];
+    const listen = (name: string) =>
+      Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { open: () => void met.push(name), data: (_, data) => void met.push(`${name}: ${data}`) },
+      });
+    const server = listen("server");
+    const proxy = listen("proxy");
+    try {
+      const at = (host: string) => `http://${host}:${server.port}/v1`;
+      // Asked in a process of its own, since Bun reads the proxy once. localhost can mean ::1 first, where nothing listens.
+      const module = JSON.stringify(new URL("../../src/native/provider.ts", import.meta.url).href);
+      const code = `import { isListening } from ${module}; for (const url of process.argv.slice(1)) console.log(await isListening(url));`;
+      const HTTP_PROXY = `http://127.0.0.1:${proxy.port}`;
+      const child = Bun.spawn([process.execPath, "-e", code, at("127.0.0.1"), at("localhost"), at("[::1]")], {
+        env: { ...process.env, HTTP_PROXY, http_proxy: HTTP_PROXY, NO_PROXY: "", no_proxy: "" },
+        stdout: "pipe",
+      });
+      expect((await new Response(child.stdout).text()).trim().split(/\s+/)).toEqual(["true", "true", "false"]);
+      server.stop(true);
+      expect(await isListening(at("127.0.0.1"))).toBe(false);
+      expect(await isListening(at("localhost"))).toBe(false);
+      expect(met).toEqual(["server", "server"]);
+    } finally {
+      server.stop(true);
+      proxy.stop(true);
+    }
   });
 });
 

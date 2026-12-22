@@ -26,6 +26,7 @@ import {
 } from "./daemon.ts";
 import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
+import { cmdHarness } from "./harness.ts";
 import { cmdMixed } from "./mixed.ts";
 import { cmdProject } from "./project.ts";
 import { exitPrinted, Renderer } from "./render.ts";
@@ -52,6 +53,8 @@ function usage(): string {
     "  gc [--older-than 7d]             remove closed sessions' worktrees (a copy",
     "                                   of a folder only when it holds no work)",
     "  ls                               list sessions",
+    "  harness                          what sessions can run on here, and what to",
+    "                                   do where something is missing",
     "  daemon start|stop|status         manage monadd",
     "  device pair [--name <text>]      pair a phone: it scans a code, you type here",
     "                                   the six digits it shows",
@@ -382,6 +385,9 @@ try {
       break;
     case "ls":
       await cmdLs();
+      break;
+    case "harness":
+      process.exit(await cmdHarness(rest));
       break;
     case "daemon":
       await cmdDaemon(rest);

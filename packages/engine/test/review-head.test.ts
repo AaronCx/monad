@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReviewPrInput } from "@aaroncx/protocol";
 import { runReviewPlaybook } from "../src/playbooks/review.ts";
-import { SessionManager } from "../src/session.ts";
+import { type SessionBackend, SessionManager } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
@@ -78,6 +78,9 @@ beforeAll(() => {
   git(seed, "checkout", "-q", "main");
   git(seed, "checkout", "-q", "-b", "stranger");
   writeFileSync(join(seed, "package.json"), '{ "name": "stranger", "scripts": { "preinstall": "x" } }\n');
+  // A template of its own is read after the checks, before the session starts.
+  writeFileSync(join(seed, ".monad.yml"), "review:\n  prompt: review.md\n");
+  writeFileSync(join(seed, "review.md"), "Review {{PR_TITLE}}\n");
   git(seed, "add", "-A");
   git(seed, "commit", "-q", "-m", "stranger");
   strangerSha = git(seed, "rev-parse", "HEAD");
@@ -159,5 +162,72 @@ test("the same review of the head gh named installs, so the canary above is arme
   expect(String(error)).toContain("no vendor in this test");
   expect(installsIn("home-match")).toHaveLength(1);
   expect(store.list().map((record) => [record.trust, record.head])).toEqual([["trusted", strangerSha]]);
+  store.close();
+});
+
+test.each(["worktree_ready", "checks"])("a review whose session is closed after %s ends there, and is not sent to the one that is opened again", async (after) => {
+  const store = new SessionStore({ dbPath: ":memory:" });
+  const said: string[] = [];
+  const { promise: turn, resolve: endTurn } = Promise.withResolvers<{ stopReason: "end_turn" }>();
+  const manager = new SessionManager({
+    store,
+    createBackend: async (): Promise<SessionBackend> => ({
+      prompt: async ({ prompt: [block] }) => {
+        said.push(block?.type === "text" ? block.text.slice(0, 20) : "");
+        return await turn;
+      },
+      cancel: async () => {},
+      close: async () => {},
+    }),
+  });
+  let opened: Promise<unknown> = Promise.resolve();
+  const error = await runReviewPlaybook(manager, {
+    repoRoot,
+    pr: upstreamPr(strangerSha),
+    trust: "trusted",
+    env: { ...process.env, MONAD_HOME: join(root, `home-closed-${after}`), MONAD_BUN_BIN: installer },
+    onEvent: ({ kind, sessionId }) => {
+      if (kind === after) {
+        opened = manager.close(sessionId).then(() => manager.prompt(sessionId, { sessionId, prompt: [{ type: "text", text: "what is this?" }] }));
+      }
+    },
+  }).catch((caught: unknown) => caught);
+  expect(error).toMatchObject({ code: "session_closed" });
+  endTurn({ stopReason: "end_turn" });
+  await opened;
+  expect(said).toEqual(["what is this?"]);
+  const kinds = store.replay(store.list()[0]?.id as string).map(({ kind }) => kind);
+  expect(kinds.slice(kinds.indexOf("closed"))).toEqual(["closed", "prompt", "turn_ended"]);
+  await manager.shutdown();
+  store.close();
+});
+
+test("a review that is closed while it waits for its report asks for none after it", async () => {
+  const store = new SessionStore({ dbPath: ":memory:" });
+  const said: string[] = [];
+  const { promise: turn, resolve: endTurn } = Promise.withResolvers<{ stopReason: "cancelled" }>();
+  const planned = Promise.withResolvers<string>();
+  const manager = new SessionManager({
+    store,
+    createBackend: async (_record, hooks): Promise<SessionBackend> => ({
+      prompt: async ({ sessionId }) => {
+        said.push(sessionId);
+        const options = [{ optionId: "no", name: "No", kind: "reject_once" as const }];
+        await hooks.requestPermission({ sessionId, toolCall: { toolCallId: "plan", kind: "switch_mode" }, options });
+        planned.resolve(sessionId);
+        return await turn;
+      },
+      cancel: async () => {},
+      close: async () => endTurn({ stopReason: "cancelled" }), // As a vendor that answers its turn before it exits.
+    }),
+  });
+  const env = { ...process.env, MONAD_HOME: join(root, "home-closed-plan"), MONAD_BUN_BIN: installer };
+  const review = runReviewPlaybook(manager, { repoRoot, pr: upstreamPr(strangerSha), trust: "trusted", env }).catch((caught: unknown) => caught);
+  const id = await planned.promise;
+  await manager.close(id);
+  expect(await review).toMatchObject({ code: "session_closed" });
+  expect(said).toHaveLength(1);
+  expect(store.replay(id).filter(({ kind }) => kind === "prompt" || kind === "error")).toHaveLength(1);
+  await manager.shutdown();
   store.close();
 });

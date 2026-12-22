@@ -117,20 +117,40 @@
  * session/set_config_option refuses a value the option does not offer, and
  * answers with every option. --no-config-options leaves them out;
  * --ignore-config-values answers set_config_option and keeps the old value.
+ * --exit-at-config=<value> ends the process when it is asked for that value.
  * A prompt containing "fake-agent:switch-model=<model>" switches the
  * session's model on the vendor's own, as the adapter can after a refusal or
  * a model-list refresh, and says so with config_option_update.
+ * `availableModels` in the .claude/settings.json of the session's folder leaves
+ * only those and "default", in every mode, as the adapter does.
+ * --drop-model=<model> offers that one no more, and
+ * "fake-agent:drop-model=<model>" drops it while the vendor runs, and says
+ * so the same way.
+ * "fake-agent:drop-effort" offers no effort any more, for any model: the
+ * option is gone, as the adapter leaves it out for a model that has none.
  * "fake-agent:hold-next-config" reports the next option change in this
  * session but holds the response until session/cancel.
  *
- *   --log=<file>   append one JSON line per process start, session/new,
- *                  session/load, session/set_config_option, session/prompt
- *                  and session/cancel to <file>, with the pid: the daemon
+ *   --auth-status=<state>  advertise `auth.status` and answer auth/status with
+ *                  that state. Like claude-agent-acp 0.117.1 it names the
+ *                  account in the answer and in an auth/status_update before
+ *                  it, and, unlike it, on stderr. "fails" answers with an
+ *                  error that names it, "exits" ends the process instead.
+ *                  --hold=auth/status answers late or never
+ *   --auth-child   auth/status starts a program first, as claude-agent-acp
+ *                  0.117.1 does ("claude auth status", and what that starts),
+ *                  logged as "child" with its pid once it ignores SIGTERM.
+ *                  It runs on for two minutes, also when this process ends
+ *   --log=<file>   append one JSON line per process start, auth/status,
+ *                  session/new, session/load, session/set_config_option,
+ *                  session/prompt and session/cancel to <file>, with the
+ *                  pid, the folder and the names of the environment's
+ *                  variables at the start: the daemon
  *                  tests read which vendor process saw what, also in a
  *                  session folder that is a git repository, and which
  *                  options a session was opened with.
  */
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   agent,
@@ -172,6 +192,9 @@ const staleModeReports = Number(flagValue("stale-mode-reports") ?? "0");
 const turnContinuesMs = Number(flagValue("turn-continues-ms") ?? "0");
 let setModeCalls = 0;
 
+const authStatus = flagValue("auth-status");
+/** The account that no part of monad may say. */
+const ACCOUNT = "person@account.example";
 const [heldMethod, heldForMs] = flagValue("hold")?.split(":") ?? [];
 const logFile = flagValue("log");
 
@@ -186,10 +209,22 @@ function log(entry: Record<string, unknown>): void {
     // Logging must never break the protocol flow.
   }
 }
-log({ method: "start" });
+log({ method: "start", cwd: process.cwd(), env: Object.keys(process.env).sort() });
 
-const MODELS = ["default", "opus", "sonnet", "haiku"];
-const efforts = (model: string) => (model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
+const dropped = new Set([flagValue("drop-model")]);
+/** The models that the settings of a session's folder leave, where they name any. */
+function allowedModels(sessionId: string): string[] | undefined {
+  const file = join(cwdBySession.get(sessionId) ?? "", ".claude", "settings.json");
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { availableModels?: string[] }).availableModels : undefined;
+}
+const models = (sessionId: string) => {
+  const allowed = allowedModels(sessionId);
+  return ["default", "opus", "sonnet", "haiku"].filter(
+    (model) => !dropped.has(model) && (model === "default" || (allowed?.includes(model) ?? true)),
+  );
+};
+let noEffort = false;
+const efforts = (model: string) => (noEffort ? [] : model === "haiku" ? ["default"] : ["default", "low", "medium", "high"]);
 /** Each session's model and effort. */
 const configBySession = new Map<string, { model: string; effort: string }>();
 
@@ -207,7 +242,7 @@ function configOptions(sessionId: string) {
         type: "select" as const,
         category: "model" as const,
         currentValue: config.model,
-        options: MODELS.map((value) => ({ value, name: value === "default" ? "Default" : value[0]?.toUpperCase() + value.slice(1) })),
+        options: models(sessionId).map((value) => ({ value, name: value === "default" ? "Default" : value[0]?.toUpperCase() + value.slice(1) })),
       },
       {
         id: "effort",
@@ -217,7 +252,7 @@ function configOptions(sessionId: string) {
         currentValue: config.effort,
         options: efforts(config.model).map((value) => ({ value, name: value })),
       },
-    ],
+    ].filter(({ id }) => id !== "effort" || !noEffort),
   };
 }
 
@@ -804,8 +839,29 @@ const app = agent({ name: "fake-agent" })
         // The real vendor advertises { http: true, sse: true } (spike 0a);
         // --no-mcp-http exercises the daemon's skip-injection path.
         ...(noMcpHttp ? {} : { mcpCapabilities: { http: true, sse: true } }),
+        ...(authStatus === undefined ? {} : { auth: { status: {} } }),
       },
     };
+  })
+  .onRequest(methods.agent.auth.status, async (ctx) => {
+    if (process.argv.includes("--auth-child")) {
+      const code = "process.on('SIGTERM', () => {}); console.log('ready'); setTimeout(() => process.exit(), 120_000)";
+      const child = Bun.spawn([process.execPath, "-e", code], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+      await child.stdout.getReader().read(); // Before that a SIGTERM would end it.
+      log({ method: "child", pid: child.pid });
+    }
+    log({ method: "auth/status" });
+    console.error(`signed in as ${ACCOUNT}`);
+    await holdIfAsked("auth/status");
+    if (authStatus === undefined || authStatus === "fails") {
+      throw RequestError.internalError(undefined, `cannot read the login of ${ACCOUNT}`);
+    }
+    if (authStatus === "exits") {
+      process.exit(3);
+    }
+    const answer = { state: authStatus, accounts: [{ label: ACCOUNT, active: true }] };
+    await ctx.client.notify(methods.client.auth.statusUpdate, answer);
+    return answer;
   })
   .onRequest(methods.agent.session.new, async (ctx) => {
     const sessionId = `fake-vendor-${crypto.randomUUID()}`;
@@ -854,8 +910,11 @@ const app = agent({ name: "fake-agent" })
     const { sessionId, configId } = ctx.params;
     const value = "value" in ctx.params ? ctx.params.value : undefined;
     log({ method: "session/set_config_option", sessionId, configId, value });
+    if (value !== undefined && value === flagValue("exit-at-config")) {
+      process.exit(3);
+    }
     const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
-    const offered = configId === "model" ? MODELS : configId === "effort" ? efforts(config.model) : [];
+    const offered = configId === "model" ? models(sessionId) : configId === "effort" ? efforts(config.model) : [];
     if (noConfigOptions || typeof value !== "string" || !offered.includes(value)) {
       throw RequestError.invalidParams(undefined, `Invalid value for ${configId}: ${String(value)}`);
     }
@@ -932,8 +991,15 @@ const app = agent({ name: "fake-agent" })
     if (promptText(ctx.params).includes("fake-agent:hold-next-config")) {
       holdNextConfig.add(ctx.params.sessionId);
     }
-    const switchTo = /fake-agent:switch-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
-    if (switchTo !== undefined && MODELS.includes(switchTo)) {
+    if (promptText(ctx.params).includes("fake-agent:drop-effort")) {
+      noEffort = true;
+      const { configOptions: options = [] } = configOptions(ctx.params.sessionId);
+      await notifyUpdate(ctx.client, ctx.params.sessionId, { sessionUpdate: "config_option_update", configOptions: options });
+    }
+    const drop = /fake-agent:drop-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
+    dropped.add(drop);
+    const switchTo = drop ? "default" : /fake-agent:switch-model=([a-z]+)/.exec(promptText(ctx.params))?.[1];
+    if (switchTo !== undefined && models(ctx.params.sessionId).includes(switchTo)) {
       configBySession.set(ctx.params.sessionId, { model: switchTo, effort: "default" });
       const { configOptions: options } = configOptions(ctx.params.sessionId);
       if (options !== undefined) {

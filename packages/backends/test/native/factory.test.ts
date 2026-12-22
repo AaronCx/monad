@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { BackendFactory } from "@aaroncx/engine";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
+import type { SessionRecord } from "@aaroncx/protocol";
 import { createBackendFactory } from "../../src/factory.ts";
 import { errors } from "./scripted.ts";
 
@@ -69,4 +70,20 @@ test("an id this monad does not know fails its own session only, and says so", a
   expect(errors(store.replay(record.id))).toEqual([message]);
   expect(started).toEqual([]);
   expect(manager.list().map(({ backend }) => backend)).toEqual(["native:gemini/x"]);
+});
+
+test("no other id starts anything, least of all Claude under the name of another harness", () => {
+  const started: string[] = [];
+  const starts = (name: string): BackendFactory => () => {
+    started.push(name);
+    throw new Error("started");
+  };
+  const create = createBackendFactory({ claude: starts("claude"), native: starts("native") });
+  for (const backend of ["codex-acp", "codex", "claude", "Claude-acp", "claude-acp ", "native", "native:", "toString", ""]) {
+    const record = { id: "s", backend } as unknown as SessionRecord;
+    expect(() => create(record, {} as never, new AbortController().signal)).toThrow(
+      `session s names backend "${backend}", which this monad cannot run`,
+    );
+  }
+  expect(started).toEqual([]);
 });

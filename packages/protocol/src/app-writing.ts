@@ -19,6 +19,8 @@ export const QUEUE_MAX = 20;
  * character takes six bytes. Every other route keeps the listener's 64 KiB.
  */
 export const WRITE_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
+/** Changes of a model or an effort by one device within a minute (PUT /app/v1/sessions/:id/options); one more is refused. */
+export const OPTION_CHANGES_PER_MINUTE = 10;
 
 /** The machine stream's event when the queue of a session changed (QueueNewsSchema). */
 export const MACHINE_STREAM_QUEUE = "queue";
@@ -52,6 +54,9 @@ const PromptTextSchema = z
 export const NewPromptSchema = z.strictObject({ id: PromptIdSchema, text: PromptTextSchema });
 export type NewPrompt = z.infer<typeof NewPromptSchema>;
 
+const ModelIdSchema = z.string().min(1).max(200);
+const EffortSchema = z.string().min(1).max(100);
+
 /**
  * POST /app/v1/sessions, signed. A projectId that is absent or null is a plain chat in a folder of its own. The
  * phone omits model and effort when it has none. mode is read as a string here: "review" and any mode the
@@ -60,13 +65,22 @@ export type NewPrompt = z.infer<typeof NewPromptSchema>;
 export const NewSessionSchema = z.strictObject({
   projectId: z.string().max(64).nullable().optional(),
   backend: z.string().min(1).max(300),
-  model: z.string().min(1).max(200).nullable().optional(),
-  effort: z.string().min(1).max(100).nullable().optional(),
+  model: ModelIdSchema.nullable().optional(),
+  effort: EffortSchema.nullable().optional(),
   mode: z.string().max(32),
   ownCopy: z.boolean().optional(),
   prompt: NewPromptSchema,
 });
 export type NewSession = z.infer<typeof NewSessionSchema>;
+
+/**
+ * PUT /app/v1/sessions/:id/options: the model, the effort or both, for the messages from the next one on. What is not
+ * named stays, and null is refused, so nobody takes it for "the vendor's own". The harness has no field here.
+ */
+export const ChangeOptionsSchema = z
+  .strictObject({ model: ModelIdSchema.optional(), effort: EffortSchema.optional() })
+  .refine(({ model, effort }) => model !== undefined || effort !== undefined, { error: "name a model or an effort" });
+export type ChangeOptions = z.infer<typeof ChangeOptionsSchema>;
 
 /** The answer to a message: it started a turn, or waits in the queue; "withdrawn" when its id was taken back. */
 export const PromptStateSchema = z.enum(["started", "queued", "withdrawn"]);
@@ -143,7 +157,7 @@ export type Project = z.infer<typeof ProjectSchema>;
 export const ProjectListSchema = z.strictObject({ projects: z.array(ProjectSchema) });
 export type ProjectList = z.infer<typeof ProjectListSchema>;
 
-/** A model a backend offers, with its efforts where they are known. ModelChoice in the phone's code. */
+/** A model a backend offers, with its efforts where they are known: an empty list is none. ModelChoice in the phone's code. */
 export const ModelChoiceSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
@@ -152,15 +166,47 @@ export const ModelChoiceSchema = z.strictObject({
 });
 export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
 
-export const BackendStateSchema = z.enum(["ready", "not_signed_in", "unreachable", "unknown"]);
+/**
+ * GET and PUT /app/v1/sessions/:id/options: what the session can run on, and what its next message runs with.
+ * SessionOptions in the phone's code. An absent model or effort is the vendor's own. The model can be missing in the
+ * list, when the vendor offers it no more.
+ */
+export const SessionOptionsSchema = z.strictObject({
+  models: z.array(ModelChoiceSchema),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+});
+export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
 
-/** A backend this monadd offers, in GET /app/v1/machine. MachineInfo.Backend in the phone's code. */
+/**
+ * How a backend stands: signed in and able to start; its vendor's login is missing; its program, or the model it
+ * needs, is not set up on the computer; its program or its model server does not answer; or monadd does not know,
+ * because it has not asked yet or got no clear answer. A session may be started with a "ready" one and with an
+ * "unknown" one, whose start says what is wrong.
+ */
+export const BackendStateSchema = z.enum(["ready", "not_signed_in", "not_installed", "unreachable", "unknown"]);
+export type BackendState = z.infer<typeof BackendStateSchema>;
+
+/**
+ * A backend of this monadd, in GET /app/v1/machine. MachineInfo.Backend in the phone's code. A reader takes the
+ * fields of harness-v1 as optional: an older monadd sends none. machine-examples.json has whole answers.
+ */
 export const MachineBackendSchema = z.strictObject({
-  /** As a session names it: "claude-acp", "native:openai-compatible/qwen". */
+  /**
+   * As a session names it: "claude-acp", "native:openai-compatible/qwen". Two that no session can name say what is
+   * wrong with the loop's settings: "native:openai", with a provider alone, that models of it cannot run, and "native"
+   * what is wrong with them as a whole, no model among them for one.
+   */
   id: z.string(),
   name: z.string(),
   state: BackendStateSchema,
-  /** Absent where they are not known without starting one. */
+  /** harness-v1: what does the work, "claude-code" or "monad" (decision record 0016). Several backends can share one. */
+  harness: z.strictObject({ id: z.string(), name: z.string() }).optional(),
+  /** harness-v1: why it is not ready and what to do, in at most two sentences, as plain text. No path, address or account. */
+  hint: z.string().optional(),
+  /** harness-v1: of the harness, where monadd starts the version it was checked against. */
+  version: z.string().optional(),
+  /** Absent where they are not known without starting one, and where no model can run. */
   models: z.array(ModelChoiceSchema).optional(),
 });
 export type MachineBackend = z.infer<typeof MachineBackendSchema>;

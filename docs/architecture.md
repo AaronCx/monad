@@ -173,7 +173,7 @@ Attaching to a session is a replay of its log plus a live subscription to new ev
 event log is monad's own source of truth: the ACP HTTP transport does not replay messages a
 disconnected client missed, so the daemon does. A native session keeps no conversation of its
 own: each turn rebuilds the model's messages from the log, which is how it survives a daemon
-restart.
+restart and a change of its model.
 
 Three things are derived from the log, in the same transaction as every append (decision record
 0012; not for a store in memory, which is what `monad exec` uses): an SQLite FTS5 full-text index
@@ -190,7 +190,7 @@ The phone's writing (decision record 0014, "Writing") keeps tables of its own in
 own handle (`packages/engine/src/writing-tables.ts`): the registered folders (`projects`), the folders monadd made
 for a session (`session_origins`), every message id a phone sent with the hash of its text (`app_prompts`, written
 in the transaction of the prompt's append or of the queue's insert), the queue (`prompt_queue`), the starts
-(`app_starts`) and what a backend offers (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
+(`app_starts`) and what a backend offers, in all and in each session (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
 `runner_pid` (the process that set the session running or waiting) of `sessions`. A monad that predates them reads
 past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
 private SQLite locks in `session-runners/` under the daemon's state directory, even with `--db`.
@@ -220,7 +220,11 @@ activity.
   transport module is the only place allowed to import the SDK's experimental exports.
 - `packages/backends`: what can serve a session. `@aaroncx/backends` is the ACP client
   adapter around spawned vendor agents, plus `factory.ts`, the one place a session's backend is
-  chosen, by the id on its record. `@aaroncx/backends/native` is the native loop
+  chosen, by the id on its record, and `harness.ts`, the table with one row for each program that
+  can do the work (decision record 0016): its pinned version, how it starts, its modes under
+  monad's, its names for the model and the effort, and how to ask whether it is signed in. An id
+  without a row starts nothing. What makes Claude Code ask before it acts is in `claude.ts`, for
+  every way in which a session starts (decision record 0007). `@aaroncx/backends/native` is the native loop
   (`src/native/`: the loop, providers, the history rebuild, the ACP shapes, and one file per tool
   under `tools/`, the system prompt in `prompt.md`). It loads the model SDK, so only monadd and
   `monad exec` import it.
@@ -245,6 +249,10 @@ every request:
   close the server and the store, remove `monadd.json` and
   `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
+- `GET /v1/harness` (decision record 0016): what sessions can run on here, how each stands (`ready`, `not_signed_in`,
+  `not_installed`, `unreachable`, `unknown`) and why, after a new look at each. `monad harness` prints it. A paired
+  phone gets the same list in `GET /app/v1/machine`, as it was last seen and without the reasons, which have paths,
+  addresses and the names of models that cannot run.
 - `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
   derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
   `session/list` over ACP carries the title in `SessionInfo.title`.
@@ -397,7 +405,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
 - `POST /app/v1/pair` (the secret of the pairing, the phone's two public keys, the hash of a random number) and
   `POST /app/v1/pair/token` (that number; the answer is `waiting`, `confirmed` with a nonce once the person typed the
   phone's six digits on the computer, and `paired` once the approval key signed);
-- `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`;
+- `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`. The machine's answer
+  has the list of harnesses (capability `harness-v1`, decision record 0016), which `apps/daemon/src/harnesses.ts` keeps:
+  a request gets what was last seen at once, and starts a new look in the background when that is old;
 - what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=` (summaries, newest activity first,
   at most 100 a page), `GET /app/v1/sessions/<id>` (one summary), `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
   `archived`), `GET /app/v1/sessions/<id>/events?before=<seq|end>&limit=` (a page, the words of a message joined,
@@ -412,7 +422,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the phone's
   making, signed when the session is in fix mode at that moment), `GET` and
   `DELETE /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` (`{}`, or `promptSeq` for
-  that turn and no other) and `/close`. With the `queue-signatures-v1` capability, only the queue GET accepts
+  that turn and no other) and `/close`. `GET` and `PUT /app/v1/sessions/<id>/options` (capability `options-v1`) say and
+  change the model and effort of the next message (`model`, `effort` or both; ten a minute for one device), never the
+  harness or the provider. With the `queue-signatures-v1` capability, only the queue GET accepts
   `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events still
   carry only the session id, hold flag, message ids and times. A phone writes only where `Projects.writable` permits it
   at the time of each write, in a registered folder, a copy monadd made of one, or a chat's folder
@@ -453,9 +465,11 @@ step, and a cancel, a failed turn or a restart holds the queue until a person se
 mode, a signed act). A waiting message is judged again as it starts: never unsigned in fix mode, never where the
 phone may no longer write (the daemon's gate holds the queue), never from a revoked device (taken back). The
 model and effort a session keeps are set on its vendor after every start and wake, and again before every prompt
-where the vendor changed them, through ACP's `session/set_config_option`, and a value it does not offer stops the
-start. A vendor process without a turn for 30
-minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message. At start, monadd makes the
+where the vendor or a person changed them, through ACP's `session/set_config_option`, and a value it does not offer stops
+the start. `SessionManager.setOptions` changes them for the next prompt, a waiting message's included, with one
+`options_changed` event. A phone's message that finds its model refused goes back to the front of the queue, which waits
+for another choice. A vendor process without a turn for 30
+minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message, and so is one that ended by itself. At start, monadd makes the
 sessions a stopped monadd left running idle, with one error event each, never one another live monadd runs. A session's own copy of a folder is a git
 worktree on a branch `monad/<name>-<id>`, made with monad's own git; `monad gc` removes one only when it holds no
 work, and keeps its branch.

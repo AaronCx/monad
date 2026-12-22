@@ -4,9 +4,10 @@ import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { isPathInside, monadStateDir, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { isPathInside, monadStateDir, readSmallFile, requireUntrustedGit, safeGitEnv, unlessAborted } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
-import { AcpClientBackend } from "./acp-client.ts";
+import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
+import type { AcpHarness } from "./harness.ts";
 
 /**
  * claude-agent-acp backend wiring: command-line resolution, fresh-session
@@ -504,6 +505,8 @@ const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
  * out.
  */
 export const CLAUDE_AGENT_ACP_VERSION = "0.117.1";
+/** The Claude Code that the pinned adapter brings along and runs: what a person knows the version of. */
+export const CLAUDE_CODE_VERSION = "2.1.341";
 
 /**
  * What `root` holds: the pinned adapter's entry, read from the package's own
@@ -741,15 +744,24 @@ export function defaultChildEnv(
  * and they would keep the user's own hooks off the commits it makes. Any
  * trust level but "trusted" counts as untrusted. Trust never changes during
  * a session, so what a child started with stays right for as long as it runs.
+ *
+ * It asks git three times, and git can hang, on a dead network drive say. The
+ * start's `signal` ends the wait and not that git: it only reads, and what it
+ * says of its version is for every session.
  */
 export async function vendorGitEnv(
   trust: TrustLevel,
   cwd: string,
   env: Record<string, string | undefined>,
+  signal?: AbortSignal,
 ): Promise<Record<string, string>> {
   if (trust === "trusted") {
     return {};
   }
+  return await unlessAborted(() => readGitEnv(cwd, env), signal);
+}
+
+async function readGitEnv(cwd: string, env: Record<string, string | undefined>): Promise<Record<string, string>> {
   const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
   const gitEnv = { ...env, PATH: paths.join(delimiter) };
   // On a git that ignores them, the session does not start: the git this PATH
@@ -764,6 +776,28 @@ export async function vendorGitEnv(
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** Claude Code behind claude-agent-acp: its row in the table of harnesses. */
+export const CLAUDE_HARNESS: AcpHarness = {
+  id: "claude-code",
+  name: "Claude Code",
+  version: CLAUDE_CODE_VERSION,
+  command: resolveBackendCommand,
+  /**
+   * Decision record 0007: review runs in plan mode (the vendor's own read-only
+   * discipline under monad's review policy); fix and interactive run in
+   * default so monad's policy is the thing granting each edit and the
+   * transcript shows every grant. Every session gets its mode set explicitly:
+   * left alone, claude-agent-acp 0.117.1 starts a session in "auto", where the
+   * vendor decides file writes and shell commands itself and no permission
+   * request reaches monad.
+   */
+  modes: { interactive: "default", review: "plan", fix: "default" },
+  options: { model: "model", effort: "effort" },
+  ownEffort: "default",
+  // The adapter runs `claude auth status` for it, which reads the login and sends nothing.
+  signInState: askAuthStatus,
+};
 
 /**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
@@ -792,9 +826,10 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const rules = refusingRules(traits, record.cwd, env);
     const sessionMeta = vendorSessionMeta(traits, rules);
     const backend = await AcpClientBackend.start({
+      harness: CLAUDE_HARNESS,
       command,
       cwd: record.cwd,
-      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env)) },
+      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, signal)) },
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,
@@ -880,20 +915,10 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       await backend.setSessionMode(record.mode);
       // What it offers goes to the phone's list before the session's own choice is tried, so a refusal there
       // still teaches monadd the vendor's models.
-      const offer = backend.offer();
-      if (offer) {
-        hooks.noteOffer?.(offer);
-      }
+      backend.noteOffer();
       // The model and effort the session keeps, set again at every start and wake (decision record 0014): the
       // vendor would otherwise take the one of its own settings on this machine without a word.
       await backend.applyOptions({ model: record.model, effort: record.effort });
-      if (record.model !== undefined) {
-        // And the efforts of the model it runs now.
-        const chosen = backend.offer();
-        if (chosen) {
-          hooks.noteOffer?.(chosen);
-        }
-      }
       return backend;
     } catch (error) {
       await backend.close().catch(() => {});

@@ -6,6 +6,7 @@ import {
   AppSearchRequestSchema,
   AppUpdateSessionRequestSchema,
   CancelTurnSchema,
+  ChangeOptionsSchema,
   type ChallengeResponse,
   EmptyBodySchema,
   type EventsQuery,
@@ -116,7 +117,7 @@ export interface Schema<T> {
 }
 
 export interface AppRoute {
-  method: "GET" | "POST" | "DELETE" | "PATCH";
+  method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
   /**
    * Matched segment by segment against the request's path, which is never decoded or normalized: a literal
    * segment exactly, a segment ":name" by the kind `params` declares for it.
@@ -479,6 +480,27 @@ export const APP_ROUTES: readonly AppRoute[] = [
     auth: "device",
     handle(ctx) {
       answer(ctx, ctx.services.writing.withdraw(device(ctx), param(ctx, "id"), param(ctx, "promptId")));
+    },
+  },
+  {
+    method: "GET",
+    path: "/app/v1/sessions/:id/options",
+    params: { id: "session-id" },
+    auth: "device",
+    handle(ctx) {
+      answer(ctx, ctx.services.writing.sessionOptions(param(ctx, "id")));
+    },
+  },
+  {
+    method: "PUT",
+    path: "/app/v1/sessions/:id/options",
+    params: { id: "session-id" },
+    auth: "device",
+    handle(ctx) {
+      const body = parseBody(ctx, ChangeOptionsSchema);
+      if (body) {
+        answer(ctx, ctx.services.writing.setOptions(device(ctx), param(ctx, "id"), body));
+      }
     },
   },
   {

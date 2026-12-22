@@ -15,11 +15,13 @@ import {
 } from "@aaroncx/engine";
 import {
   type AppConfig,
+  type HarnessEntry,
   type OpenPairingResponse,
   type PairingStatus,
   proofPairingLink,
   TailnetAddressSchema,
 } from "@aaroncx/protocol";
+import { harnessList } from "../harnesses.ts";
 import { DeviceConnections } from "./connections.ts";
 import { FailureLimiter } from "./limiter.ts";
 import { openLogStream } from "./log-stream.ts";
@@ -56,8 +58,8 @@ export interface AppDoorOptions {
   store: SessionStore;
   /** The registered folders (milestone 3b); over the same store with the real file system by default. */
   projects?: Projects;
-  /** The native backends providers.json configures (main.ts reads it); none by default. */
-  nativeBackends?: () => Array<{ id: string; model: string }>;
+  /** The list of harnesses as far as it is known now (Harnesses.list). Without it nothing is known and nothing asked. */
+  harnesses?: () => HarnessEntry[];
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
   /** For tests: how long the machine stream waits between two news of one session (500 ms). */
@@ -129,7 +131,7 @@ export class AppDoor {
       projects: this.projects,
       devices: this.devices,
       sessions: this.sessions,
-      nativeBackends: options.nativeBackends,
+      harnesses: options.harnesses ?? (() => harnessList({ state: "unknown" }, { models: [] })),
       env: options.env,
     });
     this.questions = new AppQuestions({

@@ -109,6 +109,18 @@ export { SAFE_GIT_ARGS, safeGitEnv };
 export { requireUntrustedGit, setGitVersion };
 
 /**
+ * What `ask` gives, or the signal's reason once that is aborted: git can hang, on a dead network drive say. It ends the
+ * wait and not that git, so `ask` may only read.
+ */
+export async function unlessAborted<T>(ask: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
+  const aborted = new Promise<never>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  return await Promise.race([ask(), aborted]);
+}
+
+/**
  * Runs one of monad's own git commands, for a trusted and an untrusted
  * session alike: it is bookkeeping, which needs no hook or driver of the
  * user's and must run none of a pull request's (`git worktree add` and `git

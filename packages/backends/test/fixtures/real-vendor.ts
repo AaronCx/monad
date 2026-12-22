@@ -80,6 +80,8 @@ export interface FakeModelApi {
   url: string;
   /** The text of every tool result the vendor sent back, in order. */
   results: string[];
+  /** What each request of the main loop asked for, in order. */
+  asked: Array<{ model: string | undefined; effort: string | undefined }>;
   /** The name of every tool the vendor offered the model. */
   offered: Set<string>;
   /** Everything the vendor sent a model, as it came. */
@@ -99,6 +101,7 @@ function sse(events: Array<{ type: string; [field: string]: unknown }>): Respons
  */
 export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const results: string[] = [];
+  const asked: FakeModelApi["asked"] = [];
   const offered = new Set<string>();
   const sent: string[] = [];
   const answered = new Set<string>();
@@ -121,6 +124,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         stream?: boolean;
         tools?: Array<{ name: string }>;
         messages?: Array<{ content?: unknown }>;
+        output_config?: { effort?: string };
       };
       for (const tool of body.tools ?? []) {
         offered.add(tool.name);
@@ -144,6 +148,9 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         usage: { input_tokens: 1, output_tokens: 1 },
       };
       const mainLoop = (body.tools ?? []).some((tool) => tool.name === "Bash");
+      if (mainLoop) {
+        asked.push({ model: body.model, effort: body.output_config?.effort });
+      }
       const due = mainLoop ? calls[next] : undefined;
       const call = JSON.stringify(body.messages?.[0] ?? "").includes(due?.in ?? "") ? due : undefined;
       if (!body.stream) {
@@ -178,7 +185,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       ]);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, results, offered, sent, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, results, asked, offered, sent, stop: () => server.stop(true) };
 }
 
 /** What the vendor's process gets: `home`, so that no setting or login of this machine applies, and the fake model. */

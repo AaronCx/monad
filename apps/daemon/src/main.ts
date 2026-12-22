@@ -18,12 +18,13 @@ import {
   SessionStoreModeError,
 } from "@aaroncx/engine";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
-import { createBackendFactory, createClaudeBackend } from "@aaroncx/backends";
+import { createBackendFactory, createClaudeBackend, HARNESSES, lookAtHarness } from "@aaroncx/backends";
 import {
-  configuredNativeBackends,
   createMixedResolver,
   createNativeBackend,
   httpChecksCaller,
+  isListening,
+  nativeSetup,
   providersNotes,
   reapNativeLeftovers,
 } from "@aaroncx/backends/native";
@@ -35,6 +36,7 @@ import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createControlHandler } from "./control.ts";
+import { Harnesses } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 import { createProjectControlRoute } from "./project-control.ts";
 
@@ -236,6 +238,12 @@ const sseGraceEnv = Number(process.env.MONAD_SSE_GRACE_MS ?? "");
 // which authenticate themselves against that session's mount token and
 // refuse the daemon token), then the authenticated /v1/* control API.
 const mcpRoute = createMcpRoute({ manager, daemonToken: token });
+const harnesses = new Harnesses({
+  // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
+  lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
+  native: () => nativeSetup(process.env),
+  isListening,
+});
 // The phone's door: a listener of its own with its own routes, on only while a pairing is open or a device
 // is paired (decision record 0014). Its port goes into monadd.json while it listens.
 // The folders a phone may write to: registered over the master listener only (/v1/projects).
@@ -251,12 +259,18 @@ const door = new AppDoor({
       revoke: (id: string) => mixed?.sessions.revokeDevice(id),
     },
   }),
-  nativeBackends: () => configuredNativeBackends(process.env),
+  harnesses: () => harnesses.list(),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,
   version: VERSION,
-  onListening: (appPort) => writeDaemonInfo(appPort),
+  onListening: (appPort) => {
+    writeDaemonInfo(appPort);
+    if (appPort !== undefined) {
+      // Asked before the first phone does, whose answer does not wait for it.
+      harnesses.list();
+    }
+  },
 });
 const appControlRoute = createAppControlRoute(door);
 const projectRoute = createProjectControlRoute(projects);
@@ -298,6 +312,7 @@ const controlHandler = createControlHandler({
   mixed: openMixed,
   mixedDestinations: mixedResolver.list,
   mixedUnavailable: mixedResolver.unavailable,
+  harnesses: () => harnesses.look(),
   version: VERSION,
   startedAt,
   // POST /v1/shutdown. Requests only arrive after listen(), by which time
@@ -412,7 +427,7 @@ async function shutdown(reason: string): Promise<void> {
         await manager.cancel(record.id, null).catch(() => {});
       }
     }
-    await manager.shutdown().catch(() => {});
+    await Promise.all([manager.shutdown().catch(() => {}), harnesses.close()]);
     await mixed?.sessions.shutdown();
     await door.close().catch(() => {});
     await server.close().catch(() => {});

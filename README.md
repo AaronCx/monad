@@ -52,6 +52,13 @@ mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/clau
 PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed
 sessions work without the Claude adapter.
 
+Run `monad harness` to see what sessions can run on here: Claude Code, and each model that
+`~/.monad/providers.json` names for monad's [own loop](#the-native-loop). It says whether Claude Code
+is installed and signed in, which models lack the key or address they need and whether a local model
+server listens, and prints the command or the reason for what is missing. It starts Claude Code to ask, and costs no model request.
+A paired phone gets the same list without the names of models that cannot run. A name that looks like an API key is
+offered to no phone and not printed: a key goes under `providers`.
+
 ## Start a coding session
 
 Run `monad run` in your project, or choose a [native backend](#the-native-loop). When both
@@ -140,7 +147,8 @@ files, with no question. What a project still brings:
   When monad cannot read one of these files, the session does not start. The computer names the file; the
   phone says only that the session's agent could not start.
 
-Its skills, agents and commands, the servers in its `.mcp.json` and its other settings are not there.
+Its skills, agents and commands, the servers in its `.mcp.json` and its other settings are not there. Only
+`availableModels` in them still decides which models you can choose for a session in that folder.
 Your own `CLAUDE.md` and skills are. So are your own MCP servers in an interactive session you start in
 your own folder on the computer, but only those of the scope `user`: `claude mcp add` without a scope adds
 a server for one folder alone, and monad does not load that one. Add it with `claude mcp add --scope user`.
@@ -346,6 +354,17 @@ In an ordinary conversation, tap the session ring, then
 behind it in queue order. In fix mode, a message with no signature on record cannot start.
 Older computers may lack that information. This read-only view does not release a hold.
 
+The computer also tells the phone which programs can do the work, and whether each is ready, not signed
+in, not installed or not answering, with a sentence about what to do. The app does not show that yet;
+`monad harness` does, at the computer. [Decision record 0016](docs/decisions/0016-harnesses.md) says what
+monad needs to know of a program before it offers it.
+
+The computer also lets a paired phone change the model or effort of a session that is there, from its next
+message on. The program and the provider stay as they were, and Claude asks before it acts on every model. A message whose model Claude Code no longer
+offers waits until you choose another one. When the model's server refuses it instead, the turn fails: choose
+another model and send a new message, and that model sees the first one too. The app's screen for this has run
+on demo data only.
+
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. If a computer refuses access,
 you can still read saved ordinary messages. Check your Tailscale login and tap **Retry pairing**
@@ -422,9 +441,9 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 ## Honest limitations
 
 - The phone workflow is in development. The app does not speak the proof that `monadd` asks for yet, so no phone can
-  be paired from this source tree. Changes, usage, limits and in-session model selection have
-  demo screens, and the host has no routes for them yet. The host has the routes for permission
-  questions, but a phone and a computer have not answered one together: handle them on the computer.
+  be paired from this source tree. Changes, usage and limits have demo screens, and the host has no
+  routes for them yet. The host has the routes for changing the model during a session and for permission
+  questions, but a phone and a computer have not used either together: handle questions on the computer.
   The [approval card guide](ios/README.md#reading-a-permission-card) explains how a card
   distinguishes invisible characters from literal escapes. Stopping a turn can leave later messages queued.
 - The local draft, hosted review and return to local have been tested with synthetic providers.
@@ -476,8 +495,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 - Improve the native loop, one measured change at a time. Codex and Gemini support over ACP is planned.
 - Teach the app the proof on both sides, so that it can pair with this `monadd`.
 - Try answers to permission questions between a phone and a computer, and verify the app on a physical phone
-  before distribution. Changing models during a session, file changes and usage on the phone need support on the
-  host. Wake-on-LAN and notifications are planned.
+  before distribution. File changes and usage on the phone need support on the host. Wake-on-LAN and notifications
+  are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.
 

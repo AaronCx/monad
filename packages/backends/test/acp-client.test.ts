@@ -24,6 +24,7 @@ import {
   AcpClientBackend,
   BACKEND_CMD_ENV,
   CLAUDE_AGENT_ACP_VERSION,
+  CLAUDE_HARNESS,
   claudeAgentSearchRoots,
   createClaudeBackend,
   DEFAULT_NODE_DIR,
@@ -360,6 +361,7 @@ describe("AcpClientBackend with a vendor that goes away", () => {
     // to a pipe starts out pending.
     const cwd = mkdtempSync(join(tmpdir(), "monad-pending-write-"));
     const backend = await AcpClientBackend.start({
+      harness: CLAUDE_HARNESS,
       command: fakeCommand(),
       cwd,
       monadSessionId: "monad-session",
@@ -419,6 +421,7 @@ describe("a vendor that is already being stopped", () => {
   test("a second close waits for the vendor to exit, like the first", async () => {
     const { started: backend, hasExited } = await withVendorProcess(() =>
       AcpClientBackend.start({
+        harness: CLAUDE_HARNESS,
         command: fakeCommand(),
         cwd: process.cwd(),
         monadSessionId: "monad-session",

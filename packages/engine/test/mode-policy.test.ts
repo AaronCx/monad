@@ -794,6 +794,19 @@ describe("ModeAwarePermissionPolicy", () => {
     expect(resolved[0]?.meta.by).toBe("policy:fix");
   });
 
+  test.each(["made", "failed"])("fix: a session that was closed while its branch was %s has neither the edit nor an answer in its log", async (how) => {
+    const worktree = mkdtempSync(join(tmpdir(), "monad-fix-over-"));
+    const branch = Promise.withResolvers<void>();
+    const { policy, requested, resolved } = makeModePolicy({ mode: "fix", cwd: worktree }, () => branch.promise);
+    const over = new AbortController();
+    const edit = request({ kind: "edit", locations: [{ path: join(worktree, "a.ts") }] });
+    const response = policy.request(SESSION_ID, edit, undefined, undefined, over.signal);
+    over.abort();
+    how === "made" ? branch.resolve() : branch.reject(new Error("no branch"));
+    expect((await response).outcome).toEqual({ outcome: "cancelled" });
+    expect([requested, resolved]).toEqual([[], []]);
+  });
+
   test("fix: a context with no frozen allowlist forwards every execute", async () => {
     // Default deny (record 0009): an M2 session row carries no frozen list,
     // and a context that cannot say whether package.json was edited answers

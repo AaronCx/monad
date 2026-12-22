@@ -98,6 +98,11 @@ export function claudeAgentBinHint(
   }
 }
 
+/** What signs Claude Code in, in the person's own terminal. */
+export function claudeLoginCommand(): string {
+  return `${claudeAgentBinHint()} --cli auth login --claudeai`;
+}
+
 /**
  * The command that runs the script `entry` when pasted into the platform's
  * terminal, and passes it exactly that path.
@@ -126,7 +131,7 @@ export function describePromptError(error: unknown): string {
     if (error.code === AUTH_REQUIRED_CODE) {
       return [
         "Claude login is required. Run this in your terminal, then retry:",
-        `  ${claudeAgentBinHint()} --cli auth login --claudeai`,
+        `  ${claudeLoginCommand()}`,
         "(monad never stores or forwards vendor tokens; the login lives inside the vendor binary)",
       ].join("\n");
     }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +20,7 @@ import {
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
+import { harnessList } from "../src/harnesses.ts";
 import { type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
@@ -60,8 +61,8 @@ interface Setup {
   root: string;
   env: Record<string, string | undefined>;
   backends: Map<string, Backend>;
-  /** Holds every backend's start until it resolves, when set. */
-  gate: { wait?: Promise<void> };
+  /** Holds every backend's start until it resolves, when set; also after an abort when it `hangs`. */
+  gate: { wait?: Promise<void>; hangs?: boolean };
 }
 
 let cleanups: Array<() => Promise<void> | void> = [];
@@ -107,8 +108,12 @@ function open(root: string, s?: Pick<Setup, "backends" | "gate">): Setup {
     store,
     env,
     idleEndMs: 0,
-    createBackend: async (record, hooks) => {
-      await gate.wait;
+    shutdownStartWaitMs: 100,
+    createBackend: async (record, hooks, signal) => {
+      // As with the real vendor, a start that is aborted ends at once.
+      const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      aborted.catch(() => {});
+      await Promise.race([gate.wait, ...(gate.hangs ? [] : [aborted])]);
       if (record.model === "refused-by-vendor") {
         const { SessionOptionError } = await import("@aaroncx/engine");
         throw new SessionOptionError("model", "the vendor does not offer it");
@@ -122,7 +127,11 @@ function open(root: string, s?: Pick<Setup, "backends" | "gate">): Setup {
     manager,
     store,
     env,
-    nativeBackends: () => [{ id: "native:openai-compatible/qwen", model: "qwen" }],
+    harnesses: () =>
+      harnessList({ state: "unknown" }, {
+        models: [{ id: "native:openai-compatible/qwen", model: "qwen" }],
+        unready: [{ provider: "openai", wrong: { hint: "", detail: "" } }],
+      }),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,
@@ -241,6 +250,9 @@ describe("starting a session", () => {
       [{ mode: "plan" }, 400, "mode_refused"],
       [{ backend: "native:openai-compatible/qwen@http://127.0.0.1:9/v1" }, 400, "backend_unavailable"],
       [{ backend: "native:openai-compatible/llama" }, 400, "backend_unavailable"],
+      // In the list, but only to say that no model of it can run.
+      [{ backend: "native:openai" }, 400, "backend_unavailable"],
+      [{ backend: "native:openai/no-key" }, 400, "backend_unavailable"],
       [{ backend: "codex-acp" }, 400, "backend_unavailable"],
       [{ backend: "native:openai-compatible/qwen", model: "llama" }, 400, "model_unavailable"],
       [{ backend: "native:openai-compatible/qwen", effort: "high" }, 400, "effort_unavailable"],
@@ -258,6 +270,16 @@ describe("starting a session", () => {
       expect({ extra, status: response.status, code: response.json?.error?.code }).toEqual({ extra, status, code });
       expect(JSON.stringify(response.json)).not.toContain(s.root);
     }
+    // Wrong in more than one way: its mode is named first, then its model or effort, then the command, then the folder.
+    const more = [
+      [{ mode: "review", model: "opus", effort: "max" }, "mode_refused"],
+      [{ model: "opus", effort: "max" }, "effort_unavailable"],
+      [{ projectId: crypto.randomUUID() }, "command_refused"],
+    ] as const;
+    for (const [index, [extra, code]] of more.entries()) {
+      const response = await start(phone, newSession({ id: `more-${index}`, text: "/plugin" }, extra));
+      expect({ extra, code: response.json?.error?.code }).toEqual({ extra, code });
+    }
     // A model the vendor refuses when it starts: refused too, the session closed, and a repeat says the same.
     const refused = newSession({ id: "vendor-refuses", text: "no" }, { model: "refused-by-vendor" });
     s.store.writing.setCatalog("claude-acp", null);
@@ -274,6 +296,24 @@ describe("starting a session", () => {
     // A text over 256 KB.
     const long = await start(phone, newSession({ id: "long", text: "x".repeat(256 * 1024 + 1) }));
     expect(long.json.error.code).toBe("invalid_request");
+  });
+
+  test("takes a model that the list does not have where the folder's own settings can offer it, and the vendor decides", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const models = [{ id: "opus", name: "Opus", efforts: ["low"] }];
+    s.store.writing.setCatalog("claude-acp", { models });
+    const choice = { model: "of-this-folder", effort: "max" };
+    for (const [index, where] of [{ projectId: project.id }, { projectId: project.id, mode: "fix", ownCopy: true }].entries()) {
+      const { status, json } = await start(phone, newSession({ id: `there-${index}`, text: "yes" }, { ...where, ...choice }));
+      expect([status, json.model, json.effort]).toEqual([200, "of-this-folder", "max"]);
+    }
+    const refused = await start(phone, newSession({ id: "refused", text: "no" }, { projectId: project.id, model: "refused-by-vendor" }));
+    expect([refused.status, refused.json.error.code]).toEqual([400, "model_unavailable"]);
+    // A chat has a folder of monad's own, without settings.
+    const chat = await start(phone, newSession({ id: "chat", text: "no" }, choice));
+    expect([chat.status, chat.json.error.code]).toEqual([400, "model_unavailable"]);
   });
 
   test("the same start ten times at once makes one session, and once more after a restart gives it back", async () => {
@@ -677,6 +717,32 @@ describe("a waiting message, judged again as it starts", () => {
     const answer = await pending;
     expect([answer.status, answer.json.error?.code]).toEqual([409, "session_closed"]);
     expect(promptsOf(s.store, id)).toEqual([]);
+    expect(s.store.replay(id).map(({ kind }) => kind)).toEqual(["session_created", "error", "closed"]);
+  });
+
+  test("a start that hangs beyond the close of its session does not close the one that the computer opened again", async () => {
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    cleanups.push(() => log.mockRestore());
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const { promise, resolve: release } = Promise.withResolvers<void>();
+    Object.assign(s.gate, { wait: promise, hangs: true });
+    const pending = start(phone, newSession({ id: "hangs", text: "first" }, { projectId: project.id }));
+    await waitFor(() => s.manager.list().length === 1, "the session's record");
+    const id = s.manager.list()[0]?.id as string;
+    expect((await phone.send("POST", `/app/v1/sessions/${id}/close`, { body: {} })).status).toBe(200);
+    Object.assign(s.gate, { wait: undefined, hangs: false });
+    const turn = s.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "from the computer" }] });
+    turn.catch(() => {});
+    await waitFor(() => s.backends.get(id)?.turns.length === 1, "the computer's turn");
+    s.manager.submit(id, { promptId: "waits", text: "w", deviceId: phone.deviceId });
+    const again = s.backends.get(id);
+    release();
+    const answer = await pending;
+    expect([answer.status, answer.json.error?.code]).toEqual([409, "session_closed"]);
+    expect([s.store.get(id)?.status, s.manager.queue(id).prompts.length, s.manager.activeBackends().length]).toEqual(["running", 1, 1]);
+    expect(again?.turns).toHaveLength(1);
   });
 
   test("the list of folders read by requests at once runs git once for them all", async () => {
@@ -697,6 +763,7 @@ describe("authentication of every new route", () => {
     const id = started.json.id as string;
     await waitFor(() => s.backends.get(id)?.turns.length === 1, "the turn");
     s.manager.submit(id, { promptId: "waits", text: "w", deviceId: phone.deviceId });
+    s.store.writing.setCatalog("claude-acp", { models: [{ id: "opus", name: "Opus" }] });
     const routes: Array<[string, string, unknown]> = [
       ["GET", "/app/v1/projects", undefined],
       ["POST", "/app/v1/sessions", newSession({ id: "second", text: "two" }, { projectId: project.id })],
@@ -704,6 +771,8 @@ describe("authentication of every new route", () => {
       ["GET", `/app/v1/sessions/${id}/queue`, undefined],
       ["GET", `/app/v1/sessions/${id}/queue?signatures=true`, undefined],
       ["DELETE", `/app/v1/sessions/${id}/queue/waits`, undefined],
+      ["GET", `/app/v1/sessions/${id}/options`, undefined],
+      ["PUT", `/app/v1/sessions/${id}/options`, { model: "opus" }],
       ["POST", `/app/v1/sessions/${id}/cancel`, {}],
       ["POST", `/app/v1/sessions/${id}/close`, {}],
     ];
@@ -747,7 +816,7 @@ describe("authentication of every new route", () => {
     // Nothing above took effect: one session made by the start that worked, its queue as it was, its turn running.
     expect(s.manager.list().map((record) => record.id).sort()).toEqual([id, once.json.id].sort());
     expect(s.manager.queue(id).prompts.map((entry) => entry.promptId)).toEqual(["waits"]);
-    expect(s.store.get(id)?.status).toBe("running");
+    expect(s.store.get(id)).toMatchObject({ status: "running", model: undefined });
     expect(promptsOf(s.store, id).map((prompt) => prompt.id)).toEqual(["first"]);
     // A revoked device: refused alike. A second phone keeps the listener up.
     await pairedPhone(s, "Second");

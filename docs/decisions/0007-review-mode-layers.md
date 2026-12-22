@@ -128,7 +128,7 @@ These add to the Decision above; they are RULEs unless marked otherwise.
 
 1. Every session gets its vendor mode before any prompt. packages/backends/src/claude.ts,
    createClaudeBackend: after session/new or session/load, and before the backend is handed
-   back, setSessionMode(record.mode), with VENDOR_MODE_FOR (packages/backends/src/acp-client.ts):
+   back, setSessionMode(record.mode), with CLAUDE_HARNESS.modes (packages/backends/src/claude.ts):
    review to `plan`, fix and interactive to `default`. AcpClientBackend.setSessionMode fails
    closed: it throws when the mode was not in the session/new or session/load response, when
    session/set_mode is refused, or when a current_mode_update naming another mode arrives while
@@ -163,7 +163,7 @@ These add to the Decision above; they are RULEs unless marked otherwise.
      mode `settings.env` and `managedSettings`. See "Interactive and fix sessions ask first" below.
 3. When the vendor leaves the mode monad set. acp-client.ts, handleUpdate: once a set_mode has
    succeeded, a current_mode_update outside monad's own set_mode that names a mode
-   vendorModeAllowed refuses (anything but VENDOR_MODE_FOR, or `plan` in an interactive session)
+   vendorModeAllowed refuses (anything but the mode monad sets, or `plan` in an interactive session)
    goes to SessionManager.restoreVendorMode (packages/engine/src/session.ts), even when the
    store could not append that update. That sets the mode again on the live backend, tolerating
    a late report of the mode being left (`leavingVendorModeId`), and, if that backend is still
@@ -197,7 +197,8 @@ These add to the Decision above; they are RULEs unless marked otherwise.
    session is closed. An in-place switch that fails does the same only when that backend is still the
    session's live one; when something else stopped, replaced or is closing it while the set_mode ran
    (monad answering a vendor switch, a close, a shutdown), the switch still fails with its error but
-   logs no reason and stops nothing.
+   logs no reason and stops nothing. A vendor process that had ended before the switch is asked for no
+   mode: the switch is stored, and the next message starts a vendor in it.
 
 ### ExitPlanMode on 0.117.1
 
@@ -456,6 +457,11 @@ always). Two things of the project's still count:
   cannot be read stops the session, and the message names it and nothing in it. Not a pull request's
   rules, which could keep a file from its reviewer.
 
+The adapter itself also reads that file, in every session and whatever `settingSources` says. MEASURED:
+`availableModels` there decides which models the session is offered, so monad keeps a list for each
+session (record 0014), and `model`, `effortLevel`, `modelOverrides` and `env` there changed neither the model
+nor the effort that was asked for.
+
 What it costs:
 
 - The project's skills, agents, commands and MCP servers, and whatever else its settings files say, are
@@ -598,11 +604,11 @@ index there, so the same fields are compared; not measured. A difference that is
 more.
 
 monad works the commands out by itself, by the run itself with a runner that starts nothing
-(`plannedCommands`), so the question cannot name another command than the run would. Right before the
-run starts a program it makes that text again and starts it only when a yes was for exactly that text
-(`onlyShown`, `SessionManager.checksRun`). Each yes is used up by its run, and gone at the end of
-the turn. What does not match does not start, and the result names it. A call that never asked, by
-whoever has the mount's token, therefore starts nothing either.
+(`plannedCommands`), so the question cannot name another command than the run would. Right before the run
+starts a program it makes that text again and starts it only when a yes was for exactly that text
+(`onlyShown`, `SessionManager.checksRun`). Each yes is used up by its run, and gone at the end of the
+turn and as the session is closed. What does not match does not start, and the result names it. A call
+that never asked, by whoever has the mount's token, therefore starts nothing either.
 
 How each reaches the policy, and what it does there:
 
@@ -686,7 +692,8 @@ at every block, passes over white space and characters that show nothing, and ta
 
 What needed no refusal: `/add-dir`, `/permissions`, `/hooks`, `/login`, `/logout` and `/memory` are "not
 available in this environment"; `!command` and `# note` reach the model as words; `/model` and `/effort`
-hold for the conversation; `/agents` only prints; `/clear` is refused by the adapter; a command of the
+hold for the conversation, but where a model was chosen for the session monad sets that one again (record 0014, "What
+the vendor gets"); `/agents` only prints; `/clear` is refused by the adapter; a command of the
 user's own with shell text ends with a message.
 
 What it costs:

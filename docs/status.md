@@ -3,9 +3,12 @@
 Updated 2026-12-22: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
 every open question and answer it. Phone and computer now prove themselves to each other, on the computer's side: the
-app cannot pair with this monadd before it does its part. The phone's general screens, the one for questions among
-them, are in this source tree, and were used on simulators. The R1 brief and the app's brief are the plans; this file
-is where the work stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
+app cannot pair with this monadd before it does its part. monadd says which programs can do the work and how each
+stands, which the app does not show yet, and lets a phone change the model or effort of a session. In an interactive
+and a fix session Claude Code asks monad before every command, change of a file and foreign tool. The phone's
+general screens, the one for questions among them, are in this source tree, and were used on simulators. The R1 brief
+and the app's brief are the plans; this file is where the work stands: what landed, the numbers, open blockers, and
+every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
 
 # The phone app
@@ -23,9 +26,241 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a phone and a computer have not answered a question together yet |
-| Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract is merged (PR #68). The computer's side is built on `app/proof-daemon` and not merged yet: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
-| 5 | | not started: model changes, usage and file changes need host support |
+| Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract (PR #68) and the computer's side (PR #71) are merged: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
+| Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
+| The choice of the harness, and another model in a session | `app/harness-options` | both are built on the computer's side (PR #75): see below. The app's side is not in the source tree |
+| 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## The choice of the harness: the computer's side
+
+Built 2026-12-22 on `app/harness-options`, from `b7d764f`. The phone is to let a person choose what does the work: Claude
+Code or monad's own loop, and Codex later. monadd now has one table of these programs, refuses whatever has no row in it,
+and tells a phone how each one stands and what to do where one is not ready. Decision record 0016 has what a harness is,
+what a row needs before it may be offered, and why.
+
+### Gates
+
+Measured on the development Mac, one test file at a time, beside other work.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 428 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/protocol`, `packages/backends`, `apps/cli` and `apps/daemon` but `e2e`, on Bun 1.3.10 and on 1.3.14 | on each 1,782 pass, 3 skip, 0 fail (86 files) |
+| the same with `packages/engine`, after the change of the model below: every test file of the five packages but `e2e`, on 1.3.10 and on 1.3.14 | on each 2,571 pass, 13 skip, 0 fail (138 files), measured after the fixes of the review |
+| 17 mutations of the guards (a detail for the phone, an unknown word as ready, a program that outlives monadd, a hosted model behind the local server, and so on) | 16 caught at first; for the other one, a hung program that outlives monadd, the test was made harder, and catches it |
+
+`e2e` is left out because it runs on a real login. `packages/engine` did not change for the list.
+
+### What landed
+
+- The table (`packages/backends/src/harness.ts`) with Claude Code's row and the loop's; the factory names each kind of
+  backend and refuses the rest. The modes and option names of the vendor moved out of the ACP client into the row.
+- The question for the sign-in state, `auth/status` of the pinned adapter, in a process of its own.
+- `GET /app/v1/machine` with `harness`, `hint`, `version` and the state `not_installed`, under the capability `harness-v1`;
+  monad's own loop is in the list without a model too, and its model server on this computer is looked at. The models of
+  a provider that cannot run are one entry, which names the provider; the computer's list has their names and the reason.
+- `GET /v1/harness` on the master listener and `monad harness`, with the paths and addresses that a phone's list leaves
+  out.
+- `packages/protocol/src/machine-examples.json`: whole answers for the tests of both sides. No test of the app reads them
+  yet.
+
+### What a user of monad will notice
+
+- `monad harness`, and that it prints the command that signs Claude Code in when nobody is signed in.
+- While a phone is paired and asks, monadd starts Claude Code for about a second, at most every five minutes, or every 30
+  seconds while it is not signed in, not there or does not start. It asks no model, and leaves no program behind.
+
+### Limits that remain
+
+- The real Claude Code was asked with a home folder of the tests' own only, signed in with a made-up key or not at all. How
+  it answers with a real subscription login was not tried.
+- The test against the real program needs Node.js and does not run on Windows. Nothing of this has run on GitHub's
+  machines yet, on Linux or on Windows.
+- The app does not read the new fields. It shows an entry as before, and takes one that is not ready as one that cannot be
+  chosen; that was read in its code and not tried.
+- Codex, permission modes, and finding model servers are pull requests of their own.
+
+## Another model or effort in a session: the computer's side
+
+Built 2026-12-22 on `app/harness-options`, after the list. A phone can change the model or the effort of a session that is
+there, on the harness and the provider that it has. Decision record 0014, "Another model or effort in a session", has the
+rules, and record 0011 what it means for monad's own loop.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 433 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file but `e2e`, on both Bun versions | in the table above |
+| 21 mutations (another provider's models offered, a turn that takes a model chosen after it began, a refused message behind the queue, an effort that stays in the vendor, and so on) | 20 caught at first; for the other one, outputs that stay shortened for a larger model, a test was added, and catches it |
+| two readers who had not built it, over both parts | 10 findings, two of them the same one, all settled: a test for each that was not about the text alone. 6 more mutations, of the first look, the efforts, the lists, a model that cannot run and a second monadd, all caught |
+
+### What landed
+
+- `GET` and `PUT /app/v1/sessions/:id/options` under the capability `options-v1`, with the limit of ten changes a minute,
+  the audit, and the refusal `too_many_changes`.
+- `SessionManager.setOptions` and the event `options_changed`. A turn keeps the model with which it began. A message that
+  waits runs with what holds as it starts.
+- What a session can change to is what its own vendor said, because a repository's Claude settings can leave models out.
+- A phone's message whose model the vendor refuses goes back to the front of the queue, with an error that says so, and is
+  sent once another model is chosen.
+- Claude Code gets an effort back that monad set, when the session has none any more. The pinned adapter would carry it over
+  to the next model.
+- monad's own loop runs each turn on the model that the session's id names then, with the whole conversation.
+
+### Limits that remain
+
+- The pinned Claude Code changed its model against a fake server on this computer only. No model of a vendor was asked, and
+  whether a plan has a model shows only when a message runs.
+- A model that Claude Code offers nowhere any more stays in the list for a new session until the next chat starts. Until
+  then a start or a message with it is refused with its reason.
+- Where the owner puts another address for a provider in `providers.json`, a session of the loop sends its whole
+  conversation there from the next change of its model or restart of monadd on. Nothing warns of it (record 0011).
+- The efforts of a model are known only after it ran here once, so a phone cannot offer them before.
+- After a refused model, a restart of monadd or a cancel, choosing another one does not send the message that waits: a new
+  message does, as for every held queue. In fix mode that is always so.
+- A prompt from the command line whose model is refused fails there, and is typed again. It does not wait.
+- There is no command at the computer that changes the model. The app's screen for it has not talked to this monadd.
+- The app does not know the event `options_changed` yet, and shows a line for an event that it does not know.
+- A monad from before this cannot attach to a session that has the new event.
+- Nothing of this has run on Linux or on Windows yet.
+
+### Together with "Claude asks before it acts"
+
+`fix/claude-asks-first`, the next part, was merged into `app/harness-options` on 2026-12-22. What the join decided:
+
+- A session whose model or effort was changed asks before it acts as before, in the same vendor process and in one that
+  starts again on the other model. The pinned Claude Code makes the same calls on three models in a test, against rules
+  and a hook of the user's that allow everything.
+- A model chosen while the mode is being switched is kept at once. Whether it sends a message that waits is decided when
+  the switch has ended, because the mode can still go back.
+- A switch of the mode no longer fails because the vendor process had died before it.
+- A message for which the vendor is opened again, because `CLAUDE.md` became a link, runs on the model that held as it
+  started.
+- A phone's start that is wrong in more than one way hears of its mode first, then of its model or effort, then of a
+  command that monad does not send, then of its folder.
+- The question for the sign-in state starts no hook, plugin, MCP server or key helper of the user's or a folder's.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 447 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages` and `apps` but `e2e`, Bun 1.3.10 | 3,439 pass, 17 skip, 0 fail (189 files) |
+| every test file that either side or the join changed, and the others of `packages/backends`, Bun 1.3.14 | 1,296 pass, 3 skip, 0 fail (63 files) |
+| 7 mutations of what the join added, and of the settings that the new test with the real program stands on | all caught in the end; for one, the model of a vendor that is opened again, and for the review, the test was made harder first |
+
+Found beside it, and as it was before the join: after `/model` typed to Claude the next message, sent at once, runs on the
+typed model although another one was chosen for the session, and a typed `/effort` holds although monad shows another. A
+review on Haiku runs on Sonnet, by Claude Code's own rule for its plan mode. Record 0014 has all three.
+
+### What the readers of the join found
+
+Two readers who had not built it went over the joined branch. Six findings, two of them the same one, all settled on
+2026-12-22:
+
+- **A session that was closed while its vendor process started still sent its message.** That is the case after the idle
+  end, a restart of monadd or the vendor's death, and where the vendor is opened again for a link in place of `CLAUDE.md`.
+  In fix mode the message changed files after the close had been answered, in an interactive session it left a question
+  that nobody could answer, and the vendor process stayed until monadd ended. It is older than this branch, and this file
+  called it a leaked process and no more. Now the close ends such a start and waits for it, at most 10 seconds, and the
+  message is not sent: its turn ends with an error, before the `closed` in the log.
+- A repository that is not trusted could put model names of its own on the phone's list for starts. Now its sessions only
+  teach the efforts of models that are on it.
+- A model of the loop that cannot run went to the phone by whatever stood behind the provider's name, a key too. Such a
+  name was then counted and not shown, which was not enough (below).
+- Records 0011 and 0016 said that a phone never sees an address or a path. The error of a failed turn shows it either.
+- No test held the last kill of the look at the sign-in state. One does now.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 449 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages` and `apps` but `e2e`, Bun 1.3.10 | 3,480 pass, 17 skip, 0 fail (191 files) |
+| every test file that these fixes changed, and those around them, Bun 1.3.14 | 409 pass, 0 fail (20 files) |
+| 29 mutations of the fixes | 27 caught at first; for the others, a vendor that had started in the very moment of the close and one on its way out, tests were added, and catch them |
+
+Left as it was: when another monadd closes a session, this one's vendor process of that session runs on until its idle end
+(30 minutes) or the end of monadd. It gets no message any more.
+
+### What the last reader found
+
+A third reader attacked those fixes. Six findings, settled on 2026-12-22, each wrong behavior with a test that was red
+before:
+
+- **A key typed as the name of a model still reached the phone,** for a model that can run always, and for one that
+  cannot unless it began with `sk-`. Now the phone gets no name of a model that cannot run, only its provider, and one
+  that can run is not offered when its name looks like a key. The computer is told so without the key.
+- **A start that outlasted the 10 seconds of a close harmed the session that was opened after it:** it wrote errors into
+  its log, set its status and took back its yes to the checks, and a second close from before closed it. Found with it: a
+  switch of the mode that came late put the old mode back, a yes to the checks outlived the close, and a turn of monad's
+  own loop that took longer than its 3 seconds wrote into the next log. A close is now one for all who ask, and what is
+  left of a closed session leaves the log, the status, the mode and the allowed checks of the next alone.
+- A git that hangs made such a start with each vendor: a session that is not trusted asks git before its vendor starts,
+  and nothing ended that wait. The close does now.
+- A stranger's folder could teach the phone's list that a model has no effort, and each start of a chat with one was then
+  refused. It was then to teach only efforts that are there, and since the next reader (below) it teaches nothing.
+- Record 0014 said more than is true of a close, of a message without `waits` and of `waits` itself. It has the
+  exceptions, and that an app reads the mode and the hold beside it.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 449 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages` and `apps` that touches these fixes, but `e2e`, Bun 1.3.14 | 1,664 pass, 11 skip, 0 fail (96 files) |
+| the test files that they changed, Bun 1.3.10 | 228 pass, 2 skip, 0 fail (9 files) |
+| 34 mutations of the fixes | 34 caught |
+
+What was left is settled, or in the list of the next part.
+
+### What the fourth reader found
+
+A fourth reader attacked these fixes too. Three paths were left on which something that began before a close acted on the
+session that was opened after it, and each reader had found one more. So the cause was settled on 2026-12-22, and not only
+the three: whatever waits belongs to one opening of a session, and asks whether that one is over before it goes on
+(decision record 0014, "After its own close"). Each has a test that is red without it:
+
+- **A switch of the mode that came late** stored its mode for the session that was open by then and ended its vendor. One
+  that had not ended at the close left the new mode behind, fix too, although it was told that it had failed.
+- **A phone's start that outlasted its close** closed the session that the computer had opened again.
+- **A question about the checks that monad still put together** at the close, and what the old vendor said, stood behind
+  `closed` or in the next log. `closed` is the last word of a close now, and a turn that has not ended gets its end
+  before it.
+- Found beside them: the same for the first edit in fix mode, which waits for its branch, for a run of the checks, which
+  took a yes of the next session, for a review, which went on in it, and for a cancel.
+- **A key as the name of a model, or of a destination, reached the phone in the list of mixed destinations.** The list of
+  models for a session did not know `csk-`, nor a configured key that begins like no other.
+- The `git show` before a switch to fix had no time limit. It has 10 seconds, and then nothing has changed.
+- A stranger's folder taught the efforts of a model, and a chat's start with another one was refused. Only the person's
+  own copies teach them now.
+
+500 random rounds of one session that is closed and opened again, with starts, turns and switches that end late, are a
+test now (`packages/engine/test/session-openings.test.ts`, about two seconds). A round is the same for the same number. The
+code from before fails in the first one, and 6,000 other rounds passed once.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 453 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/engine`, `packages/backends`, `apps/daemon` and `apps/cli` but `e2e`, Bun 1.3.14 | 2,433 pass, 13 skip, 0 fail (142 files) |
+| 46 mutations of the fixes | all caught in the end; for three, tests were added first, and one more, a check that nothing could reach, was taken out |
+| another reader who had not built it, over these fixes | no path left on which a closed session changes the next one, also in 53,000 random rounds of its own. Its small findings are settled, with a test each where the code was wrong: a configured key that was encoded in the mixed list, an edit in the log without its answer, a review that asked once more after its close, a cancel that told of it late, sentences in the records |
+
+Left as they were:
+
+- A key that nobody configured is known by how the keys of some vendors begin. Another vendor's, one of 32 hex digits and
+  no more, a password without a prefix or a login without `://` is still taken for a model's name, if the model can run.
+- A session that the computer starts with such a name has it in its summary and its options, which a phone reads.
+- After the phone closed a session, a window at the computer that still shows it can write to it and so open it again, but
+  hears nothing of what follows until it attaches anew. When the vendor's cancel itself fails, a session that was asked
+  something between two turns stays "waiting". Both are older than these fixes, and the second is read, not tried.
+- A git that hangs stays until it ends by itself, and each start of a session that is not trusted waits for the same
+  answer until its own close.
+- The mark that a session is over is in one monadd. That another monadd closed it, this one sees by the store's record, as
+  before.
+- Not checked: Windows, two real monadds, the app.
 
 ## A Bun that one request cannot hang (2026-12-22)
 
@@ -222,7 +457,7 @@ Measured on the development Mac, one test file at a time, beside other work.
   with the app's change.
 - The key file is made with a hard link; a state directory on a file system without them was not tried.
 - What part 2 of the agreement with the app's side has (whole lines on a card, what a question came before, the hold and
-  release of a queue, the harness and permission modes) is a pull request of its own.
+  release of a queue, permission modes) is a pull request of its own. The harness is above.
 
 ## Milestone 4: questions from anywhere
 
@@ -1122,7 +1357,7 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
 - The host supports pairing, ordinary session reading and writing, permission questions, and the opt-in
   [mixed workflow](mixed-sessions.md#paired-app). The screens for milestone 5 use demo fixtures.
   Simulator coverage does not establish live host or provider compatibility.
-- It speaks the routes of decision record 0014 and those of milestone 5, which do not exist in monadd yet.
+- It speaks the routes of decision record 0014 and those of milestone 5, of which monadd has the options of a session.
   Nothing here has talked to a real monadd: next is a question that a phone and a computer answer together.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.
 
@@ -2482,8 +2717,9 @@ Below the merge bar (bar B), reproduced and not fixed here:
 
 Also open, found while fixing:
 
-- Closing a session while its vendor is still starting leaves that vendor running until monadd
-  exits. A drop during a pending start can still attach the backend when the start finishes (no
+- Closing a session while its vendor is still starting left that vendor running until monadd
+  exited, and sent it the message that waited for it. Fixed 2026-12-22 (above, "What the readers of
+  the join found"). A drop during a pending start can still attach the backend when the start finishes (no
   current caller seems to reach it). A start aborted by a shutdown logs "ACP connection closed"
   rather than naming the shutdown. A follow-up on the engine's session lifecycle.
 - The `Workflow` tool is disallowed on the vendor's own description of its worktree isolation, not
@@ -2768,12 +3004,12 @@ Each is written up in decision record 0009 or 0007, "Re-verified 2026-12-13".
   start, so a symbolic link retargeted later by the same user could point a trusted record into a
   worktree.
 - **A request of unknown kind in fix mode is forwarded to a human**, who may approve it.
-- **Found in the session manager's close path and not fixed here.** Each needs two commands on
-  one session at the same moment and costs a leaked vendor process or a log line, not a
-  permission. Closing a session while its first vendor process is still starting leaves that
-  process running, and two closes at once log "closed" twice (both are on `main` too). A mode
-  switch that reopens the vendor session while a close is in flight starts a process the close
-  then forgets (new with the reopen added in this unit).
+- **Found in the session manager's close path and not fixed here.** Two closes at once logged
+  "closed" twice, which cost a log line; they are one close since 2026-12-22. This list also had a close while a vendor
+  process starts, and one while a switch of the mode opens the vendor session again, as costing a
+  leaked process and "not a permission". That was wrong for a message that waited for such a
+  process: it was sent after the close, and in fix mode its edits were allowed. All of it was fixed
+  2026-12-22 (above, "What the readers of the join found").
 - Smaller ones, each in the Unit 1 working notes: an update the store cannot append is lost from
   the log (the mode switch it reports is still answered); the provisioning hint prints the vendor
   root unquoted; running `bun test` from inside `packages/backends` leaves two
