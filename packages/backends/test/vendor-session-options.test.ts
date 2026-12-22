@@ -487,10 +487,10 @@ describe("the project's own rules", () => {
     const [cwd, original] = [tempDir("monad-vendor-options-"), tempDir("monad-vendor-options-")];
     put(cwd, "settings.json", JSON.stringify({ permissions: { deny: ["Read(/a)"] } }));
     put(original, "settings.json", JSON.stringify({ permissions: { deny: ["Read(not committed)"] } }));
-    put(original, "settings.local.json", JSON.stringify({ permissions: { deny: ["Read(b)"], ask: ["Bash(c)"] } }));
+    put(original, "settings.local.json", JSON.stringify({ permissions: { deny: ["Read(b)"], ask: ["Bash(c)", "Read(d)"] } }));
     const copy = { mode: "interactive", trust: "untrusted", fromPhone: true } as const;
-    const [first, second] = ["not committed", "b"].map((name) => [`Read(${name})`, `Read(/${asTheVendorWrites(original)}/**/${name})`]) as [string[], string[]];
-    expect(await open(cwd, copy, original)).toEqual({ deny: ["Read(/a)", ...first, ...second, ...DENIES], ask: ["Bash(c)"] });
+    const [first, second, third] = ["not committed", "b", "d"].map((name) => [`Read(${name})`, `Read(/${asTheVendorWrites(original)}/**/${name})`]) as [string[], string[], string[]];
+    expect(await open(cwd, copy, original)).toEqual({ deny: ["Read(/a)", ...first, ...second, ...DENIES], ask: ["Bash(c)", ...third] });
   });
 
   test("no session starts when they cannot be read", async () => {
