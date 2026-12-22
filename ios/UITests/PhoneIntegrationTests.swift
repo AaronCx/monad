@@ -195,7 +195,7 @@ final class PhoneIntegrationTests: XCTestCase {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
         }
         field.typeText(value)
-        XCTAssertEqual(field.value as? String, value)
+        XCTAssert(field.waitForValue(value), "it says \(String(describing: field.value))")
     }
 
     private func preview(_ instruction: String, hosted: Bool = false, sharing: Bool = false) {
@@ -261,7 +261,21 @@ final class PhoneIntegrationTests: XCTestCase {
         }
         let field = app.descendants(matching: .any).matching(identifier: "mixed.role").firstMatch
         field.typeText("er")
-        XCTAssertEqual(field.value as? String, "drafter")
+        XCTAssert(field.waitForValue("drafter"), "it says \(String(describing: field.value))")
+    }
+
+    func testScrollingLeavesTheKeyboardAndTheFocus() {
+        startMixed()
+        choose("destination", "synthetic-local · demo-local")
+        type("draft", into: "role")
+        let form = app.descendants(matching: .any).matching(identifier: "mixed.form").firstMatch
+        let from = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -40)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertFalse(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "the keyboard went away by itself")
+        // Without another tap.
+        let field = app.descendants(matching: .any).matching(identifier: "mixed.role").firstMatch
+        field.typeText("er")
+        XCTAssert(field.waitForValue("drafter"), "it says \(String(describing: field.value))")
     }
 
     func testARefusalStandsAtTheButtonAndASwipeKeepsTheText() {

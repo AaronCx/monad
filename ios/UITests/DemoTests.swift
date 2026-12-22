@@ -28,6 +28,17 @@ extension XCUIApplication {
     }
 }
 
+@MainActor
+extension XCUIElement {
+    /// What was typed can stand in the field a moment after the last key.
+    func waitForValue(_ text: String) -> Bool { waits(NSPredicate(format: "value == %@", text)) }
+    func waitForValue(containing text: String) -> Bool { waits(NSPredicate(format: "value CONTAINS %@", text)) }
+
+    private func waits(_ condition: NSPredicate) -> Bool {
+        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: condition, object: self)], timeout: 10) == .completed
+    }
+}
+
 /// The app as a person uses it, on the computers of the demo, which are not there.
 @MainActor
 final class DemoTests: XCTestCase {
