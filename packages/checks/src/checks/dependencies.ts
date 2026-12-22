@@ -2,7 +2,7 @@ import { copyFile, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrustLevel } from "../config/loader";
-import { runCommand } from "../exec";
+import { type CommandRunner, runCommand } from "../exec";
 import type { ChangedFile, CheckResult, DependencyCheckConfig } from "../types";
 
 /** The lockfiles an audit reads, whichever the project has. */
@@ -190,8 +190,9 @@ export async function checkDependencies(
   files: ChangedFile[],
   config: DependencyCheckConfig,
 ): Promise<CheckResult> {
-  const context = config as DependencyCheckConfig & { cwd?: string; trust?: TrustLevel };
+  const context = config as DependencyCheckConfig & { cwd?: string; trust?: TrustLevel; run?: CommandRunner };
   const cwd = context.cwd ?? process.cwd();
+  const run = context.run ?? runCommand;
   const issues: Array<{ message: string; severity: string; file?: string }> = [];
 
   const changedPaths = files.map((f) => f.path);
@@ -239,7 +240,7 @@ export async function checkDependencies(
     // one means a caller that did not think about trust.
     const inputs =
       context.trust === "trusted" ? undefined : await mkdtemp(join(tmpdir(), "monad-audit-inputs-"));
-    const auditDir = inputs ?? cwd;
+    const where = inputs === undefined ? { cwd } : { cwd: inputs, place: "a copy of its lockfile and package.json files" };
     /** Why an auditor never started, for the issue that says no audit ran. */
     const unstarted: string[] = [];
 
@@ -253,14 +254,14 @@ export async function checkDependencies(
       // bun's findings away and re-ran npm with a parser that can't read bun's
       // (or, on a bun-only repo, npm's) schema. Fall back to npm audit only when
       // bun produced no JSON at all (older bun / not installed).
-      const bunAudit = await runCommand(["bun", "audit", "--json"], { cwd: auditDir });
+      const bunAudit = await run(["bun", "audit", "--json"], where);
       if (bunAudit.notStarted !== undefined) {
         unstarted.push(`bun could not start: ${bunAudit.notStarted}`);
       }
       if (printedJson(bunAudit.stdout)) {
         auditFindings = parseBunAuditJson(bunAudit.stdout);
       } else {
-        const npmAudit = await runCommand(["npm", "audit", "--json"], { cwd: auditDir });
+        const npmAudit = await run(["npm", "audit", "--json"], where);
         if (npmAudit.notStarted !== undefined) {
           unstarted.push(`npm could not start: ${npmAudit.notStarted}`);
         }

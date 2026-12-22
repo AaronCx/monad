@@ -479,10 +479,11 @@ server) is refused. `projectId` absent or null is a plain chat in a new empty fo
 session is untrusted). `backend` must be one the machine offers: `claude-acp`, or `native:<provider>/<model>` for
 each model `providers.json` names and that could run (record 0016), never with a base URL, so a phone never names an
 address. `mode` is `interactive`, or `fix` together with `ownCopy` in a registered folder; anything else is
-`mode_refused`. A model or effort that the backend is known not to offer is refused before anything is made
+`mode_refused`. A model or effort that the backend is known not to offer is refused next, before anything is made
 (`model_unavailable`, `effort_unavailable`); for a chat with Claude that is known by what it said it offers. What it
 never said, and what is chosen in a registered folder, whose settings decide too, is checked with the same codes when
-its vendor starts (below). The start is safe to repeat: `app_starts`
+its vendor starts (below). A first message that monad does not send (`command_refused`, "A message" below) comes after
+these and before the folder is looked at. The start is safe to repeat: `app_starts`
 keeps, by device and first message id, the session it made and the SHA-256 of the body; the same body again gives
 that session (and sends its first message, which never runs twice), another body under the same id is
 `prompt_id_reused`, and a start that failed gives its refusal again. Ten at once wait for the first.
@@ -517,7 +518,9 @@ and the device as `_meta["monad.sh/device"]`; the vendor gets neither. Table `ap
 SHA-256 of its text and what became of it, in the transaction of the prompt's append or of the queue's insert, so a
 repeat never runs twice, also after a restart: it answers `started`, `queued` or `withdrawn`, and another text under
 the same id is `prompt_id_reused`. A repeat of an id the session has is answered also where the phone may no longer
-write; a new one needs `writable`.
+write; a new one needs `writable`. A message to Claude that begins with a command which acts without a question, as
+`/plugin` and `/config` do, is `command_refused` (400), and nothing of it is kept (decision record 0007, "Messages that act
+without a question"). The first message of a new session gets that before a folder is made.
 
 **The queue.** A message during a turn waits in table `prompt_queue`, at most 20 per session (`queue_full`). When a
 turn ends with `end_turn` and nobody cancelled it, the oldest message starts in the same step, so a message that
@@ -542,8 +545,9 @@ and a repeat of its id answers `withdrawn`.
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
 says every change of a queue at once, as `queue` with `{sessionId, held, prompts: [{id, queuedAt}]}`, also for every
 queue that has messages when a stream opens, so a phone sees a held queue there and asks for the texts; the stream
-of a log shows a message only once it starts, as its prompt. A close takes every waiting message back. The ACP path
-does not queue: a second prompt during a turn is refused as before.
+of a log shows a message only once it starts, as its prompt. A close takes every waiting message back. A message that
+waited since before monadd knew `command_refused` is taken back at its turn, with an error in the log, and the queue goes
+on. The ACP path does not queue: a second prompt during a turn is refused as before.
 
 **Reading signature records.** A paired client that sees `queue-signatures-v1` in the machine's capabilities
 can request `GET /app/v1/sessions/:id/queue?signatures=true`. This returns the same fields, oldest first, with
@@ -580,7 +584,7 @@ list of models), which sends nothing when it did not: the model shown is the one
 no longer offers fails that turn with its reason. Within a turn the vendor can still switch; the next prompt sets it
 back. What the vendor offers is kept in `backend_catalog`, twice, because the settings of a folder decide too:
 `availableModels` in a repository's `.claude/settings.json` leaves out every other model there, in each of monad's
-modes. Under the session's id it is what this session can change to. Under the backend's id it is the machine's list of
+modes. The adapter reads that by itself, though no session loads the file (record 0007, "What a project brings"). Under the session's id it is what this session can change to. Under the backend's id it is the machine's list of
 Claude's models for a start in any folder (`backends[].models`, the efforts of each model the vendor named while it
 was current). A chat, whose folder has no settings, replaces that list. Any other session only adds to it, so a
 repository takes no model from the others; a model that is gone for good leaves the list with the next chat. A start in
@@ -617,7 +621,12 @@ the file anew, so one that the owner has changed there since holds from then on 
   already. An effort that monad set in that process is given back with the vendor's value `default`, because the pinned
   adapter would carry it over to the next model. Measured against the pinned Claude Code with a model server of the
   test's own: the next request names the new model and no effort of the old one. The loop's next model gets the whole
-  conversation, because each turn is built from the log (record 0011).
+  conversation, because each turn is built from the log (record 0011). A person can also type `/model` or `/effort`
+  to Claude. MEASURED: the adapter tells of the other model a moment after that turn, so a message sent at once still
+  runs on what was typed, and from the next one on monad sets the chosen model again. Of a typed effort it tells
+  nothing: the messages after it ran on it, and no client shows that.
+- *What stays as it was.* A change of the model starts no vendor process and takes no setting back: Claude asks monad
+  before it acts as before (record 0007), in the same process, and in one that starts again with the other model.
 - *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts: Claude
   Code does not take the value of the option. That message never reached the vendor, so a phone's message is not lost.
   An error event says the vendor's reason and what to do, with `"refused":"model"` or `"effort"`, and in the same
@@ -734,10 +743,12 @@ newest questions out, without saying so; one that is left out gets no nonce eith
 question when it opens.
 
 **The card** is a JSON text, and that text, byte for byte, is what the phone shows and what an answer is about.
-`questionCard` (`apps/daemon/src/app/card.ts`) makes it from the request, the session's folder and where the files of the
+`questionCard` (`packages/engine/src/question-card.ts`) makes it from the request, the session's folder and where the files of the
 call are on the disk, and of nothing else, so the same question gives the same text for as long as its files are where
 they were. It is made once, when somebody first reads the question, and kept with it until it is settled, or until a yes
-finds a file somewhere else (below), so a phone that lists again and again costs no more than the sending. Its fields are those the phone
+finds a file somewhere else (below), so a phone that lists again and again costs no more than the sending. `monad run`,
+`attach` and `exec` print the same card under the title of a question since 2026-12-22, and still take a yes there when
+the card says that something is missing. Its fields are those the phone
 knows, no other, because the phone allows nothing on a card that has a field it cannot show:
 
 | Field | What |
@@ -745,7 +756,7 @@ knows, no other, because the phone allows nothing on a card that has a field it 
 | `title`, `kind` | the agent's own; after the title, as JSON, any argument that has no other place (`Bash {"run_in_background":true}`, `Edit a.ts {"replace_all":true}`), and the server of an MCP tool that is not monad's own, with where it comes from (`{"mcpServer":{"name":"tracker","source":"project"}}`), because a repository can name its server as it likes. In the title too: where a file really is that is somewhere else than its path says (`Write NOTES.md -> /home/a/.zshrc`) |
 | `tool` | the tool's name, where every field that names it agrees (`permissionToolNameTrusted`); without one the card lacks "which tool asks" |
 | `command` | the command of a shell call; the plan of a plan approval; for any other call without a change, its arguments as JSON |
-| `folder` | the session's folder, as `asked -> real` when a link stands in its place, because it can lead to another project by then; a yes looks at it again. Not where a command runs: a `cd` of an earlier one can have left Claude's shell somewhere else (section "What this does not protect against") |
+| `folder` | the session's folder, as `asked -> real` when a link stands in its place, because it can lead to another project by then; a yes looks at it again. Claude's commands start in it, whatever an earlier `cd` did. With ", or a git worktree of it" after it where Claude may be in a worktree: a helper agent, and any call once the session entered one or started a workflow |
 | `reason` | what the agent says it is for, and any text of the call that is not on the card yet |
 | `changes` | the diffs of the call, or, for monad's own file tools, the change that their arguments describe |
 | `paths` | the places it names |
@@ -806,7 +817,8 @@ holds the choice, the SHA-256 of the card and the note. In this order, in one st
 6. The choice: not on the card, or an id that names two: 400 `choice_unknown`. Of a kind "always": 403
    `always_refused`. A yes to a card that is cut or lacks something, or a kind monad does not know: 403
    `needs_computer`. A note with a yes: 400 `invalid_request`. A note that cannot become a message, because 20 wait
-   (409 `queue_full`) or the session is being closed (409 `session_closed`): the whole answer is refused. A yes when a
+   (409 `queue_full`), the session is being closed (409 `session_closed`) or its words are a command that monad does not
+   send (400 `command_refused`): the whole answer is refused. A yes when a
    file of the card is somewhere else by now: 409 `card_changed`, and the next list has the new card. A no counts then too.
 7. The audit (`question_answered`: device, session, question, its number in the log, choice, kind, the card's hash),
    then the policy. An answer that changed nothing is in the audit too (`answer_refused`, with why). Those refused in
@@ -1863,10 +1875,11 @@ solve" there.
 - **What the agent says about itself.** A card shows the request as the agent sent it. A title or a reason can mislead,
   and a command can do more than it seems to; the command, the change and the arguments are what runs. A write that
   replaces a file is shown as the agent sends it, which for Claude is the new text without the old.
-- **Where a command runs.** `folder` is the session's folder. Claude's shell stays where its last `cd` left it, and its
-  request does not say where that is, so `rm -rf ./*` can be about another folder than the one on the card. The
-  computer's own prompt says nothing of it either. The same goes for a session that was started through a link which
-  leads somewhere else since: its new cards name the new place, and Claude's process still stands in the old one.
+- **Where a command runs.** `folder` is the session's folder, and since 2026-12-22 each command of Claude's starts there
+  (decision record 0007). In a git worktree that Claude made it does not, and its request does not say so, so the card
+  names both: the folder "or a git worktree of it", from then on also when the session is back. The computer's own
+  prompt shows the same card, with this folder and this note. A session that was started through a link which leads somewhere else since: its new cards name
+  the new place, and Claude's process still stands in the old one.
 - **What is looked up on the disk, and when.** The changes and places of a call are; a path inside a command or among the
   arguments of an MCP tool is not. A yes is checked against the disk as it is given. Whoever can change the folder in the
   moment between that and the agent's write can still move the file; monad's own loop looks once more before it writes,
@@ -1882,7 +1895,11 @@ solve" there.
   unlocked can do with it whatever needs no approval: read every session, search, write to interactive ones, cancel and
   close. He answers no question, starts nothing and does not write to a fix session (D4). `monad device revoke` ends it.
 - **A registered folder is the person's own code.** A session a phone starts directly in it is trusted, as `monad run`
-  there would be: the vendor loads the folder's own settings, hooks and `.mcp.json`. A copy and a chat are untrusted.
+  there would be. But since 2026-12-22 the vendor loads the user's settings only there, as in every session (decision
+  record 0007), and nothing of the project's but its deny and ask rules. A session of the computer's in that folder
+  also has the project's `CLAUDE.md` and rules, when it is interactive, and the user's MCP servers of the scope `user`. Which session a phone started is what `app_starts` says, so
+  this holds for older ones too, from their next start on. The cost: no `CLAUDE.md`, rules, skills, agents or commands
+  of the project's in these sessions, and no MCP server but monad's own, the user's included (decision record 0009).
   A phone can send messages to such interactive sessions without an approval, and they then run only what needs no
   question (D4).
 - **A paired phone reads everything** (milestone 3a): every session whole, what was said, every command with its output,

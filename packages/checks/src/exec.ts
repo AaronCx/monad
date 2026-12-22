@@ -20,11 +20,16 @@ export interface RunResult {
 export interface RunOptions {
   /** The directory it runs in. */
   cwd: string;
+  /** What `cwd` is, in words, where it is a directory made for this one run. */
+  place?: string;
   /** Kill it after this many milliseconds. Without one it may run for ever. */
   timeoutMs?: number;
   /** Its whole environment. Without one it gets this process's. */
   env?: Record<string, string>;
 }
+
+/** How a check starts a program: runCommand, or what whoever runs the checks put in its place (shown.ts). */
+export type CommandRunner = (argv: readonly string[], options: RunOptions) => Promise<RunResult>;
 
 /** Output kept per stream, as every check has kept since M2. */
 const MAX_BUFFER = 10 * 1024 * 1024;
@@ -146,7 +151,7 @@ function envValue(name: string): string | undefined {
   return Object.entries(process.env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
 }
 
-function realPath(path: string): string | undefined {
+export function realPath(path: string): string | undefined {
   try {
     return realpathSync.native(path);
   } catch {
@@ -193,7 +198,7 @@ function plainAbsolute(path: string): boolean {
  * upper- then lower-cased (the engine's foldLoosely, which this package cannot
  * import: the engine imports it).
  */
-function fold(path: string): string {
+export function fold(path: string): string {
   return Array.from(path.normalize("NFD").replace(/\p{Default_Ignorable_Code_Point}/gu, ""), (char) =>
     char.toLowerCase().toUpperCase().toLowerCase(),
   )
@@ -363,12 +368,18 @@ const SHIM_REASON =
 
 /**
  * Whether `found` on PATH, whose real path is `real`, is a version manager's
- * shim. A shim picks the program it starts from files in the current directory
+ * shim, or a link to one. A shim picks the program it starts from files in the current directory
  * and above it, which for a tool is the worktree, so the pull request would
  * choose it.
  */
 function versionManagerShim(found: string, real: string): boolean {
-  return basename(dirname(found)).toLowerCase() === "shims" || VERSION_MANAGER.test(basename(real));
+  return [found, real].some((path) => basename(dirname(path)).toLowerCase() === "shims") || VERSION_MANAGER.test(basename(real));
+}
+
+/** Whether what runCommand starts for `program` is such a shim. */
+export function isShim(program: string, { cwd, env }: RunOptions): boolean {
+  const found = Bun.which(program, { cwd, PATH: env === undefined ? envValue("PATH") : env.PATH });
+  return found !== null && versionManagerShim(found, realPath(found) ?? found);
 }
 
 const BUN_NAME = /^bunx?(-[\w.-]+)?(\.exe)?$/i;

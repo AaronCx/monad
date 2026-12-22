@@ -4,11 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { methods } from "@agentclientprotocol/sdk";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import { type DaemonInfo, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, QueueSchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, type TestDaemon, waitFor } from "./helpers.ts";
+import { bootDaemon, connectClient, initialize, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * Writing against a real monadd (decision record 0014, milestone 3b): src/main.ts under bun with a MONAD_HOME of
@@ -48,6 +49,8 @@ interface Logged {
   value?: string;
   model?: string;
   text?: string;
+  /** What monad told the vendor as it opened the session. */
+  options?: { options: { settingSources?: string[]; strictMcpConfig?: boolean; additionalDirectories?: string[] } };
 }
 
 function vendorCalls(): Logged[] {
@@ -207,6 +210,24 @@ describe("writing to a real monadd", () => {
       ["session/prompt", undefined, "opus"],
     ]);
     watcher.close();
+  });
+
+  test("a session the phone started is given no instructions of the project's, also once it wakes; one of the computer's in that folder is", async () => {
+    const opened = () =>
+      vendorCalls().flatMap(({ method, options }) => {
+        const { settingSources, strictMcpConfig, additionalDirectories } = options?.options ?? {};
+        return options ? [[method, settingSources, strictMcpConfig, additionalDirectories]] : [];
+      });
+    // The session of the test before this one, new and woken.
+    expect(opened()).toEqual([
+      ["session/new", ["user"], true, undefined],
+      ["session/load", ["user"], true, undefined],
+    ]);
+    const computer = connectClient(daemon, "computer");
+    await initialize(computer);
+    await computer.connection.agent.request(methods.agent.session.new, { cwd: folder, mcpServers: [] });
+    expect(opened()[2]).toEqual(["session/new", ["user"], undefined, ["."]]);
+    computer.connection.close();
   });
 
   test("a crash in a turn with a queue: idle at the next start, one event, the queue held; repeats run nothing", async () => {

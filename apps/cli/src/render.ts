@@ -26,16 +26,21 @@ type BufferedItem =
   | { type: "update"; params: SessionNotification }
   | { type: "error"; params: MonadErrorNotification };
 
+const codeOf = (char: string): string => `\\u{${char.codePointAt(0)?.toString(16)}}`;
+
 /**
- * Text monad did not write itself, safe to print: control characters (all but line ends and tab) and the
- * characters that reverse text come out as \u{..}. Otherwise a command or a path could redraw the very
- * question a human is answering about it.
+ * Text monad did not write itself, safe to print: control characters (all but line ends and tab) come out as \u{..},
+ * and so does every character that shows nothing, every blank but the plain space, and every character that turns the
+ * text around. Otherwise a command or a path could redraw the very question a human is answering about it, or look like
+ * another one.
  */
 export function displayText(text: string): string {
-  return text.replace(
-    /(?![\n\t]|\r\n)[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu,
-    (char) => `\\u{${char.charCodeAt(0).toString(16)}}`,
-  );
+  return text.replace(/(?![\n\t ]|\r\n)[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, codeOf);
+}
+
+/** displayText for what an agent writes to be read: characters that show nothing, and blanks of other widths, belong to many languages and emoji. */
+export function displayProse(text: string): string {
+  return text.replace(/(?![\n\t]|\r\n)[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, codeOf);
 }
 
 /** displayText for what is one item on the screen: its further lines are indented, so none passes for its own. */
@@ -45,7 +50,7 @@ export function displayLine(text: string): string {
 
 function contentText(block: ContentBlock): string {
   if (block.type === "text") {
-    return displayText(block.text);
+    return displayProse(block.text);
   }
   return `[${block.type}]`;
 }
@@ -55,6 +60,27 @@ function contentText(block: ContentBlock): string {
  * drops an update of a kind it does not know, as a newer monadd can send.
  */
 const REPLAY_SILENCE_MS = 2000;
+
+/** Settles once the last text printed has left the process, or never will: a pipe takes no more while its reader is slow. */
+let printed = Promise.resolve();
+
+function print(text: string): void {
+  if (text !== "") {
+    printed = new Promise((resolve) => {
+      process.stdout.write(text, () => resolve());
+    });
+  }
+}
+
+/**
+ * Ends the program once what was printed here has left it: at process.exit bun drops what still waits for the reader of
+ * a pipe, which is the end of a long answer. A reader that is gone is not waited for.
+ */
+export async function exitPrinted(code: number): Promise<never> {
+  process.stdout.once("error", () => process.exit(code));
+  await printed;
+  process.exit(code);
+}
 
 export class Renderer {
   /** Settles once the replay is on the screen, or at beginLive without one. */
@@ -106,9 +132,23 @@ export class Renderer {
    */
   beginLive(expectedReplay: number): void {
     this.expectedReplay = expectedReplay;
+    this.maybePrintDivider();
+    this.flush();
+    this.watchReplay();
+  }
+
+  /**
+   * While a question is on the screen, updates wait: another agent of the
+   * session can go on, and below the real choices its text could show others.
+   */
+  hold(): void {
+    this.buffer ??= [];
+  }
+
+  /** Prints what waited, and from now on whatever comes. */
+  flush(): void {
     const buffered = this.buffer ?? [];
     this.buffer = undefined;
-    this.maybePrintDivider();
     for (const item of buffered) {
       if (item.type === "update") {
         this.renderUpdate(item.params);
@@ -116,7 +156,6 @@ export class Renderer {
         this.renderError(item.params);
       }
     }
-    this.watchReplay();
   }
 
   /** A permission question waits for the end of the replay, so a replay that stays short has to end too. */
@@ -133,7 +172,7 @@ export class Renderer {
   /** Terminates any open streamed line so the next write starts clean. */
   ensureLine(): void {
     if (this.openStream !== null) {
-      process.stdout.write("\n");
+      print("\n");
       this.openStream = null;
     }
   }
@@ -147,7 +186,7 @@ export class Renderer {
 
   line(text: string): void {
     this.ensureLine();
-    process.stdout.write(`${text}\n`);
+    print(`${text}\n`);
   }
 
   dim(text: string): string {
@@ -165,7 +204,7 @@ export class Renderer {
     this.dividerPrinted = true;
     if (this.divider) {
       this.ensureLine();
-      process.stdout.write("--- live ---\n");
+      print("--- live ---\n");
     }
     this.wentLive();
   }
@@ -190,17 +229,17 @@ export class Renderer {
         if (replay) {
           if (this.openStream !== "agent") {
             this.ensureLine();
-            process.stdout.write(`${prefix}${this.agentLabel}: `);
+            print(`${prefix}${this.agentLabel}: `);
             this.openStream = "agent";
           }
-          process.stdout.write(text);
+          print(text);
           return;
         }
         if (this.openStream !== "agent") {
           this.ensureLine();
           this.openStream = "agent";
         }
-        process.stdout.write(text);
+        print(text);
         return;
       }
       case "agent_thought_chunk": {
@@ -210,20 +249,20 @@ export class Renderer {
         const text = contentText(update.content);
         if (this.openStream !== "thought") {
           this.ensureLine();
-          process.stdout.write(this.dim(`${replay ? "[replay] " : ""}[thought] `));
+          print(this.dim(`${replay ? "[replay] " : ""}[thought] `));
           this.openStream = "thought";
         }
-        process.stdout.write(this.dim(text));
+        print(this.dim(text));
         return;
       }
       case "user_message_chunk": {
         this.ensureLine();
         const text = contentText(update.content);
         if (replay) {
-          process.stdout.write(`${prefix}${this.dim(`you: ${text}`)}\n`);
+          print(`${prefix}${this.dim(`you: ${text}`)}\n`);
         } else {
           // Another attached client prompted this session.
-          process.stdout.write(`${this.dim(`user: ${text}`)}\n`);
+          print(`${this.dim(`user: ${text}`)}\n`);
         }
         return;
       }
@@ -231,14 +270,14 @@ export class Renderer {
         this.ensureLine();
         const title = update.title ?? update.toolCallId;
         const status = update.status ?? "pending";
-        process.stdout.write(`${prefix}${this.dim(`tool: ${displayLine(title)} (${status})`)}\n`);
+        print(`${prefix}${this.dim(`tool: ${displayLine(title)} (${status})`)}\n`);
         return;
       }
       case "tool_call_update": {
         this.ensureLine();
         const label = update.title ?? update.toolCallId;
         const status = update.status ?? "in_progress";
-        process.stdout.write(`${prefix}${this.dim(`tool: ${displayLine(label)} (${status})`)}\n`);
+        print(`${prefix}${this.dim(`tool: ${displayLine(label)} (${status})`)}\n`);
         return;
       }
       default:
@@ -251,6 +290,6 @@ export class Renderer {
   private renderError(params: MonadErrorNotification): void {
     this.ensureLine();
     const prefix = this.inReplay() ? this.dim("[replay] ") : "";
-    process.stdout.write(`${prefix}error: ${displayLine(params.message)}\n`);
+    print(`${prefix}error: ${displayLine(params.message)}\n`);
   }
 }

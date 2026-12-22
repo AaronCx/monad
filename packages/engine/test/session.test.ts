@@ -477,7 +477,7 @@ describe("a vendor mode the session does not allow", () => {
       }
     }
     const switchFailed =
-      "switching to fix failed, so the session's vendor process was stopped: vendor refused";
+      "switching to fix failed, so the session's vendor process was stopped and it stays in interactive mode: vendor refused";
     const cases = [
       { label: "the reason is written", failing: false, rejects: "vendor refused", logged: [switchFailed] },
       { label: "the reason cannot be written", failing: true, rejects: "database or disk is full", logged: [] },
@@ -507,9 +507,94 @@ describe("a vendor mode the session does not allow", () => {
       const switched = await manager.setMode(record.id, "fix").catch((error: Error) => error.message);
       expect([label, switched, await turn]).toEqual([label, rejects, "ACP connection closed"]);
       expect([label, backend.closed, manager.activeBackends()]).toEqual([label, true, []]);
+      // Whoever was told that it failed must not have the next message change files unasked.
+      expect([label, manager.get(record.id)?.mode]).toEqual([label, "interactive"]);
       const messages = errorPayloads(store.replay(record.id)).map((payload) => payload.message);
       expect([label, messages]).toEqual([label, [...logged, "ACP connection closed"]]);
     }
+  });
+
+  test("a message goes to a vendor session that was opened again, when the one before no longer has the right options", async () => {
+    const opened: Array<ModalBackend & { stale?: boolean }> = [];
+    const asked: string[] = [];
+    const manager = new SessionManager({
+      store: openStore(),
+      createBackend: (_record, hooks) => {
+        const backend: (typeof opened)[number] = new ModalBackend(hooks);
+        const needsReopenFor = (mode: string) => {
+          asked.push(mode);
+          return backend.stale === true;
+        };
+        opened.push(Object.assign(backend, { needsReopenFor }));
+        return backend;
+      },
+    });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const say = async (to: number) => {
+      const turn = manager.prompt(id, makePrompt(id));
+      while (!opened[to]?.pendingTurns.length) {
+        await Bun.sleep(1);
+      }
+      opened[to].pendingTurns.pop()?.resolve({ stopReason: "end_turn" });
+      await turn;
+    };
+    await say(0);
+    await say(0);
+    Object.assign(opened[0] as ModalBackend, { stale: true });
+    await say(1);
+    expect([opened.map(({ closed }) => closed), asked]).toEqual([[true, false], ["interactive", "interactive", "interactive"]]);
+  });
+
+  test("a second switch of the mode is refused while one runs, and when that one fails the mode is the one from before", async () => {
+    const held = deferred<string | undefined>();
+    class HeldBackend extends ModalBackend {
+      override async setSessionMode(mode: string): Promise<string | undefined> {
+        this.modesSet.push(mode);
+        return await held.promise;
+      }
+    }
+    let backend: HeldBackend | undefined;
+    const manager = new SessionManager({
+      store: openStore(),
+      createBackend: (_record, hooks) => {
+        backend = new HeldBackend(hooks);
+        return backend;
+      },
+    });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const fix = manager.setMode(id, "fix").catch((error: Error) => error.message);
+    while (backend?.modesSet.length === 0) {
+      await Bun.sleep(1);
+    }
+    const second = await manager.setMode(id, "review").catch((error: Error) => error.message);
+    held.reject(new Error("vendor refused"));
+    expect(second).toBe(`cannot switch session ${id} to review while another switch of its mode is running: try again when that one has ended`);
+    expect([await fix, manager.get(id)?.mode, backend?.modesSet]).toEqual(["vendor refused", "interactive", ["fix"]]);
+    // It holds up no later one.
+    expect((await manager.setMode(id, "review")).mode).toBe("review");
+  });
+
+  test("a message in the moment of a switch to fix finds no session that is in fix mode while its vendor is not", async () => {
+    const opened: Array<{ mode: string; backend: ModalBackend }> = [];
+    const manager = new SessionManager({
+      store: openStore(),
+      createBackend: ({ mode }, hooks) => {
+        const backend = new ModalBackend(hooks);
+        opened.push({ mode, backend });
+        return backend;
+      },
+    });
+    const { id } = manager.createRecord({ cwd: "/tmp/repo", mode: "review", trust: "trusted" });
+    const switched = manager.setMode(id, "fix");
+    const turn = manager.prompt(id, makePrompt(id));
+    await switched;
+    expect(opened.map(({ mode, backend }) => backend.modesSet.at(-1) ?? mode)).toEqual(["fix"]);
+    expect(manager.get(id)?.mode).toBe("fix");
+    while (opened[0]?.backend.pendingTurns.length === 0) {
+      await Bun.sleep(1);
+    }
+    opened[0]?.backend.pendingTurns[0]?.resolve({ stopReason: "end_turn" });
+    await turn;
   });
 
   test("a stop while a mode switch and monad's own set_mode both run is logged once, by whichever stopped the backend", async () => {
@@ -538,7 +623,7 @@ describe("a vendor mode the session does not allow", () => {
         await super.close();
       }
     }
-    const switchFailed = "switching to fix failed, so the session's vendor process was stopped: vendor refused";
+    const switchFailed = "switching to fix failed, so the session's vendor process was stopped and it stays in review mode: vendor refused";
     const restoreFailed = `the vendor switched this session to its "default" mode, which monad's review mode does not allow, and setting its mode again failed, so the session's vendor process was stopped: vendor refused`;
     // heldModes[0] is monad setting review's mode again, heldModes[1] the
     // switch to fix. One is refused; settleOther settles the other afterwards.

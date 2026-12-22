@@ -4,6 +4,7 @@ import {
   client,
   type InitializeResponse,
   methods,
+  type PermissionOption,
   PROTOCOL_VERSION,
   RequestError,
   type RequestPermissionRequest,
@@ -11,17 +12,20 @@ import {
 } from "@agentclientprotocol/sdk";
 import { claudeAgentSearchRoots, resolveClaudeAgentBin } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
-import { PROMPT_IN_FLIGHT_ERROR_CODE } from "@aaroncx/engine";
+import { PROMPT_IN_FLIGHT_ERROR_CODE, questionCard } from "@aaroncx/engine";
 import {
+  COMMANDS_META_KEY,
   ERROR_NOTIFICATION_METHOD,
   MonadErrorNotificationSchema,
+  NOBODY_TO_ASK_META_KEY,
+  type QuestionCard,
   QUESTION_KEY_META_KEY,
   QUESTION_SETTLED_METHOD,
   type QuestionSettledNotification,
   QuestionSettledNotificationSchema,
 } from "@aaroncx/protocol";
 import type { DaemonHandle } from "./daemon.ts";
-import { displayLine, type Renderer } from "./render.ts";
+import { displayLine, displayText, type Renderer } from "./render.ts";
 
 /** The SDK's RequestError.authRequired() code (vendor login missing). */
 const AUTH_REQUIRED_CODE = -32000;
@@ -158,10 +162,14 @@ type InputState = "idle" | "turn" | "permission";
 
 /** How long a question that was withdrawn waits to hear who settled it: the two come on different streams. */
 const WHO_SETTLED_IT_MS = 1500;
-/** A key pressed this soon after a question went away was meant for that one, never for the next. */
+/** A key that arrives this soon after a question came up was typed before anybody can have read it. */
 const STRAY_KEY_MS = 700;
+/** Ctrl-C and Ctrl-D: at a question they cancel the turn, not only the question. */
+const stops = (pressed: string): boolean => pressed.includes("\x03") || pressed.includes("\x04");
 /** How many questions are remembered, those that wait aside, to say when an answer came too late. */
 const ASKED_KEPT = 50;
+/** What run and attach exit with when something did not run because nobody could answer. */
+const UNANSWERED_EXIT_CODE = 4;
 
 /** A question this terminal was asked. */
 interface AskedHere {
@@ -183,6 +191,69 @@ function settledWords({ by, optionId, message }: QuestionSettledNotification, pa
   return by === "computer" ? "cancelled on this computer" : who ? `cancelled ${who}` : `no longer asked: ${displayLine(message ?? "nobody answered")}`;
 }
 
+/** What can push the rest of a question out of the window without a letter: this many empty lines, or spaces. */
+const EMPTY_LINES = /\n(?:[^\S\n]*\n){3,}/g;
+const SPACES = /[^\S\n]{40,}/g;
+
+/**
+ * Somebody else's text as rows of the screen: the first behind `lead`, every other behind `    <sign> `, also where a
+ * line is wider than the window and goes on, so that no text of an agent or a file can pass for a line of monad's.
+ */
+function rowsOf(lead: string, value: string, width: number, sign = "|"): string[] {
+  const text = displayText(value)
+    .replaceAll("\t", "    ")
+    .replace(EMPTY_LINES, (run) => `\n[${run.split("\n").length - 2} empty lines]\n`)
+    .replace(SPACES, (run) => `[${run.length} spaces]`);
+  const rows: string[] = [];
+  let row = lead;
+  let left = width - lead.length;
+  const next = () => {
+    rows.push(row);
+    row = `    ${sign} `;
+    left = width - row.length;
+  };
+  for (const char of text) {
+    // How wide a character is differs between terminals, but none takes more than two places.
+    const wide = char >= " " && char <= "~" ? 1 : 2;
+    if (char === "\n") {
+      next();
+      continue;
+    }
+    if (wide > left) {
+      next();
+    }
+    row += char;
+    left -= wide;
+  }
+  return [...rows, row];
+}
+
+/** A question as rows of a window: all that the phone's card shows of it (decision record 0014), and the choices. */
+function questionRows(card: QuestionCard, options: PermissionOption[], also: string, { width, height }: { width: number; height: number }): string[] {
+  const { title, tool, command, folder, reason, changes = [], paths = [], missing } = card;
+  const rows = (lead: string, value: string | undefined, sign?: string) => (value === undefined ? [] : rowsOf(lead, value, width, sign));
+  const asked = rows("permission requested: ", title + also);
+  const about = [
+    ...(command === title ? [] : rows("    | ", command)),
+    ...changes.flatMap((change) => [...rows("  ", change.path), ...rows("    - ", change.old, "-"), ...rows("    + ", change.new, "+")]),
+    ...paths.filter((path) => !changes.some((change) => change.path === path)).flatMap((path) => rows("  ", path)),
+  ];
+  const question = [
+    ...asked,
+    ...about,
+    ...rows("  tool: ", tool),
+    ...rows("  folder: ", folder),
+    ...rows("  reason: ", reason),
+    ...rows("  not shown here: ", missing),
+  ];
+  const choices = options.flatMap(({ name, kind }, index) => rows(`  [${index + 1}] `, `${name} (${kind})`));
+  // One more for the line that says which keys there are, and two for a key that came too soon (readChoice).
+  if (question.length + choices.length + 3 > height) {
+    question.push(`  ${question.length} lines above, more than the window shows. They begin with`, ...asked.slice(0, 1), ...about.slice(0, 1));
+  }
+  return [...question, ...choices];
+}
+
 /**
  * Owns stdin for run and attach: lines are prompts, and while a permission
  * request is pending one keypress (TTY) or one line (piped stdin) picks an
@@ -190,13 +261,16 @@ function settledWords({ by, optionId, message }: QuestionSettledNotification, pa
  */
 export class InteractiveSession implements PermissionPrompter {
   private readonly renderer: Renderer;
+  /** The session's, which a question is about. */
+  private readonly folder: string;
   private rl?: readline.Interface;
   private state: InputState = "idle";
   /** Whether a turn sent from here runs. A question can outlive it: the state after one follows from this, not from before it. */
   private turnRuns = false;
   /** The turn ended while a question was on the screen: the prompt comes after the last one. */
   private promptDue = false;
-  private permissionResolve?: (choice: string) => void;
+  /** Takes the line that answers; undefined when stdin ended before one came. */
+  private permissionResolve?: (choice: string | undefined) => void;
   private session?: AcpSession;
   private sessionId?: string;
   private closing = false;
@@ -212,16 +286,26 @@ export class InteractiveSession implements PermissionPrompter {
   private permissionsWaiting = 0;
   /** The questions asked here, by key: those that wait, and the last ones that were answered. */
   private readonly asked = new Map<string, AskedHere>();
-  /** Until when a key belongs to a question that just went away. */
-  private strayUntil = 0;
+  /** What was asked and cancelled here because nobody could answer. */
+  private readonly unanswered: string[] = [];
 
-  constructor(renderer: Renderer) {
+  constructor(renderer: Renderer, folder: string) {
     this.renderer = renderer;
+    this.folder = folder;
   }
 
   bind(session: AcpSession, sessionId: string): void {
     this.session = session;
     this.sessionId = sessionId;
+  }
+
+  /** Cancels the turn that runs in the session. Without a session of monadd's, as in `monad exec`, the program does. */
+  private async cancelTurn(): Promise<void> {
+    if (this.session && this.sessionId) {
+      await this.session.connection.agent.notify(methods.agent.session.cancel, { sessionId: this.sessionId }).catch(() => {});
+    } else {
+      process.emit("SIGINT", "SIGINT");
+    }
   }
 
   /** Sends one prompt turn and renders its outcome. Returns the stopReason. */
@@ -251,13 +335,11 @@ export class InteractiveSession implements PermissionPrompter {
     });
     this.rl = rl;
     rl.on("SIGINT", () => {
-      if (this.state === "turn" && this.session && this.sessionId) {
-        void this.session.connection.agent.notify(methods.agent.session.cancel, {
-          sessionId: this.sessionId,
-        });
-        return;
-      }
-      rl.close();
+      if (this.state === "turn") {
+        void this.cancelTurn();
+      } else if (this.state === "idle") {
+        rl.close();
+      } // A question takes the key itself (readChoice).
     });
     // attach can bring a held question, and the prompt would clear the line that says which keys answer it.
     if (this.permissionsWaiting === 0) {
@@ -300,12 +382,34 @@ export class InteractiveSession implements PermissionPrompter {
         // stdin ended while a permission question was open: cancel it so the
         // turn can finish instead of hanging. closing also short-circuits any
         // question still queued behind it.
-        this.permissionResolve?.("q");
+        this.permissionResolve?.(undefined);
         // Drain the in-flight turn (piped stdin hits EOF right after the
         // last line) before tearing the connection down.
         void Promise.resolve(currentTurn).finally(() => resolve());
       });
     });
+  }
+
+  /**
+   * What run and attach exit with after a turn that did not fail: 0, or a code of its own when something did not
+   * run because nobody could answer. A script hears that on stderr too, in one line.
+   */
+  exitCode(): number {
+    if (this.unanswered.length === 0) {
+      return 0;
+    }
+    console.error(
+      `monad: nobody could answer, so this did not run: ${this.unanswered.join("; ")}. Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${this.sessionId} --mode fix).`,
+    );
+    return UNANSWERED_EXIT_CODE;
+  }
+
+  /** Cancels a question because nobody can answer it, and remembers what it was about. */
+  private nobodyToAsk({ toolCall, _meta }: RequestPermissionRequest): RequestPermissionResponse {
+    const commands = _meta?.[COMMANDS_META_KEY];
+    const about = `${toolCall?.title ?? "a request without a title"}${typeof commands === "string" ? ` (${commands})` : ""}`;
+    this.unanswered.push(displayText(about).replace(/\s+/g, " "));
+    return { outcome: { outcome: "cancelled" }, _meta: { [NOBODY_TO_ASK_META_KEY]: true } };
   }
 
   /**
@@ -395,30 +499,34 @@ export class InteractiveSession implements PermissionPrompter {
     }
     if (this.closing) {
       // stdin is gone; nobody can answer, so do not hang the vendor's turn.
-      return { outcome: { outcome: "cancelled" } };
+      return this.nobodyToAsk(params);
     }
     this.renderer.ensureLine();
-    const title = params.toolCall?.title ?? "the agent requests permission";
+    const { card } = questionCard(params, this.folder);
     const queued = this.permissionsWaiting - 1;
     const also = queued > 0 ? ` (${queued} more waiting)` : "";
-    this.renderer.line(`permission requested: ${displayLine(title)}${also}`);
     const options = params.options;
-    options.forEach((option, index) => {
-      this.renderer.line(`  [${index + 1}] ${displayLine(option.name)} (${option.kind})`);
-    });
+    // Text in a pipe has no window, but a person at a terminal who sends it through another program has one, whose
+    // size stderr still knows.
+    const { columns, rows } = process.stdout.isTTY ? process.stdout : process.stderr;
+    const window = process.stdin.isTTY ? { width: Math.max(10, (columns || 80) - 1), height: rows || 24 } : { width: Number.POSITIVE_INFINITY, height: Number.POSITIVE_INFINITY };
+    for (const row of questionRows(card, options, also, window)) {
+      this.renderer.line(row);
+    }
     this.state = "permission";
+    this.renderer.hold();
+    const strayUntil = Date.now() + STRAY_KEY_MS;
     try {
       for (;;) {
-        const choice = await this.readChoice(options.length, question);
+        const choice = await this.readChoice(options.length, question, strayUntil);
         if (question.over !== undefined) {
           this.renderer.line(this.renderer.dim(question.over));
-          this.strayUntil = Date.now() + STRAY_KEY_MS;
           return { outcome: { outcome: "cancelled" } };
         }
-        if (choice === null) {
+        if (choice === null || choice === undefined) {
           question.answered = true;
           this.renderer.line(this.renderer.dim("cancelled"));
-          return { outcome: { outcome: "cancelled" } };
+          return choice === null ? { outcome: { outcome: "cancelled" } } : this.nobodyToAsk(params);
         }
         const option = options[choice];
         if (option) {
@@ -430,40 +538,68 @@ export class InteractiveSession implements PermissionPrompter {
       }
     } finally {
       this.state = this.turnRuns ? "turn" : "idle";
+      this.renderer.flush();
     }
   }
 
   /**
-   * Reads one option choice: a raw single keypress on a TTY, one line
-   * otherwise. Returns the zero-based option index, or null for cancel, also
-   * when the question goes away meanwhile (question.over says so).
+   * Begins a row, and takes a keypress out of readline's edit buffer, where it lands as well. readline then draws its
+   * line anew from as many rows further up as that has, which would be the question's.
    */
-  private async readChoice(optionCount: number, question: AskedHere): Promise<number | null> {
+  private clearTyped(): void {
+    process.stdout.write("\n".repeat(1 + (this.rl?.getCursorPos().rows ?? 0)));
+    this.rl?.write(null as unknown as string, { ctrl: true, name: "u" });
+  }
+
+  /**
+   * Reads one option choice: a raw single keypress on a TTY, one line
+   * otherwise. A key from before `strayUntil` answers nothing: the terminal
+   * keeps what was typed before the question, for the question before it or
+   * for what the agent wrote to look like one. Once the next key counts, that
+   * is said. Returns the zero-based option index, or null for cancel, also
+   * when the question goes away meanwhile (question.over says so). undefined
+   * when nobody can answer.
+   */
+  private async readChoice(optionCount: number, question: AskedHere, strayUntil: number): Promise<number | null | undefined> {
     const stdin = process.stdin;
     if (stdin.isTTY && typeof stdin.setRawMode === "function") {
-      process.stdout.write(`press 1-${optionCount}, or q to cancel: `);
+      const hint = `press 1-${optionCount}, or q to cancel: `;
+      process.stdout.write(hint);
       const key = await new Promise<string>((resolve) => {
         const wasRaw = stdin.isRaw === true;
+        let tooSoon: ReturnType<typeof setTimeout> | undefined;
         const done = (text: string) => {
+          clearTimeout(tooSoon);
           question.drop = undefined;
           stdin.off("data", onData);
           stdin.setRawMode(wasRaw);
           resolve(text);
         };
         const onData = (buffer: Buffer) => {
-          if (Date.now() >= this.strayUntil) {
-            done(buffer.toString("utf8"));
+          const pressed = buffer.toString("utf8");
+          // Whatever question they were meant for, these stop the agent.
+          if (Date.now() >= strayUntil || stops(pressed)) {
+            done(pressed);
+            return;
           }
+          tooSoon ??= setTimeout(() => {
+            this.clearTyped();
+            process.stdout.write(`\rtoo soon, press it again\n${hint}`);
+          }, strayUntil - Date.now());
         };
         stdin.setRawMode(true);
         stdin.resume();
         stdin.on("data", onData);
         question.drop = () => done("q");
       });
-      process.stdout.write("\n");
-      // The keypress also lands in readline's edit buffer; clear it.
-      this.rl?.write(null as unknown as string, { ctrl: true, name: "u" });
-      if (key === "q" || key === "Q" || key === "\x03" || key === "\x1b") {
+      this.clearTyped();
+      if (stops(key)) {
+        // Before the answer, so that the agent does not go on with a no and nobody at the keyboard.
+        this.asked.delete(String(question.params._meta?.[QUESTION_KEY_META_KEY])); // Nobody else settles it.
+        await this.cancelTurn();
+        return null;
+      }
+      if (key === "q" || key === "Q" || key === "\x1b") {
         return null;
       }
       const index = Number.parseInt(key, 10) - 1;
@@ -473,14 +609,17 @@ export class InteractiveSession implements PermissionPrompter {
       // Piped stdin with no line loop (run -p from a script): nobody can
       // answer, so cancel instead of hanging the turn.
       this.renderer.line("no interactive input available; cancelling the permission request");
-      return null;
+      return undefined;
     }
-    const line = await new Promise<string>((resolve) => {
+    const line = await new Promise<string | undefined>((resolve) => {
       this.permissionResolve = resolve;
       question.drop = () => resolve("q");
     });
     question.drop = undefined;
     this.permissionResolve = undefined;
+    if (line === undefined) {
+      return undefined;
+    }
     if (line === "q" || line === "Q" || line === "") {
       return null;
     }

@@ -1,20 +1,11 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult, TestCheckConfig } from "../types";
-import { runCommand } from "../exec";
+import { type CommandRunner, runCommand } from "../exec";
+import { readScripts } from "../manifest";
 import { isOnPath } from "./on-path";
 
 const DEFAULT_TIMEOUT_SECONDS = 600;
-
-function readScripts(cwd: string): Record<string, string> | undefined {
-  try {
-    const raw = readFileSync(join(cwd, "package.json"), "utf8");
-    const parsed = JSON.parse(raw) as { scripts?: Record<string, string> };
-    return parsed.scripts;
-  } catch {
-    return undefined;
-  }
-}
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "out", ".turbo"]);
 
@@ -113,7 +104,9 @@ export function parseTestCounts(output: string): { passed: number; failed: numbe
  * default).
  */
 export async function checkTest(config: TestCheckConfig): Promise<CheckResult> {
-  const cwd = (config as TestCheckConfig & { cwd?: string }).cwd ?? process.cwd();
+  const context = config as TestCheckConfig & { cwd?: string; run?: CommandRunner };
+  const cwd = context.cwd ?? process.cwd();
+  const run = context.run ?? runCommand;
   const timeoutSeconds = config.timeout ?? DEFAULT_TIMEOUT_SECONDS;
 
   let command: string;
@@ -137,7 +130,7 @@ export async function checkTest(config: TestCheckConfig): Promise<CheckResult> {
   }
 
   try {
-    const result = await runCommand(command.split(/\s+/), { cwd, timeoutMs: timeoutSeconds * 1000 });
+    const result = await run(command.split(/\s+/), { cwd, timeoutMs: timeoutSeconds * 1000 });
 
     if (result.notStarted !== undefined) {
       return {

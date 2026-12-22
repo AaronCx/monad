@@ -406,6 +406,13 @@ wrong on 0.70.0 already.
 
 ### The rule monad now applies
 
+(Since 2026-12-22 stricter: every session has `settingSources: ["user"]`, the user's own in their own
+folder too, because the project's settings there sent the conversation and the login elsewhere, started
+programs and opened files with no question. The function is now vendorMayLoadProjectInstructions, needs
+a session that no phone started, and gives the model the project's `CLAUDE.md` and rules and nothing
+else. The project's deny and ask rules are read by monad and still count. Decision 0007, "What a project
+brings". What follows is the rule as it was, and holds for every other session.)
+
 RULE packages/backends/src/claude.ts. vendorMayLoadProjectConfig(session) is true only for mode
 interactive, trust "trusted" and no pull request. vendorSessionMeta adds
 `settingSources: ["user"]` and `strictMcpConfig: true` to `_meta.claudeCode.options` for every
@@ -440,7 +447,7 @@ script itself listens on. In the untrusted review, and in the trusted review inc
 to fix mode, no hook ran, the stdio server was not started, and the http server received no
 request. The same run's control, a plain trusted session in a directory of its own holding the
 same kinds of files, did show all three: its hook fired, its stdio server was started, and its
-http server was called. The allow rule in the fixture's local settings was not exercised by the
+http server was called (since 2026-12-22 it loads none of them either). The allow rule in the fixture's local settings was not exercised by the
 acceptance; the probe result above stands for it.
 
 The cost, for every session that gets these options:
@@ -450,9 +457,12 @@ The cost, for every session that gets these options:
   rule in `.claude/settings.json` had not applied without the options either). Nothing else in
   those files was measured, and the adapter's own SettingsManager still reads both (see the
   residuals below).
-- The project's CLAUDE.md memory files are not loaded. READ only, not measured: the Agent SDK's
+- The project's CLAUDE.md memory files are not loaded. READ: the Agent SDK's
   documentation of `settingSources` says it "must include 'project' to load CLAUDE.md files"
-  (sdk.d.ts in @anthropic-ai/claude-agent-sdk 0.3.341).
+  (sdk.d.ts in @anthropic-ai/claude-agent-sdk 0.3.341). MEASURED 2026-12-22, by what the model was
+  sent: `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules` and the project's skills,
+  agents and commands were in it without these options and not with them; the user's own
+  `~/.claude/CLAUDE.md` and skills stayed.
 - strictMcpConfig also keeps out the user's own MCP servers and plugin MCP tools, not only the
   project's. MEASURED, probe S9f: the deferred tool count fell to 20, from 327 to 329 in runs
   without it, and the user servers' prompts left the command list while user skills stayed. READ:
@@ -460,6 +470,11 @@ The cost, for every session that gets these options:
   naming the project `.mcp.json`, user settings, plugins and agent frontmatter.
 - The user tier still applies, by design: the user's own hooks and allow rules keep working
   (REPORTED, Unit 1 verify; facts.md notes the user's Stop hook ran after the probe's turns).
+  Since 2026-12-22 much less of it: in an interactive and a fix session no hook runs and no allow rule
+  takes a question away, and in a review the user's hooks run but no allow rule counts (decision 0007).
+  No session loads a plugin. Before that, in an untrusted review a rule such as `Bash(npm test:*)` ran
+  the pull request's script, and a plugin with a language server could run code that the pull request
+  carries, both MEASURED. The user's deny and ask rules hold in every mode.
 
 ### Default trust for a session created without a trust level
 
@@ -545,7 +560,9 @@ reads back untrusted, does not make the user's own repository untrusted.
   decision. So the rule that every command goes to a human once `package.json` has been edited
   covers only the commands the vendor asks about. Confining the rest is a design decision, since
   the classification is the vendor's. (R1 Unit 2: still so. In an untrusted session the git among
-  them now runs no code from the worktree, see What git may run below.)
+  them now runs no code from the worktree, see What git may run below. Since 2026-12-22 closed for
+  fix and interactive sessions, where these commands ask as well, and as it was for a review;
+  decision 0007.)
 - Requests of unknown kind in fix mode go to a human, who may approve them. RULE policy.ts,
   decideFixPermission: a request with no kind, or one whose vendor name claims leave its kind
   unknown, is forwarded, never answered above what its own kind gets; with nobody attached it is
@@ -755,7 +772,8 @@ that the risky behaviour still happens without the option):
 
 RULE claude.ts, vendorSessionMeta: an untrusted session's vendor starts with
 `settings.includeGitInstructions: false` and `disallowedTools: ["Agent", "EnterWorktree",
-"Workflow"]`. Workflow is disallowed on the vendor's own description of its worktree isolation,
+"Workflow"]`. (Since 2026-12-22 every review does without these three, a trusted one too: decision 0007,
+"A review".) Workflow is disallowed on the vendor's own description of its worktree isolation,
 not on a measurement. The tests pass these options to the binary as flags; through the adapter
 they were measured by a reviewer, and CI checks them only at the `_meta` level.
 

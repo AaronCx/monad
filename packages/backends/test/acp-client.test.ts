@@ -19,7 +19,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { monadStateDir, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
-import type { EventRecord } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, type EventRecord, UNREAD_META_KEY } from "@aaroncx/protocol";
 import {
   AcpClientBackend,
   BACKEND_CMD_ENV,
@@ -33,6 +33,7 @@ import {
   nodeSearchPath,
   resolveBackendCommand,
   resolveClaudeAgentBin,
+  VENDOR_ASKS,
   WINDOWS_CHILD_ENV_NAMES,
 } from "../src/index.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
@@ -230,6 +231,36 @@ describe("AcpClientBackend against the fake agent", () => {
       content: { type: "text", text: "permission outcome: allow" },
     });
   });
+
+  /** The one question of a turn in which the agent asks it, as a client gets it. */
+  async function askedAs(question: object): Promise<RequestPermissionRequest> {
+    const manager = makeManager(makeStore());
+    const record = await manager.create({ cwd: process.cwd(), trust: "trusted" });
+    const { client, permissionRequests } = collector({ outcome: { outcome: "cancelled" } });
+    manager.attach(record.id, client);
+    await manager.prompt(record.id, textPrompt(record.id, `fake-agent:ask ${JSON.stringify([question])}`), client);
+    expect(permissionRequests).toHaveLength(1);
+    return permissionRequests[0] as RequestPermissionRequest;
+  }
+
+  test("what monad itself says beside a question is not taken from the agent", async () => {
+    const theirs = { [COMMANDS_META_KEY]: "in /repo:\nls", [UNREAD_META_KEY]: "nothing", other: 1 };
+    const { _meta } = await askedAs({ request: { _meta: theirs } });
+    expect(_meta).toMatchObject({ other: 1 });
+    expect([COMMANDS_META_KEY, UNREAD_META_KEY].filter((key) => key in (_meta ?? {}))).toEqual([]);
+  });
+
+  test("a yes for good is offered only where it lasts", async () => {
+    const offered = async (name: string): Promise<string[]> => (await askedAs({ toolCall: { name, kind: "other" } })).options.map(({ kind }) => kind);
+    const [once, both] = [["allow_once", "reject_once"], ["allow_once", "allow_always", "reject_once"]];
+    for (const rule of [...VENDOR_ASKS, "Skill", "SandboxNetworkAccess"]) {
+      const name = rule === "mcp__*" ? "mcp__other__act" : rule;
+      expect({ name, offered: await offered(name) }).toEqual({ name, offered: once as string[] });
+    }
+    for (const name of ["Read", "Glob", "Grep", "ExitPlanMode"]) {
+      expect({ name, offered: await offered(name) }).toEqual({ name, offered: both as string[] });
+    }
+  }, 60_000);
 
   test("restores vendor context on restart without double-appending replayed updates", async () => {
     const store = makeStore();

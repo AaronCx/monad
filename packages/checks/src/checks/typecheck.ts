@@ -1,22 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult, Finding, TypecheckCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
-import { resolveTool, runCommand } from "../exec";
+import { type CommandRunner, resolveTool, runCommand } from "../exec";
+import { readScripts } from "../manifest";
 import { isOnPath } from "./on-path";
 import { statusFromFindings } from "./status";
 
 const DEFAULT_TIMEOUT_SECONDS = 300;
-
-function readScripts(cwd: string): Record<string, string> | undefined {
-  try {
-    const raw = readFileSync(join(cwd, "package.json"), "utf8");
-    const parsed = JSON.parse(raw) as { scripts?: Record<string, string> };
-    return parsed.scripts;
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * The compiler options that write a file even under --noEmit, switched off. A
@@ -126,8 +117,9 @@ export function parseTscOutput(output: string): Finding[] {
  * can break a file the diff never touched.
  */
 export async function checkTypecheck(config: TypecheckCheckConfig): Promise<CheckResult> {
-  const context = config as TypecheckCheckConfig & { cwd?: string; trust?: TrustLevel };
+  const context = config as TypecheckCheckConfig & { cwd?: string; trust?: TrustLevel; run?: CommandRunner };
   const cwd = context.cwd ?? process.cwd();
+  const run = context.run ?? runCommand;
   // Default deny: an unset trust level is the untrusted one here, because the
   // only caller that omits it is one that did not think about it.
   const trust: TrustLevel = context.trust === "trusted" ? "trusted" : "untrusted";
@@ -169,7 +161,7 @@ export async function checkTypecheck(config: TypecheckCheckConfig): Promise<Chec
   }
 
   try {
-    const result = await runCommand(argv, { cwd, timeoutMs: timeoutSeconds * 1000, env });
+    const result = await run(argv, { cwd, timeoutMs: timeoutSeconds * 1000, env });
 
     if (result.notStarted !== undefined) {
       return {

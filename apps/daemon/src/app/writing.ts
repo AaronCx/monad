@@ -11,6 +11,7 @@ import {
   type ProjectRow,
   type Projects,
   type QueueEntry,
+  refusesCommand,
   type RunOptions,
   type SessionManager,
   SessionOptionError,
@@ -213,6 +214,10 @@ export class AppWriting {
     const refused = this.offerRefusal(body, chat);
     if (refused) {
       return no(refused);
+    }
+    // As the message itself would be, but before a folder and a session are made for it.
+    if (refusesCommand(body.backend, [{ type: "text", text: body.prompt.text }])) {
+      return no("command_refused");
     }
     let project: ProjectRow | undefined;
     if (!chat) {

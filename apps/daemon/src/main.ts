@@ -203,7 +203,7 @@ const manager = new SessionManager({
   createBackend: createBackendFactory({
     // MONAD_BACKEND_CMD (read per backend start) overrides the vendor command
     // for tests; CLAUDE_AGENT_LOGS makes the adapter log under $MONAD_HOME.
-    claude: createClaudeBackend({ logDir, checksMcp }),
+    claude: createClaudeBackend({ logDir, checksMcp, startedByPhone: (id) => store.writing.startedByPhone(id) }),
     native: createNativeBackend({
       scratchRoot,
       shellEnv: "minimal",

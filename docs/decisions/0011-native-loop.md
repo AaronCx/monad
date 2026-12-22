@@ -197,7 +197,9 @@ phone's list of models only goes empty.
 - The native `run_checks`, `list_checks` and `check_config` are recognized by the policy only when
   the record says the session is native, the request has no `_meta` and no legacy rule target, the
   kind is `other`, and the name is one of the three. A model-supplied tool name never produces a
-  request: an unknown name is an invalid call, answered without asking.
+  request: an unknown name is an invalid call, answered without asking. Since 2026-12-22 a recognized
+  `run_checks` that would start a command of the repository asks a person in an interactive session,
+  as a vendor's does (decision 0007).
 - A replay labels the agent's lines `agent:` for a native session and `claude:` for a vendor one.
 - `monad run --backend` checks the backend monadd names in its `session/new` answer, and stops before
   any prompt when it differs (an older monadd ignores the request and opens `claude-acp`).
@@ -207,7 +209,8 @@ phone's list of models only goes empty.
   native session does the same: the model gets `The permission request was cancelled; the call did
   not run.` (packages/backends/test/native/acp.test.ts, loop.test.ts). The CLI answers `cancelled`
   when the user presses q and when nobody can answer (piped input with no line loop, `monad exec`
-  off a terminal). This is parity, not a difference; it is recorded here because the design asked
+  off a terminal). Since 2026-12-22 it says which of the two it was, and for the second the model gets
+  `Nobody could answer the permission request, so it was cancelled; the call did not run.` This is parity, not a difference; it is recorded here because the design asked
   for the measurement.
 - The model is not told why a policy refused: it gets `Permission denied; the call did not run. Do
   not retry it unchanged.`, as a vendor model gets its own fixed text.
@@ -476,4 +479,4 @@ calibration request, and the checks tools in `monad exec`.
 Unit 5's scoreboard runs (scaffold size, malformed tool calls, the silence limit against real
 servers), a Unit 6 experiment changes the prompt, the tools, reasoning (an experiment that turns
 thinking on must carry reasoning with its provider signatures through `history.ts`) or project
-instructions (gated on `vendorMayLoadProjectConfig`, with a verify pass), or a new provider is added.
+instructions (gated on `vendorMayLoadProjectInstructions`, with a verify pass), or a new provider is added.

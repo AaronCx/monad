@@ -147,7 +147,8 @@
  *                  pid, the folder and the names of the environment's
  *                  variables at the start: the daemon
  *                  tests read which vendor process saw what, also in a
- *                  session folder that is a git repository.
+ *                  session folder that is a git repository, and which
+ *                  options a session was opened with.
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -874,7 +875,7 @@ const app = agent({ name: "fake-agent" })
       sessionUpdate: "available_commands_update",
       availableCommands: [{ name: "compact", description: "Compact the conversation" }],
     });
-    log({ method: "session/new", sessionId });
+    log({ method: "session/new", sessionId, options: ctx.params._meta?.claudeCode });
     return { sessionId, ...sessionModes(modeIdsBySession.get(sessionId) ?? []), ...configOptions(sessionId) };
   })
   .onRequest(methods.agent.session.load, async (ctx) => {
@@ -901,7 +902,7 @@ const app = agent({ name: "fake-agent" })
     });
     // A new process restores the transcript, not the model: the vendor's own default comes back.
     configBySession.delete(sessionId);
-    log({ method: "session/load", sessionId });
+    log({ method: "session/load", sessionId, options: ctx.params._meta?.claudeCode });
     return { ...sessionModes(modeIdsBySession.get(sessionId) ?? []), ...configOptions(sessionId) };
   })
   .onRequest(methods.agent.session.setConfigOption, async (ctx) => {

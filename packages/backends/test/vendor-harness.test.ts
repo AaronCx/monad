@@ -72,7 +72,7 @@ function start(more: Record<string, string> = {}, cwd = "cwd"): Promise<AcpClien
     env: { ...env, PATH: process.env.PATH, ANTHROPIC_API_KEY: "test-key-for-a-loopback-api", ...more },
     stderr: "ignore",
     monadSessionId: "s",
-    sessionMeta: vendorSessionMeta({ mode: "interactive", trust: "untrusted", pr: undefined }),
+    sessionMeta: vendorSessionMeta({ mode: "interactive", trust: "untrusted", fromPhone: false }),
     hooks: {
       onUpdate() {},
       requestPermission: () => Promise.reject(new Error("not asked")),

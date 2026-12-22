@@ -37,6 +37,7 @@ Each point is a promise to somebody who cannot look at the computer, and each ha
 | The one version that monad starts, and how that is checked | Every other point was measured on that version. Between the last two the adapter's modes changed (record 0007) |
 | The command line that starts it, by an absolute path that never goes through the session's folder; and what is missing, where it cannot be started | A pull request could bring a program of the same name (record 0009) |
 | The vendor's mode for each of monad's: interactive, review, fix | monad's policy is worth nothing in a mode in which the vendor decides by itself. A harness that has no asking mode for one of the three is not offered. Left alone, the pinned Claude adapter starts in `auto` |
+| Which settings make it ask monad before it acts, in each of those modes, and which messages and tools act with no question all the same | The mode alone does not do it: Claude Code runs by itself what it takes for reading and what the user's own rules allow. Record 0007 has what that took. These settings and lists are Claude's own and stand outside the row (below) |
 | The vendor's names of the options for the model and the effort, and the effort that gives the choice back to it | They are set before every prompt (record 0014). A wrong name would run another model than the phone shows |
 | How to ask whether it is signed in | It may cost no model request and open no login: it is asked again and again, with nobody there. A program without such a question may not be guessed at by a small prompt. It stays `unknown` |
 | That all of this is so, by a test against the program itself | `vendor-harness.test.ts` runs the pinned version with a home folder of its own and a model server that only counts who asks |
@@ -71,8 +72,12 @@ moment: that is read for each request, so it is never old.
 
 **Claude Code.** monadd starts the adapter in its own state folder, sends `initialize` and `auth/status`, takes the one word
 `state` of the answer, and ends it. Measured with adapter 0.117.1 on the development Mac, with a home folder of the test's
-own: 0.4 to 1 second in all, and no request to the model's address, signed in or not. The folder is monad's own because the
-vendor reads the settings of the folder it starts in.
+own: 0.4 to 1 second in all, and no request to the model's address, signed in or not.
+
+No session is made, so nothing of anybody's starts. Measured with a home folder and a folder to start in that both had
+hooks, an MCP server and an `apiKeyHelper`, and with an installed plugin that had the first two: none of them ran. The
+folder is monad's own all the same, because the answer goes by the settings of the folder that the program starts in: an
+`apiKeyHelper` that a project names there made it say that somebody is signed in.
 
 The answer also names the account, and the adapter sends the same in a notification. Neither leaves
 `packages/backends/src/acp-client.ts`: nothing of it is kept, logged or sent, and what the program prints meanwhile is
@@ -125,6 +130,9 @@ tests are to read them too, with the app's own pull request for this list; until
 
 - That a login exists does not say that the plan has something left, or that the vendor's servers answer.
 - A server that listens can still lack the model, or be another program.
+- What makes Claude Code ask before it acts is not in its row: `vendorSessionMeta` and `VENDOR_ASKS` in
+  `packages/backends/src/claude.ts`, the lists of tools in `acp-client.ts` (`WORKTREE_TOOLS`, `MAY_LAST`) and in the
+  engine's policy, and the refused commands in `packages/engine/src/vendor-commands.ts`. A second vendor needs its own of each, measured on its own program, before it gets a row.
 - `monad attach` still calls every agent that is not monad's own loop "claude", and the engine knows a vendor only as "not
   native". That is right as long as there is one vendor, and Codex's pull request has to change it.
 - The model and effort of a session that is there can change, its harness cannot: record 0014, "Another model or effort in
@@ -135,6 +143,8 @@ tests are to read them too, with the app's own pull request for this list; until
 
 `packages/backends/test/harness.test.ts` (every state from a fake adapter; no account, path or address in a hint; the
 environment and the folder it starts in; an end while it is asked), `vendor-harness.test.ts` (the pinned program),
+`vendor-asks.test.ts` (that program asks before it acts, also on another model, and starts nothing when it is asked for
+the sign-in state),
 `native/factory.test.ts` and `native/provider.test.ts` (an id without a row, the loop's models, each reason why one cannot
 run, and its server),
 `packages/protocol/test/app-writing.test.ts` (the examples), `apps/daemon/test/harnesses.test.ts` (the examples as monadd

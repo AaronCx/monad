@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
 import type {
   PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
+import { type ProjectState, readSmallFile } from "@aaroncx/checks";
 import {
+  COMMANDS_META_KEY,
   deviceLabel,
+  NOBODY_TO_ASK_META_KEY,
   type PermissionResolutionMeta,
   QUESTION_KEY_META_KEY,
   type SessionId,
@@ -262,6 +265,9 @@ function toBeLogged(params: RequestPermissionRequest): LoggedRequest {
 /** Why a question ends without an answer when its agent does. */
 const AGENT_STOPPED = "the agent stopped before anyone answered";
 
+/** Why a question ends without an answer when the client that was asked says so (NOBODY_TO_ASK_META_KEY). */
+const NOBODY_TO_ASK = "the command line that was asked had nobody to answer it";
+
 /** Why a question ends without an answer once `signal` aborted: JSON-RPC's code for a request that was cancelled. */
 function whyWithdrawn(signal: AbortSignal): string {
   const { reason } = signal;
@@ -487,6 +493,10 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
         this.passOn(sessionId, entry);
         return;
       }
+      if (response.outcome.outcome === "cancelled" && response._meta?.[NOBODY_TO_ASK_META_KEY] === true) {
+        this.settle(sessionId, entry, response, undefined, client, NOBODY_TO_ASK);
+        return;
+      }
       this.settle(sessionId, entry, response, COMPUTER, client);
     };
     answered().catch((error) => this.abandon(sessionId, entry, error));
@@ -636,8 +646,8 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
   }
 
   /**
-   * The one place where a question is settled by an answer, a client's or one by key, or by the agent that took
-   * it back (`by` absent). The first one here wins; a cancel does the same for all of a session's at once.
+   * The one place where a question is settled by an answer, a client's or one by key, or by nobody (`by` absent):
+   * the agent took it back, or the client had nobody to ask. The first one here wins; a cancel does the same for all of a session's at once.
    */
   private settle(
     sessionId: SessionId,
@@ -957,9 +967,10 @@ function byForMode(
 }
 
 /**
- * True only for a call monad can prove is one of its own checks tools. Every
- * mode allows these unconditionally, ahead of mode dispatch, so identity here
- * has to be trustworthy: four conditions, all of them from the vendor.
+ * True only for a call monad can prove is one of its own checks tools. They
+ * are allowed ahead of mode dispatch, but for a run in an interactive session
+ * that would start a command (askAboutChecks), so identity here has to be
+ * trustworthy: four conditions, all of them from the vendor.
  *
  * 1. The kind is one an MCP call actually arrives as. A shell call is
  *    `execute` and can never pass, however it is titled, and a missing kind
@@ -1015,6 +1026,9 @@ export function isMonadChecksTool(params: RequestPermissionRequest): boolean {
   );
 }
 
+/** The one tool of monad-checks that starts programs. */
+const RUN_CHECKS_TOOL = `${MONAD_CHECKS_TOOL_PREFIX}run_checks`;
+
 const NATIVE_CHECKS_TOOL_NAMES = new Set(
   [...MONAD_CHECKS_TOOL_NAMES].map((name) => `${MONAD_CHECKS_TOOL_PREFIX}${name}`),
 );
@@ -1061,12 +1075,14 @@ const PLAN_MODE_TOOL_NAMES = new Set(["ExitPlanMode", "EnterPlanMode"]);
  * each (tool-calls/reporters): its shell tools Bash and PowerShell are
  * execute, its file editors edit. MultiEdit has no reporter of its own (the
  * adapter lists it among its file editors in file-change-audit.js), and
- * NotebookEdit arrives as "other" to a client like monad; both are listed so
- * that no label can make them read-only.
+ * NotebookEdit and Monitor, which runs a command and reports its output,
+ * arrive as "other" to a client like monad; all three are listed so that no
+ * label can make them read-only.
  */
 export const VENDOR_MUTATING_TOOL_KINDS: ReadonlyMap<string, string> = new Map([
   ["Bash", "execute"],
   ["PowerShell", "execute"],
+  ["Monitor", "execute"],
   ["Write", "edit"],
   ["Edit", "edit"],
   ["MultiEdit", "edit"],
@@ -1366,7 +1382,7 @@ export function execAllowlistFromManifest(manifest: string | undefined): string[
 export function fixExecAllowlist(worktree: string): string[] {
   let manifest: string | undefined;
   try {
-    manifest = readFileSync(join(worktree, "package.json"), "utf8");
+    manifest = readSmallFile(join(worktree, "package.json"));
   } catch {
     manifest = undefined;
   }
@@ -1975,13 +1991,40 @@ export interface ModeAwarePolicyOptions {
    * Failures reject the edit rather than editing a detached worktree.
    */
   beforeEditGrant?: (sessionId: SessionId) => Promise<void>;
+  /** For run_checks where checksNeedLeave. Without it a person is asked about that tool as about any other. */
+  checks?: ChecksConsent;
+}
+
+/** What a run of the checks would start, as a person is shown it, and the project as it was when they were asked. */
+export interface ChecksPlan {
+  commands: string[];
+  project: ProjectState;
+}
+
+/** What monad's own checks tool would start, and what a person said yes to. */
+export interface ChecksConsent {
+  /** What run_checks with these arguments would start now. */
+  plan(sessionId: SessionId, args: Record<string, unknown> | undefined): Promise<ChecksPlan>;
+  /** Its commands were allowed, once each, for the project as it was. No other may start where checksNeedLeave. */
+  allow(sessionId: SessionId, plan: ChecksPlan): void;
+}
+
+/**
+ * Whether each command that run_checks starts in a session needs a yes of its own (decision record 0007): what
+ * .monad.yml and package.json name there, the agent may just have written. A review, and a fix of an untrusted pull
+ * request, start only what decision record 0009 leaves of the rules at the pull request's base.
+ */
+export function checksNeedLeave({ mode, trust }: { mode: SessionMode; trust?: TrustLevel }): boolean {
+  return mode === "interactive" || (mode === "fix" && trust !== "untrusted");
 }
 
 /**
  * The daemon's default policy: dispatches on the session's stored mode.
- * interactive forwards to the attached human (M1 behavior); review decides
+ * interactive forwards to the attached human (M1 behavior), and so does a
+ * run of monad's own checks that would start a command there; review decides
  * everything itself; fix decides reads, edits and, in a trusted session,
- * allowlisted executes, and forwards the rest to the human. Every decision
+ * allowlisted executes, a run of the checks that starts nothing else too, and
+ * forwards the rest to the human. Every decision
  * lands in the log as permission_resolved with by: policy:review /
  * policy:fix / human.
  */
@@ -1990,11 +2033,15 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
   private readonly resolveContext: ModeAwarePolicyOptions["resolveContext"];
   private readonly beforeEditGrant?: (sessionId: SessionId) => Promise<void>;
   private readonly interactive: InteractivePermissionPolicy;
+  private readonly checks?: ChecksConsent;
+  /** Questions about the checks that monad is still putting together. A cancel reaches them too. */
+  private readonly preparing = new Set<{ sessionId: SessionId; cancelled: boolean }>();
 
   constructor(options: ModeAwarePolicyOptions) {
     this.hooks = options.hooks;
     this.resolveContext = options.resolveContext;
     this.beforeEditGrant = options.beforeEditGrant;
+    this.checks = options.checks;
     this.interactive = new InteractivePermissionPolicy(options.hooks);
   }
 
@@ -2004,16 +2051,19 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     client: PermissionClient | undefined,
     signal?: AbortSignal,
   ): Promise<RequestPermissionResponse> {
+    if (permissionToolNameTrusted(params) === RUN_CHECKS_TOOL) {
+      const context = this.resolveContext(sessionId);
+      if (context && checksNeedLeave(context) && isOwnChecksTool(params, context)) {
+        return await this.askAboutChecks(sessionId, params, context, client, signal);
+      }
+    }
     const logged = toBeLogged(params);
     this.hooks.persistRequested(sessionId, params, logged);
     const context = this.resolveContext(sessionId);
     const mode = context?.mode ?? "interactive";
     const native = context?.backendKind === "native";
-    if (isMonadChecksTool(params) || (native && isNativeChecksTool(params))) {
-      // The checks plane is monad's own tool surface, so every policy allows
-      // it unconditionally. Interactive sessions included: without this, a
-      // plain "run the checks" needs a human keypress, and a scripted or
-      // detached session cancels the call outright.
+    if (isOwnChecksTool(params, context)) {
+      // Monad's own tools: these start nothing, or need no leave (checksNeedLeave).
       return this.respond(sessionId, params, logged, byForMode(mode), "allow_once");
     }
     if (context && mode !== "interactive") {
@@ -2065,6 +2115,61 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     return this.interactive.open(sessionId, params, client, logged, signal);
   }
 
+  /**
+   * run_checks where checksNeedLeave. A run that would start anything is a question like that for any other command: it
+   * says which commands and where, it can be allowed for once only, and nothing else starts afterwards (ChecksConsent).
+   * A run that starts nothing goes on without one, and so does one in fix mode whose every command the fix policy
+   * allows the agent's own shell.
+   */
+  private async askAboutChecks(
+    sessionId: SessionId,
+    params: RequestPermissionRequest,
+    context: PolicySessionContext,
+    client: PermissionClient | undefined,
+    signal?: AbortSignal,
+  ): Promise<RequestPermissionResponse> {
+    const { rawInput } = params.toolCall;
+    const by = byForMode(context.mode);
+    const preparing = { sessionId, cancelled: false };
+    this.preparing.add(preparing);
+    let plan: ChecksPlan | undefined;
+    try {
+      plan = await this.checks?.plan(sessionId, isRecord(rawInput) ? rawInput : undefined);
+    } catch {
+      // The run fails for the same reason, and tells the agent. It can start nothing: no command was allowed.
+      plan = { commands: [], project: new Map() };
+    } finally {
+      this.preparing.delete(preparing);
+    }
+    let asked = params;
+    if (!plan?.commands.every((command) => isAllowedInFix(command, context))) {
+      const text = `in ${context.cwd}:\n${plan?.commands.join("\n") ?? "monad cannot tell which commands"}`;
+      asked = {
+        ...params,
+        options: params.options.filter(({ kind }) => kind === "allow_once" || kind === "reject_once"),
+        toolCall: { ...params.toolCall, content: [{ type: "content", content: { type: "text", text } }] },
+        _meta: { ...params._meta, [COMMANDS_META_KEY]: text },
+      };
+    }
+    const logged = toBeLogged(asked);
+    this.hooks.persistRequested(sessionId, asked, logged);
+    if (preparing.cancelled) {
+      const meta = metaFor(by, asked, CANCELLED, "cancelled", undefined, logged.seq);
+      this.hooks.persistResolved(sessionId, CANCELLED, meta);
+      return CANCELLED;
+    }
+    if (asked === params) {
+      plan && this.checks?.allow(sessionId, plan);
+      return this.respond(sessionId, params, logged, by, "allow_once");
+    }
+    const response = await this.interactive.open(sessionId, asked, client, logged, signal);
+    const { outcome } = response;
+    if (outcome.outcome === "selected" && asked.options.find(({ optionId }) => optionId === outcome.optionId)?.kind === "allow_once") {
+      plan && this.checks?.allow(sessionId, plan);
+    }
+    return response;
+  }
+
   deliverPending(
     sessionId: SessionId,
     client: PermissionClient,
@@ -2101,6 +2206,9 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
   }
 
   cancel(sessionId: SessionId, by?: Answerer | null): void {
+    for (const preparing of this.preparing) {
+      preparing.cancelled ||= preparing.sessionId === sessionId;
+    }
     this.interactive.cancel(sessionId, by);
   }
 
@@ -2131,6 +2239,17 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     this.hooks.persistResolved(sessionId, response, meta);
     return response;
   }
+}
+
+/** Whether the fix policy would allow a command that the checks start, as plannedCommands words it, in the agent's shell. */
+function isAllowedInFix(command: string, { mode, trust, execAllowlist = [], execAllowlistInputsEdited = true }: PolicySessionContext): boolean {
+  const [line = ""] = command.split("\n", 1);
+  return mode === "fix" && trust === "trusted" && !execAllowlistInputsEdited && matchesAllowlist(line, execAllowlist);
+}
+
+/** Whether the call is one of monad's own checks tools, for the kind of backend that the session has. */
+function isOwnChecksTool(params: RequestPermissionRequest, context: PolicySessionContext | undefined): boolean {
+  return isMonadChecksTool(params) || (context?.backendKind === "native" && isNativeChecksTool(params));
 }
 
 function isEditKind(params: RequestPermissionRequest): boolean {

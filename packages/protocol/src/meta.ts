@@ -63,6 +63,26 @@ export const QUESTION_KEY_META_KEY = "monad.sh/questionKey";
 export const UNREAD_META_KEY = "monad.sh/unread";
 
 /**
+ * _meta key of a permission request's params: true when the call may run in a git worktree of the session's folder
+ * and not in the folder itself. The agent does not say which. Absent when it runs in the folder.
+ */
+export const WORKTREE_META_KEY = "monad.sh/worktree";
+
+/**
+ * _meta key of a permission request's params: what monad itself says that the call would start, its folder and then the
+ * exact command lines. On a run of monad's own checks tool that a person is asked about; the same text is in the call's
+ * content, for a client that does not know this key.
+ */
+export const COMMANDS_META_KEY = "monad.sh/commands";
+
+/**
+ * _meta key of a permission request's answer: true when the client cancelled because it has nobody to ask, as a
+ * `monad run -p` in a script. The log, the other windows and a native session's model then hear that, and not that
+ * a person cancelled.
+ */
+export const NOBODY_TO_ASK_META_KEY = "monad.sh/nobodyToAsk";
+
+/**
  * Extension notification to a client that was asked a permission question which someone else settled: another
  * client, a paired phone, a cancel, or the agent that took it back. The request itself is then cancelled the way
  * ACP has it (`$/cancel_request`), which is all that a client which does not know this method gets.

@@ -1,7 +1,9 @@
 // @aaroncx/engine: sessions, event log, policy, auth, transport adapter.
+export { readSmallFile } from "@aaroncx/checks";
 export * from "./app-config.ts";
 export * from "./app-keys.ts";
 export * from "./auth.ts";
+export { checksBinding } from "./checks-binding.ts";
 export { containmentOf, isPathInside, pathWithin, resolvePhysicalPath, vendorOpensAsWritten } from "./containment.ts";
 export * from "./indexer.ts";
 export * from "./devices.ts";
@@ -14,10 +16,12 @@ export * from "./playbooks/review.ts";
 export * from "./projects.ts";
 export * from "./policy.ts";
 export * from "./proxy.ts";
+export { type MadeCard, questionCard } from "./question-card.ts";
 export * from "./repos.ts";
 export * from "./session.ts";
 export * from "./store.ts";
 export * from "./summary.ts";
 export * from "./transport/index.ts";
+export * from "./vendor-commands.ts";
 export * from "./worktree.ts";
 export * from "./writing-tables.ts";

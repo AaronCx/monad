@@ -59,9 +59,13 @@ export {
 } from "./git/diff";
 export { requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "./git/run";
 
+export { readSmallFile } from "./manifest";
+
 // Session-bound MCP surface and shared rendering
-export { createChecksMcpServer } from "./mcp";
+export { createChecksMcpServer, plannedCommands } from "./mcp";
 export type { ChecksMcpBinding, ChecksMcpServer } from "./mcp";
+export { changedSince, projectState } from "./shown";
+export type { ProjectState, RefusalOf } from "./shown";
 export {
   formatChecksTable,
   formatChecksMarkdown,

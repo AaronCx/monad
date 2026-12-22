@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -9,6 +9,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import { type BackendFactory, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { BackendId, EventRecord } from "@aaroncx/protocol";
+import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
  * What every backend must do, whatever serves the session, so that no client can tell one from another.
@@ -55,7 +56,7 @@ export function describeBackendContract(name: string, makeFactory: (dir: string)
         await manager.shutdown();
       }
       store.close();
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+      await removeDir(dir);
     });
 
     const text = (sessionId: string, said: string) => ({ sessionId, prompt: [{ type: "text" as const, text: said }] });

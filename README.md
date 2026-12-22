@@ -64,6 +64,88 @@ Before each message in an ordinary Claude session, monad restores your chosen mo
 effort if the agent changed them. If monad receives a cancellation during that step, it
 withholds the message from the agent. Cancellation cannot recall a message already sent.
 
+In an interactive or fix session Claude asks monad before every command, `ls` and `git status`
+included, before every change of a file, before it starts a helper agent, before it reads a web page
+or searches the web, and before every call of an MCP server's tool. In an interactive session the
+question goes to you; in fix mode monad answers what its policy allows, and you the rest. That is
+many questions: Claude searches with `grep` and `find`, so each search is one. The terminal shows
+under each question what the phone's card shows: the command, or the change line by line, the
+folder, and what monad cannot tell. Every further line of a text that is not monad's begins with a
+sign (`|`, `+` or `-`), a character that shows nothing, or a blank that is no plain space, stands as
+its number, and a question that is taller than the window has its beginning once more above the
+choices. A key counts from 0.7 seconds after the question appeared, so nothing you typed before
+answers it; monad says when one came too soon. `q` says no to that one question; Ctrl-C stops the
+turn, and Ctrl-D stops it and leaves. What asks was measured on macOS and Linux, not on Windows.
+Nothing in your own Claude Code settings changes any of that, and monad has no switch for it:
+
+- Such a question offers Yes and No, and no "don't ask again". Only one about a file that Claude wants
+  to read outside the session's folder still offers a yes for the rest of the session. An allow rule of
+  yours answers nothing here.
+- Your Claude Code hooks do not run in these sessions, and `/goal`, which needs them, is off. A
+  hook that guards something guards nothing here. Put what must never happen into
+  `permissions.deny` of your Claude Code settings: a deny rule still refuses, with no question.
+- Your Claude Code plugins are off in these sessions, with their skills, commands, agents and MCP
+  servers. A plugin can start a program that nothing asks about.
+- A slash command or skill with shell text in it (`` !`...` ``) stops with a message instead of
+  running it.
+- monad's own checks ask too when they would start a command of the repository, its build, tests,
+  linter or type checker. The question shows the exact commands and their folder, and a yes is for
+  that one run and for the project as it was: when a file that git lists and does not ignore has
+  changed since the question, also by a save in your editor, nothing starts, monad names the file,
+  and the checks ask again. Without git, and in a git repository inside the project, monad sees no
+  such change, and the question says so. What a script stands for is shown for `bun run`, `npm run`
+  and `yarn run` with a plain name, but not where a `.npmrc`, a `bunfig.toml`, a `.yarnrc.yml` or a
+  file like them can change it, not where a version manager such as asdf picks the runner by its
+  shims, and never for pnpm: there the question says that monad cannot tell. In fix mode they ask as
+  well, unless each command is one that the fix policy lets Claude run by itself: the `lint`,
+  `typecheck`, `test` and `build` scripts of your `package.json`, as long as the session has not
+  edited that file or a lockfile. So a linter that is no script of yours asks at every run.
+- A path with `@` in a message is not attached. Claude is told of it and can read the file itself, which
+  is a question in an interactive session when it is outside the folder.
+
+Some messages act with no question at all, so monad refuses them in every Claude session, from the
+terminal, the phone and an editor alike, with "This command works only in Claude's own terminal.":
+`/plugin`, `/marketplace`, `/remote-control`, `/mcp`, `/config`, `/settings`, `/output-style`,
+`/autocompact`, `/reload-plugins`, `/heapdump`, `/insights`, `/loop` and a few more. They are refused also
+when they would only show something, and so are the prompts of your MCP servers, in both spellings
+(`/mcp:server:prompt` and `/mcp__server__prompt`). Use them in `claude` itself.
+
+`monad run -p` with piped input has nobody to ask: every question is cancelled, for an `ls` too.
+Then one line on stderr says what did not run, and the exit code is 4. That goes for `monad attach`
+as well.
+
+A review does not ask you. monad refuses every command that Claude Code asks about there. Claude
+Code runs those it takes for reading, such as `ls` and `git diff`, without a word to monad, and
+nothing else: your allow rules count for nothing in a review, your `permissions.deny` and
+`permissions.ask` still do, and your plugins are off. A review reads no web page, sends no message to
+another session of yours, and starts no helper agent, whether you trust the pull request or not;
+only a skill of your own with `context: fork` still does, under the same rules. When monad cannot
+read the rules in your `~/.claude/settings.json`, no review starts. Your hooks do run in a review.
+
+No session loads a project's Claude Code settings, not even one in your own folder on the computer.
+There they could send your conversation and your login to another server, start programs and open
+files, with no question. What a project still brings:
+
+- In an interactive session you start in your own folder on the computer: its `CLAUDE.md`,
+  `.claude/CLAUDE.md` and `.claude/rules`, with the files of the folder that these import, and those
+  outside it that you allowed for this folder in `claude` itself. Not `CLAUDE.local.md`, not a rule that
+  has `paths:`, and not the `CLAUDE.md` of a folder above or below. None of it in fix mode. None of it
+  either when `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` is a link that leads out of the folder: such a
+  link can put any file of your computer before the model, so monad leaves it out and says so. It
+  looks again before each message.
+- In a session in your own folder, from the phone too: the deny and ask rules of its
+  `.claude/settings.json` and `.claude/settings.local.json`, as they were when the session started.
+  When monad cannot read one of these files, the session does not start. The computer names the file; the
+  phone says only that the session's agent could not start.
+
+Its skills, agents and commands, the servers in its `.mcp.json` and its other settings are not there. Only
+`availableModels` in them still decides which models you can choose for a session in that folder.
+Your own `CLAUDE.md` and skills are. So are your own MCP servers in an interactive session you start in
+your own folder on the computer, but only those of the scope `user`: `claude mcp add` without a scope adds
+a server for one folder alone, and monad does not load that one. Add it with `claude mcp add --scope user`.
+A session you start from the phone has no MCP server and none of the project's
+instructions.
+
 An agent can ask for permission between turns. If no client is connected, use `monad ls`
 to find the session and `monad attach <id>` to answer. After the last held question,
 the session returns to `idle` unless a turn is still running. Answering a question
@@ -152,8 +234,9 @@ The session stays open in `review` mode, which is read-only: the vendor runs in 
 monad's own policy rejects edits and shell commands on top of it. `monad attach <id> --mode fix`
 switches it to `fix`, where edits are allowed inside the worktree. The first edit creates a
 `monad/fix/pr-<n>-<sha>` branch. Trusted fix sessions can run allowlisted commands automatically.
-Other shell requests, including `git push`, go to you for approval. The policy blocks operations
-such as edits outside the worktree.
+Other shell requests, including `git push`, `ls` and `grep`, go to you for approval, so a fix
+session with nobody attached soon waits for you. The policy blocks operations such as edits outside
+the worktree.
 
 `monad ls` shows each session's mode and PR number. `monad gc [--older-than 7d]` removes the
 worktrees of closed sessions; event logs are never deleted. A session's own copy of a folder you
@@ -181,7 +264,8 @@ and removed keys warn by name rather than being silently dropped. See [Checks](d
 hook recipe, what non-JS repos get, and the extension points for new linters and type checkers.
 
 Ordinary vendor sessions get the `monad-checks` MCP server. The native loop in `monadd` exposes
-three tools that call the same server. Mixed turns and `monad exec` have no checks tools.
+three tools that call the same server. In an interactive session a run that would start a command
+of the repository asks you first. Mixed turns and `monad exec` have no checks tools.
 
 ## Mixed-model sessions
 
@@ -267,7 +351,7 @@ in, not installed or not answering, with a sentence about what to do. The app do
 monad needs to know of a program before it offers it.
 
 The computer also lets a paired phone change the model or effort of a session that is there, from its next
-message on. The program and the provider stay as they were. A message whose model Claude Code no longer
+message on. The program and the provider stay as they were, and Claude asks before it acts on every model. A message whose model Claude Code no longer
 offers waits until you choose another one. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too. The app's screen for this has run
 on demo data only.
@@ -363,8 +447,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
   what the review SAYS. The prompt fences those regions and tells the model they are data under
   review rather than instructions, but that is a speed bump, not a defense. What stops a PR from
   making monad DO anything is the policy layer plus the trust boundary above: an untrusted PR
-  cannot supply a command, a prompt, or an install. One limit on the policy layer: shell
-  commands the vendor agent classifies as read-only run without monad being asked at all
+  cannot supply a command, a prompt, or an install. One limit on the policy layer: in a review,
+  shell commands the vendor agent classifies as read-only run without monad being asked at all
   (decision record 0009). A native session asks about every command.
 - Review quality is the agent's. monad scopes the diff, runs the deterministic checks, shapes
   the prompt, and enforces policy; the judgment in the report is the model's, and the report is

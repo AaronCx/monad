@@ -10,6 +10,7 @@ import {
   methods,
   PROTOCOL_VERSION,
 } from "@agentclientprotocol/sdk";
+import { VENDOR_ASKS } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import type { SessionRecord } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -19,9 +20,8 @@ import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.t
  * backend. monadd's session/new (what `monad run` and an editor through
  * `monad acp-stdio` both reach) names no trust level, so the daemon decides
  * it from the cwd: inside monad's own worktrees root the session is
- * untrusted, and the vendor session is opened with the user settings tier
- * only and strict MCP config, never with the PR's project settings, hooks or
- * `.mcp.json`. The fake agent records the `_meta` of every session/new in
+ * untrusted, and the vendor session is opened with strict MCP config and
+ * without the PR's instructions. The fake agent records the `_meta` of every session/new in
  * <cwd>/fake-agent-mcp.jsonl.
  */
 
@@ -30,12 +30,26 @@ const FAKE_AGENT = fileURLToPath(
   new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
 );
 
-/** The options a plain interactive session in the user's own directory gets. */
-const USER_CONFIG_META = {
+/** The settings of every interactive session (vendor-session-options.test.ts spells out the tools that ask). */
+const SETTINGS = {
+  remoteControlAtStartup: false,
+  disableAutoMode: "disable",
+  permissions: { ask: [...VENDOR_ASKS] },
+  sandbox: { autoAllowBashIfSandboxed: false },
+  disableAllHooks: true,
+  env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
+};
+const managedSettings = { strictKnownMarketplaces: [], permissions: { deny: ["Skill(loop)", "Skill(proactive)"], ask: [] } };
+
+/** The options a plain interactive session in the user's own directory gets: the user tier, and the project's instructions. */
+const OWN_FOLDER_META = {
   claudeCode: {
     options: {
-      settings: { remoteControlAtStartup: false, disableAutoMode: "disable" },
+      settings: { ...SETTINGS, env: { ...SETTINGS.env, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } },
+      managedSettings,
       allowDangerouslySkipPermissions: false,
+      settingSources: ["user"],
+      additionalDirectories: ["."],
     },
   },
 };
@@ -47,11 +61,8 @@ const USER_CONFIG_META = {
 const UNTRUSTED_META = {
   claudeCode: {
     options: {
-      settings: {
-        remoteControlAtStartup: false,
-        disableAutoMode: "disable",
-        includeGitInstructions: false,
-      },
+      settings: { ...SETTINGS, includeGitInstructions: false },
+      managedSettings,
       allowDangerouslySkipPermissions: false,
       disallowedTools: ["Agent", "EnterWorktree", "Workflow"],
       settingSources: ["user"],
@@ -161,12 +172,12 @@ afterAll(async () => {
 });
 
 describe("session/new from an ACP client", () => {
-  test("in a plain directory: trusted, with the user's own config", async () => {
+  test("in a plain directory: trusted, with the project's instructions", async () => {
     const cwd = join(elsewhere, "my-repo");
     mkdirSync(cwd);
     const sessionId = await newSession(cwd);
     expect((await storedSession(sessionId))?.trust).toBe("trusted");
-    expect(recordedMeta(cwd)).toEqual([USER_CONFIG_META]);
+    expect(recordedMeta(cwd)).toEqual([OWN_FOLDER_META]);
   }, 20_000);
 
   test("inside the worktrees root: untrusted, with the user tier only", async () => {

@@ -1,15 +1,15 @@
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { isMonadChecksTool, pathWithin, permissionToolNameTrusted, resolvePhysicalPath, VENDOR_MUTATING_TOOL_KINDS, vendorOpensAsWritten } from "@aaroncx/engine";
-import { QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY } from "@aaroncx/protocol";
-import { wellFormedText } from "./http.ts";
+import { COMMANDS_META_KEY, QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import { pathWithin, resolvePhysicalPath, vendorOpensAsWritten } from "./containment.ts";
+import { isMonadChecksTool, permissionToolNameTrusted, VENDOR_MUTATING_TOOL_KINDS } from "./policy.ts";
 
 /**
- * A question as a phone shows it (decision record 0014, milestone 4): made from the agent's request, the session's
- * folder and where the files of the call are on the disk, and of nothing else. So the same open question gives the same
- * text for as long as its files are where they were, and an answer that names the text's SHA-256 is about exactly what
- * was read.
+ * A question as a phone shows it (decision record 0014, milestone 4), and `monad` in a terminal: made from the agent's
+ * request, the session's folder and where the files of the call are on the disk, and of nothing else. So the same open
+ * question gives the same text for as long as its files are where they were, and an answer that names the text's SHA-256
+ * is about exactly what was read.
  *
  * What an answer would allow is on the card, or the card says that something is not: `cut` for a part of a question
  * that was too large, `missing` for what there is no place for, in words. Neither can be allowed from a phone.
@@ -250,7 +250,8 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
 
   /** What a shell runs, as it was given. */
   const line = text(input) ?? (is("execute") ? text(args.command) : undefined);
-  let command = line;
+  // Of monad's own checks tool the arguments name no command: monad says which ones it would start.
+  let command = text(params._meta?.[COMMANDS_META_KEY]) ?? line;
   let reason = line === undefined ? undefined : REASON_KEYS.map((key) => text(args[key])).find((value) => value !== undefined && !isBlank(value));
   let rest = notShown(args, { command, reason, changes, folder });
   if (command === undefined && changes.length === 0 && Object.keys(rest).length > 0) {
@@ -272,7 +273,9 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
   // and the arguments: a call that says it has none ({}) is whole where its tool can do without, one that says nothing
   // of them is not. Only for a file editor does a diff say all that the arguments would.
   const toldByDiff = changes.length > 0 && own === "edit" && (kind === undefined || kind === "edit");
-  if (is("execute") && (own === "execute" ? line : command) === undefined) {
+  // Monitor can watch a WebSocket in place of a command: then its arguments are the whole of it.
+  const runs = own === "execute" && !(tool === "Monitor" && isRecord(args.ws)) ? line : command;
+  if (is("execute") && runs === undefined) {
     missing.push("the command");
   } else if (asksForPlan(tool, kind) && isBlank(text(input) ?? text(args.plan) ?? "")) {
     missing.push("the plan");
@@ -333,7 +336,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
     ...(tool === undefined ? {} : { tool }),
     ...(kind === undefined ? {} : { kind }),
     ...(command === undefined ? {} : { command }),
-    folder: folderShown(folder, places.root),
+    folder: folderShown(folder, places.root) + (params._meta?.[WORKTREE_META_KEY] === true ? ", or a git worktree of it" : ""),
     ...(reason === undefined ? {} : { reason }),
     ...(changes.length === 0 ? {} : { changes }),
     ...(paths.length === 0 ? {} : { paths }),
@@ -355,7 +358,7 @@ const HALF_CHARACTER = /\\ud[89a-f][0-9a-f]{2}/;
 /** Whether every text of a value is well formed: a command can also just say "\\ud800". */
 function isWhole(value: unknown): boolean {
   if (typeof value === "string") {
-    return wellFormedText(value) === value;
+    return !/\p{Surrogate}/u.test(value); // One of a pair is no character of its own there.
   }
   return typeof value !== "object" || value === null || Object.values(value).every(isWhole);
 }

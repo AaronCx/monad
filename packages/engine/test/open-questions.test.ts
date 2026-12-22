@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
-import { deviceLabel, PermissionResolutionMetaSchema, QUESTION_KEY_META_KEY, QuestionKeySchema } from "@aaroncx/protocol";
+import { deviceLabel, NOBODY_TO_ASK_META_KEY, PermissionResolutionMetaSchema, QUESTION_KEY_META_KEY, QuestionKeySchema } from "@aaroncx/protocol";
 import {
   type Answerer,
   type BackendHooks,
@@ -318,6 +318,21 @@ describe("a question that nobody waits for any more", () => {
     expect(await answers[1]).toEqual(YES);
     alive.abort();
     expect(resolved()).toHaveLength(3);
+  });
+
+  test("ends as cancelled by nobody when the window that was asked has nobody to ask", async () => {
+    const { manager, id, question, resolved } = await setup();
+    const [asked, other] = [terminal(), terminal()];
+    manager.attach(id, other.client);
+    manager.attach(id, asked.client);
+    const answer = question(ask("one"));
+    const nobody = { ...CANCELLED, _meta: { [NOBODY_TO_ASK_META_KEY]: true } };
+    asked.shown[0]?.answer(nobody);
+    expect(await answer).toEqual(nobody);
+    const message = "the command line that was asked had nobody to answer it";
+    expect(resolved()).toEqual([{ ...nobody, by: "agent", toolCallId: "one", requestSeq: expect.any(Number), message }]);
+    const key = asked.shown[0]?.key as string;
+    expect(manager.answerQuestion(key, "yes", PHONE)).toEqual({ state: "late", settled: { key, sessionId: id, message } });
   });
 
   test("a cancel by a phone settles both open questions, says whose it was, and tells every window", async () => {

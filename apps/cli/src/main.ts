@@ -29,7 +29,7 @@ import { cmdGc } from "./gc.ts";
 import { cmdHarness } from "./harness.ts";
 import { cmdMixed } from "./mixed.ts";
 import { cmdProject } from "./project.ts";
-import { Renderer } from "./render.ts";
+import { exitPrinted, Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
 import { processTerminal } from "./terminal.ts";
 
@@ -80,8 +80,11 @@ function usage(): string {
     "  --version                        print the version and exit",
     "",
     "run streams the agent's answer to stdout; each stdin line is a prompt",
-    "(ctrl+D exits, ctrl+C cancels the in-flight turn). attach prints the",
-    "history with a [replay] prefix, one --- live --- divider, then follows.",
+    "(ctrl+D exits, ctrl+C cancels the in-flight turn, also at a question).",
+    "attach prints the history with a [replay] prefix, one --- live ---",
+    "divider, then follows.",
+    "run and attach exit 4 when something did not run because nobody could",
+    "answer the question about it, as with run -p in a script.",
     "review exits 0 when the verdict is looks_good or comment and no check",
     "failed; checks exits 1 on any failing check. A PR from a fork, or from",
     "someone without write access, is reviewed as untrusted: no dependency",
@@ -138,7 +141,7 @@ async function cmdRun(argv: string[]): Promise<void> {
   const flags = parseRunFlags(argv);
   const handle = await ensureDaemon();
   const renderer = new Renderer({ thoughts: flags.thoughts, divider: false });
-  const interactive = new InteractiveSession(renderer);
+  const interactive = new InteractiveSession(renderer, process.cwd());
   const session = await connectAcp(handle, renderer, interactive);
   let created: { sessionId: string; _meta?: Record<string, unknown> | null };
   try {
@@ -166,12 +169,13 @@ async function cmdRun(argv: string[]): Promise<void> {
   if (flags.prompt !== undefined) {
     const stopReason = await interactive.sendPrompt(flags.prompt);
     session.connection.close();
-    process.exit(stopReason === undefined ? 1 : 0);
+    const code = interactive.exitCode();
+    await exitPrinted(stopReason === undefined ? 1 : code);
   }
   console.log(renderer.dim("type a prompt and press enter (ctrl+D to exit)"));
   await interactive.runLoop();
   session.connection.close();
-  process.exit(0);
+  await exitPrinted(interactive.exitCode());
 }
 
 /** Resolves a full or abbreviated session id against the daemon's list. */
@@ -217,13 +221,12 @@ async function cmdAttach(argv: string[]): Promise<void> {
       // Fix mode announces itself to the agent with one user prompt, then
       // hands stdin to the interactive loop. With -p it sends that one
       // prompt after the announcement and exits instead.
-      await enterFixLoop(handle, updated, { prompt: flags.prompt });
-      process.exit(0);
+      await exitPrinted(await enterFixLoop(handle, updated, { prompt: flags.prompt }));
     }
   }
 
   const renderer = new Renderer({ thoughts: flags.thoughts, divider: true, backend: record.backend });
-  const interactive = new InteractiveSession(renderer);
+  const interactive = new InteractiveSession(renderer, record.cwd);
   const session = await connectAcp(handle, renderer, interactive);
   if (session.init.agentCapabilities?.loadSession !== true) {
     fail("daemon does not advertise loadSession; cannot attach");
@@ -243,11 +246,12 @@ async function cmdAttach(argv: string[]): Promise<void> {
     // sent nothing.
     const stopReason = await interactive.sendPrompt(flags.prompt);
     session.connection.close();
-    process.exit(stopReason === undefined ? 1 : 0);
+    const code = interactive.exitCode();
+    await exitPrinted(stopReason === undefined ? 1 : code);
   }
   await interactive.runLoop();
   session.connection.close();
-  process.exit(0);
+  await exitPrinted(interactive.exitCode());
 }
 
 async function cmdLs(): Promise<void> {

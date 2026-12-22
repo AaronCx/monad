@@ -473,6 +473,11 @@ export class WritingTables {
       : undefined;
   }
 
+  /** Whether a phone started this session: what it may load of the project's own configuration depends on it. */
+  startedByPhone(sessionId: SessionId): boolean {
+    return this.db.query("SELECT 1 FROM app_starts WHERE session_id = $sessionId LIMIT 1").get({ sessionId }) !== null;
+  }
+
   recordStart(row: Omit<StartRow, "at" | "failed">): void {
     this.db
       .query(

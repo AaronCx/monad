@@ -17,7 +17,7 @@ import {
   SessionIdSchema,
 } from "@aaroncx/protocol";
 import { authHeaders, findRunningDaemon } from "./daemon.ts";
-import { displayText } from "./render.ts";
+import { displayLine, displayText } from "./render.ts";
 import { isYes, processTerminal, type Terminal } from "./terminal.ts";
 
 const mixedUsage = [
@@ -107,7 +107,7 @@ function turnInput(args: string[], confirm: boolean) {
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i]!;
     if (!TURN_OPTIONS.has(flag)) {
-      throw new Error(`unknown mixed turn flag ${displayMixedLine(flag)}`);
+      throw new Error(`unknown mixed turn flag ${displayLine(flag)}`);
     }
     if (values.has(flag)) {
       throw new Error(`mixed turn accepts ${flag} only once`);
@@ -160,17 +160,6 @@ async function readTurnInstruction(terminal: Terminal): Promise<string | undefin
     throw new Error("mixed turn instruction must be one line");
   }
   return answer;
-}
-
-function displayMixedText(text: string): string {
-  return displayText(text).replace(
-    /[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu,
-    (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`,
-  );
-}
-
-function displayMixedLine(text: string): string {
-  return displayMixedText(text).replaceAll("\n", "\n    ");
 }
 
 function mixedJson(value: unknown): string {
@@ -247,7 +236,7 @@ async function readTurnStream(response: Response, receipt: TurnReceipt) {
   }
   if (final.type === "error") {
     if (final.status === 503 && final.routeUnavailable) throw new Error(MIXED_ROUTE_UNAVAILABLE);
-    throw new Error(`mixed turn failed (HTTP ${final.status})${final.reason ? `: ${displayMixedLine(final.reason)}` : ""}`);
+    throw new Error(`mixed turn failed (HTTP ${final.status})${final.reason ? `: ${displayLine(final.reason)}` : ""}`);
   }
   return final.result;
 }
@@ -291,7 +280,7 @@ async function mixedRequest(
     }
     const message =
       !(input && "confirmation" in input) && payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
-        ? displayMixedLine(payload.error)
+        ? displayLine(payload.error)
         : `mixed request failed (HTTP ${response.status})`;
     throw new Error(message);
   }
@@ -540,13 +529,14 @@ export async function cmdMixed(
     throw new Error("monadd did not return a mixed turn result");
   }
   if ("text" in payload && typeof payload.text === "string") {
-    const output = displayMixedText(payload.text);
+    // An answer keeps its blanks, which many languages have.
+    const output = payload.text.replace(/[^\p{Zs}]+/gu, displayText);
     process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
   }
   const fields = ["destination", "role", "backend"]
     .flatMap((field) => {
       const value = (payload as Record<string, unknown>)[field];
-      return typeof value === "string" ? [`${field}=${displayMixedText(JSON.stringify(value))}`] : [];
+      return typeof value === "string" ? [`${field}=${displayText(JSON.stringify(value))}`] : [];
     });
   if ("transport" in payload && (payload.transport === "loopback" || payload.transport === "remote")) {
     fields.push(`firstHop=${payload.transport}`);
@@ -569,6 +559,6 @@ export async function cmdMixed(
     payload.turnId > 0
       ? ` turnId=${payload.turnId}`
       : "";
-  console.error(`mixed turn${turnId}${attribution ? ` ${attribution}` : ""}: ${displayMixedLine(payload.stopReason)}`);
+  console.error(`mixed turn${turnId}${attribution ? ` ${attribution}` : ""}: ${displayLine(payload.stopReason)}`);
   return payload.stopReason === "cancelled" ? 130 : undefined;
 }

@@ -1,6 +1,6 @@
 import type { ChangedFile, CheckResult, LintCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
-import { resolveTool, runCommand } from "../exec";
+import { type CommandRunner, resolveTool, runCommand } from "../exec";
 import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
@@ -163,8 +163,9 @@ export async function checkLint(
   files: ChangedFile[],
   config: LintCheckConfig,
 ): Promise<CheckResult> {
-  const context = config as LintCheckConfig & { cwd?: string; trust?: TrustLevel };
+  const context = config as LintCheckConfig & { cwd?: string; trust?: TrustLevel; run?: CommandRunner };
   const cwd = context.cwd ?? process.cwd();
+  const run = context.run ?? runCommand;
   // Default deny: the pipeline always injects a resolved level, so an absent
   // one means a caller that did not think about trust.
   const trust: TrustLevel = context.trust === "trusted" ? "trusted" : "untrusted";
@@ -223,7 +224,7 @@ export async function checkLint(
   const command = argv.join(" ");
 
   try {
-    const result = await runCommand(argv, { cwd, env });
+    const result = await run(argv, { cwd, env });
 
     if (result.notStarted !== undefined) {
       return {

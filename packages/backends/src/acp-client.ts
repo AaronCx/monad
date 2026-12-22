@@ -25,7 +25,7 @@ import {
   SessionOptionError,
   type SetSessionModeOptions,
 } from "@aaroncx/engine";
-import { type SessionId, type SessionMode, UNREAD_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, type SessionId, type SessionMode, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
 import type { AcpHarness } from "./harness.ts";
 import { signalTree } from "./process-tree.ts";
 
@@ -110,9 +110,27 @@ function withSent(message: AnyMessage): AnyMessage {
 
 /** The request as the vendor sent it, and beside it what of it was left out (UNREAD_META_KEY), if anything was. */
 function withUnread(params: RequestPermissionRequest): RequestPermissionRequest {
-  const { [SENT_META_KEY]: sent, [UNREAD_META_KEY]: _theirs, ..._meta } = params._meta ?? {};
+  const { [SENT_META_KEY]: sent, [UNREAD_META_KEY]: _theirs, [COMMANDS_META_KEY]: _nor, ..._meta } = params._meta ?? {};
   const unread = isRecord(sent) ? unreadOf(sent, params) : [];
   return { ...params, _meta: unread.length === 0 ? _meta : { ..._meta, [UNREAD_META_KEY]: unread.join(", ") } };
+}
+
+/**
+ * Claude's tools after which a call can run in a git worktree with nothing in its request that says so: the first moves
+ * the session, also for the next process that loads it, and agents of the second can have one each.
+ */
+const WORKTREE_TOOLS: unknown[] = ["EnterWorktree", "Workflow"];
+/**
+ * The tools whose yes can last: to read in a folder until the session ends, and to a plan. For any other the vendor
+ * writes such a yes into the project's `.claude/settings.local.json`, which no session of monad's loads, and it asks
+ * about most of them the next time all the same (VENDOR_ASKS in claude.ts).
+ */
+const MAY_LAST: unknown[] = ["Read", "Glob", "Grep", "ExitPlanMode"];
+
+/** What claude-agent-acp says of a tool call beside ACP's own fields. */
+function claudeCodeOf(call: { _meta?: unknown }): Json {
+  const claudeCode = isRecord(call._meta) ? call._meta.claudeCode : undefined;
+  return isRecord(claudeCode) ? claudeCode : {};
 }
 
 /**
@@ -361,6 +379,8 @@ export class AcpClientBackend implements SessionBackend {
   private wantedOptions: { model?: string; effort?: string } = {};
   /** Whether monad set an effort in this vendor process, which stays there until another one is set. */
   private effortSet = false;
+  /** Whether the vendor called one of WORKTREE_TOOLS. A refused call counts too: a card that says too much is not wrong. */
+  private mayHaveLeftFolder = false;
 
   private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
     this.options = options;
@@ -674,6 +694,8 @@ export class AcpClientBackend implements SessionBackend {
     if (update.sessionUpdate === "config_option_update") {
       this.configOptions = update.configOptions;
     }
+    // The history of a session that is loaded counts as well: it goes on in the worktree it was in.
+    this.mayHaveLeftFolder ||= WORKTREE_TOOLS.includes(claudeCodeOf(update).toolName);
     if (this.restoring) {
       return;
     }
@@ -711,10 +733,17 @@ export class AcpClientBackend implements SessionBackend {
     params: RequestPermissionRequest,
     signal: AbortSignal,
   ): Promise<RequestPermissionResponse> {
-    return this.options.hooks.requestPermission(
-      { ...withUnread(params), sessionId: this.options.monadSessionId },
-      AbortSignal.any([signal, this.exited.signal]),
-    );
+    const request = { ...withUnread(params), sessionId: this.options.monadSessionId };
+    const { toolCall } = params;
+    // A helper agent, which its call names, can have a worktree of its own.
+    const isHelper = claudeCodeOf(toolCall).parentToolUseId !== undefined;
+    if (isHelper || (this.mayHaveLeftFolder && !WORKTREE_TOOLS.includes(toolCall.name))) {
+      request._meta = { ...request._meta, [WORKTREE_META_KEY]: true };
+    }
+    if (!MAY_LAST.includes(toolCall.name)) {
+      request.options = request.options.filter(({ kind }) => kind !== "allow_always");
+    }
+    return this.options.hooks.requestPermission(request, AbortSignal.any([signal, this.exited.signal]));
   }
 
   private modeAllowed(mode: SessionMode, vendorModeId: string): boolean {

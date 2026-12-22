@@ -84,8 +84,8 @@ git executes code too, and takes part of it from the directory it runs in: hooks
 checkout (git 2.54 on), a `core.fsmonitor` command, the config of a directory built like a bare
 repository. The git commands monad runs for itself (fetching, `worktree add`, the fix branch, the
 diffs the checks read) therefore run no hook and no fsmonitor, the user's own included, and refuse
-such a directory, in every session. The vendor of an untrusted session gets the same settings in its environment, because it runs read-only git such as
-`git status` without asking monad; a commit a human approves in such a session runs no hook either.
+such a directory, in every session. The vendor of an untrusted session gets the same settings in its environment, because in a review it runs
+read-only git such as `git status` without asking monad; a commit a human approves in such a session runs no hook either.
 git has no switch for all config-defined hooks, so monad turns each off by the name it reads from
 the config at that moment: for the vendor, when it starts.
 
@@ -109,10 +109,10 @@ commit instructions. The vendor's EnterWorktree tool, and an Agent or Workflow a
 `isolation: "worktree"`, run `git worktree add` of the vendor's own the same way, with no
 permission request, into `.claude/worktrees/` of the user's checkout and on a new branch of the
 user's repository: the pull request's tree written outside its worktree with no human. An untrusted
-session's vendor is therefore started without those three tools, so it has no subagents and no
-workflows. A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
+session's vendor, and that of every review, is therefore started without those three tools, so it has no
+subagents and no workflows. A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
 `XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL` changes the settings for every command the vendor's shell
-runs; that is the user's own code, like the user's own Claude Code hooks, and it is not covered.
+runs; that is the user's own code, and it is not covered.
 
 The vendor of a trusted session gets none of these settings. Its worktree already runs code with no human (the install, the
 checks, `bun run test`), so there code the agent or the pull request wrote can also run through
@@ -140,10 +140,21 @@ alone, so reading it buys running that session's own checks and nothing else. De
 monad also decides how the vendor session is opened. Every session gets Remote Control off, the
 vendor's auto mode off and `bypassPermissions` removed, and monad sets the vendor mode (`plan`
 for review, `default` for fix and interactive) before any prompt reaches the vendor; a session
-whose mode cannot be set does not start. Only a plain interactive session in the user's own
-directory (trusted, no pull request) lets the vendor load that directory's own settings, hooks
-and `.mcp.json`. Every other session loads the user's settings only, so a pull request cannot
-bring hooks or MCP servers into its own review. monadd runs one adapter version, the pinned one,
+whose mode cannot be set does not start. In interactive and fix sessions the vendor asks monad before
+every command, file change and foreign tool: ask rules, the user's sandbox setting and
+`disableAllHooks` go with the session in the settings tier above the user's and the project's, so
+no allow rule or hook of theirs answers in monad's place. No plugin is loaded there either, because
+one can bring a language server, a program that starts with no question. A review keeps the vendor's own
+idea of what only reads, because its policy refuses every command that asks. It loads no plugin either,
+and of the user's rules only those that deny or ask count there, which monad reads from the user's
+settings file and sends along; the user's hooks still run. It has no helper agents, and what else of the
+vendor's acts by itself asks there too, and is refused. Every session loads the
+user's settings only, never a project's, so neither a pull request nor a folder of the user's own can bring
+hooks, MCP servers, an environment or rules that allow. monad sends the deny and ask rules of the user's
+own project along, and in a plain interactive session there (trusted, no pull request) that the computer
+started the vendor still reads the project's `CLAUDE.md` and rules, unless a link leads them out of the
+folder. A path with `@` in a message puts no
+file before the model in any session. monadd runs one adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
 
@@ -212,7 +223,8 @@ activity.
   chosen, by the id on its record, and `harness.ts`, the table with one row for each program that
   can do the work (decision record 0016): its pinned version, how it starts, its modes under
   monad's, its names for the model and the effort, and how to ask whether it is signed in. An id
-  without a row starts nothing. `@aaroncx/backends/native` is the native loop
+  without a row starts nothing. What makes Claude Code ask before it acts is in `claude.ts`, for
+  every way in which a session starts (decision record 0007). `@aaroncx/backends/native` is the native loop
   (`src/native/`: the loop, providers, the history rebuild, the ACP shapes, and one file per tool
   under `tools/`, the system prompt in `prompt.md`). It loads the model SDK, so only monadd and
   `monad exec` import it.
@@ -246,7 +258,14 @@ every request:
 - `/mcp/<sessionId>` (M2): that session's monad-checks tools over Streamable HTTP. This is the
   one route the daemon token does NOT open. It takes only that session's derived mount token,
   `HMAC-SHA256(daemonToken, "mcp-mount:" + sessionId)`, because the credential is handed to the
-  vendor agent and must not be monad's master one (decision record 0009).
+  vendor agent and must not be monad's master one (decision record 0009). In an interactive session, and in a
+  fix session that is not untrusted, a `run_checks` that would start a command of the repository is a question
+  first, with the exact commands, and the mount starts only commands that a yes was for (decision record 0007).
+  In fix mode the policy itself says yes to commands on the session's frozen allowlist.
+
+A message that the vendor or its adapter would act on by itself, with no tool call and so no question
+(`/plugin`, `/config`, `/mcp`, `/loop` and more), is refused in `SessionManager`, where every message of every client
+passes, before anything is sent (`packages/engine/src/vendor-commands.ts`, decision record 0007).
 
 Attach semantics: `session/load` replays the log to the calling connection in seq order
 (`update` events verbatim, `prompt` events as `user_message_chunk` updates), then the
@@ -413,7 +432,7 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a
   denial), always signed, with that number and no other. monadd compares it with the card of the question that waits
-  (`apps/daemon/src/app/card.ts`) and refuses another one, a choice for good, and a yes to a card that was cut or lacks
+  (`packages/engine/src/question-card.ts`) and refuses another one, a choice for good, and a yes to a card that was cut or lacks
   something, or whose files are somewhere else by now. The words of a denial are the session's next message from that device.
 - With `MONAD_APP_MIXED=1` the machine advertises `mixed-v1`. A paired phone reads
   `GET /app/v1/mixed/destinations`, `GET /app/v1/mixed?before=<id>` and
@@ -488,7 +507,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
 monadd serves a native session with the shell environment reduced to a short list of variables
 (no token, no key), kills a session's background processes when the session closes, and offers
 its model the three `monad-checks` tools, which call the session's own mount with its derived
-mount token. Every tool call goes through the session's permission policy, one at a time.
+mount token. Every tool call goes through the session's permission policy, one at a time. A client that
+cancels a question because it has nobody to ask says so in the answer (`_meta["monad.sh/nobodyToAsk"]`), and
+the log, the other windows and the model hear that reason.
 
 Each native session has a private scratch directory, `$MONAD_HOME/scratch/<sessionId>` (0700),
 for command output. Background logs stay there for the session's life; nothing deletes the

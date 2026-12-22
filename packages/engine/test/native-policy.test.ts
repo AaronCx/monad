@@ -170,14 +170,14 @@ describe("native reads in an interactive session", () => {
 });
 
 describe("native monad-checks calls", () => {
-  test("allowed in every mode without asking", async () => {
+  test("allowed without asking, but for a run in an interactive or a fix session, which can start commands", async () => {
     const { cwd } = makeDirs();
     for (const mode of MODES) {
       for (const tool of ["run_checks", "list_checks", "check_config"]) {
-        expect(await decide(nativeChecks(tool), context(mode, cwd, "native"))).toMatchObject({
-          decision: "allow",
-          by: `policy:${mode}`,
-        });
+        const asks = mode !== "review" && tool === "run_checks";
+        expect(await decide(nativeChecks(tool), context(mode, cwd, "native"))).toMatchObject(
+          asks ? { decision: "forward", by: "human" } : { decision: "allow", by: `policy:${mode}` },
+        );
       }
     }
   });

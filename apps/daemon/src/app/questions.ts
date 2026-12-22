@@ -1,5 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { type AnswerResult, type DeviceRecord, type DeviceStore, type OpenQuestion, type Projects, type SessionManager, type SettledQuestion, settledBy } from "@aaroncx/engine";
+import {
+  type AnswerResult,
+  type DeviceRecord,
+  type DeviceStore,
+  type MadeCard,
+  type OpenQuestion,
+  type Projects,
+  questionCard,
+  refusesCommand,
+  type SessionManager,
+  type SettledQuestion,
+  settledBy,
+} from "@aaroncx/engine";
 import {
   ANSWER_MAX_BYTES,
   type Answer,
@@ -11,7 +23,6 @@ import {
   type SessionId,
   sha256Hex,
 } from "@aaroncx/protocol";
-import { type MadeCard, questionCard } from "./card.ts";
 import { DeviceLimiter } from "./limiter.ts";
 import type { NonceBook } from "./nonces.ts";
 import { no, type Outcome, ok } from "./writing.ts";
@@ -179,6 +190,9 @@ export class AppQuestions {
     }
     if (note !== undefined && manager.queue(sessionId).prompts.length >= QUEUE_MAX) {
       return refuse("queue_full");
+    }
+    if (note !== undefined && refusesCommand(record.backend, [{ type: "text", text: note }])) {
+      return refuse("command_refused");
     }
 
     // On record before it counts: an answer that no audit has is not given.
