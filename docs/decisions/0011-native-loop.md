@@ -305,7 +305,7 @@ are other than in the log:
 
 - A call has an id of nine letters and digits, made from monad's own by a hash (`requestId`). The log, the policy and
   every client keep the long one, and the same call has the same short one in the running turn, in the next and after
-  a restart.
+  a restart. Only Anthropic and OpenAI get their own ids within a turn ("What a model thought", above).
 - Messages of the person with no answer between them, as after a turn that failed, are one message with an empty line
   between them.
 - Between a tool result and the person's next message, where a turn was stopped, came to a limit or died with monadd,
@@ -514,8 +514,9 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
 - Errors: a provider's message is scrubbed and cut to 500 characters. Five failures have a sentence of monad's
   instead (`providerErrorText`): no answer, no money or a spending limit (402, and the codes and words that the
   providers' pages have for it under other statuses), a key that is refused (401), a request that the key may not make
-  (403), and a chat that is longer than the model takes. A phone reads them, so none has an address or the provider's
-  words, which can quote a part of the key. The address, and the words but for a 401, are in monadd's own log.
+  (403), and a chat that is longer than the model takes. A phone reads them, so none has the provider's words, which
+  can quote a part of the key, and an address in any other error is written as `[address]`. The address, and the words
+  but for a 401, are in monadd's own log.
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
   titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
   7 of its characters can show when something interrupts it or the answer ends there. Keys under 8

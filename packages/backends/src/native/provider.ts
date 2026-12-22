@@ -468,7 +468,11 @@ const NO_MONEY =
 const TOO_LONG =
   /context_length_exceeded|exceed_context_size|request_too_large|prompt is too long|maximum context length|exceeds the (available )?context/i;
 
+const ADDRESS = /https?:\/\/[^\s"'<>]+/gi;
+
 const causeOf = (error: unknown) => (RetryError.isInstance(error) ? error.lastError : error);
+const wordsOf = (cause: unknown) =>
+  cause instanceof Error ? cause.message : `the provider reported: ${JSON.stringify(cause)}`;
 
 /**
  * What a failed turn says. Never a request body, a header or an address: a phone reads it. The caller scrubs it. Where
@@ -495,16 +499,17 @@ export function providerErrorText(error: unknown, backend: string): string {
   if (status === 413 || TOO_LONG.test(told)) {
     return "This chat no longer fits this model. Choose a model with more room.";
   }
-  return cause instanceof Error ? cause.message : `the provider reported: ${JSON.stringify(cause)}`;
+  return wordsOf(cause).replace(ADDRESS, "[address]");
 }
 
-/** A provider's own words with the address, for monadd's log. The caller scrubs it. */
+/** The words of a failure with the address, for monadd's log, where a turn's text leaves one out. The caller scrubs it. */
 export function providerErrorDetail(error: unknown): string | undefined {
-  const { message, statusCode: status, url } = Object(causeOf(error)) as Partial<APICallError>;
-  if (status === undefined && url === undefined) {
-    return undefined; // It says nothing that is not in the text.
-  }
+  const cause = causeOf(error);
+  const { statusCode: status, url } = Object(cause) as Partial<APICallError>;
   // OpenAI's words about a key that it refuses have the beginning and the end of it.
-  const words = status === 401 ? "the API key was refused" : message;
+  const words = status === 401 ? "the API key was refused" : wordsOf(cause);
+  if (status === undefined && url === undefined) {
+    return words.match(ADDRESS) ? words : undefined;
+  }
   return `${words} (${[status === undefined ? "no answer" : `HTTP ${status}`, url ?? []].flat().join(", ")})`;
 }

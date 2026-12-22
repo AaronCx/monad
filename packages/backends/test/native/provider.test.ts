@@ -692,6 +692,22 @@ describe("what a failed turn says", () => {
     expect(providerErrorDetail(new Error("other"))).toBeUndefined();
   });
 
+  test("an address in other words is taken out of them, and is in monadd's log", async () => {
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.redirect("http://127.0.0.1:9/elsewhere", 307) });
+    const at = `http://127.0.0.1:${server.port}/v1`;
+    const { model } = buildNativeModel(spec(`openai-compatible/m@${at}`), {}, env, { idBaseUrl: "any" });
+    let failure: unknown;
+    for await (const part of streamText({ model, prompt: "hi", maxRetries: 0, onError: () => {} }).fullStream) {
+      failure ??= part.type === "error" ? part.error : undefined;
+    }
+    await server.stop(true);
+    expect(providerErrorText(failure, "native:openai/gpt-x")).toStartWith('UnexpectedRedirect fetching "[address]". For more');
+    expect(providerErrorDetail(failure)).toStartWith(`UnexpectedRedirect fetching "${at}/chat/completions". For more`);
+    const said = { message: `see ${url}`, url, requestBodyValues: {}, statusCode: 404 };
+    expect(providerErrorText(new APICallError(said), "native:openai/gpt-x")).toBe("see [address]");
+    expect(providerErrorText({ at: url }, "native:openai/gpt-x")).toBe('the provider reported: {"at":"[address]"}');
+  });
+
   test("an error in the middle of an answer reads the same, from each interface", async () => {
     const events = (list: object[]) =>
       new Response(list.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
