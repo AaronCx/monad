@@ -48,10 +48,10 @@ sessions work without the Claude adapter.
 
 Run `monad run` in your project, or choose a [native backend](#the-native-loop). When both
 input and output are terminals, a new interactive session opens with a ring of zeroes and
-the monad name. The name moves below the ring at 19–26 columns and stands alone at 5–18.
+the monad name. The name moves below the ring at 19 to 26 columns and stands alone at 5 to 18.
 Smaller windows, pipes, `run -p`, `run --prompt` and `attach` skip the banner.
 
-Set `NO_COLOR` or `TERM=dumb` for plain text. The banner uses 24-bit colour when
+Set `NO_COLOR` to anything, or `TERM=dumb`, for plain text. The banner uses 24-bit colour when
 `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour shades otherwise.
 
 Before each message in an ordinary Claude session, monad restores your chosen model and
@@ -68,9 +68,9 @@ On restart, monad returns an abandoned ordinary session to idle and holds its qu
 messages for you. Private lock files in `~/.monad/session-runners/` (or under `MONAD_HOME`)
 let monad recognize a stopped runner even when another program gets its process ID.
 Keep the state directory local and private. Leave the lock files in place and avoid
-linking them into a project. An unreadable or changed lock leaves the session untouched.
-Older turns and turns started without a lock still rely on the process ID and can appear
-busy while that ID is in use.
+linking them into a project. A missing, unreadable or changed lock, older turns and turns
+started without a lock leave only the process ID: monad recovers the session when no
+process has it, and shows it as busy while one does.
 
 ## How it works
 
@@ -221,7 +221,9 @@ tool call goes through the same policy. The loop has four tools (`shell`, `read_
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
 per-model settings (`contextWindow`, which must match the server's context size,
 `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. A key is sent only to
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
+`anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
+`inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to
 the base URL it is configured for. monadd takes a base URL in the id only on loopback or when it is
 the one configured in `providers.json`. If a monadd from before the native loop is still running,
 `monad run --backend` stops without sending anything; run `monad daemon stop` first.

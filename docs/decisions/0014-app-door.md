@@ -1,12 +1,13 @@
 # 0014: The app door: a listener of its own, device tokens and signed requests
 
-Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading") and what it writes the same
-day (milestone 3b, "Writing")
+Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading"), what it writes the same
+day (milestone 3b, "Writing"), and the opt-in routes of mixed sessions on 2026-12-21 ("Mixed sessions")
 Status: accepted
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
 0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
 Milestone 3a fills the door with what a paired phone reads: the section "Reading" below. Milestone 3b adds what it
-writes: the section "Writing".
+writes: the section "Writing". Mixed sessions (record 0015) add seven routes that exist only when the owner opts in:
+the section "Mixed sessions".
 
 ## Question
 
@@ -85,7 +86,8 @@ hands it to an event of its own, where both listeners close its connection witho
    Then the query, against the schema the route declares (milestone 3a): each name once, decoded as a form
    (`+` is a space); a name the schema does not know, a name twice, an empty name or a broken escape is
    refused with 400 `invalid_request`. A route without a schema takes no parameter at all.
-4. The body: at most 64 KiB (a declared larger length is refused before a byte is read), within 10 seconds.
+4. The body: at most 64 KiB, or what its route declares (a start and a message 2 MiB, the preview of a mixed
+   turn 300,000 bytes); a declared larger length is refused before a byte is read. Within 10 seconds.
    A GET has none: one that carries a body is refused. A request refused before its body was read (by a
    filter, the route, the token, or a GET's body) loses its connection with the refusal, so the rest of the
    body cannot trickle in for as long as its sender likes.
@@ -99,7 +101,7 @@ anything the request sent. A JSON body needs `content-type: application/json`.
 
 ## The routes
 
-The app listener, and nothing else:
+The app listener, and nothing else unless the owner opts in to mixed sessions ("Mixed sessions" below):
 
 | Route | Auth | What |
 |---|---|---|
@@ -123,12 +125,24 @@ The app listener, and nothing else:
 | `POST /app/v1/sessions/:id/cancel` | device | End the running turn (milestone 3b) |
 | `POST /app/v1/sessions/:id/close` | device | Close the session, where the phone may write (milestone 3b) |
 
+Only while monadd runs with `MONAD_APP_MIXED=1`:
+
+| Route | Auth | What |
+|---|---|---|
+| `GET /app/v1/mixed/destinations` | device | The owner's destinations that work: name, model, first hop, scope |
+| `GET /app/v1/mixed` | device | This phone's mixed sessions, 32 a page (`before=`) |
+| `POST /app/v1/mixed` | device+signature | Start one, with or without a registered project as its label |
+| `GET /app/v1/mixed/:id` | device | A page of its log, 32 events (`before=` or `after=`) |
+| `POST /app/v1/mixed/:id/preview` | device+signature | Prepare a turn and answer exactly what would go out. Body up to 300,000 bytes |
+| `POST /app/v1/mixed/:id/confirm` | device+signature | Send what a preview showed, once |
+| `POST /app/v1/mixed/:id/cancel` | device+signature | Stop one turn, by its prompt's number |
+
 The two pairing routes exist only while a pairing is live and are 404 otherwise. `GET /app/v1/machine`
 answers `{id, name, platform, version, capabilities, backends}`: the machine id, the name from `app.json` or the host
 name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`, `stream-v1`,
 `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b `start-v1`,
-`prompt-v1` and `projects-v1`, and for queue inspection `queue-signatures-v1`) so that an app can ask an older
-monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing").
+`prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, and `mixed-v1` only while the owner has
+opted in to mixed sessions) so that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing").
 Nothing about accounts, paths or sessions.
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
@@ -459,8 +473,9 @@ the route whether this request must be signed (the session is in fix mode at tha
 handler, which runs in the same step, so the mode it was judged by is the mode it is taken in. Without the
 signature's headers it is refused with `signature_required` (401), so the phone signs and sends it again; a
 signature over another session, body or nonce is `signature_invalid`. The handler is told whether the dispatcher
-verified a signature, and a message that waits keeps it (`prompt_queue.signed`). A text has at most 256 KB; the route takes a
-body of 2 MiB, the listener's other routes 64 KiB. The answer comes at once, `{"id", "state"}`, `started` or
+verified a signature, and a message that waits keeps it (`prompt_queue.signed`). A text has at most 256 KB; this route
+and the start take a body of 2 MiB, the listener's other routes 64 KiB, but for the preview of a mixed turn ("Mixed
+sessions"). The answer comes at once, `{"id", "state"}`, `started` or
 `queued`; the turn's result is in the log. The id goes into the log with the prompt as `_meta["monad.sh/promptId"]`
 and the device as `_meta["monad.sh/device"]`; the vendor gets neither. Table `app_prompts` notes every id with the
 SHA-256 of its text and what became of it, in the transaction of the prompt's append or of the queue's insert, so a
@@ -534,6 +549,8 @@ and its next message starts the vendor again, only once the old one has exited, 
 **After a crash.** At start, before it serves anything, monadd makes every session that the last monadd left
 `running` or `waiting_for_permission` idle, with one `error` event that says so (`{"message", "interrupted": <the
 status>}`), which the phone shows as a failed turn, and holds its queued messages. A live runner keeps its turn.
+A message goes into the log and its session is `running` in one transaction, so no crash leaves one that counts as
+sent without that event.
 
 **Reused process IDs.** Originally `sessions.runner_pid` was the only evidence left when a later daemon
 overwrote `monadd.json`. An unrelated process could inherit the ID after a reboot. New ordinary sessions still
@@ -549,14 +566,23 @@ the pid. A current writer binds that claim to its locks in the same transaction.
 normally removes its unreferenced files. Recovery removes the matching files after clearing the
 last abandoned claim. A crash without a recorded claim can leave unused files.
 
-Only a read of every matching, released lock proves that runner stopped. A busy, missing or changed lock
-leaves the session alone. When `monadd.json` names a live pid, only sessions with that proof are recovered,
-and the native process sweep still waits. Without a lock claim, including older rows and stores that could
-not create one, the original pid checks apply. Reuse can still delay recovery for those rows.
+The lock has three answers (`RunnerLock.state`). *Released*, a read of every matching file, proves that the runner
+stopped, whatever has its pid now. *Held*, one file that is still locked, proves that it runs, also when something
+touched the file. *Unknown*, a file that is missing, replaced, touched or unreadable, proves nothing, and the pid
+decides: no process has it, so its monadd is gone; one has it, so the session is left alone. So a monadd that is
+gone is recovered from whatever became of its lock files, unless another process took its pid as well, and the
+session of a live monadd is never taken: its lock is held, or its pid is alive. A file is known by its random name,
+its inode and, on POSIX, the time of its last change; not by its device number, which macOS can give anew at a
+restart, the very case that the lock is for. Rows without a lock claim, older ones and those of stores that could
+not create one, have only the pid. When `monadd.json` names a live pid, those rows and the native process sweep
+wait for a later start.
 
 Recovery rechecks the claim in the transaction that records the interruption, clears the runner and holds
 the queue. A cancel of an abandoned turn clears it and holds its queue without contacting the process
-that inherited the pid. A delayed cancel cannot clear a new claim.
+that inherited the pid. A delayed cancel cannot clear a new claim. A cancel always reaches the turn that runs in
+the monadd that got it, also when another monadd on the same state directory (which is not supported, and which
+nothing refuses) has written the session's row since, or closed the session; neither that cancel nor the end of that
+turn clears the other's claim or opens the session again.
 
 **Who did it.** Every start, message, withdrawal, cancel and close goes into the device audit (`app_audit`) with
 the device and the session; a message also carries its device in its prompt's `_meta`. A revoked device's requests
@@ -582,6 +608,45 @@ could not work as written:
 - The queue goes on when a person sends something or takes a waiting message back; there is no route to release it
   otherwise. In fix mode a withdrawal, which the phone does not sign, does not release it: a signed message does.
 - A prompt from the command line on a held queue runs first; the queue goes on once its turn has ended well.
+
+## Mixed sessions (opt-in, record 0015)
+
+The owner decided on 2026-12-20 that the app switches models inside one session and hands chosen text from one to
+another. What goes to a model, who confirms it and what is never shared is record 0015's; this is what the door
+adds for it (`apps/daemon/src/app/mixed.ts`).
+
+**The opt-in.** The seven routes of the second table above exist only while monadd runs with `MONAD_APP_MIXED=1`
+(exactly "1") in its environment, and the machine then lists `mixed-v1`. Otherwise they are 404 like everything
+else. The opt-in is the owner's, for the computer: it counts for every paired phone, also one paired before.
+
+**What a phone can reach with it.** The destinations are the names in the owner's `mixedModels`. A phone names one
+and never an address, as with `backends`; unlike there, the owner may have given a name a base URL of its own, and a
+name is not in the machine's `backends`. A phone can send text it writes, and answers of its own mixed sessions, to
+every one of them, hosted ones included. A name that cannot be used is not in the phone's list, and no reason is given.
+
+**Signatures.** Every POST is `device+signature`, since each spends the owner's money or ends a turn; the GETs need
+the token. The signature covers the method, the path with the session's id, and the SHA-256 of the body, whose fields
+are all of these and no other (strict schemas in `packages/protocol/src/mixed.ts`):
+
+| Route | Signed fields |
+|---|---|
+| start | `projectId`, or nothing |
+| preview | `destination`, `role`, `text`, and at most one of `context` (literal text) and `shareTurn` (the number of an answer in this session) |
+| confirm | `confirmation` (the reference of one preview, once), `previewSha256` (over the exact bytes of the preview's answer) |
+| cancel | `promptSeq` (the turn's prompt; an older number stops nothing) |
+
+**The body limit.** A preview takes 300,000 bytes: its two texts have at most 24,000 characters each, and JSON can
+write one as six bytes. The other three take the listener's 64 KiB.
+
+**Isolation.** A session belongs to the device that made it, checked at every route; another phone's, and one made at
+the computer, are 404. None of them is in `GET /app/v1/sessions`, the machine stream or the search. A revocation, or a
+new token, drops the phone's previews and stops its turns, and the pairing is checked once more right before a turn
+goes out and before its answer is kept. A new pairing is a new device and cannot open the old one's.
+
+**Answers.** A start 201 with the id, a preview 200, a confirmation 202 with the prompt's number (the turn runs on, and
+the log has its result), a cancel 200. Refusals: `mixed_busy` 409, `mixed_unavailable` 503, `mixed_preview_limit` 429,
+`mixed_provider_failed` 502, `project_unavailable`. Starts, confirmations and stops are in the device audit with the
+session and the prompt's number, never a text; a confirmation that cannot be audited is not sent.
 
 ## The command line (`monad device`)
 
@@ -751,6 +816,9 @@ could not work as written:
   `app-writing-monadd.test.ts` (a real monadd and the fake agent: the idle end and the wake, a crash in a turn with a
   queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
   phone's field names).
+- Mixed sessions: `apps/daemon/test/app-server.test.ts` (the seven routes with their authentication and body limit,
+  each POST without a signature, one phone from another, a revocation and a new token during a turn, a confirmation
+  over a changed preview); the rest is listed in record 0015.
 - `apps/cli/test/qr.test.ts`: the encoder against python-qrcode's matrices, its choices, the drawing read
   back module by module.
 - `apps/cli/test/device-expose.test.ts`: `expose` and `unexpose` against a fake tailscale program

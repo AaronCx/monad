@@ -6,6 +6,15 @@ import { join } from "node:path";
 // Require two independent files there so one accidental open and close cannot prove an exit.
 const LOCK_COUNT = process.platform === "win32" ? 1 : 2;
 
+/** The random name of one file of a proof. */
+const idOf = (part: string): string => part.split(":", 1)[0] ?? "";
+
+/**
+ * What a claim's lock says of its runner: "held" is alive, "released" is gone, and "unknown" says nothing (a file
+ * that is missing, was replaced or touched, or cannot be read), so the caller has to look at the process.
+ */
+export type LockState = "held" | "released" | "unknown";
+
 /** A file-backed ordinary store holds these locks for all its turns. A reused pid cannot inherit them. */
 export class RunnerLock {
   private held?: { pid: number; proof: string; files: Database[] };
@@ -71,26 +80,33 @@ export class RunnerLock {
     }
   }
 
-  /** Every file must prove release. A missing or unfamiliar file, or any error, proves nothing. */
-  released(proof: string, pid: number): boolean {
-    if (typeof proof !== "string" || proof.length > 512 || proof === this.held?.proof) return false;
+  /** Every file must prove release, and one lock that is still held proves the opposite. */
+  state(proof: string, pid: number): LockState {
+    if (typeof proof !== "string" || proof.length > 512) return "unknown";
     const parts = proof.split(",");
-    return parts.length === LOCK_COUNT && new Set(parts).size === LOCK_COUNT && parts.every((part) => this.readReleased(part, pid));
+    // Never open a file of our own again: closing it could drop this process's POSIX locks.
+    if (this.held && parts.some((part) => this.held?.proof.split(",").some((own) => idOf(own) === idOf(part)))) return "held";
+    if (parts.length !== LOCK_COUNT || new Set(parts).size !== LOCK_COUNT) return "unknown";
+    const states = parts.map((part) => this.read(part, pid));
+    if (states.includes("held")) return "held";
+    return states.every((state) => state === "released") ? "released" : "unknown";
   }
 
-  private readReleased(proof: string, pid: number): boolean {
+  private read(proof: string, pid: number): LockState {
     let db: Database | undefined;
     try {
-      const id = proof.split(":", 1)[0] ?? "";
+      const id = idOf(proof);
       const file = this.path(id);
-      if (this.identity(file, id).proof !== proof) return false;
+      const before = this.identity(file, id).proof;
       db = new Database(file, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_NOFOLLOW);
       db.exec("PRAGMA busy_timeout = 0; PRAGMA trusted_schema = OFF; PRAGMA query_only = ON");
-      if (db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode !== "delete") return false;
+      if (db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode !== "delete") return "unknown";
       const row = db.query<{ id: string; pid: number }, []>("SELECT id, pid FROM runner").get();
-      return row?.id === id && row.pid === pid && this.identity(file, id).proof === proof;
-    } catch {
-      return false;
+      const same = before === proof && this.identity(file, id).proof === proof;
+      return same && row?.id === id && row.pid === pid ? "released" : "unknown";
+    } catch (error) {
+      // Only its runner locks a file of this random name, also after something else touched the file.
+      return (error as { code?: string }).code === "SQLITE_BUSY" ? "held" : "unknown";
     } finally {
       db?.close();
     }
@@ -108,7 +124,7 @@ export class RunnerLock {
 
   private removeFile(proof: string, unpublished = false): void {
     try {
-      const id = proof.split(":", 1)[0] ?? "";
+      const id = idOf(proof);
       const file = this.path(id);
       const identity = this.identity(file, id);
       if ((unpublished ? identity.key : identity.proof) === proof) unlinkSync(file);
@@ -137,7 +153,8 @@ export class RunnerLock {
     ) {
       throw new Error("unsafe runner file");
     }
-    const key = `${id}:${info.dev}:${info.ino}`;
+    // Without the device: macOS can number a volume anew at every start.
+    const key = `${id}:${info.ino}`;
     // A hard link can have come and gone since the lock was taken. On POSIX even closing a
     // different descriptor for that inode can have dropped the lock. A changed ctime rules it out.
     return { key, proof: process.platform === "win32" ? key : `${key}:${info.ctimeNs}` };
