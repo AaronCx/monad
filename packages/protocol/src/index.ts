@@ -1,5 +1,6 @@
 // @aaroncx/protocol: shared zod schemas and inferred types. No classes here.
 export * from "./app.ts";
+export * from "./app-proof.ts";
 export * from "./app-questions.ts";
 export * from "./app-sessions.ts";
 export * from "./app-writing.ts";
