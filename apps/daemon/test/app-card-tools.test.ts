@@ -57,6 +57,7 @@ const CLAUDE_CALLS: Array<[name: string, input: Record<string, unknown>]> = [
   ["SendMessage", { to: "a", message: "b" }],
   ["ListAgents", {}],
   ["Monitor", { description: "a", command: "tail -f log" }],
+  ["Monitor", { description: "a", timeout_ms: 1000, ws: { url: "wss://example.com/log" } }],
   ["Workflow", { name: "a" }],
   ["CronCreate", { cron: "* * * * *", prompt: "a" }],
   ["CronDelete", { id: "1" }],
@@ -158,6 +159,17 @@ describe("a call of Claude's, as the pinned adapter asks about it", () => {
       });
       expect(whole).toEqual([["Edit", 1], ["Edit", 1], ["Write", 1], ["Write", 1]]);
     }
+  });
+
+  test("of Monitor shows the command that it runs as a command, or the address that it opens", () => {
+    const watch = { description: "errors", timeout_ms: 1000 };
+    const card = cardOf(claudeRequest("Monitor", { ...watch, command: "tail -f 'a b.log'" }));
+    expect(card).toMatchObject({ command: "tail -f 'a b.log'", reason: "errors" });
+    expect(card.title).toContain('{"timeout_ms":1000}');
+    const socket = cardOf(claudeRequest("Monitor", { ...watch, ws: { url: "wss://example.com/log" } }));
+    expect(socket.command).toContain("wss://example.com/log");
+    expect(socket.missing).toBeUndefined();
+    expect(cardOf(claudeRequest("Monitor", watch)).missing).toBe("the command");
   });
 
   test("to approve a plan that has no text lacks the plan", () => {

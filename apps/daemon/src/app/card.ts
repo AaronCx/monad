@@ -272,7 +272,9 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
   // and the arguments: a call that says it has none ({}) is whole where its tool can do without, one that says nothing
   // of them is not. Only for a file editor does a diff say all that the arguments would.
   const toldByDiff = changes.length > 0 && own === "edit" && (kind === undefined || kind === "edit");
-  if (is("execute") && (own === "execute" ? line : command) === undefined) {
+  // Monitor can watch a WebSocket in place of a command: then its arguments are the whole of it.
+  const runs = own === "execute" && !(tool === "Monitor" && isRecord(args.ws)) ? line : command;
+  if (is("execute") && runs === undefined) {
     missing.push("the command");
   } else if (asksForPlan(tool, kind) && isBlank(text(input) ?? text(args.plan) ?? "")) {
     missing.push("the plan");

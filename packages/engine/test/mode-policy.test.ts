@@ -1360,6 +1360,7 @@ describe("the trusted tool name outranks a contradicting kind", () => {
   test("no mutating built-in is allowed on a read, search or think label", () => {
     const mutating = [
       withToolCall(bashRequest("git status", worktree), { name: "PowerShell" }),
+      withToolCall(bashRequest("git status", worktree), { name: "Monitor" }),
       writeRequest(worktree),
       withToolCall(writeRequest(worktree), { name: "Edit" }),
       withToolCall(writeRequest(worktree), { name: "MultiEdit" }),
@@ -1379,6 +1380,14 @@ describe("the trusted tool name outranks a contradicting kind", () => {
     // edit branch's boundary check and run a shell command unattended.
     const bashAsEdit = withToolCall(bashRequest("touch inside.txt", worktree), { kind: "edit" });
     expect(decideFixPermission(bashAsEdit, fixContext)).toEqual({ kind: "forward" });
+  });
+
+  test("Monitor, which runs a command, is never allowed on the kind other that the adapter gives it", () => {
+    const params = withToolCall(bashRequest("git status", worktree), { name: "Monitor", kind: "other" });
+    expect(decideReviewPermission(params).kind).toBe("reject");
+    expect(decideFixPermission(params, fixContext)).toEqual({ kind: "forward" });
+    // Nor on that of a command, allowlisted or not: the list is about Bash alone.
+    expect(decideFixPermission(withToolCall(params, { kind: "execute" }), fixContext)).toEqual({ kind: "forward" });
   });
 
   test("a tool on its own kind decides as before", () => {

@@ -1061,12 +1061,14 @@ const PLAN_MODE_TOOL_NAMES = new Set(["ExitPlanMode", "EnterPlanMode"]);
  * each (tool-calls/reporters): its shell tools Bash and PowerShell are
  * execute, its file editors edit. MultiEdit has no reporter of its own (the
  * adapter lists it among its file editors in file-change-audit.js), and
- * NotebookEdit arrives as "other" to a client like monad; both are listed so
- * that no label can make them read-only.
+ * NotebookEdit and Monitor, which runs a command and reports its output,
+ * arrive as "other" to a client like monad; all three are listed so that no
+ * label can make them read-only.
  */
 export const VENDOR_MUTATING_TOOL_KINDS: ReadonlyMap<string, string> = new Map([
   ["Bash", "execute"],
   ["PowerShell", "execute"],
+  ["Monitor", "execute"],
   ["Write", "edit"],
   ["Edit", "edit"],
   ["MultiEdit", "edit"],
