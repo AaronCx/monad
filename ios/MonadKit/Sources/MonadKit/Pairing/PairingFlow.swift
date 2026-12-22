@@ -63,7 +63,7 @@ public enum PairingNotice: Hashable, Sendable {
     /// A link of the first form, without the computer's keys.
     case olderMonad
     case notInTailnet
-    /// This code was taken before, and ended on this phone.
+    /// This code was taken before, and ended on this phone. The one that ended last gives its reason again.
     case endedBefore
     /// The Keychain did not answer, so the code was not taken.
     case keychain
@@ -200,6 +200,8 @@ public struct PairingFlow: Sendable {
     private var refused: (text: String, at: Int64)?
 
     private var ended = EndedCodes()
+    /// The code that ended last, and why. The camera still sees that one too, and the person has to read the reason.
+    private var last: (mark: EndedCodes.Mark, why: PairingEnd)?
     /// What the Keychain still has to do for a code that ended.
     private var isMarkMissing = false
     private var isItemLeft = false
@@ -266,7 +268,9 @@ public struct PairingFlow: Sendable {
     }
 
     private mutating func lookAtTheTime(_ now: Int64) -> [Effect] {
-        if let readAt = candidate?.readAt, PairingItem.isOver(readAt: readAt, now: now) { (candidate, notice) = (nil, .ended(.over)) }
+        if let candidate, PairingItem.isOver(readAt: candidate.readAt, now: now) {
+            (self.candidate, refused, notice) = (nil, (candidate.text, now), .ended(.over))
+        }
         guard let item, PairingItem.isOver(readAt: item.readAt, now: now) else { return [] }
         guard item.approvalWentOut else { return end(.over) }
         // The computer can have this phone, and only its answer be lost.
@@ -355,7 +359,7 @@ public struct PairingFlow: Sendable {
                 self.ended.add(mark)
                 isMarkMissing = true
             }
-            (isItemLeft, notice) = (true, .ended(.broken))
+            (isItemLeft, last, notice) = (true, mark.map { ($0, .broken) }, .ended(.broken))
             return tidy()
         case .item(let item) where ended.has(item.text):
             // The app was ended between the mark and the deletion. Nobody knows here why the code ended, so nothing is said.
@@ -428,15 +432,17 @@ public struct PairingFlow: Sendable {
     // MARK: The end of a code
 
     private mutating func end(_ why: PairingEnd) -> [Effect] {
-        leave()
+        leave(why)
         (current, notice) = (.scan, .ended(why))
         return tidy()
     }
 
-    /// The code is over from here on, whatever the Keychain says to it.
-    private mutating func leave() {
+    /// The code is over from here on, whatever the Keychain says to it. Without a reason when it was paired, or another one was read.
+    private mutating func leave(_ why: PairingEnd? = nil) {
         guard let item else { return }
-        ended.add(EndedCodes.Mark(item.text, readAt: item.readAt))
+        let mark = EndedCodes.Mark(item.text, readAt: item.readAt)
+        ended.add(mark)
+        last = why.map { (mark, $0) }
         (isMarkMissing, isItemLeft) = (true, true)
         (self.item, isLate, awaited, held, trouble) = (nil, false, nil, nil, nil)
     }
@@ -469,8 +475,9 @@ public struct PairingFlow: Sendable {
             (candidate, notice) = (nil, nil)
             return []
         }
-        if ended.has(text) {
-            notice = .endedBefore
+        let mark = EndedCodes.Mark(text, readAt: now)
+        if ended.has(mark) {
+            if let last, last.mark.sha256 == mark.sha256 { notice = .ended(last.why) } else { notice = .endedBefore }
             return []
         }
         if text == candidate?.text || current == .storing { return [] }

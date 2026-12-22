@@ -381,6 +381,13 @@ private struct Phone {
         return nil
     }
 
+    /// As it is when a part of the stored item was lost, but not the code.
+    mutating func breakItem() throws {
+        guard let data = shelf.all[PairingItem.name], var fields = try JSONDecoder().decode(JSONValue.self, from: data).object else { return }
+        fields["reveal"] = nil
+        shelf.all[PairingItem.name] = try JSONEncoder().encode(fields)
+    }
+
     // MARK: From outside
 
     mutating func answer(_ answer: PairingAnswer, door: String? = nil) {
@@ -595,8 +602,10 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         phone.now += 300_000
         phone.send(.mayReplace(true))
         #expect(phone.flow.state == .scan && phone.flow.notice == .ended(.over) && phone.item == nil && phone.open == nil)
-        // It was never written, so it is no code that ended.
-        #expect(!phone.ended.has(code))
+        // It was never written, so it is no code that ended. The camera still sees it, and the question does not come back at once.
+        phone.now += 33
+        phone.send(.read(code))
+        #expect(phone.flow.state == .scan && phone.flow.notice == .ended(.over) && !phone.ended.has(code))
     }
 
     // MARK: Asking
@@ -934,7 +943,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         #expect(phone.news() == ["fails:", "mark"])
         // It is over in any case.
         phone.send(.read(code))
-        #expect(phone.flow.state == .scan && phone.flow.notice == .endedBefore && phone.news() == [])
+        #expect(phone.flow.state == .scan && phone.flow.notice == .ended(.noCode) && phone.news() == [])
         phone.shelf.isClosed = false
         (phone.writes, phone.failsAt) = (0, 2)
         phone.send(.returned)
@@ -943,6 +952,43 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         #expect(phone.news() == ["delete"] && phone.item == nil)
         phone.send(.returned)
         #expect(phone.news() == [])
+    }
+
+    /// The camera is on again at once, and the terminal still shows the code.
+    @Test(arguments: PairingEnd.allCases) func theReasonStaysWhileTheCameraStillSeesTheCode(_ why: PairingEnd) throws {
+        var phone = try Phone.at([.threeEntries, .noCode, .over].contains(why) ? .comparing : .revealing)
+        let code = try #require(phone.item?.text)
+        switch why {
+        case .threeEntries: for _ in 0..<3 { phone.send(.entered(phone.wrongDigits)) }
+        case .noCode: phone.send(.computerShowsNoCode)
+        case .notByUs: phone.answer(.paired(deviceId: phone.dice.id()))
+        case .over: phone.now += 300_000
+        case .expired: phone.answer(.refused(code: "pairing_expired"))
+        case .failed: phone.answer(.refused(code: "pairing_failed"))
+        case .used: phone.answer(.refused(code: "pairing_used"))
+        case .doesNotWork: phone.answer(.stranger(status: 401))
+        case .broken:
+            try phone.breakItem()
+            phone.start()
+        case .keyGone: phone.answer(.keyGone)
+        }
+        _ = phone.news()
+        for text in [code, code, "nonsense", code] {
+            phone.now += 33
+            phone.send(.read(text))
+            #expect(phone.flow.state == .scan && phone.flow.notice == (text == code ? .ended(why) : .noLink))
+        }
+        #expect(phone.news() == (why == .over ? ["mark", "delete"] : []) && phone.item == nil)
+        // Only the last one has its reason.
+        let other = try link(&phone.dice)
+        phone.send(.read(other))
+        phone.send(.read(code))
+        #expect(phone.flow.state == .asking && phone.flow.notice == .ended(why))
+        phone.answer(.refused(code: "pairing_used"))
+        for (text, notice) in [(other, PairingNotice.ended(.used)), (code, .endedBefore), (other, .ended(.used))] {
+            phone.send(.read(text))
+            #expect(phone.flow.notice == notice && phone.flow.state == .scan)
+        }
     }
 
     @Test func aCodeThatEndedIsNotTakenAgain() throws {
@@ -964,7 +1010,8 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
                 // A year does not make it good again.
                 phone.now += 31_536_000_000
                 phone.send(.read(code))
-                #expect(phone.flow.notice == .endedBefore && phone.news() == [] && phone.item == nil)
+                // After a start nobody knows any more why it ended.
+                #expect(phone.flow.notice == (isStartedAgain ? .endedBefore : notice ?? .endedBefore) && phone.news() == [] && phone.item == nil)
             }
             phone.send(.read(try link(&phone.dice)))
             #expect(phone.flow.state == .asking)
@@ -1163,9 +1210,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
     @Test func whatIsNotWholeIsMarkedAndDeleted() throws {
         var phone = try Phone.at(.comparing)
         let code = try #require(phone.item?.text)
-        var fields = try JSONDecoder().decode([String: JSONValue].self, from: #require(phone.shelf.all[PairingItem.name]))
-        fields["reveal"] = nil
-        phone.shelf.all[PairingItem.name] = try JSONEncoder().encode(fields)
+        try phone.breakItem()
         phone.start()
         #expect(phone.flow.state == .scan && phone.flow.notice == .ended(.broken) && phone.news() == ["read", "mark", "delete"] && phone.ended.has(code))
         phone.shelf.all[PairingItem.name] = Data()
@@ -1665,9 +1710,13 @@ private struct Person {
         case .scan where phone.item != nil: phone.send(.returned)
         case .scan:
             // Scans it, and again when the phone could not keep it.
-            guard phone.flow.notice != .endedBefore else { return false }
             phone.now += 3_000
             phone.send(.read(code))
+            // The phone says that this code is over.
+            switch phone.flow.notice {
+            case .ended, .endedBefore: return phone.flow.state != .scan
+            default: return true
+            }
         case .replace: phone.send(.mayReplace(true))
         case .comparing(let digits, _):
             if let four {
@@ -1896,6 +1945,8 @@ private struct Person {
             #expect(person.four == nil && phone.records.isEmpty && computer.devices.isEmpty, "seed \(seed): \(phone.log)")
             // No finger was asked for, and the code is over for good.
             #expect(!phone.log.contains("finger") && phone.approvals.isEmpty && phone.item == nil && phone.ended.has(between.link))
+            phone.start()
+            phone.send(.read(between.link))
             #expect(phone.flow.state == .scan && phone.flow.notice == .endedBefore)
             if person.typed > 0 { places.insert("digits") }
             if between.item.random != nil { places.insert("his own phone") }
