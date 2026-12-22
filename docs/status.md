@@ -20,7 +20,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
 | 6b, the screens | `feat/ios-screens` | in work (PR #54), built and tested on simulators |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
-| 4, questions from anywhere | `app/questions` | done on the computer's side, reviewed twice and checked again, its findings fixed: see below. Its screen comes with 6b, and so does showing which waiting messages have a signature on record (PR #61) |
+| 4, questions from anywhere | `app/questions` | done on the computer's side, reviewed twice and checked twice more, its findings fixed: see below. Its screen comes with 6b, and so does showing which waiting messages have a signature on record (PR #61) |
 | 5, 7 to 10 | | not started |
 
 ## Milestone 4: questions from anywhere
@@ -51,6 +51,9 @@ Measured on the development Mac (bun 1.3.10, and 1.3.14 as on CI), one test file
 | with main and the recheck's fixes in: `bun run lint`, `turbo run typecheck --concurrency=1 --force` | ok, 407 files; ok, 6 of 6 packages, and `bench/` |
 | with main and the recheck's fixes in, all 123 test files of the daemon, the protocol, the engine, the backends and the command line, one at a time, on both | all pass: `open-questions` 33, `withdrawn-questions` 3, `app-card` 37, `app-card-tools` 4, `app-questions` 35, `app-questions-monadd` 8, `app-questions` (protocol) 3, `question-elsewhere` 3, `app-units` 30, `app-server` 46, `app-writing` 20, `client` 13 (1 skip, as before), `native-run` 11, `native-integration` 21, `session-writing` 56, `mixed` 88 (daemon) and 48 (command line); `held-questions` 15 and `policy` 17, still unchanged. `e2e` skips, as before |
 | 15 mutations of what the merge and those fixes added | 14 caught at first; the other one, words that outlive their turn, has a test since |
+| after the second check's fixes: `bun run lint`, `tsc -p bench`, `turbo run typecheck --concurrency=1 --force` | ok, 407 files; ok; ok, 6 of 6 packages |
+| after the second check's fixes, all 123 test files as above, on both | all pass: `open-questions` 36, `app-card` 66, `app-card-tools` 5, `app-questions` 36, `app-questions-monadd` 9; `held-questions` 15 and `policy` 17, still unchanged. `e2e` skips, as before |
+| 22 mutations of those fixes | 21 caught at first; the other one, the longest path that is looked up, has a test since |
 | the whole suite in one run | not run here, by the rule for this Mac: CI runs it |
 
 ### What landed
@@ -133,6 +136,21 @@ before its fix:
 | A monadd that stops logged its open questions as cancelled by the person at the computer | B | Fixed (`f249286`): nobody's, `agent` in the log. `native-integration.test.ts` pinned the old name and expects the new one |
 | An answer that failed because the audit could not be written got another answer when it was sent again | B | Fixed (`802c7df`), for whatever fails once the number is spent: noting when the device was seen comes before the audit and had the same gap |
 
+Two more agents checked all of it once main was in. None of what they found is a yes without a signature; five are cards
+that did not say all that a yes would allow, one of them with the pinned Claude adapter (the link). Each fix has a test
+that failed before it:
+
+| Finding | Bar | What became of it |
+|---|---|---|
+| When monad stopped an agent that had asked between turns, for a switch of mode, the question ended and the session went on waiting for a person | A | Fixed (`063bf0b`): idle at once. Older than this milestone |
+| An edit through a link that a repository commits showed a file inside the folder and lands outside it | A | Fixed (`39d41d2`, `c878f7e`): the title has where the file really is, a change that monad cannot place lacks it, and a yes looks again. Reads say it too |
+| A call that does not say what it was called with was whole beside a diff, or with `{}` for its arguments, `Bash` included | A | Fixed (`35c9d72`): the tool's name counts beside the kind, and a diff stands in for the arguments of a file editor only. Wider than reported: a `Bash` call with a description alone, and a read, a search or a fetch that says it has no arguments |
+| A call that nothing names was whole, also when its request named the tool somewhere else | A | Fixed (`b277e44`): it lacks "which tool asks" |
+| What the ACP SDK drops of a call beside six fields of it went without a word: `command` or `cwd` beside the arguments, an old text that is no text | A | Fixed (`0b2d16f`): the request as sent is compared with what the SDK made of it, its choices and own fields too, so a field that it does not know inside an entry is named as well, which was left for the next pin before |
+| Arguments that pair two diffs otherwise than the card does were left out | B | Fixed (`d92754b`) |
+| A number of more than 53 bits is on the card as another number | B | 0014 names it as a limit: Claude's adapter and the native loop round before they ask, and large ids of Claude's would otherwise be for the computer only |
+| `folder` is the session's, and Claude's shell can be somewhere else | B | 0014 says so, and the screen will: below |
+
 ### Together with main
 
 Main's mixed sessions and recovery fixes (`8b7ab26`) went in after the reviews. Three places merged without a conflict
@@ -154,11 +172,11 @@ number signs none of the mixed routes, and theirs answers no question (`app-ques
   makes no card again now, so it costs its sending; one with many large cards is still large.
 - The screens word a receipt of `accepted: false` by `this` as answered "by this". It should say that the question was
   answered on this phone already and that the words did not go, and offer them as a message: milestone 6b.
+- The screen labels a card's `folder` as the session's folder, not as where the command runs: milestone 6b.
 - In fix mode monad allows an edit whose places are all inside the folder. A place that the SDK could not read is not
   among them, so a later adapter could name one that monad does not see. Its own rule, older than this milestone; the
   request says it now (`monad.sh/unread`), so the policy can ask a person: with the next change of the adapter's pin,
   before which it cannot happen.
-- A field that the SDK does not know inside an entry that it can read is dropped without being counted: at the same time.
 
 ### What a user of monad will notice
 
@@ -170,9 +188,13 @@ nobody answered it, no longer that it was cancelled here. Nothing else, until th
 
 - Never run with a real Claude: the cards of its tools are tested with requests that the code of `claude-agent-acp`
   0.117.1 makes in the test.
-- An agent other than Claude's that leaves out a tool's arguments in its question, because an earlier update had them,
-  can be allowed at the computer only: monad does not look them up. The same goes for a change of mode that names no
-  tool and has no plan.
+- An agent other than Claude's that leaves out a tool's arguments or its name in its question, because an earlier update
+  had them, can be allowed at the computer only: monad does not look them up. The same goes for a change of mode that is
+  not Claude's `EnterPlanMode` and has no plan, and for an edit whose path is relative, begins with `~` or leads nowhere.
+- The prompt at the computer shows the agent's title as before: not where a file really is, unless the native loop says
+  it, and not what monad could not read.
+- Where a file is, is looked up for the changes and places of a call, not for a path inside a command or among the
+  arguments of an MCP tool. Between a yes and the write of Claude's tool nobody looks again.
 - Never run on Windows or Linux; CI will tell.
 - A phone that is not on the network hears of nothing: notifications are milestones 6 and 9.
 - A card has no field for arguments, so those of an MCP tool are its `command`, as JSON, and those beside a command are

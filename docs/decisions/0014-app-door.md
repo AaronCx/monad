@@ -641,17 +641,18 @@ outside the registered folders (reading is what a paired phone may do). Each has
 `seq` and `askedAt` (of its `permission_requested`), `card` and `nonce`.
 
 **The card** is a JSON text, and that text, byte for byte, is what the phone shows and what an answer is about.
-`questionCard` (`apps/daemon/src/app/card.ts`) makes it from the request and the session's folder alone, so the same
-question gives the same text every time. It is made once, when somebody first reads the question, and kept with it until
-it is settled, so a phone that lists again and again costs no more than the sending. Its fields are those the phone
+`questionCard` (`apps/daemon/src/app/card.ts`) makes it from the request, the session's folder and where the files of the
+call are on the disk, and of nothing else, so the same question gives the same text for as long as its files are where
+they were. It is made once, when somebody first reads the question, and kept with it until it is settled, or until a yes
+finds a file somewhere else (below), so a phone that lists again and again costs no more than the sending. Its fields are those the phone
 knows, no other, because the phone allows nothing on a card that has a field it cannot show:
 
 | Field | What |
 |---|---|
-| `title`, `kind` | the agent's own; after the title, as JSON, any argument that has no other place (`Bash {"run_in_background":true}`, `Edit a.ts {"replace_all":true}`), and the server of an MCP tool that is not monad's own, with where it comes from (`{"mcpServer":{"name":"tracker","source":"project"}}`), because a repository can name its server as it likes |
-| `tool` | the tool's name, where every field that names it agrees (`permissionToolNameTrusted`) |
+| `title`, `kind` | the agent's own; after the title, as JSON, any argument that has no other place (`Bash {"run_in_background":true}`, `Edit a.ts {"replace_all":true}`), and the server of an MCP tool that is not monad's own, with where it comes from (`{"mcpServer":{"name":"tracker","source":"project"}}`), because a repository can name its server as it likes. In the title too: where a file really is that is somewhere else than its path says (`Write NOTES.md -> /home/a/.zshrc`) |
+| `tool` | the tool's name, where every field that names it agrees (`permissionToolNameTrusted`); without one the card lacks "which tool asks" |
 | `command` | the command of a shell call; the plan of a plan approval; for any other call without a change, its arguments as JSON |
-| `folder` | where the session works |
+| `folder` | the session's folder. Not where a command runs: a `cd` of an earlier one can have left Claude's shell somewhere else (section "What this does not protect against") |
 | `reason` | what the agent says it is for, and any text of the call that is not on the card yet |
 | `changes` | the diffs of the call, or, for monad's own file tools, the change that their arguments describe |
 | `paths` | the places it names |
@@ -664,14 +665,31 @@ at most 256 KB. A larger one is cut, its texts and lists, never the id of a choi
 characters and entries are gone. Arguments are on lines of their own down to 16 levels, and on one line past that,
 because the indentation of deep ones grows with the square of the depth. A card that cannot be made at all is one that
 says so in `missing`, and hides no other question. `missing` alone says that the question holds something a card has no
-place for (a picture, a name of the tool that disagrees with itself, half of a character), or lacks what it is about: a
-command call without its command; an edit, a deletion or a move that does not say what it changes; a plan without its
-text; any other call, of whatever kind or of none, that has no arguments, no command and no change. ACP lets an agent
-leave out everything of a tool call but its id, and a title is only the agent's word for it. A call that says that it
-has no arguments (`{}`), as `EnterPlanMode` and `run_checks` do, is whole. It also says what monad could not read. The ACP SDK leaves out an entry of a tool call's
-content or places that it does not know, and an unknown kind, without a word, so `acp-client.ts` counts what a permission
-request holds before the SDK reads it, and puts what is gone into its `_meta["monad.sh/unread"]`, in the log too.
-A card that was cut, or that says `missing`, cannot be allowed from a phone, and can be denied.
+place for (a picture, a name of the tool that disagrees with itself, half of a character), or lacks what it is about.
+ACP lets an agent leave out everything of a tool call but its id, and a title is only the agent's word for it. So a card
+lacks something when
+
+- no name says which tool asks;
+- it is about a command and has none. A call is of a kind when it says so or when its tool is known to be: Claude's `Bash`
+  is a command whatever the kind says, also when a diff stands beside it;
+- it deletes or moves and has no arguments, or edits and has neither arguments nor a change;
+- it goes on with a plan and has no text of one;
+- it says nothing of its arguments, whatever its kind. Only the diff of a known file editor stands in for them;
+- it says that it has none (`{}`, `[]`) and is about something to read, to search or to fetch. From any other tool that is
+  an answer, as `EnterPlanMode` and `run_checks` give it, and the card is whole.
+
+It also says what monad could not read. The ACP SDK leaves out an entry or a field that it cannot read or does not know,
+without a word, so `acp-client.ts` keeps a permission request as it was sent, compares it with what the SDK made of it,
+and puts what is gone, by its name, into its `_meta["monad.sh/unread"]`, in the log too: of the call, its content, its
+places, the choices and the request itself. A card that was cut, or that says `missing`, cannot be allowed from a phone,
+and can be denied.
+
+**Where a file is.** A repository can commit a link, and an edit through it lands outside the folder, while the agent
+names a file inside. So every file that a call names as a change or a place is looked up (`resolvePhysicalPath`,
+`containment.ts`), as monad's own loop does, and one that is somewhere else than its path says has its real place in the
+title. A change whose file monad cannot place (a link to nothing, a relative path or one with `~`, which Claude's tools
+resolve their own way, more than 10,000 parts of paths in one call) lacks "where it leads". A link can change while the
+question waits, so a yes looks again.
 
 **The numbers.** The nonce of a question (`NonceBook`) is bound to the device, to that question and, through the signed
 text, to the machine. It lives 15 minutes, because a person reads first, and is spent by any use. No other number
@@ -695,7 +713,8 @@ holds the choice, the SHA-256 of the card and the note. In this order, in one st
 6. The choice: not on the card, or an id that names two: 400 `choice_unknown`. Of a kind "always": 403
    `always_refused`. A yes to a card that is cut or lacks something, or a kind monad does not know: 403
    `needs_computer`. A note with a yes: 400 `invalid_request`. A note that cannot become a message, because 20 wait
-   (409 `queue_full`) or the session is being closed (409 `session_closed`): the whole answer is refused.
+   (409 `queue_full`) or the session is being closed (409 `session_closed`): the whole answer is refused. A yes when a
+   file of the card is somewhere else by now: 409 `card_changed`, and the next list has the new card. A no counts then too.
 7. The audit (`question_answered`: device, session, question, its number in the log, choice, kind, the card's hash),
    then the policy. An answer that changed nothing is in the audit too (`answer_refused`, with why). Those refused in
    steps 1 and 2, or for a body that is no answer, get at most ten rows a minute for a device, because a token alone can
@@ -744,7 +763,8 @@ was the later one it says so. An editor gets the cancelled request, which is wha
 
 **When nobody waits for the answer.** A vendor that takes its request back (`$/cancel_request`, as `claude-agent-acp` does
 when Claude Code aborts a call) or whose process ends settles its questions as cancelled at once, and everyone is
-told; so does a native turn that ends. Only the questions of that process: another one's stay. This closes the two
+told; so does a native turn that ends. Only the questions of that process: another one's stay. A session that waited for
+one of them between turns is idle again, also when it was monad that stopped the agent. This closes the two
 findings that the held questions had left open (docs/status.md).
 
 **Not there:** an answer for good, a rule, an allow list, a change of the session's mode. The routes take a choice for
@@ -757,7 +777,8 @@ session's mode again, as for a yes at the computer (`vendorModeAllowed`).
 **Where this departs from the milestone's contract:**
 
 - The card is not made again for each answer: it is the one that the open question has, made once from it (above). The
-  request cannot change while it waits, and a card made twice costs twice.
+  request cannot change while it waits, and a card made twice costs twice. Where its files are can, so that is looked up
+  again for a yes.
 - `by` in the log is `human` for the computer, and a cancel there mostly has no `requestSeq` (above).
 - A question that is settled already is answered 200 with `accepted: false`, not refused with an error: the phone reads
   who was first from the receipt.
@@ -898,6 +919,16 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
 - **What the agent says about itself.** A card shows the request as the agent sent it. A title or a reason can mislead,
   and a command can do more than it seems to; the command, the change and the arguments are what runs. A write that
   replaces a file is shown as the agent sends it, which for Claude is the new text without the old.
+- **Where a command runs.** `folder` is the session's folder. Claude's shell stays where its last `cd` left it, and its
+  request does not say where that is, so `rm -rf ./*` can be about another folder than the one on the card. The
+  computer's own prompt says nothing of it either.
+- **What is looked up on the disk, and when.** The changes and places of a call are; a path inside a command or among the
+  arguments of an MCP tool is not. A yes is checked against the disk as it is given. Whoever can change the folder in the
+  moment between that and the agent's write can still move the file; monad's own loop looks once more before it writes,
+  Claude's tools are not monad's.
+- **Numbers of more than 53 bits.** monad reads the agent's JSON as JavaScript does, so a card, and the log, can have
+  9007199254740992 where 9007199254740993 was sent, and null for 1e400. Claude's adapter and monad's own loop run in
+  JavaScript and round before they ask, so what they show is what runs.
 - **A stolen token can get in the way of answers.** Whoever has it without the phone's key answers nothing. But the
   numbers of a question and the ten cancels a minute belong to the device, which the thief passes for: listing again
   and again pushes out the number that the phone is about to sign (`nonce_refused`, and the phone lists again), and
@@ -985,8 +1016,9 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
   words of a denial, a log of e618a9e and back), `packages/backends/test/withdrawn-questions.test.ts` (the same with the
   fake agent's own process, also when a child of it holds its output), `packages/backends/test/native/acp.test.ts` (a
   native turn that ends while it asks), `packages/protocol/test/app-questions.test.ts` (the shapes against `Shapes.swift`),
-  `apps/daemon/test/app-card.test.ts` (every kind of call, deep arguments, what is missing, what is cut),
-  `app-card-tools.test.ts` (every tool of the pinned Claude adapter, through its own code, and of the native loop: whole),
+  `apps/daemon/test/app-card.test.ts` (every kind of call, deep arguments, links, what is missing, what is cut),
+  `app-card-tools.test.ts` (every tool of the pinned Claude adapter, through its own code and over the wire, and of the
+  native loop: whole),
   `app-units.test.ts` (the numbers of questions, the kept replies), `app-questions.test.ts` (both routes and the stream: the orders of answering, 20
   races, another card, another question's, session's, device's or machine's signature, replays, a restart, a
   revocation and a folder removed in between, "always", cut cards, notes in both modes, the cancel's limit),
@@ -1016,6 +1048,7 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
 - the phone's card gets a field for arguments, or for text that is not the agent's reason: then they leave the title
   and the command; the phone knows a card's fields one by one, so its app has to come first;
 - an adapter newer than 0.117.1 is pinned: which fields a permission request has, and which are texts;
+- an agent that is not JavaScript is added: a number that monad cannot hold is then `missing`;
 - App Attest is added, or a key kind other than the two;
 - Bun applies `headersTimeout`, or the listener gets a client other than `tailscale serve`;
 - Tailscale changes what `serve` adds or strips (`Tailscale-User-Login`, `Tailscale-Funnel-Request`, Host),

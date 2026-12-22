@@ -57,8 +57,8 @@ export type MonadErrorNotification = z.infer<typeof MonadErrorNotificationSchema
 export const QUESTION_KEY_META_KEY = "monad.sh/questionKey";
 
 /**
- * _meta key of a permission request's params, beside the question's key: what of its tool call monad could not read
- * and left out, in words ("1 part of its content, its kind"). Absent when nothing was.
+ * _meta key of a permission request's params, beside the question's key: what of the request monad could not read and
+ * left out, in words ("1 part of its content, its kind, its field cwd"). Absent when nothing was.
  */
 export const UNREAD_META_KEY = "monad.sh/unread";
 
