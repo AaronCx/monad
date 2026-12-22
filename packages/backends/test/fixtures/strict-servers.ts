@@ -63,7 +63,7 @@ function next(name: string, said: string, results: string[]): { text: string; ca
   const times = Number(/read (\d+) times/.exec(said)?.[1] ?? (said.includes("twice") ? 2 : 1));
   const atOnce = said.includes("both") ? 2 : 1;
   return said.includes("read") && results.length < times * atOnce
-    ? { text: `${name} looks.`, calls: Array(atOnce).fill({ name: "read_file", input: { path: "README.md" } }) }
+    ? { text: said.includes("quietly") ? "\n" : `${name} looks.`, calls: Array(atOnce).fill({ name: "read_file", input: { path: "README.md" } }) }
     : { text: `${name} got: ${results.at(-1)?.split("\n", 1)[0] ?? "no file"}`, calls: [] };
 }
 

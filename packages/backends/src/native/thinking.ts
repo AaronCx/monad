@@ -66,8 +66,9 @@ class Answer {
       if (type === "tool-call") {
         return { ...(calls[ids.indexOf(id)] as (typeof calls)[number]), toolCallId: id, providerOptions };
       }
-      // Anthropic refuses a blank text, and nobody asks for a thought back that has no mark.
-      const isSent = type === "text" ? text.trim() !== "" : Object.keys(providerOptions).length > 0;
+      // Nobody asks for a thought back that has no mark. A blank text goes back only with one: OpenAI's texts have it and
+      // must follow their thought, Anthropic's have none and are refused when blank.
+      const isSent = Object.keys(providerOptions).length > 0 || (type === "text" && text.trim() !== "");
       return isSent ? { type, text, providerOptions } : [];
     });
     const idOf = (loopId: string) => ids[calls.findIndex(({ toolCallId }) => toolCallId === loopId)] ?? loopId;

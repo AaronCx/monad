@@ -100,6 +100,13 @@ test("OpenAI: the owner had it store the answers, and what it thought is named b
   ]);
 });
 
+test.each(["claude", "openai"] as const)("%s: what it thought before a text of blanks comes back too", async (form) => {
+  const run = await at(form);
+  expect(await run.prompt("read quietly twice").catch(String)).toMatchObject({ stopReason: "end_turn" });
+  expect(marksIn(server).map(({ length }) => length)).toEqual([0, PER_STEP[form], 2 * PER_STEP[form]]);
+  expect(server.refusals).toEqual([]);
+});
+
 test("a gateway behind a company's name gets nothing of it", async () => {
   server = startClaude();
   const config = { providers: { anthropic: { apiKey: "sk-test-0123456789", baseURL: `${server.url}/v1` } } };
