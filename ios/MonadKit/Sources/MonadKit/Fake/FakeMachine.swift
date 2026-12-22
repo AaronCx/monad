@@ -49,7 +49,8 @@ public actor FakeMachine: Transport {
     private var mixed: FakeMixed?
 
     private var devices: [String: (token: String, key: Data, name: String)] = [:]
-    private var nonces: Set<String> = []
+    /// Numbers that nobody used yet, and the question that one came with, or "".
+    private var nonces: [String: String] = [:]
     private var pairing: (id: String, secret: Data, key: Data?, isConfirmed: Bool)?
 
     private var watchers: [UUID: AsyncThrowingStream<Data, any Error>.Continuation] = [:]
@@ -119,7 +120,7 @@ public actor FakeMachine: Transport {
     public func replace(_ key: String, with card: JSONValue) {
         guard let index = questions.firstIndex(where: { $0.key == key }) else { return }
         questions[index].card = String(decoding: (try? JSONEncoder().encode(card)) ?? Data(), as: UTF8.self)
-        questions[index].nonce = nonce()
+        questions[index].nonce = nonce(for: key)
         for out in watchers.values { out.yield(frame("question", value(questions[index]))) }
     }
 
@@ -219,7 +220,7 @@ public actor FakeMachine: Transport {
         append(.permissionRequested, ["toolCall": .object(call), "options": .array(options)], to: session)
         let question = Question(
             key: key, sessionId: session, sessionTitle: talks[session]?.summary.title, seq: seq, askedAt: tick(),
-            card: String(decoding: (try? JSONEncoder().encode(card)) ?? Data(), as: UTF8.self), nonce: nonce())
+            card: String(decoding: (try? JSONEncoder().encode(card)) ?? Data(), as: UTF8.self), nonce: nonce(for: key))
         questions.append(question)
         talks[session]?.summary.state = .waiting
         talks[session]?.summary.openQuestions = 1
@@ -323,10 +324,20 @@ public actor FakeMachine: Transport {
         return devices.first { $0.value.token == token.map(String.init) }?.key
     }
 
-    /// As monadd does it: the number first, which is used up by looking, and then the signature over what arrived.
-    private func isSigned(_ request: URLRequest, by subject: String, with key: Data) -> Bool {
-        guard let nonce = request.value(forHTTPHeaderField: "Monad-Nonce"), nonces.remove(nonce) != nil,
-            let signature = request.value(forHTTPHeaderField: "Monad-Signature").flatMap(Base64URL.decode),
+    /// As monadd does it: the number first, which is used up by looking, and then the signature over what arrived. Nil when both
+    /// are good. An answer takes a number that came with its question, and no other. That one signs nothing else.
+    private func refusal(of request: URLRequest, by subject: String, with key: Data, answering question: String = "") -> (Int, JSONValue)? {
+        let nonce = request.value(forHTTPHeaderField: "Monad-Nonce") ?? ""
+        let isFresh = nonces.removeValue(forKey: nonce) == question
+        if isSigned(request, by: subject, with: key, nonce) {
+            if isFresh { return nil }
+            if !question.isEmpty { return (401, Self.refusal("nonce_refused", "That took too long, or was sent before. Look at the question again and answer once more.")) }
+        }
+        return (401, Self.refusal("signature_invalid", "The request's signature is not valid."))
+    }
+
+    private func isSigned(_ request: URLRequest, by subject: String, with key: Data, _ nonce: String) -> Bool {
+        guard let signature = request.value(forHTTPHeaderField: "Monad-Signature").flatMap(Base64URL.decode),
             let parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
         else { return false }
         let target = parts.percentEncodedPath + (parts.percentEncodedQuery.map { "?\($0)" } ?? "")
@@ -338,9 +349,9 @@ public actor FakeMachine: Transport {
         return known.isValidSignature(proof, for: Data(text.utf8))
     }
 
-    private func nonce() -> String {
+    private func nonce(for question: String = "") -> String {
         let nonce = Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
-        nonces.insert(nonce)
+        nonces[nonce] = question
         return nonce
     }
 
@@ -354,8 +365,8 @@ public actor FakeMachine: Transport {
         guard let device = device(of: request), let key = devices[device]?.key else {
             return (401, Self.refusal("unauthorized", "This device is not paired with this computer."))
         }
-        func signed(_ then: () -> (Int, JSONValue)) -> (Int, JSONValue) {
-            isSigned(request, by: device, with: key) ? then() : (401, Self.refusal("signature_invalid", "The request's signature is not valid."))
+        func signed(answering question: String = "", _ then: () -> (Int, JSONValue)) -> (Int, JSONValue) {
+            refusal(of: request, by: device, with: key, answering: question) ?? then()
         }
         let nothing: (Int, JSONValue) = (404, Self.refusal("not_found", "There is nothing here."))
         if path.first == "mixed" {
@@ -381,7 +392,10 @@ public actor FakeMachine: Transport {
                 ]
             )
         case ("GET", "projects", 1): return (200, ["projects": value(projects)])
-        case ("GET", "permissions", 1): return (200, ["questions": value(questions)])
+        case ("GET", "permissions", 1):
+            // Each list has new numbers. The older ones are still good.
+            for index in questions.indices { questions[index].nonce = nonce(for: questions[index].key) }
+            return (200, ["questions": value(questions)])
         case ("GET", "usage", 1): return (200, usage)
         case ("GET", "limits", 1): return (200, limits)
         case ("GET", "search", 1): return (200, ["hits": .array(search(query(request)["q"] ?? ""))])
@@ -477,7 +491,7 @@ public actor FakeMachine: Transport {
                     ]
                 )
             case ("POST", "permissions", 4):
-                return signed {
+                return signed(answering: path[3]) {
                     guard let question = questions.first(where: { $0.key == path[3] && $0.sessionId == id }) else {
                         guard let last = settled[path[3]] else { return (410, Self.refusal("question_gone", "This question does not wait for an answer any more.")) }
                         return (200, ["accepted": false, "by": last.device == device ? "this" : last.by.map(JSONValue.string) ?? .null])
@@ -509,7 +523,8 @@ public actor FakeMachine: Transport {
             pairing?.key = key
             return (200, ["status": "requested", "nonce": .string(nonce())])
         }
-        guard let key = now.key, isSigned(request, by: now.id, with: key) else { return (401, Self.refusal("signature_invalid", "The request's signature is not valid.")) }
+        guard let key = now.key else { return (401, Self.refusal("signature_invalid", "The request's signature is not valid.")) }
+        if let refusal = refusal(of: request, by: now.id, with: key) { return refusal }
         guard now.isConfirmed else { return (200, ["status": "waiting", "nonce": .string(nonce())]) }
         let device = UUID().uuidString.lowercased()
         let token = "mnd_\(device)_" + Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
@@ -716,7 +731,7 @@ public actor FakeMachine: Transport {
             if let change { card["changes"] = [["path": .string(change.path), "old": change.old.map(JSONValue.string) ?? .null, "new": .string(change.new)]] }
             let question = Question(
                 key: call, sessionId: session, sessionTitle: talks[session]?.summary.title, seq: seq, askedAt: tick(),
-                card: String(decoding: (try? JSONEncoder().encode(JSONValue.object(card))) ?? Data(), as: UTF8.self), nonce: nonce())
+                card: String(decoding: (try? JSONEncoder().encode(JSONValue.object(card))) ?? Data(), as: UTF8.self), nonce: nonce(for: call))
             questions.append(question)
             talks[session]?.summary.state = .waiting
             talks[session]?.summary.openQuestions = 1

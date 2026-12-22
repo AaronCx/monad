@@ -776,9 +776,9 @@ private struct SlowKey: DeviceKey {
         #expect(await machine.answer(question, yes: true) == nil)
         #expect(app.notice == "Tidy up: \(Words.of(.unreachable(""), "Studio")) Nothing was sent.")
         #expect(await studio.requests.allSatisfy { !$0.contains("/permissions/") })
-        // It is there again, and so is the question, which can be answered now.
+        // It is there again, and so is the question, which can be answered now. Only its number is a new one.
         await studio.set(isReachable: true)
-        try await eventually("online") { machine.reach == .online && app.questions == [question] }
+        try await eventually("online") { machine.reach == .online && app.questions.map(\.id) == [question.id] }
         #expect(await machine.answer(question, yes: false, note: "use the other folder") == nil)
         #expect(app.notice == nil)
         #expect(await studio.open().isEmpty)
@@ -1111,6 +1111,58 @@ private struct SlowKey: DeviceKey {
         #expect(await machine.answer(question, yes: true) == nil)
         // A list does not say why a question is not in it: the agent can have taken it back as well.
         #expect(app.notice == (news ? Self.perhaps : Self.gone))
+        await app.end()
+    }
+
+    private static let tooLate = "Tidy up: That took too long, or was sent before. Look at the question again and answer once more."
+
+    enum Meanwhile: CaseIterable, Sendable { case nothing, readAnew, listDoesNotCome, restarted }
+
+    /// The computer took the first no with its note, and the phone never heard of it. Whoever reads that the note was not sent
+    /// would write it once more, and the agent would get it twice.
+    @Test(arguments: Meanwhile.allCases) func aSecondNoAfterTheFirstCounted(meanwhile: Meanwhile) async throws {
+        @MainActor final class Confirming { var meanwhile: () async throws -> Void = {} }
+        let confirming = Confirming()
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio) { handle in
+            SlowKey(key: try SoftwareKey(rawRepresentation: handle)) { try await confirming.meanwhile() }
+        }
+        let question = try await asks(studio, app)
+        let path = "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)"
+        await between.keep("question-settled")
+        await between.next(path, .lost)
+        _ = await machine.answer(question, yes: false, note: "use the other folder")
+        #expect(await studio.open().isEmpty && app.questions == [question])
+        switch meanwhile {
+        case .nothing: break
+        // While the person confirms, so that the phone itself keeps the second one back.
+        case .readAnew: confirming.meanwhile = { await machine.refresh() }
+        case .listDoesNotCome: await between.next("GET /permissions", .says(500, Between.refusal("internal")))
+        // After a restart monadd knows nothing of its questions from before.
+        case .restarted: await between.next(path, .says(410, Between.refusal("question_gone")))
+        }
+        _ = await machine.answer(question, yes: false, note: "use the other folder")
+        #expect(app.notice == (meanwhile == .listDoesNotCome ? "\(Self.tooLate) \(Self.notThisNote)" : "\(Self.gone) Your note may not have arrived."))
+        #expect(await between.count(path) == (meanwhile == .readAnew ? 1 : 2))
+        await app.end()
+    }
+
+    /// The first try did not get to the computer, and its number is used up. The question still waits, so it is asked once more.
+    @Test func aSecondTryWhileTheQuestionStillWaits() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.next("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(502, Between.html))
+        _ = await machine.answer(question, yes: false, note: "use the other folder")
+        let lists = await between.count("GET /permissions")
+        #expect(await machine.answer(question, yes: false, note: "use the other folder") != nil)
+        #expect(app.notice == "\(Self.tooLate) Your note was not sent.")
+        // The new list has a new number, and an answer with that one counts.
+        #expect(await between.count("GET /permissions") == lists + 1)
+        #expect(app.questions.map(\.id) == [question.id] && app.questions != [question])
+        #expect(await machine.answer(app.questions[0], yes: false, note: "use the other folder") == nil)
+        #expect(app.notice == nil)
+        #expect(await studio.open().isEmpty)
         await app.end()
     }
 

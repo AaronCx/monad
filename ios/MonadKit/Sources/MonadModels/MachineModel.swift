@@ -286,11 +286,16 @@ public final class MachineModel: Identifiable {
     }
 
     /// Everything anew. Who asks while that is under way gets the same.
-    public func refresh() async {
-        if await !readOnce() { readAgain() } else if isOn, !isStreamOpen { await tryNow() }
-        guard isStreamOpen else { return }
+    public func refresh() async { _ = await readAll() }
+
+    /// Whether all of it came.
+    private func readAll() async -> Bool {
+        let isRead = await readOnce()
+        if !isRead { readAgain() } else if isOn, !isStreamOpen { await tryNow() }
+        guard isStreamOpen else { return isRead }
         // A conversation can have been refused for good as well. The news of the computer do not wait for it.
         for conversation in conversations.values { Task { await conversation.model?.renewFeed() } }
+        return isRead
     }
 
     /// An answer that has not come by now can be one that never comes. Whoever waits for it goes on, and it is asked for again.
@@ -525,8 +530,13 @@ public final class MachineModel: Identifiable {
             let who = "\(item.session): this was answered already \(by == "computer" || by == "human" ? "on \(name)" : "by \(by)")"
             return isRetry ? "\(who). Your first try may not have counted. Check the conversation.\(noteInDoubt)" : "\(who), \(didNotCount)"
         }
-        /// It is gone, and nobody said why: the first try can have done it, or somebody else, or the agent took it back.
-        let goneAfterATry = "\(item.session): this question does not wait any more. Your first try may have counted. Check the conversation.\(noteInDoubt)"
+        /// What is said when the question is over. Nil when that is not known, or when it only has another card now.
+        var end: String? {
+            if let lastSettlement, lastSettlement.id == item.id { return settled(by: lastSettlement.by) }
+            guard isRetry, !questions.contains(where: { $0.key == item.question.key }) else { return nil }
+            // Everything was read anew since, and it was not there. The first try can have done it, or somebody else, or the agent.
+            return "\(item.session): this question does not wait any more. Your first try may have counted. Check the conversation.\(noteInDoubt)"
+        }
         /// The question still waits, and only its computer is not there.
         func notSent() -> String {
             let why = if case .off(_, let failure) = reach { failure } else { lastFailure ?? .unreachable("") }
@@ -539,14 +549,7 @@ public final class MachineModel: Identifiable {
             return notice
         }
         guard isOpen(item) else {
-            if let lastSettlement, lastSettlement.id == item.id {
-                notice = settled(by: lastSettlement.by)
-            } else if isRetry, !questions.contains(where: { $0.key == item.question.key }) {
-                // Everything was read anew since, and it was not there.
-                notice = goneAfterATry
-            } else {
-                notice = unsent("\(item.session): this question changed or does not wait any more on \(name). Check the current question.")
-            }
+            notice = end ?? unsent("\(item.session): this question changed or does not wait any more on \(name). Check the current question.")
             return nil
         }
         guard reach.isHopeful else {
@@ -577,8 +580,8 @@ public final class MachineModel: Identifiable {
                 return nil
             }
             // Someone may have answered meanwhile, and then the question is another one or gone.
-            if case .refused(_, "card_changed", _) = error, let lastSettlement, lastSettlement.id == item.id {
-                notice = settled(by: lastSettlement.by)
+            if case .refused(_, "card_changed", _) = error, let end {
+                notice = end
                 return nil
             }
             // Refused by this phone while the question is as it was: the connection went while the person confirmed.
@@ -586,13 +589,20 @@ public final class MachineModel: Identifiable {
                 notice = notSent()
                 return pending(item) ? notice : nil
             }
-            if case .refused = error { await refresh() }
+            let isRead = if case .refused = error { await readAll() } else { false }
             guard item.id.pairing == accessGeneration else { return nil }
             var words = Words.of(error, name)
             if Self.mayHaveArrived(error) {
                 words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
             } else if isRetry, case .unsigned = error {
                 words = "Not confirmed. \(notThisTry)"
+            } else if case .refused = error, let end {
+                // This one did not count, and the question is over all the same.
+                notice = end
+                return nil
+            } else if isRetry, !isRead {
+                // Only a new list says that the question still waits, and so that no earlier try counted.
+                words = "\(Self.sentence(words)) \(notThisTry)"
             } else { words = unsent(words) }
             notice = "\(item.session): \(words)"
             if pending(item) { return words }
