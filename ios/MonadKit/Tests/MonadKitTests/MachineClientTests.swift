@@ -809,6 +809,9 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try reason(#""command":"echo \\ \nrm -rf ~/  ""#) == #"Allow once on Studio: "echo \\u{20}\u{A}rm -rf ~/\u{20}\u{20}""#)
         #expect(try reason(#""command":"rm \u05D0\u05D1 \t""#) == "Allow once on Studio: \"\u{202D}rm \u{5D0}\u{5D1} \\u{9}\u{202C}\"")
         #expect(try reason(#""command":"rm \u05D0\u05D1 ""#) == "Allow once on Studio: \"\u{202D}rm \u{5D0}\u{5D1}\u{202C}\\u{20}\"")
+        // Nothing before them is lost, also where Swift takes it and the blank for one character.
+        #expect(try reason(#""command":"rm a\u0600 ""#) == #"Allow once on Studio: "rm a\u{600}\u{20}""#)
+        #expect(try reason(#""command":"rm a\u0600\u0600  \nls""#) == #"Allow once on Studio: "rm a\u{600}\u{600}\u{20}\u{20}\u{A}ls""#)
         // However many there are, before a word or at the end.
         let blanks = String(repeating: " ", count: 100_000)
         let start = ContinuousClock.now
