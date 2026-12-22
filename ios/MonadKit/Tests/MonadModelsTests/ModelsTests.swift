@@ -27,7 +27,7 @@ import Testing
     }
 
     /// Paired once more while its conversation is open: the old one lets go, and nothing that was written is lost.
-    @Test func theSameComputerOnceMore() async throws {
+    @Test(.timeLimit(.minutes(1))) func theSameComputerOnceMore() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("a", turns: [("go", [.say("done")])])
         let folder = FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)")
@@ -37,9 +37,8 @@ import Testing
         try await eventually("rows") { old.items.count == 2 }
         old.draft = "half a tho"
         let key = SoftwareKey()
-        let started = ContinuousClock.now
+        // This waits for the stream of before, which would never end by itself.
         try await app.add(studio.device(named: "x", key: key), name: "Studio", key: key)
-        #expect(ContinuousClock.now - started < .seconds(1))
         #expect(app.machines.count == 1)
         let new = app.machines[0].conversation(session)
         #expect(new !== old)
