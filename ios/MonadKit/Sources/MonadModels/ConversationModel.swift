@@ -186,10 +186,10 @@ public final class ConversationModel: Identifiable {
             let sent = (try? await machine.store.outbox(for: session)).map(Kept.init)
             if !isDraftLoaded {
                 if draft.isEmpty { draft = kept }
-                // What was on its way when the app ended may have arrived or not.
+                // What was on its way when the app ended may have arrived or not. Of the others the computer has said it.
                 outbox = (sent?.outbox ?? []).map { message in
                     switch message.state {
-                    case .queued, .withdrawn: message
+                    case .sent, .queued, .withdrawn: message
                     default: Outgoing(prompt: message.prompt, state: .unsure(Self.unsure), after: message.after)
                     }
                 } + outbox
@@ -334,6 +334,7 @@ public final class ConversationModel: Identifiable {
             Task { await machine.find(session) }
             Task {
                 await askForTaken()
+                await checkSent()
                 await checkQueued()
             }
         case .disconnected(let failure, _):
@@ -483,6 +484,17 @@ public final class ConversationModel: Identifiable {
             } catch { continue }
             // By now it can have been sent again.
             if taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
+        }
+    }
+
+    /// A message that the computer has started leaves with its row. When the conversation begins after that one, no row comes.
+    private func checkSent() async {
+        for one in outbox where one.state == .sent {
+            switch await lookUp(one.id, after: one.after) {
+            case .started(let seq): _ = letGo(one.id, startedAt: seq)
+            case .absent where outbox.contains(one): set(.unsure(Self.unsure), of: one.id)
+            case .back, .absent, .unknown: break
+            }
         }
     }
 

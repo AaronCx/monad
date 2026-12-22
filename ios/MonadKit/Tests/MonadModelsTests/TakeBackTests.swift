@@ -372,6 +372,46 @@ private actor BadLine: Transport {
         await screen.app.end()
     }
 
+    /// The computer said that it started. Only its row was not here yet when the conversation was left.
+    @Test(arguments: [0, 700]) func aMessageThatStartedIsNeverUnsure(later: Int) async throws {
+        let screen = try await open()
+        let sent: ConversationModel.Outgoing
+        do {
+            let talk = screen.talk
+            await talk.open()
+            try await eventually("live") { talk.link == .live }
+            await screen.line.set([.news])
+            try await eventually("no news") { if case .lost = talk.link { true } else { false } }
+            await send("delete it", in: talk)
+            sent = try #require(talk.outbox.first)
+            #expect(sent.state == .sent)
+            await talk.close()
+        }
+        for index in 0..<later { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
+        let talk = screen.talk
+        await talk.open()
+        #expect(talk.outbox == [sent])
+        await screen.line.set([])
+        await talk.networkChanged()
+        try await eventually("in the conversation") { talk.outbox.isEmpty }
+        #expect(talk.problem == nil)
+        #expect(await screen.prompts().count { $0 == "delete it" } == 1)
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// It is no dead end when the log does not have it after all.
+    @Test func aStartedMessageThatIsNowhereIsUnsure() async throws {
+        let screen = try await open()
+        let old = #"[{"prompt":{"id":"\#(UUID().uuidString.lowercased())","text":"delete it"},"state":{"sent":{}}}]"#
+        try await screen.app.machines[0].store.save(outbox: Data(old.utf8), for: screen.session)
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("unsure") { talk.outbox.map(\.state) == [.unsure("Not sure whether it arrived.")] }
+        await talk.close()
+        await screen.app.end()
+    }
+
     /// The conversation did not load when the message went out, and much was said since: no row shows it.
     @Test(arguments: [true, false], [true, false]) func aMessageThatRanLongAgoIsNotGivenBack(takesBack: Bool, isOfAnEarlierVersion: Bool) async throws {
         let screen = try await open()
