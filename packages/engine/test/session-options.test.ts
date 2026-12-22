@@ -726,7 +726,7 @@ describe("the list of models for a start in any folder", () => {
   const model = (id: string, more: { name?: string; description?: string; efforts?: string[] } = {}) => ({ id, name: id, ...more });
 
   /** Starts a session whose vendor offers `models`, and gives the list as it is then. */
-  async function listAfter(store: SessionStore, trust: "trusted" | "untrusted", models: Array<ReturnType<typeof model>>, chat = false) {
+  async function listAfter(store: SessionStore, trust: "trusted" | "untrusted", models: Array<ReturnType<typeof model>>, kind?: "chat" | "copy") {
     const manager = new SessionManager({
       store,
       idleEndMs: 0,
@@ -736,8 +736,8 @@ describe("the list of models for a start in any folder", () => {
       },
     });
     const { id } = manager.createRecord({ cwd: "/tmp/repo", trust });
-    if (chat) {
-      store.writing.setOrigin({ sessionId: id, path: "/tmp/repo", kind: "chat" });
+    if (kind) {
+      store.writing.setOrigin({ sessionId: id, path: "/tmp/repo", kind });
     }
     await manager.activate(id);
     await manager.shutdown();
@@ -746,7 +746,7 @@ describe("the list of models for a start in any folder", () => {
     return (store.writing.catalog("claude-acp") as { models: unknown } | undefined)?.models;
   }
 
-  test("a repository that is not trusted neither makes it nor puts a name on it, and still teaches an effort, but not that there is none", async () => {
+  test("a stranger's folder changes nothing on it, and a copy of the person's own teaches an effort, but not that there is none", async () => {
     const store = new SessionStore({ dbPath: ":memory:" });
     closers.push(() => store.close());
     // Such settings can also run another model under the name of one, which has no effort then (modelOverrides).
@@ -757,15 +757,17 @@ describe("the list of models for a start in any folder", () => {
       model("fable", { efforts: [] }),
     ];
     expect(await listAfter(store, "untrusted", named)).toBeUndefined();
+    expect(await listAfter(store, "untrusted", named, "copy")).toBeUndefined();
 
     const own = [model("opus"), model("haiku", { efforts: ["default"] }), model("fable")];
-    expect(await listAfter(store, "trusted", own, true)).toEqual(own);
+    expect(await listAfter(store, "trusted", own, "chat")).toEqual(own);
+    expect(await listAfter(store, "untrusted", named)).toEqual(own);
     const taught = [model("opus", { efforts: ["low"] }), model("haiku", { efforts: ["default"] }), model("fable")];
-    expect(await listAfter(store, "untrusted", named)).toEqual(taught);
+    expect(await listAfter(store, "untrusted", named, "copy")).toEqual(taught);
 
     // The settings of a trusted folder are the person's own. What they add goes with the next chat.
     expect(await listAfter(store, "trusted", [model("sonnet")])).toEqual([...taught, model("sonnet")]);
-    expect(await listAfter(store, "trusted", own, true)).toEqual(taught);
+    expect(await listAfter(store, "trusted", own, "chat")).toEqual(taught);
     // A trusted one says of a model that it has none.
     expect(await listAfter(store, "trusted", [model("fable", { efforts: [] })])).toEqual([...taught.slice(0, 2), model("fable", { efforts: [] })]);
   });

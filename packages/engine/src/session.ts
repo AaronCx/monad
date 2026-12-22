@@ -2400,11 +2400,15 @@ export class SessionManager {
             });
             // The list for starts is for every folder. A chat's has no settings, so what is not offered there is gone.
             // Any other session takes no model off the list, and leaves its order.
-            const chat = writing.origin(id)?.kind === "chat";
+            const kind = writing.origin(id)?.kind;
+            const chat = kind === "chat";
             if (!chat && record.trust !== "trusted") {
-              // The settings of its folder can be a stranger's, and name a model as they like: only efforts are learned. Not
-              // that there are none, which would refuse each effort for that model everywhere: they can run another one
-              // under its name.
+              // The settings of a stranger's folder can call a model anything, and teach nothing. A phone's own copy of a
+              // registered folder has the person's, but an agent works there: only efforts are learned. Not that there
+              // are none, which would refuse each effort for that model everywhere: another one can run under its name.
+              if (kind !== "copy") {
+                return;
+              }
               const taught = known.map((each) => {
                 const efforts = each.efforts ?? models.find((model) => model.id === each.id)?.efforts;
                 return efforts === undefined || efforts.length === 0 ? each : { ...each, efforts };
