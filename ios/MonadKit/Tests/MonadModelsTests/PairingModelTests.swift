@@ -196,6 +196,41 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// The computer said itself that the old pairing is over, so there is none that a new one could take the place of. That it cannot be
+    /// reached says nothing of the kind.
+    @Test func nobodyIsAskedAboutAPairingThatTheComputerEnded() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let app = try await app(with: studio, folder: FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)"))
+        let (pairing, old) = (app.pairing, app.machines[0])
+        pairing.isOnScreen = true
+        let talk = old.conversation(session)
+        await talk.open()
+        try await eventually("its rows") { talk.items.count == 2 }
+        talk.draft = "half a tho"
+        await studio.set(isReachable: false)
+        try await eventually("away") { if case .off = old.reach { true } else { false } }
+        pairing.take(await studio.openPairing())
+        try await eventually("the question") { pairing.isAsked }
+        pairing.replace(false)
+        await studio.set(isReachable: true)
+        await studio.revokeAll()
+        await app.networkChanged()
+        try await eventually("removed") { old.reach == .unpaired }
+        // As behind "Pair again".
+        pairing.take(await studio.openPairing())
+        let four = try await theFour(of: studio, for: pairing)
+        #expect(app.machines[0] === old && pairing.host == "studio.example.ts.net")
+        pairing.enter(four)
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        try await eventually("the new one") { app.machines.count == 1 && app.machines[0] !== old && app.machines[0].reach == .online }
+        let again = app.machines[0].conversation(session)
+        await again.open()
+        try await eventually("live") { again.link == .live && again.items.count == 2 }
+        #expect(again.draft == "half a tho")
+        await app.end()
+    }
+
     /// The first pairing waits for a tap, and a question about another computer stands over it. A button of the first one there would look
     /// like an answer to that.
     @Test(arguments: [("Confirm", PairingWords.of(.notConfirmed, in: .confirming(isLate: false), "")), ("Try again", "Tailscale account")])

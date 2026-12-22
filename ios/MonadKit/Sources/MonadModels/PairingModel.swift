@@ -234,10 +234,12 @@ public final class PairingModel {
 
     /// Before the computer is told: a phone that cannot keep what it gets would be paired there and not here.
     private func makeKeys(for machineId: String) -> PairingFlow.MadeKeys {
-        let old: SavedMachine?
+        var old: SavedMachine?
         do {
             guard let app else { return .noAnswer }
             old = try app.savedComputer(machineId)
+            // By the computer's own word that pairing is over, and it is no question what takes its place.
+            if app.machine(machineId)?.reach == .unpaired { old = nil }
         } catch { return .noAnswer }
         guard let approval = try? environment.newKey(), let request = try? environment.newRequestKey() else { return .noKey }
         let keys = PairingKeys(
