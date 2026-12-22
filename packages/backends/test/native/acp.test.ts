@@ -6,6 +6,7 @@ import type {
   RequestPermissionResponse,
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
+import { NOBODY_TO_ASK_META_KEY } from "@aaroncx/protocol";
 import { AcpOutlet, TURN_ENDED } from "../../src/native/acp.ts";
 import { Secrets } from "../../src/native/output.ts";
 import {
@@ -136,6 +137,11 @@ describe("calls that do not run", () => {
     ["rejected", selected("reject"), "Permission denied; the call did not run. Do not retry it unchanged."],
     ["answered with an option that was not offered", selected("allow-always"), "Permission denied; the call did not run. Do not retry it unchanged."],
     ["cancelled", { outcome: { outcome: "cancelled" } } as const, "The permission request was cancelled; the call did not run."],
+    [
+      "cancelled because nobody could answer",
+      { outcome: { outcome: "cancelled" }, _meta: { [NOBODY_TO_ASK_META_KEY]: true } } as const,
+      "Nobody could answer the permission request, so it was cancelled; the call did not run.",
+    ],
   ])("%s", async (_name, response, text) => {
     const { ctx, cwd } = makeSession();
     const { outlet, log } = record(async () => response);

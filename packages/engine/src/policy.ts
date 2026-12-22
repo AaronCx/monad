@@ -9,6 +9,7 @@ import type {
 import {
   COMMANDS_META_KEY,
   deviceLabel,
+  NOBODY_TO_ASK_META_KEY,
   type PermissionResolutionMeta,
   QUESTION_KEY_META_KEY,
   type SessionId,
@@ -263,6 +264,9 @@ function toBeLogged(params: RequestPermissionRequest): LoggedRequest {
 /** Why a question ends without an answer when its agent does. */
 const AGENT_STOPPED = "the agent stopped before anyone answered";
 
+/** Why a question ends without an answer when the client that was asked says so (NOBODY_TO_ASK_META_KEY). */
+const NOBODY_TO_ASK = "the command line that was asked had nobody to answer it";
+
 /** Why a question ends without an answer once `signal` aborted: JSON-RPC's code for a request that was cancelled. */
 function whyWithdrawn(signal: AbortSignal): string {
   const { reason } = signal;
@@ -488,6 +492,10 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
         this.passOn(sessionId, entry);
         return;
       }
+      if (response.outcome.outcome === "cancelled" && response._meta?.[NOBODY_TO_ASK_META_KEY] === true) {
+        this.settle(sessionId, entry, response, undefined, client, NOBODY_TO_ASK);
+        return;
+      }
       this.settle(sessionId, entry, response, COMPUTER, client);
     };
     answered().catch((error) => this.abandon(sessionId, entry, error));
@@ -637,8 +645,8 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
   }
 
   /**
-   * The one place where a question is settled by an answer, a client's or one by key, or by the agent that took
-   * it back (`by` absent). The first one here wins; a cancel does the same for all of a session's at once.
+   * The one place where a question is settled by an answer, a client's or one by key, or by nobody (`by` absent):
+   * the agent took it back, or the client had nobody to ask. The first one here wins; a cancel does the same for all of a session's at once.
    */
   private settle(
     sessionId: SessionId,

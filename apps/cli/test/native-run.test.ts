@@ -271,15 +271,36 @@ test.skipIf(process.platform === "win32")("a replay that lost an update does not
   }
 }, 30_000);
 
-test("a command cannot redraw the question about it, and a question nobody can answer is a no", async () => {
+test("a command cannot redraw the question about it, and a question nobody can answer is a no that a script sees", async () => {
   const command = "echo one\n\u001b[1A\u001b[2Kecho two";
-  const { code, stdout } = await monad(["run", "--backend", fake.backend, "-p", `shell ${command}`]);
+  const { code, stdout, stderr } = await monad(["run", "--backend", fake.backend, "-p", `shell ${command}`]);
   expect(stdout).toContain("permission requested: echo one\n    \\u{1b}[1A\\u{1b}[2Kecho two\n  [1] Yes (allow_once)\n");
   expect(stdout).not.toContain("\u001b");
   // The turn goes on: the model is told, and answers.
-  expect(stdout).toContain("result: The permission request was cancelled; the call did not run.\n");
-  expect(code).toBe(0);
-}, 30_000);
+  expect(stdout).toContain("result: Nobody could answer the permission request, so it was cancelled; the call did not run.\n");
+  const id = /session: (\S+)/.exec(stdout)?.[1] as string;
+  expect(stderr).toBe(unanswered("echo one \\u{1b}[1A\\u{1b}[2Kecho two", id));
+  expect(code).toBe(4);
+
+  // Also where the session runs already, in fix mode too: what fix mode may not decide needs somebody.
+  for (const mode of [[], ["--mode", "fix"]]) {
+    const attach = await monad(["attach", id, ...mode, "-p", "shell echo three"]);
+    expect([attach.code, attach.stderr]).toEqual([4, unanswered("echo three", id)]);
+  }
+}, 60_000);
+
+/** The one line on stderr that says what did not run. */
+const unanswered = (what: string, id: string): string =>
+  `monad: nobody could answer, so this did not run: ${what}. Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${id} --mode fix).\n`;
+
+test("a question that comes after the end of the input counts as one nobody could answer, and a typed q does not", async () => {
+  const late = await monad(["run", "--backend", fake.backend], { "> ": "shell echo late" });
+  const id = /session: (\S+)/.exec(late.stdout)?.[1] as string;
+  expect([late.code, late.stderr]).toEqual([4, unanswered("echo late", id)]);
+  const refused = await monad(["attach", id], { "--- live ---": "shell echo no", "permission requested: echo no": "q" });
+  expect(refused.stdout).toContain("result: The permission request was cancelled; the call did not run.\n");
+  expect([refused.code, refused.stderr]).toEqual([0, ""]);
+}, 60_000);
 
 test("a backend monad does not know is refused before anything starts, and one monadd refuses says why", async () => {
   const requests = fake.requests.length;

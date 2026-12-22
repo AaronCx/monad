@@ -76,6 +76,13 @@ export const WORKTREE_META_KEY = "monad.sh/worktree";
 export const COMMANDS_META_KEY = "monad.sh/commands";
 
 /**
+ * _meta key of a permission request's answer: true when the client cancelled because it has nobody to ask, as a
+ * `monad run -p` in a script. The log, the other windows and a native session's model then hear that, and not that
+ * a person cancelled.
+ */
+export const NOBODY_TO_ASK_META_KEY = "monad.sh/nobodyToAsk";
+
+/**
  * Extension notification to a client that was asked a permission question which someone else settled: another
  * client, a paired phone, a cancel, or the agent that took it back. The request itself is then cancelled the way
  * ACP has it (`$/cancel_request`), which is all that a client which does not know this method gets.

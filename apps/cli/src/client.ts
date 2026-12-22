@@ -16,13 +16,14 @@ import {
   COMMANDS_META_KEY,
   ERROR_NOTIFICATION_METHOD,
   MonadErrorNotificationSchema,
+  NOBODY_TO_ASK_META_KEY,
   QUESTION_KEY_META_KEY,
   QUESTION_SETTLED_METHOD,
   type QuestionSettledNotification,
   QuestionSettledNotificationSchema,
 } from "@aaroncx/protocol";
 import type { DaemonHandle } from "./daemon.ts";
-import { displayLine, type Renderer } from "./render.ts";
+import { displayLine, displayText, type Renderer } from "./render.ts";
 
 /** The SDK's RequestError.authRequired() code (vendor login missing). */
 const AUTH_REQUIRED_CODE = -32000;
@@ -158,6 +159,8 @@ const WHO_SETTLED_IT_MS = 1500;
 const STRAY_KEY_MS = 700;
 /** How many questions are remembered, those that wait aside, to say when an answer came too late. */
 const ASKED_KEPT = 50;
+/** What run and attach exit with when something did not run because nobody could answer. */
+const UNANSWERED_EXIT_CODE = 4;
 
 /** A question this terminal was asked. */
 interface AskedHere {
@@ -192,7 +195,8 @@ export class InteractiveSession implements PermissionPrompter {
   private turnRuns = false;
   /** The turn ended while a question was on the screen: the prompt comes after the last one. */
   private promptDue = false;
-  private permissionResolve?: (choice: string) => void;
+  /** Takes the line that answers; undefined when stdin ended before one came. */
+  private permissionResolve?: (choice: string | undefined) => void;
   private session?: AcpSession;
   private sessionId?: string;
   private closing = false;
@@ -210,6 +214,8 @@ export class InteractiveSession implements PermissionPrompter {
   private readonly asked = new Map<string, AskedHere>();
   /** Until when a key belongs to a question that just went away. */
   private strayUntil = 0;
+  /** What was asked and cancelled here because nobody could answer. */
+  private readonly unanswered: string[] = [];
 
   constructor(renderer: Renderer) {
     this.renderer = renderer;
@@ -296,12 +302,34 @@ export class InteractiveSession implements PermissionPrompter {
         // stdin ended while a permission question was open: cancel it so the
         // turn can finish instead of hanging. closing also short-circuits any
         // question still queued behind it.
-        this.permissionResolve?.("q");
+        this.permissionResolve?.(undefined);
         // Drain the in-flight turn (piped stdin hits EOF right after the
         // last line) before tearing the connection down.
         void Promise.resolve(currentTurn).finally(() => resolve());
       });
     });
+  }
+
+  /**
+   * What run and attach exit with after a turn that did not fail: 0, or a code of its own when something did not
+   * run because nobody could answer. A script hears that on stderr too, in one line.
+   */
+  exitCode(): number {
+    if (this.unanswered.length === 0) {
+      return 0;
+    }
+    console.error(
+      `monad: nobody could answer, so this did not run: ${this.unanswered.join("; ")}. Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${this.sessionId} --mode fix).`,
+    );
+    return UNANSWERED_EXIT_CODE;
+  }
+
+  /** Cancels a question because nobody can answer it, and remembers what it was about. */
+  private nobodyToAsk({ toolCall, _meta }: RequestPermissionRequest): RequestPermissionResponse {
+    const commands = _meta?.[COMMANDS_META_KEY];
+    const about = `${toolCall?.title ?? "a request without a title"}${typeof commands === "string" ? ` (${commands})` : ""}`;
+    this.unanswered.push(displayText(about).replace(/\s+/g, " "));
+    return { outcome: { outcome: "cancelled" }, _meta: { [NOBODY_TO_ASK_META_KEY]: true } };
   }
 
   /**
@@ -391,7 +419,7 @@ export class InteractiveSession implements PermissionPrompter {
     }
     if (this.closing) {
       // stdin is gone; nobody can answer, so do not hang the vendor's turn.
-      return { outcome: { outcome: "cancelled" } };
+      return this.nobodyToAsk(params);
     }
     this.renderer.ensureLine();
     const title = params.toolCall?.title ?? "the agent requests permission";
@@ -415,10 +443,10 @@ export class InteractiveSession implements PermissionPrompter {
           this.strayUntil = Date.now() + STRAY_KEY_MS;
           return { outcome: { outcome: "cancelled" } };
         }
-        if (choice === null) {
+        if (choice === null || choice === undefined) {
           question.answered = true;
           this.renderer.line(this.renderer.dim("cancelled"));
-          return { outcome: { outcome: "cancelled" } };
+          return choice === null ? { outcome: { outcome: "cancelled" } } : this.nobodyToAsk(params);
         }
         const option = options[choice];
         if (option) {
@@ -436,9 +464,10 @@ export class InteractiveSession implements PermissionPrompter {
   /**
    * Reads one option choice: a raw single keypress on a TTY, one line
    * otherwise. Returns the zero-based option index, or null for cancel, also
-   * when the question goes away meanwhile (question.over says so).
+   * when the question goes away meanwhile (question.over says so). undefined
+   * when nobody can answer.
    */
-  private async readChoice(optionCount: number, question: AskedHere): Promise<number | null> {
+  private async readChoice(optionCount: number, question: AskedHere): Promise<number | null | undefined> {
     const stdin = process.stdin;
     if (stdin.isTTY && typeof stdin.setRawMode === "function") {
       process.stdout.write(`press 1-${optionCount}, or q to cancel: `);
@@ -473,14 +502,17 @@ export class InteractiveSession implements PermissionPrompter {
       // Piped stdin with no line loop (run -p from a script): nobody can
       // answer, so cancel instead of hanging the turn.
       this.renderer.line("no interactive input available; cancelling the permission request");
-      return null;
+      return undefined;
     }
-    const line = await new Promise<string>((resolve) => {
+    const line = await new Promise<string | undefined>((resolve) => {
       this.permissionResolve = resolve;
       question.drop = () => resolve("q");
     });
     question.drop = undefined;
     this.permissionResolve = undefined;
+    if (line === undefined) {
+      return undefined;
+    }
     if (line === "q" || line === "Q" || line === "") {
       return null;
     }

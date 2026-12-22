@@ -301,13 +301,13 @@ function renderEvent(event: EventRecord, renderer: Renderer): void {
 /**
  * Loads a session on a fresh ACP connection, sends the fix-mode prompt, and
  * hands stdin to the interactive loop. Shared by review --fix and
- * attach --mode fix.
+ * attach --mode fix, which exit with what it returns.
  */
 export async function enterFixLoop(
   handle: DaemonHandle,
   record: SessionRecord,
   options: { prompt?: string } = {},
-): Promise<void> {
+): Promise<number> {
   const renderer = new Renderer({ divider: true, backend: record.backend });
   const interactive = new InteractiveSession(renderer);
   const session = await connectAcp(handle, renderer, interactive);
@@ -323,10 +323,11 @@ export async function enterFixLoop(
   if (options.prompt !== undefined) {
     await interactive.sendPrompt(options.prompt);
     session.connection.close();
-    return;
+    return interactive.exitCode();
   }
   await interactive.runLoop();
   session.connection.close();
+  return interactive.exitCode();
 }
 
 export async function cmdReview(argv: string[]): Promise<void> {
@@ -393,8 +394,7 @@ export async function cmdReview(argv: string[]): Promise<void> {
   if (flags.fix) {
     const record = await setSessionMode(handle, result.sessionId, "fix");
     console.log(`mode: fix (worktree ${record.cwd})`);
-    await enterFixLoop(handle, record);
-    process.exit(0);
+    process.exit(await enterFixLoop(handle, record));
   }
   process.exit(
     reviewExitCode({

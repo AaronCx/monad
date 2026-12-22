@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
 import { type BackendHooks, resolvePhysicalPath } from "@aaroncx/engine";
+import { NOBODY_TO_ASK_META_KEY } from "@aaroncx/protocol";
 import type { Secrets } from "./output.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext, type ToolResult } from "./tools/index.ts";
 
@@ -171,7 +172,8 @@ export class AcpOutlet {
       return TURN_ENDED;
     }
     const answer = this.hooks.requestPermission({ sessionId: this.sessionId, toolCall, options: OPTIONS }, signal);
-    const outcome = (await Promise.race([answer, ended.promise]))?.outcome;
+    const response = await Promise.race([answer, ended.promise]);
+    const outcome = response?.outcome;
     signal.removeEventListener("abort", onAbort);
     if (signal.aborted) {
       answer.catch(() => {}); // A client's late answer is logged by the policy and changes nothing.
@@ -182,6 +184,8 @@ export class AcpOutlet {
         ? undefined
         : "Permission denied; the call did not run. Do not retry it unchanged.";
     }
-    return "The permission request was cancelled; the call did not run.";
+    return response?._meta?.[NOBODY_TO_ASK_META_KEY] === true
+      ? "Nobody could answer the permission request, so it was cancelled; the call did not run."
+      : "The permission request was cancelled; the call did not run.";
   }
 }

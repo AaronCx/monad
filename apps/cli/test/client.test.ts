@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import {
   resolveClaudeAgentBin,
 } from "@aaroncx/backends";
 import { RequestError, type RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { COMMANDS_META_KEY, QUESTION_KEY_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, NOBODY_TO_ASK_META_KEY, QUESTION_KEY_META_KEY } from "@aaroncx/protocol";
 import { claudeAgentBinHint, commandForEntry, describePromptError, InteractiveSession } from "../src/client.ts";
 import type { Renderer } from "../src/render.ts";
 
@@ -39,12 +39,13 @@ test("a permission question shows what monad would start, and no control charact
   const terminal = process.stdin.isTTY;
   process.stdin.isTTY = false; // Nobody can answer, so it is cancelled, also where a person runs the tests.
   try {
-    await new InteractiveSession(renderer).ask({
+    const answer = await new InteractiveSession(renderer).ask({
       sessionId: "s",
       toolCall: { toolCallId: "c", title: "ls\x1b[1A\nrm x" },
       options: [{ optionId: "o", name: "Yes\r", kind: "allow_once" }],
       _meta: { [COMMANDS_META_KEY]: "in /repo:\nbun run build\n    build: tsc \x1b[2K" },
     });
+    expect(answer).toEqual({ outcome: { outcome: "cancelled" }, _meta: { [NOBODY_TO_ASK_META_KEY]: true } });
   } finally {
     process.stdin.isTTY = terminal;
   }
@@ -53,6 +54,32 @@ test("a permission question shows what monad would start, and no control charact
     "  in /repo:\n    bun run build\n        build: tsc \\u{1b}[2K",
     "  [1] Yes\\u{d} (allow_once)",
   ]);
+});
+
+test("the exit code and one line on stderr say what nobody could answer, and what monad would have started", async () => {
+  const renderer = { line: () => {}, ensureLine: () => {}, dim: (text: string) => text } as unknown as Renderer;
+  const session = new InteractiveSession(renderer);
+  session.bind(undefined as never, "s-1");
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  const terminal = process.stdin.isTTY;
+  process.stdin.isTTY = false;
+  try {
+    expect(session.exitCode()).toBe(0);
+    expect(said).not.toHaveBeenCalled();
+    const ask = (title: string, commands?: string) =>
+      session.ask({ sessionId: "s-1", toolCall: { toolCallId: title, title }, options: [], _meta: { [COMMANDS_META_KEY]: commands } });
+    await ask("ls\x1b[1A\nrm x");
+    await ask("run_checks", "in /repo:\nbun run build\n    build: tsc");
+    expect(session.exitCode()).toBe(4);
+    expect(said.mock.calls).toEqual([
+      [
+        "monad: nobody could answer, so this did not run: ls\\u{1b}[1A rm x; run_checks (in /repo: bun run build build: tsc). Answer in a terminal, or start it from the phone; fix mode asks less (monad attach s-1 --mode fix).",
+      ],
+    ]);
+  } finally {
+    process.stdin.isTTY = terminal;
+    said.mockRestore();
+  }
 });
 
 describe("a question that somebody else settles", () => {
@@ -141,6 +168,7 @@ describe("a question that somebody else settles", () => {
       session.settled({ sessionId: "s", questionKey: "d", by: "computer", message: "cancelled" });
       expect(await stopped).toEqual(CANCELLED);
       expect(lines.at(-1)).toBe("cancelled on this computer");
+      expect(session.exitCode()).toBe(0); // Each of them was asked, or taken back.
     } finally {
       restore();
     }

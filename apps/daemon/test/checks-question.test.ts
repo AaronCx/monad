@@ -4,8 +4,8 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deriveMountToken, type OpenQuestion, type SessionBackend, SessionManager, SessionStore } from "@aaroncx/engine";
-import type { SessionMode } from "@aaroncx/protocol";
+import { deriveMountToken, type OpenQuestion, type SessionBackend, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { NOBODY_TO_ASK_META_KEY, type SessionMode } from "@aaroncx/protocol";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { mcpToolRequest } from "../../../packages/engine/test/fixtures/claude-agent-acp-0.117.1.ts";
@@ -130,6 +130,28 @@ test("a person sees the exact commands and their folder on the card, and a yes r
   expect(first).toContain("Build passed");
   expect(again).toContain("monad did not start these, because nobody was asked about them as they are now");
   expect(again).not.toContain("Build passed");
+});
+
+test("with nobody to answer it is cancelled, the log says why, and nothing starts", async () => {
+  let answer = "";
+  agent = async (asks, id) => {
+    expect(await asks(asking())).toBe("cancelled");
+    answer = await call(id, FULL);
+  };
+  const { id } = await manager.create({ cwd: repo, mode: "interactive", trust: "trusted" });
+  const script: SessionClient = {
+    onEvent() {},
+    requestPermission: async () => ({ outcome: { outcome: "cancelled" }, _meta: { [NOBODY_TO_ASK_META_KEY]: true } }),
+  };
+  manager.attach(id, script);
+  await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "run the checks" }] }, script);
+  expect(store.replay(id).find(({ kind }) => kind === "permission_resolved")?.payload).toMatchObject({
+    outcome: { outcome: "cancelled" },
+    by: "agent",
+    message: "the command line that was asked had nobody to answer it",
+  });
+  expect(answer).toContain("monad did not start these");
+  expect([left("build"), left("test")]).toEqual([false, false]);
 });
 
 test("a script that changes between the question and the run does not run", async () => {
