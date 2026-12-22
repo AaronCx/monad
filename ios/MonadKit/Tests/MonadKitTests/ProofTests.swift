@@ -6,7 +6,7 @@ import Testing
 
 /// The part "proof" of the vectors that monadd is tested with, read with JSONDecoder: JSONSerialization drops the byte order mark
 /// at the beginning of two of them.
-private enum Examples {
+enum Examples {
     static let all = try! JSONDecoder().decode([String: JSONValue].self, from: fixture("app-vectors"))["proof"]!.object!
 
     static func list(_ name: String) throws -> [Example] {
@@ -34,7 +34,7 @@ private enum Examples {
 }
 
 /// One example. It knows which of its fields nobody has looked at, so that a field that is added later cannot pass unseen.
-private final class Example {
+final class Example {
     let fields: [String: JSONValue]
     private(set) var unread: Set<String>
 
@@ -71,7 +71,7 @@ private let device = "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b"
 private let morning: Int64 = 1_798_000_000_000
 
 extension RequestFields {
-    fileprivate init(_ example: Example) throws {
+    init(_ example: Example) throws {
         try self.init(
             method: example.text("method"), target: example.text("target"), address: example.text("address"), machineId: example.text("machineId"),
             deviceId: example.text("deviceId"), door: example.text("door"), time: example.text("time"), number: example.text("number"))
@@ -79,7 +79,7 @@ extension RequestFields {
 }
 
 extension RequestProofFields {
-    fileprivate init(_ example: Example) throws {
+    init(_ example: Example) throws {
         try self.init(
             request: RequestFields(example), oneOffKey: example.text("oneOffKey"), approvalNonce: example.text("approvalNonce"),
             approvalSignature: example.text("approvalSignature"), bodySha256: example.text("bodySha256"))
@@ -88,7 +88,7 @@ extension RequestProofFields {
 
 extension AnswerFields {
     /// A stream has no status among its fields.
-    fileprivate init(_ example: Example) throws {
+    init(_ example: Example) throws {
         try self.init(deviceId: example.text("deviceId"), door: example.text("door"), number: example.text("number"), answerNumber: example.text("answerNumber"))
         if let given = example["status"]?.integer { status = Int(given) }
     }
