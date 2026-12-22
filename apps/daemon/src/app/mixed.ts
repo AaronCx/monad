@@ -29,7 +29,7 @@ function deviceOf(ctx: RouteContext): string {
 
 function verifiedDevice({ device, services: { devices } }: RouteContext): MixedDevice {
   if (!device) throw new MixedSessionError(404, "no device");
-  return { id: device.id, isCurrent: () => devices.stillAuthenticated(device) };
+  return { id: device.id, isCurrent: () => devices.stillActive(device) };
 }
 
 /** These routes are registered only on host opt-in and always use the authenticated device's scope. */

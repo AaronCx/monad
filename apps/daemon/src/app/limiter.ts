@@ -5,8 +5,8 @@ const REMEMBERED = 1000;
 
 /**
  * Failed authentications on the app listener, across all callers (decision record 0014). Once there were
- * `limit` in the window, a failing request gets 429 with Retry-After instead of its plain refusal. A valid
- * token never asks the limiter, so it is always served: a flood of wrong tokens cannot shut the phone out.
+ * `limit` in the window, a failing request gets 429 with Retry-After instead of its plain refusal. A request whose
+ * proof fits never asks the limiter, so it is always served: a flood of others cannot shut the phone out.
  */
 export class FailureLimiter {
   private failures: number[] = [];
@@ -56,7 +56,7 @@ export class FailureLimiter {
   }
 }
 
-/** At most `limit` acts of one kind by one device within a window: a cancel takes nothing but the token. */
+/** At most `limit` acts of one kind by one device within a window: a cancel takes no signature of the approval key. */
 export class DeviceLimiter {
   private readonly acts = new Map<string, number[]>();
 

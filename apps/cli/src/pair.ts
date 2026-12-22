@@ -7,9 +7,10 @@ import { isYes, type Terminal } from "./terminal.ts";
 
 /**
  * `monad device pair` (decision record 0014): opens a pairing on the local monadd, shows the code and the
- * link, waits for a phone, and asks the person to type the six digits that phone shows. It never shows digits
- * itself: someone who took the code first has a key of their own and so other digits, and the person, who
- * sees the digits on their own phone, is the lock. Ctrl-C at any point cancels the pairing.
+ * link, waits for a phone, and asks the person to type the six digits that phone shows. It never shows those
+ * itself: someone who took the code first has keys of their own and so other digits, and the person, who
+ * sees the digits on their own phone, is the lock. Once they fitted it shows four others, which the person types on
+ * the phone: whoever changed the link on its way has a computer that shows none. Ctrl-C at any point cancels the pairing.
  */
 
 export interface PairDeps {
@@ -45,6 +46,12 @@ function sleep(ms: number, signal: AbortSignal): Promise<boolean> {
   });
 }
 
+/** A request that got no answer from monadd, as one that it refused. Of Bun's text only what happened, not its advice. */
+function notReached(error: unknown): Refusal {
+  const [what = ""] = (error instanceof Error ? error.message : String(error)).split(". ");
+  return { ok: false, status: 0, code: "not_reached", error: what };
+}
+
 function clock(iso: string): string {
   return new Date(iso).toTimeString().slice(0, 5);
 }
@@ -53,8 +60,23 @@ function quoted(name: string): string {
   return `"${displayText(name)}"`;
 }
 
+/**
+ * What to do on a phone that asked for a pairing which is over. The two do not hear of each other's end, so nobody
+ * knows here what the phone shows by now.
+ */
+const PHONE_NOTE = "Digits that the phone may still show no longer count, and it can read a new code right away.";
+
+/** What is said of a pairing that ended without a device, and behind it what to do on the phone, if one had asked. */
+function withPhoneNote(text: string, status: PairingStatus | undefined): string {
+  return status?.phone && status.state !== "paired" ? `${text} ${PHONE_NOTE}` : text;
+}
+
 /** Why a pairing ended, in words, with what to do next. */
 export function endedText(status: PairingStatus): string {
+  return withPhoneNote(whyEnded(status), status);
+}
+
+function whyEnded(status: PairingStatus): string {
   switch (status.state) {
     case "expired":
       return "The code ran out: a pairing lasts five minutes. Run monad device pair for a new one.";
@@ -103,12 +125,30 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
   };
 
   let opened: OpenPairingResponse | undefined;
+  let phoneAsked = false;
+  /** monadd does not know the pairing any more, or does not answer. Once a phone asked, its device can exist by now. */
+  const gone = (refusal: Refusal): number => {
+    const what =
+      refusal.code === "unknown_pairing"
+        ? "The pairing is gone from monadd: it was restarted, or another monad device pair replaced it."
+        : `monadd stopped answering about the pairing: ${refusal.error}.`;
+    say(
+      phoneAsked
+        ? `${what} Look at monad device list first, because the phone may be paired already. If it is not there, digits that it may still show no longer count, and it can read a new code right away.`
+        : what,
+    );
+    return PAIR_FAILED;
+  };
   const cancel = async (): Promise<number> => {
     if (opened) {
-      const answer = await control.cancel(opened.id);
+      const answer = await control.cancel(opened.id).catch(notReached);
+      if (!answer.ok && answer.code === "unknown_pairing") {
+        gone(answer);
+        return PAIR_CANCELLED;
+      }
       say(
         answer.ok && answer.status.state === "cancelled"
-          ? "Cancelled: the code no longer works."
+          ? withPhoneNote("Cancelled: the code no longer works.", answer.status)
           : answer.ok
             ? endedText(answer.status)
             : `Stopped. monadd did not cancel the pairing: ${answer.error}.`,
@@ -124,7 +164,7 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
     tick?: (status: PairingStatus) => void,
   ): Promise<PairingStatus | Refusal | undefined> => {
     for (;;) {
-      const answer = await control.pairing(id);
+      const answer = await control.pairing(id).catch(notReached);
       if (!answer.ok) {
         return answer;
       }
@@ -136,14 +176,6 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
         return undefined;
       }
     }
-  };
-  const gone = (refusal: Refusal): number => {
-    say(
-      refusal.code === "unknown_pairing"
-        ? "The pairing is gone from monadd: it was restarted, or another monad device pair replaced it."
-        : `monadd stopped answering about the pairing: ${refusal.error}.`,
-    );
-    return PAIR_FAILED;
   };
 
   try {
@@ -209,6 +241,8 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       return PAIR_FAILED;
     }
 
+    phoneAsked = true;
+
     // ---------------------------------------------------------------- the digits
     const kind = asked.phone.keyKind === "secure-enclave" ? "its key is in the Secure Enclave" : "its key is in software";
     say(`A phone asked to pair: ${quoted(asked.phone.name)} (${kind}).`);
@@ -217,13 +251,13 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       // While the person types, the pairing can run out or be cancelled elsewhere: then the question ends too.
       const ended = new AbortController();
       const watching = new AbortController();
-      let endedStatus: PairingStatus | undefined;
+      let ending: PairingStatus | Refusal | undefined;
       const watcher = (async () => {
         const signal = AbortSignal.any([stop.signal, watching.signal]);
         while (!(await sleep(pollMs, signal))) {
-          const current = await control.pairing(opened.id).catch(() => undefined);
-          if (current?.ok && current.status.state !== "requested") {
-            endedStatus = current.status;
+          const current = await control.pairing(opened.id).catch(notReached);
+          if (current.ok ? current.status.state !== "requested" : current.code === "unknown_pairing") {
+            ending = current.ok ? current.status : current;
             ended.abort();
             return;
           }
@@ -236,8 +270,11 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       watching.abort();
       await watcher;
       if (typed === undefined) {
-        if (endedStatus) {
-          say(endedText(endedStatus));
+        if (ending && "ok" in ending) {
+          return gone(ending);
+        }
+        if (ending) {
+          say(endedText(ending));
           return PAIR_FAILED;
         }
         return await cancel();
@@ -247,9 +284,15 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
         say("That is not six digits. Type the six digits your phone shows, or press Ctrl-C to cancel.");
         continue;
       }
-      const confirmed = await control.confirm(opened.id, digits);
+      const confirmed = await control.confirm(opened.id, digits).catch(notReached);
       if (confirmed.ok) {
+        // ---------------------------------------------------------------- the four digits, and the phone finishes
+        say(`Confirmed. Now type these four digits on ${quoted(asked.phone.name)}:\n\n    ${confirmed.done}\n`);
+        say("Then approve there with your fingerprint or your face. If the phone does not take them, Ctrl-C ends the pairing.");
         break;
+      }
+      if (confirmed.code === "unknown_pairing" || confirmed.code === "not_reached") {
+        return gone(confirmed);
       }
       if (confirmed.code === "phone_not_ready") {
         // monadd cannot check digits yet, so none of the three tries is gone.
@@ -262,7 +305,7 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
         continue;
       }
       if (confirmed.code === "wrong_digits") {
-        say("The digits were wrong three times: this code is used up. Run monad device pair for a new one.");
+        say(withPhoneNote("The digits were wrong three times: this code is used up. Run monad device pair for a new one.", confirmed.pairing));
       } else if (confirmed.pairing) {
         say(endedText(confirmed.pairing));
       } else {
@@ -271,8 +314,6 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       return PAIR_FAILED;
     }
 
-    // ---------------------------------------------------------------- the phone finishes
-    say(`Confirmed. Now finish on ${quoted(asked.phone.name)} with your fingerprint or your face.`);
     const collected = await watch(opened.id, (s) => s.state !== "confirmed");
     if (collected === undefined) {
       return await cancel();
@@ -283,7 +324,7 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
     if (collected.state !== "paired") {
       say(
         collected.state === "expired"
-          ? "The phone did not finish before the code ran out. Run monad device pair for a new one."
+          ? withPhoneNote("The phone did not finish before the code ran out. Run monad device pair for a new one.", collected)
           : endedText(collected),
       );
       return PAIR_FAILED;

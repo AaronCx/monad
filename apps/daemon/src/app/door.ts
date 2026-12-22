@@ -1,21 +1,34 @@
 import { hostname } from "node:os";
+import { dirname } from "node:path";
 import {
+  type AppKeys,
+  appKeysPath,
   type DeviceRecord,
   DeviceStore,
   ensureAppConfig,
+  ensureAppKeys,
   Projects,
   readAppConfig,
+  readAppKeys,
   type SessionManager,
   type SessionStore,
 } from "@aaroncx/engine";
-import { type AppConfig, type OpenPairingResponse, pairingLink, type PairingStatus } from "@aaroncx/protocol";
+import {
+  type AppConfig,
+  type OpenPairingResponse,
+  type PairingStatus,
+  proofPairingLink,
+  TailnetAddressSchema,
+} from "@aaroncx/protocol";
 import { DeviceConnections } from "./connections.ts";
 import { FailureLimiter } from "./limiter.ts";
 import { openLogStream } from "./log-stream.ts";
 import { MachineFeed } from "./machine-feed.ts";
 import { NonceBook } from "./nonces.ts";
 import { PairingBook } from "./pairing.ts";
+import { OpenDoor } from "./proof.ts";
 import { AppQuestions } from "./questions.ts";
+import type { Reply } from "./reply.ts";
 import { APP_ROUTES, type AppRoute, type AppServices, type StreamKind } from "./routes.ts";
 import { type AppServer, createAppServer } from "./server.ts";
 import { AppSessions } from "./sessions.ts";
@@ -25,16 +38,19 @@ import { AppWriting } from "./writing.ts";
 export interface AppDoorOptions {
   /** monad's database; the door opens its own handle on it. */
   dbPath: string;
-  /** $MONAD_HOME/app.json. */
+  /** $MONAD_HOME/app.json. The machine's two keys are beside it, in app-keys.json. */
   configPath: string;
   /** --app-port; 0 picks a free port. */
   port: number;
   testMode: boolean;
   version: string;
   keepaliveMs?: number;
-  /** How often a port that was taken is tried again while something needs the listener. */
+  /** How often a listener that could not start is tried again while something needs it. */
   retryMs?: number;
+  /** How long the body of POST /app/v1/pair may take (10 s). */
   requestTimeoutMs?: number;
+  /** For tests: how long a body may take whose proof fits (30 s). */
+  provenTimeoutMs?: number;
   /** The sessions a phone reads: monadd's own manager and store. */
   manager: SessionManager;
   store: SessionStore;
@@ -67,8 +83,8 @@ export interface ControlAnswer {
 const RETRY_MS = 30_000;
 
 /**
- * monadd's second door (decision record 0014): the app listener, which runs only while a pairing is live or a
- * device is paired, and everything behind it. The master listener reaches it through the /v1/app routes
+ * monadd's second door (decision record 0014): the app listener, which runs only while a pairing is live, or ended a
+ * moment ago, or a device is paired, and everything behind it. The master listener reaches it through the /v1/app routes
  * (apps/daemon/src/app/master.ts); the phone only through APP_ROUTES.
  */
 export class AppDoor {
@@ -87,17 +103,23 @@ export class AppDoor {
   readonly questions: AppQuestions;
   readonly projects: Projects;
   readonly feed: MachineFeed;
+  private readonly keysPath: string;
   private server: AppServer | undefined;
+  /** Of the machine's keys that the open listener answers with. */
+  private keysInUse: string | undefined;
   private listeningPort: number | undefined;
   private listenError: string | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private queue: Promise<void> = Promise.resolve();
+  /** Answers to phones that are paired no longer and that are not out yet. */
+  private lastAnswers = 0;
   private closed = false;
   private lastConfigError: string | undefined;
   private readonly log: (line: string) => void;
 
   constructor(private readonly options: AppDoorOptions) {
     this.log = options.log ?? ((line) => console.log(line));
+    this.keysPath = appKeysPath({ MONAD_HOME: dirname(options.configPath) });
     this.devices = new DeviceStore({ dbPath: options.dbPath });
     this.projects = options.projects ?? new Projects(options.store, { env: options.env });
     this.sessions = new AppSessions(options.manager, options.store, this.projects);
@@ -124,11 +146,6 @@ export class AppDoor {
       onChange: () => {
         void this.refresh();
       },
-      onTokenReplaced: (deviceId) => {
-        this.options.mixed?.revoke(deviceId);
-        this.endStreams(deviceId);
-        this.connections.endDevice(deviceId);
-      },
     });
   }
 
@@ -143,8 +160,8 @@ export class AppDoor {
   }
 
   /**
-   * Starts the listener when a pairing is live or a device is paired, and stops it when neither is true. Runs
-   * one at a time. A port that is taken is logged once, and tried again while something needs the listener.
+   * Starts the listener when a pairing or a paired device needs it, and stops it when nothing does. Runs one at a time.
+   * What is in its way, a port that is taken or keys that cannot be read, is logged once, and it is tried again.
    */
   refresh(): Promise<void> {
     this.queue = this.queue.then(() => this.apply()).catch(() => {});
@@ -182,7 +199,21 @@ export class AppDoor {
         "this computer has no address for the app yet; run `monad device expose` first",
       );
     }
-    const opened = this.pairings.open();
+    if (!this.options.testMode && !TailnetAddressSchema.safeParse(config.address).success) {
+      return refusal(
+        409,
+        "address_outside_tailnet",
+        `the address for phones, ${config.address}, does not end in .ts.net, and no phone takes a link with such a one; run \`monad device expose\` to set it again`,
+      );
+    }
+    let keys: AppKeys;
+    try {
+      keys = ensureAppKeys(this.keysPath);
+    } catch (error) {
+      return refusal(500, "app_keys", error instanceof Error ? error.message : String(error));
+    }
+    this.forgetOtherKeys(keys);
+    const opened = this.pairings.open(keys);
     if ("busy" in opened) {
       return {
         status: 409,
@@ -192,6 +223,10 @@ export class AppDoor {
           pairing: opened.busy,
         },
       };
+    }
+    if (this.server && this.keysInUse !== keys.fingerprint) {
+      // The file was exchanged under an open listener, which goes on answering with the keys that it began with.
+      this.queue = this.queue.then(() => this.stop());
     }
     await this.refresh();
     if (this.listeningPort === undefined) {
@@ -208,11 +243,13 @@ export class AppDoor {
       machineId: config.machineId,
       address: config.address,
       expiresAt: opened.opened.expiresAt,
-      link: pairingLink({
+      link: proofPairingLink({
         address: config.address,
         pairingId: opened.opened.id,
         secret: opened.opened.secret,
         machineId: config.machineId,
+        signKey: keys.signKey,
+        agreeKey: keys.agreeKey,
       }),
       appPort: this.listeningPort,
     };
@@ -224,7 +261,7 @@ export class AppDoor {
   }
 
   /**
-   * Revokes a device: its token stops working, its nonces go, and its streams and requests in flight end now.
+   * Revokes a device: its key stops working, its nonces go, its requests in flight are refused, and its streams end now.
    * Undefined when it is unknown or revoked already.
    */
   revoke(deviceId: string, by: "computer" | "self"): DeviceRecord | undefined {
@@ -232,12 +269,7 @@ export class AppDoor {
     if (!device) {
       return undefined;
     }
-    // In the same step as the revocation: none of its waiting messages runs after the revocation answered.
-    this.options.manager.withdrawDevice(deviceId);
-    this.options.mixed?.revoke(deviceId);
-    this.nonces.forget(deviceId);
-    this.connections.endDevice(deviceId);
-    this.endStreams(deviceId);
+    this.endDevice(device);
     this.devices.audit(by === "self" ? "device_removed_self" : "device_revoked", {
       deviceId,
       detail: { name: device.name },
@@ -256,9 +288,42 @@ export class AppDoor {
     this.devices.close();
   }
 
-  private endStreams(deviceId: string): void {
-    this.streams.endDevice(deviceId);
-    this.logStreams.endDevice(deviceId);
+  /** What a revocation ends, in the same step: none of the device's waiting messages runs after the revocation answered. */
+  private endDevice({ id, pairingId }: DeviceRecord): void {
+    this.options.manager.withdrawDevice(id);
+    this.options.mixed?.revoke(id);
+    this.nonces.forget(id);
+    this.connections.endDevice(id, "revoked");
+    if (pairingId !== undefined) {
+      // Its phone asks under this id until it knows that it is paired.
+      this.connections.endDevice(pairingId, "revoked");
+    }
+    this.streams.endDevice(id, "revoked");
+    this.logStreams.endDevice(id, "revoked");
+  }
+
+  /** The phones that know other keys of this computer take no answer made with these, so they are paired no longer. */
+  private forgetOtherKeys(keys: AppKeys): void {
+    for (const device of this.devices.forgetOtherKeys(keys.fingerprint)) {
+      this.endDevice(device);
+      this.devices.audit("device_revoked", {
+        deviceId: device.id,
+        detail: { name: device.name, reason: "this computer has other keys now" },
+      });
+    }
+  }
+
+  /**
+   * Keeps the listener open until an answer is out that its phone would lose with it: the last one to a phone that is
+   * paired no longer. That is over when the rest of its request was read, and never later than a body may take, which
+   * the Reply sees to.
+   */
+  private waitForLastAnswer(reply: Reply): void {
+    this.lastAnswers += 1;
+    reply.onSent(() => {
+      this.lastAnswers -= 1;
+      setImmediate(() => void this.refresh());
+    });
   }
 
   /** What a stream of a device needs: its signs of life, its device checked at each, and its place among its kind. */
@@ -266,7 +331,7 @@ export class AppDoor {
     const streams = kind === "machine" ? this.streams : this.logStreams;
     return {
       keepaliveMs: this.options.keepaliveMs ?? KEEPALIVE_MS,
-      stillPaired: () => this.devices.stillAuthenticated(device),
+      stillPaired: () => this.devices.stillActive(device),
       seen: () => this.devices.touch(device.id),
       track: (end) => streams.track(device.id, end),
       waitingLimit: this.options.streamWaitingLimit,
@@ -297,51 +362,86 @@ export class AppDoor {
         );
       },
       removeSelf: (device, reply) => {
-        // Like a revocation, except that this request is answered first: ending the device's connections
-        // after the answer leaves this one alone, and the listener, which may have nothing left to serve,
-        // closes only once the answer is out.
+        // Like a revocation, except that this request is answered first, so that ending the device's connections
+        // leaves this one alone.
         if (!this.devices.revoke(device.id, "self")) {
-          reply.refuse("unauthorized");
+          reply.refuse("device_revoked");
           return;
         }
-        this.options.manager.withdrawDevice(device.id);
-        this.options.mixed?.revoke(device.id);
-        this.nonces.forget(device.id);
-        this.endStreams(device.id);
         this.devices.audit("device_removed_self", { deviceId: device.id, detail: { name: device.name } });
-        reply.onSent(() => {
-          setImmediate(() => void this.refresh());
-        });
+        this.waitForLastAnswer(reply);
         reply.json(200, { removed: true });
-        this.connections.endDevice(device.id);
+        this.endDevice(device);
       },
     };
   }
 
+  private needed(): boolean {
+    return !this.closed && (this.pairings.needsDoor() || this.devices.activeCount() > 0);
+  }
+
   private async apply(): Promise<void> {
-    const needed = !this.closed && (this.pairings.live() !== undefined || this.devices.activeCount() > 0);
-    if (needed && !this.server) {
-      await this.listenNow();
-    } else if (!needed && this.server) {
+    if (!this.server && this.needed()) {
+      const keys = this.readKeys();
+      // Without keys every phone would be refused. With others than the phones know, none of them is paired any more.
+      if (keys && this.needed()) {
+        await this.listenNow(keys);
+      }
+    } else if (this.server && !this.needed() && (this.lastAnswers === 0 || this.closed)) {
       await this.stop();
       this.log("monadd: the app listener closed: no pairing is open and no device is paired");
     }
   }
 
-  private async listenNow(): Promise<void> {
+  /** The machine's keys. Undefined, and one log line, when paired phones wait for a file that is gone or refused. */
+  private readKeys(): AppKeys | undefined {
+    let why = `${this.keysPath}, which holds this computer's keys, is missing: put it back, or pair every phone again`;
+    try {
+      const keys = readAppKeys(this.keysPath);
+      if (keys) {
+        this.forgetOtherKeys(keys);
+        return keys;
+      }
+    } catch (error) {
+      why = error instanceof Error ? error.message : String(error);
+    }
+    this.cannotStart(why);
+    return undefined;
+  }
+
+  private cannotStart(why: string): void {
+    if (why !== this.listenError) {
+      this.log(`monadd: the app listener cannot start: ${why}; monadd goes on without it`);
+    }
+    this.listenError = why;
+    if (this.retryTimer === undefined && !this.closed) {
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = undefined;
+        void this.refresh();
+      }, this.options.retryMs ?? RETRY_MS);
+      this.retryTimer.unref?.();
+    }
+  }
+
+  private async listenNow(keys: AppKeys): Promise<void> {
     const server = createAppServer({
       routes: this.options.routes ?? [...APP_ROUTES, ...(this.options.mixed?.routes ?? [])],
       services: this.services(),
       config: () => this.config(),
+      keys,
+      door: new OpenDoor(),
       testMode: this.options.testMode,
       limiter: this.limiter,
       connections: this.connections,
+      onLastAnswer: (reply) => this.waitForLastAnswer(reply),
       requestTimeoutMs: this.options.requestTimeoutMs,
+      provenTimeoutMs: this.options.provenTimeoutMs,
       log: this.log,
     });
     try {
       const port = await server.listen(this.options.port);
       this.server = server;
+      this.keysInUse = keys.fingerprint;
       this.listeningPort = port;
       this.listenError = undefined;
       clearTimeout(this.retryTimer);
@@ -350,21 +450,11 @@ export class AppDoor {
       this.options.onListening?.(port);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      const why =
+      this.cannotStart(
         code === "EADDRINUSE"
           ? `port ${this.options.port} on 127.0.0.1 is in use by another program`
-          : `127.0.0.1:${this.options.port} cannot be used (${code ?? "unknown error"})`;
-      if (why !== this.listenError) {
-        this.log(`monadd: the app listener cannot start: ${why}; monadd goes on without it`);
-      }
-      this.listenError = why;
-      if (this.retryTimer === undefined && !this.closed) {
-        this.retryTimer = setTimeout(() => {
-          this.retryTimer = undefined;
-          void this.refresh();
-        }, this.options.retryMs ?? RETRY_MS);
-        this.retryTimer.unref?.();
-      }
+          : `127.0.0.1:${this.options.port} cannot be used (${code ?? "unknown error"})`,
+      );
     }
   }
 
@@ -375,9 +465,9 @@ export class AppDoor {
     }
     this.server = undefined;
     this.listeningPort = undefined;
-    this.streams.endAll();
-    this.logStreams.endAll();
-    this.connections.endAll();
+    this.streams.endAll("closed");
+    this.logStreams.endAll("closed");
+    this.connections.endAll("closed");
     await server.close();
     this.options.onListening?.(undefined);
   }

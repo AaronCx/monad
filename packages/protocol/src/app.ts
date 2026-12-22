@@ -465,7 +465,7 @@ export type StreamHello = z.infer<typeof StreamHelloSchema>;
 export const PairingStateSchema = z.enum(["open", "requested", "confirmed", "paired", "failed", "expired", "cancelled"]);
 export type PairingState = z.infer<typeof PairingStateSchema>;
 
-/** Answer of POST /v1/app/pairing: what the code and the link need. The digits are never in it. */
+/** Answer of POST /v1/app/pairing: what the code and the link need. No digits are in it. */
 export const OpenPairingResponseSchema = z.object({
   id: PairingIdSchema,
   secret: Base64Url32Schema,
@@ -478,7 +478,7 @@ export const OpenPairingResponseSchema = z.object({
 });
 export type OpenPairingResponse = z.infer<typeof OpenPairingResponseSchema>;
 
-/** Answer of GET /v1/app/pairing/:id and of a confirmation. */
+/** Answer of GET /v1/app/pairing/:id. */
 export const PairingStatusSchema = z.object({
   id: PairingIdSchema,
   state: PairingStateSchema,
@@ -496,6 +496,10 @@ export type PairingStatus = z.infer<typeof PairingStatusSchema>;
 /** Body of POST /v1/app/pairing/:id/confirm: the digits the person typed. */
 export const ConfirmPairingRequestSchema = z.strictObject({ digits: z.string().regex(/^\d{6}$/) });
 export type ConfirmPairingRequest = z.infer<typeof ConfirmPairingRequestSchema>;
+
+/** Its answer, once they fit: `done` is the four digits that the person then types on the phone. No other answer has them. */
+export const ConfirmPairingResponseSchema = PairingStatusSchema.extend({ done: z.string().regex(/^[0-9]{4}$/) });
+export type ConfirmPairingResponse = z.infer<typeof ConfirmPairingResponseSchema>;
 
 export const DeviceSummarySchema = z.object({
   id: DeviceIdSchema,

@@ -484,7 +484,7 @@ export class MixedSessions {
     this.invalidateGrants(id);
     const completedMeta = { [MIXED_TURN_META_KEY]: { ...attribution, shareTurn, promptSeq: started.seq } };
     const abort = new AbortController();
-    // Another daemon can revoke a device or replace its token without notifying this process.
+    // Another daemon can revoke a device without notifying this process.
     const checkPairing = () => {
       if (!caller || abort.signal.aborted) return;
       try {

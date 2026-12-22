@@ -1,10 +1,9 @@
-import type { IncomingMessage } from "node:http";
 import type { DeviceRecord, DeviceStore } from "@aaroncx/engine";
 import {
   type AnswerReceipt,
   AnswerSchema,
   APP_CAPABILITIES,
-  type AppErrorCode,
+  AppSearchRequestSchema,
   AppUpdateSessionRequestSchema,
   CancelTurnSchema,
   type ChallengeResponse,
@@ -17,15 +16,11 @@ import {
   type MachineResponse,
   NewPromptSchema,
   NewSessionSchema,
-  type PairResponse,
-  PairRequestSchema,
-  PairTokenRequestSchema,
+  ProofPairTokenRequestSchema,
   PromptIdSchema,
   QuestionKeySchema,
   type QueueQuery,
   QueueQuerySchema,
-  type SearchQuery,
-  SearchQuerySchema,
   SessionIdSchema,
   type SessionsQuery,
   SessionsQuerySchema,
@@ -38,26 +33,26 @@ import type { PairingBook } from "./pairing.ts";
 import type { AppQuestions } from "./questions.ts";
 import type { Reply } from "./reply.ts";
 import type { AppSessions } from "./sessions.ts";
+import type { SignedRequest } from "./signature.ts";
 import { type AppWriting, no, type Outcome } from "./writing.ts";
 
 /**
- * Who may call a route, and whether the dispatcher checks a signature before the handler runs:
- * - "pairing": no device token; exists only while a pairing is live (POST /app/v1/pair).
- * - "pairing+signature": the same, signed by the key that took the pairing (POST /app/v1/pair/token).
- * - "device": a device token, and the login seen at pairing.
- * - "device+signature": that, and a signature by the device's key: a start (milestone 3b), and later answers
+ * Who may call a route. Whoever it is has proven with the request key that the request is his; this says whose id it
+ * must name, and whether the dispatcher checks a signature of the approval key as well before the handler runs:
+ * - "pairing": the id of a pairing, also once that made its device. Its handler looks at the approval itself.
+ * - "device": the id of a paired device, and the login seen at pairing.
+ * - "device+signature": that, and a signature by the approval key: a start (milestone 3b), and later answers
  *   (decision record 0014, D4).
- * - "device+signature-in-fix": a device token, and a signature by the device's key when the route's
+ * - "device+signature-in-fix": a device, and a signature by the approval key when the route's
  *   `signatureWhen` says so for the request: a message to a session that is in fix mode at that moment (D4).
  *   Without the signature's headers it is refused with its own code, "signature_required", so the phone can
  *   sign and send it again.
- * - "device+signature-on-question": a device token, and a signature by the device's key whose number came with the
+ * - "device+signature-on-question": a device, and a signature by the approval key whose number came with the
  *   question that `questionOf` names, and with no other question and for nothing else (milestone 4). The same signed
  *   request again gets the answer it got.
  */
 export type RouteAuth =
   | "pairing"
-  | "pairing+signature"
   | "device"
   | "device+signature"
   | "device+signature-in-fix"
@@ -90,14 +85,16 @@ export interface AppServices {
 }
 
 export interface RouteContext {
-  req: IncomingMessage;
   /** Every answer goes through it: a handler does not get the response itself. */
   reply: Reply;
+  /** The body as the phone wrote it, out of its seal. */
   body: Buffer;
-  /** Tailscale-User-Login of this request. */
-  login: string | undefined;
-  /** The device whose token opened a "device" route. */
+  /** The id that the request names: the device's, or the pairing's on a "pairing" route. */
+  sender: string;
+  /** The device that made the request, on every "device" route. */
   device: DeviceRecord | undefined;
+  /** The request as the approval key signs it, when it has that signature. Only a "pairing" route has to look at it. */
+  approval: SignedRequest | undefined;
   machineId: string;
   services: AppServices;
   /** The path's parameters, each of the kind its route declares, as they were in the path. */
@@ -108,8 +105,6 @@ export interface RouteContext {
   signed: boolean;
   /** For "device+signature-on-question": keeps what this request is answered, for the same one again. The first counts. */
   keepReply?: (reply: KeptReply) => void;
-  /** Refuses as a failed authentication: counted, and 429 once there were too many. */
-  refuseAuth(code: AppErrorCode): void;
 }
 
 /** The kinds of path parameters: one segment each, of one character class, never decoded. */
@@ -224,12 +219,11 @@ export function readQuery(raw: string): Record<string, string> | undefined {
   return query;
 }
 
-/** A JSON body of the right type and shape; undefined for any other. */
-function readJson<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
-  const type = ctx.req.headers["content-type"] ?? "";
+/** JSON of the right shape; undefined for anything else. Content-Type decides nothing: a seal hides what is in it. */
+export function readJson<T>(body: Buffer, schema: Schema<T>): T | undefined {
   let json: unknown;
   try {
-    json = /^application\/json\s*(;|$)/i.test(type) ? JSON.parse(ctx.body.toString("utf8")) : undefined;
+    json = JSON.parse(body.toString("utf8"));
   } catch {
     json = undefined;
   }
@@ -237,9 +231,9 @@ function readJson<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** A JSON body of the right type and shape, or an answer already sent. */
+/** A JSON body of the right shape, or an answer already sent. */
 export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
-  const body = readJson(ctx, schema);
+  const body = readJson(ctx.body, schema);
   if (body === undefined) {
     ctx.reply.refuse("invalid_request");
   }
@@ -271,40 +265,22 @@ function param(ctx: RouteContext, name: string): string {
 }
 
 /**
- * Every route of the app listener, and the only ones: anything else is 404 (decision record 0014). The routes of
- * mixed.ts join them only when the owner opts in. The master listener's /v1/app routes are not here and cannot be
+ * Every route of the app listener but one, and the only ones: anything else is 404 (decision record 0014). The one is
+ * POST /app/v1/pair, whose sender is known only from its body, so the dispatcher answers it (server.ts). The routes of
+ * mixed.ts join these only when the owner opts in. The master listener's /v1/app routes are not here and cannot be
  * reached from this listener.
  */
 export const APP_ROUTES: readonly AppRoute[] = [
   {
     method: "POST",
-    path: "/app/v1/pair",
+    path: "/app/v1/pair/token",
     auth: "pairing",
     handle(ctx) {
-      const body = parseBody(ctx, PairRequestSchema);
+      const body = parseBody(ctx, ProofPairTokenRequestSchema);
       if (!body) {
         return;
       }
-      const outcome = ctx.services.pairings.request(body, ctx.login);
-      if (outcome.ok) {
-        ctx.reply.json(200, { status: "requested", nonce: outcome.nonce } satisfies PairResponse);
-      } else if (outcome.failedAuth) {
-        ctx.refuseAuth(outcome.code);
-      } else {
-        ctx.reply.refuse(outcome.code);
-      }
-    },
-  },
-  {
-    method: "POST",
-    path: "/app/v1/pair/token",
-    auth: "pairing+signature",
-    handle(ctx) {
-      const body = parseBody(ctx, PairTokenRequestSchema);
-      if (!body) {
-        return;
-      }
-      const outcome = ctx.services.pairings.collect(body.pairingId, ctx.login);
+      const outcome = ctx.services.pairings.collect(ctx.sender, body, ctx.machineId, ctx.approval);
       if (outcome.ok) {
         ctx.reply.json(200, outcome.body);
       } else {
@@ -438,13 +414,15 @@ export const APP_ROUTES: readonly AppRoute[] = [
     },
   },
   {
-    method: "GET",
+    // A POST, because the words that are looked for belong in a seal and a path has none.
+    method: "POST",
     path: "/app/v1/search",
-    query: SearchQuerySchema,
     auth: "device",
     handle(ctx) {
-      const query = ctx.query as SearchQuery;
-      ctx.reply.json(200, { hits: ctx.services.sessions.search(query.q, query.limit) });
+      const body = parseBody(ctx, AppSearchRequestSchema);
+      if (body) {
+        ctx.reply.json(200, { hits: ctx.services.sessions.search(body.q, body.limit) });
+      }
     },
   },
   // Milestone 3b: writing.
@@ -546,7 +524,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     handle(ctx) {
       const { questions } = ctx.services;
       const [from, id, key] = [device(ctx), param(ctx, "id"), param(ctx, "key")];
-      const body = readJson(ctx, AnswerSchema);
+      const body = readJson(ctx.body, AnswerSchema);
       if (!body) {
         questions.refused(from, id, key, "invalid_request");
       }

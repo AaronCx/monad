@@ -16,7 +16,7 @@ import { DeviceLimiter } from "./limiter.ts";
 import type { NonceBook } from "./nonces.ts";
 import { no, type Outcome, ok } from "./writing.ts";
 
-/** Rows of one device within a minute about answers that were refused before they were read: a token alone can send those. */
+/** Rows of one device within a minute about answers that were refused before they were read: those need no signature of the approval key that holds. */
 const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
 
 /** As long as every number that NonceBook gives, for the size of a question that has none yet. */

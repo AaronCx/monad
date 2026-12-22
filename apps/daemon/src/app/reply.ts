@@ -164,12 +164,13 @@ export class Reply {
     socket?.once("close", run);
   }
 
-  private get bodyTimeLeft(): number {
-    return Math.max(0, this.bodyUntil - performance.now());
+  /** Whether the answer went out, or nobody can get one any more. */
+  get answered(): boolean {
+    return this.res.headersSent || this.res.writableEnded || this.res.destroyed;
   }
 
-  private get answered(): boolean {
-    return this.res.headersSent || this.res.writableEnded || this.res.destroyed;
+  private get bodyTimeLeft(): number {
+    return Math.max(0, this.bodyUntil - performance.now());
   }
 
   /** Sealed and signed, with a number of its own: a request that came twice gets two answers that share no key. */

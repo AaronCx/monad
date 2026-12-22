@@ -1,5 +1,6 @@
 import {
   AppControlErrorSchema,
+  ConfirmPairingResponseSchema,
   type DeviceSummary,
   ListDevicesResponseSchema,
   type OpenPairingResponse,
@@ -33,7 +34,8 @@ export type Answer<T> = ({ ok: true } & T) | Refusal;
 export interface PairingControl {
   openPairing(): Promise<Answer<{ pairing: OpenPairingResponse }>>;
   pairing(id: string): Promise<Answer<{ status: PairingStatus }>>;
-  confirm(id: string, digits: string): Promise<Answer<{ status: PairingStatus }>>;
+  /** `done` is the four digits for the phone. No other answer has them, so they cannot be read again. */
+  confirm(id: string, digits: string): Promise<Answer<{ status: PairingStatus; done: string }>>;
   cancel(id: string): Promise<Answer<{ status: PairingStatus }>>;
   devices(): Promise<DeviceSummary[]>;
   revoke(id: string): Promise<Answer<{ device: DeviceSummary }>>;
@@ -75,8 +77,8 @@ function parsed<T>(schema: { safeParse(value: unknown): { success: true; data: T
 }
 
 export function daemonPairingControl(handle: DaemonHandle): PairingControl {
-  const status = async (method: string, path: string, body?: unknown): Promise<Answer<{ status: PairingStatus }>> => {
-    const { status: code, json } = await call(handle, method, path, body);
+  const status = async (method: string, path: string): Promise<Answer<{ status: PairingStatus }>> => {
+    const { status: code, json } = await call(handle, method, path);
     return code === 200 ? { ok: true, status: parsed(PairingStatusSchema, json, path) } : refusal(code, json, path);
   };
   return {
@@ -86,7 +88,15 @@ export function daemonPairingControl(handle: DaemonHandle): PairingControl {
       return code === 201 ? { ok: true, pairing: parsed(OpenPairingResponseSchema, json, path) } : refusal(code, json, path);
     },
     pairing: (id) => status("GET", `/v1/app/pairing/${encodeURIComponent(id)}`),
-    confirm: (id, digits) => status("POST", `/v1/app/pairing/${encodeURIComponent(id)}/confirm`, { digits }),
+    async confirm(id, digits) {
+      const path = `/v1/app/pairing/${encodeURIComponent(id)}/confirm`;
+      const { status: code, json } = await call(handle, "POST", path, { digits });
+      if (code !== 200) {
+        return refusal(code, json, path);
+      }
+      const { done, ...confirmed } = parsed(ConfirmPairingResponseSchema, json, path);
+      return { ok: true, status: confirmed, done };
+    },
     cancel: (id) => status("DELETE", `/v1/app/pairing/${encodeURIComponent(id)}`),
     async devices() {
       const path = "/v1/app/devices";

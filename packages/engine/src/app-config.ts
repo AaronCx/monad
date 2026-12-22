@@ -44,6 +44,11 @@ function readAs<T>(schema: z.ZodType<T>, path: string, fstat: typeof fstatSync):
     }
     const { data, error } = schema.safeParse(parsed);
     if (error) {
+      if (error.issues.every((issue) => issue.path[0] === "address")) {
+        throw new Error(
+          `the address for phones in ${path} is not one that monad takes; run monad device expose, which writes a new one, or take "address" out of that file`,
+        );
+      }
       const issues = error.issues.map(({ path: at, code }) => `${at.join(".") || "the top level"} (${code})`);
       throw new Error(`${path} has settings monad does not understand: ${issues.join(", ")}`);
     }

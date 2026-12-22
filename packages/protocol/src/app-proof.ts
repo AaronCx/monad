@@ -26,8 +26,8 @@ import { SEARCH_MAX, SEARCH_QUERY_MAX } from "./app-sessions.ts";
 
 /**
  * How a paired phone and monadd prove themselves to each other, and how both seal what they send (decision record
- * 0014, "Proof on both sides"). Only the bytes are here, with their vectors under "proof" in app-vectors.json: monadd
- * does not speak this yet. The approval key signs as before (appSignedText in app.ts).
+ * 0014, "Proof on both sides"). Only the bytes are here, with their vectors under "proof" in app-vectors.json. The
+ * approval key signs with appSignedText in app.ts.
  *
  * Every text is lines of printable ASCII joined with "\n", without a final one. No field can hold a line break, each
  * text has a fixed number of lines and a first line of its own, so no two inputs give the same bytes. Public keys are

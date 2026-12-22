@@ -4,11 +4,11 @@ import { type AppErrorCode, TAILSCALE_FUNNEL_HEADER, TAILSCALE_LOGIN_HEADER } fr
 /**
  * The filters every request to the app listener meets before its route is even looked up (decision record
  * 0014). They are filters, never the proof: any program on this computer can write these headers. The proof
- * is the device token and, where a route asks for it, the signature.
+ * is the signature of the phone's request key and, where a route asks for it, of its approval key.
  */
 
 export interface ScreenOptions {
-  /** The public address from app.json, https://<host>:<port>; undefined while there is none. */
+  /** The public address from app.json, https://<host>:<port>. While there is none, no proof can be made or checked. */
   address: string | undefined;
   /** MONAD_APP_TEST=1: the loopback Host of the actual port is allowed, and so are missing Tailscale headers. */
   testMode: boolean;
@@ -24,10 +24,7 @@ const LOGIN = /^[^\p{Cc}]{1,256}$/u;
 export function screenAppRequest(rawHeaders: string[], options: ScreenOptions): Screened {
   // Exactly the host and port of the saved address: `tailscale serve` passes the phone's Host through unchanged.
   const host = singleHeader(rawHeaders, "host")?.toLowerCase();
-  const allowed = [
-    ...(options.address === undefined ? [] : [new URL(options.address).host]),
-    ...(options.testMode ? [`127.0.0.1:${options.port}`] : []),
-  ];
+  const allowed = options.address === undefined ? [] : [new URL(options.address).host, ...(options.testMode ? [`127.0.0.1:${options.port}`] : [])];
   if (host === undefined || !allowed.includes(host)) {
     return { ok: false, code: "host_refused" };
   }

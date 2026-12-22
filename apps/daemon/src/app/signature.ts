@@ -36,9 +36,9 @@ export interface Signer {
  * Undefined when the request carries one Monad-Nonce that was open for `signer.subjectId` and one Monad-Signature,
  * ECDSA P-256 with SHA-256 as raw r||s, over appSignedText of this very request (packages/protocol/src/app.ts), and
  * otherwise why it is refused. "nonce_refused" only for a signature that holds: then the phone gets a new nonce and
- * asks the person again. The nonce is spent first, so it never works twice, a failed attempt included. Callers never
- * use this directly: a route declares "pairing+signature" or "device+signature" and the dispatcher runs it
- * (apps/daemon/src/app/server.ts), so a later route cannot forget it.
+ * asks the person again. The nonce is spent first, so it never works twice, a failed attempt included. A route of a
+ * device never uses this directly: it declares "device+signature" and the dispatcher runs it
+ * (apps/daemon/src/app/server.ts), so a later one cannot forget it. Only the pairing asks for itself (pairing.ts).
  */
 export function signedRequestRefusal(
   request: SignedRequest,
@@ -56,11 +56,6 @@ export function signedRequestRefusal(
   return fresh ? undefined : "nonce_refused";
 }
 
-/** The same as yes or no: until every answer is signed, a phone is told signature_invalid for both. */
-export function verifySignedRequest(request: SignedRequest, signer: Signer, nonces: NonceBook): boolean {
-  return signedRequestRefusal(request, signer, nonces) === undefined;
-}
-
 /** What a signed answer to a question may do: be taken, once, or get what it got before; or why it is refused. */
 export type AnswerVerdict =
   | { fresh: true; keep: (reply: KeptReply) => void }
@@ -68,7 +63,7 @@ export type AnswerVerdict =
   | { refused: "signature_invalid" | "nonce_refused" };
 
 /**
- * verifySignedRequest for the answer to one question (milestone 4): the number has to be one that came with that
+ * signedRequestRefusal for the answer to one question (milestone 4): the number has to be one that came with that
  * very question to that device. The same request again, number and signature and all, gets the answer it got, and
  * nothing happens a second time. A number that will not do is told apart from a signature that does not hold, so
  * the phone knows to look at the question again rather than to sign the same thing once more.

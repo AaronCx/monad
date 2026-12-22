@@ -1,16 +1,13 @@
 import { Database } from "bun:sqlite";
-import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { formatDeviceToken, type KeyKind, KeyKindSchema, parseDeviceToken, sha256Hex } from "@aaroncx/protocol";
-import { timingSafeStringEqual } from "./auth.ts";
+import { type KeyKind, KeyKindSchema } from "@aaroncx/protocol";
 
 /**
  * The phones paired with this machine, and the audit of everything that touched them (decision record 0014).
  *
  * Its own bun:sqlite handle on monad's database file, with tables of its own, so the session store is not
- * touched. A token is never stored: only its SHA-256, which is enough because a token holds 32 random bytes,
- * so reading the database gives nothing that opens a door.
+ * touched. Of a phone it holds public keys only, so reading the database gives nothing that opens a door.
  */
 
 export interface DeviceRecord {
@@ -19,7 +16,7 @@ export interface DeviceRecord {
   keyKind: KeyKind;
   /** The phone's P-256 public key, X9.63 uncompressed, base64url. Empty once the machine's keys changed. */
   publicKey: string;
-  /** The key that signs its requests, in the same form. Absent for a device with a token, and as above. */
+  /** The key that signs its requests, in the same form. Absent once the machine's keys changed. */
   requestKey?: string;
   /** The fingerprint of the machine's two keys that this phone knows (app-keys.ts). */
   machineKeys?: string;
@@ -38,6 +35,8 @@ export const AUDIT_KINDS = [
   "pairing_requested",
   "pairing_confirmed",
   "pairing_failed",
+  "device_paired",
+  // Of a monadd whose phones had tokens: only read.
   "token_issued",
   "device_revoked",
   "device_removed_self",
@@ -54,7 +53,7 @@ export const AUDIT_KINDS = [
   "answer_refused",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
-/** What an audit row may say. Never a secret: no token, pairing secret, nonce or digits. */
+/** What an audit row may say. Never a secret: no pairing secret, nonce or digits. */
 export type AuditDetail = Record<string, string | number | boolean>;
 
 export interface AuditEntry {
@@ -89,21 +88,9 @@ interface AuditRow {
   detail: string | null;
 }
 
-/** What a row holds in place of its hash when it has no token, or was revoked: no SHA-256 in hex is empty. */
+/** In every row's token_hash: the column is of a monadd whose phones had tokens, and that one takes no token for this. */
 const NO_HASH = "";
-/** Compared against when a token names no known device, so that case does the same work as a wrong token. */
-const ABSENT_HASH = "0".repeat(64);
 const TOUCH_EVERY_MS = 60_000;
-
-export function hashDeviceToken(token: string): string {
-  return sha256Hex(token);
-}
-
-/** A new token for a device: the token goes to the phone once, the hash into the store. */
-export function mintDeviceToken(deviceId: string): { token: string; tokenHash: string } {
-  const token = formatDeviceToken(deviceId, new Uint8Array(randomBytes(32)));
-  return { token, tokenHash: hashDeviceToken(token) };
-}
 
 function rowToDevice(row: DeviceRow): DeviceRecord {
   return {
@@ -124,9 +111,6 @@ function rowToDevice(row: DeviceRow): DeviceRecord {
 }
 
 export class DeviceStore {
-  // A verified request can outlive the credential that opened it. Keep the digest off the
-  // serializable record and discard the association when the last such request lets go.
-  private readonly authenticated = new WeakMap<DeviceRecord, string>();
   private readonly db: Database;
   /** When last_seen_at was last written per device, so a busy phone is not a write per request. */
   private readonly touched = new Map<string, number>();
@@ -166,7 +150,7 @@ export class DeviceStore {
     `);
     for (const column of ["request_key", "machine_keys", "pairing_id"]) {
       try {
-        // A table from before the proof on both sides: its devices have tokens and none of these.
+        // A table from before the proof on both sides.
         this.db.exec(`ALTER TABLE app_devices ADD COLUMN ${column} TEXT;`);
       } catch (error) {
         if (!String(error).includes("duplicate column name")) {
@@ -174,6 +158,24 @@ export class DeviceStore {
         }
       }
     }
+    this.revokeTokenDevices();
+  }
+
+  /**
+   * A phone that was paired with a token has no request key and can get one only by pairing again, so nothing that it
+   * sends would ever be taken, and its row alone would keep the door open.
+   */
+  private revokeTokenDevices(): void {
+    this.db
+      .transaction(() => {
+        for (const { id, name, requestKey } of this.active()) {
+          if (requestKey === undefined) {
+            this.revoke(id, "computer");
+            this.audit("device_revoked", { deviceId: id, detail: { name, reason: "it was paired with a token" } });
+          }
+        }
+      })
+      .immediate();
   }
 
   add(
@@ -183,10 +185,9 @@ export class DeviceStore {
       keyKind: KeyKind;
       publicKey: string;
       login?: string;
-      tokenHash?: string;
-      requestKey?: string;
-      machineKeys?: string;
-      pairingId?: string;
+      requestKey: string;
+      machineKeys: string;
+      pairingId: string;
     },
     now = new Date(),
   ): DeviceRecord {
@@ -202,11 +203,11 @@ export class DeviceStore {
         keyKind: input.keyKind,
         publicKey: input.publicKey,
         login: input.login ?? null,
-        tokenHash: input.tokenHash ?? NO_HASH,
+        tokenHash: NO_HASH,
         pairedAt: now.toISOString(),
-        requestKey: input.requestKey ?? null,
-        machineKeys: input.machineKeys ?? null,
-        pairingId: input.pairingId ?? null,
+        requestKey: input.requestKey,
+        machineKeys: input.machineKeys,
+        pairingId: input.pairingId,
       });
     return this.get(input.id) as DeviceRecord;
   }
@@ -257,44 +258,7 @@ export class DeviceStore {
     return this.isActive(device.id);
   }
 
-  /**
-   * The device a token opens, or undefined. An unknown device, a malformed token, a wrong one and a revoked
-   * device all give undefined, and the hashes are compared in constant time.
-   */
-  authenticate(token: string): DeviceRecord | undefined {
-    const presented = hashDeviceToken(token);
-    const deviceId = parseDeviceToken(token)?.deviceId;
-    const row =
-      deviceId === undefined
-        ? undefined
-        : this.db.query<DeviceRow, { id: string }>("SELECT * FROM app_devices WHERE id = $id").get({ id: deviceId });
-    const stored = row && row.revoked_at === null && row.token_hash !== NO_HASH ? row.token_hash : ABSENT_HASH;
-    const equal = timingSafeStringEqual(stored, presented);
-    if (!row || !equal || stored === ABSENT_HASH) return undefined;
-    const device = rowToDevice(row);
-    this.authenticated.set(device, presented);
-    return device;
-  }
-
-  /** Only for the record returned by authenticate. A replacement on any handle ends its authority. */
-  stillAuthenticated(device: DeviceRecord): boolean {
-    const expected = this.authenticated.get(device);
-    if (!expected) return false;
-    const current = this.db
-      .query<{ token_hash: string }, [string]>("SELECT token_hash FROM app_devices WHERE id = ? AND revoked_at IS NULL")
-      .get(device.id);
-    return timingSafeStringEqual(current?.token_hash || ABSENT_HASH, expected);
-  }
-
-  /** Gives an active device a new token hash; the old token stops working. False when it is not active. */
-  replaceToken(id: string, tokenHash: string): boolean {
-    const result = this.db
-      .query("UPDATE app_devices SET token_hash = $tokenHash WHERE id = $id AND revoked_at IS NULL")
-      .run({ id, tokenHash });
-    return result.changes === 1;
-  }
-
-  /** Revokes an active device and forgets its token hash. Undefined when it is unknown or revoked already. */
+  /** Revokes an active device. Undefined when it is unknown or revoked already. */
   revoke(id: string, by: "computer" | "self", now = new Date()): DeviceRecord | undefined {
     const result = this.db
       .query(
