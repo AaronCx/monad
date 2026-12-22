@@ -417,6 +417,22 @@ describe("a waiting message, judged again as it starts", () => {
     expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say signed" }]);
   });
 
+  test("one of a revoked device is taken back at its turn all the same, and what another one sent goes on", async () => {
+    const { manager, backends } = open(join(newDir(), "monad.db"));
+    manager.gateQueue((_record, { deviceId }) => (deviceId === "device-1" ? "withdraw" : "start"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(id, message("running", "say running", "device-2"));
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    manager.submit(id, message("unsigned"));
+    await manager.setMode(id, "fix");
+    manager.submit(id, { ...message("signed", "say signed", "device-2"), signed: true });
+    backend.turns[0]?.end();
+    await until(() => backend.turns.length === 2 || manager.queue(id).held, "the other device's message");
+    expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say signed" }]);
+    expect(manager.submit(id, message("unsigned"))).toEqual({ state: "withdrawn" });
+  });
+
   test("nor in a picked folder that is no repository, whatever put it into the queue", async () => {
     const { manager, store, backends } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/things" });
@@ -543,7 +559,7 @@ describe("a waiting message, judged again as it starts", () => {
     manager.submit(id, message("p2"));
     verdict = "hold";
     await until(() => store.get(id)?.status === "idle", "the end of the turn");
-    expect(judged).toEqual(["p1 interactive"]);
+    expect(judged).toEqual(["p1 interactive", "p1 interactive"]); // Once the vendor had started, and as the message goes back.
     expect(backends.map(({ closed, turns }) => [closed, turns.length])).toEqual([[true, 0], [true, 0]]);
     expect(store.replay(id).at(-1)).toMatchObject({
       kind: "error",
@@ -599,6 +615,35 @@ describe("a waiting message, judged again as it starts", () => {
     Object.assign(backends[1] as Backend, { ended: true });
     void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "here" }] });
     await until(() => backends[2]?.turns.length === 1, "the computer's prompt");
+  });
+
+  test("a message whose device is revoked while the vendor of its changed folder ends does not wait, and another device's goes on", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"), { laterStartMs: 20 });
+    const { promise: left, resolve: leave } = Promise.withResolvers<void>();
+    const revoked = new Set<string | undefined>();
+    let verdict: QueueVerdict = "hold";
+    manager.gateQueue((_record, { deviceId }) => {
+      if (verdict === "hold") {
+        (backends[1] as Backend).closing = left;
+      }
+      return revoked.has(deviceId) ? "withdraw" : verdict;
+    });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const queued: string[][] = [];
+    manager.observe(({ kind }) => kind === "queue" && queued.push(manager.queue(id).prompts.map(({ promptId }) => promptId)));
+    Object.assign(backends[0] as Backend, { ended: true });
+    manager.submit(id, message("p1"));
+    manager.submit(id, message("p2", "say p2", "device-2"));
+    await until(() => backends[1]?.closing !== undefined, "the end of the second vendor");
+    // As a revocation does: it takes back what waits, and this message is with the vendor that ends.
+    revoked.add("device-1");
+    expect(manager.withdrawDevice("device-1")).toBe(0);
+    verdict = "start";
+    leave();
+    await until(() => backends[2]?.turns.length === 1 || manager.queue(id).held, "the other device's message");
+    expect(backends[2]?.turns.map(({ params }) => params.prompt)).toEqual([[{ type: "text", text: "say p2" }]]);
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT }]);
+    expect(queued).toEqual([["p2"], []]);
   });
 
   test("a message that is taken back once its vendor started leaves the queue of another device to go on", async () => {

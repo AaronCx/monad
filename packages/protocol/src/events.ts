@@ -142,7 +142,8 @@ export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 
 /**
  * Payload of the error event for a phone's message that the vendor did not get, because it refused the session's model
- * or effort (decision record 0014, "Model and effort"). The message is at the front of the queue again.
+ * or effort (decision record 0014, "Model and effort"). The message is at the front of the queue again, unless its phone
+ * was revoked meanwhile.
  */
 export const OptionRefusedPayloadSchema = ErrorPayloadSchema.extend({
   refused: z.enum(["model", "effort"]),
@@ -150,8 +151,8 @@ export const OptionRefusedPayloadSchema = ErrorPayloadSchema.extend({
   promptId: z.string(),
   /**
    * What sends it, as it was at that moment: another choice alone, or, where messages are signed, a signed message too.
-   * Absent when another choice was made already. An app reads the summary's signsMessages, and whether the queue is held,
-   * beside it.
+   * Absent when another choice was made already, and when nothing waits. An app reads the summary's signsMessages, and
+   * whether the queue is held, beside it.
    */
   waits: z.enum(["choice", "message"]).optional(),
 });

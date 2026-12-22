@@ -600,6 +600,38 @@ describe("a waiting message, judged again as it starts", () => {
     expect(QueueSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json)).toMatchObject({ held: true, prompts: [{ id: "u1" }] });
   });
 
+  /** Where a phone writes without a signature. In a picked folder it never writes in fix mode (app-folders.test.ts). */
+  const KINDS: Array<[string, Record<string, unknown>]> = [["a registered folder", {}], ["its own copy", { ownCopy: true }], ["a chat", { projectId: null }]];
+
+  /** An idle session whose agent is gone, as after the idle end: the next message waits for another one, until `go`. */
+  async function asleep(s: Setup, phone: TestPhone, extra: Record<string, unknown>) {
+    const { id, backend, ...rest } = await busySession(s, phone, extra);
+    backend.turns[0]?.end();
+    await waitFor(() => s.store.get(id)?.status === "idle", "idle");
+    Object.assign(backend, { ended: true });
+    const { promise, resolve: go } = Promise.withResolvers<void>();
+    s.gate.wait = promise;
+    return { id, go, last: () => s.store.replay(id).at(-1), agent: () => s.backends.get(id) as Backend, ...rest };
+  }
+
+  test.each(KINDS)("one of a phone that is revoked while its agent starts goes back to no queue, in %s", async (_where, extra) => {
+    const s = setup();
+    const [phone, tablet] = [await pairedPhone(s), await pairedPhone(s, "Tablet")];
+    const { id, target, go, last, agent } = await asleep(s, phone, extra);
+    s.store.setOptions(id, { backend: "claude-acp", model: "refused-by-vendor" });
+    expect((await phone.send("POST", target, { body: { id: "stolen", text: "stolen text" } })).json.state).toBe("started");
+    s.door.revoke(phone.deviceId as string, "computer");
+    go();
+    await waitFor(() => s.store.get(id)?.status === "idle", "the end of its turn");
+    expect((await tablet.send("GET", `/app/v1/sessions/${id}/queue`)).json).toEqual({ sessionId: id, held: false, prompts: [] });
+    expect(last()).toMatchObject({ kind: "error", payload: { message: "the vendor does not offer it" } });
+    // Nor does another model send it.
+    s.manager.setOptions(id, { backend: "claude-acp" });
+    expect((await tablet.send("POST", target, { body: { id: "own", text: "own text" } })).json.state).toBe("started");
+    await waitFor(() => agent().turns.length === 1, "the other phone's message");
+    expect(agent().turns[0]?.params.prompt).toEqual([{ type: "text", text: "own text" }]);
+  });
+
   test("a queue read can show which send has a signature on record without changing a held queue", async () => {
     const s = setup();
     const phone = await pairedPhone(s);

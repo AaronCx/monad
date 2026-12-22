@@ -1364,7 +1364,8 @@ export class SessionManager {
    * How the daemon judges a waiting message as it starts, besides the engine's own rule (a message that was not
    * signed never starts where messages are signed): whether the phone may still write there, and whether
    * its device is still paired. Asked again for every message of a phone's once a vendor was started for it, whose
-   * process stands in the folder as it was then. A gate that throws holds the queue.
+   * process stands in the folder as it was then, and before one that no vendor got goes back to the queue. A gate that
+   * throws holds the queue.
    */
   gateQueue(gate: (record: SessionRecord, message: SubmittedPrompt) => QueueVerdict): void {
     this.queueGate = gate;
@@ -1472,12 +1473,7 @@ export class SessionManager {
         !session.cancelled && // A close says so too, as it begins.
         !this.takenOver(id)
       ) {
-        if (error instanceof NotWritableError) {
-          const waits = "It waits: once a phone may write here again, send a message, and both are sent.";
-          this.putBack(id, message, { message: `${error.message} ${waits}` }, true);
-        } else {
-          ended = this.waitForOption(id, session, message, runsOn, error) ? "ok" : "failed";
-        }
+        ended = this.putBack(session, message, error, runsOn) ? "ok" : "failed";
       } else {
         this.appendAndPublish(id, "error", {
           message: error instanceof Error ? error.message : String(error),
@@ -1491,39 +1487,46 @@ export class SessionManager {
   }
 
   /**
-   * The vendor refused the session's model or effort before it got the message, so the message waits again, at the
-   * front of the queue, until a person chooses another one (setOptions). True when somebody did while the vendor
-   * started: then it goes on at once.
+   * A phone's message that no vendor got waits again, at the front of the queue, in one step with the error that says
+   * why and what sends it (whatSends). One whose device was revoked meanwhile does not go back: the revocation has
+   * passed the queue already. Returns whether the queue goes on by itself: without that one, or with it, when its model or
+   * effort was refused and somebody chose another one while the vendor started. `runsOn` is what it was to run on.
    */
-  private waitForOption(id: SessionId, session: LiveSession, message: SubmittedPrompt, refused: RunOptions, error: SessionOptionError): boolean {
+  private putBack(session: LiveSession, message: SubmittedPrompt, error: SessionOptionError | NotWritableError, runsOn: RunOptions): boolean {
+    const { id } = session;
     const record = this.mustGet(id);
-    const choiceSends = this.decides(record, false);
-    const goesOn = choiceSends && !isDeepStrictEqual(runOptions(record), refused);
-    // A model that has no effort leaves none to choose. There any model helps, the same one named again too.
-    const other = error.option === "effort" ? "another effort or a model" : "another model";
-    const next = choiceSends
-      ? `The message waits: choose ${other}, and it is sent.`
-      : `The message waits: choose ${other} and send a message, and both are sent.`;
-    const payload: OptionRefusedPayload = {
-      message: goesOn ? error.message : `${error.message}. ${next}`,
-      refused: error.option,
-      promptId: message.promptId,
-      ...(goesOn ? {} : { waits: choiceSends ? "choice" : "message" }),
+    const refused = error instanceof SessionOptionError ? { refused: error.option, promptId: message.promptId } : undefined;
+    const verdict = this.judge(record, message);
+    if (verdict === "withdraw") {
+      this.appendAndPublish(id, "error", { message: error.message, ...refused });
+      return true;
+    }
+    const choiceSends = refused !== undefined && this.decides(record, false);
+    const goesOn = choiceSends && !isDeepStrictEqual(runOptions(record), runsOn);
+    const payload: ErrorPayload | OptionRefusedPayload = {
+      message: goesOn ? error.message : `${error.message}${refused ? "." : ""} ${this.whatSends(choiceSends, refused?.refused)}`,
+      ...refused,
+      ...(refused && !goesOn ? { waits: choiceSends ? "choice" : "message" } : {}),
     };
-    this.putBack(id, message, payload, !goesOn);
-    session.optionRefused = !goesOn;
-    return goesOn;
-  }
-
-  /** A message that the vendor did not get goes back to the front of the queue, in one step with the error that says why. */
-  private putBack(id: SessionId, message: SubmittedPrompt, why: ErrorPayload, held: boolean): void {
-    this.appendAndPublish(id, "error", why, () => {
+    this.appendAndPublish(id, "error", payload, () => {
       this.store.writing.requeue(id, message);
-      if (held) {
+      if (!goesOn) {
         this.store.writing.setHeld(id, true);
       }
     });
+    session.optionRefused = refused !== undefined && !goesOn;
     this.changed({ sessionId: id, kind: "queue" });
+    return goesOn;
+  }
+
+  /** What a person does to send a message that waits again, for the event that says that it waits. */
+  private whatSends(choiceSends: boolean, refused?: SessionOptionError["option"]): string {
+    if (refused === undefined) {
+      return "It waits: once a phone may write here again, send a message, and both are sent.";
+    }
+    // A model that has no effort leaves none to choose. There any model helps, the same one named again too.
+    const waits = `The message waits: choose ${refused === "effort" ? "another effort or a model" : "another model"}`;
+    return choiceSends ? `${waits}, and it is sent.` : `${waits} and send a message, and both are sent.`;
   }
 
   /**
@@ -1606,9 +1609,9 @@ export class SessionManager {
 
   /**
    * Starts the oldest waiting message, if no turn runs, the queue is not held and the session is not closing: its
-   * prompt goes in as it leaves the queue, in one step. The message is judged again first, as it starts now: one
-   * that was not signed never starts where messages are signed, and the daemon's gate may hold the queue
-   * or take the message back. Returns whether a turn started.
+   * prompt goes in as it leaves the queue, in one step. The message is judged again first, as it starts now: the daemon's
+   * gate may hold the queue or take the message back, and one that was not signed never starts where messages are
+   * signed. Returns whether a turn started.
    */
   private startNext(id: SessionId, session: LiveSession): boolean {
     let head: QueueEntry | undefined;
@@ -1628,7 +1631,8 @@ export class SessionManager {
       }
       // submit lets none of these wait, but a queue can be older than what it refuses.
       const refused = refusesCommand(record.backend, phonePrompt(id, head).prompt);
-      const verdict = refused ? "withdraw" : !this.decides(record, head.signed) ? "hold" : this.judge(record, head);
+      const judged = refused ? "withdraw" : this.judge(record, head);
+      const verdict = judged === "start" && !this.decides(record, head.signed) ? "hold" : judged;
       if (verdict === "start") {
         break;
       }

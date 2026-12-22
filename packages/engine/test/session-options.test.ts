@@ -466,6 +466,31 @@ describe("a model that the vendor refuses as a message starts", () => {
     expect(modelsOf(monad)).toEqual(["say p1: sonnet", "say p3: sonnet"]);
   });
 
+  test("one whose device was revoked while the vendor started does not wait, and another device's is tried", async () => {
+    const monad = await refusing();
+    const { manager, seen, vendor, id } = monad;
+    const revoked = new Set<string | undefined>();
+    manager.gateQueue((_record, { deviceId }) => (revoked.has(deviceId) ? "withdraw" : "start"));
+    const { promise, resolve } = Promise.withResolvers<void>();
+    vendor.die();
+    vendor.starting = promise;
+    manager.submit(id, message("p1"));
+    manager.submit(id, { ...message("p2"), deviceId: "device-2" });
+    await until(() => seen.starts.length === 2, "the start");
+    // As a revocation does: it takes back what waits, and this message is with the vendor that starts.
+    revoked.add("device-1");
+    expect(manager.withdrawDevice("device-1")).toBe(0);
+    vendor.starting = undefined;
+    resolve();
+    await until(() => errorsOf(monad, id).length === 2 || waiting(monad, id).held, "the refusals");
+    const refusal = { message: 'the vendor does not offer model "gone"', refused: "model" };
+    expect(eventsOf(monad, id, "error").map(({ payload }) => payload)).toEqual([
+      { ...refusal, promptId: "p1" },
+      { message: `${refusal.message}. The message waits: choose another model, and it is sent.`, refused: "model", promptId: "p2", waits: "choice" },
+    ]);
+    expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p2"] });
+  });
+
   test("a queue that somebody cancelled is not let go by another model", async () => {
     const monad = await refusing();
     const { manager, seen, id } = monad;
