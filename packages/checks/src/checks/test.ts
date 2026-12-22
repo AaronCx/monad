@@ -1,20 +1,11 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult, TestCheckConfig } from "../types";
 import { type CommandRunner, runCommand } from "../exec";
+import { readScripts } from "../manifest";
 import { isOnPath } from "./on-path";
 
 const DEFAULT_TIMEOUT_SECONDS = 600;
-
-function readScripts(cwd: string): Record<string, string> | undefined {
-  try {
-    const raw = readFileSync(join(cwd, "package.json"), "utf8");
-    const parsed = JSON.parse(raw) as { scripts?: Record<string, string> };
-    return parsed.scripts;
-  } catch {
-    return undefined;
-  }
-}
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "out", ".turbo"]);
 

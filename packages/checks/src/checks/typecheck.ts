@@ -1,22 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult, Finding, TypecheckCheckConfig } from "../types";
 import type { TrustLevel } from "../config/loader";
 import { type CommandRunner, resolveTool, runCommand } from "../exec";
+import { readScripts } from "../manifest";
 import { isOnPath } from "./on-path";
 import { statusFromFindings } from "./status";
 
 const DEFAULT_TIMEOUT_SECONDS = 300;
-
-function readScripts(cwd: string): Record<string, string> | undefined {
-  try {
-    const raw = readFileSync(join(cwd, "package.json"), "utf8");
-    const parsed = JSON.parse(raw) as { scripts?: Record<string, string> };
-    return parsed.scripts;
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * The compiler options that write a file even under --noEmit, switched off. A
