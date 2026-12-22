@@ -4,7 +4,7 @@ import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { isPathInside, monadStateDir, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { isPathInside, monadStateDir, readSmallFile, requireUntrustedGit, safeGitEnv, unlessAborted } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness } from "./harness.ts";
@@ -758,11 +758,7 @@ export async function vendorGitEnv(
   if (trust === "trusted") {
     return {};
   }
-  signal?.throwIfAborted();
-  const aborted = new Promise<never>((_, reject) => {
-    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
-  return await Promise.race([readGitEnv(cwd, env), aborted]);
+  return await unlessAborted(() => readGitEnv(cwd, env), signal);
 }
 
 async function readGitEnv(cwd: string, env: Record<string, string | undefined>): Promise<Record<string, string>> {

@@ -58,7 +58,7 @@ import {
 } from "./policy.ts";
 import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
 import { COMMAND_REFUSED, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
-import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
+import { ensureFixBranch, fixBranchName, readFileAtRef, unlessAborted, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
 
 /**
@@ -341,6 +341,8 @@ const SHUTDOWN_START_WAIT_MS = 10_000;
 const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
 /** The same once the session was closed: what waited for that vendor is not sent. */
 const CLOSED_MEANWHILE = "the session was closed before its vendor process had started";
+/** How long git may take to give the package.json of a session's base (freezeExecAllowlist). */
+const GIT_WAIT_MS = 10_000;
 
 interface TurnOptions {
   beforeTurnEnded?: (stopReason: string) => void;
@@ -431,6 +433,8 @@ export interface SessionManagerOptions {
    * hold monadd's exit. Injectable for tests.
    */
   shutdownStartWaitMs?: number;
+  /** How long a switch to fix waits for git (GIT_WAIT_MS when absent). Injectable for tests. */
+  gitWaitMs?: number;
   /**
    * How long a vendor process may sit without a turn before it is ended (IDLE_END_MS when absent; 0 never ends
    * one). The session stays, and its next message starts the vendor again. Injectable for tests.
@@ -535,6 +539,7 @@ export class SessionManager {
    */
   private readonly closing = new Map<SessionId, Promise<void>>();
   private readonly shutdownStartWaitMs: number;
+  private readonly gitWaitMs: number;
   private readonly idleEndMs: number;
   private readonly pid: number;
   private readonly processAlive: (pid: number) => boolean;
@@ -564,6 +569,7 @@ export class SessionManager {
     this.env = options.env ?? process.env;
     this.containment = options.containment;
     this.shutdownStartWaitMs = options.shutdownStartWaitMs ?? SHUTDOWN_START_WAIT_MS;
+    this.gitWaitMs = options.gitWaitMs ?? GIT_WAIT_MS;
     this.idleEndMs = options.idleEndMs ?? IDLE_END_MS;
     this.pid = options.pid ?? process.pid;
     this.processAlive = options.processAlive ?? processRuns;
@@ -2158,7 +2164,8 @@ export class SessionManager {
    *    own repo) reads the worktree's package.json, which is yours.
    *
    * Written exactly once. A session already carrying a list keeps it, so a
-   * second `--mode fix` cannot refresh it against an edited worktree.
+   * second `--mode fix` cannot refresh it against an edited worktree. So a git
+   * that does not answer in time freezes no empty list: it throws.
    */
   private async freezeExecAllowlist(session: LiveSession): Promise<void> {
     const { id } = session;
@@ -2171,7 +2178,11 @@ export class SessionManager {
     if (record.trust !== "trusted") {
       allowlist = [];
     } else if (baseSha !== undefined && baseSha.length > 0) {
-      const manifest = await readFileAtRef(record.cwd, baseSha, "package.json");
+      const limit = AbortSignal.timeout(this.gitWaitMs);
+      const read = unlessAborted(() => readFileAtRef(record.cwd, baseSha, "package.json"), AbortSignal.any([session.over.signal, limit]));
+      const manifest = await read.catch((error: unknown) => {
+        throw limit.aborted ? new Error(`git did not answer within ${this.gitWaitMs / 1000} seconds, so nothing was changed. Try again`) : error;
+      });
       this.mustBeOpen(session);
       allowlist = execAllowlistFromManifest(manifest);
     } else {

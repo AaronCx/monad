@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
@@ -35,7 +35,7 @@ function gate() {
 }
 
 /** A manager whose vendor asks to write a file in each turn, and says what it did. */
-function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdownStartWaitMs?: number } = {}) {
+function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdownStartWaitMs?: number; gitWaitMs?: number } = {}) {
   const store = new SessionStore({ dbPath: join(dir, "monad.db"), index: false });
   closers.push(() => store.close());
   const vendor = {
@@ -103,6 +103,7 @@ function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdown
     store,
     idleEndMs: options.idleEndMs ?? 0,
     ...(options.shutdownStartWaitMs === undefined ? {} : { shutdownStartWaitMs: options.shutdownStartWaitMs }),
+    ...(options.gitWaitMs === undefined ? {} : { gitWaitMs: options.gitWaitMs }),
     ...(options.pid === undefined ? {} : { pid: options.pid, processAlive: () => true }),
     createBackend: (_record, hooks, signal) => {
       const backend = start(hooks, signal);
@@ -556,5 +557,63 @@ describe("a session that is opened again after its close gave up on a start", ()
     await say();
     manager.answerQuestion(manager.questions()[0]?.key ?? "", "allow", { kind: "computer" });
     expect(await turn).toEqual({ stopReason: "end_turn" });
+  });
+});
+
+/** A trusted session with a base takes the commands of a fix from the package.json there, which git gives. */
+describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs", () => {
+  async function slowGit() {
+    const dir = newDir();
+    const git = (...args: string[]) => {
+      const { stdout, exitCode } = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir });
+      expect(exitCode).toBe(0);
+      return stdout.toString().trim();
+    };
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
+    git("init", "-q");
+    git("add", "package.json");
+    git("commit", "-q", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const real = Bun.which("git");
+    // It ends with its folder, so none of it outlives the test.
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ntouch "${dir}/asked"\nwhile [ -e "${dir}/asked" ] && [ ! -e "${dir}/go" ]; do sleep 0.02; done\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    closers.push(() => {
+      process.env.PATH = path;
+      writeFileSync(join(dir, "go"), "");
+    });
+    return { dir, base, asked: () => existsSync(join(dir, "asked")), go: () => writeFileSync(join(dir, "go"), "") };
+  }
+
+  test("does nothing to the session that is opened after the close", async () => {
+    const { dir, base, asked, go } = await slowGit();
+    const monad = open(dir);
+    const { manager, seen, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
+    const switched = manager.setMode(id, "fix").catch((error: unknown) => error);
+    await until(asked, "git");
+    await manager.close(id);
+    expect(await switched).toMatchObject({ code: "session_closed" }); // It does not wait for git.
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "write it" }] }).catch(() => {});
+    await until(() => seen.messages === 1, "the new vendor");
+    go();
+    await Bun.sleep(200);
+    expect([store.get(id)?.mode, store.get(id)?.execAllowlist, manager.openQuestions(id)]).toEqual(["interactive", undefined, 1]);
+  });
+
+  test("ends at its limit with nothing changed, and works once git answers", async () => {
+    const { dir, base, go } = await slowGit();
+    const monad = open(dir, { gitWaitMs: 50 });
+    const { manager, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
+    expect(await manager.setMode(id, "fix").catch((error: Error) => error.message)).toContain("git did not answer within 0.05 seconds");
+    expect(store.get(id)).toMatchObject({ mode: "interactive" });
+    expect(store.get(id)?.execAllowlist).toBeUndefined(); // An empty list would hold for good.
+    go();
+    const again = open(dir);
+    expect((await again.manager.setMode(id, "fix")).execAllowlist).toContain("bun run test");
   });
 });
