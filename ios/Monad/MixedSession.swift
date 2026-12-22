@@ -338,8 +338,7 @@ struct MixedSession: View {
             onUnpaired()
         } catch {
             guard !Task.isCancelled else { return }
-            destinations = []
-            destination = ""
+            // What was chosen stays. The preview from the computer is compared with it before anything can be sent.
             catalogUnavailable = true
         }
     }
