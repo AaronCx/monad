@@ -463,6 +463,22 @@ describe("the words that go with a denial", () => {
     expect(manager.queue(id).prompts.map(({ promptId }) => promptId)).toEqual(["p2"]);
   });
 
+  test("count for the end of their own turn only: the next one's holds what still waits of them", async () => {
+    const { manager, id, question, turns, prompts } = await setup();
+    manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });
+    await Bun.sleep(1);
+    for (const promptId of ["note-1", "note-2"]) {
+      void question(ask(promptId));
+      manager.answerQuestion(manager.questions()[0]?.key as string, "no", PHONE);
+      manager.submit(id, { ...words, promptId, text: promptId, withDenial: true });
+    }
+    turns[0]?.("cancelled");
+    await Bun.sleep(1);
+    turns[1]?.("refusal");
+    await Bun.sleep(1);
+    expect([prompts, manager.queue(id)]).toMatchObject([["clean up", "note-1"], { held: true, prompts: [{ promptId: "note-2" }] }]);
+  });
+
   test("wait for the person when the turn is cancelled after them", async () => {
     const { manager, id, question, prompts } = await setup();
     manager.submit(id, { promptId: "p1", text: "clean up", deviceId: "device-1" });
