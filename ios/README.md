@@ -3,10 +3,9 @@
 This development build targets iPhone on iOS 27.1 or later. It connects to a paired computer's
 `monadd` app API over Tailscale. See [the pairing design](../docs/decisions/0014-app-door.md).
 
-**It cannot pair with the `monadd` of this source tree yet.** That one takes no token any more: phone and computer prove
-themselves in every request and answer, which [record 0014](../docs/decisions/0014-app-door.md#proof-on-both-sides)
-describes. The app still speaks the way before it, and learns the new one in a pull request of its own. The steps under
-"Pair a computer" are the app's as it is now.
+Phone and computer prove themselves to each other in every request and answer, and there is no token.
+[Record 0014](../docs/decisions/0014-app-door.md#proof-on-both-sides) says how. No real iPhone has been paired yet:
+with a real `monadd` only the app's code without its screens has been tried, on a Mac, with keys in software.
 
 The project's settings and upload script come from the read-only October app (PR #33).
 
@@ -25,10 +24,44 @@ still need separate verification. For a local preview without a computer or acco
 3. The phone shows whom you are pairing with, and six digits. Type them on the computer. Then the
    computer shows four digits. Type those on the phone and tap **Continue**. Take them from that
    terminal and from nowhere else. You have three tries.
-4. Authenticate and choose **Show the sessions**. Add another computer from **Settings**.
+4. Confirm with Face ID or Touch ID and choose **Show the sessions**. Add another computer from
+   **Settings**.
 
 A code works for five minutes. A pairing that began goes on when its screen is closed, and after
 the app was ended. A computer that is paired already stays as it is until the new pairing is done.
+
+**When a code ended,** the phone says why and is ready for the next one. It does not take the same
+code again.
+
+| What the phone says | What to do |
+|---|---|
+| The code is too old, or the computer ended the pairing | Run `monad device pair` again. The six digits can be wrong twice, and the third time ends the code |
+| The three tries for the four digits are used up, or you tapped **The computer shows no code** | Look at the computer. If it still shows four digits, they were typing errors: press Ctrl-C there and make a new code. If it never showed four, the link may have been changed on its way: scan the new code from the computer's own screen |
+| The answer did not come from your computer | The link may have been changed. Scan a new code from the computer's own screen |
+| Another device used the code first, or this phone in an earlier try | Look at the computer before you make a new code, because that ends what the other device began |
+| The code does not work | Make a new one. If that does not work either, check that Tailscale on the phone is signed in with your account |
+| The phone lost the pairing, or its key for it | Make a new code |
+
+**While it pairs,** the phone tries again by itself when nothing answers, when `monadd` is not running
+and when something else answers at the address. It waits for a tap when it would only hear the same
+again: the clocks differ by more than a minute, or the computer does not take the phone's Tailscale
+account. When the answer to your confirmation is lost, the computer may have paired the phone. The phone
+goes on asking and says so after the five minutes, and `monad device list` on the computer shows whether
+it is there. If you scan another code then, take that entry off with `monad device revoke`.
+
+**Once it is paired,** the phone says of a computer that
+
+- it cannot be reached: it is off or asleep, or Tailscale is off here or there;
+- `monadd` does not answer there: the computer is on, and `monadd` is not running or listens for no phone now;
+- something else answers at its address: whoever it was could not show that it is your computer, and nothing
+  that it said is believed or shown. If monad was set up anew there, pair the phone again;
+- it removed this phone: the computer said so itself and signed it. That is final. You can still read what is
+  saved on the phone, and pair it again.
+
+Only the last of these ends a pairing. After the others the phone keeps it and tries again. Where it cannot
+know whether something that you sent arrived, it says that. When you revoke the only phone that is paired,
+`monadd` stops listening for phones. That phone then says that the computer cannot be reached, or that
+`monadd` does not answer there, and not that it was removed.
 
 ## Ordinary coding sessions
 
@@ -51,8 +84,8 @@ answer, and what you typed and did not send stays on the phone. The search finds
 
 Check the conversation before retrying an uncertain send.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
-The host has the routes for permission questions, but the app has not answered one on a real
-computer yet. The routes for the others are still pending.
+The host has the routes for permission questions. In a test the app's code answered some of a real
+`monadd`, with a stand-in for the agent; no iPhone has yet. The routes for the others are still pending.
 
 ## Waiting messages
 
@@ -125,7 +158,7 @@ part can go on before it, and a last line without a line break can go on behind 
 a place, or leaves it, is drawn as another one. The numbers count from the start of the part. The card also
 says how many lines are not shown, what can happen to the last line break, and when the old text is not known.
 
-Until the app has been tried with a real computer, answer its permission questions there.
+Until this has been tried on a real iPhone, answer permission questions at the computer.
 
 ## Try a mixed text session
 
@@ -197,17 +230,32 @@ computer that is not paired below it, to go through a pairing. `-gallery export`
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
-the phone signs the same bytes as monadd checks (of what is in it for the proof on both sides, the app reads nothing yet),
-two conversations as claude-agent-acp 0.117.1 sent
+the phone signs, seals and checks the same bytes as monadd, two conversations as claude-agent-acp 0.117.1 sent
 them, and the permission cards that monadd makes for each tool, with neutral names and paths.
 
 ## Security and design rules
 
-- The app keeps pairing credentials in the device-only Keychain. Requests use HTTPS on a port
-  Tailscale Funnel cannot use and follow no redirects. The Secure Enclave holds the signing key.
-- Mixed-session starts, previews, confirmations and stops require a signature. A confirmation
+- For each pairing the phone makes two keys in the Secure Enclave. The request key signs every request and
+  asks nobody, but only while the phone is unlocked. The approval key signs what can change the computer, after
+  Face ID or Touch ID. When the enrolled faces or fingers change it is void, and the phone can only read
+  there until it is paired again. A simulator has both in software, and `monadd` takes such an approval key in
+  its test mode only.
+- Every request is signed for one computer, one address and one moment, and is good once. What has a body
+  is sealed in both directions. The method, the path and the length of a request are not hidden.
+- An answer or an event counts only when it shows, by the keys that were in the code, that the computer made it for
+  this very request. Of anything else nothing is believed or shown, not its error text either.
+- What is in the Keychain stays on this device and can be read only while it is unlocked. Of a computer: its name,
+  address and id, the phone's id there, the computer's two public keys, the id of its door, and what the Secure Enclave
+  needs to find the phone's two keys again. Of a pairing that is under way: the link with its secret, when it was read,
+  the random number of each side, how often the four digits were entered, the door, and the same for the two keys. That
+  goes when the pairing is done or the code ended. Of codes that ended, the last 100: a hash of the link and when it
+  was read.
+- Requests use HTTPS on a port Tailscale Funnel cannot use, to a host in `ts.net`, and follow no redirects. No
+  answer is cached, and no cookie or password is kept. Only a Debug build takes another host, or connects to a
+  `monadd` in test mode on the same device.
+- Mixed-session starts, previews, confirmations and stops need the approval key. A confirmation
   covers the digest of the preview the phone received. An unfamiliar preview field blocks sending.
-- Start requests, fix-mode messages and permission answers require signatures. The permission
+- Start requests, fix-mode messages and permission answers need it too. The permission
   card UI offers one-time approval only after measuring the visible action and location.
   An incomplete or unfamiliar card cannot be approved. A changed card must be read again.
   A compact strip opens the question on its own screen when space is tight.
