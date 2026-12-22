@@ -61,7 +61,8 @@ Measured on the development Mac, one test file at a time, beside other work.
 - `GET /app/v1/machine` with `harness`, `hint`, `version` and the state `not_installed`, under the capability `harness-v1`;
   monad's own loop is in the list without a model too, and its model server on this computer is looked at. A model that
   `providers.json` names and that cannot run is in it with the reason.
-- `GET /v1/harness` on the master listener and `monad harness`, with the paths and addresses that a phone does not get.
+- `GET /v1/harness` on the master listener and `monad harness`, with the paths and addresses that a phone's list leaves
+  out.
 - `packages/protocol/src/machine-examples.json`: whole answers for the tests of both sides. No test of the app reads them
   yet.
 
@@ -154,6 +155,35 @@ rules, and record 0011 what it means for monad's own loop.
 Found beside it, and as it was before the join: after `/model` typed to Claude the next message, sent at once, runs on the
 typed model although another one was chosen for the session, and a typed `/effort` holds although monad shows another. A
 review on Haiku runs on Sonnet, by Claude Code's own rule for its plan mode. Record 0014 has all three.
+
+### What the readers of the join found
+
+Two readers who had not built it went over the joined branch. Six findings, two of them the same one, all settled on
+2026-12-22:
+
+- **A session that was closed while its vendor process started still sent its message.** That is the case after the idle
+  end, a restart of monadd or the vendor's death, and where the vendor is opened again for a link in place of `CLAUDE.md`.
+  In fix mode the message changed files after the close had been answered, in an interactive session it left a question
+  that nobody could answer, and the vendor process stayed until monadd ended. It is older than this branch, and this file
+  called it a leaked process and no more. Now the close ends such a start and waits for it, at most 10 seconds, and the
+  message is not sent: its turn ends with an error, before the `closed` in the log.
+- A repository that is not trusted could put model names of its own on the phone's list for starts. Now its sessions only
+  teach the efforts of models that are on it.
+- A model of the loop that cannot run went to the phone by whatever stood behind the provider's name, a key too. Such a
+  name is now counted and not shown.
+- Records 0011 and 0016 said that a phone never sees an address or a path. The error of a failed turn shows it either.
+- No test held the last kill of the look at the sign-in state. One does now.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 449 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages` and `apps` but `e2e`, Bun 1.3.10 | 3,480 pass, 17 skip, 0 fail (191 files) |
+| every test file that these fixes changed, and those around them, Bun 1.3.14 | 409 pass, 0 fail (20 files) |
+| 29 mutations of the fixes | 27 caught at first; for the others, a vendor that had started in the very moment of the close and one on its way out, tests were added, and catch them |
+
+Left as it was: when another monadd closes a session, this one's vendor process of that session runs on until its idle end
+(30 minutes) or the end of monadd. It gets no message any more.
 
 ## Claude asks before it acts (2026-12-22)
 
@@ -2585,8 +2615,9 @@ Below the merge bar (bar B), reproduced and not fixed here:
 
 Also open, found while fixing:
 
-- Closing a session while its vendor is still starting leaves that vendor running until monadd
-  exits. A drop during a pending start can still attach the backend when the start finishes (no
+- Closing a session while its vendor is still starting left that vendor running until monadd
+  exited, and sent it the message that waited for it. Fixed 2026-12-22 (above, "What the readers of
+  the join found"). A drop during a pending start can still attach the backend when the start finishes (no
   current caller seems to reach it). A start aborted by a shutdown logs "ACP connection closed"
   rather than naming the shutdown. A follow-up on the engine's session lifecycle.
 - The `Workflow` tool is disallowed on the vendor's own description of its worktree isolation, not
@@ -2871,12 +2902,12 @@ Each is written up in decision record 0009 or 0007, "Re-verified 2026-12-13".
   start, so a symbolic link retargeted later by the same user could point a trusted record into a
   worktree.
 - **A request of unknown kind in fix mode is forwarded to a human**, who may approve it.
-- **Found in the session manager's close path and not fixed here.** Each needs two commands on
-  one session at the same moment and costs a leaked vendor process or a log line, not a
-  permission. Closing a session while its first vendor process is still starting leaves that
-  process running, and two closes at once log "closed" twice (both are on `main` too). A mode
-  switch that reopens the vendor session while a close is in flight starts a process the close
-  then forgets (new with the reopen added in this unit).
+- **Found in the session manager's close path and not fixed here.** Two closes at once log
+  "closed" twice (on `main` too), which costs a log line. This list also had a close while a vendor
+  process starts, and one while a switch of the mode opens the vendor session again, as costing a
+  leaked process and "not a permission". That was wrong for a message that waited for such a
+  process: it was sent after the close, and in fix mode its edits were allowed. All of it was fixed
+  2026-12-22 (above, "What the readers of the join found").
 - Smaller ones, each in the Unit 1 working notes: an update the store cannot append is lost from
   the log (the mode switch it reports is still answered); the provisioning hint prints the vendor
   root unquoted; running `bun test` from inside `packages/backends` leaves two
