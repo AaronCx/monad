@@ -191,7 +191,7 @@ final class DemoTests: XCTestCase {
         let message = conversation.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: Make it shorter")).firstMatch
         // Drag inside the rows. A swipe on the whole app can land on a key.
         guard var view = transcript(conversation, field, message) else { return }
-        for _ in 0..<6 {
+        for _ in 0..<10 {
             if view.showsMessage && message.isHittable { break }
             let bounds = view.viewport
             let bottom = bounds.maxY - 4
@@ -205,7 +205,8 @@ final class DemoTests: XCTestCase {
             let origin = app.coordinate(withNormalizedOffset: .zero)
             let from = origin.withOffset(CGVector(dx: bounds.midX - screen.minX, dy: (later ? bottom : top) - screen.minY))
             let to = origin.withOffset(CGVector(dx: bounds.midX - screen.minX, dy: (later ? bottom - away : top + away) - screen.minY))
-            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+            // The rows begin to follow a fifth of a second late. At .slow, 250 points a second, a short drag is over by then.
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: XCUIGestureVelocity(80), thenHoldForDuration: 0.1)
             guard let settled = transcript(conversation, field, message) else { return }
             view = settled
         }
