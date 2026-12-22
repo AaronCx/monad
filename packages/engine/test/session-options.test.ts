@@ -402,6 +402,53 @@ describe("a model that the vendor refuses as a message starts", () => {
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
   });
 
+  test("another model starts nothing beside the turn of another monadd, which goes on with the queue", async () => {
+    const dbPath = newDb();
+    const one = open(dbPath, { pid: 1001 });
+    const { id } = await one.manager.create({ cwd: "/tmp/repo", model: "gone" });
+    one.vendor.offers = (model) => model !== "gone";
+    one.manager.submit(id, message("p1"));
+    await until(() => errorsOf(one, id).length === 1, "the refusal");
+    // The other one's vendor still has the model.
+    const other = open(dbPath, { pid: 1002 });
+    other.manager.submit(id, message("p2"));
+    await until(() => other.seen.turns.length === 1, "the turn of the other one");
+
+    one.manager.setOptions(id, claude("sonnet"), phone);
+    expect(waiting(one, id)).toEqual({ held: false, prompts: ["p2"] });
+    expect(eventsOf(one, id, "prompt")).toHaveLength(2);
+    other.seen.turns[0]?.end();
+    await until(() => other.seen.turns.length === 2, "the second message");
+    other.seen.turns[1]?.end();
+    await idle(other, id);
+    expect(modelsOf(other)).toEqual(["say p1: gone", "say p2: sonnet"]);
+    expect(one.seen.turns).toEqual([]);
+  });
+
+  test("a message does not wait once another monadd has the session", async () => {
+    const dbPath = newDb();
+    const first = open(dbPath);
+    const { id } = await first.manager.create({ cwd: "/tmp/repo", model: "gone" });
+    first.store.close();
+    const one = open(dbPath, { pid: 1001 });
+    const gate = Promise.withResolvers<void>();
+    one.vendor.starting = gate.promise;
+    one.vendor.offers = (model) => model !== "gone";
+    one.manager.submit(id, message("p1"));
+    await until(() => one.seen.starts.length === 1, "the start");
+    const other = open(dbPath, { pid: 1002 });
+    other.manager.submit(id, message("p2"));
+    await until(() => other.seen.turns.length === 1, "the turn of the other one");
+    gate.resolve();
+    await until(() => errorsOf(one, id).length === 1, "the refusal");
+    // It would hold the queue of a session that somebody else runs, and come after what was said since.
+    expect(errorsOf(one, id)).toEqual(['the vendor does not offer model "gone"']);
+    expect(waiting(other, id)).toEqual({ held: false, prompts: [] });
+    expect(other.store.get(id)?.status).toBe("running");
+    other.seen.turns[0]?.end();
+    await idle(other, id);
+  });
+
   test("a prompt of a client at the computer gets the refusal itself, and does not wait", async () => {
     const monad = await refusing();
     const { manager, id } = monad;
