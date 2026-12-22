@@ -163,17 +163,19 @@ export class Turn {
     this.messages = oneCallEach ? callsApart(messages) : messages;
     resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
     // Once this backend has its own count it keeps that: the log does not say what was cut from the messages, nor how
-    // much of its count was thinking. Text has hardly more than a token for each character.
+    // much of its count was thinking.
     if (measured !== undefined && tokensPerChar === undefined) {
-      this.learn(Math.min(1, measured.tokens / this.charsIn(messages.slice(0, measured.messages))), false);
+      this.learn(measured.tokens / this.charsIn(messages.slice(0, measured.messages)), false);
     }
     if (unreadable > 0) {
       onError({ message: `${unreadable} stored events could not be read; the model does not see them` });
     }
   }
 
+  /** What is no count of this model's is taken for a token a character at the most: text has hardly more. */
   private learn(tokensPerChar: number, isCounted: boolean): void {
-    Object.assign(this.agent, { tokensPerChar: Math.max(TOKENS_PER_CHAR, tokensPerChar), isCounted });
+    const most = isCounted ? tokensPerChar : Math.min(1, tokensPerChar);
+    Object.assign(this.agent, { tokensPerChar: Math.max(TOKENS_PER_CHAR, most), isCounted });
   }
 
   /** The most tokens of a request. */

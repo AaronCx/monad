@@ -63,7 +63,8 @@ Decision record 0011 has what is sent and why, with the pages that say so.
 - **The thinking of the running turn goes back** to Anthropic and OpenAI, whole and in its order, from memory
   (`packages/backends/src/native/thinking.ts`). It is dropped when the conversation before it changed.
 - Errors of a model call have a sentence for no answer, no money, a refused key, a request that is not allowed and a chat
-  that does not fit. None has an address in it; monadd's own log does.
+  that does not fit. In any other error an address is taken out, and words that still name a host, a port or a path are
+  left out whole. monadd's own log has the words, and the server's address.
 
 ### What a user of monad will notice
 

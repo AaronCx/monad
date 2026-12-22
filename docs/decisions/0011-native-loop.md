@@ -89,7 +89,7 @@ session started, the session goes on with the old one until its model changes or
 new address gets the whole conversation, with the key that the file has for it. Nothing refuses that and nothing warns:
 the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
 name no address. The list of harnesses (record 0016) has none, and since 2026-12-22 the error of a model call that failed
-has none either ("Errors", below). The error of a session that cannot start still can: it says where `providers.json` is,
+is kept free of them too ("Errors", below). The error of a session that cannot start still can: it says where `providers.json` is,
 or to which plain http address no key goes, and it is in the session's log. No key is in it.
 Who does not want an old conversation at a new server closes the session first.
 
@@ -534,8 +534,14 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   instead (`providerErrorText`): no answer, no money or a spending limit (402, and the codes and words that the
   providers' pages have for it under other statuses), a key that is refused (401), a request that the key may not make
   (403), and a chat that is longer than the model takes. A phone reads them, so none has the provider's words, which
-  can quote a part of the key, and an address in any other error is written as `[address]`. The address, and the words
-  but for a 401, are in monadd's own log.
+  can quote a part of the key. Where the words about length name the room for the answer too, the sentence does as well:
+  vLLM refuses even "hi" when `maxOutputTokens` is its whole window. A code counts only in the field for one, and words
+  about money only where a message begins, because a server may quote what it was sent.
+- An address in any other error is written as `[address]`. Words that still name a place (numbers of an address, a host, a
+  port, a path, as in `dial tcp 100.64.0.1:11434` or `open /home/...`) are left out whole, and a sentence points to
+  monadd's log. That goes by their form: a computer's bare name in a sentence that says nothing else about it is not
+  recognized, and `a.b.c` is taken for a host. monadd's own log has every failure with the server's address, and with the
+  words but for a 401.
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
   titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
   7 of its characters can show when something interrupts it or the answer ends there. Keys under 8

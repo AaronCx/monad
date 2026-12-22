@@ -607,7 +607,11 @@ describe("a model that fails", () => {
       [["hang"], [...say("so"), "hang"], [...write("a.txt"), "hang"], [...say("ok"), finish()]],
       limits({ firstChunkMs: 600, chunkMs: 400 }),
     );
+    const log = spyOn(console, "error").mockImplementation(() => {});
     expect(await run.prompt("one").catch(String)).toBe("Error: the model server sent nothing for 0.6 s");
+    const logged = log.mock.calls.flat();
+    log.mockRestore();
+    expect(logged).toEqual(["monad native: the model server sent nothing for 0.6 s (http://127.0.0.1:9/v1)"]);
     expect(await run.prompt("two").catch(String)).toBe("Error: the model server sent nothing for 0.4 s");
     // After a finished call there is something to go on with.
     expect(await run.prompt("three")).toMatchObject({ stopReason: "end_turn" });

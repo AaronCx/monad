@@ -147,7 +147,7 @@ export class NativeBackend implements SessionBackend {
       throw new Error(`"${backend}" is not a native backend id`);
     }
     const { env = process.env } = this.options;
-    const { model, settings, oneCallEach, secrets } = buildNativeModel(spec, config, env, this.options);
+    const { model, settings, oneCallEach, baseURL, secrets } = buildNativeModel(spec, config, env, this.options);
     this.secrets.add(secrets);
     this.keys.add(secretKeys(config, env));
     return {
@@ -155,10 +155,7 @@ export class NativeBackend implements SessionBackend {
       settings,
       oneCallEach,
       errorText: (error) => {
-        const detail = providerErrorDetail(error);
-        if (detail !== undefined) {
-          console.error(`monad native: ${this.secrets.scrub(detail).slice(0, 1000)}`);
-        }
+        console.error(`monad native: ${this.secrets.scrub(providerErrorDetail(error, baseURL)).slice(0, 1000)}`);
         return this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500);
       },
     };

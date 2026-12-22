@@ -638,13 +638,17 @@ describe("what only a company's own address gets", () => {
 });
 
 describe("what a failed turn says", () => {
-  const url = "http://127.0.0.1:8080/v1/chat/completions";
+  const address = "http://127.0.0.1:8080/v1";
+  const url = `${address}/chat/completions`;
   const NO_ANSWER = "openai does not answer. It may be off or asleep. Try again later or choose another model.";
   const NO_KEY = "openai does not accept the API key, or wants one and has none (HTTP 401). Check it on the computer that monad runs on.";
   const NOT_ALLOWED = "openai does not allow this request with this API key (HTTP 403). monad's log on the computer has its words.";
   const NO_MONEY =
     "openai says that there is no money left on this key, or that a spending limit is reached. Add money or raise the limit there, or choose another model.";
   const TOO_LONG = "This chat no longer fits this model. Choose a model with more room.";
+  const NO_ROOM =
+    "This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer.";
+  const inTheLog = (status: number) => `The turn failed at openai (HTTP ${status}). monad's log on the computer has the words.`;
   const claude = (type: string, message: string, more = {}) => ({ type: "error", error: { type, message, ...more }, request_id: "req_1" });
   const gpt = (code: string | null, message: string, type = "invalid_request_error") => ({ error: { message, type, param: null, code } });
   const router = (code: number, message: string, metadata?: object) => ({ error: { code, message, metadata } });
@@ -674,6 +678,30 @@ describe("what a failed turn says", () => {
     ["OpenRouter, length", 400, router(400, "This endpoint's maximum context length is 32768 tokens."), TOO_LONG],
     ["llama-server, length", 400, gpt(null, "the request exceeds the available context size, try increasing it", "exceed_context_size_error"), TOO_LONG],
     ["Ollama, length", 400, gpt(null, "the input length exceeds the context length"), TOO_LONG],
+    // From vLLM's source: until 0.10, since 0.11, and for a prompt that is too long by itself.
+    ["vLLM, room for the answer", 400, gpt(null, "This model's maximum context length is 8192 tokens. However, you requested 8314 tokens (122 in the messages, 8192 in the completion). Please reduce the length of the messages or completion."), NO_ROOM],
+    ["vLLM, the answer's own limit", 400, gpt(null, "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 8192 tokens and your request has 122 input tokens (8192 > 8192 - 122)."), NO_ROOM],
+    ["vLLM, length", 400, gpt(null, "This model's maximum context length is 8192 tokens. However, your request has 9000 input tokens. Please reduce the length of the input messages."), TOO_LONG],
+    ["OpenRouter, both", 400, router(400, "This endpoint's maximum context length is 32768 tokens. However, you requested about 40000 tokens (39000 of text input, 1000 in the output)."), NO_ROOM],
+    // A server may quote what it was sent.
+    ["the person's words about money", 400, { error: { message: "Invalid request", input: [{ content: "why my credit balance is negative, and what a spend_limit is" }] } }, "Invalid request"],
+    ["the same in the message", 400, gpt(null, "Cannot parse: why is my credit balance negative"), "Cannot parse: why is my credit balance negative"],
+    ["the person's words about length", 400, { error: { message: "Invalid request", input: [{ content: "it says prompt is too long" }] } }, "Invalid request"],
+    // Words that name a place are for monadd's log alone.
+    ["Ollama's proxy, an address", 502, gpt(null, "dial tcp 100.64.12.7:11434: connect: connection refused"), inTheLog(502)],
+    ["an address behind another one", 500, gpt(null, 'do request: Post "http://127.0.0.1:52311/completion": dial tcp 127.0.0.1:52311: connect: connection refused'), inTheLog(500)],
+    ["an IPv6 address", 502, gpt(null, "connect to fd7a:115c:a1e0::1 failed"), inTheLog(502)],
+    ["a host", 502, gpt(null, "getaddrinfo ENOTFOUND my-pc.example.ts.net"), inTheLog(502)],
+    ["a host without a dot", 502, gpt(null, "lookup my-pc: no such host"), inTheLog(502)],
+    ["a host at home", 502, gpt(null, "cannot reach nas.local"), inTheLog(502)],
+    ["a host with a port", 404, gpt(null, "no route at gateway.internal.example:8443/v1/chat/completions"), inTheLog(404)],
+    ["a path", 500, gpt(null, "open /Users/somebody/.ollama/models/blobs/sha256-0123: no such file or directory"), inTheLog(500)],
+    ["a path in the home folder", 500, gpt(null, "cannot load '~/models/x.gguf'"), inTheLog(500)],
+    ["a path on Windows", 500, gpt(null, "open C:\\Users\\somebody\\models: The system cannot find the file"), inTheLog(500)],
+    ["a share on Windows", 500, gpt(null, "open \\\\nas\\models: access denied"), inTheLog(500)],
+    ["an option", 400, gpt("unsupported_parameter", "Unsupported parameter: 'reasoning.effort' is not supported with this model."), "Unsupported parameter: 'reasoning.effort' is not supported with this model."],
+    ["a place in the request", 400, claude("invalid_request_error", "messages.1.content.0.text: text content blocks must be non-empty"), "messages.1.content.0.text: text content blocks must be non-empty"],
+    ["words with a slash and a time", 400, gpt(null, "no image and/or audio before 12:30:00 (model meta-llama/Llama-3.1-8B:latest)"), "no image and/or audio before 12:30:00 (model meta-llama/Llama-3.1-8B:latest)"],
     ["a rate limit", 429, gpt("rate_limit_exceeded", "Rate limit reached for requests"), "Rate limit reached for requests"],
     ["a model that is not there", 404, gpt("model_not_found", "model not found"), "model not found"],
   ])("%s", (_name, statusCode, body, text) => {
@@ -682,14 +710,22 @@ describe("what a failed turn says", () => {
     const retried = new RetryError({ message: "Failed after 3 attempts", reason: "maxRetriesExceeded", errors: [error] });
     expect(providerErrorText(error, "native:openai/gpt-x")).toBe(text);
     expect(providerErrorText(retried, "native:openai/gpt-x")).toBe(text);
-    expect(providerErrorDetail(retried)).toBe(`${statusCode === 401 ? "the API key was refused" : message} (HTTP ${statusCode}, ${url})`);
+    expect(providerErrorDetail(retried, address)).toBe(`${statusCode === 401 ? "the API key was refused" : message} (HTTP ${statusCode}, ${url})`);
   });
 
   test("no answer: the address is for monadd's log alone", () => {
     const error = new APICallError({ message: "Cannot connect to API", url, requestBodyValues: { secret: SECRET } });
     expect(providerErrorText(error, "native:openai/gpt-x")).toBe(NO_ANSWER);
-    expect(providerErrorDetail(error)).toBe(`Cannot connect to API (no answer, ${url})`);
-    expect(providerErrorDetail(new Error("other"))).toBeUndefined();
+    expect(providerErrorDetail(error, address)).toBe(`Cannot connect to API (no answer, ${url})`);
+    // Not from a request, as when a server fell silent: the log still names the server.
+    expect(providerErrorDetail(new Error("self signed certificate"), address)).toBe(`self signed certificate (${address})`);
+  });
+
+  test("the id of the model is no secret, whatever it looks like: the phone chose it", () => {
+    const said = (message: string) => new APICallError({ message, url, requestBodyValues: {}, statusCode: 404 });
+    const missing = 'model "hf.co/someone/some-model-GGUF:Q4" not found';
+    expect(providerErrorText(said(missing), "native:openai-compatible/hf.co/someone/some-model-GGUF:Q4")).toBe(missing);
+    expect(providerErrorText(said(missing), "native:openai-compatible/other")).not.toContain("hf.co");
   });
 
   test("an address in other words is taken out of them, and is in monadd's log", async () => {
@@ -702,7 +738,7 @@ describe("what a failed turn says", () => {
     }
     await server.stop(true);
     expect(providerErrorText(failure, "native:openai/gpt-x")).toStartWith('UnexpectedRedirect fetching "[address]". For more');
-    expect(providerErrorDetail(failure)).toStartWith(`UnexpectedRedirect fetching "${at}/chat/completions". For more`);
+    expect(providerErrorDetail(failure, at)).toStartWith(`UnexpectedRedirect fetching "${at}/chat/completions". For more`);
     const said = { message: `see ${url}`, url, requestBodyValues: {}, statusCode: 404 };
     expect(providerErrorText(new APICallError(said), "native:openai/gpt-x")).toBe("see [address]");
     expect(providerErrorText({ at: url }, "native:openai/gpt-x")).toBe('the provider reported: {"at":"[address]"}');
@@ -735,9 +771,9 @@ describe("what a failed turn says", () => {
         failure ??= part.type === "error" ? part.error : undefined;
       }
       expect([id, providerErrorText(failure, `native:${id}`)]).toEqual([id, NO_MONEY.replace("openai", id.split("/", 1)[0] as string)]);
-      details.push(providerErrorDetail(failure));
+      details.push(providerErrorDetail(failure, address));
     }
-    expect(details).toEqual(["Insufficient funds (HTTP 402)", "Payment failed (HTTP 400)", "You exceeded it (HTTP 429)"]);
+    expect(details).toEqual([`Insufficient funds (HTTP 402, ${address})`, `Payment failed (HTTP 400, ${address})`, `You exceeded it (HTTP 429, ${address})`]);
   });
 
   test("something that is not an error", () => {

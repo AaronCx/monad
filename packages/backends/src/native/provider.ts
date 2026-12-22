@@ -380,6 +380,7 @@ export interface NativeModel {
   };
   /** Whether the server's chat template may take no two calls at once (callsApart in history.ts). */
   oneCallEach: boolean;
+  baseURL: string;
   /** configuredKeys(). */
   secrets: string[];
 }
@@ -461,24 +462,46 @@ export function buildNativeModel(
       providerOptions: { [compatible ? "local" : provider]: { ...own, ...set.providerOptions } },
     },
     oneCallEach: compatible,
+    baseURL,
     secrets: configuredKeys(config, env),
   };
 }
 
+/** Where a code can be in an error, and where its words begin. A server may quote what it was sent in any other place. */
+const CODE = String.raw`"(?:type|code|error_code)":\s*"[^"]*`;
+const WORDS = String.raw`(?:^|"(?:message|error|detail)":\s*")`;
 /** How providers name an empty account or a spending limit that is reached: codes, and words where there is no code. */
-const NO_MONEY =
-  /billing_error|insufficient_quota|insufficient credits|credit[ _]balance|spend_limit|usage_limit_exceeded|API usage limits|budget limit/i;
+const NO_MONEY = new RegExp(
+  `${CODE}(?:billing_error|insufficient_quota|credit_balance|spend_limit|usage_limit_exceeded)|` +
+    `${WORDS}(?:your credit balance|insufficient credits|you have reached your (?:specified )?(?:workspace )?API usage limits|budget limit)`,
+  "im",
+);
 /** How they and the model servers name a chat that is longer than the model takes. */
-const TOO_LONG =
-  /context_length_exceeded|exceed_context_size|request_too_large|prompt is too long|maximum context length|exceeds the (available )?context/i;
+const TOO_LONG = new RegExp(
+  `${CODE}(?:context_length_exceeded|exceed_context_size|request_too_large)|` +
+    `${WORDS}[^"\n]*?(?:prompt is too long|maximum context length|exceeds the (?:available )?context)`,
+  "im",
+);
+/** Where such words name the room for the answer too: a short chat gets them when that room is as large as the window. */
+const WITH_ANSWER = /in the (completion|output)|max_(completion_|output_)?tokens/i;
 
-const ADDRESS = /https?:\/\/[^\s"'<>]+/gi;
+const ADDRESS = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi;
+/** Words that name a place without a scheme: numbers of an address, a host, a port, a path. It may take others for one. */
+const PLACE = new RegExp(
+  [
+    /\b\d{1,3}(?:\.\d{1,3}){3}\b|::[\da-f]|[\da-f]::|(?:\b[\da-f]{1,4}:){4}/,
+    /\b[a-z][\w.-]{0,62}:\d{2,5}\b|getaddrinfo|ENOTFOUND|EAI_AGAIN|no such host|resolve host|\bhost=/,
+    /(?:\b[a-z][a-z\d-]{0,62}\.){2}[a-z]|[a-z\d]\.(?:[a-z]{2}|com|net|org|dev|app|cloud|local|lan|home|internal|corp|test|example)\b/,
+    /(?<![\w.<>/-])~?\/[\w.]|\b[a-z]:[\\/]|\\\\\w/,
+  ].map(({ source }) => source).join("|"),
+  "i",
+);
 
 const causeOf = (error: unknown) => (RetryError.isInstance(error) ? error.lastError : error);
 /** All that a failure says. An error in the middle of an answer has a body too: the SDK reads it from there. */
 const toldBy = (cause: unknown) => {
   const { responseBody, data } = Object(cause) as Partial<APICallError>;
-  return cause instanceof Error ? `${cause.message} ${responseBody} ${JSON.stringify(data)}` : String(JSON.stringify(cause));
+  return cause instanceof Error ? `${cause.message}\n${responseBody}\n${JSON.stringify(data)}` : String(JSON.stringify(cause));
 };
 
 /** Whether a model call failed because the chat is longer than the model takes. */
@@ -491,12 +514,12 @@ const wordsOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : `the provider reported: ${JSON.stringify(cause)}`;
 
 /**
- * What a failed turn says. Never a request body, a header or an address: a phone reads it. The caller scrubs it. Where
- * a sentence of monad's stands for the provider's words, those are in providerErrorDetail.
+ * What a failed turn says. Never a request body, a header, an address or a path: a phone reads it. The caller scrubs it.
+ * Where a sentence of monad's stands for the provider's words, those are in providerErrorDetail.
  */
 export function providerErrorText(error: unknown, backend: string): string {
   const cause = causeOf(error);
-  const [name] = backend.replace(/^native:/, "").split("/", 1);
+  const { provider: name, model } = parseBackendId(backend) as NativeSpec;
   const { statusCode: status } = Object(cause) as Partial<APICallError>;
   if (APICallError.isInstance(cause) && status === undefined) {
     return `${name} does not answer. It may be off or asleep. Try again later or choose another model.`;
@@ -511,19 +534,24 @@ export function providerErrorText(error: unknown, backend: string): string {
     return `${name} does not allow this request with this API key (HTTP 403). monad's log on the computer has its words.`;
   }
   if (isTooLong(error)) {
-    return "This chat no longer fits this model. Choose a model with more room.";
+    return WITH_ANSWER.test(toldBy(cause))
+      ? "This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer."
+      : "This chat no longer fits this model. Choose a model with more room.";
   }
-  return wordsOf(cause).replace(ADDRESS, "[address]");
+  const words = wordsOf(cause).replace(ADDRESS, "[address]");
+  // A model can be named like a host or a path, and the phone has its name.
+  if (PLACE.test(/[.:/]/.test(model) ? words.replaceAll(model, "") : words)) {
+    return `The turn failed at ${name}${status === undefined ? "" : ` (HTTP ${status})`}. monad's log on the computer has the words.`;
+  }
+  return words;
 }
 
-/** The words of a failure with the address, for monadd's log, where a turn's text leaves one out. The caller scrubs it. */
-export function providerErrorDetail(error: unknown): string | undefined {
+/** The words of a failure and the server's address, for monadd's log: a turn's text can leave out both. The caller scrubs it. */
+export function providerErrorDetail(error: unknown, baseURL: string): string {
   const cause = causeOf(error);
   const { statusCode: status, url } = Object(cause) as Partial<APICallError>;
   // OpenAI's words about a key that it refuses have the beginning and the end of it.
   const words = status === 401 ? "the API key was refused" : wordsOf(cause);
-  if (status === undefined && url === undefined) {
-    return words.match(ADDRESS) ? words : undefined;
-  }
-  return `${words} (${[status === undefined ? "no answer" : `HTTP ${status}`, url ?? []].flat().join(", ")})`;
+  const how = status === undefined ? (url === undefined ? "" : "no answer, ") : `HTTP ${status}, `;
+  return `${words} (${how}${url ?? baseURL})`;
 }
