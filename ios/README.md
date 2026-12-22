@@ -74,8 +74,13 @@ the text actually contains the characters `\u{200B}`, the card shows `\u{5C}u{20
 `\u{5C}` represents the literal backslash. This display leaves the original card and the
 choice unchanged.
 
-A letter of another alphabet in a word with Latin letters is written the same way, because it
-can look like one of them. So is a carriage return, `\u{D}`: after a backslash in a script it
+Everything else that can be taken for another character is written the same way. That includes
+signs outside ASCII such as long dashes and curly quotes, letters of another alphabet in a word
+that could be a Latin one, digits of other scripts, and an accent that is stored apart from its
+letter. Letters with their usual accents stay as they are, as do words that can only be of another
+alphabet, East Asian text and emoji. The short list of what stays is in `Render/Exact.swift`.
+
+So is a carriage return, `\u{D}`: after a backslash in a script it
 makes the next line a command of its own. The card leaves it out only where every line of a
 change has it at its end, before and after. In a command of several lines each has a number,
 and a long line goes on without one. Where lines of a change are not shown, the card says how

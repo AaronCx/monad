@@ -56,14 +56,14 @@ final class Counter: Transport, @unchecked Sendable {
         let prefix = String(repeating: "e\u{0301}", count: 99)
         let response = queueResponse(#"""
             {"id":"Second_2","text":"\#(prefix)\u202E!omitted text","queuedAt":"","deviceId":"omitted device","signatureRecorded":true},
-            {"id":"first-1","text":"literal \\u{202E}","queuedAt":"","deviceId":null,"signatureRecorded":false}
+            {"id":"first-1","text":"Don\#("\u{2019}")t stop \#("\u{2014}") caf\#("e\u{301}")","queuedAt":"","deviceId":null,"signatureRecorded":false}
             """#, held: true)
         let counter = Counter((200, response))
         let queue = try await client(counter).queue(in: Self.queueSession, signatures: true)
         #expect(queue.held)
         #expect(queue.prompts.map(\.id) == ["Second_2", "first-1"])
         #expect(queue.prompts.map(\.signatureRecorded) == [true, false])
-        #expect(queue.prompts.map(\.preview) == [prefix + #"\u{202E}! [truncated]"#, #"literal \u{5C}u{202E}"#])
+        #expect(queue.prompts.map(\.preview) == [prefix + #"\u{202E}! [truncated]"#, "Don\u{2019}t stop \u{2014} cafe\u{301}"])
         #expect(!String(reflecting: queue).contains("omitted"))
 
         #expect(counter.requests.count == 1)

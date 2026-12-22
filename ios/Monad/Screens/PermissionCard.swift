@@ -275,7 +275,8 @@ struct PermissionCard: View {
 
     /// Which computer, and where on it. Never cut: it is a part of what is allowed.
     private func place(_ card: QuestionCard) -> some View {
-        let computer = Label(Exact.forApproval(machine), systemImage: "desktopcomputer")
+        // Its name is not from the agent, and a Mac has a curly apostrophe in it.
+        let computer = Label(Exact.shown(machine), systemImage: "desktopcomputer")
         let folder = Text(verbatim: Exact.forApproval(card.folder) + (card.tool.map { "  (\(Exact.forApproval($0)))" } ?? ""))
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: Look.Gap.medium) { computer; folder }

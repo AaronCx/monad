@@ -34,7 +34,8 @@ public struct WaitingQueue: Equatable, Sendable {
                 signatureRecorded = nil
             }
             let scalars = text.unicodeScalars.prefix(201)
-            let escaped = Exact.forApproval(String(scalars.prefix(200)))
+            // The person's own words, as an iPhone types them: with curly quotes and long dashes.
+            let escaped = Exact.shown(String(scalars.prefix(200)))
             let preview = scalars.count > 200 ? "\(escaped) [truncated]" : escaped
             prompts.append(Message(id: id, preview: preview, signatureRecorded: signatureRecorded))
         }

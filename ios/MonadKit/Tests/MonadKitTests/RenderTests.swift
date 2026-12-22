@@ -556,7 +556,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     @Test func eachLineOfACommandIsOneOfItsOwn() {
         #expect(Exact.linesForApproval("bun test packages/upload") == ["bun test packages/upload"])
         #expect(Exact.linesForApproval("bun test # never runs\nrm -rf ~/work") == ["bun test # never runs", "rm -rf ~/work"])
-        #expect(Exact.linesForApproval("a\r\n\n\u{301}b\n") == [#"a\u{D}"#, "", "\u{301}b", ""])
+        #expect(Exact.linesForApproval("a\r\n\n\u{301}b\n") == [#"a\u{D}"#, "", #"\u{301}b"#, ""])
         #expect(Exact.linesForApproval("a\u{2028}b\u{B}c\rd\u{85}e") == [#"a\u{2028}b\u{B}c\u{D}d\u{85}e"#])
         let text = "cp \u{5D0} \u{5D1}\n" + #"echo \u{200B}"# + "\n"
         #expect(Exact.linesForApproval(text).joined(separator: "\n") == Exact.forApproval(text))
@@ -568,24 +568,62 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             ("npm run t\u{435}st", #"npm run t\u{435}st"#), ("curl g\u{3BF}\u{3BF}gle.com", #"curl g\u{3BF}\u{3BF}gle.com"#),
             ("ls \u{FF42}in", #"ls \u{FF42}in"#), ("ls b\u{1D422}n", #"ls b\u{1D422}n"#), ("\u{212A}ill", #"\u{212A}ill"#),
             // A digit or a mark does not end a word. Anything else does.
-            ("log4\u{458}", #"log4\u{458}"#), ("\u{440}2a", #"\u{440}2a"#), ("e\u{301}\u{441}ho", "e\u{301}\\u{441}ho"),
+            ("log4\u{458}", #"log4\u{458}"#), ("\u{440}2a", #"\u{440}2a"#), ("e\u{301}\u{441}ho", #"e\u{301}\u{441}ho"#),
             ("src/\u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}/m\u{430}in.ts", "src/\u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}/m\\u{430}in.ts"),
             ("\u{43E}\u{442}\u{447}\u{435}\u{442}_v2", "\u{43E}\u{442}\u{447}\u{435}\u{442}_v2"),
             // The typed escape still reads otherwise.
             (#"t\u{435}st"#, #"t\u{5C}u{435}st"#),
+            // Of these only a part can be taken for something else.
+            ("\u{436}\u{4C0}", "\u{436}\\u{4C0}"), ("\u{628}\u{6CC}\u{62A}", "\u{202D}\u{628}\\u{6CC}\u{62A}\u{202C}"),
+            ("\u{645}\u{644}\u{641}\u{660}", "\u{202D}\u{645}\u{644}\u{641}\\u{660}\u{202C}"), ("\u{30B5}\u{30FC}.txt", "\u{30B5}\\u{30FC}.txt"),
+            ("\u{E1}\u{43E}\u{436}", "\u{E1}\\u{43E}\\u{436}"), ("\u{915}\u{301}\u{916}", "\u{915}\\u{301}\u{916}"),
+            ("\u{6771}\u{43E}\u{436}", "\u{6771}\\u{43E}\\u{436}"), ("\u{915}\u{916}\u{967}\u{93F}", "\u{915}\u{916}\\u{967}\\u{93F}"),
+            // The first letter would be drawn with the mark that is after the second one.
+            ("\u{E19}\u{E33}\u{E49}", "\u{E19}\u{E33}\\u{E49}"), ("\u{628}\u{64E}\u{62A}", "\u{202D}\u{628}\\u{64E}\u{62A}\u{202C}"),
         ] { #expect(Exact.forApproval(text).utf8.elementsEqual(shown.utf8), "\(shown)") }
         #expect(Exact.forApproval("npm run t\u{435}st") != Exact.forApproval("npm run test"))
-        // One script, an accent, an accent of its own, and letters that nobody takes for Latin ones.
-        for text in [
-            "rm \u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}2.txt", "\u{3B1}\u{3AF}\u{3BC}\u{3B1}", "\u{1D400}\u{1D401}", "\u{FF21}\u{FF22}", "caf\u{E9} Stra\u{DF}e \u{141}\u{F3}d\u{17A}",
-            "Cafe\u{301} \u{438}\u{306}", "\u{6771}\u{4EAC}tokyo", "5\u{B5}s",
-        ] { #expect(Exact.forApproval(text).utf8.elementsEqual(text.utf8), "\(text)") }
         // Only where something is allowed.
         #expect(Exact.shown("t\u{435}st") == "t\u{435}st")
     }
 
+    /// What was read, beside what it was. Of all that is not plain in it nothing stays.
+    @Test(arguments: [
+        ("rm -rf build; ls src", "rm -rf build\u{37E} ls src"), ("./deploy.sh --dry-run", "./deploy.sh \u{2010}\u{2010}dry-run"), ("make deploy -n", "make deploy \u{2011}n"),
+        ("a --- b", "a \u{2212}\u{2013}\u{2014} b"), ("echo 'cleaned; rm -rf work ;'", "echo \u{A78C}cleaned; rm -rf work ;\u{A78C}"), (#""a" 'b'"#, "\u{201C}a\u{201D} \u{2019}b\u{2BC}"),
+        ("a:b", "a\u{A789}b"), ("a.b", "a\u{2024}b"), ("a/b/c", "a\u{2215}b\u{2044}c"), ("~/x", "\u{223C}/x"), ("ls ;-x", "ls \u{FF1B}\u{FF0D}x"), ("a || b!", "a \u{1C0}\u{1C0} b\u{1C3}"),
+        ("a b", "a\u{B7}b"), ("a\tb", "a\u{2192}b"), ("a b", "a\tb"), ("a", "a\r"),
+        // Letters and numbers.
+        ("sh scripts/tool.sh", "sh scripts/t\u{585}\u{585}l.sh"), ("sh tool.sh", "sh too\u{217C}.sh"), ("./tools/run.sh", "./t\u{1D0F}\u{1D0F}l\u{A731}/run.sh"), ("ag", "\u{251}\u{261}"),
+        ("TS", "\u{13A2}\u{13DA}"), ("DV", "\u{A4D3}\u{A4F0}"), ("oo", "\u{2C9F}\u{2C9F}"), ("O", "\u{10404}"), ("sh build.sh", "sh bu\u{131}\u{307}ld.sh"), ("chmod 1", "chmod \u{1D7F7}"),
+        ("AB", "\u{1D400}\u{1D401}"), ("AB", "\u{FF21}\u{FF22}"), ("2", "\u{B2}\u{BD}\u{2460}"), ("5us", "5\u{B5}s"), ("\u{110}a", "\u{D0}a"), ("US", "\u{1F1FA}\u{1F1F8}"), ("a --b", "a \u{2796}\u{2796}b"),
+        // A mark on what is not its letter is a sign of its own, or another letter.
+        ("rm -rf work/tmp", "rm -rf work \u{338}tmp"), ("rm -rf build_cache", "rm -rf build \u{332}cache"), ("a-b", "a \u{335}b"), ("ls -x", "ls -\u{301}x"), ("chmod 7", "chmod 7\u{301}"),
+        ("sh d\u{E9}ploy.sh", "sh de\u{301}ploy.sh"), ("\u{D55C}", "\u{1112}\u{1161}\u{11AB}"), ("\u{8C48}", "\u{F900}"),
+        // A whole word that reads as a Latin one, or is of two alphabets, or has a plain letter in it.
+        ("cop x", "\u{441}\u{43E}\u{440} x"), ("ov", "\u{3BF}\u{3BD}"), ("aiua", "\u{3B1}\u{3AF}\u{3BC}\u{3B1}"), ("\u{436}\u{43E}", "\u{436}\u{3BF}"),
+        ("rm x2.txt", "rm \u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}2.txt"), ("ab", "a\u{5D0}\u{5D1}"),
+        // Strokes and rings.
+        ("a | b", "a \u{627} b"), ("a | b", "a \u{5D5} b"), ("rm -rf a || b", "rm -rf a \u{5D5}\u{5D5} b"), ("oo", "\u{5E1}\u{5E1}"), ("a", "\u{915}"), ("a b", "a\u{660}b"),
+        ("deploy --dry-run", "deploy \u{4E00}\u{4E00}dry-run"), ("ls -x", "ls \u{30FC}x"), ("a || b", "a \u{4E28}\u{4E28} b"), ("a/b", "a\u{30CE}b"), ("O", "\u{3007}"), ("/-", "\u{FF89}\u{FF70}"),
+    ]) func whatCanBeTakenForSomethingElseIsWrittenOut(read: String, text: String) {
+        let written = text.unicodeScalars.map { (" "..."~").contains($0) ? String($0) : "\\u{\(String($0.value, radix: 16, uppercase: true))}" }.joined()
+        #expect(Exact.forApproval(text) == written)
+        #expect(Exact.forApproval(read) != written)
+    }
+
+    /// Names in the languages of people still are ones that they can read.
+    @Test(arguments: [
+        "caf\u{E9} Stra\u{DF}e \u{141}\u{F3}d\u{17A} \u{E6}\u{153}\u{F8}\u{111}\u{142}\u{FE}\u{F0} Ti\u{1EBF}ng Vi\u{1EC7}t",
+        "\u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{444}\u{430}\u{439}\u{43B}.txt", "\u{3BB}\u{3CC}\u{3B3}\u{3BF}\u{3C2}", "\u{10D3}\u{10D0}",
+        "\u{6771}\u{4EAC}tokyo", "\u{D55C}\u{AE00}.txt", "\u{30C7}\u{30FC}\u{30BF} \u{30B5}\u{30FC}\u{30D0}\u{30FC} x", "\u{7B2C}\u{4E00}\u{7AE0}", "\u{4EBA}\u{3005}",
+        "\u{300C}\u{6771}\u{300D}\u{3001}\u{3002}\u{FF0C}\u{300E}\u{300F}\u{3010}\u{3011}\u{300A}\u{300B}", "ok \u{1F600} \u{1F44D}\u{1F3FD}",
+        "\u{915}\u{94D}\u{937}\u{93F}", "\u{E17}\u{E35}\u{E48}\u{E19}",
+    ]) func whatNobodyTakesForSomethingElseStays(text: String) {
+        #expect(Exact.forApproval(text).utf8.elementsEqual(text.utf8), "\(Exact.forApproval(text))")
+    }
+
     @Test func aLongTextOfManyLettersTakesOnePass() {
-        for piece in ["a\u{435}", "\u{435}", "a", "a\u{435} ", "\u{301}"] {
+        for piece in ["a\u{435}", "\u{435}", "a", "a\u{435} ", "\u{301}", "\u{E9}", "\u{E9} ", "\u{4E00}", "\u{6771}\u{30FC}", "\u{915}\u{93F}", "\u{436}", "\u{1F600}"] {
             let text = String(repeating: piece, count: 40_000)
             let started = ContinuousClock.now
             #expect(Exact.forApproval(text).unicodeScalars.count >= 40_000)
@@ -624,9 +662,9 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     }
 
     @Test func approvalKeepsOrdinarySeparatorsAndScalarOrder() {
-        let line = #"C:\Users\me \\host\share echo a\ b"# + "\n\tCafe\u{301}"
+        let line = #"C:\Users\me \\host\share echo a\ b"# + "\n  Caf\u{E9}"
         #expect(Exact.forApproval(line).utf8.elementsEqual(line.utf8))
-        #expect(Exact.forApproval("cp \u{5D0} \u{5D1}") == Exact.shown("cp \u{5D0} \u{5D1}"))
+        #expect(Exact.forApproval("cp \u{5D0}\u{5D1} \u{5D2}\u{5D3}") == Exact.shown("cp \u{5D0}\u{5D1} \u{5D2}\u{5D3}"))
         #expect(Exact.shown(#"\u{200B}"#) == #"\u{200B}"#)
     }
 
