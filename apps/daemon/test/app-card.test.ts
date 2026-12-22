@@ -40,6 +40,7 @@ function card({ unread, ...toolCall }: Record<string, unknown>, options: unknown
   return made.card;
 }
 
+const CHANGE = { type: "diff", path: resolve("/x/a.ts"), oldText: "a", newText: "b" };
 const textBlock = (text: string) => ({ type: "content", content: { type: "text", text } });
 
 describe("what a card says", () => {
@@ -111,6 +112,8 @@ describe("what a card says", () => {
     expect(card({ kind: "edit", title: "Modifying a file", rawInput: { path: "config.json" } })).toMatchObject({ command: '{\n  "path": "config.json"\n}' });
     expect(card({ name: "EnterPlanMode", title: "Enter plan mode", rawInput: {} })).toEqual({ title: "Enter plan mode", tool: "EnterPlanMode", folder: FOLDER, choices });
     expect(card({ kind: "execute", title: "x", rawInput: "ls" }).command).toBe("ls");
+    // The name says that it runs a command where the kind does not.
+    expect(card({ name: "Bash", title: "List", rawInput: { command: "ls", description: "List" } })).toEqual({ title: "List", tool: "Bash", command: "ls", folder: FOLDER, reason: "List", choices });
   });
 
   test("arguments that are deep are written on one line, because lines for them would grow with the square of the depth", () => {
@@ -155,10 +158,14 @@ describe("what a card says", () => {
 
 describe("what is not on it, it says", () => {
   test("nothing of a call that has all it is about: a change without arguments, a plan as one text, a mode without any", () => {
-    const content = [{ type: "diff", path: "/x/a.ts", oldText: "a", newText: "b" }];
+    const content = [CHANGE];
     for (const call of [
       { name: "Edit", content },
       { name: "Edit", kind: "edit", content },
+      { name: "mcp__x__patch", kind: "edit", rawInput: { a: 1 }, content },
+      { name: "mcp__x__drop", kind: "delete", rawInput: { path: "a.ts" }, content },
+      { name: "mcp__x__list", kind: "other", rawInput: {} },
+      { name: "mcp__x__list", kind: "other", rawInput: [] },
       { name: "ExitPlanMode", kind: "switch_mode", rawInput: "1. do" },
       { name: "EnterPlanMode", kind: "switch_mode", rawInput: {} },
     ]) {
@@ -175,10 +182,27 @@ describe("what is not on it, it says", () => {
 
   test.each([
     ["a call that does not say what it was called with", {}, "what it was called with"],
-    ["the same with a tool's name and a title that says enough", { name: "Bash", title: "Run the tests" }, "what it was called with"],
+    ["the same of a command's tool with a title that says enough", { name: "Bash", title: "Run the tests" }, "the command"],
     ["the same with nothing for its arguments, a kind and a text", { kind: "fetch", name: "WebFetch", rawInput: null, content: [textBlock("sum it up")] }, "what it was called with"],
     ["the same of a repository's tool", { kind: "other", name: "mcp__x__drop", _meta: { claudeCode: { toolName: "mcp__x__drop", mcpServer: { name: "x", source: "project" } } } }, "what it was called with"],
     ["the same that reads a file it names", { kind: "read", locations: [{ path: "/x/a.ts" }] }, "what it was called with"],
+    ["a command's tool with a change in place of what it runs", { name: "Bash", content: [CHANGE] }, "the command"],
+    ["the same of another kind", { name: "Bash", kind: "other", content: [CHANGE] }, "the command"],
+    ["the same that says it has no arguments and is an edit", { name: "Bash", kind: "edit", rawInput: {}, content: [CHANGE] }, "the command"],
+    ["a command's tool that says it has no arguments", { name: "Bash", rawInput: {} }, "the command"],
+    ["the same that says it only reads", { name: "PowerShell", kind: "read", rawInput: {} }, "the command"],
+    ["the same with an empty list", { name: "shell", rawInput: [] }, "the command"],
+    ["the same with only a word about it", { name: "Bash", kind: "execute", rawInput: { description: "Run the tests" } }, "the command"],
+    ["a change of a tool that is no file editor", { name: "WebFetch", kind: "fetch", content: [CHANGE] }, "what it was called with"],
+    ["the same of a repository's tool", { kind: "other", content: [CHANGE] }, "what it was called with"],
+    ["the same of one that says it edits", { kind: "edit", content: [CHANGE] }, "what it was called with"],
+    ["a file editor's change of a kind that is not its own", { name: "Edit", kind: "fetch", content: [CHANGE] }, "what it was called with"],
+    ["a deletion with a change of another file", { kind: "delete", locations: [{ path: resolve("/x/other") }], content: [CHANGE] }, "what it changes"],
+    ["a move with a change and no arguments", { kind: "move", rawInput: {}, content: [CHANGE] }, "what it changes"],
+    ["a file editor that says it has no arguments", { name: "Write", kind: "other", rawInput: {} }, "what it changes"],
+    ["a fetch that says it has no arguments", { name: "WebFetch", rawInput: {} }, "what it was called with"],
+    ["a read that says it has no arguments", { kind: "read", rawInput: [] }, "what it was called with"],
+    ["a change of mode that is not the one into planning", { kind: "switch_mode", rawInput: {} }, "the plan"],
     ["a plan without its text", { name: "ExitPlanMode", kind: "switch_mode", rawInput: {} }, "the plan"],
     ["a plan that is empty", { name: "ExitPlanMode", kind: "switch_mode", rawInput: { plan: " \n" } }, "the plan"],
     ["a plan without its text, and what else it asks for", { name: "ExitPlanMode", kind: "switch_mode", rawInput: { allowedPrompts: [{ tool: "Bash", prompt: "test" }] } }, "the plan"],

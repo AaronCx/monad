@@ -1064,7 +1064,7 @@ const PLAN_MODE_TOOL_NAMES = new Set(["ExitPlanMode", "EnterPlanMode"]);
  * NotebookEdit arrives as "other" to a client like monad; both are listed so
  * that no label can make them read-only.
  */
-const VENDOR_MUTATING_TOOL_KINDS = new Map([
+export const VENDOR_MUTATING_TOOL_KINDS: ReadonlyMap<string, string> = new Map([
   ["Bash", "execute"],
   ["PowerShell", "execute"],
   ["Write", "edit"],

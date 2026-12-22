@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { isMonadChecksTool, permissionToolNameTrusted } from "@aaroncx/engine";
+import { isMonadChecksTool, permissionToolNameTrusted, VENDOR_MUTATING_TOOL_KINDS } from "@aaroncx/engine";
 import { QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY } from "@aaroncx/protocol";
 import { wellFormedText } from "./http.ts";
 
@@ -27,8 +27,23 @@ const isBlank = (value: string): boolean => value.trim() === "";
 const PATH_KEYS = ["file_path", "path", "notebook_path"];
 const OLD_KEYS = ["old_string"];
 const NEW_KEYS = ["new_string", "content", "file_text", "file_content"];
-/** The kinds of calls that change something, which a card that does not say what must not be allowed from. */
-const CHANGING_KINDS = ["edit", "delete", "move"];
+/**
+ * The kind of every tool of monad's agents that cannot be called with nothing, by its name: Claude's (claude-agent-acp
+ * 0.117.1, tool-calls/reporters) and those of monad's own loop. An agent can leave out the kind or give another one, so
+ * the name is evidence beside it, and either can only ask for more.
+ */
+const TOOL_KINDS: ReadonlyMap<string, string> = new Map([
+  ...VENDOR_MUTATING_TOOL_KINDS,
+  ["shell", "execute"],
+  ["edit_file", "edit"],
+  ["write_file", "edit"],
+  ["Read", "read"],
+  ["read_file", "read"],
+  ["Glob", "search"],
+  ["Grep", "search"],
+  ["WebFetch", "fetch"],
+  ["WebSearch", "fetch"],
+]);
 /** What an agent says a command is for. */
 const REASON_KEYS = ["description", "command_description"];
 
@@ -116,7 +131,7 @@ function choicesOf(options: unknown): { choices: QuestionChoice[]; unread: numbe
 
 /** Whether a call asks to go on with a plan. EnterPlanMode, of the same kind, has nothing to say. */
 const asksForPlan = (tool: string | undefined, kind: string | undefined): boolean =>
-  tool === "ExitPlanMode" || (tool === undefined && kind === "switch_mode");
+  tool === "ExitPlanMode" || (tool !== "EnterPlanMode" && kind === "switch_mode");
 
 /** The whole card, however long. */
 function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCard {
@@ -135,8 +150,13 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
     missing.push(named ? "which tool asks, because what names it disagrees" : "which tool asks");
   }
 
+  const own = tool === undefined ? undefined : TOOL_KINDS.get(tool);
+  const is = (...kinds: string[]): boolean => kinds.some((each) => each === kind || each === own);
+
   const input = call.rawInput ?? undefined;
   const args: Json = isRecord(input) ? input : {};
+  /** Nothing said of arguments, or that there are none. */
+  const bare = input === undefined || (typeof input === "object" && Object.keys(input).length === 0);
   const { changes, texts, unshown } = readContent(call.content);
   missing.push(...unshown);
   const locations: unknown[] = Array.isArray(call.locations) ? call.locations : [];
@@ -149,14 +169,10 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
     }
   }
 
-  let command: string | undefined;
-  let reason: string | undefined;
-  if (typeof input === "string") {
-    command = input;
-  } else if (kind === "execute" && typeof args.command === "string") {
-    command = args.command;
-    reason = REASON_KEYS.map((key) => text(args[key])).find((value) => value !== undefined && !isBlank(value));
-  }
+  /** What a shell runs, as it was given. */
+  const line = text(input) ?? (is("execute") ? text(args.command) : undefined);
+  let command = line;
+  let reason = line === undefined ? undefined : REASON_KEYS.map((key) => text(args[key])).find((value) => value !== undefined && !isBlank(value));
   // A path written from the folder is the file that the change names in full.
   const written = PATH_KEYS.map((key) => text(args[key])).find((value) => value !== undefined && resolve(folder, value) === only);
   let rest = notShown(args, { command, reason, changes, path: written });
@@ -172,21 +188,21 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
       rest = {};
     }
   }
-  if (input !== undefined && typeof input !== "string" && !isRecord(input)) {
+  if (!bare && !isRecord(input)) {
     command ??= JSON.stringify(input);
   }
-  // Its title is the agent's word for it, and not what runs, changes or is agreed to. An agent may leave out the kind,
-  // the name and the arguments: a call that says it has none ({}) is whole, one that says nothing of them is not.
-  if (command === undefined && kind === "execute") {
+  // Its title is the agent's word for it, and not what runs, changes or is agreed to. An agent may leave out the kind
+  // and the arguments: a call that says it has none ({}) is whole where its tool can do without, one that says nothing
+  // of them is not. Only for a file editor does a diff say all that the arguments would.
+  const toldByDiff = changes.length > 0 && own === "edit" && (kind === undefined || kind === "edit");
+  if (is("execute") && (own === "execute" ? line : command) === undefined) {
     missing.push("the command");
   } else if (asksForPlan(tool, kind) && isBlank(text(input) ?? text(args.plan) ?? "")) {
     missing.push("the plan");
-  } else if (command === undefined && changes.length === 0) {
-    if (kind !== undefined && CHANGING_KINDS.includes(kind)) {
-      missing.push("what it changes");
-    } else if (input === undefined) {
-      missing.push("what it was called with");
-    }
+  } else if (bare && (is("delete", "move") || (is("edit") && changes.length === 0))) {
+    missing.push("what it changes");
+  } else if (input === undefined ? !toldByDiff : bare && is("read", "search", "fetch")) {
+    missing.push("what it was called with");
   }
   // Whatever else the agent says about it, once.
   const said = new Set([command, reason, ...Object.values(args)]);
