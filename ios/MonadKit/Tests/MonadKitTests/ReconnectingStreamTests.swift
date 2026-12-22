@@ -479,6 +479,73 @@ actor Line {
         #expect(await line.opened.count == 2)
     }
 
+    /// Breaks a connection, and lets the time go by until the next one.
+    private func breaks(_ seen: Collector<StreamItem>) async throws {
+        func waits() async -> [Duration] { await seen.items.compactMap { if case .lost(_, let wait) = $0 { wait } else { nil } } }
+        let (count, connections) = (await waits().count, await line.opened.count)
+        await line.hangUp(URLError(.networkConnectionLost))
+        try await eventually("a loss") { await waits().count > count }
+        guard let wait = await waits().last else { return }
+        try await eventually("a pause") { clock.sleeping > 0 }
+        clock.advance(by: wait)
+        try await opens(connections + 1)
+    }
+
+    /// The computer cuts off a phone for which too much waits. All that happens while a large event is on its way waits behind it, so in a
+    /// session that goes on no stream lives as long as that event takes, and each one begins with it again. Neither a stream that found nobody
+    /// nor what has no number says that it got further.
+    @Test(arguments: [false, true]) func whatBreaksTwiceWithinTheSameEventIsTooSlow(isAwayBetween: Bool) async throws {
+        let (_, seen) = await stream(after: "6")
+        try await opens(1)
+        try await say(.event(Data("event: live\ndata: {}\n\n".utf8)), .progress)
+        if isAwayBetween { await line.refuse(with: .unreachable("no route")) }
+        try await breaks(seen)
+        if isAwayBetween {
+            try await eventually("a loss") { if case .lost(.unreachable("no route"), _)? = await seen.items.last { true } else { false } }
+            try await eventually("a pause") { clock.sleeping > 0 }
+            clock.advance(by: .seconds(1))
+            try await opens(3)
+        }
+        try await say(.progress)
+        await line.hangUp(URLError(.networkConnectionLost))
+        try await eventually("the end") { await seen.isOver }
+        #expect(await seen.items.last == .slow)
+        #expect(await line.opened == Array(repeating: "6", count: isAwayBetween ? 3 : 2))
+    }
+
+    /// A line that breaks often and brings something each time gets there. So does one that breaks between two events.
+    @Test func whatGetsFurtherBetweenTwoBreaksIsNotTooSlow() async throws {
+        let (_, seen) = await stream(after: "6")
+        try await opens(1)
+        try await say(.progress)
+        try await breaks(seen)
+        for number in 7...9 {
+            try await say(.event(Data("id: \(number)\ndata: a\n\n".utf8)), .progress)
+            try await breaks(seen)
+        }
+        for _ in 0..<3 { try await breaks(seen) }
+        try await say(.progress)
+        try await breaks(seen)
+        #expect(await line.opened == ["6", "6", "7", "8", "9", "9", "9", "9", "9"])
+        // This is the second one for the event behind 9.
+        try await say(.progress)
+        await line.hangUp()
+        try await eventually("the end") { await seen.isOver }
+        #expect(await seen.items.last == .slow)
+    }
+
+    /// It has no other way than another stream.
+    @Test func oneWithoutNumbersThatBreaksWithinAnEventIsOpenedAgain() async throws {
+        let (stream, seen) = await stream()
+        try await opens(1)
+        for _ in 0..<4 {
+            try await say(.progress)
+            try await breaks(seen)
+        }
+        #expect(await line.opened == [nil, nil, nil, nil, nil])
+        await stream.stop()
+    }
+
     @Test func oneWithoutNumbersThatRanAwayIsOpenedAgain() async throws {
         let (stream, seen) = await stream()
         try await opens(1)

@@ -58,8 +58,8 @@ public enum StreamItem: Equatable, Sendable {
     case event(ServerSentEvent)
     /// The connection is gone, and there will be another try.
     case lost(MachineFailure, retryIn: Duration)
-    /// The line is too slow for what comes next, and another stream would begin with the same. So there will be none, and what is missing
-    /// has to be read in another way. Only a stream that goes by numbers says this.
+    /// What comes next does not get through on a stream, and another one would begin with the same. So there will be none, and what is
+    /// missing has to be read in another way. Only a stream that goes by numbers says this.
     case slow
     /// There will be none.
     case ended(MachineFailure)
@@ -83,6 +83,9 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
     private let out: AsyncStream<StreamItem>.Continuation
     private var lastId: String?
     private var failures = 0
+    /// How many connections broke within the event that they began with, since the last number. One that went silent there is none of them:
+    /// nobody knows what was wrong with it.
+    private var torn = 0
     private var loop: Task<Void, Never>?
     private var reading: Task<End, Never>?
     private var pause: Task<Void, any Error>?
@@ -152,10 +155,12 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
             let (calls, start) = (calls, lastId)
             let end = await readOnce()
             if Task.isCancelled { break }
+            if lastId != start { torn = 0 } else if case .failed = end, cut == nil, pieceBegan != nil { torn += 1 }
             let failure: MachineFailure
             switch end {
-            // The next one would begin with the same event, and be too slow for it again.
-            case .slow where lastId != nil, .ranAway where lastId != nil && lastId == start:
+            // The next one would begin with the same event, and be too slow for it again. A line can break once. When it breaks twice there, it
+            // may be the computer: it cuts off a phone for which too much waits, and whatever happens in the session waits behind this event.
+            case .slow where lastId != nil, .ranAway where lastId != nil && lastId == start, .failed where lastId != nil && torn > 1:
                 out.yield(.slow)
                 out.finish()
                 return

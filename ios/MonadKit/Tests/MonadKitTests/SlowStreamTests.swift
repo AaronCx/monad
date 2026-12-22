@@ -210,6 +210,26 @@ import Testing
         try await leave(feed, seen)
     }
 
+    /// The line is quick enough for the large event, but the session goes on behind it with more than the computer keeps for a phone.
+    @Test func aLargeEventInASessionThatGoesOnIsReadInPages() async throws {
+        await store.begin("s", with: Self.known)
+        await writePages()
+        let (feed, seen) = await feed()
+        for count in 1...2 {
+            try await eventually("stream \(count)") { await line.opened == Array(repeating: "3", count: count) }
+            await line.say(.progress)
+            try await eventually("heard") { await line.isHeard }
+            await line.hangUp(URLError(.networkConnectionLost))
+            if count == 2 { break }
+            try await eventually("a loss") { await seen.items.contains { if case .disconnected = $0 { true } else { false } } }
+            try await wait(.milliseconds(500))
+        }
+        try await opens("3", "3", "13")
+        #expect(await machine.asked == [nil, 12, 9])
+        #expect(try await store.rows(of: "s") == build(Self.log))
+        try await leave(feed, seen)
+    }
+
     /// Slow again and again, and the log has nothing that is new: there is a pause before each other stream, and a longer one each time.
     @Test func whatIsSlowAndNotInTheLogIsNotARace() async throws {
         await store.begin("s", with: Self.known)
