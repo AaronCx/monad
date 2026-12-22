@@ -7,6 +7,8 @@ struct ChatScreen: View {
     /// Rows that the person opened.
     @State private var opened: Set<Int64> = []
     @State private var position = ScrollPosition(idType: Int64.self)
+    /// Counts how often the scroll view was made anew.
+    @State private var beginning = 0
     /// It follows the end until the person scrolls away from it.
     @State private var isFollowing = true
     @State private var isTouched = false
@@ -84,6 +86,7 @@ struct ChatScreen: View {
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
         .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
+        .id(beginning)
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
         // the place of its end.
         .task(id: Top(isNear: isNearTop && (!isFollowing || isShort), first: talk.items.first?.id)) {
@@ -155,6 +158,14 @@ struct ChatScreen: View {
         if let top, !isFollowing { position.scrollTo(id: top, anchor: .top) }
     }
 
+    /// A new scroll view opens at the end. Scrolling the old one there counts the room that is taken below twice, and letting go of
+    /// that place did not always put it right again.
+    private func beginAtTheEnd() {
+        position = ScrollPosition(idType: Int64.self)
+        (isFollowing, isNearEnd, isNearTop, isTouched) = (true, true, false, false)
+        beginning += 1
+    }
+
     private func isStep(_ index: Int) -> Bool { talk.items.indices.contains(index) && talk.items[index].row.call != nil }
 
     @ViewBuilder private var empty: some View {
@@ -193,9 +204,7 @@ struct ChatScreen: View {
             Button("To the newest", systemImage: "arrow.down") {
                 Task {
                     await talk.jumpToEnd()
-                    isFollowing = true
-                    // There, it is let go again. A position that is held at the edge counts room that is taken below twice.
-                    withAnimation { position.scrollTo(edge: .bottom) } completion: { position = ScrollPosition(idType: Int64.self) }
+                    beginAtTheEnd()
                 }
             }
             .labelStyle(.iconOnly).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
