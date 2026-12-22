@@ -157,7 +157,7 @@ type InputState = "idle" | "turn" | "permission";
 
 /** How long a question that was withdrawn waits to hear who settled it: the two come on different streams. */
 const WHO_SETTLED_IT_MS = 1500;
-/** A key pressed this soon after a question went away was meant for that one, never for the next. */
+/** A key that arrives this soon after a question came up was typed before anybody can have read it. */
 const STRAY_KEY_MS = 700;
 /** Ctrl-C and Ctrl-D: at a question they cancel the turn, not only the question. */
 const stops = (pressed: string): boolean => pressed.includes("\x03") || pressed.includes("\x04");
@@ -281,8 +281,6 @@ export class InteractiveSession implements PermissionPrompter {
   private permissionsWaiting = 0;
   /** The questions asked here, by key: those that wait, and the last ones that were answered. */
   private readonly asked = new Map<string, AskedHere>();
-  /** Until when a key belongs to a question that just went away. */
-  private strayUntil = 0;
   /** What was asked and cancelled here because nobody could answer. */
   private readonly unanswered: string[] = [];
 
@@ -511,12 +509,12 @@ export class InteractiveSession implements PermissionPrompter {
     }
     this.state = "permission";
     this.renderer.hold();
+    const strayUntil = Date.now() + STRAY_KEY_MS;
     try {
       for (;;) {
-        const choice = await this.readChoice(options.length, question);
+        const choice = await this.readChoice(options.length, question, strayUntil);
         if (question.over !== undefined) {
           this.renderer.line(this.renderer.dim(question.over));
-          this.strayUntil = Date.now() + STRAY_KEY_MS;
           return { outcome: { outcome: "cancelled" } };
         }
         if (choice === null || choice === undefined) {
@@ -540,11 +538,13 @@ export class InteractiveSession implements PermissionPrompter {
 
   /**
    * Reads one option choice: a raw single keypress on a TTY, one line
-   * otherwise. Returns the zero-based option index, or null for cancel, also
+   * otherwise. A key from before `strayUntil` answers nothing: the terminal
+   * keeps what was typed before the question, for the question before it or
+   * for what the agent wrote to look like one. Returns the zero-based option index, or null for cancel, also
    * when the question goes away meanwhile (question.over says so). undefined
    * when nobody can answer.
    */
-  private async readChoice(optionCount: number, question: AskedHere): Promise<number | null | undefined> {
+  private async readChoice(optionCount: number, question: AskedHere, strayUntil: number): Promise<number | null | undefined> {
     const stdin = process.stdin;
     if (stdin.isTTY && typeof stdin.setRawMode === "function") {
       process.stdout.write(`press 1-${optionCount}, or q to cancel: `);
@@ -559,7 +559,7 @@ export class InteractiveSession implements PermissionPrompter {
         const onData = (buffer: Buffer) => {
           const pressed = buffer.toString("utf8");
           // Whatever question they were meant for, these stop the agent.
-          if (Date.now() >= this.strayUntil || stops(pressed)) {
+          if (Date.now() >= strayUntil || stops(pressed)) {
             done(pressed);
           }
         };
@@ -573,7 +573,6 @@ export class InteractiveSession implements PermissionPrompter {
       this.rl?.write(null as unknown as string, { ctrl: true, name: "u" });
       if (stops(key)) {
         // Before the answer, so that the agent does not go on with a no and nobody at the keyboard.
-        this.strayUntil = Date.now() + STRAY_KEY_MS;
         this.asked.delete(String(question.params._meta?.[QUESTION_KEY_META_KEY])); // Nobody else settles it.
         await this.cancelTurn();
         return null;

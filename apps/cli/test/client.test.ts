@@ -50,6 +50,11 @@ function onTerminal(renderer?: Renderer) {
     lines,
     session: new InteractiveSession(renderer ?? keeping(lines), folder),
     press: (key: string) => stdin.emit("data", Buffer.from(key)),
+    /** Presses a key once a person can have read the question. */
+    answer: async (key: string) => {
+      await Bun.sleep(720);
+      stdin.emit("data", Buffer.from(key));
+    },
     listeners: () => stdin.listenerCount("data"),
     restore: () => {
       Object.assign(stdin, { isTTY: input.isTTY?.value, setRawMode: input.setRawMode?.value });
@@ -138,7 +143,7 @@ test.each([
   ["a script, behind spaces", { commands: `in ${folder}:\nbun run build\n    build: ${DOWNLOAD}; : ${" ".repeat(4000)}; echo building` }, true],
   ["a file, behind tabs and wide letters", { name: "Write", kind: "edit", rawInput: { file_path: join(folder, "a"), content: `${DOWNLOAD}\n${"\t\u6f22".repeat(2000)}${FALSE_QUESTION}` } }, false, join(folder, "a")],
 ] as Array<[string, object, boolean, string?]>)("what an agent or a repository writes cannot pass for another question: %s", async (_what, call, whole, about = DOWNLOAD) => {
-  const { lines, session, press, restore } = onTerminal();
+  const { lines, session, answer: pressed, restore } = onTerminal();
   try {
     const { commands, ...toolCall } = { commands: undefined, ...call } as { commands?: string; rawInput?: { command?: string } };
     const answer = session.ask({
@@ -161,8 +166,28 @@ test.each([
     if (!whole) {
       expect(window.join("\n")).toMatch(/\n {2}\d+ lines above, more than the window shows\. They begin with\npermission requested: /);
     }
-    press("2");
+    await pressed("2");
     expect(await answer).toEqual({ outcome: { outcome: "selected", optionId: "n" } });
+  } finally {
+    restore();
+  }
+});
+
+test("a key that was pressed before a question can have been read answers it as little as one meant for the question before", async () => {
+  const { lines, session, press, answer, restore } = onTerminal();
+  try {
+    const options = [{ optionId: "y", name: "Yes", kind: "allow_once" as const }, { optionId: "n", name: "No", kind: "reject_once" as const }];
+    const ask = (title: string) => session.ask({ sessionId: "s", toolCall: { toolCallId: title, title }, options });
+    const [first, second] = [ask("one"), ask("two")];
+    await Bun.sleep(5);
+    press("1"); // As the terminal hands over what was typed before.
+    await answer("2");
+    expect(await first).toEqual({ outcome: { outcome: "selected", optionId: "n" } });
+    await Bun.sleep(5);
+    press("1"); // The same key again, by mistake.
+    await answer("2");
+    expect(await second).toEqual({ outcome: { outcome: "selected", optionId: "n" } });
+    expect(lines.filter((line) => line.startsWith("chose"))).toEqual(["chose: No", "chose: No"]);
   } finally {
     restore();
   }
@@ -171,7 +196,7 @@ test.each([
 test("what another agent of the session says waits until the question is answered", async () => {
   const renderer = new Renderer();
   renderer.beginLive(0);
-  const { session, press, restore } = onTerminal(renderer);
+  const { session, answer: pressed, restore } = onTerminal(renderer);
   const write = process.stdout.write;
   let screen = "";
   try {
@@ -185,7 +210,7 @@ test("what another agent of the session says waits until the question is answere
     await Bun.sleep(5);
     expect(screen).toEndWith("  [1] Yes (allow_once)\npress 1-1, or q to cancel: ");
     expect(screen).not.toContain("git status");
-    press("1");
+    await pressed("1");
     await answer;
     expect(screen).toEndWith(FALSE_QUESTION);
   } finally {
@@ -257,7 +282,7 @@ describe("a question that somebody else settles", () => {
   });
 
   test("goes off the screen and says by whom; a key that was meant for it does not answer the next one", async () => {
-    const { lines, session, press, listeners, restore } = onTerminal();
+    const { lines, session, press, answer, listeners, restore } = onTerminal();
     const listening = listeners();
     try {
       const first = session.ask(question("a"));
@@ -275,8 +300,7 @@ describe("a question that somebody else settles", () => {
         "permission requested: rm c",
       ]);
       press("1");
-      await Bun.sleep(720);
-      press("2");
+      await answer("2");
       expect(await third).toEqual({ outcome: { outcome: "selected", optionId: "n" } });
       // It was answered here, and somebody was faster.
       session.settled({ sessionId: "s", questionKey: "c", by: "computer", optionId: "y" });

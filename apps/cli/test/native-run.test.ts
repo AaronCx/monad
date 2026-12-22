@@ -114,7 +114,13 @@ function inTerminal(args: string[], home = daemon.home) {
       },
     },
   });
-  return { proc, screen: () => screen, press: (key: string) => proc.terminal?.write(key) };
+  const press = (key: string) => proc.terminal?.write(key);
+  /** Presses a key once a person can have read the question that is on the screen. */
+  const answer = async (key: string) => {
+    await Bun.sleep(750);
+    press(key);
+  };
+  return { proc, screen: () => screen, press, answer };
 }
 
 test.skipIf(process.platform === "win32")("run --prompt in a terminal starts at the session label", async () => {
@@ -156,7 +162,7 @@ test.skipIf(process.platform === "win32")("attach to a held question leaves the 
     expect(history).toContain("you: perm please");
     const asked = `${heldQuestion()}  [1] Yes (allow_once)\n  [2] No (reject_once)\n`;
     expect(question.replaceAll("\r\n", "\n")).toBe(`${asked}${HINT}`);
-    next.press("1");
+    await next.answer("1");
     await waitFor(() => next.screen().includes("chose: Yes"), "the answer to be taken");
     await waitFor(() => next.screen().includes("permission outcome: allowed"), "the turn to go on");
     // The line loop still takes a prompt afterwards.
@@ -200,6 +206,23 @@ test.skipIf(process.platform === "win32")("Ctrl-C at a question stops the turn a
   }
 }, 60_000);
 
+test.skipIf(process.platform === "win32")("what was typed before a question answers it neither in run --prompt nor in exec", async () => {
+  for (const args of [["run", "--backend", fake.backend, "--prompt", "perm please"], ["exec", "--backend", fake.backend, "perm please"]]) {
+    const run = inTerminal(args);
+    try {
+      run.press("1"); // Nobody has asked yet.
+      await waitFor(() => run.screen().includes("press 1-2, or q to cancel: "), "the question");
+      await run.answer("2");
+      await waitFor(() => run.screen().includes("chose: "), "the answer to be taken");
+      expect([args[0], stripVTControlCharacters(run.screen()).match(/chose: \w+/g)]).toEqual([args[0], ["chose: No"]]);
+      await run.proc.exited;
+    } finally {
+      run.proc.kill("SIGKILL");
+      await run.proc.exited;
+    }
+  }
+}, 60_000);
+
 test.skipIf(process.platform === "win32")("Ctrl-C at a question of monad exec counts as the signal", async () => {
   const run = inTerminal(["exec", "--backend", fake.backend, "perm please"]);
   await waitFor(() => run.screen().includes("press 1-2, or q to cancel: "), "the question");
@@ -226,7 +249,7 @@ test.skipIf(process.platform === "win32")("a question whose window was closed co
   expect(next.screen()).not.toContain("permission requested:"); // The first one is being asked.
   first.proc.kill("SIGKILL");
   await waitFor(() => next.screen().includes("press 1-2, or q to cancel: "), "the question in the second window");
-  next.press("1");
+  await next.answer("1");
   await waitFor(() => next.screen().includes("permission outcome: allowed"), "the turn to go on");
   next.proc.kill("SIGKILL");
   await next.proc.exited;
@@ -248,7 +271,7 @@ test.skipIf(process.platform === "win32")("two windows that show one question: t
   const [answers, watches] = windows;
   try {
     await waitFor(() => windows.every((window) => window.screen().includes(HINT)), "the question in both");
-    answers.press("1");
+    await answers.answer("1");
     await waitFor(() => windows.every((window) => window.screen().includes("permission outcome: allowed")), "the turn to go on");
     await waitFor(() => watches.screen().includes("answered in another window on this computer: Yes"), "who answered");
     expect(answers.screen()).not.toContain("answered in another window");
@@ -310,7 +333,7 @@ test.skipIf(process.platform === "win32")("a replay that lost an update does not
   const attached = inTerminal(["attach", id], home);
   try {
     await waitFor(() => attached.screen().includes("press 1-1, or q to cancel: "), "the question");
-    attached.press("1");
+    await attached.answer("1");
     await waitFor(() => outcome !== undefined, "the answer");
     expect(outcome).toEqual({ outcome: "selected", optionId: "y" });
   } finally {
