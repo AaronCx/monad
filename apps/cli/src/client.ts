@@ -187,6 +187,10 @@ export class InteractiveSession implements PermissionPrompter {
   private readonly renderer: Renderer;
   private rl?: readline.Interface;
   private state: InputState = "idle";
+  /** Whether a turn sent from here runs. A question can outlive it: the state after one follows from this, not from before it. */
+  private turnRuns = false;
+  /** The turn ended while a question was on the screen: the prompt comes after the last one. */
+  private promptDue = false;
   private permissionResolve?: (choice: string) => void;
   private session?: AcpSession;
   private sessionId?: string;
@@ -272,9 +276,15 @@ export class InteractiveSession implements PermissionPrompter {
           return;
         }
         this.state = "turn";
+        this.turnRuns = true;
         currentTurn = this.sendPrompt(line).finally(() => {
-          this.state = "idle";
+          this.turnRuns = false;
           currentTurn = undefined;
+          if (this.state === "permission") {
+            this.promptDue = true; // The next line answers the question.
+            return;
+          }
+          this.state = "idle";
           if (!this.closing) {
             rl.prompt();
           }
@@ -327,6 +337,10 @@ export class InteractiveSession implements PermissionPrompter {
     );
     return answer.finally(() => {
       this.permissionsWaiting -= 1;
+      if (this.promptDue && this.permissionsWaiting === 0 && !this.closing) {
+        this.promptDue = false;
+        this.rl?.prompt();
+      }
     });
   }
 
@@ -387,7 +401,6 @@ export class InteractiveSession implements PermissionPrompter {
     options.forEach((option, index) => {
       this.renderer.line(`  [${index + 1}] ${displayLine(option.name)} (${option.kind})`);
     });
-    const previousState = this.state;
     this.state = "permission";
     try {
       for (;;) {
@@ -411,7 +424,7 @@ export class InteractiveSession implements PermissionPrompter {
         this.renderer.line(`pick 1-${options.length}, or q to cancel`);
       }
     } finally {
-      this.state = previousState === "permission" ? "idle" : previousState;
+      this.state = this.turnRuns ? "turn" : "idle";
     }
   }
 

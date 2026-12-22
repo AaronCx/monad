@@ -316,11 +316,10 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
         const client = conn.clientFor(sessionId) ?? conn.subscribe(sessionId, ctx.client).client;
         client.markOwnPrompt(ctx.params);
         try {
-          const response = await deps.manager.prompt(sessionId, ctx.params, client);
-          await client.flush();
-          return response;
+          return await deps.manager.prompt(sessionId, ctx.params, client);
         } finally {
           client.clearOwnPrompt(ctx.params);
+          await client.flush(); // The turn's trailing news first, also when it failed.
         }
       })
       .onNotification(methods.agent.session.cancel, async (ctx) => {

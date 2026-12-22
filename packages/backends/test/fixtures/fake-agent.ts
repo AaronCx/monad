@@ -106,7 +106,8 @@
  * that long ($/cancel_request), as claude-agent-acp does when Claude Code aborts a tool call, and goes on, and with
  * "fake-agent:withdraw-at-file" it does so once a file named "withdraw" is in the session's folder;
  * "fake-agent:exit=<ms>" ends its process that long after it asked; "fake-agent:stop-after-denial" ends the turn
- * "cancelled" when an answer is no.
+ * "cancelled" when an answer is no; "fake-agent:do-not-wait" ends the turn at once, as when a background task of Claude's
+ * asks, and says the answers later.
  *
  * Config options, like claude-agent-acp 0.117.1 (session-config-options.js):
  * session/new and session/load answer with `configOptions`, a select "model"
@@ -685,7 +686,7 @@ async function askQuestions(cx: AgentContext, sessionId: string, text: string): 
   if (exitAfter !== undefined) {
     setTimeout(() => process.exit(3), exitAfter);
   }
-  const answers = await Promise.all(
+  const asking = Promise.all(
     questions.map(async ({ toolCall, options }, index) => {
       const toolCallId = `ask_${index + 1}`;
       const command = `echo ${index + 1}`;
@@ -707,11 +708,18 @@ async function askQuestions(cx: AgentContext, sessionId: string, text: string): 
       return `${toolCallId}: ${outcome.outcome === "selected" ? outcome.optionId : outcome.outcome}`;
     }),
   );
-  await notifyUpdate(cx, sessionId, {
-    sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text: answers.join(", ") },
+  const said = asking.then(async (each) => {
+    await notifyUpdate(cx, sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: each.join(", ") },
+    });
+    return each;
   });
-  const denied = answers.some((answer) => answer.endsWith(": reject"));
+  if (text.includes("fake-agent:do-not-wait")) {
+    said.catch(() => {}); // Its connection can end first.
+    return "end_turn";
+  }
+  const denied = (await said).some((answer) => answer.endsWith(": reject"));
   return denied && text.includes("fake-agent:stop-after-denial") ? "cancelled" : "end_turn";
 }
 
