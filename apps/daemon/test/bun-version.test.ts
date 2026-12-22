@@ -118,3 +118,15 @@ test("monad is not built with an older Bun", async () => {
   });
   expect(await runOn(OLDEST_BUN, CHECK_BUN)).toEqual({ exitCode: 0, stderr: "" });
 }, 60_000);
+
+test("whoever reads which Bun to take is not sent to an older one", () => {
+  const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const { packageManager, engines } = JSON.parse(read("package.json"));
+  expect(engines).toEqual({ bun: `>=${OLDEST_BUN}` });
+  const named = [
+    packageManager.replace("bun@", ""),
+    /Use Git and Bun ([\d.]+\d)/.exec(read("README.md"))?.[1],
+    /bun-version: "(.+)"/.exec(read(".github/workflows/ci.yml"))?.[1],
+  ];
+  expect(named.map((version) => [version, bunIsTooOld(version ?? "")])).toEqual(named.map((version) => [version, false]));
+});
