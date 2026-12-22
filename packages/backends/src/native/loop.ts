@@ -56,12 +56,14 @@ export interface Agent extends Pick<NativeModel, "model" | "settings"> {
   limits: Limits;
   outlet: AcpOutlet;
   secrets: Secrets;
+  /** Those of them that are no placeholder: what a request does not hold, whoever said it. */
+  keys: Secrets;
   context(toolCallId: string): ToolContext;
   onError: BackendHooks["onError"];
   /** What a provider's error may say in the log. */
   errorText(error: unknown): string;
   onStats(stats: TurnStats): void;
-  /** Every call this backend has made, and those whose output it has elided. */
+  /** Every call this backend has made, by monad's id, and those whose output it has elided, by requestId. */
   ownCalls: Set<string>;
   elided: Set<string>;
   /** The most that requests now hold of what the model wrote in one step: SAID_LIMIT or lower. */
@@ -152,8 +154,8 @@ export class Turn {
   }
 
   private load(log: EventRecord[]): void {
-    const { ownCalls, elided, saidLimit, tokensPerChar, onError } = this.agent;
-    const { messages, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit);
+    const { ownCalls, elided, saidLimit, tokensPerChar, keys, onError } = this.agent;
+    const { messages, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit, keys);
     this.messages = messages;
     resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
     // Once this backend has its own count it keeps that: the log does not say what was cut from the messages.
@@ -191,23 +193,31 @@ export class Turn {
   /**
    * The size of the next request in tokens, an estimate. Near the budget the oldest tool outputs are first
    * cut to a line each, well below it, because every such change makes the server read the prompt anew. If that
-   * is not enough, so is what the model wrote, or one answer that ran away would end the session.
+   * is not enough, so is what the model wrote, or one answer that ran away would end the session. The last two
+   * outputs go only when the turn would end without that, and only if the person has written since they came.
    */
   private shrink(budget: number): number {
     const { agent } = this;
     const { scaffoldChars, elided, tokensPerChar = TOKENS_PER_CHAR } = agent;
     const size = () => Math.ceil(tokensPerChar * (scaffoldChars + charsOf(this.messages)));
-    const old = size() > 0.9 * budget ? resultsIn(toolMessages(this.messages).slice(0, -2)) : [];
-    for (const result of old.filter(({ toolCallId }) => !elided.has(toolCallId))) {
-      if (size() <= 0.6 * budget) {
-        break;
+    const shorten = (old: ToolModelMessage[]) => {
+      for (const result of resultsIn(old).filter(({ toolCallId }) => !elided.has(toolCallId))) {
+        if (size() <= 0.6 * budget) {
+          break;
+        }
+        elide(result);
+        elided.add(result.toolCallId);
       }
-      elide(result);
-      elided.add(result.toolCallId);
+    };
+    if (size() > 0.9 * budget) {
+      shorten(toolMessages(this.messages).slice(0, -2));
     }
     while (size() > budget && agent.saidLimit > LEAST_SAID) {
       agent.saidLimit /= 2;
       this.messages = this.messages.map((message) => cutSaid(message, agent.saidLimit));
+    }
+    if (size() > budget) {
+      shorten(toolMessages(this.messages.slice(0, this.messages.findLastIndex(({ role }) => role === "user"))));
     }
     return size();
   }

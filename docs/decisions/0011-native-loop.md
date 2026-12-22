@@ -184,7 +184,8 @@ phone's list of models only goes empty.
   `session_info_update` or `plan`, because there are no vendor commands or modes; no `_meta` on any
   update or option (the vendor's `_meta.claudeCode`, and `_meta.quota` on prompt results).
 - Tool call ids are monad's: `call_` and 32 hex digits, not the vendor's `toolu_`. Providers repeat
-  their own ids, and the policy joins on the id for the whole session.
+  their own ids, and the policy joins on the id for the whole session. A request has a shorter form of
+  it ("A history that every provider takes", below).
 - An interactive native session asks about every read, and the policy answers a read whose every
   location is surely inside the session directory itself (`by: "policy:interactive"`). A vendor
   asks about no read in its working directory, so asking a human would tell the two apart. A read
@@ -242,6 +243,36 @@ could die, into well-formed requests).
 
 Attach is unchanged: `session/load` replays the log and starts no backend. The next prompt after a
 daemon restart starts one from the stored record, and the model sees every earlier turn.
+
+### A history that every provider takes
+
+Added on 2026-12-22, for a chat that goes on at another provider than the one it began with. Four things in a request
+are other than in the log:
+
+- A call has an id of nine letters and digits, made from monad's own by a hash (`requestId`). The log, the policy and
+  every client keep the long one, and the same call has the same short one in the running turn, in the next and after
+  a restart.
+- Messages of the person with no answer between them, as after a turn that failed, are one message with an empty line
+  between them.
+- Between a tool result and the person's next message, where a turn was stopped, came to a limit or died with monadd,
+  stands `(The turn ended here.)` as the model's answer.
+- The keys that `providers.json` and the environment have now are taken out of all of it once more, before anything is
+  cut, the person's own messages included. One that somebody typed before it was set up is in the log as it was
+  typed, and the next provider would have got it. A placeholder of a server on this computer ("ollama") is left in what
+  was said, as in a mixed turn (record 0015).
+
+This is no tuning, which rule 1 of the brief leaves to the benchmark: each repairs a request that fails today or that
+should never be sent. [Mistral Nemo's published chat template](https://huggingface.co/mistralai/Mistral-Nemo-Instruct-2407/blob/main/tokenizer_config.json)
+ends a request with an error when a call's id has not nine characters, and when messages of the person and answers do
+not take turns, calls and results left out. So no turn with a call ran on a server with that template, and no message
+after a failed or stopped turn did. The documentation of Anthropic and OpenAI allows all of it. The instructions, the
+tools and the flow of the loop are what they were, and a one-shot `monad exec` on a local model sends the same bytes as
+before but for the ids (`other-provider.test.ts` has them written down).
+
+The same goes for the last step of the shortening (Limits, below): it runs only where the turn ended before.
+
+`packages/backends/test/fixtures/strict-servers.ts` has fake servers that refuse what these pages say is refused. They
+are made from documentation. No real paid model has been tried.
 
 ## Tools and their limits
 
@@ -422,7 +453,9 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   never below 0.25). The input budget is the window less `maxOutputTokens`. Above 90% of it, the
   oldest tool outputs become one line each, down to 60%, never the last two. Still over: the most of
   the model's own text per step and of each call argument that requests hold is halved, from 64,000
-  characters down to 500. Still over: the turn ends (`max_tokens` in ACP, `context_exhausted` in
+  characters down to 500. Still over: the last two outputs become a line too, if the person has written
+  since they came; those of the running turn never do. A chat with two large outputs ended at once on a
+  small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP, `context_exhausted` in
   exec). Messages are never dropped, prompts are never cut, and the log keeps everything.
 - Errors: a provider's message is scrubbed and cut to 500 characters; a 401 or 403 says only that the
   provider rejected the credentials; a server that never answered is named by its URL.

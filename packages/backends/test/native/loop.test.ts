@@ -5,6 +5,7 @@ import type { RequestPermissionRequest, RequestPermissionResponse } from "@agent
 import type { EventRecord } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { TURN_ENDED } from "../../src/native/acp.ts";
+import { requestId } from "../../src/native/history.ts";
 import type { TurnStats } from "../../src/native/index.ts";
 import { alive, SECRET, until } from "./helpers.ts";
 import {
@@ -112,7 +113,7 @@ describe("a turn", () => {
       toolCallId: string;
     };
     expect(announced.toolCallId).toMatch(/^call_[0-9a-f]{32}$/);
-    const { toolCallId } = announced;
+    const toolCallId = requestId(announced.toolCallId); // The log keeps the long one.
     expect(sent(run.model.doStreamCalls[1])).toMatchObject([
       { role: "user", content: [{ type: "text", text: "what does a.txt say?" }] },
       {
@@ -428,6 +429,7 @@ describe("cancel", () => {
       { role: "user" },
       { role: "assistant", content: [{ text: "partial" }, { toolName: "write_file" }] },
       { role: "tool", content: [{ output: { type: "error-text", value: TURN_ENDED } }] },
+      { role: "assistant", content: [{ text: "(The turn ended here.)" }] },
       { role: "user", content: [{ text: "more" }] },
     ]);
   });
@@ -753,6 +755,23 @@ describe("the context window", () => {
     expect(results(run.log()).every((text) => text.length > 3000)).toBe(true);
   });
 
+  test("the last two outputs go too when a new message would find no room, and only then", async () => {
+    const answer = (input?: number) => [...say("ok"), finish("stop", { input, output: 1 })];
+    // Two outputs of about 850 tokens each beside about 1,100 for the instructions and the tools.
+    const run = await session([read(), read(), answer(), answer(), answer(), answer()], config(4500, 1000));
+    writeFileSync(join(run.cwd, "big.txt"), content);
+    await run.prompt("go");
+    const requests = run.model.doStreamCalls;
+    await run.prompt("a".repeat(1000)); // Over 90%, and it still fits.
+    expect(outputs(requests[3])).toEqual(["whole", "whole"]);
+    expect((await run.prompt("b".repeat(4000))).stopReason).toBe("end_turn");
+    expect(outputs(requests[4])).toEqual(["elided", "elided"]);
+    expect(JSON.stringify(requests[4]?.prompt)).toContain("b".repeat(4000));
+    await run.prompt("more");
+    expect(outputs(requests[5])).toEqual(["elided", "elided"]);
+    expect(errors(run.log())).toEqual([]);
+  });
+
   test("an output is elided once: later rounds leave its line as it is", async () => {
     // A first line this long makes the line that replaces the output longer than 100 characters too.
     const wide = `${"w".repeat(150)}\n${content}`;
@@ -923,6 +942,7 @@ describe("the conversation across turns and restarts", () => {
       { role: "user" },
       { role: "assistant" },
       { role: "tool", content: [{ output: { type: "error-text", value: "The call did not complete." } }] },
+      { role: "assistant", content: [{ text: "(The turn ended here.)" }] },
       { role: "user", content: [{ text: "go on" }] },
     ]);
     expect(errors(run.log())).toEqual(["1 stored events could not be read; the model does not see them"]);

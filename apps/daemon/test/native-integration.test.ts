@@ -487,7 +487,7 @@ describe("a permission request held while monadd goes away", () => {
       next.connection.close();
     }
     const { messages } = fake.requests.findLast(({ messages }) => messages.at(-1)?.content === "perm again") ?? {};
-    return { seen, told: messages?.at(-2)?.content };
+    return { seen, told: messages?.findLast(({ role }) => role === "tool")?.content };
   }
 
   const askedAfresh = { redelivered: 0, ran: false, stopReason: "end_turn", askedAgain: 1, after: "idle" };

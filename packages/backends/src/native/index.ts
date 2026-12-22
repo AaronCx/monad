@@ -11,7 +11,7 @@ import { SAID_LIMIT } from "./history.ts";
 import { type Agent, type Limits, Turn, type TurnStats } from "./loop.ts";
 import { Secrets } from "./output.ts";
 import prompt from "./prompt.md" with { type: "text" };
-import { buildNativeModel, loadProvidersConfig, type NativeModel, type ProvidersConfig, providerErrorText } from "./provider.ts";
+import { buildNativeModel, loadProvidersConfig, type NativeModel, type ProvidersConfig, providerErrorText, secretKeys } from "./provider.ts";
 import type { ChecksCaller } from "./tools/checks.ts";
 import { offeredTools } from "./tools/index.ts";
 import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
@@ -59,6 +59,7 @@ const STOP_REASONS: Partial<Record<TurnStats["stop"], StopReason>> = {
 export class NativeBackend implements SessionBackend {
   private agent: Agent;
   private readonly secrets: Secrets;
+  private readonly keys: Secrets;
   private readonly procs: ProcessTable;
   private readonly shellEnv: Record<string, string | undefined>;
   private turn: Turn | undefined;
@@ -92,6 +93,7 @@ export class NativeBackend implements SessionBackend {
     const { id, cwd, backend } = record;
     const config = loadProvidersConfig(env);
     this.secrets = new Secrets();
+    this.keys = new Secrets();
     const runsOn = this.modelOf(backend, config);
     this.backend = backend;
     const scratchDir = join(scratchRoot, id);
@@ -120,6 +122,7 @@ export class NativeBackend implements SessionBackend {
       limits: { ...LIMITS, ...config.loop, ...options.limits },
       outlet: new AcpOutlet(id, hooks, this.secrets),
       secrets: this.secrets,
+      keys: this.keys,
       context: (toolCallId) => ({ ...context, toolCallId }),
       onError: hooks.onError,
       onStats: options.onStats ?? (() => {}),
@@ -135,8 +138,10 @@ export class NativeBackend implements SessionBackend {
     if (spec?.kind !== "native") {
       throw new Error(`"${backend}" is not a native backend id`);
     }
-    const { model, settings, secrets } = buildNativeModel(spec, config, this.options.env ?? process.env, this.options);
+    const { env = process.env } = this.options;
+    const { model, settings, secrets } = buildNativeModel(spec, config, env, this.options);
     this.secrets.add(secrets);
+    this.keys.add(secretKeys(config, env));
     return {
       model: this.options.model ?? model,
       settings,

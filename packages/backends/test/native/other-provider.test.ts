@@ -1,0 +1,208 @@
+import { afterEach, beforeEach, describe, expect, type Mock, setDefaultTimeout, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { SessionStore } from "@aaroncx/engine";
+import { requestId } from "../../src/native/history.ts";
+import { divert, startClaude, startNemo, type StrictServer } from "../fixtures/strict-servers.ts";
+import { SECRET, until } from "./helpers.ts";
+import { call, cleanUpDaemons, daemon, errors, finish, type Script, say, session, type Setup, updateOf } from "./scripted.ts";
+
+/**
+ * The conversation of a session at another provider than the one it was made with, against servers that refuse what
+ * the real ones refuse by their documentation (decision record 0011). The engine moves no session to another provider
+ * yet, so these write it into the session's record; from there it goes the way of any other change of the model.
+ */
+
+setDefaultTimeout(60_000);
+
+let nemo: StrictServer;
+let claude: StrictServer;
+let diverted: Mock<typeof fetch>;
+
+beforeEach(() => {
+  [nemo, claude] = [startNemo(), startClaude()];
+  diverted = divert({ "https://api.anthropic.com": claude });
+});
+afterEach(async () => {
+  diverted.mockRestore();
+  await cleanUpDaemons();
+  for (const server of [nemo, claude]) {
+    server.stop();
+  }
+});
+
+const CLAUDE = "native:anthropic/claude-x";
+const nemoAt = ({ url }: StrictServer) => `native:openai-compatible/nemo@${url}/v1`;
+const KEYS = { providers: { anthropic: { apiKey: "sk-ant-test-0123456789" } } };
+/** The loop with the models that the ids name, in place of a scripted one. */
+const real = (more: Setup = {}): Setup => ({ config: KEYS, options: { model: undefined }, ...more });
+/** The next turn runs on this one. */
+const move = ({ store, id }: { store: SessionStore; id: string }, backend: string) => store.setOptions(id, { backend });
+const readme = (run: { cwd: string }, text = "the readme\n") => writeFileSync(join(run.cwd, "README.md"), text);
+/** The messages of the person in the last request, as each server got them. */
+const heard = (server: StrictServer): string[] =>
+  server.requests.at(-1)?.body.messages.flatMap(({ role, content }: { role: string; content: unknown }) => {
+    const blocks = Array.isArray(content) ? content : [{ type: "text", text: content }];
+    return role === "user" ? blocks.filter(({ type }) => type === "text").map(({ text }) => text) : [];
+  });
+
+test("a turn with a call, on a server with Mistral's chat template", async () => {
+  const run = await session([], real({ backend: nemoAt(nemo) }));
+  readme(run);
+  expect(await run.prompt("read twice").catch(String)).toMatchObject({ stopReason: "end_turn" });
+  expect(await run.prompt("read again").catch(String)).toMatchObject({ stopReason: "end_turn" });
+  expect([nemo.refusals, nemo.requests.length]).toEqual([[], 5]);
+});
+
+test("one chat goes from a local server to Claude and back", async () => {
+  const run = await session([], real({ backend: nemoAt(nemo) }));
+  readme(run);
+  await run.prompt("read one");
+  move(run, CLAUDE);
+  await run.prompt("read two");
+  move(run, nemoAt(nemo));
+  await run.prompt("read three");
+  expect([nemo.refusals, claude.refusals]).toEqual([[], []]);
+  expect(heard(claude)).toEqual(["read one", "read two"]);
+  expect(heard(nemo)).toEqual(["read one", "read two", "read three"]);
+  expect(nemo.requests.at(-1)?.raw).toContain("claude got: 1\\tthe readme");
+});
+
+describe("after a turn that ended without an answer", () => {
+  type Run = Awaited<ReturnType<typeof session>>;
+  interface Ending {
+    script: Script;
+    /** Brings the turn to its end, if it does not come to it by itself. */
+    end?: (run: Run) => Promise<unknown>;
+    limits?: { maxSteps: number };
+    /** What the next request has between the two messages of the person; nothing makes them one. */
+    between: string[];
+  }
+  const stopAt = (kind: string) => async (run: Run) => {
+    await until(() => run.log().some((event) => updateOf(event)?.sessionUpdate === kind), `${kind} is logged`);
+    await run.manager.cancel(run.id);
+  };
+  const ENDINGS: Record<string, Ending> = {
+    "it failed": { script: [{ type: "error", error: "down" }], between: [] },
+    "it was stopped in a call": {
+      script: [...call("shell", { command: "sleep 30" }), finish("tool-calls")],
+      end: stopAt("tool_call_update"),
+      between: ["assistant", "tool", "assistant"],
+    },
+    "it was stopped in the text": {
+      script: [...say("half an ans"), "hang"],
+      end: stopAt("agent_message_chunk"),
+      between: ["assistant"],
+    },
+    "it came to the step limit": {
+      script: [...call("shell", { command: "echo hello" }), finish("tool-calls")],
+      limits: { maxSteps: 1 },
+      between: ["assistant", "tool", "assistant"],
+    },
+  };
+  const other = { nemo: () => ({ server: nemo, backend: nemoAt(nemo) }), claude: () => ({ server: claude, backend: CLAUDE }) };
+  const cases = Object.keys(ENDINGS).flatMap((ending) => (["nemo", "claude"] as const).map((name) => [ending, name] as const));
+
+  test.each(cases)("%s: %s takes the next message", async (name, target) => {
+    const { script, end, limits, between } = ENDINGS[name] as Ending;
+    const { server, backend } = other[target]();
+    const run = await session([script], { backend, config: KEYS, options: { limits } });
+    readme(run);
+    const turn = run.prompt("one").catch(() => {});
+    await end?.(run);
+    await turn;
+    await run.manager.shutdown();
+    const next = daemon([], { ...real(), store: run.store, root: run.root });
+    const prompt = [{ type: "text" as const, text: "read two" }];
+    expect(await next.manager.prompt(run.id, { sessionId: run.id, prompt }).catch(String)).toMatchObject({ stopReason: "end_turn" });
+    expect(server.refusals).toEqual([]);
+    const { messages } = server.requests[0]?.body as { messages: { role: string }[] };
+    if (target === "nemo") {
+      expect(messages.map(({ role }) => role)).toEqual(["system", "user", ...between, ...(between.length > 0 ? ["user"] : [])]);
+    }
+    expect(heard(server).join("\n\n")).toBe("one\n\nread two");
+  });
+
+  test("monadd died in a call: the next message is taken", async () => {
+    const run = await session([], real({ backend: nemoAt(nemo) }));
+    readme(run);
+    run.store.append(run.id, "prompt", { sessionId: run.id, prompt: [{ type: "text", text: "one" }] });
+    const announced = { sessionUpdate: "tool_call", toolCallId: `call_${"0".repeat(32)}`, title: "x", name: "shell", kind: "execute", rawInput: {} };
+    run.store.append(run.id, "update", { sessionId: run.id, update: announced });
+    expect(await run.prompt("read two").catch(String)).toMatchObject({ stopReason: "end_turn" });
+    move(run, CLAUDE);
+    expect(await run.prompt("read three").catch(String)).toMatchObject({ stopReason: "end_turn" });
+    expect([nemo.refusals, claude.refusals]).toEqual([[], []]);
+  });
+});
+
+test("what a small window had no room for is shortened there, and whole again on the way back", async () => {
+  const models = { "openai-compatible/nemo": { contextWindow: 32_768 } };
+  const run = await session([], real({ backend: CLAUDE, config: { ...KEYS, models } }));
+  readme(run, `${"0123456789".repeat(9)}\n`.repeat(200));
+  for (let turn = 1; turn <= 12; turn += 1) {
+    await run.prompt("read it");
+  }
+  /** How many results the last request had whole, and how many as a line. */
+  const got = ({ requests }: StrictServer) =>
+    ["1\\\\t0123456789[^\"]{9000}", "\\[output elided"].map((text) => requests.at(-1)?.raw.match(new RegExp(text, "g"))?.length ?? 0);
+  expect(claude.requests.at(-1)?.raw.length).toBeGreaterThan(180_000);
+  move(run, nemoAt(nemo));
+  expect(await run.prompt("and now?").catch(String)).toMatchObject({ stopReason: "end_turn" });
+  const [whole, lines] = got(nemo) as [number, number];
+  expect([whole + lines, whole >= 2, lines >= 6]).toEqual([12, true, true]);
+  move(run, CLAUDE);
+  await run.prompt("and now?");
+  expect(got(claude)).toEqual([12, 0]);
+  expect(errors(run.log())).toEqual([]);
+});
+
+test("a key that monad learned only after it was said is in no request", async () => {
+  const run = await session(
+    [[...say(`You said ${SECRET}.`), ...call("shell", { command: `echo ${SECRET}` }), finish("tool-calls")], [...say("ok"), finish()]],
+    { backend: nemoAt(nemo), config: KEYS },
+  );
+  readme(run);
+  await run.prompt(`my key is ${SECRET}`);
+  expect(JSON.stringify(run.model.doStreamCalls[1])).toContain(SECRET);
+  await run.manager.shutdown();
+  const providers = { ...KEYS.providers, openai: { apiKey: SECRET } };
+  const next = daemon([], { ...real({ config: { providers } }), store: run.store, root: run.root });
+  const prompt = (text: string) => next.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text }] });
+  await prompt(`read it with ${SECRET}`);
+  expect(heard(nemo)).toEqual(["my key is [redacted]", "read it with [redacted]"]);
+  move(run, CLAUDE);
+  await prompt("read it");
+  for (const { raw } of [...nemo.requests, ...claude.requests]) {
+    expect(raw).not.toContain(SECRET);
+  }
+  expect([nemo.requests.length, claude.requests.length]).toEqual([2, 2]);
+});
+
+test("a word that a local server was given for a key stays in what the person says", async () => {
+  const url = `${nemo.url}/v1`;
+  const config = { providers: { "openai-compatible": { baseURL: url, apiKey: "placeholder" } } };
+  const run = await session([], real({ backend: "native:openai-compatible/nemo", config }));
+  await run.prompt("add a placeholder to the form");
+  expect(nemo.requests[0]?.headers.get("authorization")).toBe("Bearer placeholder");
+  expect(heard(nemo)).toEqual(["add a placeholder to the form"]);
+});
+
+test("a one-shot run on a local model sends what it sent before the ids were changed", async () => {
+  const run = await session([], real({ backend: nemoAt(nemo) }));
+  readme(run);
+  await run.prompt("read twice");
+  const raw = nemo.requests.map((request) => request.raw);
+  const log = run.log().map(updateOf).flatMap((update) => (update?.sessionUpdate === "tool_call" ? [update.toolCallId] : []));
+  expect(log).toEqual([expect.stringMatching(/^call_[0-9a-f]{32}$/), expect.stringMatching(/^call_[0-9a-f]{32}$/)]);
+  // The bodies, byte for byte: written down from the commit before the change, with the ids that it sent.
+  const { messages, tools } = nemo.requests[0]?.body as { messages: unknown[]; tools: unknown[] };
+  const round = (id: string) =>
+    `,{"role":"assistant","content":"nemo looks.","tool_calls":[{"id":"${id}","type":"function","function":{"name":"read_file","arguments":"{\\"path\\":\\"README.md\\"}"}}]}` +
+    `,{"role":"tool","tool_call_id":"${id}","content":"1\\tthe readme\\n"}`;
+  const body = (rounds: string) =>
+    `{"model":"nemo","max_tokens":8192,"messages":[${JSON.stringify(messages[0])},{"role":"user","content":"read twice"}${rounds}],` +
+    `"tools":${JSON.stringify(tools)},"tool_choice":"auto","stream":true,"stream_options":{"include_usage":true}}`;
+  const [first, second] = log.map(requestId) as [string, string];
+  expect(raw).toEqual([body(""), body(round(first)), body(round(first) + round(second))]);
+});
