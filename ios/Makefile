@@ -20,6 +20,7 @@ build: generate
 SIM ?= iPhone Duo
 UI ?=
 uitest: generate
+	rm -rf build/UITests.xcresult
 	udid=$$(scripts/sim.sh "$(SIM)") && xcodebuild test -project Monad.xcodeproj -scheme Monad -destination "id=$$udid" \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- \
 	  -resultBundlePath build/UITests.xcresult $(UI)
