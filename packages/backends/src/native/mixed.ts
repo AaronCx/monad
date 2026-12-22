@@ -12,6 +12,7 @@ import {
   buildNativeModel,
   leftOutOptions,
   loadProvidersConfig,
+  looksLikeKey,
   nativeProviderFetch,
   optionName,
   type ProvidersConfig,
@@ -58,12 +59,13 @@ export function createMixedResolver(env: Env, request?: typeof fetch, timeoutMs 
       destinations = new Map();
       const aliases = z.record(z.string(), z.unknown()).safeParse(config.mixedModels ?? {});
       if (!aliases.success) destinations.set("", { reason: "mixedModels must map names to native models" });
-      const secrets = secretKeys(config, env).map((key) => JSON.stringify(key).slice(1, -1));
+      const keys = secretKeys(config, env);
+      const secrets = keys.map((key) => JSON.stringify(key).slice(1, -1));
       const holdsKey = (item: unknown) => secrets.some((key) => JSON.stringify(item).includes(key));
       for (const [alias, value] of Object.entries(aliases.data ?? {})) {
         // Another alias may be available even if this one cannot be used.
         const known = MixedNameSchema.safeParse(alias).success;
-        const name = known && !holdsKey(alias) ? alias : undefined;
+        const name = known && !holdsKey(alias) && !looksLikeKey(alias, keys) ? alias : undefined;
         try {
           if (holdsKey([alias, value])) throw new Error("it holds a configured API key");
           if (!known) throw new Error("a name has 1 to 64 letters, digits, - and _, and starts with a letter or a digit");
@@ -109,6 +111,10 @@ function buildDestination(
   if (spec?.kind !== "native") {
     throw new Error("it does not name a native model (native:<provider>/<model>)");
   }
+  const secrets = secretKeys(config, env);
+  if ([alias, spec.model].some((name) => looksLikeKey(name, secrets))) {
+    throw new Error("it, or its model's name, looks like an API key");
+  }
   const endpoint = spec.baseURL ?? config.providers?.[spec.provider]?.baseURL;
   if (endpoint?.startsWith("http:") && !isLoopbackUrl(endpoint)) {
     throw new Error("its endpoint needs https or a loopback address");
@@ -117,7 +123,6 @@ function buildDestination(
     idBaseUrl: "loopback-or-configured",
     fetch: boundedFetch(request ?? nativeProviderFetch, spec.provider !== "anthropic"),
   });
-  const secrets = secretKeys(config, env);
   if (model.specificationVersion !== "v4" || spec.model.includes("://") || /\p{Bidi_Control}/u.test(spec.model)) {
     throw new Error("its model's name cannot be shown safely");
   }

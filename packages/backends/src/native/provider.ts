@@ -176,14 +176,24 @@ export interface NativeSetup {
  * a piece that is no word: 12 letters and digits mixed, or 20 letters. The login of an address counts as well.
  */
 const KEYS = [
-  /(?:^|[^a-z\d])(?:sk-|sk_live_|gsk_|xai-|hf_|ghp_|github_pat_|nvapi-|pplx-)[\w-]*?(?:(?=[a-z]*\d)[a-z\d]{12}|[a-z\d]{20})/i,
+  /(?:^|[^a-z\d])(?:c?sk-|sk_live_|gsk_|xai-|hf_|ghp_|github_pat_|nvapi-|pplx-)[\w-]*?(?:(?=[a-z]*\d)[a-z\d]{12}|[a-z\d]{20})/i,
   /(?:^|[^A-Za-z\d])(?:AIza[\w-]{30}|eyJ[\w-]+\.[\w-]+\.)/,
-  /key=.|bearer\s+.|:\/\/[^/\s]*@/i,
+  /key=.|api[-_]?key:.|bearer[\s:]+.|:\/\/[^/\s]*@/i,
 ];
+/** A configured key that is shorter is in many a name, and none of a vendor. */
+const SHORTEST_KEY = 8;
 
-function looksLikeKey(model: string): boolean {
-  const decoded = model.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
-  return KEYS.some((key) => key.test(decoded));
+/** Whether what somebody typed as a name has a key in it: one that is `configured`, or what looks like one. */
+export function looksLikeKey(typed: string, configured: string[]): boolean {
+  const name = decoded(decoded(typed));
+  const long = configured.filter((key) => key.length >= SHORTEST_KEY);
+  return KEYS.some((key) => key.test(name)) || long.some((key) => typed.includes(key) || name.includes(key));
+}
+
+/** What percent encoding stands for, and no character that nobody sees. */
+function decoded(text: string): string {
+  const plain = text.replace(/(?:%[\da-f]{2})+/gi, (run) => Buffer.from(run.replaceAll("%", ""), "hex").toString());
+  return plain.replace(/\p{Default_Ignorable_Code_Point}/gu, "");
 }
 
 /**
@@ -205,6 +215,7 @@ export function nativeSetup(env: Env): NativeSetup {
     return { models: [], wrong: { hint: `monad cannot read its providers.json. ${look}`, detail: (error as Error).message } };
   }
   const names = Object.keys(config.models ?? {});
+  const configured = secretKeys(config, env);
   const models: NativeSetup["models"] = [];
   const cannotRun = new Map<NativeSpec["provider"], { names: string[]; why: string }>();
   let [unknown, keys] = [0, 0];
@@ -213,7 +224,7 @@ export function nativeSetup(env: Env): NativeSetup {
     const spec = parseBackendId(id);
     if (spec?.kind !== "native" || spec.baseURL !== undefined) {
       unknown += 1;
-    } else if (looksLikeKey(spec.model)) {
+    } else if (looksLikeKey(spec.model, configured)) {
       keys += 1;
     } else {
       try {

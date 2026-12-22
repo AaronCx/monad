@@ -183,6 +183,14 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       "one behind a model's name": `gpt-x:${key("sk-")}`,
       "one with an encoded separator": `sk%2D${BODY}`,
       "one behind an encoded slash": `openai%2f${key("gsk_")}`,
+      "Cerebras's": key("csk-"),
+      "one behind Bearer and a colon": `Bearer:${BODY}`,
+      "one behind the name of a header": `x-api-key:${BODY}`,
+      "one behind the name of a setting": `api_key:${BODY}`,
+      "one with an encoded character that nobody sees": key("s%E2%80%8Bk-"),
+      "one with a filler in it": key("s\u3164k-"),
+      "one that was encoded twice": `sk%252D${BODY}`,
+      "one with a character that nobody sees": key("s\u200bk-"),
     };
     test.each(Object.entries(keys))("but which looks like a key is neither offered nor printed: %s", (_whose, name) => {
       write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" } }, models: { "openai-compatible/qwen": {}, [`openai-compatible/${name}`]: {} } });
@@ -212,12 +220,32 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       "disk-0123456789abcdef",
       "Aizawa-Llama-3-8B-Instruct-v2-GGUF-Q4_K_M",
       "models--Qwen--Qwen3-8B@0123456789abcdef0123456789abcdef01234567",
+      "monkey:7b",
+      "qwen3:4b@sha256:0123456789abcdef",
       // Some servers call a model by its file.
       "/Users/somebody/q.gguf",
     ])("keeps that name: %s", (name) => {
       write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" } }, models: { [`openai-compatible/${name}`]: {} } });
       expect(nativeSetup(env)).toEqual({ models: [{ id: `native:openai-compatible/${name}`, model: name }] });
     });
+  });
+
+  test("a name that has a configured key in it is one that looks like a key, whosever it is and however it begins", () => {
+    const [own, other, fromEnv] = ["0a1b2c3d", "deadbeef", "f00dcafe"].map((part) => part.repeat(4)) as [string, string, string];
+    write({
+      providers: { "openai-compatible": { baseURL: "https://models.example/v1", apiKey: own }, openai: { apiKey: other } },
+      models: Object.fromEntries(["qwen", own, `some/${other}`, `x:${fromEnv}`].map((name) => [`openai-compatible/${name}`, {}])),
+    });
+    const setup = nativeSetup({ ...env, ANTHROPIC_API_KEY: fromEnv });
+    expect(setup.models).toEqual([{ id: "native:openai-compatible/qwen", model: "qwen" }]);
+    expect(setup.wrong?.detail).toStartWith('3 of the names under "models"');
+    expect([own, other, fromEnv].filter((secret) => JSON.stringify(setup).includes(secret))).toEqual([]);
+    // As it is configured, whatever its characters stand for elsewhere.
+    write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1", apiKey: "word%41word1" } }, models: { "openai-compatible/word%41word1": {} } });
+    expect(nativeSetup(env).models).toEqual([]);
+    // One so short is none of a vendor, and is in many a name.
+    write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1", apiKey: "x" } }, models: { "openai-compatible/mixtral-8x7b": {} } });
+    expect(usable(nativeSetup(env))).toEqual(["native:openai-compatible/mixtral-8x7b"]);
   });
 
   test("a server on another computer is not one that monad looks for", () => {
