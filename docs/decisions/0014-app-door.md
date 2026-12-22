@@ -716,8 +716,12 @@ when Claude Code aborts a call) or whose process ends settles its questions as c
 told; so does a native turn that ends. Only the questions of that process: another one's stay. This closes the two
 findings that the held questions had left open (docs/status.md).
 
-**Not there:** an answer for good, a rule, an allow list, a change of mode. The routes take a choice for once and
-nothing else.
+**Not there:** an answer for good, a rule, an allow list, a change of the session's mode. The routes take a choice for
+once and nothing else. A yes to a plan of Claude's is such a choice (`exit-plan-default`, "Yes, manually approve
+edits"), and it ends the plan mode that Claude had gone into: Claude is back in the mode that monad sets for an
+interactive session, where every edit and command is asked about. The other yeses of a plan, which leave edits or
+everything unasked, are of the kind "always" and refused. Should an agent take a yes for more than that, monad sets the
+session's mode again, as for a yes at the computer (`vendorModeAllowed`).
 
 **Where this departs from the milestone's contract:**
 
@@ -824,6 +828,11 @@ nothing else.
 - **What the agent says about itself.** A card shows the request as the agent sent it. A title or a reason can mislead,
   and a command can do more than it seems to; the command, the change and the arguments are what runs. A write that
   replaces a file is shown as the agent sends it, which for Claude is the new text without the old.
+- **A stolen token can get in the way of answers.** Whoever has it without the phone's key answers nothing. But the
+  numbers of a question and the ten cancels a minute belong to the device, which the thief passes for: listing again
+  and again pushes out the number that the phone is about to sign (`nonce_refused`, and the phone lists again), and
+  cancels use up the minute. Nothing is allowed by it, the computer answers as always, and `monad device revoke` ends
+  it.
 - **A registered folder is the person's own code.** A session a phone starts directly in it is trusted, as `monad run`
   there would be: the vendor loads the folder's own settings, hooks and `.mcp.json`. A copy and a chat are untrusted.
   A phone with a token can send messages to such interactive sessions, which then run only what needs no question
@@ -902,15 +911,16 @@ nothing else.
   queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
   phone's field names).
 - Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with
-  a terminal and two phones, who is told, a vendor that takes a question back or ends, a cancel, the words of a denial,
-  a log of e618a9e and back), `packages/backends/test/withdrawn-questions.test.ts` (the same with the fake agent's own
-  process), `packages/protocol/test/app-questions.test.ts` (the shapes against `Shapes.swift`),
-  `apps/daemon/test/app-card.test.ts` (every kind of call, what is missing, what is cut), `app-units.test.ts` (the numbers
-  of questions, the kept replies), `app-questions.test.ts` (both routes and the stream: the orders of answering, 20
+  a terminal and two phones, who is told, a vendor that takes a question back, ends or is stopped, a cancel, a close, the
+  words of a denial, a log of e618a9e and back), `packages/backends/test/withdrawn-questions.test.ts` (the same with the
+  fake agent's own process, also when a child of it holds its output), `packages/backends/test/native/acp.test.ts` (a
+  native turn that ends while it asks), `packages/protocol/test/app-questions.test.ts` (the shapes against `Shapes.swift`),
+  `apps/daemon/test/app-card.test.ts` (every kind of call, deep arguments, what is missing, what is cut),
+  `app-units.test.ts` (the numbers of questions, the kept replies), `app-questions.test.ts` (both routes and the stream: the orders of answering, 20
   races, another card, another question's, session's, device's or machine's signature, replays, a restart, a
   revocation and a folder removed in between, "always", cut cards, notes in both modes, the cancel's limit),
-  `app-questions-monadd.test.ts` (a real monadd, the fake agent, a client and two phones, a vendor killed, a monadd
-  killed), `apps/cli/test/client.test.ts`, `question-elsewhere.test.ts` and `native-run.test.ts` (the command line that
+  `app-questions-monadd.test.ts` (a real monadd, the fake agent, a client and two phones, calls that monad cannot read
+  whole, a vendor killed, a monadd killed), `apps/cli/test/client.test.ts`, `question-elsewhere.test.ts` and `native-run.test.ts` (the command line that
   drops a question).
 - `apps/cli/test/qr.test.ts`: the encoder against python-qrcode's matrices, its choices, the drawing read
   back module by module.

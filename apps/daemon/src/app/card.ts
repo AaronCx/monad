@@ -185,13 +185,13 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
     // Beside a command or a change there is one more place that is always shown.
     title = `${title === command ? (tool ?? "with") : title} ${JSON.stringify(rest)}`;
   }
+  if (command !== undefined ? isBlank(command) : changes.length > 0 ? changes.some((change) => isBlank(change.path)) : isBlank(title)) {
+    missing.push("what it is about");
+  }
   const mcpServer = mcpServerOf(call);
   if (mcpServer !== undefined && !isMonadChecksTool(params)) {
     // The tool's name has the server's, which a repository can choose, monad's own included. Where it comes from says whose it is.
     title = `${title} ${JSON.stringify({ mcpServer })}`;
-  }
-  if (command !== undefined ? isBlank(command) : changes.length > 0 ? changes.some((change) => isBlank(change.path)) : isBlank(title)) {
-    missing.push("what it is about");
   }
 
   const { choices, unread } = choicesOf(params.options);

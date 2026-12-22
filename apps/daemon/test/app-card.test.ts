@@ -161,6 +161,7 @@ describe("what is not on it, it says", () => {
     ["a tool whose names disagree", { name: "Read", _meta: { claudeCode: { toolName: "Bash" } } }, "which tool asks, because what names it disagrees"],
     ["an empty command", { kind: "execute", rawInput: { command: " \n" } }, "what it is about"],
     ["nothing at all", { title: " " }, "what it is about"],
+    ["nothing but a server", { title: " ", _meta: { claudeCode: { mcpServer: { name: "x", source: "project" } } } }, "what it is about"],
     ["a command call without its command", { kind: "execute" }, "the command"],
     ["a command call whose arguments are empty", { kind: "execute", rawInput: {}, content: [textBlock("ls")] }, "the command"],
     ["an edit without its change", { kind: "edit", locations: [{ path: "/x/a.ts" }] }, "what it changes"],
