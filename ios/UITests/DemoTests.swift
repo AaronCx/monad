@@ -20,7 +20,8 @@ extension XCUIApplication {
         while Date() < end {
             switch state {
             case .runningBackground, .runningBackgroundSuspended: return
-            case .runningForeground: Thread.sleep(forTimeInterval: 0.1)
+            // Not asleep: the news of another state comes over this run loop, and a test that sleeps reads the old one for good.
+            case .runningForeground: RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
             default: return XCTFail("The demo stopped instead of entering the background", file: file, line: line)
             }
         }
