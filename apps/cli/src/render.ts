@@ -56,6 +56,27 @@ function contentText(block: ContentBlock): string {
  */
 const REPLAY_SILENCE_MS = 2000;
 
+/** Settles once the last text printed has left the process, or never will: a pipe takes no more while its reader is slow. */
+let printed = Promise.resolve();
+
+function print(text: string): void {
+  if (text !== "") {
+    printed = new Promise((resolve) => {
+      process.stdout.write(text, () => resolve());
+    });
+  }
+}
+
+/**
+ * Ends the program once what was printed here has left it: at process.exit bun drops what still waits for the reader of
+ * a pipe, which is the end of a long answer. A reader that is gone is not waited for.
+ */
+export async function exitPrinted(code: number): Promise<never> {
+  process.stdout.once("error", () => process.exit(code));
+  await printed;
+  process.exit(code);
+}
+
 export class Renderer {
   /** Settles once the replay is on the screen, or at beginLive without one. */
   readonly live: Promise<void>;
@@ -146,7 +167,7 @@ export class Renderer {
   /** Terminates any open streamed line so the next write starts clean. */
   ensureLine(): void {
     if (this.openStream !== null) {
-      process.stdout.write("\n");
+      print("\n");
       this.openStream = null;
     }
   }
@@ -160,7 +181,7 @@ export class Renderer {
 
   line(text: string): void {
     this.ensureLine();
-    process.stdout.write(`${text}\n`);
+    print(`${text}\n`);
   }
 
   dim(text: string): string {
@@ -178,7 +199,7 @@ export class Renderer {
     this.dividerPrinted = true;
     if (this.divider) {
       this.ensureLine();
-      process.stdout.write("--- live ---\n");
+      print("--- live ---\n");
     }
     this.wentLive();
   }
@@ -203,17 +224,17 @@ export class Renderer {
         if (replay) {
           if (this.openStream !== "agent") {
             this.ensureLine();
-            process.stdout.write(`${prefix}${this.agentLabel}: `);
+            print(`${prefix}${this.agentLabel}: `);
             this.openStream = "agent";
           }
-          process.stdout.write(text);
+          print(text);
           return;
         }
         if (this.openStream !== "agent") {
           this.ensureLine();
           this.openStream = "agent";
         }
-        process.stdout.write(text);
+        print(text);
         return;
       }
       case "agent_thought_chunk": {
@@ -223,20 +244,20 @@ export class Renderer {
         const text = contentText(update.content);
         if (this.openStream !== "thought") {
           this.ensureLine();
-          process.stdout.write(this.dim(`${replay ? "[replay] " : ""}[thought] `));
+          print(this.dim(`${replay ? "[replay] " : ""}[thought] `));
           this.openStream = "thought";
         }
-        process.stdout.write(this.dim(text));
+        print(this.dim(text));
         return;
       }
       case "user_message_chunk": {
         this.ensureLine();
         const text = contentText(update.content);
         if (replay) {
-          process.stdout.write(`${prefix}${this.dim(`you: ${text}`)}\n`);
+          print(`${prefix}${this.dim(`you: ${text}`)}\n`);
         } else {
           // Another attached client prompted this session.
-          process.stdout.write(`${this.dim(`user: ${text}`)}\n`);
+          print(`${this.dim(`user: ${text}`)}\n`);
         }
         return;
       }
@@ -244,14 +265,14 @@ export class Renderer {
         this.ensureLine();
         const title = update.title ?? update.toolCallId;
         const status = update.status ?? "pending";
-        process.stdout.write(`${prefix}${this.dim(`tool: ${displayLine(title)} (${status})`)}\n`);
+        print(`${prefix}${this.dim(`tool: ${displayLine(title)} (${status})`)}\n`);
         return;
       }
       case "tool_call_update": {
         this.ensureLine();
         const label = update.title ?? update.toolCallId;
         const status = update.status ?? "in_progress";
-        process.stdout.write(`${prefix}${this.dim(`tool: ${displayLine(label)} (${status})`)}\n`);
+        print(`${prefix}${this.dim(`tool: ${displayLine(label)} (${status})`)}\n`);
         return;
       }
       default:
@@ -264,6 +285,6 @@ export class Renderer {
   private renderError(params: MonadErrorNotification): void {
     this.ensureLine();
     const prefix = this.inReplay() ? this.dim("[replay] ") : "";
-    process.stdout.write(`${prefix}error: ${displayLine(params.message)}\n`);
+    print(`${prefix}error: ${displayLine(params.message)}\n`);
   }
 }

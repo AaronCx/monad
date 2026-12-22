@@ -12,6 +12,7 @@
  *   "length ..."      one text delta, then finish_reason length
  *   "refuse ..."      the same with content_filter
  *   "nousage ..."     like anything else, with no usage chunk
+ *   "long ..."        LONG_ANSWER
  *   anything else     "echo: <the message>" in two deltas
  *
  * It also follows the prompts of the live acceptance scripts in apps/cli/test/acceptance, so they can be rehearsed
@@ -42,6 +43,9 @@ interface ChatRequest {
   /** Whether the client has closed the connection before the answer was complete. */
   aborted: boolean;
 }
+
+/** More than a pipe holds. */
+export const LONG_ANSWER = "x".repeat(200_000);
 
 const USAGE = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 };
 
@@ -119,6 +123,9 @@ function answer(messages: ChatMessage[], model: string): { deltas: Delta[]; fini
   if (word === "perm") {
     const outcome = result?.startsWith("wrote ") ? "allowed" : "denied";
     return { deltas: [{ content: `permission outcome: ${outcome}` }], finish: "stop" };
+  }
+  if (word === "long") {
+    return { deltas: [{ content: LONG_ANSWER }], finish: "stop" };
   }
   const words = result == null ? ["echo: ", text] : ["result: ", result.split("\n", 1)[0] as string];
   return { deltas: words.map((content) => ({ content })), finish: "stop", noUsage: word === "nousage" };

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { agent, methods, PROTOCOL_VERSION, type RequestPermissionResponse } from
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { REPLAY_COUNT_META_KEY } from "@aaroncx/protocol";
 import { bootDaemon, control, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
-import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
+import { LONG_ANSWER, startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /** The CLI as a user runs it, on a native session: the real monadd, and a fake OpenAI-compatible server. */
@@ -76,6 +76,36 @@ test("run --backend opens a native session, and attach replays it under its own 
   const { stdout } = await monad(["daemon", "status"]);
   expect(stdout).toContain(`active backend: ${fake.backend} for session ${sessionId}\n`);
 }, 30_000);
+
+// A shell joins the two, because bun reads what it starts at once.
+test.skipIf(process.platform === "win32")("a long answer reaches a slow reader whole, and a reader that is gone is not waited for", async () => {
+  const go = join(root, "go");
+  const piped = (args: string[], reader: string) =>
+    Bun.spawn(["/bin/sh", "-c", `{ "$@"; echo "ended with $?" >&2; } | { ${reader}; }`, "sh", process.execPath, CLI_MAIN, ...args], {
+      cwd,
+      env: { ...process.env, ROOT: root, MONAD_HOME: daemon.home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  const busy = async () => {
+    const { sessions } = await control<{ sessions: { status: string }[] }>(daemon, "/v1/sessions");
+    return sessions.some(({ status }) => status === "running");
+  };
+  const { stdout: own } = await monad(["run", "--backend", fake.backend, "-p", "hello"]);
+  for (const args of [["run", "--backend", fake.backend], ["attach", /session: (\S+)/.exec(own)?.[1] as string]]) {
+    const asked = fake.requests.length;
+    const slow = piped([...args, "-p", "long please"], 'while [ -d "$ROOT" ] && ! [ -e "$ROOT/go" ]; do sleep 0.1; done; cat');
+    await waitFor(async () => fake.requests.length > asked && !(await busy()), "the turn's end");
+    await Bun.sleep(1000); // It has the answer by now, and would be gone if it did not wait.
+    writeFileSync(go, "");
+    const [stdout, stderr] = await Promise.all([new Response(slow.stdout).text(), new Response(slow.stderr).text()]);
+    expect([args[0], stdout.endsWith(`\n${LONG_ANSWER}\n`), stderr]).toEqual([args[0], true, "ended with 0\n"]);
+    rmSync(go);
+  }
+  const gone = piped(["run", "--backend", fake.backend, "-p", "long please"], "head -c 1 >/dev/null");
+  expect(await new Response(gone.stderr).text()).toContain("ended with ");
+}, 60_000);
 
 test("run with piped output starts at the session label", async () => {
   const run = await monad(["run", "--backend", fake.backend], { "> ": "hello" });

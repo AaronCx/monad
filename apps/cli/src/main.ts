@@ -28,7 +28,7 @@ import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
 import { cmdMixed } from "./mixed.ts";
 import { cmdProject } from "./project.ts";
-import { Renderer } from "./render.ts";
+import { exitPrinted, Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
 import { processTerminal } from "./terminal.ts";
 
@@ -167,12 +167,12 @@ async function cmdRun(argv: string[]): Promise<void> {
     const stopReason = await interactive.sendPrompt(flags.prompt);
     session.connection.close();
     const code = interactive.exitCode();
-    process.exit(stopReason === undefined ? 1 : code);
+    await exitPrinted(stopReason === undefined ? 1 : code);
   }
   console.log(renderer.dim("type a prompt and press enter (ctrl+D to exit)"));
   await interactive.runLoop();
   session.connection.close();
-  process.exit(interactive.exitCode());
+  await exitPrinted(interactive.exitCode());
 }
 
 /** Resolves a full or abbreviated session id against the daemon's list. */
@@ -218,7 +218,7 @@ async function cmdAttach(argv: string[]): Promise<void> {
       // Fix mode announces itself to the agent with one user prompt, then
       // hands stdin to the interactive loop. With -p it sends that one
       // prompt after the announcement and exits instead.
-      process.exit(await enterFixLoop(handle, updated, { prompt: flags.prompt }));
+      await exitPrinted(await enterFixLoop(handle, updated, { prompt: flags.prompt }));
     }
   }
 
@@ -244,11 +244,11 @@ async function cmdAttach(argv: string[]): Promise<void> {
     const stopReason = await interactive.sendPrompt(flags.prompt);
     session.connection.close();
     const code = interactive.exitCode();
-    process.exit(stopReason === undefined ? 1 : code);
+    await exitPrinted(stopReason === undefined ? 1 : code);
   }
   await interactive.runLoop();
   session.connection.close();
-  process.exit(interactive.exitCode());
+  await exitPrinted(interactive.exitCode());
 }
 
 async function cmdLs(): Promise<void> {
