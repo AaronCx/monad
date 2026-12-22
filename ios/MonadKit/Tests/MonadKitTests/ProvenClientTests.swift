@@ -451,6 +451,27 @@ private final class CountedKey: DeviceKey {
         #expect(phone.between.targets.count == before + 1)
     }
 
+    /// The pairing ends while the stream is on its way. Then it does not open for whoever asked, though the computer shows that it is there.
+    @Test func aStreamDoesNotOpenForAPairingThatIsOver() async throws {
+        let phone = try await Phone()
+        let isPaired = Mutex(true)
+        let client = phone.client.whilePaired { isPaired.withLock { $0 } }
+        phone.between.set { _, _ in
+            isPaired.withLock { $0 = false }
+            return nil
+        }
+        var parts: [StreamPart] = []
+        await #expect(throws: MachineFailure.unpaired) {
+            for try await part in try await client.openMachineStream() {
+                parts.append(part)
+                // It says more only by and by, and a wrong one is seen by now.
+                if part == .proven { break }
+            }
+        }
+        #expect(!parts.contains(.proven))
+        #expect(phone.between.targets == ["GET /app/v1/stream"])
+    }
+
     /// Neither one says anything of the computer, and nothing goes out.
     @Test(arguments: [(KeyMiss.locked, MachineFailure.locked), (.gone, .keyGone)]) func withoutItsKeyThePhoneAsksNothing(
         miss: KeyMiss, failure: MachineFailure

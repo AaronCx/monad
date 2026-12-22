@@ -95,9 +95,10 @@ private struct ConfirmedKey: DeviceKey {
     /// The conversation is open, and what is in it is on the screen. "first" waits for an answer, and everything else is over at once.
     private func screen(
         mode: SessionSummary.Mode = .interactive, turns: [(String, [FakeMachine.Step])] = [], lock: PhoneLock = PhoneLock(), hasToken: Bool = false,
-        patience: Duration = .milliseconds(20), meanwhile: Meanwhile? = nil
+        patience: Duration = .milliseconds(20), meanwhile: Meanwhile? = nil, others: Int = 0
     ) async throws -> Screen {
         let studio = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
+        for number in 0..<others { await studio.tell("other \(number)") }
         let session = await studio.tell("a", mode: mode, turns: turns)
         var services = environment([studio])
         services.patience = patience
@@ -203,6 +204,28 @@ private struct ConfirmedKey: DeviceKey {
         }
         try await eventually("read") { machine.knowsQuestions }
         #expect(machine.reach == .online)
+        await leave(screen)
+    }
+
+    /// The rest of the list can be asked for once more. Whoever asked must not wait for as long as the phone is locked.
+    @Test func theRestOfTheListDoesNotWaitForTheKey() async throws {
+        let lock = PhoneLock()
+        let screen = try await screen(lock: lock, others: 60)
+        let machine = screen.machine
+        try await eventually("the first page") { machine.hasMore }
+        let pages = machine.pages
+        lock.set(.locked)
+        var isBack = false
+        let more = Task {
+            await machine.loadMore()
+            isBack = true
+        }
+        defer { more.cancel() }
+        try await eventually("it comes back") { isBack }
+        #expect(machine.reach == .online && machine.pages == pages && machine.hasMore && lock.tries == 1)
+        lock.set(nil)
+        await machine.loadMore()
+        #expect(machine.pages == pages + 1 && !machine.hasMore)
         await leave(screen)
     }
 
@@ -435,6 +458,59 @@ private struct ConfirmedKey: DeviceKey {
         await talk.send()
         #expect(talk.outbox.last?.state == .queued && talk.problem == nil)
         #expect(await Set(screen.bodies("POST /sessions/\(screen.session)/prompt").compactMap { $0["id"]?.string }).count == 3)
+        await leave(screen)
+    }
+
+    /// The news that it left the queue are faster than the answer, and then it does not wait here any more either. That it did wait when it
+    /// was taken back still counts.
+    @Test func aWithdrawalThatCameTwiceTookItOutAlsoWhenTheNewsAreFaster() async throws {
+        let screen = try await screen()
+        let (studio, talk) = (screen.studio, screen.talk)
+        await send("first", in: talk)
+        await send("second", in: talk)
+        try await eventually("queued") { talk.outbox.last?.state == .queued }
+        let id = try #require(talk.outbox.last).id
+        await studio.sayTwice("DELETE /sessions/*/queue/*")
+        await studio.hold("/queue/\(id)")
+        let taking = Task { await talk.takeBack(id) }
+        try await eventually("the news") {
+            let isHeld = await studio.isHolding
+            guard isHeld, case .failed = talk.outbox.last?.state else { return false }
+            return true
+        }
+        await studio.letGo()
+        await taking.value
+        #expect(await studio.requests.count { $0.hasPrefix("DELETE /sessions/") } == 2)
+        #expect(talk.draft == "second" && talk.takenNotice == nil && talk.problem == nil)
+        // The computer does not take the same one again, so the same words are a new message.
+        await talk.send()
+        let last = try #require(talk.outbox.last)
+        #expect(last.id != id && last.state == .queued && talk.problem == nil)
+        await leave(screen)
+    }
+
+    // MARK: Answering
+
+    /// Somebody passed the answer on twice. The first one settled the question, and the news of that are here before the phone asks what became
+    /// of it. That the question does not wait any more is no reason to leave it at "not sure".
+    @Test func anAnswerThatCameTwiceCountsAlsoWhenTheNewsAreFaster() async throws {
+        let screen = try await screen()
+        let (studio, app, machine) = (screen.studio, screen.app, screen.machine)
+        await studio.work(on: "first", in: screen.session)
+        try await eventually("a question") { app.questions.count == 1 }
+        let item = try #require(app.questions.first)
+        let path = "/sessions/\(screen.session)/permissions/\(item.question.key)"
+        await studio.sayTwice("POST /sessions/*/permissions/*")
+        await studio.hold(path)
+        let answering = Task { await machine.answer(item, yes: true) }
+        try await eventually("the news") {
+            let isHeld = await studio.isHolding
+            return isHeld && app.questions.isEmpty
+        }
+        await studio.letGo()
+        #expect(await answering.value == nil)
+        #expect(machine.notice == nil)
+        #expect(await screen.count("POST \(path)") == 2)
         await leave(screen)
     }
 
