@@ -383,6 +383,42 @@ describe("a model that the vendor refuses as a message starts", () => {
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
   });
 
+  // The event says nothing of it, because no choice sends such a message: the queue does, and record 0014.
+  test.each(["hold", "withdraw"] as const)("a model chosen meanwhile sends no message of a phone that may not write there any more: %s", async (verdict) => {
+    const dbPath = newDb();
+    const first = open(dbPath);
+    const { id } = await first.manager.create({ cwd: "/tmp/repo", model: "gone" });
+    first.store.close();
+    const monad = open(dbPath);
+    const { manager, seen, vendor } = monad;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    vendor.starting = promise;
+    vendor.offers = (model) => model !== "gone";
+    manager.submit(id, message("p1"));
+    await until(() => seen.starts.length === 1, "the start");
+    manager.setOptions(id, claude("sonnet"));
+    let now: "start" | "hold" | "withdraw" = verdict;
+    manager.gateQueue(() => now);
+    resolve();
+    await until(() => errorsOf(monad, id).length === 1, "the refusal");
+    expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: 'the vendor does not offer model "gone"', refused: "model", promptId: "p1" });
+    const left = verdict === "hold" ? { held: true, prompts: ["p1"] } : { held: false, prompts: [] };
+    expect(waiting(monad, id)).toEqual(left);
+    manager.setOptions(id, claude("opus"));
+    expect(waiting(monad, id)).toEqual(left);
+    expect(seen.turns).toEqual([]);
+
+    // Once it may write there again, a message lets the one that is held go on.
+    now = "start";
+    manager.submit(id, message("p2"));
+    for (let turn = 0; turn < left.prompts.length + 1; turn += 1) {
+      await until(() => seen.turns.length > turn, "the next message");
+      seen.turns[turn]?.end();
+    }
+    await idle(monad, id);
+    expect(modelsOf(monad)).toEqual([...left.prompts, "p2"].map((promptId) => `say ${promptId}: opus`));
+  });
+
   test("in fix mode the message waits for a signed one, which another model is not", async () => {
     const monad = await refusing({ mode: "fix" });
     const { manager, seen, id } = monad;
