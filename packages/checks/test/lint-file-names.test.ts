@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { runChecks } from "../src/index";
 import type { ChangedFile } from "../src/index";
 import { resolveBiome } from "./fixtures/make-repo";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * A pull request names its files, and a detected linter gets those names on
@@ -25,9 +26,9 @@ beforeEach(() => {
   process.env.PATH = `${dirname(resolveBiome())}${delimiter}${path}`;
 });
 
-afterEach(() => {
+afterEach(async () => {
   process.env.PATH = path;
-  rmSync(dir, { recursive: true, force: true });
+  await removeDir(dir);
 });
 
 function added(name: string, content = ONE_ERROR, lineNo = 1): ChangedFile {

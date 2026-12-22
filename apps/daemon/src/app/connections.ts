@@ -51,7 +51,7 @@ export class DeviceConnections {
     }
   }
 
-  /** No revocation closes this connection: a request came on it that can be anybody's, or it ends by itself. */
+  /** No revocation closes this connection: a request came on it that can be anybody's, or a refused body still comes. */
   forget(socket: Socket): void {
     this.lastAskers.delete(socket);
   }

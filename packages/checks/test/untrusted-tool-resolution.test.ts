@@ -19,6 +19,7 @@ import { bunShimLauncher, resolveTool } from "../src/exec";
 import { runChecks } from "../src/index";
 import type { CheckResult, CheckType, TrustLevel } from "../src/index";
 import { fakeTool } from "./fixtures/make-repo";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * Decision record 0009: an untrusted run starts no program the pull request
@@ -92,8 +93,8 @@ beforeAll(() => {
   }
 }, 120_000);
 
-afterAll(() => {
-  rmSync(canaries, { recursive: true, force: true });
+afterAll(async () => {
+  await removeDir(canaries);
 });
 
 beforeEach(() => {
@@ -107,10 +108,10 @@ beforeEach(() => {
   writeFileSync(join(worktree, "src", "a.ts"), "export const a = 1;\n");
 });
 
-afterEach(() => {
+afterEach(async () => {
   process.env.PATH = saved.path;
   process.chdir(saved.cwd);
-  rmSync(root, { recursive: true, force: true });
+  await removeDir(root);
 });
 
 /** A program `name` in `dir` that writes `<its path>.ran`, which this returns. */

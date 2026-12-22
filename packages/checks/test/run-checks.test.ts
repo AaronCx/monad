@@ -1,9 +1,9 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { rmSync } from "node:fs";
 import { z } from "zod";
 import { diffBetween, runChecks } from "../src/index";
 import type { CheckRunResults, Finding, PipelineConfig } from "../src/index";
 import { makeFixtureRepo, type FixtureRepo } from "./fixtures/make-repo";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 // Structural schema for CheckRunResults, so the JSON output shape is pinned.
 const checkRunResultsSchema = z.object({
@@ -83,8 +83,8 @@ describe("runChecks against the fixture repo", () => {
     });
   }, 120_000);
 
-  afterAll(() => {
-    if (repo) rmSync(repo.dir, { recursive: true, force: true });
+  afterAll(async () => {
+    if (repo) await removeDir(repo.dir);
   });
 
   test("reports the planted synthetic secret at the correct file:line", () => {
