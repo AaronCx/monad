@@ -135,13 +135,13 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
                 payload: ["toolCall": ["toolCallId": "t"], "options": [["optionId": .string(id), "kind": .string(kind)]]]),
             LogEvent(
                 seq: 3, kind: .permissionResolved,
-                payload: ["outcome": ["outcome": "selected", "optionId": .string(id)], "toolCallId": "t", "by": "Kim's iPhone"]),
+                payload: ["outcome": ["outcome": "selected", "optionId": .string(id)], "toolCallId": "t", "by": "Kim's iPhone", "deviceId": "d1"]),
         ]
         guard case .tool(let call) = build(events)[1].content else { Issue.record("no call"); return }
-        #expect((call.permission?.outcome, call.permission?.by) == (outcome, "Kim's iPhone"))
+        #expect((call.permission?.outcome, call.permission?.by, call.permission?.deviceId) == (outcome, "Kim's iPhone", "d1"))
         // Without the question nobody knows what the choice was, so it reads neither as a yes nor as a no.
         guard case .tool(let alone)? = build([asks(1, "go"), calls(2, "t"), events[2]]).last?.content else { Issue.record("no call"); return }
-        #expect(alone.permission?.outcome == .unclear)
+        #expect((alone.permission?.outcome, alone.permission?.deviceId) == (.unclear, "d1"))
     }
 
     private func question(_ seq: Int64, _ id: String?, _ command: String) -> LogEvent {

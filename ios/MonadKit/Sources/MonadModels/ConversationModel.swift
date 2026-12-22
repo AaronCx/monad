@@ -73,6 +73,8 @@ public final class ConversationModel: Identifiable {
     public let session: String
     public let machine: MachineModel
     public nonisolated var id: String { session }
+    /// This phone, as the log of its computer has it.
+    public var deviceId: String { machine.client.deviceId }
 
     public private(set) var items: [ConversationItem] = []
     public private(set) var link = Link.connecting

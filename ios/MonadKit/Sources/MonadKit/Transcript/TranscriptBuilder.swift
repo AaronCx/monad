@@ -295,7 +295,8 @@ public struct TranscriptBuilder: Sendable {
         let payload = event.payload
         let answer = ToolCall.Answer(
             question: payload["requestSeq"]?.integer,
-            choice: payload["outcome"]?["outcome"]?.string == "selected" ? payload["outcome"]?["optionId"]?.string ?? "" : nil, by: payload["by"]?.string)
+            choice: payload["outcome"]?["outcome"]?.string == "selected" ? payload["outcome"]?["optionId"]?.string ?? "" : nil, by: payload["by"]?.string,
+            deviceId: payload["deviceId"]?.string)
         func write(_ position: Int64, isOneOfSeveral: Bool = false) {
             change(position, event) { content in
                 guard case .tool(var call) = content else { return }

@@ -167,7 +167,8 @@ public struct MixedPreview: Sendable, CustomStringConvertible, CustomReflectable
 public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectable {
     public let machineId: String
     private let base: URL
-    private let deviceId: String
+    /// What the computer calls this phone in its log. A name can belong to several.
+    public let deviceId: String
     private let token: String
     private let key: any DeviceKey
     private let transport: any Transport

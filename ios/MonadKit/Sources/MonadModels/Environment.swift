@@ -72,13 +72,14 @@ public enum Words {
 }
 
 extension Words {
-    /// Who answered a question, as the log has it: a person at the computer, a rule, or a device by its name.
-    public static func who(_ by: String?, phone: String) -> String {
-        switch by {
+    /// Who answered a question, as the log has it: a person at the computer, a rule, or a device by its name. Two phones can
+    /// have the same name, so it was this one only when the log has its id.
+    public static func who(_ by: String?, device: String?, mine: String) -> String {
+        if let device, device == mine { return "by you" }
+        return switch by {
         case nil: "by someone"
-        case "this", phone: "by you"
-        case "human", "computer": "on the computer"
-        case let by? where by.hasPrefix("policy:"): "by a rule"
+        case "human" where device == nil, "computer" where device == nil: "on the computer"
+        case let by? where device == nil && by.hasPrefix("policy:"): "by a rule"
         case let by?: "by \(by)"
         }
     }

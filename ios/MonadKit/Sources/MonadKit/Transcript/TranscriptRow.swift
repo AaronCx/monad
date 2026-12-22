@@ -64,6 +64,8 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         public var outcome: Outcome?
         /// As monadd writes it: "human", "policy:review", or a device.
         public var by: String?
+        /// The device that it came from. Nil at the computer, for a rule, and in the log of an older monadd.
+        public var deviceId: String?
         /// The ids of the choices that say yes. Nil when two choices have the same id, so that an answer says nothing.
         var allowing: [String]? = []
         /// Nobody cancelled it: its turn ended, and an answer can still come.
@@ -84,6 +86,7 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         /// Nil when it was cancelled.
         var choice: String?
         var by: String?
+        var deviceId: String?
     }
 
     public var id: String
@@ -130,7 +133,7 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
 
     /// The question that was asked last. When there is only an answer, nobody knows what it meant.
     public var permission: Permission? {
-        permissions.last ?? answers.last.map { Permission(title: title, command: command, outcome: .unclear, by: $0.by) }
+        permissions.last ?? answers.last.map { Permission(title: title, command: command, outcome: .unclear, by: $0.by, deviceId: $0.deviceId) }
     }
 
     public var isAsking: Bool { permissions.contains { $0.outcome == nil } }
@@ -159,6 +162,7 @@ public struct ToolCall: Codable, Hashable, Sendable, Identifiable {
         if meant.isEmpty { answers.append(answer) }
         for index in meant {
             permissions[index].by = answer.by
+            permissions[index].deviceId = answer.deviceId
             permissions[index].isAssumed = false
             permissions[index].outcome =
                 if let choice = answer.choice {

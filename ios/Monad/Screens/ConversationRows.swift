@@ -103,12 +103,13 @@ struct Counts: View {
 }
 
 extension EnvironmentValues {
-    @Entry var phoneName = ""
+    /// This phone, as the log of the conversation's computer has it.
+    @Entry var deviceId = ""
 }
 
 /// A tool call: a step on the track.
 struct ToolStep: View {
-    @Environment(\.phoneName) private var phone
+    @Environment(\.deviceId) private var deviceId
     var item: ConversationItem
     var call: ToolCall
     var continuesUp = false
@@ -166,7 +167,7 @@ struct ToolStep: View {
     private var verdict: (text: String, symbol: String, isBad: Bool)? {
         if let allowed = call.allowedInstead { return ("Not what you allowed, which was: \(Exact.quoted(Exact.shown(allowed)))", "exclamationmark.triangle", true) }
         return switch call.permission?.outcome {
-        case .denied: ("Denied \(Words.who(call.permission?.by, phone: phone))", "hand.raised", true)
+        case .denied: ("Denied \(Words.who(call.permission?.by, device: call.permission?.deviceId, mine: deviceId))", "hand.raised", true)
         case .allowed where !call.isOver: ("Allowed, running", "checkmark", false)
         case .unclear: ("Answered. The log does not say how.", "questionmark.circle", false)
         default: nil

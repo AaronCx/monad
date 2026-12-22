@@ -49,8 +49,6 @@ public final class AppModel {
     /// Earlier versions kept one mixed-only pairing. It may name the same computer but a different device.
     public let savedMixed: MixedPairing
     @ObservationIgnored var savedMixedTransport: (any Transport)?
-    /// What the computers call this phone.
-    public var phoneName: String { DeviceName.clean(environment.phoneName) }
     private var saved: [SavedMachine] = []
     private var isActive = false
     @ObservationIgnored private(set) var searching: Task<Void, Never>?

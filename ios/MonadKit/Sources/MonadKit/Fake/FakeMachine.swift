@@ -96,6 +96,10 @@ public actor FakeMachine: Transport {
         self.limits = limits ?? self.limits
     }
 
+    /// An older monadd writes only the name of a device that answered.
+    private var namesDevices = true
+    public func set(namesDevices: Bool) { self.namesDevices = namesDevices }
+
     private var held: (path: String, go: [CheckedContinuation<Void, Never>])?
 
     /// Answers to this path are made and then kept back, as on a slow line.
@@ -470,7 +474,7 @@ public actor FakeMachine: Transport {
                     guard body["cardSha256"]?.string == SHA256.hex(Data(question.card.utf8)), let card = try? question.readCard(),
                         let choice = card.choices.first(where: { $0.id == body["choiceId"]?.string })
                     else { return (409, Self.refusal("card_changed", "The question is another one by now.")) }
-                    settle(question.key, yes: choice.kind == .allowOnce, by: devices[device]?.name ?? "")
+                    settle(question.key, yes: choice.kind == .allowOnce, by: devices[device]?.name ?? "", device: device)
                     return (200, ["accepted": true, "by": "this"])
                 }
             case ("GET", "changes", 3): return (200, ["version": "1", "files": .array(changes(of: id).map { ["path": .string($0.path), "status": $0.old == nil ? "added" : "modified", "added": .integer(Int64(LineDiff($0, onCard: false).added)), "removed": .integer(Int64(LineDiff($0, onCard: false).removed))] })])
@@ -710,11 +714,13 @@ public actor FakeMachine: Transport {
         }
     }
 
-    private func settle(_ key: String, yes: Bool?, by: String) {
+    private func settle(_ key: String, yes: Bool?, by: String, device: String? = nil) {
         guard let index = questions.firstIndex(where: { $0.key == key }) else { return }
         let question = questions.remove(at: index)
         let outcome: JSONValue = yes.map { ["outcome": "selected", "optionId": $0 ? "y" : "n"] } ?? ["outcome": "cancelled"]
-        append(.permissionResolved, ["outcome": outcome, "toolCallId": .string(key), "by": .string(by), "requestSeq": .integer(question.seq)], to: question.sessionId)
+        var answer: [String: JSONValue] = ["outcome": outcome, "toolCallId": .string(key), "by": .string(by), "requestSeq": .integer(question.seq)]
+        if namesDevices, let device { answer["deviceId"] = .string(device) }
+        append(.permissionResolved, .object(answer), to: question.sessionId)
         talks[question.sessionId]?.summary.state = .running
         talks[question.sessionId]?.summary.openQuestions = 0
         for out in watchers.values { out.yield(frame("question-settled", ["key": .string(key), "by": .string(by)])) }

@@ -272,7 +272,10 @@ import Testing
         #expect(text("2026-12-13T09:05:00Z") == "Sun")
         #expect(text("2026-11-03T09:05:00Z").contains("Nov"))
         #expect(text("nonsense") == "")
-        #expect(["this", "Duo", "human", "policy:review", "Kim's iPad", nil].map { Words.who($0, phone: "Duo") } == ["by you", "by you", "on the computer", "by a rule", "by Kim's iPad", "by someone"])
+        let answers: [(by: String?, device: String?)] = [("Duo", "mine"), ("Duo", "other"), ("Duo", nil), ("human", nil), ("policy:review", nil), ("human", "other"), (nil, "mine"), (nil, nil)]
+        #expect(
+            answers.map { Words.who($0.by, device: $0.device, mine: "mine") }
+                == ["by you", "by Duo", "by Duo", "on the computer", "by a rule", "by human", "by you", "by someone"])
         #expect(Ago.since("2026-12-16T19:56:00Z", now: now, calendar: calendar) == "4 min ago")
         #expect(Ago.since("2026-12-13T09:05:00Z", now: now, calendar: calendar) == "on Sun")
         #expect(Ago.until("2026-12-18T17:10:00Z", now: now, calendar: calendar).hasPrefix("Fri at "))
@@ -696,6 +699,30 @@ private struct SlowKey: DeviceKey {
         await studio.ask(Self.card, in: studio.tell("Tidy up"))
         try await eventually("a question") { app.questions.count == 1 }
         return app.questions[0]
+    }
+
+    /// Two phones can have the same name, and most are just called "iPhone". Only the id in the log tells them apart.
+    @Test(arguments: [("this phone", true, "by you"), ("the other phone", true, "by Duo"), ("this phone", false, "by Duo"), ("the computer", true, "on the computer")])
+    func aNoIsYoursOnlyWhenThisPhoneGaveIt(who: String, namesDevices: Bool, words: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(namesDevices: namesDevices)
+        let (mine, other) = (try await app(with: studio), try await app(with: studio))
+        let item = try await asks(studio, mine)
+        try await eventually("the same question there") { other.questions.count == 1 }
+        switch who {
+        case "this phone": #expect(await mine.machines[0].answer(item, yes: false) == nil)
+        case "the other phone": #expect(await other.machines[0].answer(other.questions[0], yes: false) == nil)
+        default: await studio.answerAtTheComputer(item.question.key, yes: false)
+        }
+        let talk = mine.machines[0].conversation(item.question.sessionId)
+        await talk.open()
+        try await eventually("the answer") { talk.items.compactMap(\.row.call).first?.permission?.outcome != nil }
+        let permission = try #require(talk.items.compactMap(\.row.call).first?.permission)
+        #expect(permission.outcome == .denied)
+        #expect(Words.who(permission.by, device: permission.deviceId, mine: talk.deviceId) == words)
+        await talk.close()
+        await mine.end()
+        await other.end()
     }
 
     private func isOff(_ machine: MachineModel) -> Bool { if case .off = machine.reach { true } else { false } }

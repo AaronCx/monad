@@ -133,6 +133,7 @@ struct ChatScreen: View {
             }
             .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions ? [.large] : [.medium, .large])
         }
+        .environment(\.deviceId, talk.deviceId)
         .task {
             await talk.open()
             await talk.loadOptions()

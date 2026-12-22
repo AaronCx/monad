@@ -35,7 +35,6 @@ struct RootView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .environment(\.isUnderSomething, isUnder || sheet != nil || renaming != nil)
-        .environment(\.phoneName, app.phoneName)
         .tint(Look.act)
         .onChange(of: selection, initial: true) {
             chosenAt = .now
