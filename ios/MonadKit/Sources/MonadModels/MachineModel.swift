@@ -642,7 +642,8 @@ public final class MachineModel: Identifiable {
     /// of an archived one, so that is asked for again.
     func find(_ session: String) async {
         guard !sessions.contains(where: { $0.id == session }), let found = try? await client.session(session) else { return }
-        others[session] = found
+        // Two can be under way, and the earlier answer can come last.
+        if found.lastSeq >= others[session]?.lastSeq ?? 0 { others[session] = found }
     }
 
     /// The same one for as long as someone has it, so that two screens of it are never two connections.

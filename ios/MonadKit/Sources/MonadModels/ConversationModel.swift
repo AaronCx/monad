@@ -315,6 +315,7 @@ public final class ConversationModel: Identifiable {
             arrived(rows)
         case .context(let now): context = now
         case .commands(let now): commands = now
+        case .turn: Task { await machine.find(session) }
         case .connected:
             link = .live
             problem = nil

@@ -925,6 +925,38 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// The news say nothing of an archived session, but its conversation gets every event, and some of them change how it is.
+    @Test func theStateOfAnArchivedSessionGoesOn() async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x"), .say("done")] }
+        let session = await studio.tell("a")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await studio.work(on: "go", in: session)
+        try await eventually("a question") { talk.questions.count == 1 && talk.summary?.state == .waiting }
+        let earlier = String(decoding: try JSONEncoder().encode(await studio.summary(of: session)), as: UTF8.self)
+        #expect(await machine.mark(session, archived: true) == nil)
+        #expect(await machine.answer(talk.questions[0], yes: true) == nil)
+        // The turn ends as it should, and nothing in the conversation says so.
+        try await eventually("the turn is over") { talk.items.last?.blocks.map { String($0.text.characters) } == ["done"] && !talk.isWorking }
+        #expect(talk.summary?.state == .idle)
+        // Written to, it works again, and that can be stopped.
+        talk.draft = "more"
+        await talk.send()
+        try await eventually("it works") { talk.isWorking && talk.questions.count == 1 }
+        try await eventually("it waits") { talk.summary?.state == .waiting }
+        await talk.stop()
+        try await eventually("stopped") { !talk.isWorking && talk.questions.isEmpty }
+        #expect(talk.summary?.archived == true)
+        // Asked twice in a row, the first answer can come last.
+        await between.next("GET /sessions/\(session)", .says(200, earlier))
+        await machine.find(session)
+        #expect(!talk.isWorking)
+        await talk.close()
+        await app.end()
+    }
+
     enum Break: CaseIterable, Sendable { case away, line, listFailsAtFirst }
 
     /// Archived on another phone while this one could not hear of it. The new list is only without the session, and the
