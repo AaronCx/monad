@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,17 +16,19 @@ import {
   type AppEvent,
   EventPageSchema,
   type OpenPairingResponse,
-  parsePairingLink,
+  parseProofPairingLink,
   PROMPT_TEXT_MAX_BYTES,
+  type ProofPairingLink,
   QUEUE_MAX,
   QueueSchema,
+  SEAL_OVERHEAD_BYTES,
   SessionPageSchema,
   SessionSummarySchema,
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
 import { appEvent } from "../src/app/log-stream.ts";
-import { type PhoneEventStream, TestPhone } from "./fixtures/test-phone.ts";
+import { type PhoneEventStream, TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
@@ -118,10 +120,10 @@ async function pairedPhone(s: Setup, name = "Phone"): Promise<TestPhone> {
   const answer = await s.door.openPairing();
   const opened = answer.body as OpenPairingResponse;
   const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name, keyKind: "secure-enclave", login: LOGIN, host: ADDRESS_HOST });
-  const link = parsePairingLink(opened.link);
-  expect((await phone.pair(link as NonNullable<typeof link>)).status).toBe(200);
+  expect((await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink)).status).toBe(200);
+  expect((await phone.collect()).json).toEqual({ status: "waiting" });
   expect(s.door.pairings.confirm(opened.id, phone.digits()).ok).toBe(true);
-  expect((await phone.collectToken()).json?.status).toBe("paired");
+  expect((await phone.collect()).json?.status).toBe("paired");
   return phone;
 }
 
@@ -180,10 +182,23 @@ function take(stream: PhoneEventStream, from: number, got: AppEvent[], last: num
   return last;
 }
 
+/** How many bytes the whole events of a stream were on the wire, where each is sealed and on a line of its own. */
+function wireBytes(stream: PhoneEventStream): number {
+  return stream
+    .text()
+    .split("\n\n")
+    .slice(0, -1)
+    .reduce((sum, event) => {
+      const sealed = Buffer.byteLength(`${event}\n\n`) + SEAL_OVERHEAD_BYTES;
+      return sum + "data: \n\n".length + Math.ceil((sealed * 4) / 3);
+    }, 0);
+}
+
 /**
  * A phone that reads a session's stream, cut `rounds` times at a random byte (inside a frame too) and opened
  * again after the last whole event each time, as the phone's ReconnectingStream does; then reads until
- * `done` holds. A refusal for too many streams is waited out, like any other.
+ * `done` holds. A refusal for too many streams is waited out, like any other. The log has to be longer than all the
+ * cuts together, so that each of them comes.
  */
 async function collect(
   phone: TestPhone,
@@ -195,8 +210,7 @@ async function collect(
   let last = 0;
   let cutsInFrames = 0;
   for (let round = 0; ; round += 1) {
-    const cutting = round < options.rounds;
-    const cutAt = cutting ? 1 + Math.floor(next() * (options.maxCut ?? 4000)) : undefined;
+    const cutAt = round < options.rounds ? 1 + Math.floor(next() * (options.maxCut ?? 4000)) : undefined;
     const stream = await phone.openEvents(`/app/v1/sessions/${id}/events?after=${last}`, { cutAt });
     if (stream.status === 429) {
       await Bun.sleep(20);
@@ -205,12 +219,10 @@ async function collect(
     }
     expect(stream.status).toBe(200);
     expect(stream.headers["content-type"]).toBe("text/event-stream; charset=utf-8");
-    if (cutting) {
-      // At the cut, or when there is no more to cut into.
-      await Promise.race([stream.ended, Bun.sleep(400)]);
-      stream.close();
+    if (cutAt !== undefined) {
+      await stream.ended;
       last = take(stream, 0, got, last);
-      if (!stream.text().endsWith("\n\n")) {
+      if (wireBytes(stream) < cutAt) {
         cutsInFrames += 1;
       }
       continue;
@@ -276,6 +288,7 @@ describe("the list, the marks, the pages and the search", () => {
   test("refuses a query it does not know, one twice, and a cursor that is not its own", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
+    const failures = spyOn(s.door.limiter, "record");
     const cursor = (value: unknown) => Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
     for (const target of [
       "/app/v1/sessions?limit=101",
@@ -286,15 +299,21 @@ describe("the list, the marks, the pages and the search", () => {
       `/app/v1/sessions?cursor=${cursor(["2026-01-01T00:00:00.000Z", "not-an-id"])}`,
       `/app/v1/sessions?cursor=${cursor(["2026-01-01T00:00:00.000Z", "' OR 1=1 --"])}`,
       "/app/v1/sessions?archived=1",
-      "/app/v1/sessions?limit=%ZZ",
+      // An escape as the proof wants one, of a byte that is no text.
+      "/app/v1/sessions?limit=%FF",
       "/app/v1/machine?x=1",
-      "/app/v1/search",
     ]) {
       const answer = await phone.send("GET", target);
       expect({ target, status: answer.status, code: answer.json?.error?.code }).toEqual({ target, status: 400, code: "invalid_request" });
     }
+    // The search has its words in its body, and is as strict there.
+    for (const body of [undefined, {}, { q: 3 }, { q: "x", limit: 0 }, { q: "x", sort: "title" }, "q=x"]) {
+      const answer = await phone.send("POST", "/app/v1/search", { body });
+      expect({ body, status: answer.status, code: answer.json?.error?.code }).toEqual({ body, status: 400, code: "invalid_request" });
+    }
     // Still paired: those were not failed authentications.
     expect((await phone.machine()).status).toBe(200);
+    expect(failures).not.toHaveBeenCalled();
   });
 
   test("a question asked on a client that is attached shows the session as waiting, until it is answered", async () => {
@@ -338,30 +357,36 @@ describe("the list, the marks, the pages and the search", () => {
     const record = await s.manager.create({ cwd: s.home });
     for (const target of [
       "/app/v1/sessions/not-an-id/events?before=end",
-      `/app/v1/sessions/${record.id.toUpperCase().replace(/-/g, "%2D")}/events?before=end`,
+      `/app/v1/sessions/${record.id.toUpperCase()}/events?before=end`,
       `/app/v1/sessions/${record.id}%2Fevents?before=end`,
-      `/app/v1/sessions/${record.id}/events/?before=end`,
       `/app/v1/sessions/${Bun.randomUUIDv7()}/events?before=end`,
       `/app/v1/sessions/${Bun.randomUUIDv7()}/events?after=0`,
     ]) {
       const answer = await phone.send("GET", target);
       expect({ target, status: answer.status, code: answer.json?.error?.code }).toEqual({ target, status: 404, code: "not_found" });
     }
-    // A client tidies "//" and ".." away, so these go out as they are written, on a socket of their own.
-    for (const target of [
-      "/app/v1/sessions//events?before=end",
-      "/app/v1/sessions/../events?before=end",
-      `/app/v1/sessions/${record.id}/../${record.id}/events?before=end`,
-      `/app/v1/sessions/./${record.id}/events?before=end`,
-    ]) {
-      const raw = await phone.openRaw(target);
-      await waitFor(() => raw.text().includes("\r\n\r\n"), "an answer");
-      expect({ target, status: raw.text().split("\r\n")[0] }).toEqual({ target, status: "HTTP/1.1 404 Not Found" });
-      raw.close();
+    // No phone signs a target with a second spelling, and none is repaired into the one that was signed: for each of
+    // these the proof is the one of what a tidy reader would make of it.
+    const events = `/app/v1/sessions/${record.id}/events?before=end`;
+    expect((await phone.send("GET", events)).status).toBe(200);
+    for (const [signed, sent] of [
+      [events, `/app/v1/sessions/${record.id.replaceAll("-", "%2D")}/events?before=end`],
+      [events, `/app/v1/sessions/${record.id}/events/?before=end`],
+      [events, `/app/v1/sessions/${record.id}/../${record.id}/events?before=end`],
+      [events, `/app/v1/sessions/./${record.id}/events?before=end`],
+      ["/app/v1/sessions/events?before=end", "/app/v1/sessions//events?before=end"],
+      ["/app/v1/events?before=end", "/app/v1/sessions/../events?before=end"],
+      ["/app/v1/sessions?limit=5", "/app/v1/sessions?limit=%35"],
+      ["/app/v1/sessions?limit=%25ZZ", "/app/v1/sessions?limit=%ZZ"],
+    ] as const) {
+      const request = phone.prepare("GET", signed);
+      const bytes = Buffer.from(request.bytes.toString("latin1").replace(signed, sent), "latin1");
+      const answer = await phone.deliver({ ...request, bytes }, { unsigned: true });
+      expect({ sent, status: answer.status, code: answer.json?.error?.code }).toEqual({ sent, status: 401, code: "unauthorized" });
     }
-    // And without a token the same routes say nothing about sessions either.
-    const stranger = await phone.send("GET", `/app/v1/sessions/${record.id}/events?before=end`, { auth: false });
-    expect(stranger.status).toBe(401);
+    // And without a proof the same routes say nothing about sessions either.
+    const stranger = await phone.send("GET", events, { auth: false });
+    expect([stranger.status, stranger.json]).toEqual([401, { error: { code: "unauthorized", message: expect.any(String) } }]);
   });
 
   test("pins, archives and names a session without moving its activity; the machine stream hears of it", async () => {
@@ -444,13 +469,15 @@ describe("the list, the marks, the pages and the search", () => {
     await s.manager.prompt(said.id, text(said.id, "tell me about animals"));
     const named = await s.manager.create({ cwd: s.home });
     s.manager.setTitle(named.id, "Zebra stripes");
-    const answer = await phone.send("GET", `/app/v1/search?q=${encodeURIComponent("zebra")}&limit=10`);
+    const search = (body: unknown) => phone.send("POST", "/app/v1/search", { body });
+    const answer = await search({ q: "zebra", limit: 10 });
     expect(answer.status).toBe(200);
     expect(answer.json.hits).toEqual([
       expect.objectContaining({ sessionId: named.id, kind: "title", title: "Zebra stripes", snippet: "«Zebra» stripes" }),
       expect.objectContaining({ sessionId: said.id, kind: "agent", title: "tell me about animals", snippet: "The «zebra» crossing" }),
     ]);
-    expect((await phone.send("GET", "/app/v1/search?q=")).json).toEqual({ hits: [] });
+    expect((await search({ q: "zebra", limit: 1 })).json.hits).toEqual(answer.json.hits.slice(0, 1));
+    expect((await search({ q: "" })).json).toEqual({ hits: [] });
   });
 });
 
@@ -469,7 +496,7 @@ describe("the stream of a log", () => {
     await turn;
     expect(got).toEqual(storedLog(s, record.id));
     expect(got.length).toBeGreaterThan(6000);
-    // Most cuts fell inside a frame, which is what the phone's parser has to survive.
+    // Most cuts fell inside a frame, of which the phone then uses nothing.
     expect(cutsInFrames).toBeGreaterThan(25);
   }, 120_000);
 
@@ -559,9 +586,8 @@ describe("the stream of a log", () => {
     const s = setup();
     const phone = await pairedPhone(s);
     const record = await s.manager.create({ cwd: s.home });
-    const stream = await phone.openRaw(`/app/v1/sessions/${record.id}/events?after=0`);
-    await waitFor(() => stream.text().includes("event: live"), "the mark");
-    const last = s.store.newestSeq(record.id);
+    const stream = await phone.openEvents(`/app/v1/sessions/${record.id}/events?after=0`);
+    await waitFor(() => stream.events.some((event) => event.name === "live"), "the mark");
     stream.pause();
     s.script.next = longReply(800, { every: 50, pauseMs: 1, word: (index) => `${index} ${"x".repeat(8 * 1024)}\n` });
     await s.manager.prompt(record.id, text(record.id, "a lot of text"));
@@ -569,7 +595,9 @@ describe("the stream of a log", () => {
     // A socket that does not read does not hear of the end either; once it reads, it finds the connection gone.
     stream.resume();
     await stream.ended;
-    const had = storedLog(s, record.id).filter((event) => event.seq <= last);
+    const had: AppEvent[] = [];
+    const last = take(stream, 0, had, 0);
+    expect(last).toBeLessThan(s.store.newestSeq(record.id));
     const { got: rest } = await collectFrom(phone, record.id, last, (events) => events.at(-1)?.kind === "turn_ended");
     expect([...had, ...rest]).toEqual(storedLog(s, record.id));
   }, 60_000);
@@ -614,9 +642,9 @@ describe("the stream of a log", () => {
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${index} ${"y".repeat(16 * 1024)}` } },
       });
     }
-    // A socket of its own that reads nothing while 50 events come live behind 5 MB of backlog.
-    const raw = await phone.openRaw(`/app/v1/sessions/${record.id}/events?after=0`);
-    raw.pause();
+    // It reads nothing while 50 events come live behind 5 MB of backlog.
+    const stream = await phone.openEvents(`/app/v1/sessions/${record.id}/events?after=0`);
+    stream.pause();
     for (let index = 0; index < 50; index += 1) {
       s.manager.appendEvent(record.id, "update", {
         sessionId: record.id,
@@ -624,11 +652,11 @@ describe("the stream of a log", () => {
       });
       await Bun.sleep(1);
     }
-    raw.resume();
-    await waitFor(() => raw.text().includes("live 49"), "the backlog and the live events", 30_000);
-    const ids = [...raw.text().matchAll(/\nid: (\d+)\n/g)].map((match) => Number(match[1]));
+    stream.resume();
+    await waitFor(() => stream.text().includes("live 49"), "the backlog and the live events", 30_000);
+    const ids = stream.events.filter((event) => event.name === "event").map((event) => Number(event.id));
     expect(ids).toEqual(storedLog(s, record.id).map((event) => event.seq));
-    raw.close();
+    stream.close();
   });
 
   test("a closed session's stream ends with its closed event, and stays until the phone leaves", async () => {
