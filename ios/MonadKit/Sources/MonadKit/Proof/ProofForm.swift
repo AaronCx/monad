@@ -59,6 +59,9 @@ enum ProofForm {
 
     // MARK: Addresses
 
+    /// Tailscale Funnel, the public internet, can use these.
+    private static let funnelPorts: Set<Int> = [443, 8443, 10000]
+
     static func isAddress(_ text: String) -> Bool { host(of: text) != nil }
 
     /// Only Tailscale gives such a name out, so whoever changes a link needs more than some server on the internet.
@@ -80,7 +83,7 @@ enum ProofForm {
         guard (1...5).contains(bytes.count), bytes.allSatisfy(isDigit), bytes.first != UInt8(ascii: "0"),
             let port = Int(String(decoding: bytes, as: UTF8.self))
         else { return false }
-        return port <= 65_535 && !MachineAddress.funnelPorts.contains(port)
+        return port <= 65_535 && !funnelPorts.contains(port)
     }
 
     private static func isLabel(_ bytes: Substring.UTF8View) -> Bool {

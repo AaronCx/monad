@@ -6,8 +6,7 @@ import Testing
 
 @Suite @MainActor struct MixedTranscriptTests {
     private func client(_ responses: Counter) throws -> MachineClient {
-        let credentials = Credentials(machineId: "machine", address: "https://host.example.ts.net:7332", deviceId: "phone", token: "fixture")
-        return try #require(MachineClient(credentials, key: SoftwareKey(), transport: responses))
+        try #require(MachineClient(responses.credentials, key: SoftwareKey(), transport: responses))
     }
 
     private static let running = #"{"session":{"id":"s","status":"running","activePrompt":9},"events":[{"seq":9,"ts":"","kind":"prompt","payload":{}}],"before":9}"#
@@ -118,7 +117,7 @@ import Testing
     @Test func aLockedPhoneStopsTheReader() async throws {
         let responses = Counter((200, Self.running), (200, Self.finished))
         let known = responses.credentials
-        let key = LockedKey(try SoftwareRequestKey(handle: try #require(known.proof).requestKey))
+        let key = LockedKey(try SoftwareRequestKey(handle: known.proof.requestKey))
         let client = try #require(MachineClient(known, key: SoftwareKey(), requestKey: key, transport: responses))
         let clock = ManualClock()
         var (screen, failures): (MixedTranscript, [MachineFailure]) = (MixedTranscript(), [])
@@ -160,9 +159,9 @@ import Testing
         }
     }
 
-    @Test func unpairedAndForeignPagesStopTheReader() async throws {
+    @Test func aRemovalAndForeignPagesStopTheReader() async throws {
         for (code, body) in [
-            (401, #"{"error":{"code":"unauthorized","message":"Revoked"}}"#),
+            (401, #"{"error":{"code":"device_revoked","message":"Revoked"}}"#),
             (200, Self.finished.replacingOccurrences(of: #""id":"s""#, with: #""id":"other""#)),
             (200, Self.finished.replacingOccurrences(of: #""events":"#, with: #""nextAfter":99,"events":"#)),
         ] {
@@ -173,8 +172,24 @@ import Testing
                 problem = failure
             }
             #expect(problem != nil)
-            #expect((problem == .unpaired) == (code == 401))
+            #expect((problem == .removed) == (code == 401))
             #expect(responses.requests.count == 1)
         }
+    }
+
+    /// It is not the computer that says so, and the computer can be back at its address at any moment.
+    @Test func aPageOfSomebodyElseDoesNotStopTheReader() async throws {
+        let responses = Counter((401, "<html>"), (200, Self.finished))
+        let client = try client(responses)
+        let clock = ManualClock()
+        let read = Task { () -> [MachineFailure?] in
+            var said: [MachineFailure?] = []
+            await MixedTranscript().follow(in: "s", using: client, clock: clock) { _, failure in said.append(failure) }
+            return said
+        }
+        defer { read.cancel() }
+        try await eventually("the pause") { @Sendable in responses.requests.count == 1 && clock.sleeping == 1 }
+        clock.advance(by: .seconds(2))
+        #expect(await read.value == [.stranger(status: 401), nil])
     }
 }

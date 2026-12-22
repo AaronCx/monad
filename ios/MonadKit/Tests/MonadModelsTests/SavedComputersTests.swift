@@ -33,7 +33,7 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
 /// name only when it is asked.
 @MainActor @Suite struct SavedComputersTests {
     private func door(of machine: FakeMachine, in app: AppModel) throws -> String {
-        try #require(try app.savedComputer(machine.id)?.credentials.proof?.door)
+        try #require(try app.savedComputer(machine.id)).credentials.proof.door
     }
 
     @Test func aNewDoorIsKept() async throws {
@@ -51,6 +51,23 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         try await eventually("online") { again.machines.first?.reach == .online }
         #expect(try door(of: studio, in: again) == known)
         await again.end()
+    }
+
+    /// The app before this one had a token for each computer, and no computer takes one any more. They have to be paired again, and
+    /// nothing may stand in the way of that.
+    @Test func aListWithTokensIsPutAside() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let secrets = FakeSecrets()
+        let old = Data(
+            #"[{"credentials":{"machineId":"\#(studio.id)","address":"\#(studio.address)","deviceId":"d","token":"t"},"name":"Studio","key":"AAAA"}]"#.utf8)
+        try secrets.write(old, as: "computers")
+        let app = AppModel(environment([studio], secrets: secrets))
+        await app.load()
+        #expect(app.isLoaded && app.machines.isEmpty && app.problem == nil)
+        #expect(try secrets.read("computers.unreadable") == old && secrets.read("computers") == nil)
+        try await app.add(studio.device(named: "Duo", key: SoftwareKey()), name: studio.name, key: SoftwareKey())
+        #expect(app.machines.map(\.id) == [studio.id])
+        await app.end()
     }
 
     /// Read, `await` and write would lose one of the two.
@@ -114,8 +131,8 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         let now = try #require(try app.savedComputer(studio.id)).credentials
         app.remember(door: "AAAAAAAAAAAAAAAAAAAAAA", name: "Other", of: now)
         let saved = try #require(try app.savedComputer(studio.id))
-        #expect(saved.credentials.proof?.door == "AAAAAAAAAAAAAAAAAAAAAA" && saved.name == "Other")
-        #expect(saved.credentials.deviceId == now.deviceId && saved.credentials.proof?.requestKey == now.proof?.requestKey)
+        #expect(saved.credentials.proof.door == "AAAAAAAAAAAAAAAAAAAAAA" && saved.name == "Other")
+        #expect(saved.credentials.deviceId == now.deviceId && saved.credentials.proof.requestKey == now.proof.requestKey)
         #expect(saved.key == second.rawRepresentation)
         await app.end()
     }

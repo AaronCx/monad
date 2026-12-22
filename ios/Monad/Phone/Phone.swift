@@ -15,7 +15,7 @@ extension AppEnvironment {
                 // A test's monadd listens on this device.
                 if let port = NetworkTransport.loopbackPort() { return NetworkTransport(loopbackPort: port) }
                 #endif
-                return NetworkTransport(checksHead: true)
+                return NetworkTransport()
             },
             newKey: {
                 #if DEBUG && targetEnvironment(simulator)

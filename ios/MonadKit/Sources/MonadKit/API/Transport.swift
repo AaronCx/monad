@@ -8,14 +8,11 @@ public protocol Transport: Sendable {
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>)
 }
 
-/// Requests over the network. Nothing of them is written to the phone, and no redirect is followed: the token would go
-/// along to wherever it points.
+/// Requests over the network. Nothing of them is written to the phone, and no redirect is followed: monadd has none. Before anything of a
+/// body is read, its head has to look like one of monadd's.
 public final class NetworkTransport: Transport {
     /// No answer of monadd is larger.
     public let largestAnswer: Int
-    /// Whether an answer has to look like one of monadd's before anything of its body is read. Off until the app speaks the proof
-    /// on both sides.
-    private let checksHead: Bool
     /// Where it connects to in the place of the request's own address. Only in a Debug build.
     private let otherAddress: String?
     private let requests: Requests
@@ -23,15 +20,16 @@ public final class NetworkTransport: Transport {
     /// what really goes out.
     let session: URLSession
 
-    public convenience init(largestAnswer: Int? = nil, checksHead: Bool = false) {
-        self.init(largestAnswer: largestAnswer, checksHead: checksHead, otherAddress: nil)
-    }
+    public convenience init() { self.init(largestAnswer: ProofLimit.sealedAnswer) }
+
+    /// Only a test has another limit.
+    convenience init(largestAnswer: Int) { self.init(largestAnswer: largestAnswer, otherAddress: nil) }
 
     #if DEBUG
     /// For a monadd in test mode, which listens on this device and has no Tailscale in front of it. Only the connection goes there:
     /// what is signed and sealed has the address of the link, as everywhere.
     public convenience init(loopbackPort: UInt16) {
-        self.init(largestAnswer: nil, checksHead: true, otherAddress: "http://127.0.0.1:\(loopbackPort)")
+        self.init(largestAnswer: ProofLimit.sealedAnswer, otherAddress: "http://127.0.0.1:\(loopbackPort)")
     }
 
     /// The port that a test gives the app when it launches it.
@@ -40,11 +38,10 @@ public final class NetworkTransport: Transport {
     }
     #endif
 
-    private init(largestAnswer: Int?, checksHead: Bool, otherAddress: String?) {
-        self.largestAnswer = largestAnswer ?? (checksHead ? ProofLimit.sealedAnswer : 64 << 20)
-        self.checksHead = checksHead
+    private init(largestAnswer: Int, otherAddress: String?) {
+        self.largestAnswer = largestAnswer
         self.otherAddress = otherAddress
-        requests = Requests(largestAnswer: self.largestAnswer, checksHead: checksHead)
+        requests = Requests(largestAnswer: largestAnswer)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
@@ -67,21 +64,8 @@ public final class NetworkTransport: Transport {
         let (head, reader) = try await begin(request, body)
         var data = Data()
         while let chunk = try await reader.next() { data.append(chunk) }
-        guard checksHead else { return try Self.finish(data, from: head) }
         // Also a call that was cancelled hears what a whole answer says: it can be that the computer removed this phone.
         guard body.isWhole else { throw CancellationError() }
-        return (data, head)
-    }
-
-    static func finish(_ data: Data, from head: HTTPURLResponse) throws -> (Data, HTTPURLResponse) {
-        // A cancelled stream just ends. Never publish its results, but a complete pairing refusal
-        // already received still belongs to the pairing that made the request.
-        if Task.isCancelled {
-            guard head.statusCode == 401,
-                head.expectedContentLength < 0 || head.expectedContentLength == data.count,
-                MachineFailure.refusal(head.statusCode, data) == .unpaired
-            else { throw CancellationError() }
-        }
         return (data, head)
     }
 
@@ -95,7 +79,7 @@ public final class NetworkTransport: Transport {
         do {
             while let part = try await reader.next() { parts.yield(part) }
             // As in `send`, nobody takes a part for all of it.
-            parts.finish(throwing: checksHead && !body.isWhole ? CancellationError() : nil)
+            parts.finish(throwing: body.isWhole ? nil : CancellationError())
         } catch {
             parts.finish(throwing: error)
         }
@@ -105,11 +89,9 @@ public final class NetworkTransport: Transport {
     /// The request as it goes out, with the time that it may be silent. `ReconnectingStream` is stricter with a stream.
     func prepared(_ request: URLRequest, isStream: Bool) -> URLRequest {
         var request = request
-        if checksHead {
-            // monadd gives a body 30 seconds to come before it looks at the request.
-            let bodyTime: TimeInterval = request.httpBody?.isEmpty ?? true ? 0 : 30
-            request.timeoutInterval = isStream ? 60 : 20 + bodyTime
-        }
+        // monadd gives a body 30 seconds to come before it looks at the request.
+        let bodyTime: TimeInterval = request.httpBody?.isEmpty ?? true ? 0 : 30
+        request.timeoutInterval = isStream ? 60 : 20 + bodyTime
         if let otherAddress {
             // Behind the address nothing may change, not even its spelling, or the proof does not fit.
             let parts = request.url?.absoluteString.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false) ?? []
@@ -273,9 +255,8 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
     private var openings: [Int: Opening] = [:]
     private var isClosed = false
     private let largestAnswer: Int
-    private let checksHead: Bool
 
-    init(largestAnswer: Int, checksHead: Bool) { (self.largestAnswer, self.checksHead) = (largestAnswer, checksHead) }
+    init(largestAnswer: Int) { self.largestAnswer = largestAnswer }
 
     func close(_ session: URLSession) {
         lock.withLock { isClosed = true }
@@ -312,18 +293,14 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
             opening?.body.end(.failed(URLError(.badServerResponse)))
             return .cancel
         }
-        if checksHead {
-            switch AnswerHead(http, toStream: opening.body.isStream, largest: largestAnswer) {
-            case .answer: opening.body.becomesAnswer(upTo: largestAnswer, length: Int(http.expectedContentLength))
-            case .stream: break
-            case .no:
-                // Its status goes on, and its words do not.
-                opening.body.end(.whole)
-                head.resume(returning: http)
-                return .cancel
-            }
-        } else if http.statusCode != 200 {
-            opening.body.becomesAnswer(upTo: largestAnswer, length: -1)
+        switch AnswerHead(http, toStream: opening.body.isStream, largest: largestAnswer) {
+        case .answer: opening.body.becomesAnswer(upTo: largestAnswer, length: Int(http.expectedContentLength))
+        case .stream: break
+        case .no:
+            // Its status goes on, and its words do not.
+            opening.body.end(.whole)
+            head.resume(returning: http)
+            return .cancel
         }
         head.resume(returning: http)
         return .allow

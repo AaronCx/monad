@@ -1,7 +1,7 @@
 import Foundation
 
 /// The phone's copy of one machine's sessions, for reading without a connection. It can always be thrown away: the log on
-/// the machine is the original. It holds no key and no token. One file per machine, so that forgetting one is deleting it.
+/// the machine is the original. It holds no key. One file per machine, so that forgetting one is deleting it.
 ///
 /// An open conversation is in memory first. When the disk does not take it, because it is full or the phone is locked, it
 /// goes on from there.

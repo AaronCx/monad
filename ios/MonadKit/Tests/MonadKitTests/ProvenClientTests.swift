@@ -87,7 +87,8 @@ private final class CountedKey: DeviceKey {
             session = await machine.tell("a", mode: mode)
             between = Between(machine)
             var credentials = await machine.device(named: "Duo", key: key)
-            if let door, let proof = credentials.proof {
+            if let door {
+                let proof = credentials.proof
                 credentials = Credentials(
                     machineId: credentials.machineId, address: credentials.address, deviceId: credentials.deviceId,
                     proof: .init(signKey: proof.signKey, agreeKey: proof.agreeKey, door: door, requestKey: proof.requestKey))
@@ -284,7 +285,7 @@ private final class CountedKey: DeviceKey {
         } catch { #expect(error.isDoubt) }
         #expect(phone.between.targets == [path])
         await phone.machine.sayTwice("POST /sessions/*/cancel")
-        #expect(try await phone.client.cancel(phone.session, turn: 7)?.id == phone.session)
+        #expect(try await phone.client.cancel(phone.session, turn: 7).id == phone.session)
         #expect(phone.between.targets == [path, path, path])
         // The computer counts them. That says nothing of the first one, when it was the second that was one too many.
         await phone.machine.sayTwice("POST /sessions/*/cancel")
@@ -484,7 +485,5 @@ private final class CountedKey: DeviceKey {
         await #expect(throws: failure) { try await client.search("x") }
         await #expect(throws: failure) { for try await _ in try await client.openMachineStream() {} }
         #expect(phone.between.targets.isEmpty)
-        // Without a key there is no client that could fall back to anything.
-        #expect(MachineClient(credentials, key: phone.key, requestKey: nil, transport: phone.between) == nil)
     }
 }

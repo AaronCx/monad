@@ -608,7 +608,7 @@ extension PairingParts {
             let address = "https://\(host):\(["1", "80", "443", "7443", "65535"].randomElement(using: &dice)!)"
             if ProofForm.isAddress(address) {
                 addresses += 1
-                #expect(URL(string: address)?.absoluteString == address && MachineAddress(address)?.url.absoluteString == address)
+                #expect(URL(string: address)?.absoluteString == address)
             }
             let target = "/" + join(1 + turn % 9, ["a", "Z", "9", ".", "/", "~", "?", "&", "=", "%2F", "%2E", "%2e", "%5B", "%", "[", ";", "+"])
             guard ProofForm.isTarget(target) else { continue }
@@ -1127,8 +1127,10 @@ extension StreamSealer {
             #expect(ProofLink(text.replacing("&p=", with: more + "&p=")) == nil, "\(more.debugDescription)")
         }
         #expect(ProofLink("") == nil && ProofLink(ProofLink.prefix) == nil && ProofLink(ProofLink.prefix + "&&&&&") == nil)
-        // The link of today and this one are not taken for each other.
-        #expect(PairingLink(text) == nil && ProofLink(PairingLinkTests.good) == nil)
+        // That of an older monadd.
+        let old = "monad-pair://v1?u=https%3A%2F%2Fmac.example.ts.net%3A7332&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d"
+            + "&s=AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b"
+        #expect(ProofLink(old) == nil)
     }
 
     /// Whoever changes a link needs no more than some server on the internet otherwise. The tests are a Debug build, so they ask for

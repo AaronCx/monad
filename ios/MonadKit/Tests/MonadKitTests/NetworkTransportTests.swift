@@ -104,25 +104,6 @@ private let headers = [
 private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
 
 @Suite struct NetworkTransportTests {
-    @Test func cancellationPreservesOnlyACompletePairingRefusal() async throws {
-        let refusal = Data(#"{"error":{"code":"unauthorized","message":"Fixture"}}"#.utf8)
-        let other = Data(#"{"error":{"code":"signature_invalid","message":"Fixture"}}"#.utf8)
-        func cancelled(_ data: Data, _ status: Int, length: Int? = nil) async throws -> Data {
-            let url = URL(string: "https://example.invalid/")!
-            let head = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
-                headerFields: ["Content-Length": String(length ?? data.count)])!
-            return try await Task {
-                withUnsafeCurrentTask { $0?.cancel() }
-                return try NetworkTransport.finish(data, from: head).0
-            }.value
-        }
-        #expect(try await cancelled(refusal, 401) == refusal)
-        await #expect(throws: CancellationError.self) { try await cancelled(refusal, 200) }
-        await #expect(throws: CancellationError.self) { try await cancelled(other, 401) }
-        await #expect(throws: CancellationError.self) { try await cancelled(refusal, 401, length: refusal.count + 1) }
-        await #expect(throws: CancellationError.self) { try await cancelled(refusal.dropLast(), 401) }
-    }
-
     @Test(.timeLimit(.minutes(1))) func aStreamArrivesAsItIsWrittenAndEndsWithItsReader() async throws {
         let server = try Server { _, connection in
             send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: one\n\n", connection)
@@ -153,14 +134,13 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         transport.close()
     }
 
-    @Test(.timeLimit(.minutes(1))) func noRedirectIsFollowedWithTheToken() async throws {
+    @Test(.timeLimit(.minutes(1))) func noRedirectIsFollowed() async throws {
         let server = try Server { path, connection in
             send(path == "/other" ? "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" : "HTTP/1.1 307 Temporary Redirect\r\nLocation: /other\r\nContent-Length: 0\r\n\r\n", connection)
         }
         defer { server.stop() }
         let base = try await server.start()
-        var request = URLRequest(url: base.appending(path: "first"))
-        request.setValue("Bearer t", forHTTPHeaderField: "Authorization")
+        let request = URLRequest(url: base.appending(path: "first"))
         let transport = NetworkTransport()
         #expect(try await transport.send(request).1.statusCode == 307)
         #expect(try await transport.open(request).0.statusCode == 307)
@@ -170,7 +150,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
     }
 
     @Test(.timeLimit(.minutes(1))) func afterItWasClosedEverythingFails() async throws {
-        let server = try Server { _, connection in send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", connection) }
+        let server = try Server { _, connection in send("HTTP/1.1 200 OK\r\n\(signed)Content-Length: 2\r\n\r\nhi", connection) }
         defer { server.stop() }
         let request = URLRequest(url: try await server.start())
         let transport = NetworkTransport()
@@ -192,7 +172,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
 
     @Test(.timeLimit(.minutes(1))) func anAnswerWithoutEndIsCut() async throws {
         let server = try Server { path, connection in
-            send("HTTP/1.1 \(path == "/no" ? "500 No" : "200 OK")\r\nContent-Type: text/plain\r\n\r\n", connection)
+            send("HTTP/1.1 \(path == "/no" ? "500 No" : "200 OK")\r\n\(signed)Content-Type: text/plain\r\n\r\n", connection)
             @Sendable func more() {
                 connection.send(content: Data(count: 100_000), completion: .contentProcessed { if $0 == nil { more() } })
             }
@@ -203,9 +183,10 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         let transport = NetworkTransport(largestAnswer: 1 << 20)
         await #expect(throws: URLError(.dataLengthExceedsMaximum)) { try await transport.send(URLRequest(url: base)) }
         for await _ in server.closings { break }
-        let client = try #require(
-            MachineClient(Credentials(machineId: "m", address: String(base.absoluteString), deviceId: "d", token: "t"), key: SoftwareKey(), transport: transport))
-        await #expect(throws: MachineFailure.self) { try await client.openMachineStream() }
+        // Also in the place of a stream that a client asks for.
+        let port = try #require(base.port.flatMap(UInt16.init))
+        let client = try #require(MachineClient(Counter().credentials, key: SoftwareKey(), transport: NetworkTransport(loopbackPort: port)))
+        await #expect(throws: MachineFailure.self) { for try await _ in try await client.openMachineStream() {} }
         for await _ in server.closings { break }
         // A refusal in the place of a stream is read whole too.
         let (head, body) = try await transport.open(URLRequest(url: base.appending(path: "no")))
@@ -328,13 +309,13 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func anAnswerWithoutTheThreeHeadersIsNotRead(asStream: Bool) async throws {
         let poured = Poured()
         let server = try Server { path, connection in
-            // A page of somebody else, a wrong token of the old kind, and Tailscale with nobody behind it.
+            // A page of somebody else, a refusal without a proof, and Tailscale with nobody behind it.
             send("HTTP/1.1 \(path.dropFirst()) Something\r\nContent-Type: application/json\r\n\r\n{", connection)
             poured.pour(64 << 20, connection)
         }
         defer { server.stop() }
         let base = try await server.start()
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         for status in asStream ? [401, 404, 502] : [200, 401, 502] {
             let before = poured.count
             let url = base.appending(path: "\(status)")
@@ -362,7 +343,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let base = try await server.start()
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         #expect(try await ask(transport, base, asStream: asStream) == (Data("hello".utf8), 200))
         for name in headers.keys {
             #expect(try await ask(transport, base.appending(path: name), asStream: asStream) == (Data(), 200))
@@ -380,7 +361,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let base = try await server.start()
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         for path in ["signed", "stream"] {
             #expect(try await ask(transport, base.appending(path: path), asStream: asStream) == (Data(), 200))
         }
@@ -394,7 +375,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let first = try await server.start().appending(path: "first")
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         #expect(try await ask(transport, first, asStream: asStream) == (Data(), 307))
         #expect(server.requests.count == 1)
         transport.close()
@@ -411,7 +392,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let base = try await server.start()
-        let transport = NetworkTransport(largestAnswer: most, checksHead: true)
+        let transport = NetworkTransport(largestAnswer: most)
         for path in ["length", "none"] {
             #expect(try await ask(transport, base.appending(path: "\(path)/\(most)"), asStream: asStream) == (Data(count: most), 200))
         }
@@ -421,8 +402,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
             try await ask(transport, base.appending(path: "none/\(most + 1)"), asStream: asStream)
         }
         transport.close()
-        #expect(NetworkTransport(checksHead: true).largestAnswer == 33_554_448)
-        #expect(NetworkTransport().largestAnswer == 64 << 20)
+        #expect(NetworkTransport().largestAnswer == 33_554_448)
     }
 
     /// What a stream begins with is for its reader to look at.
@@ -432,7 +412,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let url = try await server.start()
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         let (head, body) = try await transport.open(URLRequest(url: url))
         #expect(head.statusCode == 200)
         for try await chunk in body {
@@ -454,7 +434,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let url = try await server.start()
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         await #expect(throws: URLError(.badServerResponse)) { try await ask(transport, url, asStream: asStream) }
         transport.close()
     }
@@ -475,7 +455,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
             try await transport.send(URLRequest(url: url.appending(path: path))).1.statusCode
         }
         #expect(try await ask("before", at: url) == 401)
-        // `MachineAddress` takes no address with a password. Without one here there would be nothing to keep.
+        // A client takes no address with a password. Without one here there would be nothing to keep.
         var address = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
         (address.user, address.password) = ("somebody", "secret")
         #expect(try await ask("known", at: try #require(address.url)) == 200)
@@ -495,8 +475,8 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let request = URLRequest(url: try await server.start())
-        for checksHead in [false, true] {
-            let transport = NetworkTransport(checksHead: checksHead)
+        for _ in 0..<2 {
+            let transport = NetworkTransport()
             let before = server.requests.count
             var answers: [String] = []
             for _ in 0..<3 { answers.append(String(decoding: try await transport.send(request).0, as: UTF8.self)) }
@@ -509,28 +489,23 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
 
     @Test func howLongItWaitsGoesByTheBody() {
         var request = URLRequest(url: URL(string: "https://monad.example:7443/app/v1/projects")!, timeoutInterval: 7)
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         #expect(transport.prepared(request, isStream: false).timeoutInterval == 20)
         #expect(transport.prepared(request, isStream: true).timeoutInterval == 60)
-        // The app says it itself until it asks for the head.
-        #expect(NetworkTransport().prepared(request, isStream: false).timeoutInterval == 7)
         request.httpBody = Data()
         #expect(transport.prepared(request, isStream: false).timeoutInterval == 20)
         request.httpBody = Data("{}".utf8)
         // monadd gives a body 30 seconds.
         #expect(transport.prepared(request, isStream: false).timeoutInterval == 50)
-        #expect(NetworkTransport().prepared(request, isStream: false).timeoutInterval == 7)
-        for transport in [transport, NetworkTransport()] {
-            let prepared = transport.prepared(request, isStream: false)
-            #expect(prepared.url == request.url && prepared.httpBody == request.httpBody)
-        }
+        let prepared = transport.prepared(request, isStream: false)
+        #expect(prepared.url == request.url && prepared.httpBody == request.httpBody)
     }
 
     @Test(.timeLimit(.minutes(1))) func everyRequestGoesOutWithItsTime() async throws {
         let server = try Server { _, _ in }
         defer { server.stop() }
         let url = try await server.start()
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         let call = Task { _ = try? await transport.send(URLRequest(url: url.appending(path: "call"))) }
         let withBody = Task {
             var request = URLRequest(url: url.appending(path: "body"))
@@ -594,7 +569,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let base = try await server.start()
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         func ask(_ said: String, leavingAfter wait: Int) async throws -> Data {
             var request = URLRequest(url: base.appending(path: said))
             request.httpMethod = "POST"
@@ -625,7 +600,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let base = try await server.start()
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         #expect(try await ask(transport, base.appending(path: "sealed"), asStream: asStream) == (Data("sealed".utf8), status))
         for part in ["seale", "s", ""] {
             let error = await #expect(throws: URLError.self) { try await ask(transport, base.appending(path: part), asStream: asStream) }
@@ -644,7 +619,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let url = try await server.start()
-        let transport = NetworkTransport(checksHead: true)
+        let transport = NetworkTransport()
         #expect(try await ask(transport, url, asStream: asStream).0 == Data("halfhalf".utf8))
         var dice = Dice(state: 11)
         for _ in 0..<200 {
@@ -661,7 +636,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
     }
 
     /// Whoever asked for a stream leaves when its refusal is there, and before he has read it.
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aRefusalOfAStreamCountsWhenItsReaderLeaves(checksHead: Bool) async throws {
+    @Test(.timeLimit(.minutes(1))) func aRefusalOfAStreamCountsWhenItsReaderLeaves() async throws {
         let refusal = Data(#"{"error":{"code":"unauthorized","message":"Fixture"}}"#.utf8)
         let server = try Server { _, connection in
             send("HTTP/1.1 401 No\r\n\(signed)Content-Type: application/json\r\nContent-Length: \(refusal.count)\r\n\r\n", connection)
@@ -669,7 +644,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
         defer { server.stop() }
         let request = URLRequest(url: try await server.start())
-        let transport = NetworkTransport(checksHead: checksHead)
+        let transport = NetworkTransport()
         // On a busy machine it needs longer until all of it is there.
         var heard = Data()
         for wait in [10, 100, 1000, 5000] where heard.isEmpty {

@@ -123,7 +123,7 @@ import Testing
         let otherID = try await client.startMixedSession()
 
         // By hand, because the client never asks for the wrong thing.
-        let proof = try #require(credentials.proof)
+        let proof = credentials.proof
         let identity = ProofIdentity(await machine.door.known, .device(credentials.deviceId), requestKey: try SoftwareRequestKey(handle: proof.requestKey))
         let line = ProvenLine(identity: identity, transport: machine)
         func ask(_ path: String, body: Data? = nil, approval: Approval? = nil) async throws -> ProvenLine.Proven {

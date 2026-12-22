@@ -20,7 +20,7 @@ public final class FakeSecrets: SecretStore, @unchecked Sendable {
 extension MachineClient {
     /// For a phone of `FakeMachine.device`, whose request key is in software.
     public init?(_ credentials: Credentials, key: any DeviceKey, transport: any Transport) {
-        let requestKey = credentials.proof.flatMap { try? SoftwareRequestKey(handle: $0.requestKey) }
+        guard let requestKey = try? SoftwareRequestKey(handle: credentials.proof.requestKey) else { return nil }
         self.init(credentials, key: key, requestKey: requestKey, transport: transport)
     }
 }

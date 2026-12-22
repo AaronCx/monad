@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import MonadKit
@@ -364,12 +365,24 @@ private actor Machine: SessionSource {
             }
             open = out
         }
-        return .unproven(stream)
+        return .proven(stream)
     }
 
     func add(_ event: LogEvent) {
         log.append(event)
         open?.yield(frames(after: event.seq - 1))
+    }
+}
+
+extension AsyncThrowingStream where Element == StreamPart, Failure == any Error {
+    /// The computer has shown who it is, and these are its events, whole or cut anywhere. The seal is not what is tested here.
+    static func proven(_ chunks: AsyncThrowingStream<Data, any Error>) -> Self {
+        let hasBegun = Mutex(false)
+        return Self {
+            if !hasBegun.withLock({ exchange(&$0, with: true) }) { return .proven }
+            var reader = chunks.makeAsyncIterator()
+            return try await reader.next().map(StreamPart.event)
+        }
     }
 }
 
@@ -470,7 +483,7 @@ private actor Machine: SessionSource {
                 open += 1
                 let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
                 out.onTermination = { _ in Task { await self.close() } }
-                return .unproven(stream)
+                return .proven(stream)
             }
             private func close() { open -= 1 }
         }
@@ -508,7 +521,7 @@ private actor Machine: SessionSource {
                 let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
                 let ask = #"{"seq":4,"ts":"","kind":"permission_requested","payload":{"toolCall":{"toolCallId":"t","title":"cut \ud83d"},"options":[]}}"#
                 out.yield(Data("id: 4\ndata: \(ask)\n\nid: 5\ndata: {\n\nid: 6\ndata: \(#"{"seq":6,"ts":"","kind":"prompt","payload":{}}"#)\n\n".utf8))
-                return .unproven(stream)
+                return .proven(stream)
             }
         }
         let store = try MachineStore()
@@ -560,7 +573,7 @@ private actor Machine: SessionSource {
                 open += 1
                 let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
                 out.onTermination = { _ in Task { await self.close() } }
-                return .unproven(stream)
+                return .proven(stream)
             }
             private func close() { open -= 1 }
         }

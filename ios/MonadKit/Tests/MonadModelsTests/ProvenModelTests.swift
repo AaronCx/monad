@@ -94,7 +94,7 @@ private struct ConfirmedKey: DeviceKey {
 
     /// The conversation is open, and what is in it is on the screen. "first" waits for an answer, and everything else is over at once.
     private func screen(
-        mode: SessionSummary.Mode = .interactive, turns: [(String, [FakeMachine.Step])] = [], lock: PhoneLock = PhoneLock(), hasToken: Bool = false,
+        mode: SessionSummary.Mode = .interactive, turns: [(String, [FakeMachine.Step])] = [], lock: PhoneLock = PhoneLock(),
         patience: Duration = .milliseconds(20), meanwhile: Meanwhile? = nil, others: Int = 0
     ) async throws -> Screen {
         let studio = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
@@ -107,7 +107,7 @@ private struct ConfirmedKey: DeviceKey {
         let app = AppModel(services)
         let key = SoftwareKey()
         await app.load()
-        try await app.add(hasToken ? studio.tokenDevice(named: "Duo", key: key) : studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
         await app.becomeActive()
         let machine = app.machines[0]
         try await eventually("online") { machine.reach == .online }
@@ -383,7 +383,7 @@ private struct ConfirmedKey: DeviceKey {
         let known = await studio.device(named: "Duo", key: key)
         // As it is right after a phone was moved to another door, or paired: nobody has told it the present one.
         let text = String(decoding: try JSONEncoder().encode(known), as: UTF8.self)
-        let credentials = try JSONDecoder().decode(Credentials.self, from: Data(text.replacing(try #require(known.proof).door, with: "-").utf8))
+        let credentials = try JSONDecoder().decode(Credentials.self, from: Data(text.replacing(known.proof.door, with: "-").utf8))
         try await app.add(credentials, name: "Studio", key: key)
         let withoutADoor = try #require(try services.secrets.read("computers"))
         await app.becomeActive()
@@ -654,20 +654,20 @@ private struct ConfirmedKey: DeviceKey {
 
     // MARK: Who ended the pairing
 
-    /// "Refused this pairing" can be a matter of the login, and "removed this phone" is what the computer itself says.
-    @Test(arguments: [false, true]) func thePersonReadsWhoEndedThePairing(hasToken: Bool) async throws {
-        let screen = try await screen(hasToken: hasToken)
+    /// The computer itself says that it removed this phone, and nobody else can.
+    @Test func thePersonReadsWhoEndedThePairing() async throws {
+        let screen = try await screen()
         let (studio, app, machine, talk) = (screen.studio, screen.app, screen.machine, screen.talk)
         await studio.revokeAll()
         await send("hello", in: talk)
-        #expect(machine.reach == .unpaired && machine.refusal == (hasToken ? .unpaired : .removed))
+        #expect(machine.reach == .unpaired && machine.refusal == .removed)
         #expect(talk.link == .ended(Words.of(machine.refusal, "Studio")))
-        #expect(talk.whyNotSend?.hasPrefix(hasToken ? "Studio refused this pairing." : "Studio removed this phone.") == true, "\(talk.whyNotSend ?? "")")
+        #expect(talk.whyNotSend?.hasPrefix("Studio removed this phone.") == true, "\(talk.whyNotSend ?? "")")
         // It stays on the phone until the person takes it off, and what is asked later does not change why.
         #expect(app.machines.count == 1)
         await app.becomeActive()
         _ = await machine.retryPairing()
-        #expect(machine.reach == .unpaired && machine.refusal == (hasToken ? .unpaired : .removed))
+        #expect(machine.reach == .unpaired && machine.refusal == .removed)
         await leave(screen)
     }
 
@@ -691,11 +691,11 @@ private struct ConfirmedKey: DeviceKey {
 
     /// Whichever of them hears it first, and whatever is tapped after that. Nothing of the later ones goes out, so they hear no reason of
     /// their own, and "check your login" would send the person to one that is fine.
-    @Test(arguments: Tap.allCases, [false, true]) func eachTapSaysWhoEndedThePairing(tap: Tap, hasToken: Bool) async throws {
+    @Test(arguments: Tap.allCases) func eachTapSaysWhoEndedThePairing(tap: Tap) async throws {
         let edit = FakeMachine.Step.call(title: "Edit", kind: "edit", change: FileChange(path: "/w/a", old: "a", new: "b"))
         // More than one page of the log, so that there is something further up.
         let turns = [("change it", [edit])] + (1...130).map { ("ask \($0)", [FakeMachine.Step.say("answer")]) }
-        let screen = try await screen(turns: turns, hasToken: hasToken)
+        let screen = try await screen(turns: turns)
         let (studio, machine, talk, changes, usage) = (screen.studio, screen.machine, screen.talk, ChangesModel(screen.talk), UsageModel(screen.app))
         await changes.load()
         #expect(changes.list?.files.count == 1)
@@ -718,12 +718,12 @@ private struct ConfirmedKey: DeviceKey {
             }
             return talk.problem
         }
-        // Not by `revokeAll` where that can be told apart: it breaks the streams, and then one of them can hear it first.
-        if hasToken { await studio.revokeAll() } else { await studio.refuse(tap.route, 401, "device_revoked") }
+        // Not by `revokeAll`: it breaks the streams, and then one of them can hear it first.
+        await studio.refuse(tap.route, 401, "device_revoked")
         for _ in 0..<2 {
             let said = await problem()
-            #expect(said == (hasToken ? "Studio refused this pairing. Check your Tailscale login." : "Studio removed this phone. You can still read what is saved here."))
-            #expect(machine.reach == .unpaired && machine.refusal == (hasToken ? .unpaired : .removed))
+            #expect(said == "Studio removed this phone. You can still read what is saved here.")
+            #expect(machine.reach == .unpaired && machine.refusal == .removed)
         }
         await leave(screen)
     }
@@ -750,33 +750,5 @@ private struct ConfirmedKey: DeviceKey {
             #expect(screen.machine.refusal == .removed)
             await leave(screen)
         }
-    }
-
-    // MARK: The way before
-
-    /// Whoever paired with a token goes on with it, for as long as there are such computers.
-    @Test func aPhoneWithATokenGoesOnAsBefore() async throws {
-        let screen = try await screen(hasToken: true)
-        let (studio, app, machine, talk) = (screen.studio, screen.app, screen.machine, screen.talk)
-        #expect(!machine.client.isProven && machine.sessions.map(\.id) == [screen.session])
-        await send("first", in: talk)
-        try await eventually("a question") { app.questions.count == 1 }
-        #expect(await machine.answer(app.questions[0], yes: true) == nil)
-        try await eventually("idle") { await studio.summary(of: screen.session)?.state == .idle }
-        await studio.set(mode: .fix, of: screen.session)
-        try await eventually("fix") { talk.isSigned }
-        await send("change it", in: talk)
-        try await eventually("both are there") { talk.outbox.isEmpty && talk.items.count { if case .prompt = $0.row.content { true } else { false } } == 2 }
-        #expect(try await machine.client.search("change").map(\.sessionId) == [screen.session])
-        #expect(await studio.requests.contains("GET /search"))
-        await talk.stop()
-        // Not one of them came with a proof.
-        #expect(await studio.bodies.isEmpty)
-        await studio.hangUp()
-        await studio.work(on: "news", in: screen.session)
-        try await eventually("news") { talk.items.count { if case .prompt = $0.row.content { true } else { false } } == 3 }
-        #expect(await app.remove(machine) == nil)
-        #expect(app.machines.isEmpty)
-        await app.end()
     }
 }

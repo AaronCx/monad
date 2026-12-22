@@ -719,7 +719,7 @@ public final class ConversationModel: Identifiable {
             let now = try await machine.client.cancel(session, turn: turn)
             // The next message can have started before the news of it came, and that turn was not meant. One that is about to end can
             // still be said to run, so the log says which one it is.
-            guard let turn, let now, [.running, .waiting].contains(now.state) else { return }
+            guard let turn, [.running, .waiting].contains(now.state) else { return }
             let page = try await machine.client.events(of: session, limit: 20)
             guard let other = page.events.last(where: { $0.kind == .prompt && $0.seq > turn }) else { return }
             // Its row can take a while. Whoever is told of that turn and stops once more means it.

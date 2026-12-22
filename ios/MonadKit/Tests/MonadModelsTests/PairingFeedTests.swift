@@ -54,8 +54,7 @@ private actor RefusedSessionRequest: Transport {
     /// By the computer itself. Nobody else can end a pairing.
     private func removed(_ request: URLRequest) async -> (Data, HTTPURLResponse) {
         refusals += 1
-        let isProven = request.value(forHTTPHeaderField: "Monad-Proof") != nil
-        return await machine.answer(request, 401, Data(Between.refusal(isProven ? "device_revoked" : "unauthorized").utf8))
+        return await machine.answer(request, 401, Data(Between.refusal("device_revoked").utf8))
     }
 }
 
@@ -160,21 +159,18 @@ actor Between: Transport {
 }
 
 @MainActor @Suite struct PairingFeedTests {
-    private func pairedApp(with studio: FakeMachine, transport: RefusedSessionRequest, hasToken: Bool = false) async throws -> (AppModel, MachineModel) {
+    private func pairedApp(with studio: FakeMachine, transport: RefusedSessionRequest) async throws -> (AppModel, MachineModel) {
         var services = environment([studio])
         services.transport = { transport }
         let app = AppModel(services)
         let key = SoftwareKey()
-        let credentials = hasToken ? await studio.tokenDevice(named: "Duo", key: key) : await studio.device(named: "Duo", key: key)
-        try await app.add(credentials, name: studio.name, key: key)
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
         let machine = try #require(app.machine(studio.id))
         return (app, machine)
     }
 
-    private func activeApp(
-        with studio: FakeMachine, transport: RefusedSessionRequest, hasToken: Bool = false
-    ) async throws -> (AppModel, MachineModel) {
-        let (app, machine) = try await pairedApp(with: studio, transport: transport, hasToken: hasToken)
+    private func activeApp(with studio: FakeMachine, transport: RefusedSessionRequest) async throws -> (AppModel, MachineModel) {
+        let (app, machine) = try await pairedApp(with: studio, transport: transport)
         await app.becomeActive()
         try await eventually("computer is online") { machine.reach == .online }
         return (app, machine)
@@ -201,8 +197,7 @@ actor Between: Transport {
         #expect(Words.of(.unpaired, "Studio") == "Studio refused this pairing. Check your Tailscale login.")
     }
 
-    /// With a token monadd refuses the login only when Tailscale names nobody for the phone, as with one that has a tag. Another person
-    /// than at pairing gets the answer above.
+    /// monadd refuses the login when Tailscale names nobody for the phone, as with one that has a tag, or somebody else than at pairing.
     @Test func aRefusedLoginIsNotSomebodyElse() {
         #expect(
             Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio")
@@ -470,15 +465,13 @@ actor Between: Transport {
         case works
         /// The computer itself says that this phone is off its list, so there is nothing more to do there.
         case isDoneAlready
-        /// With a token: another Tailscale login gets the same answer.
-        case mayBeDoneAlready
     }
 
     @Test(arguments: Removal.allCases)
     func removalEndsAccessEvenWhenLocalCleanupCannotFinish(removal: Removal) async throws {
         let studio = FakeMachine(name: "Studio")
         let transport = RefusedSessionRequest(studio, session: await studio.tell("Earlier work"))
-        let (app, machine) = try await activeApp(with: studio, transport: transport, hasToken: removal == .mayBeDoneAlready)
+        let (app, machine) = try await activeApp(with: studio, transport: transport)
         let alreadyRevoked = removal != .works
         let secrets = try #require(app.environment.secrets as? FakeSecrets)
         if alreadyRevoked { await transport.refuse(.remove) }
@@ -493,16 +486,25 @@ actor Between: Transport {
         await app.networkChanged()
         await machine.refresh()
         #expect(await studio.requests == before)
-        // Taken off is taken off. A refusal can come from a computer that still has this phone in its list.
-        #expect(await app.remove(machine) == (removal == .mayBeDoneAlready ? Self.mayStillListIt : nil))
-        #expect(await transport.refusals == [.works: 0, .isDoneAlready: 1, .mayBeDoneAlready: 2][removal])
+        // Taken off is taken off.
+        #expect(await app.remove(machine) == nil)
+        #expect(await transport.refusals == (alreadyRevoked ? 1 : 0))
         #expect(await studio.requests.filter { $0 == "DELETE /device" }.count == (alreadyRevoked ? 0 : 1))
         #expect(app.machine(studio.id) == nil)
         await app.end()
     }
 
-    private static let mayStillListIt =
-        "Studio refused this pairing, so it may still list this phone. Run \"monad device list\" there to see, and \"monad device revoke\" to end it."
+    /// It does not take a request of another Tailscale login, so it still lists this phone, and somebody has to know that.
+    @Test func aComputerThatRefusesTheRemovalStillListsThePhone() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        await studio.set(login: "someone@example.com")
+        #expect(await app.remove(app.machines[0]) == "Studio could not be told. Run \"monad device revoke\" there as well.")
+        #expect(app.machines.isEmpty)
+        #expect(await studio.deviceList == ["Duo"])
+        #expect(await studio.requests.last == "DELETE /device")
+        await app.end()
+    }
 
     /// Once the phone is off the list everything is refused, also before the phone has read that it worked.
     @Test func aRemovalThatWorkedIsNoRefusal() async throws {

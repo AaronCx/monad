@@ -6,8 +6,23 @@ import Testing
 /// What each way to fail means. Decision record 0014 says it in "What the phone makes of an answer".
 @Suite struct MachineFailureTests {
     private static func refused(_ status: Int, _ code: String) -> MachineFailure { .refused(status: status, code: code, message: "") }
-    private static func refusal(_ status: Int, _ body: String) -> MachineFailure { .refusal(status, Data(body.utf8)) }
-    private static func word(_ code: String) -> String { #"{"error":{"code":"\#(code)","message":"x"}}"# }
+
+    /// Somebody else at the address of the computer, who has a page for everybody.
+    private struct Page: Transport {
+        let status: Int
+        let text: String
+
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            (Data(text.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { throw URLError(.unsupportedURL) }
+    }
+
+    /// What the phone makes of it.
+    private static func failure(_ status: Int, _ page: String) async throws -> MachineFailure? {
+        let client = try #require(MachineClient(Counter().credentials, key: SoftwareKey(), transport: Page(status: status, text: page)))
+        return await #expect(throws: MachineFailure.self) { try await client.close("s") }
+    }
 
     /// Whether what was sent can have done its work all the same.
     @Test(arguments: [
@@ -31,9 +46,9 @@ import Testing
 
     /// monadd says why with each refusal. An answer without that is of somebody else, who cannot know what the computer did.
     @Test(arguments: [302, 401, 403, 404, 408, 413, 429, 500, 502], ["", "<html>", "{}", #"{"error":"not found"}"#])
-    func aPageOfSomebodyElseDoesNotSayThatNothingRan(status: Int, page: String) {
-        #expect(Self.refusal(status, page).mayHaveRun)
-        #expect(Self.refusal(status, Self.word("not_found")).mayHaveRun == (status >= 500))
+    func aPageOfSomebodyElseDoesNotSayThatNothingRan(status: Int, page: String) async throws {
+        #expect(try await Self.failure(status, page)?.mayHaveRun == true)
+        #expect(Self.refused(status, "not_found").mayHaveRun == (status >= 500))
     }
 
     /// What monadd says of a request that gets the same answer each time. The last one is of a later monadd.
@@ -64,8 +79,8 @@ import Testing
     }
 
     /// The computer can be back at its address at any moment.
-    @Test(arguments: [302, 401, 403, 404, 408, 413, 429, 500, 502], ["", "<html>", "{}"]) func aPageOfSomebodyElseIsNeverFinal(status: Int, page: String) {
-        #expect(!Self.refusal(status, page).isFinal)
+    @Test(arguments: [302, 401, 403, 404, 408, 413, 429, 500, 502], ["", "<html>", "{}"]) func aPageOfSomebodyElseIsNeverFinal(status: Int, page: String) async throws {
+        #expect(try await Self.failure(status, page)?.isFinal == false)
     }
 
     /// Only the computer's own word ends a pairing: no page of somebody else, and nothing that this phone finds out by itself.

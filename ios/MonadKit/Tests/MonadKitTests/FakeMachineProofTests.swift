@@ -359,7 +359,7 @@ private final class Phone: Sendable {
         let machine = FakeMachine(name: "Studio")
         let phone = try await Phone(machine).paired()
         let credentials = Credentials(try #require(phone.record))
-        #expect(credentials.token == nil && credentials.deviceId == phone.id && credentials.machineId == machine.id)
+        #expect(credentials.deviceId == phone.id && credentials.machineId == machine.id)
         // As it is kept on the phone.
         let kept = try JSONDecoder().decode(Credentials.self, from: JSONEncoder().encode(credentials))
         #expect(kept == credentials)

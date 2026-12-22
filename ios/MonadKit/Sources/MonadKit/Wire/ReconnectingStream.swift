@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// How long to wait before each try: longer every time, up to a limit, and never the same for two phones.
 public struct Backoff: Sendable {
@@ -37,19 +36,6 @@ public enum StreamPart: Equatable, Sendable {
     case event(Data)
     /// More has come of an event that is not whole yet.
     case progress
-}
-
-extension AsyncThrowingStream where Element == StreamPart, Failure == any Error {
-    /// A stream whose computer shows who it is by its address alone, as all of them do until the app speaks the way of decision record
-    /// 0014. Its headers count as proof, and its bytes are events that can be cut anywhere, which the parser of events puts together.
-    static func unproven(_ chunks: AsyncThrowingStream<Data, any Error>) -> Self {
-        let hasBegun = Mutex(false)
-        return Self {
-            if !hasBegun.withLock({ exchange(&$0, with: true) }) { return .proven }
-            var reader = chunks.makeAsyncIterator()
-            return try await reader.next().map(StreamPart.event)
-        }
-    }
 }
 
 public enum StreamItem: Equatable, Sendable {

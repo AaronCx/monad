@@ -4,12 +4,10 @@ import Foundation
 public enum MachineFailure: Error, Hashable, Sendable {
     /// No connection: Tailscale is off, the computer is off, or monadd is not running (`noMonadd`).
     case unreachable(String)
-    /// The computer refused the token of this pairing. A different Tailscale login can also cause this. A client with a proof gets it from no
-    /// answer: this phone says it itself, once the pairing is over here.
+    /// This phone says it itself, once the pairing that was asked with is over here. No answer says it.
     case unpaired
     // Decision record 0014. The first three below are of an answer that has to show that it comes from the computer, and the
-    // other two of the key that this phone signs its requests with. So they come from a client with a proof, and never from one
-    // with a token.
+    // other two of the key that this phone signs its requests with.
     /// Too large or too slow, says something on the way that cannot show who it is.
     case notThrough
     /// An answer that does not show that it comes from the computer. Nothing in it is believed or shown.
@@ -31,12 +29,9 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// be there again at any moment, as with a computer that is off, but the person has something else to look at.
     public static let noMonadd = MachineFailure.unreachable("monadd does not answer behind Tailscale.")
 
-    /// monadd's word for a signature that does not hold. Nearly always its number was used, or is older than a minute.
-    static let signatureInvalid = "signature_invalid"
-
     /// Refusals that are about one request or one moment: another try gets another number, or comes when it is over.
     private static let passing: Set<String> = [
-        "door_changed", "clock_differs", "request_repeated", "nonce_refused", signatureInvalid, "login_refused", "request_timeout",
+        "door_changed", "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "request_timeout",
         "too_many_requests", "too_many_streams", "too_many_cancels", "too_many_failures", "mixed_preview_limit",
     ]
 
@@ -77,20 +72,5 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// A refusal without the words that came with it.
     static func wordless(_ status: Int, code: String? = nil) -> MachineFailure {
         .refused(status: status, code: code ?? "\(noCode)\(status)", message: HTTPURLResponse.localizedString(forStatusCode: status))
-    }
-
-    /// From an answer that is no success.
-    static func refusal(_ status: Int, _ body: Data) -> MachineFailure {
-        struct Refusal: Decodable {
-            struct Details: Decodable { var code: String; var message: String }
-            var error: Details
-        }
-        let details = (try? JSONDecoder().decode(Refusal.self, from: body))?.error
-        // Only monadd can say that this phone is not paired, and only with this word.
-        if status == 401, details?.code == "unauthorized" { return .unpaired }
-        // And it says why with every status. Without that, these are of Tailscale, which found nobody to ask.
-        if details == nil, (502...504).contains(status) { return .noMonadd }
-        guard let details else { return .wordless(status) }
-        return .refused(status: status, code: details.code, message: details.message)
     }
 }

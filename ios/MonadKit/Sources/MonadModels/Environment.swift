@@ -68,17 +68,11 @@ public enum Words {
         case .removed: "\(machine) removed this phone. You can still read what is saved here."
         case .locked: "Nothing was sent, because this phone is locked. Unlock it and try again."
         case .keyGone: "This phone has lost its key for \(machine). Pair it again."
-        // With a token another login than at pairing gets this answer too, and then nothing is lost.
         case .unpaired: "\(machine) refused this pairing. Check your Tailscale login."
-        // Tailscale named nobody, as for a phone with a tag. With a token that is all it can be, because somebody else than at pairing is
-        // `unpaired`. With a proof somebody else gets this code too, and these words do not say so yet.
+        // Tailscale named nobody, as for a phone with a tag, or somebody else than at pairing. These words do not say so of the second yet.
         case .refused(_, "login_refused", _):
             "Tailscale does not tell \(machine) who uses this phone. Sign in to Tailscale on this phone with your own account."
-        case .refused(_, "too_many_failures", _): "\(machine) had too many wrong tries. Wait a minute."
         case .refused(_, "signature_invalid", _): "That took too long. Try it once more."
-        case .refused(_, "pairing_invalid", _): "This code is not good any more. Make a new one on the computer."
-        case .refused(_, "pairing_used", _): "Another phone was faster with this code. If that was not you, say no on the computer and make a new one."
-        case .refused(_, "software_key_refused", _): "\(machine) takes only a phone with a Secure Enclave."
         case .refused(_, _, let message): message.isEmpty ? "\(machine) said no." : message
         case .unreadable: "\(machine) answered in a way that this app does not understand. One of the two may need an update."
         case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."

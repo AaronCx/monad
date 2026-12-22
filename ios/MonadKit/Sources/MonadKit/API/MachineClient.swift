@@ -2,16 +2,14 @@ import CryptoKit
 import Foundation
 import Synchronization
 
-/// What a phone is to one machine after pairing.
+/// What a phone and one machine are to each other after pairing.
 public struct Credentials: Codable, Hashable, Sendable {
     public var machineId: String
     public var address: String
     public var deviceId: String
-    /// Nil where there is a proof. One of the two is there.
-    public private(set) var token: String?
-    public private(set) var proof: Proof?
+    public private(set) var proof: Proof
 
-    /// What stands in the place of a token (decision record 0014, "Proof on both sides"). None of it goes over the wire.
+    /// With this each side shows who it is (decision record 0014, "Proof on both sides"). None of it goes over the wire.
     public struct Proof: Codable, Hashable, Sendable {
         /// The computer's two keys, from the code.
         public let signKey: String
@@ -20,10 +18,6 @@ public struct Credentials: Codable, Hashable, Sendable {
         public let door: String
         /// The handle of the key that signs this phone's requests.
         public let requestKey: Data
-    }
-
-    public init(machineId: String, address: String, deviceId: String, token: String) {
-        (self.machineId, self.address, self.deviceId, self.token) = (machineId, address, deviceId, token)
     }
 
     public init(machineId: String, address: String, deviceId: String, proof: Proof) {
@@ -38,15 +32,14 @@ public struct Credentials: Codable, Hashable, Sendable {
 
     /// The same phone at the same computer, whose door was opened anew.
     public func with(door: String) -> Self {
-        guard let proof else { return self }
-        return Self(
+        Self(
             machineId: machineId, address: address, deviceId: deviceId,
             proof: Proof(signKey: proof.signKey, agreeKey: proof.agreeKey, door: door, requestKey: proof.requestKey))
     }
 }
 
 extension Credentials: CustomStringConvertible, CustomReflectable {
-    /// Without the token and the handle, so that no message and no log has them by accident.
+    /// Without the keys and the handle, so that no message and no log has them by accident.
     public var description: String { "Credentials(machine \(machineId), device \(deviceId))" }
     public var customMirror: Mirror { Mirror(self, children: ["machineId": machineId, "address": address, "deviceId": deviceId]) }
 }
@@ -151,19 +144,12 @@ public struct MixedPreview: Sendable, CustomStringConvertible, CustomReflectable
 
 /// One machine's app API. Requests that start something or allow something are signed by the phone's key, after a finger.
 public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectable {
-    /// How the computer knows this phone, and this phone the computer.
-    private enum Way: Sendable {
-        /// By a token, and by its address.
-        case token(String, any Transport)
-        /// Both prove it, with every request and every answer.
-        case proof(Courier)
-    }
-
     public let machineId: String
     private let address: String
     /// What the computer calls this phone in its log. A name can belong to several.
     public let deviceId: String
-    private let way: Way
+    /// Both sides prove who they are, with every request and every answer.
+    private let courier: Courier
     private let key: any DeviceKey
     private let used = UsedNonces()
     private var stillPaired: (@MainActor @Sendable () -> Bool)?
@@ -178,35 +164,25 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// anew. The requests for a number and for a door start nothing, whatever becomes of them.
     private var onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)?
 
-    /// Without the token.
     public var description: String { "MachineClient(\(machineId))" }
     public var customMirror: Mirror { Mirror(self, children: ["machineId": machineId, "address": address]) }
 
-    /// Nil when the address is not one that a token may go to. `requestKey` is the one that the credentials name, and nil where they have
-    /// a token. `onDoor` is that of `Door`: the credentials have the one that was known when they were saved.
+    /// Nil when the address is not one that a request may go to. `requestKey` is the one that the credentials name. `onDoor` is that of
+    /// `Door`: the credentials have the one that was known when they were saved.
     public init?(
-        _ credentials: Credentials, key: any DeviceKey, requestKey: (any RequestKey)?, transport: any Transport,
+        _ credentials: Credentials, key: any DeviceKey, requestKey: any RequestKey, transport: any Transport,
         onDoor: @escaping @Sendable (Door) -> Void = { _ in }
     ) {
-        guard MachineAddress(credentials.address) != nil else { return nil }
+        guard ProofForm.isAddress(credentials.address) else { return nil }
         machineId = credentials.machineId
         address = credentials.address
         deviceId = credentials.deviceId
         self.key = key
-        if let proof = credentials.proof, let requestKey {
-            let computer = KnownComputer(
-                address: credentials.address, machineId: credentials.machineId, signKey: proof.signKey, agreeKey: proof.agreeKey)
-            let identity = ProofIdentity(computer, .device(credentials.deviceId), requestKey: requestKey)
-            way = .proof(Courier(line: ProvenLine(identity: identity, transport: transport), door: Door(proof.door, onChange: onDoor)))
-        } else if let token = credentials.token {
-            way = .token(token, transport)
-        } else {
-            return nil
-        }
+        let proof = credentials.proof
+        let computer = KnownComputer(address: address, machineId: machineId, signKey: proof.signKey, agreeKey: proof.agreeKey)
+        let identity = ProofIdentity(computer, .device(deviceId), requestKey: requestKey)
+        courier = Courier(line: ProvenLine(identity: identity, transport: transport), door: Door(proof.door, onChange: onDoor))
     }
-
-    /// Nobody but the computer of the pairing can say anything then.
-    public var isProven: Bool { if case .proof = way { true } else { false } }
 
     /// A view can outlive the pairing that opened it, even during a biometric prompt.
     /// Narrow this copy only. A caller cannot remove a check already attached to the client.
@@ -247,9 +223,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     public func machine() async throws(MachineFailure) -> MachineInfo {
         let info: MachineInfo = try await get(["machine"])
-        // A certificate says which name answered, and this which machine: an address can move to another one. An answer with a proof can
-        // be of no other machine.
-        guard info.id == machineId else { throw isProven ? .unreadable("another machine's id") : .unpaired }
+        // The proof of the answer says that it is this one.
+        guard info.id == machineId else { throw .unreadable("another machine's id") }
         return info
     }
 
@@ -301,10 +276,6 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     public func search(_ query: String, limit: Int = 30) async throws(MachineFailure) -> [SearchHit] {
         struct List: Decodable { var hits: [SearchHit] }
-        guard isProven else {
-            let list: List = try await get(["search"], ["q": query, "limit": String(limit)])
-            return list.hits
-        }
         try Courier.check(query: query)
         // The words are in the body, because a target is not sealed.
         let words: JSONValue = ["q": .string(query), "limit": .integer(Int64(limit))]
@@ -356,14 +327,10 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     }
 
     /// `turn`: the number that its message has in the log. Only that turn ends then, and a stop that comes again finds no other one.
-    /// Gives the session as it is after it, where the computer says that.
+    /// Gives the session as it is after it.
     @discardableResult
-    public func cancel(_ session: String, turn: Int64? = nil) async throws(MachineFailure) -> SessionSummary? {
+    public func cancel(_ session: String, turn: Int64? = nil) async throws(MachineFailure) -> SessionSummary {
         let path = ["sessions", session, "cancel"]
-        guard isProven else {
-            let _: Empty = try await plain("POST", path, Empty(), ifItRan: .never)
-            return nil
-        }
         guard let turn else { return try await plain("POST", path, Empty(), ifItRan: .never) }
         return try await plain("POST", path, ["promptSeq": turn], ifItRan: .again)
     }
@@ -418,7 +385,6 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// The one that came with the question, which is good once. Another one comes only with a new list of the questions, and only while the
     /// same card waits.
     private func number(for question: Question) async throws(MachineFailure) -> String? {
-        guard isProven else { return question.nonce }
         if let nonce = question.nonce, used.use(nonce) { return nonce }
         let list = try await questions()
         let same = list.questions.first {
@@ -600,25 +566,13 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let target = try target(path)
         let body = try encode(body) ?? Data()
         // Nobody should confirm what cannot go out.
-        if isProven { try Courier.check(body: body, method, target) }
+        try Courier.check(body: body, method, target)
         func confirmed(_ nonce: String) async throws(MachineFailure) -> Data {
             let fields = SignedRequestFields(method: method, target: target, machineId: machineId, subjectId: deviceId, nonce: nonce, body: body)
             try await checkPairing(sending: true)
             let signature: String
             do { signature = try await key.sign(fields, reason: reason) } catch { throw .notConfirmed(error.localizedDescription) }
             return try await ask(method, target, body, approval: Approval(nonce: nonce, signature: signature), ifItRan: ifItRan)
-        }
-        guard isProven else {
-            // A number that came with a question can be used up or too old by now. Then the person is asked once more, over a
-            // new one.
-            if let known, used.use(known) {
-                do {
-                    return try await confirmed(known)
-                } catch .refused(_, MachineFailure.signatureInvalid, _) {
-                    await onSending?(false)
-                }
-            }
-            return try await confirmed(number())
         }
         // Whoever answers a question looks at it again when its number is not good any more.
         if let known { return try await confirmed(known) }
@@ -641,26 +595,21 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     private func open(_ path: [String], _ query: KeyValuePairs<String, String?> = [:]) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
         try await checkPairing()
-        let target = try target(path, query)
-        switch way {
-        case .token(let token, let transport): return try await open(target, token, transport)
-        case .proof(let courier):
-            let parts = checked(courier).open(target)
-            return AsyncThrowingStream { [self] in
-                var reader = parts.makeAsyncIterator()
-                do {
-                    let part = try await reader.next()
-                    if part == .proven { try await checkPairing() }
-                    return part
-                } catch let failure as MachineFailure where failure.isRemoval {
-                    await onRefusal?(failure)
-                    throw failure
-                }
+        let parts = try checkedCourier.open(target(path, query))
+        return AsyncThrowingStream { [self] in
+            var reader = parts.makeAsyncIterator()
+            do {
+                let part = try await reader.next()
+                if part == .proven { try await checkPairing() }
+                return part
+            } catch let failure as MachineFailure where failure.isRemoval {
+                await onRefusal?(failure)
+                throw failure
             }
         }
     }
 
-    private func checked(_ courier: Courier) -> Courier {
+    private var checkedCourier: Courier {
         var courier = courier
         // The first one may have settled the question itself, and then the second one hears what became of it.
         courier.check = { isRepeat async throws(MachineFailure) in try await checkPairing(sending: !isRepeat) }
@@ -673,90 +622,17 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         _ method: String, _ target: String, _ body: Data?, approval: Approval? = nil, ifItRan: Courier.IfItRan
     ) async throws(MachineFailure) -> Data {
         let data: Data
-        switch way {
-        case .token(let token, let transport): data = try await reply(to: request(method, target, body, approval, token), transport)
-        case .proof(let courier):
-            do {
-                data = try await checked(courier).send(method, target, body: body, approval: approval, ifItRan: ifItRan)
-            } catch {
-                // Whoever asked may be gone by now, and it is true all the same.
-                if error.isRemoval { await onRefusal?(error) }
-                if case .unreachable = error { throw error }
-                if !readsReceipt { try await checkPairing() }
-                throw error
-            }
+        do {
+            data = try await checkedCourier.send(method, target, body: body, approval: approval, ifItRan: ifItRan)
+        } catch {
+            // Whoever asked may be gone by now, and it is true all the same.
+            if error.isRemoval { await onRefusal?(error) }
+            if case .unreachable = error { throw error }
+            if !readsReceipt { try await checkPairing() }
+            throw error
         }
         if !readsReceipt { try await checkPairing() }
         return data
-    }
-
-    // MARK: With a token
-
-    private func request(_ method: String, _ target: String, _ body: Data?, _ approval: Approval?, _ token: String) -> URLRequest {
-        // Both parts are made of characters that a URL can hold.
-        var request = URLRequest(url: URL(string: address + target)!, timeoutInterval: 20)
-        request.httpMethod = method
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let approval {
-            request.setValue(approval.nonce, forHTTPHeaderField: "Monad-Nonce")
-            request.setValue(approval.signature, forHTTPHeaderField: "Monad-Signature")
-        }
-        if let body {
-            request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        return request
-    }
-
-    private func reply(to request: URLRequest, _ transport: any Transport) async throws(MachineFailure) -> Data {
-        try await checkPairing(sending: true)
-        await onSending?(true)
-        let (data, head): (Data, HTTPURLResponse)
-        do {
-            (data, head) = try await transport.send(request)
-        } catch {
-            throw .unreachable(error.localizedDescription)
-        }
-        guard (200..<300).contains(head.statusCode) else { try await refuse(head.statusCode, data) }
-        return data
-    }
-
-    private func open(_ target: String, _ token: String, _ transport: any Transport) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
-        var request = request("GET", target, nil, nil, token)
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        // monadd gives a sign of life every 15 seconds.
-        request.timeoutInterval = 60
-        let head: HTTPURLResponse
-        let body: AsyncThrowingStream<Data, any Error>
-        do {
-            (head, body) = try await transport.open(request)
-        } catch {
-            throw .unreachable(error.localizedDescription)
-        }
-        guard head.statusCode == 200 else {
-            var said = Data()
-            do {
-                for try await chunk in body {
-                    said.append(chunk)
-                    if said.count > 64 * 1024 { break }
-                }
-            } catch {}
-            try await refuse(head.statusCode, said)
-        }
-        try await checkPairing()
-        guard head.mimeType == "text/event-stream" else { throw .unreadable("not an event stream") }
-        return .unproven(body)
-    }
-
-    /// Only an actual refusal from this pairing can invalidate it. A stale view also throws
-    /// "unpaired" locally, but must never invalidate a pairing the person has since restored.
-    private func refuse(_ status: Int, _ body: Data) async throws(MachineFailure) -> Never {
-        let failure = MachineFailure.refusal(status, body)
-        // While a request carries a token, its 401 is all that a computer says to a phone that it removed.
-        if failure == .unpaired { await onRefusal?(failure) }
-        if !readsReceipt { try await checkPairing() }
-        throw failure
     }
 
     // MARK: Bodies
