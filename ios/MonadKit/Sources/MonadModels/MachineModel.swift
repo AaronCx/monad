@@ -372,7 +372,7 @@ public final class MachineModel: Identifiable {
             for (session, conversation) in conversations where conversation.model != nil && !page.sessions.contains(where: { $0.id == session }) {
                 Task { await find(session, again: true) }
             }
-            page.sessions.forEach(put)
+            page.sessions.forEach { put($0) }
             drop(gone)
             questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             knowsQuestions = true
@@ -400,14 +400,22 @@ public final class MachineModel: Identifiable {
     }
 
     public func loadMore() async {
-        guard let cursor = next else { return }
-        let (before, asked) = (oldest, hearings)
-        guard let page = try? await client.sessions(after: cursor) else { return }
-        func isOlder(_ session: SessionSummary) -> Bool { heard[session.id] ?? 0 <= asked }
-        let gone = missing(in: page, after: before).filter { before != nil && isOlder($0) }
-        let news = page.sessions.filter(isOlder)
+        var failures = 0
+        while let cursor = next, !Task.isCancelled {
+            let (before, asked) = (oldest, hearings)
+            if let page = try? await client.sessions(after: cursor) { return await take(page, after: before, asked: asked) }
+            // Once the computer is there again, everything is read anew.
+            guard reach == .online else { return }
+            try? await Task.sleep(for: environment.backoff.delay(afterFailures: failures))
+            failures += 1
+        }
+    }
+
+    private func take(_ page: SessionPage, after before: SessionSummary?, asked: Int) async {
+        let gone = missing(in: page, after: before).filter { before != nil && isOlder($0, asked: asked) }
+        let news = page.sessions.filter { isOlder($0, asked: asked) }
         (next, hasMore) = (page.next, page.next != nil)
-        news.forEach(put)
+        news.forEach { put($0, asked: asked) }
         drop(gone)
         try? await store.save(news + archived(gone))
         pages += 1
@@ -519,13 +527,16 @@ public final class MachineModel: Identifiable {
         }
     }
 
-    private func hear(_ session: String) {
-        hearings += 1
-        heard[session] = hearings
+    /// `asked`: when it was asked for. News are as new as can be.
+    private func hear(_ session: String, asked: Int? = nil) {
+        if asked == nil { hearings += 1 }
+        heard[session] = max(heard[session] ?? 0, asked ?? hearings)
     }
 
-    private func put(_ summary: SessionSummary) {
-        hear(summary.id)
+    private func isOlder(_ session: SessionSummary, asked: Int) -> Bool { heard[session.id] ?? 0 <= asked }
+
+    private func put(_ summary: SessionSummary, asked: Int? = nil) {
+        hear(summary.id, asked: asked)
         // One that is archived while it is open is still known.
         if others[summary.id] != nil || summary.archived { others[summary.id] = summary }
         var all = sessions.filter { $0.id != summary.id }
@@ -724,12 +735,13 @@ public final class MachineModel: Identifiable {
     /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing
     /// of an archived one, so that is asked for again. `again`: also of one that is on the list, where that can be old.
     func find(_ session: String, again: Bool = false) async {
+        let asked = hearings
         guard again || !sessions.contains(where: { $0.id == session }), let found = try? await client.session(session) else { return }
         // Two can be under way, and the earlier answer can come last.
-        guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return }
+        guard isOlder(found, asked: asked), found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return }
         others[session] = found
         guard sessions.contains(where: { $0.id == session }) else { return }
-        put(found)
+        put(found, asked: asked)
         try? await store.save([found])
     }
 

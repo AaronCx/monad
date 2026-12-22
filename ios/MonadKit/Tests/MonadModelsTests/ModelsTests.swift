@@ -1276,6 +1276,42 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// An open conversation asks what its session is now. What the person changed since then is newer.
+    @Test func aLateAnswerAboutAnOpenSessionUndoesNothing() async throws {
+        let (studio, sessions, app, between, _) = try await appThatKnowsTwoPages()
+        let machine = app.machines[0]
+        let earlier = String(decoding: try JSONEncoder().encode(await studio.summary(of: sessions[3])), as: UTF8.self)
+        await studio.hold("/sessions/\(sessions[3])")
+        let find = Task { await machine.find(sessions[3], again: true) }
+        try await eventually("held") { await studio.isHolding }
+        await between.next("PATCH /sessions/\(sessions[3])", .says(200, earlier.replacing("\"pinned\":false", with: "\"pinned\":true")))
+        #expect(await machine.mark(sessions[3], pinned: true) == nil)
+        #expect(machine.summary(of: sessions[3])?.pinned == true)
+        await studio.letGo()
+        await find.value
+        #expect(machine.summary(of: sessions[3])?.pinned == true)
+        await app.end()
+    }
+
+    /// Nothing else would ask for it: the end of the list asks once for each page that came.
+    @Test func aPageThatFailsIsAskedForAgain() async throws {
+        let (_, _, app, between, _) = try await appThatKnowsTwoPages()
+        let machine = app.machines[0]
+        let pages = machine.pages
+        await between.next("GET /sessions", .says(500, Between.refusal("internal")), .says(500, Between.refusal("internal")))
+        await machine.loadMore()
+        #expect(machine.pages == pages + 1 && !machine.hasMore)
+        // Not when the list is left.
+        await machine.refresh()
+        for _ in 0..<500 { await between.next("GET /sessions", .says(500, Between.refusal("internal"))) }
+        let more = Task { await machine.loadMore() }
+        try await Task.sleep(for: .milliseconds(50))
+        more.cancel()
+        await more.value
+        #expect(machine.hasMore)
+        await app.end()
+    }
+
     /// monadd tells changes of a session twice a second at most. Archived before the next time, only that is told.
     @Test func aTurnThatEndsJustBeforeItsSessionIsArchivedIsOver() async throws {
         let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x"), .say("done")] }
