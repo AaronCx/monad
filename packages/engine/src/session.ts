@@ -1395,9 +1395,10 @@ export class SessionManager {
 
   /**
    * Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs, and
-   * a phone's message is refused from the moment the close begins, while the vendor still exits.
+   * a phone's message is refused from the moment the close begins, while the vendor still exits. `by` is who closed
+   * it, for the questions that settles: the person at the computer when absent, nobody when null.
    */
-  async close(id: SessionId): Promise<void> {
+  async close(id: SessionId, by?: Answerer | null): Promise<void> {
     const session = this.live.get(id);
     if (session) {
       clearTimeout(session.idleTimer);
@@ -1405,7 +1406,7 @@ export class SessionManager {
     this.closing.add(id);
     try {
       try {
-        this.policy.cancel(id);
+        this.policy.cancel(id, by);
       } finally {
         if (session?.backend) {
           await this.closeLiveBackend(session.backend);
@@ -1538,7 +1539,8 @@ export class SessionManager {
   /**
    * Stops a session's live backend and forgets it, leaving the session open:
    * the next prompt starts a fresh backend through the factory. Held
-   * permission requests are cancelled, since the process that asked is gone.
+   * permission requests are cancelled, by nobody, since the process that asked
+   * is gone.
    * The close is kept in `dropping` until it ends, so a shutdown meanwhile
    * waits for it.
    */
@@ -1551,7 +1553,7 @@ export class SessionManager {
     session.backend = undefined;
     session.backendStarting = undefined;
     try {
-      this.policy.cancel(id);
+      this.policy.cancel(id, null);
     } finally {
       if (backend) {
         const closing = backend.close().catch(() => {});

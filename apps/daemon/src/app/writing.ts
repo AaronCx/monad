@@ -267,7 +267,7 @@ export class AppWriting {
   private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, code: AppErrorCode): Promise<Outcome<SessionSummary>> {
     this.options.store.writing.failStart(device.id, body.prompt.id, code);
     if (this.options.manager.get(sessionId)?.status !== "closed") {
-      await this.options.manager.close(sessionId).catch(() => {});
+      await this.options.manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
     }
     return no(code);
   }
@@ -435,7 +435,7 @@ export class AppWriting {
       return no("not_writable");
     }
     this.options.devices.audit("session_closed", { deviceId: device.id, detail: { sessionId: id } });
-    await this.options.manager.close(id);
+    await this.options.manager.close(id, { kind: "device", deviceId: device.id, name: device.name });
     return this.summary(id);
   }
 

@@ -152,9 +152,10 @@ export interface PermissionPolicy {
   /**
    * Resolves every open request with a cancelled outcome (session/cancel):
    * the held ones, and those a client is being asked right now. `by` is who
-   * cancelled: the person at the computer when absent.
+   * cancelled: the person at the computer when absent, and nobody when null,
+   * because monad stopped the agent that asked.
    */
-  cancel(sessionId: SessionId, by?: Answerer): void;
+  cancel(sessionId: SessionId, by?: Answerer | null): void;
 
   /**
    * How many requests of a session are open: held, or being asked on a
@@ -258,12 +259,15 @@ function toBeLogged(params: RequestPermissionRequest): LoggedRequest {
   return { key: typeof key === "string" ? key : randomUUID(), seq: 0, askedAt: new Date().toISOString() };
 }
 
+/** Why a question ends without an answer when its agent does. */
+const AGENT_STOPPED = "the agent stopped before anyone answered";
+
 /** Why a question ends without an answer once `signal` aborted: JSON-RPC's code for a request that was cancelled. */
 function whyWithdrawn(signal: AbortSignal): string {
   const { reason } = signal;
   return isRecord(reason) && reason.code === -32800
     ? "the agent took the question back"
-    : "the agent stopped before anyone answered";
+    : AGENT_STOPPED;
 }
 
 /**
@@ -439,7 +443,7 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
     return { state: "accepted", settled: { key, sessionId, by, optionId } };
   }
 
-  cancel(sessionId: SessionId, by: Answerer = COMPUTER): void {
+  cancel(sessionId: SessionId, canceller: Answerer | null = COMPUTER): void {
     const open = this.pending.get(sessionId);
     if (!open) {
       return;
@@ -456,14 +460,16 @@ export class InteractivePermissionPolicy implements PermissionPolicy {
       this.drop(sessionId, entry);
     }
     const failures: unknown[] = [];
+    const by = canceller ?? undefined;
+    const message = by ? "cancelled" : AGENT_STOPPED;
     for (const entry of entries) {
       entry.resolve(CANCELLED);
       try {
-        this.persistSettled(entry, CANCELLED, by, "cancelled");
+        this.persistSettled(entry, CANCELLED, by, message);
       } catch (error) {
         failures.push(error);
       }
-      this.tell(entry, { by, message: "cancelled" });
+      this.tell(entry, { by, message });
     }
     if (failures.length > 0) {
       throw failures[0];
@@ -2094,7 +2100,7 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     return this.interactive.answer(key, optionId, by);
   }
 
-  cancel(sessionId: SessionId, by?: Answerer): void {
+  cancel(sessionId: SessionId, by?: Answerer | null): void {
     this.interactive.cancel(sessionId, by);
   }
 

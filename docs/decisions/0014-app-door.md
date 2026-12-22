@@ -692,9 +692,9 @@ follows.
 
 | By whom | `permission_resolved.by` | `AnswerReceipt.by`, `question-settled.by` |
 |---|---|---|
-| a person at the computer, by an answer or a cancel | `human` | `computer` |
-| a paired device, by an answer or a cancel | its name, with `deviceId` | its name; `this` in a receipt to itself |
-| nobody: the agent took it back, or its process ended | `agent`, with `message` | `null` |
+| a person at the computer, by an answer, a cancel or a close | `human` | `computer` |
+| a paired device, by an answer, a cancel or a close | its name, with `deviceId` | its name; `this` in a receipt to itself |
+| nobody: the agent took it back, or its process ended, also when monad stopped it | `agent`, with `message` | `null` |
 | a policy of monad's | `policy:interactive`, `policy:review`, `policy:fix` | never asked |
 
 The contract has `computer` in the log as well. The log keeps `human`, which it has said since the first version and

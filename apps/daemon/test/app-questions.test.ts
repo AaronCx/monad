@@ -806,6 +806,25 @@ describe("a denial with words", () => {
   });
 });
 
+describe("a close from a phone", () => {
+  test("settles the open questions in its name, everywhere it is said", async () => {
+    const { door, manager, id, backend, phone, resolved } = await setup();
+    const tablet = await pair(door, "Tablet");
+    const stream = await machineStream(tablet);
+    const window = windowOn(manager, id);
+    const outcome = backend.ask("make");
+    const [mine, theirs] = [(await questions(phone))[0] as Question, (await questions(tablet))[0] as Question];
+    expect((await phone.send("POST", `/app/v1/sessions/${id}/close`, { body: {} })).json).toMatchObject({ state: "closed", openQuestions: 0 });
+    expect(await outcome).toEqual(CANCELLED);
+    expect(resolved()).toEqual([{ ...CANCELLED, by: "Pocket", deviceId: phone.deviceId, toolCallId: "call-1", requestSeq: mine.seq, message: "cancelled" }]);
+    expect(window.told.map(({ by }) => by)).toEqual([{ kind: "device", deviceId: phone.deviceId as string, name: "Pocket" }]);
+    await waitFor(() => stream.of("question-settled").length === 1, "the news");
+    expect(stream.of("question-settled")).toEqual([{ key: mine.key, by: "Pocket" }]);
+    expect((await answer(phone, mine, "yes")).json).toEqual({ accepted: false, by: "this" });
+    expect((await answer(tablet, theirs, "yes")).json).toEqual({ accepted: false, by: "Pocket" });
+  });
+});
+
 describe("a cancel from a phone", () => {
   test("settles both open questions in its name, and only so many a minute", async () => {
     const { manager, id, backend, phone, resolved } = await setup();

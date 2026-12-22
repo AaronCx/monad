@@ -11,6 +11,7 @@ import {
   editedExecAllowlistInputs,
   type OpenQuestion,
   type QuestionChange,
+  type SessionBackend,
   type SessionClient,
   SessionManager,
   SessionStore,
@@ -66,7 +67,7 @@ afterEach(() => {
 });
 
 /** A session whose turns end when the test says so, and whose agent asks when it is told to. */
-async function setup() {
+async function setup(vendor: Partial<SessionBackend> = {}) {
   const store = new SessionStore({ dbPath: ":memory:" });
   stores.push(store);
   let hooks: BackendHooks | undefined;
@@ -84,6 +85,7 @@ async function setup() {
         },
         cancel: async () => turns.at(-1)?.("cancelled"),
         close: async () => {},
+        ...vendor,
       };
     },
   });
@@ -325,6 +327,25 @@ describe("a question that nobody waits for any more", () => {
     expect(window.told.map(({ key, by }) => [key, by])).toEqual(keys.map((key) => [key, PHONE]));
     expect(window.shown.every(({ signal }) => signal.aborted)).toBe(true);
     expect([manager.questions(), manager.get(id)?.status]).toEqual([[], "idle"]);
+  });
+
+  test("ends with nobody's name when monad stops the agent itself, and with the computer's when the session is closed there", async () => {
+    const { manager, id, question, resolved, changes } = await setup({ setSessionMode: () => Promise.reject(new Error("no such mode")) });
+    const window = terminal();
+    manager.attach(id, window.client);
+    const answer = question(ask("one"));
+    const { key, seq } = manager.questions()[0] as OpenQuestion;
+    await expect(manager.setMode(id, "review")).rejects.toThrow("no such mode");
+    expect(await answer).toEqual(CANCELLED);
+    const message = "the agent stopped before anyone answered";
+    expect(resolved()).toEqual([{ ...CANCELLED, by: "agent", toolCallId: "one", requestSeq: seq, message }]);
+    expect(changes.at(-1)).toEqual({ settled: { key, sessionId: id, message } });
+    expect(window.told).toEqual([{ key, sessionId: id, message }]);
+
+    await manager.setMode(id, "interactive");
+    void question(ask("two"));
+    await manager.close(id);
+    expect(resolved().at(-1)).toMatchObject({ by: "human", toolCallId: "two", message: "cancelled" });
   });
 
   test("nobody can answer the second question while the first is told that a cancel settled it", async () => {
