@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { type BackendHooks, type SessionBackend, type SessionClient, SessionManager, SessionStore, type SettledQuestion, writeAppConfig } from "@aaroncx/engine";
 import {
+  ANSWER_MAX_BYTES,
   AnswerReceiptSchema,
   CANCELS_PER_MINUTE,
   type OpenPairingResponse,
@@ -362,6 +363,28 @@ describe("the list and the machine stream", () => {
     const names = stream.events.map(({ name }) => name);
     expect(names.lastIndexOf("question-settled")).toBeGreaterThan(names.indexOf("question"));
     expect(manager.openQuestions(id)).toBe(12);
+  });
+
+  test("questions that do not fit into the list get no nonce and are all on the machine stream", async () => {
+    const { door, manager, backend, phone } = await setup();
+    // A quote is two bytes of its card and four of the list, where the card is a text within a text: half a MiB each.
+    for (let index = 0; index < 70; index += 1) {
+      void backend.ask(`echo ${index} ${'"'.repeat(127_000)}`, { title: "echo" });
+    }
+    const response = await phone.send("GET", "/app/v1/permissions");
+    expect(response.status).toBe(200);
+    const list = QuestionListSchema.parse(response.json).questions;
+    const keys = manager.questions().map(({ key }) => key);
+    // As many as fit, from the oldest on: one more, as large as the last, would have been too much.
+    expect(list.map(({ key }) => key)).toEqual(keys.slice(0, list.length));
+    expect(list.length).toBeLessThan(70);
+    const bytes = Buffer.byteLength(response.text);
+    expect(bytes).toBeLessThanOrEqual(ANSWER_MAX_BYTES);
+    expect(bytes + Buffer.byteLength(JSON.stringify(list.at(-1)))).toBeGreaterThan(ANSWER_MAX_BYTES);
+    expect(door.nonces.size(phone.deviceId)).toBe(list.length);
+    const stream = await machineStream(phone);
+    await waitFor(() => stream.events.filter(({ name }) => name === "question").length === 70, "every question on the stream", 30_000);
+    expect(stream.of("question").map(({ key }) => key)).toEqual(keys);
   });
 });
 
