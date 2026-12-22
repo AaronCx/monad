@@ -266,6 +266,16 @@ describe("starting a session", () => {
       expect({ extra, status: response.status, code: response.json?.error?.code }).toEqual({ extra, status, code });
       expect(JSON.stringify(response.json)).not.toContain(s.root);
     }
+    // Wrong in more than one way: its mode is named first, then its model or effort, then the command, then the folder.
+    const more = [
+      [{ mode: "review", model: "opus", effort: "max" }, "mode_refused"],
+      [{ model: "opus", effort: "max" }, "effort_unavailable"],
+      [{ projectId: crypto.randomUUID() }, "command_refused"],
+    ] as const;
+    for (const [index, [extra, code]] of more.entries()) {
+      const response = await start(phone, newSession({ id: `more-${index}`, text: "/plugin" }, extra));
+      expect({ extra, code: response.json?.error?.code }).toEqual({ extra, code });
+    }
     // A model the vendor refuses when it starts: refused too, the session closed, and a repeat says the same.
     const refused = newSession({ id: "vendor-refuses", text: "no" }, { model: "refused-by-vendor" });
     s.store.writing.setCatalog("claude-acp", null);
